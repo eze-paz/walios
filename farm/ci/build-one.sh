@@ -177,7 +177,9 @@ NOARCH=""; [ "$(apk arch)" = noarch ] && NOARCH=1
 # toolchain.sh): dependents
 # link those; Alpine's openssl recipe has no wasm32 target ("Unable to determine architecture").
 case "$pkg" in openssl|musl|libffi) emit skip in-sysroot;; esac
-case " $(apk makedepends) " in *" cargo "*|*" rust "*|*" cargo-auditable "*) emit skip needs-rust;; *" go "*) emit skip needs-go;; esac
+case " $(apk makedepends) " in *" cargo "*|*" rust "*|*" cargo-auditable "*) emit skip needs-rust;; esac
+# Go recipes build with the go-walios toolchain (toolchain.sh's goroot/), not skipped.
+GOPKG=""; case " $(apk makedepends) " in *" go "*) GOPKG=1;; esac
 # A C module must match its interpreter's ABI: under WALI_ABI=ilp32 it links against the
 # exports of walios' ILP32 python/perl/lua (the *-exports32.txt lists).
 X=""; [ "${WALI_ABI:-ilp32}" = ilp32 ] && X=32
@@ -434,6 +436,12 @@ export PKG_CONFIG_ALLOW_SYSTEM_LIBS=1
 [ -d /usr/local/share/aclocal ] && export ACLOCAL_PATH="/usr/local/share/aclocal:/usr/share/aclocal${ACLOCAL_PATH:+:$ACLOCAL_PATH}"
 export CARCH=wasm32 CLIBC=musl CBUILD=x86_64-pc-linux-gnu CHOST=wasm32-unknown-linux-musl CTARGET=wasm32-unknown-linux-musl
 export CTARGET_ARCH=wasm32 CBUILD_ARCH=x86_64 cross_compiling=${FARM_CROSS:-yes} JOBS=$(nproc) MAKEFLAGS="-j$(nproc)${PERLXS_MAKE:+ -- $PERLXS_MAKE}"
+# A Go recipe (GOPKG, from build-one.sh): the go-walios toolchain (toolchain.sh's
+# $TC/goroot) with GOOS=linux GOARCH=wasm through the recipe's own build(). CGO off:
+# no wasm C toolchain wiring for Go yet. GOTOOLCHAIN=local: never fetch another Go.
+[ -n "${GOPKG:-}" ] && export GOROOT="$TC/goroot" PATH="$GOROOT/bin:$PATH" \
+  GOOS=linux GOARCH=wasm CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-buildvcs=false \
+  GOCACHE="$BDIR/gocache" GOMODCACHE="$BDIR/gomodcache" GOPATH="$BDIR/gopath"
 export CC_FOR_BUILD=/usr/bin/gcc CXX_FOR_BUILD=/usr/bin/g++ BUILD_CC=/usr/bin/gcc BUILD_CXX=/usr/bin/g++ HOSTCC=/usr/bin/gcc HOSTCXX=/usr/bin/g++
 # Shell variables, not environment, as in abuild: tools read some of these names themselves
 # (gtkdocize takes $srcdir as the source tree: "neither configure.ac nor configure.in exist",
@@ -492,7 +500,7 @@ fi
 _t0=$(date +%s)
 # stdin is /dev/null and the perl/test knobs say "no questions": a Makefile.PL prompt used to
 # hang a job until its timeout.
-ABIFLAGS="$ABIFLAGS" LUAMOD="$LUAMOD" LUASUB="$LUASUB" PERLXS="$PERLXS" PERLXS_MAKE="$PERLXS_MAKE" OVERLAY="$OVERLAY" HERE="$HERE" BDIR="$bdir" SRC="$SRC" PKGDIR="$pkgdir"   PERL_MM_USE_DEFAULT=1 AUTOMATED_TESTING=1 NONINTERACTIVE_TESTING=1 DEBIAN_FRONTEND=noninteractive   fakeroot -- bash "$bdir/.farm-build.sh" >>"$log" 2>&1 </dev/null
+ABIFLAGS="$ABIFLAGS" LUAMOD="$LUAMOD" LUASUB="$LUASUB" PERLXS="$PERLXS" PERLXS_MAKE="$PERLXS_MAKE" OVERLAY="$OVERLAY" HERE="$HERE" BDIR="$bdir" SRC="$SRC" PKGDIR="$pkgdir" GOPKG="$GOPKG" TC="$TC"   PERL_MM_USE_DEFAULT=1 AUTOMATED_TESTING=1 NONINTERACTIVE_TESTING=1 DEBIAN_FRONTEND=noninteractive   fakeroot -- bash "$bdir/.farm-build.sh" >>"$log" 2>&1 </dev/null
 BUILD_SECS=$(( $(date +%s) - _t0 ))
 # A Makefile that asks pkg-config where Lua modules go (lua5.4.pc's INSTALL_LMOD) gets the
 # overlay's path, so DESTDIR held $OVERLAY/usr/... (lua-curl, R85): those files belong at /usr.

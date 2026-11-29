@@ -51,6 +51,15 @@ if [ ! -x binaryen/bin/wasm-opt ]; then
   fetch https://github.com/WebAssembly/binaryen/releases/download/version_$BINARYEN_VER/binaryen-version_$BINARYEN_VER-x86_64-linux.tar.gz bn.tgz
   mkdir -p binaryen && tar xzf bn.tgz -C binaryen --strip-components=1 && rm bn.tgz
 fi
+# Go for walios (build-one.sh's Go path, makedepends go): the newest go-walios release's
+# GOROOT -- the patched toolchain's Linux tools (bin, pkg/tool/linux_amd64) and the
+# linux/wasm std (pkg/linux_wasm) it built. Recipes' build() runs GOOS=linux GOARCH=wasm.
+if [ ! -x goroot/bin/go ]; then
+  GT=$(curl -sSfL --retry 3 https://api.github.com/repos/eze-paz/walios/releases?per_page=100 |
+       grep -m1 -o '"tag_name": *"go-walios-[0-9]*"' | grep -o '[0-9]*$')
+  fetch $REL/go-walios-$GT/go-walios-goroot-linux-amd64.tar.gz goroot.tgz
+  mkdir goroot && tar xzf goroot.tgz -C goroot && rm goroot.tgz
+fi
 if [ ! -f sysroot/lib/libc.a ]; then
   mkdir -p sysroot
   if [ "$ABI" = ilp32 ]; then fetch $REL/$S32TAG/wali32-sysroot.tar.gz sr.tgz   # musl, libc++, openssl, builtins

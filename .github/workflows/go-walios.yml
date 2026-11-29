@@ -34,6 +34,10 @@ jobs:
           mkdir -p out
           export PATH="$PWD/goroot/bin:$PATH"; go version
           GOOS=linux GOARCH=wasm go build std > out/std.log 2>&1 && echo "std OK" | tee -a out/summary.txt || { echo "std FAIL" | tee -a out/summary.txt; head -150 out/std.log; }
+      - name: GOROOT for the farm (linux tools + wasm std)
+        run: |
+          cd goroot
+          tar czf ../out/go-walios-goroot-linux-amd64.tar.gz --exclude=.git --exclude=bin/windows_amd64 --exclude=pkg/bootstrap --exclude=pkg/tool/windows_amd64 bin pkg src lib go.env VERSION
       - name: Probes
         run: |
           export PATH="$PWD/goroot/bin:$PATH"
