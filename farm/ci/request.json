@@ -1,1 +1,1 @@
-{"pkgs":"haveged","max":5,"chunk":1,"publish":true,"base":"farm-2026-11-29-92m-merge","note":"R108c Go wiring canary: LF fix for toolchain.sh pushed; retry of R108 (403) and R108b (CRLF)"}
+{"pkgs":"caddy restic alertmanager gitea doctl hugo minio miniflux delve","max":400,"chunk":4,"publish":true,"base":"farm-2026-11-29-92m-merge","note":"R109 pure-Go batch: 9 makedepends=go-only packages added to catalog (commit 26017c6)"}
