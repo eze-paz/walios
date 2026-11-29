@@ -1658,3 +1658,12 @@ zmap
 zonenotify
 zsh
 zstd
+caddy
+restic
+alertmanager
+gitea
+doctl
+hugo
+minio
+miniflux
+delve
