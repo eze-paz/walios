@@ -1,0 +1,25 @@
+# walios farm: drive the X display like a user via XTEST (see xdo.c): agent hands.
+pkgname=xdo
+pkgver=1
+pkgrel=1
+pkgdesc="X display mouse/keyboard injection (XTEST) for walios"
+url="https://github.com/eze-paz/walios"
+arch="all"
+license="MIT"
+options="!check"
+makedepends="libx11-dev libxtst-dev"
+source="xdo.c"
+builddir="$srcdir"
+
+build() {
+	# static libs may be named by full path as -l/abs/x.a (see sdl2.pc)
+	$CC $CFLAGS xdo.c $(pkg-config --cflags x11 xtst) $(pkg-config --static --libs x11 xtst | sed 's#-l/#/#g') -o xdo
+}
+
+package() {
+	install -Dm755 xdo "$pkgdir"/usr/bin/xdo
+}
+
+sha512sums="
+43c9d0156e2301c6588219f617f212b3d89e40f99cb998be28db93240f00a0238c0a96914d774b3b791633429d1bcc24a74d862e1d4a5439cd25efec9fe813b9  xdo.c
+"

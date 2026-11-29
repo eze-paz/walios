@@ -1,0 +1,25 @@
+# walios farm: screenshot the X display to a PNG (see xshot.c): agent eyes.
+pkgname=xshot
+pkgver=1
+pkgrel=0
+pkgdesc="X display screenshot to PNG for walios"
+url="https://github.com/eze-paz/walios"
+arch="all"
+license="MIT"
+options="!check"
+makedepends="libx11-dev libpng-dev"
+source="xshot.c"
+builddir="$srcdir"
+
+build() {
+	# static libs may be named by full path as -l/abs/x.a (see sdl2.pc)
+	$CC $CFLAGS xshot.c $(pkg-config --cflags x11) $(pkg-config --static --libs libpng x11 | sed 's#-l/#/#g') -o xshot
+}
+
+package() {
+	install -Dm755 xshot "$pkgdir"/usr/bin/xshot
+}
+
+sha512sums="
+b47b223aa202950cfa793d2350d7ec0a8ba0dd9a8a066f89a9745eba101a2b5ea32405ac1f6f78a17c37573d8d311ed2fcaccae273bd905435aaa820490cf0ef  xshot.c
+"
