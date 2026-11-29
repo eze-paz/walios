@@ -1,7 +1,7 @@
 # walios farm: drive the X display like a user via XTEST (see xdo.c): agent hands.
 pkgname=xdo
 pkgver=1
-pkgrel=0
+pkgrel=1
 pkgdesc="X display mouse/keyboard injection (XTEST) for walios"
 url="https://github.com/eze-paz/walios"
 arch="all"
@@ -21,5 +21,5 @@ package() {
 }
 
 sha512sums="
-e4b887d13a22473588074f0068321118df7a25f8624a598675de1fd8377321ab9364a08dce29a9ec4b9afe58ab81a893d68c381aa55812f7e7b6cdf464822397  xdo.c
+43c9d0156e2301c6588219f617f212b3d89e40f99cb998be28db93240f00a0238c0a96914d774b3b791633429d1bcc24a74d862e1d4a5439cd25efec9fe813b9  xdo.c
 "

@@ -1,1 +1,1 @@
-{"pkgs":"xshot xdo","max":2,"chunk":1,"publish":true,"base":"farm-2026-11-20-76","note":"R106 X11 P5: xshot (root window to PNG) + xdo (XTEST mouse/keys)"}
+{"pkgs":"xdo","max":1,"chunk":1,"publish":true,"base":"farm-2026-11-20-76","note":"R107 X11 P5: xdo with self-defined keysyms (farm libx11 lacks X11/Xkeysym.h)"}

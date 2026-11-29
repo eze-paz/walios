@@ -6,8 +6,26 @@
  * Waits up to ~15 s for the display (the kernel autostarts Xvfb on connect).
  */
 #include <X11/Xlib.h>
-#include <X11/Xkeysym.h>
-#include <X11/extensions/XTest.h>
+/* walios: the farm's libx11 does not ship X11/Xkeysym.h -- define what we use.
+   Printable ASCII/Latin-1 keysyms equal their code points (a=0x61, A=0x41). */
+#define XK_space     0x0020
+#define XK_BackSpace 0xff08
+#define XK_Tab       0xff09
+#define XK_Return    0xff0d
+#define XK_Escape    0xff1b
+#define XK_Delete    0xffff
+#define XK_Home      0xff50
+#define XK_Left      0xff51
+#define XK_Up        0xff52
+#define XK_Right     0xff53
+#define XK_Down      0xff54
+#define XK_Page_Up   0xff55
+#define XK_Page_Down 0xff56
+#define XK_End       0xff57
+#define XK_F1        0xffbe
+#define XK_Shift_L   0xffe1
+#define XK_Control_L 0xffe2
+#define XK_Alt_L     0xffe9#include <X11/extensions/XTest.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
