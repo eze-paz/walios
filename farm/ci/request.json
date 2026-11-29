@@ -1,1 +1,1 @@
-{"pkgs":"xdo","max":1,"chunk":1,"publish":true,"base":"farm-2026-11-20-76","note":"R107 X11 P5: xdo with self-defined keysyms (farm libx11 lacks X11/Xkeysym.h)"}
+﻿{"pkgs":"haveged","max":5,"chunk":1,"publish":true,"base":"farm-2026-11-29-92m-merge","note":"R108 Go wiring canary: haveged (the only catalog package with makedepends go); uses toolchain.sh goroot fetch + build-one.sh Go path (d8e4a89)"}
