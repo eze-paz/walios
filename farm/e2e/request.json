@@ -1,15 +1,15 @@
-{
-  "tag": "farm-2026-11-27-92m-pdf-ocr2",
-  "busybox": "runtimes-ilp32-2026-11-22-16",
-  "python": "runtimes-ilp32-2026-11-22-18",
-  "perl": "runtimes-ilp32-2026-11-22-19",
-  "lua": "runtimes-ilp32-2026-11-02-3",
-  "shards": 12,
-  "note": "R85 (92) merged over live 91m2-pdf-ocr2",
-  "overlays": [
-    "farm-2026-11-23-86",
-    "farm-2026-11-23-87",
-    "farm-2026-11-27-91",
-    "farm-2026-11-27-92"
-  ]
+﻿{
+    "tag":  "farm-2026-11-29-92m-merge",
+    "busybox":  "runtimes-ilp32-2026-11-22-16",
+    "python":  "runtimes-ilp32-2026-11-22-18",
+    "perl":  "runtimes-ilp32-2026-11-22-19",
+    "lua":  "runtimes-ilp32-2026-11-02-3",
+    "shards":  12,
+    "note":  "e2e: merged index x11c + rclone + go-walios-12 programs (1408 pkgs)",
+    "overlays":  [
+                     "farm-2026-11-23-86",
+                     "farm-2026-11-23-87",
+                     "farm-2026-11-27-91",
+                     "farm-2026-11-27-92"
+                 ]
 }
