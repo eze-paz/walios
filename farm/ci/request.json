@@ -1,1 +1,1 @@
-﻿{"pkgs":"haveged","max":5,"chunk":1,"publish":true,"base":"farm-2026-11-29-92m-merge","note":"R108 Go wiring canary: haveged (the only catalog package with makedepends go); uses toolchain.sh goroot fetch + build-one.sh Go path (d8e4a89)"}
+{"pkgs":"haveged","max":5,"chunk":1,"publish":true,"base":"farm-2026-11-29-92m-merge","note":"R108b Go wiring canary retry: toolchain.sh GOROOT lookup now via releases.atom (504f2c4), api.github.com 403 fixed"}
