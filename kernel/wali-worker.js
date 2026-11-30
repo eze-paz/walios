@@ -375,7 +375,16 @@ function vmSnapshot(roots, max) {
 // handle. We fault a directory's LISTING in on first touch of any path under
 // it, and open a per-file handle only when the file is actually read/written â€”
 // so mount cost is O(1) and untouched files hold no exclusive locks. ----
-let opfsSab = null, opfsMount = null, opfsBr = null, opfsDead = false;   // opfsDead: the bridge never answered; every op is EIO
+let opfsSab = null, opfsMount = null, opfsBr = null, opfsDead = false;
+// Worker engine: true only while a syscall handler that can be run again is executing (see
+// initOpfs and _serveLoop); a slow OPFS request then goes async instead of blocking the kernel.
+let opfsAsyncOK = false;
+// The answers this syscall has had from the bridge, in order (set by _serveLoop for one syscall
+// across its retries): a retry REPLAYS them instead of asking again -- asking again repeated a
+// side effect (a second MKDIR said EEXIST) and, with several calls per syscall, never finished.
+let opfsSysLog = null;
+let OPFS_GRACE_MS = 25;   // test hook {t:'opfs-grace', ms}: 0 sends every OPFS call of a syscall down the async path
+const opfsStat = { async: 0, queuedWrites: 0, blockedMs: 0 };   // opfsDead: the bridge never answered; every op is EIO
 const opfsListWarned = new Set();   // directories whose failed listing was already reported (a failure is retried, the warning is not)
 // dir -> when its OPFS listing was last merged into the VFS. A listing used to be taken
 // ONCE per kernel lifetime, and a kernel lives across runs (the tool reuses it) or for a
@@ -457,19 +466,37 @@ function bridgeKey(name, op, a0, a1, a2, bytes) {
 // the syscall: the first ask sends the request and answers "not yet", later asks answer
 // the latest reply and send a fresh request once it is older than a tick. A data op on
 // the same socket (RECV, ACCEPT) consumes what the probe saw, so its answer is dropped.
+const portPending = {};   // name -> Map(id -> { op, at }): requests a port bridge has not had answered (kstats)
 function portBridge(port, name, fireAndForget, probes) {
   const pending = new Map();
+  const pend = portPending[name] = new Map();
   const ffErr = new Map();    // opfs handle id -> errno of a fire-and-forget op that failed (see call)
   const probed = new Map();   // key -> { res, aux, data, at, inflight }
   const PROBE_FRESH_MS = 10;
-  port.onmessage = (ev) => { const m = ev.data; if (!m || m.t !== 'reply') return; const p = pending.get(m.id); if (!p) return; pending.delete(m.id); p(m); };
+  port.onmessage = (ev) => { const m = ev.data; if (!m || m.t !== 'reply') return; const p = pending.get(m.id); if (!p) return; pending.delete(m.id); pend.delete(m.id); p(m); };
   const send = (op, a0, a1, a2, bytes) => new Promise((res) => {
-    const id = ++bridgeSeq; pending.set(id, res);
+    const id = ++bridgeSeq; pending.set(id, res); pend.set(id, { op, a0: a0 | 0, at: Date.now() });
     const copy = bytes ? bytes.slice() : null;
     port.postMessage({ t: 'call', id, op, a0: a0 | 0, a1: a1 | 0, a1h: hi32(a1), a2: a2 | 0, bytes: copy ? copy.buffer : null }, copy ? [copy.buffer] : []);
   });
   const unpack = (m) => ({ res: m.res | 0, aux: m.aux | 0, auxh: m.auxh | 0, data: m.data ? new Uint8Array(m.data) : EMPTY_U8 });
   const call = (op, a0, a1, a2, bytes) => {
+    // Inside a syscall (opfsSysLog): the n-th bridge call of a retry is the n-th of the first
+    // run, so its answer is REPLAYED, never asked again. Asking again consumed nothing new and,
+    // when the handler asks twice (a failed listing is not cached, so the next lookup in the same
+    // syscall lists again), the syscall retried for ever: a stalled bridge, which answers every
+    // request EIO at once, hung the in-process engine's run until its deadline.
+    const log = name === 'opfs' ? opfsSysLog : null;
+    let lkey = '';
+    if (log) {
+      lkey = bridgeKey(name, op, a0, a1, a2, bytes);
+      if (log.pos < log.list.length) {
+        const e = log.list[log.pos];
+        if (e.key === lkey && e.r) { log.pos++; return e.r; }
+        log.list.length = log.pos;
+      }
+    }
+    const logged = (r) => { if (log) { log.list.push({ key: lkey, r }); log.pos++; } return r; };
     const ff = fireAndForget[op];
     if (ff !== undefined) {
       // Answered at once (the syscall cannot wait here), so a failure only shows up when the
@@ -479,7 +506,7 @@ function portBridge(port, name, fireAndForget, probes) {
       // file returns the error (close() reporting a deferred write error is what Linux does on
       // network filesystems), and the guest's stderr gets one loud line at once.
       const handleOp = name === 'opfs' && (op === OFS.WRITE || op === OFS.TRUNC || op === OFS.CLOSE);
-      if (handleOp && ffErr.has(a0)) { const e = ffErr.get(a0); ffErr.delete(a0); return { res: e, aux: 0, data: EMPTY_U8 }; }
+      if (handleOp && ffErr.has(a0)) { const e = ffErr.get(a0); ffErr.delete(a0); return logged({ res: e, aux: 0, data: EMPTY_U8 }); }
       send(op, a0, a1, a2, bytes).then((m) => {
         const r = m.res | 0;
         if (r >= 0 || name !== 'opfs') return;
@@ -487,7 +514,7 @@ function portBridge(port, name, fireAndForget, probes) {
         ffFailed(op, a0, r);
       });
       if (handleOp && op === OFS.CLOSE) ffErr.delete(a0);
-      return { res: typeof ff === 'function' ? ff(a0, a1, a2, bytes) : ff, aux: 0, data: EMPTY_U8 };
+      return logged({ res: typeof ff === 'function' ? ff(a0, a1, a2, bytes) : ff, aux: 0, data: EMPTY_U8 });
     }
     const key = bridgeKey(name, op, a0, a1, a2, bytes);
     if (probes && probes[op] !== undefined) {
@@ -503,8 +530,9 @@ function portBridge(port, name, fireAndForget, probes) {
     if (hit) {
       bridgeCache.delete(key);
       if (probes) for (const pk of probed.keys()) if (pk.startsWith(name + '|') && pk.split('|')[2] === String(a0 | 0)) probed.delete(pk);
-      return hit;
+      return logged(hit);
     }
+    if (log) { const e = { key: lkey, r: null }; log.list.push(e); throw new NeedAsync(send(op, a0, a1, a2, bytes).then((m) => { e.r = unpack(m); })); }
     throw new NeedAsync(send(op, a0, a1, a2, bytes).then((m) => { bridgeCache.set(key, unpack(m)); }));
   };
   // No SAB window: a read asks for the whole range in one call (a retry must find the
@@ -562,36 +590,145 @@ function initOpfs() {
   if (opfsPort) { opfsBr = portBridge(opfsPort, 'opfs', OPFS_FF); return opfsBr; }
   if (!opfsSab) return null;
   const ctl = new Int32Array(opfsSab, 0, 8), bdata = new Uint8Array(opfsSab, 32);
-  const call = (op, a0, a1, a2, bytes) => {
+  // One request window (ctl/bdata) and one request in flight at a time. A request is answered
+  // synchronously when the bridge replies within OPFS_GRACE_MS (nearly always). Past that, a
+  // request made from a syscall handler of a worker-engine process (opfsAsyncOK, set by
+  // _serveLoop) goes ASYNC, as the in-process engine's port bridge always does: NeedAsync, the
+  // serve loop awaits the reply (Atomics.waitAsync) and runs the syscall again, which finds its
+  // answer in bridgeCache. The kernel thread used to sit in Atomics.wait instead, up to 30 s for
+  // one slow /root request (10 min for a cloud download): every process, the loopback bridge
+  // and the page's connections into the guest froze with it. Anywhere else (boot, a run's end,
+  // kernel-internal reads) a call still waits as before.
+  const SLOW_MARK = 0x7ea7;
+  let inflight = null;                 // { key, prev, start, res } of the async request on the window
+  const queue = [];                    // async requests waiting for the window
+  const issue = (op, a0, a1, a2, bytes) => {
     if (bytes) bdata.set(bytes, 0);
     ctl[2] = op; ctl[3] = a0 | 0; ctl[4] = a1 | 0; ctl[5] = a2 | 0; ctl[7] = hi32(a1);
-    if (opfsDead) return { res: -E.IO, aux: 0, data: bdata };
     const prev = Atomics.load(ctl, 1);
     Atomics.add(ctl, 0, 1); Atomics.notify(ctl, 0);
-    // Bounded, not forever -- but two different bounds. A bridge that never PICKS UP the
-    // request (no OPFS in this browser, a worker that failed to start) used to park the
-    // kernel and every guest for good: after 20s with no pickup the store is declared dead
-    // and every op fails with EIO. A bridge that picked the request up and is merely slow
-    // (opening a cloud-only file downloads it from Dropbox first; a large file on a slow
-    // link takes longer than 20s) stamps SLOW_MARK into ctl[5]: then the kernel keeps
-    // waiting, up to 10 minutes, and a timeout fails only THAT operation. The first
-    // version treated both alike and one slow download disabled /root for the session.
-    const SLOW_MARK = 0x7ea7, start = Date.now(); let warned = false;
-    while (Atomics.load(ctl, 1) === prev) {
-      const waited = Date.now() - start, pickedUp = Atomics.load(ctl, 5) === SLOW_MARK;
-      if (!pickedUp && waited >= 20000) {
-        opfsDead = true; post('[host] the OPFS bridge did not answer in 20s; /' + (opfsMount || 'root').replace(/^\//, '') + ' is unavailable (EIO) from now on\n', 2);
-        // Tell the host: opfsDead is permanent for this kernel, and a warm kernel (the Python
-        // REPL, the walios() tool's) used to stay EIO on every /root access until it was reaped.
-        // The host retires it like a bridge that reported 'stuck' (sandpie-worker.js k.sick).
-        try { self.postMessage({ t: 'bridge-dead', bridge: 'opfs', ms: waited }); } catch {}
-        return { res: -E.IO, aux: 0, data: bdata };
+    return prev;
+  };
+  // Bounded, not forever -- but two different bounds. A bridge that never PICKS UP the
+  // request (no OPFS in this browser, a worker that failed to start) used to park the
+  // kernel and every guest for good: after 20s with no pickup the store is declared dead
+  // and every op fails with EIO. A bridge that picked the request up and is merely slow
+  // (opening a cloud-only file downloads it from Dropbox first; a large file on a slow
+  // link takes longer than 20s) stamps SLOW_MARK into ctl[5]: then the kernel keeps
+  // waiting, up to 10 minutes, and a timeout fails only THAT operation.
+  const deadCheck = (start) => {   // -> null (keep waiting) or the final answer
+    const waited = Date.now() - start, pickedUp = Atomics.load(ctl, 5) === SLOW_MARK;
+    if (!pickedUp && waited >= 20000) {
+      opfsDead = true; post('[host] the OPFS bridge did not answer in 20s; /' + (opfsMount || 'root').replace(/^\//, '') + ' is unavailable (EIO) from now on\n', 2);
+      // Tell the host: opfsDead is permanent for this kernel (sandpie-worker.js retires it, k.sick).
+      try { self.postMessage({ t: 'bridge-dead', bridge: 'opfs', ms: waited }); } catch {}
+      return { res: -E.IO, aux: 0, data: EMPTY_U8 };
+    }
+    if (pickedUp && waited >= 600000) { post('[host] an OPFS operation did not finish in 10 minutes (a cloud-only file that would not download?); EIO for this file only\n', 2); return { res: -E.IO, aux: 0, data: EMPTY_U8 }; }
+    return null;
+  };
+  const answer = (copy) => {
+    const res = ctl[6];
+    return { res, aux: ctl[7], auxh: ctl[2], data: copy ? bdata.slice(0, Math.max(0, Math.min(res, bdata.length))) : bdata };
+  };
+  // The async request's reply (or its timeout) lands: cache it for the retry, free the window.
+  const settle = (r) => { const f = inflight; inflight = null; f.e.r = r; if (f.e.then) f.e.then(r); f.res(); pump(); };
+  const watch = () => {
+    const f = inflight;
+    if (Atomics.load(ctl, 1) !== f.prev) { settle(answer(true)); return; }
+    const d = deadCheck(f.start);
+    if (d) { settle(d); return; }
+    const w = Atomics.waitAsync(ctl, 1, f.prev, 1000);
+    if (w.async) w.value.then(() => { if (inflight === f) watch(); }); else watch();
+  };
+  const goAsync = (e, prev, start) => {
+    let res; const p = new Promise((r) => { res = r; });
+    inflight = { e, prev, start, res };
+    watch();
+    return p;
+  };
+  const pump = () => {
+    while (!inflight && queue.length) {
+      const q = queue.shift();
+      if (opfsDead) { q.e.r = { res: -E.IO, aux: 0, data: EMPTY_U8 }; q.res(); continue; }
+      if (q.ff) q.e.then = (r) => { if (r.res < 0) ffFailed(q.op, q.a0, r.res); };
+      const prev = issue(q.op, q.a0, q.a1, q.a2, q.bytes);
+      goAsync(q.e, prev, Date.now()).then(q.res);
+    }
+  };
+  // A caller that cannot go async needs the window: wait (blocking, as before) for the async
+  // request on it; its answer is cached for its own retry as usual. Queued requests are dropped:
+  // their retries simply ask again.
+  const waitOne = () => {   // block until the request on the window is answered
+    const f = inflight;
+    while (Atomics.load(ctl, 1) === f.prev) {
+      const d = deadCheck(f.start);
+      if (d) { inflight = null; f.e.r = d; if (f.e.then) f.e.then(d); f.res(); return; }
+      Atomics.wait(ctl, 1, f.prev, 1000);
+    }
+    const r = answer(true); inflight = null; f.e.r = r; if (f.e.then) f.e.then(r); f.res();
+  };
+  const drainSync = () => {
+    if (inflight) waitOne();
+    while (queue.length) {   // in order: a queued write must land before this caller's request
+      const q = queue.shift();
+      if (opfsDead) { q.e.r = { res: -E.IO, aux: 0, data: EMPTY_U8 }; q.res(); continue; }
+      let res0; const p0 = new Promise((r) => { res0 = r; }); p0.then(q.res);
+      inflight = { e: q.e, prev: issue(q.op, q.a0, q.a1, q.a2, q.bytes), start: Date.now(), res: res0 };
+      if (q.ff) q.e.then = (r) => { if (r.res < 0) ffFailed(q.op, q.a0, r.res); };
+      waitOne();
+    }
+  };
+  const call = (op, a0, a1, a2, bytes) => {
+    if (opfsDead) return { res: -E.IO, aux: 0, data: bdata };
+    const canAsync = opfsAsyncOK && opfsSysLog;
+    const log = canAsync ? opfsSysLog : null;
+    // Replay: the n-th call of this syscall's run is the n-th call of its first run (handlers are
+    // deterministic up to their bridge answers); the key guards that.
+    const key = log ? bridgeKey('opfs', op, a0, a1, a2, bytes) : '';
+    if (log && log.pos < log.list.length) {
+      const e = log.list[log.pos];
+      if (e.key === key && e.r) { log.pos++; return e.r; }
+      log.list.length = log.pos;   // diverged: forget the rest and ask from here
+    }
+    const ff = OPFS_FF[op];
+    if (inflight || queue.length) {
+      if (canAsync && ff !== undefined) {   // a write-type op on a busy window: answered now, done in order (as the port bridge does)
+        const e = { key, r: null };
+        queue.push({ e, op, a0, a1, a2, bytes: bytes ? bytes.slice() : null, res: () => {}, ff: true });
+        const r = { res: typeof ff === 'function' ? ff(a0, a1, a2, bytes) : ff, aux: 0, data: EMPTY_U8 };
+        e.r = r; log.list.push(e); log.pos++;   // a retry of this syscall replays it, never sends it twice
+        opfsStat.queuedWrites++;
+        return r;
       }
-      if (pickedUp && waited >= 600000) { post('[host] an OPFS operation did not finish in 10 minutes (a cloud-only file that would not download?); EIO for this file only\n', 2); return { res: -E.IO, aux: 0, data: bdata }; }
-      if (pickedUp && !warned && waited >= 20000) { warned = true; post('[host] still waiting on the OPFS bridge (downloading a cloud-only file from Dropbox?)\n', 2); }
+      if (canAsync) {   // a read-type op on a busy window: queue behind it, the syscall waits
+        let res; const p = new Promise((r) => { res = r; });
+        const e = { key, r: null }; log.list.push(e);
+        queue.push({ e, op, a0, a1, a2, bytes: bytes ? bytes.slice() : null, res });
+        opfsStat.async++;
+        throw new NeedAsync(p);
+      }
+      drainSync();
+    }
+    const start = Date.now(), prev = issue(op, a0, a1, a2, bytes);
+    if (canAsync && ff === undefined) {   // only read-type ops wait asynchronously (the handlers the in-process engine already re-runs)
+      const e = { key, r: null }; log.list.push(e); log.pos++;
+      Atomics.wait(ctl, 1, prev, OPFS_GRACE_MS);
+      if (Atomics.load(ctl, 1) === prev) { log.pos--; opfsStat.async++; throw new NeedAsync(goAsync(e, prev, start)); }
+      e.r = answer(true);   // kept for a later retry of this syscall
+      return e.r;
+    }
+    let warned = false;
+    const logIt = canAsync ? { key, r: null } : null;
+    if (logIt) { log.list.push(logIt); log.pos++; }
+    while (Atomics.load(ctl, 1) === prev) {
+      const d = deadCheck(start); if (d) return d;
+      if (Atomics.load(ctl, 5) === SLOW_MARK && !warned && Date.now() - start >= 20000) { warned = true; post('[host] still waiting on the OPFS bridge (downloading a cloud-only file from Dropbox?)\n', 2); }
       Atomics.wait(ctl, 1, prev, 1000);
     }
-    return { res: ctl[6], aux: ctl[7], auxh: ctl[2], data: bdata };
+    if (Date.now() - start > OPFS_GRACE_MS) opfsStat.blockedMs += Date.now() - start;
+    if (logIt) { logIt.r = answer(true); return logIt.r; }
+    return answer(false);
   };
   opfsBr = { call, max: bdata.length };
   return opfsBr;
@@ -6423,15 +6560,28 @@ class Process {
           // whole point of running guests on their own threads.
           const margs = args.map((x) => (typeof x === 'bigint' && sysname !== 'mmap') ? i64arg(x) : x);
           if (STRACE) stracePost(`[strace ${this.pid}${tid && tid !== this.pid ? '.' + tid : ''}] ${sysname}(${margs.join(', ')}) ...\n`, 2);   // entry of a blocking call: a hang shows who is parked where
-          const tk = performance.now(), pr = S_await(this, sysname, margs);   // (its synchronous part counts as kernel load)
-          kBusyMs += performance.now() - tk;
-          v = await pr;
-          this.curTid = tid;    // another thread's syscall may have been served meanwhile (inChild/fds key on it)
+          // A slow OPFS answer (initOpfs: NeedAsync) is awaited without holding the kernel thread,
+          // then the syscall runs again -- as the in-process engine always did.
+          const slog = { list: [], pos: 0 };
+          for (;;) {
+            const tk = performance.now();
+            let pr;
+            opfsAsyncOK = true; opfsSysLog = slog; slog.pos = 0;
+            try { pr = S_await(this, sysname, margs); } finally { opfsAsyncOK = false; opfsSysLog = null; kBusyMs += performance.now() - tk; }   // (its synchronous part counts as kernel load)
+            try { v = await pr; this.curTid = tid; break; }   // another thread's syscall may have been served meanwhile (inChild/fds key on it)
+            catch (e1) { if (!(e1 instanceof NeedAsync)) throw e1; await e1.promise; this.curTid = tid; }
+          }
         } else {
           const h = handlers[idx];
           if (!h) throw new Error('no handler for ' + nm);
-          const tk = performance.now();
-          try { v = h(...args); } finally { kBusyMs += performance.now() - tk; }
+          const slog = { list: [], pos: 0 };
+          for (;;) {
+            const tk = performance.now();
+            opfsAsyncOK = true; opfsSysLog = slog; slog.pos = 0;
+            try { v = h(...args); break; }
+            catch (e1) { if (!(e1 instanceof NeedAsync)) throw e1; opfsAsyncOK = false; opfsSysLog = null; kBusyMs += performance.now() - tk; await e1.promise; this.curTid = tid; continue; }
+            finally { if (opfsAsyncOK) { opfsAsyncOK = false; opfsSysLog = null; kBusyMs += performance.now() - tk; } }
+          }
           if (v && typeof v.then === 'function') { v = await v; this.curTid = tid; }   // a FUSE syscall: the process waits, this thread does not
         }
         ret = (typeof v === 'bigint') ? v : BigInt(Math.trunc(Number(v) || 0));
@@ -6725,7 +6875,8 @@ class Process {
       // every QUANTUM_MS the guest yields one event-loop turn so messages (stdin, killall)
       // and the other processes get through even when it never blocks.
       // `needed`: a NeedAsync the fast path ran into (a bridge answer to wait for first).
-      const slow = async (a2, needed) => {
+      const slow = async (a2, needed, slog) => {
+        slog = slog || { list: [], pos: 0 };   // this syscall's bridge answers, replayed by each retry (opfsSysLog)
         const dv = await S.predeliverAsync(); if (dv !== null) return dv;
         while (S.stopped) { await new Promise((res) => S.contWaiters.push(res)); const dv2 = await S.predeliverAsync(); if (dv2 !== null) return dv2; }
         if (S._dead !== undefined) throw new ExitError(S._dead, true);
@@ -6738,8 +6889,14 @@ class Process {
           try {
             if (sysname === 'execve') v = await S._execveInProc(map(a2));
             else if (sysname === 'posix_spawn') v = await S._posixSpawnInProc(map(a2));
-            else if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2))) v = await Promise.race([S_await(S, sysname, map(a2)), S._goneP]);
-            else v = S.sys(sysname, map(a2));
+            else if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2))) {
+              let pr; slog.pos = 0; opfsSysLog = slog;
+              try { pr = S_await(S, sysname, map(a2)); } finally { opfsSysLog = null; }
+              v = await Promise.race([pr, S._goneP]);
+            } else {
+              slog.pos = 0; opfsSysLog = slog;
+              try { v = S.sys(sysname, map(a2)); } finally { opfsSysLog = null; }
+            }
             break;
           } catch (e) {
             if (!(e instanceof NeedAsync)) throw e;
@@ -6757,8 +6914,11 @@ class Process {
         S.sigDelivered = false;
         if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2)) || special || S.sig.pending.size || S.stopped || S._dead !== undefined || Date.now() - S.lastYield >= QUANTUM_MS) return slow(a2);
         let v;
+        const slog = { list: [], pos: 0 };
+        opfsSysLog = slog;
         try { v = S.sys(sysname, map(a2)); }         // a value, not a promise: the guest is not suspended
-        catch (e) { if (e instanceof NeedAsync) return slow(a2, e); throw e; }
+        catch (e) { if (e instanceof NeedAsync) { opfsSysLog = null; return slow(a2, e, slog); } throw e; }
+        finally { opfsSysLog = null; }
         if (STRACE) stracePost(`[strace ${S.pid}] ${sysname}(${map(a2).join(', ')}) = ${v}\n`, 2);
         return v;
       });
@@ -7831,9 +7991,10 @@ self.onmessage = async (ev) => {
   // with the page as the client end. Port messages: {t:'data', b:ArrayBuffer} both ways,
   // {t:'close'} page -> here, {t:'open'} / {t:'eof'} / {t:'refused'} here -> page.
   if (m.t === 'tcp-open') { hostTcpOpen(m.mp, m.dport | 0); return; }
+  if (m.t === 'opfs-grace') { OPFS_GRACE_MS = Math.max(0, +m.ms || 0); return; }
   // Kernel health on demand (the run's 1 s stats only flow while a run is going; a daemon
   // between runs is invisible without this).
-  if (m.t === 'kstats') { let r; try { r = Object.assign(statsSnapshot(performance.now()), { wisp: wispStat, autostarts: autostarts.map((A) => ({ ports: A.ports, pid: A.pid && procs.has(A.pid) ? A.pid : 0, starts: A.starts || 0, lastExit: A.lastExit || null })) }); } catch (e) { r = { error: String(e) }; } self.postMessage(Object.assign(r, { t: 'kstats', id: m.id })); return; }
+  if (m.t === 'kstats') { let r; try { r = Object.assign(statsSnapshot(performance.now()), { wisp: wispStat, opfs: opfsStat, pending: Object.fromEntries(Object.entries(portPending).map(([k, m]) => [k, [...m.values()].map((x) => ({ op: x.op, a0: x.a0, ms: Date.now() - x.at }))])), autostarts: autostarts.map((A) => ({ ports: A.ports, pid: A.pid && procs.has(A.pid) ? A.pid : 0, starts: A.starts || 0, lastExit: A.lastExit || null })) }); } catch (e) { r = { error: String(e) }; } self.postMessage(Object.assign(r, { t: 'kstats', id: m.id })); return; }
   if (m.t === 'fbuf-open') { hostFbufOpen(m.mp); return; }
   if (m.t === 'opfs-sab') { opfsSab = m.sab; return; }
   if (m.t === 'winsize') { if (m.rows) winRows = m.rows; if (m.cols) winCols = m.cols;
