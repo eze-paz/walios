@@ -1144,6 +1144,20 @@ function fileWrite(f, pos, bytes) {
 
 // ================= global kernel state =================
 let nextPid = 100, syscallTotal = 0, procCount = 0;
+// The next free pid. Each run starts counting at 100 again, but processes from earlier runs live
+// on (anything started with &, the X server and window manager the display autostarts), and a
+// pid handed out twice overwrote the older process in `procs`: it vanished from ps, kill and
+// wait (the display test's "jwm running" check, 2026-11-30). Skip every pid still alive or
+// still to be reaped by its parent.
+function allocPid() {
+  for (;;) {
+    const p = nextPid++;
+    if (procs.has(p)) continue;
+    let held = false;
+    for (const Q of procs.values()) if ((Q.childTasks && Q.childTasks.has(p)) || (Q.reaped && Q.reaped.has(p))) { held = true; break; }
+    if (!held) return p;
+  }
+}
 // ---- walios monitor (stats every second while a run is live; the page draws it) ----
 // CPU: every process worker keeps its own guest-running time in its control block (see
 // CPU_ACC in wali-proc-worker.js); cpuLive holds the blocks being served right now, and a
@@ -3439,7 +3453,7 @@ class Process {
         else post('[host] wasi: fd 3 is already open, so no "/" preopen could be installed -- this program cannot open files by path\n', 2);
       } }
     this.cwd = { p: cwd || '/' };
-    this.pid = nextPid++;
+    this.pid = allocPid();
     this.startMs = Date.now();       // /proc/<pid>/stat starttime (execve keeps the old one: startProcess)
     this.heapBrk = 0;
     this.dlHandles = [];             // dlopen()'d side modules (wasm dynamic linking)
@@ -4764,7 +4778,7 @@ class Process {
           }
           return err(E.NOSYS);
         }
-        const pid = nextPid++;
+        const pid = allocPid();
         const cfds = new Map([...S.fds].map(([k, v]) => { v.shared = true; return [k, { ...v }]; })); // both copies shared: closing one must not tear down the backing socket
         for (const v of cfds.values()) S.bumpFifo(v); // child inherits a ref on each pipe end
         // The child branch runs on the parent's state: chdir/sigaction/sigprocmask/umask
@@ -6416,7 +6430,7 @@ class Process {
         // (git-lfs too) hung. The child, like on Linux, is a copy of just the calling thread;
         // it rewinds through that thread's entry instead of _start (proc worker driveThread).
         if (!isMain) this.curTid = tid;   // the child inherits THIS thread's signal mask
-        const childPid = nextPid++;
+        const childPid = allocPid();
         const child = this.spawnForkChildMeta(childPid);
         const buf = Number(i64[KCTL.RET >> 3]);
         const sp = Number(i64[KCTL.ARGS >> 3]), tls = Number(i64[(KCTL.ARGS >> 3) + 1]);   // parent's stack pointer / TLS base (-1: not exported)
@@ -6871,7 +6885,7 @@ class Process {
       // this plain JS stack, before this process rewinds -- the copy is what makes it a
       // fork rather than a race. The child then runs as a concurrent task.
       this.inst.exports.asyncify_stop_unwind();
-      const childPid = nextPid++;
+      const childPid = allocPid();
       const child = this._spawnForkChildInProc(childPid);
       const ctask = child._driveInProc(true).then((r) => {
         const code = r.replaced !== undefined ? r.replaced : r.code;
