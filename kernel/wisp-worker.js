@@ -148,6 +148,13 @@ function onFrame(ev, via) {
     // CONTINUE (flow control) — ignored (relay buffer is generous)
   }
 }
+// DATA in pieces of at most DATA_MAX bytes. Chromium sends a large WebSocket message as several
+// frames (a first frame plus continuations), and the relays (sandpie-server wisp.js, the desktop
+// app's) took each FRAME as one WISP message: the continuations were misread and dropped, so any
+// single write() above ~64 KB lost bytes silently (a 300 KB POST arrived 300 bytes short on the
+// worker engine and 170 KB short on the in-process one, whose bridge sends a whole write at once).
+const DATA_MAX = 16384;
+function wispSendData(id, b, via) { for (let o = 0; o < b.length; o += DATA_MAX) wispSend(0x02, id, b.subarray(o, Math.min(b.length, o + DATA_MAX)), via); }
 function wispSend(type, id, payload, via) {
   const f = new Uint8Array(5 + (payload ? payload.length : 0));
   f[0] = type; new DataView(f.buffer).setUint32(1, id >>> 0, true); if (payload) f.set(payload, 5);
@@ -177,7 +184,7 @@ async function reroute(id, s) {
   if (!(await fbReady())) { s.replaying = false; s.closed = true; rset(id, 1); return; }
   wispSend(F.CONNECT, id, s.spec, 'f');
   const kept = s.tx || []; s.tx = null; s.replaying = false;
-  for (const b of kept) wispSend(F.DATA, id, b, 'f');
+  for (const b of kept) wispSendData(id, b, 'f');
 }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -344,7 +351,7 @@ async function handle(op) {
         wispSend(0x01, sid, c, 'p');
       }
       st.real = true;
-      wispSend(0x02, sid, data.slice(0, a1), 'p');
+      wispSend(0x02, sid, data.slice(0, a1), 'p');   // one datagram, never split
     }
     return finish(a1);
   }
@@ -359,7 +366,7 @@ async function handle(op) {
     if (s.via === 'o' && (!oldWs || oldWs.readyState !== 1)) { s.closed = true; rsync(a0, s); return finish(EPIPE); }
     const b = data.slice(0, Math.min(a1, data.length));
     if (s.tx) { s.txBytes += b.length; if (s.txBytes > TX_KEEP && !s.replaying) s.tx = null; else s.tx.push(b); }   // kept for a replay
-    if (!s.replaying) wispSend(0x02, a0, b, s.via);
+    if (!s.replaying) wispSendData(a0, b, s.via);
     return finish(b.length);
   }
   if (op === OP.RECV) {
