@@ -329,8 +329,10 @@ if [ \$link = 1 ]; then
   # tests replace getpwnam_r). Against a shared libc on Linux the program's copy wins; in this
   # static link both would collide -- first definition wins, and the program's objects come
   # before every library.
+  # --wrap=__main_void: constructors run once, before main, from libwali-farm's ctors.c; without
+  # it wasm-ld wraps every export to re-run them, so each thread start ran them all again.
   LINK=(-L$S/lib \${WALI_EXTRA_LDFLAGS:-} -nodefaultlibs
-    -Wl,--shared-memory,--import-memory,--export-memory,--max-memory=2147483648,-z,stack-size=8388608,--export-table,--growable-table,--allow-multiple-definition)
+    -Wl,--shared-memory,--import-memory,--export-memory,--max-memory=2147483648,-z,stack-size=8388608,--export-table,--growable-table,--allow-multiple-definition,--wrap=__main_void)
   # libffi is the sysroot's (WALI port, above), so no package's archives carry it: a program
   # linking a library that uses it (glib's gobject-query, via libgobject's fake .so, which holds
   # no record of its -lffi) gets it here -- an archive only contributes what something needs.

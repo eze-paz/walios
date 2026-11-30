@@ -1,0 +1,24 @@
+# walios farm: a program whose constructor must run exactly once, also after a thread starts
+# (the toolchain's ctors.c shim). Run it: it prints __CTOR_OK or __CTOR_BAD.
+pkgname=ctor-thread-test
+pkgver=1
+pkgrel=0
+pkgdesc="walios farm check: constructors run once, not per thread"
+url="https://github.com/eze-paz/walios"
+arch="all"
+license="MIT"
+options="!check"
+source="test.c"
+builddir="$srcdir"
+
+build() {
+	$CC $CFLAGS -pthread test.c -o ctor-thread-test
+}
+
+package() {
+	install -Dm755 ctor-thread-test "$pkgdir"/usr/bin/ctor-thread-test
+}
+
+sha512sums="
+843d9d6a447378d5eebda425bd34fcdd7f28855ec6bd328b61cee3e09a3c50286c213836c5413e9d55da4b49cd85a675cbfe2f83f43bd236c41c86081c2de5e6  test.c
+"

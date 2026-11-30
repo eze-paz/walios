@@ -596,7 +596,37 @@ function initOpfs() {
   opfsBr = { call, max: bdata.length };
   return opfsBr;
 }
-const inOpfs = (p) => opfsMount && (p === opfsMount || p.startsWith(opfsMount + '/'));
+// NETLINK_ROUTE, answered here (socket(AF_NETLINK, ..., NETLINK_ROUTE)): the one interface a
+// walios process has, loopback -- link "lo" (index 1, UP|LOOPBACK|RUNNING), 127.0.0.1/8 and
+// ::1/128. Dump requests (RTM_GETLINK, RTM_GETADDR, what musl's getifaddrs/if_nameindex send)
+// get the messages plus NLMSG_DONE in one datagram; anything else an NLMSG_ERROR (EOPNOTSUPP).
+function nlRouteReply(req) {
+  const rv = new DataView(req.buffer, req.byteOffset, req.byteLength);
+  const type = req.length >= 16 ? rv.getUint16(4, true) : 0, seq = req.length >= 16 ? rv.getUint32(8, true) : 0;
+  const fam = req.length >= 17 ? req[16] : 0, msgs = [];
+  const attr = (t, data) => { const b = new Uint8Array((4 + data.length + 3) & ~3); const v = new DataView(b.buffer); v.setUint16(0, 4 + data.length, true); v.setUint16(2, t, true); b.set(data, 4); return b; };
+  const msg = (mtype, body, flags) => { const b = new Uint8Array(16 + body.length); const v = new DataView(b.buffer);
+    v.setUint32(0, b.length, true); v.setUint16(4, mtype, true); v.setUint16(6, flags, true); v.setUint32(8, seq, true); b.set(body, 16); msgs.push(b); };
+  const u32 = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
+  const str = (s) => concatU8([te.encode(s), new Uint8Array(1)]);
+  if (type === 18) {                    // RTM_GETLINK -> RTM_NEWLINK lo
+    const ifi = new Uint8Array(16), v = new DataView(ifi.buffer); v.setUint16(2, 772, true); v.setInt32(4, 1, true); v.setUint32(8, 0x49, true);
+    msg(16, concatU8([ifi, attr(3, str('lo')), attr(4, u32(65536)), attr(1, new Uint8Array(6)), attr(2, new Uint8Array(6))]), 2);
+  } else if (type === 22) {             // RTM_GETADDR -> RTM_NEWADDR 127.0.0.1/8, ::1/128
+    const ifa = (family, plen) => { const b = new Uint8Array(8); b[0] = family; b[1] = plen; b[2] = 0x80; b[3] = 254; new DataView(b.buffer).setUint32(4, 1, true); return b; };
+    if (fam === 0 || fam === 2) { const ip = new Uint8Array([127, 0, 0, 1]); msg(20, concatU8([ifa(2, 8), attr(1, ip), attr(2, ip), attr(3, str('lo'))]), 2); }
+    if (fam === 0 || fam === 10) { const ip = new Uint8Array(16); ip[15] = 1; msg(20, concatU8([ifa(10, 128), attr(1, ip)]), 2); }
+  } else {                              // NLMSG_ERROR: -EOPNOTSUPP + the request's header
+    const e = new Uint8Array(4 + 16); new DataView(e.buffer).setInt32(0, -95, true); e.set(req.subarray(0, 16), 4); msg(2, e, 0);
+    return concatU8(msgs);
+  }
+  msg(3, u32(0), 2);                    // NLMSG_DONE
+  return concatU8(msgs);
+}
+// (always a boolean: with no mount, `opfsMount && ...` was undefined, and link()'s same-filesystem
+//  check `(f.br !== undefined) !== inOpfs(pb)` read false !== undefined as two filesystems --
+//  every hard link failed EXDEV in a kernel without an OPFS mount; Xvfb's lock file among them)
+const inOpfs = (p) => !!opfsMount && (p === opfsMount || p.startsWith(opfsMount + '/'));
 const opfsRel = (p) => p === opfsMount ? '' : p.slice(opfsMount.length + 1);
 function opfsPathOp(op, rel, rel2) {
   const br = initOpfs(); if (!br) return -E.NOSYS;
@@ -1114,6 +1144,20 @@ function fileWrite(f, pos, bytes) {
 
 // ================= global kernel state =================
 let nextPid = 100, syscallTotal = 0, procCount = 0;
+// The next free pid. Each run starts counting at 100 again, but processes from earlier runs live
+// on (anything started with &, the X server and window manager the display autostarts), and a
+// pid handed out twice overwrote the older process in `procs`: it vanished from ps, kill and
+// wait (the display test's "jwm running" check, 2026-11-30). Skip every pid still alive or
+// still to be reaped by its parent.
+function allocPid() {
+  for (;;) {
+    const p = nextPid++;
+    if (procs.has(p)) continue;
+    let held = false;
+    for (const Q of procs.values()) if ((Q.childTasks && Q.childTasks.has(p)) || (Q.reaped && Q.reaped.has(p))) { held = true; break; }
+    if (!held) return p;
+  }
+}
 // ---- walios monitor (stats every second while a run is live; the page draws it) ----
 // CPU: every process worker keeps its own guest-running time in its control block (see
 // CPU_ACC in wali-proc-worker.js); cpuLive holds the blocks being served right now, and a
@@ -3409,7 +3453,7 @@ class Process {
         else post('[host] wasi: fd 3 is already open, so no "/" preopen could be installed -- this program cannot open files by path\n', 2);
       } }
     this.cwd = { p: cwd || '/' };
-    this.pid = nextPid++;
+    this.pid = allocPid();
     this.startMs = Date.now();       // /proc/<pid>/stat starttime (execve keeps the old one: startProcess)
     this.heapBrk = 0;
     this.dlHandles = [];             // dlopen()'d side modules (wasm dynamic linking)
@@ -4191,7 +4235,7 @@ class Process {
         if (h.tfd) { const t = h.tfd; // timerfd: 8-byte expiration count (a blocking read waits in sysAsync)
           if (!t.count) return err(E.AGAIN);
           if (a[2] < 8) return err(E.INVAL);
-          S.i64(a[1], BigInt(t.count)); t.count = 0; return 8n; }
+          S.i64(a[1], BigInt(t.sem ? 1 : t.count)); t.count = t.sem ? t.count - 1 : 0; return 8n; }
         if (h.pty !== undefined) { const p = ptys.get(h.pty); const q = h.master ? p.toMaster : p.toSlave;
           if (!q.length) {
             if (!h.master && p.slaveEof) { p.slaveEof--; return 0n; } // ^D on an empty line = EOF
@@ -4207,6 +4251,11 @@ class Process {
         if (h.file && h.acc === 0) return err(E.BADF);   // O_RDONLY: was written anyway
         S.refresh();
         if (h.fusedev) { const r = fuseDevWrite(h.fusedev, S.u8.slice(a[1], a[1] + a[2])); return BigInt(r); }
+        if (h.tfd && h.tfd.efd) { // eventfd: an 8-byte value added to the counter, which wakes its readers
+          if ((a[2] | 0) < 8) return err(E.INVAL);
+          const v = Number(S.dv.getBigUint64(a[1], true)); if (v >= 2 ** 53) return err(E.INVAL);
+          h.tfd.count += v; if (v) { const w = h.tfd.waiters; h.tfd.waiters = []; for (const f of w) f('ev'); }
+          return 8n; }
         if (h.std !== undefined) { const sfd = h.std === 0 ? 1 : h.std; post(stdDec(sfd).decode(S.u8.slice(a[1], a[1] + a[2]), { stream: true }), sfd); return BigInt(a[2]); }
         if (h.snapdev) { const why = pySnapCapture(S, a[0], td.decode(S.u8.slice(a[1], a[1] + a[2]))); if (why) { if (pySnapDebug(S)) post('[snapshot] refused: ' + why + '\n', 2); return err(E.INVAL); } return BigInt(a[2]); }
         if (h.fifo) { if (fifoNoReader(h.fifo)) { postSignal(S, SIG.PIPE); return err(E.PIPE); } // no reader will ever come back: SIGPIPE (dfl kills) + EPIPE
@@ -4729,7 +4778,7 @@ class Process {
           }
           return err(E.NOSYS);
         }
-        const pid = nextPid++;
+        const pid = allocPid();
         const cfds = new Map([...S.fds].map(([k, v]) => { v.shared = true; return [k, { ...v }]; })); // both copies shared: closing one must not tear down the backing socket
         for (const v of cfds.values()) S.bumpFifo(v); // child inherits a ref on each pipe end
         // The child branch runs on the parent's state: chdir/sigaction/sigprocmask/umask
@@ -4924,6 +4973,14 @@ class Process {
         }
         return 0n; }
       case 'getitimer': { if (a[1]) { S.refresh(); S.wrItimer(a[1], a[0] | 0); } return 0n; }
+      // eventfd(initval, flags): a counter a write adds to and a read takes (all of it, or 1 with
+      // EFD_SEMAPHORE), waiting while it is 0 -- timerfd's machinery (count, waiters, read, poll/
+      // select/epoll readiness, close) without the timer. GLib's main loop wakes itself with one:
+      // ENOSYS sent it to a pipe and every GLib/GTK program printed a warning.
+      case 'eventfd': case 'eventfd2': { const fl = name === 'eventfd2' ? (a[1] | 0) : 0, g = S.allocFd();
+        S.fds.set(g, { tfd: { count: Number(a[0]) >>> 0, deadline: 0, intervalMs: 0, to: null, waiters: [], efd: true, sem: !!(fl & 1) },
+                       nonblock: !!(fl & 0x800), cloexec: !!(fl & 0x80000) });
+        return BigInt(g); }
       case 'timerfd_create': { const g = S.allocFd();
         S.fds.set(g, { tfd: { count: 0, deadline: 0, intervalMs: 0, to: null, waiters: [] }, nonblock: !!(a[1] & 0x800) });
         return BigInt(g); }
@@ -5132,6 +5189,10 @@ class Process {
       case 'socket': { const dom = a[0] & 0xff, type = a[1] & 0xff, proto = a[2] | 0, nonblock = !!(a[1] & 0x800), cx = !!(a[1] & 0x80000);
         // AF_UNIX stream sockets (and seqpacket, served as a stream): inside this kernel, see unixBind
         if (dom === 1 && (type === 1 || type === 5)) { const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, dom: 1, unix: true, nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
+        // NETLINK_ROUTE (AF_NETLINK=16): just enough for musl's getifaddrs/if_nameindex -- a dump
+        // of links and addresses (see nlRouteReply). It was ENOSYS: Xvfb, avahi-style tools and
+        // anything listing interfaces got none ("getifaddrs returns Function not implemented").
+        if (dom === 16 && proto === 0) { const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, nl: true, nlq: [], nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
         if (dom !== 2 && dom !== 10) return err(E.NOSYS);
         const br = initWisp();
         // ICMP: SOCK_RAW (rawhdr -> recv includes the IP header) or the unprivileged
@@ -5142,6 +5203,7 @@ class Process {
         const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, dom, nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
       case 'bind': { const h = S.fds.get(a[0]); if (!h || !h.sock) return err(E.BADF);
         if (h.sock.unix) return unixBind(S, h, a[1], a[2] >>> 0);
+        if (h.sock.nl) return 0n;   // netlink: any port id is fine, nothing else is on the bus
         S.refresh(); h.sock.bindAddr = readSockaddr(S, a[1]); return 0n; }
       case 'listen': { const h = S.fds.get(a[0]); if (!h || !h.sock) return err(E.BADF);
         if (h.sock.unix) { if (!h.sock.unixNode) return err(E.INVAL);
@@ -5217,6 +5279,12 @@ class Process {
           if (h.spair.wr.readers <= 0) { postSignal(S, SIG.PIPE); return err(E.PIPE); }
           h.spair.wr.chunks.push(payload); wakePipe(h.spair.wr); return BigInt(payload.length); }
         if (!h.sock) return err(E.BADF);
+        if (h.sock.nl) { S.refresh(); let req;   // a netlink request: its reply is queued for the next recv
+          if (name === 'sendmsg') { const M = S.msg, iov = S.rP(a[1] + M.iov), iovn = S.rP(a[1] + M.iovlen), parts = [];
+            for (let i = 0; i < iovn; i++) { const [p, l] = S.iovAt(iov, i); if (l) parts.push(S.u8.slice(p, p + l)); }
+            req = concatU8(parts); }
+          else req = S.u8.slice(a[1], a[1] + a[2]);
+          h.sock.nlq.push(nlRouteReply(req)); return BigInt(req.length); }
         if (h.sock.unix) return err(h.sock.dgram ? E.CONNREFUSED : 107);   // unconnected AF_UNIX: ENOTCONN
         const br = initWisp(); S.refresh(); let payload, dest = h.sock.dest;
         if (name === 'sendmsg') { const np = S.rP(a[1] + S.msg.name); if (np) dest = readSockaddr(S, np);
@@ -5260,6 +5328,14 @@ class Process {
           } else if (ctl) S.wP(a[1] + M.ctllen, 0);
           return BigInt(total); }
         if (!h.sock) return err(E.BADF);
+        if (h.sock.nl) { S.refresh();   // netlink: the queued reply, one datagram per call; nothing queued = EAGAIN
+          const q = h.sock.nlq; if (!q.length) return err(E.AGAIN);
+          const nla = (p, lp) => { if (!p) return; S.u8.fill(0, p, p + 12); S.dv.setUint16(p, 16, true); if (lp) S.i32(lp, 12); };   // sockaddr_nl, from the kernel (pid 0)
+          if (name === 'recvfrom') { const b = q.shift(); const n = Math.min(b.length, a[2] >>> 0); S.wbytes(a[1], b.subarray(0, n)); nla(a[4], a[5]); return BigInt(n); }
+          const b = q.shift(), iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); let off = 0;
+          for (let i = 0; i < iovn && off < b.length; i++) { const [p, l] = S.iovAt(iov, i); const k = Math.min(l, b.length - off); S.wbytes(p, b.subarray(off, off + k)); off += k; }
+          nla(S.rP(a[1] + S.msg.name), a[1] + S.msg.namelen); const M = S.msgCtl; if (S.rP(a[1] + M.ctl)) S.wP(a[1] + M.ctllen, 0);
+          return BigInt(off); }
         if (h.sock.unix) return h.nonblock ? err(E.AGAIN) : err(107);      // unconnected AF_UNIX: nothing will ever arrive
         if (h.sock.icmp) { const pg = h.sock.ping;   // reply synthesised locally once the relay confirms
           if (pg && pg.status === null) { const pk = initWisp().call(initWisp().OP.PINGPOLL, pg.id, 0, 0);  // self-drive (nonblock ping via poll)
@@ -5355,7 +5431,7 @@ class Process {
             const w = await S.sigRace(res => h.tfd.waiters.push(res));
             if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } }
           S.refresh(); if (a[2] < 8) return err(E.INVAL);
-          S.i64(a[1], BigInt(h.tfd.count)); h.tfd.count = 0; return 8n; }
+          S.i64(a[1], BigInt(h.tfd.sem ? 1 : h.tfd.count)); h.tfd.count = h.tfd.sem ? h.tfd.count - 1 : 0; return 8n; }
         // Blocking socket read: poll the WISP bridge with a signal race instead of a
         // frozen Atomics.wait, so ^C (SIGINT) can interrupt a stuck recv (e.g. telnet).
         if (h && h.sock && (h.sock.id || h.sock.icmp) && !h.nonblock) { const v = await S.sockWait(h); if (v !== null) return v; }
@@ -6354,7 +6430,7 @@ class Process {
         // (git-lfs too) hung. The child, like on Linux, is a copy of just the calling thread;
         // it rewinds through that thread's entry instead of _start (proc worker driveThread).
         if (!isMain) this.curTid = tid;   // the child inherits THIS thread's signal mask
-        const childPid = nextPid++;
+        const childPid = allocPid();
         const child = this.spawnForkChildMeta(childPid);
         const buf = Number(i64[KCTL.RET >> 3]);
         const sp = Number(i64[KCTL.ARGS >> 3]), tls = Number(i64[(KCTL.ARGS >> 3) + 1]);   // parent's stack pointer / TLS base (-1: not exported)
@@ -6809,7 +6885,7 @@ class Process {
       // this plain JS stack, before this process rewinds -- the copy is what makes it a
       // fork rather than a race. The child then runs as a concurrent task.
       this.inst.exports.asyncify_stop_unwind();
-      const childPid = nextPid++;
+      const childPid = allocPid();
       const child = this._spawnForkChildInProc(childPid);
       const ctask = child._driveInProc(true).then((r) => {
         const code = r.replaced !== undefined ? r.replaced : r.code;

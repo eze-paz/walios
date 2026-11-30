@@ -2,7 +2,7 @@
 # the mouse, clicks/keys and the frame rate on stdout. Built against the farm's sdl2.
 pkgname=sdl2-demo
 pkgver=1
-pkgrel=0
+pkgrel=1
 pkgdesc="SDL2 demo for walios (software rendering on the X display)"
 url="https://github.com/eze-paz/walios"
 arch="all"
@@ -15,6 +15,12 @@ builddir="$srcdir"
 build() {
 	# sdl2.pc's static libs name archives by full path as "-l/abs/libX11.a" (CMake): the path alone
 	$CC $CFLAGS demo.c $(pkg-config --cflags sdl2) $(pkg-config --static --libs sdl2 | sed 's#-l/#/#g') -o sdl2-demo
+	# SDL calls libX11 through its own table of function pointers (SDL_x11sym.h), some typed
+	# differently from libX11's definitions: a key event trapped in X11_DispatchEvent with
+	# "function signature mismatch" (2026-11-30, every build). binaryen's fpcast-emu, as for
+	# gtk3-hello.
+	"${TC:?}"/binaryen/bin/wasm-opt --fpcast-emu --pass-arg=max-func-params@32 -O2 sdl2-demo -o sdl2-demo.fpc || return 1
+	mv sdl2-demo.fpc sdl2-demo
 }
 
 package() {
