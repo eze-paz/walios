@@ -606,6 +606,15 @@ function initOpfs() {
   // kernel-internal reads) a call still waits as before.
   const SLOW_MARK = 0x7ea7;
   let inflight = null;                 // { key, prev, start, res } of the async request on the window
+  // A write-type op answered at once and done later (busy window) that FAILED: its errno, per open
+  // file, for that file's next write/truncate/close (and fsync, takeErr) -- what the port bridge
+  // does; close() reporting a deferred write error is what Linux does on network filesystems.
+  const ffErr = new Map();
+  const ffDone = (q) => (r) => {
+    if (r.res >= 0) return;
+    if ((q.op === OFS.WRITE || q.op === OFS.TRUNC) && !ffErr.has(q.a0)) ffErr.set(q.a0, r.res);
+    ffFailed(q.op, q.a0, r.res);
+  };
   const queue = [];                    // async requests waiting for the window
   const issue = (op, a0, a1, a2, bytes) => {
     if (bytes) bdata.set(bytes, 0);
@@ -656,7 +665,7 @@ function initOpfs() {
     while (!inflight && queue.length) {
       const q = queue.shift();
       if (opfsDead) { q.e.r = { res: -E.IO, aux: 0, data: EMPTY_U8 }; q.res(); continue; }
-      if (q.ff) q.e.then = (r) => { if (r.res < 0) ffFailed(q.op, q.a0, r.res); };
+      if (q.ff) q.e.then = ffDone(q);
       const prev = issue(q.op, q.a0, q.a1, q.a2, q.bytes);
       goAsync(q.e, prev, Date.now()).then(q.res);
     }
@@ -680,7 +689,7 @@ function initOpfs() {
       if (opfsDead) { q.e.r = { res: -E.IO, aux: 0, data: EMPTY_U8 }; q.res(); continue; }
       let res0; const p0 = new Promise((r) => { res0 = r; }); p0.then(q.res);
       inflight = { e: q.e, prev: issue(q.op, q.a0, q.a1, q.a2, q.bytes), start: Date.now(), res: res0 };
-      if (q.ff) q.e.then = (r) => { if (r.res < 0) ffFailed(q.op, q.a0, r.res); };
+      if (q.ff) q.e.then = ffDone(q);
       waitOne();
     }
   };
@@ -697,11 +706,20 @@ function initOpfs() {
       log.list.length = log.pos;   // diverged: forget the rest and ask from here
     }
     const ff = OPFS_FF[op];
+    if ((op === OFS.WRITE || op === OFS.TRUNC) && ffErr.has(a0)) {   // not performed: the file already lost a write
+      const r0 = { res: ffErr.get(a0), aux: 0, data: EMPTY_U8 }; ffErr.delete(a0);
+      if (log) { log.list.push({ key, r: r0 }); log.pos++; }
+      return r0;
+    }
+    // a CLOSE still closes the file on the bridge; it only REPORTS the deferred error
+    let over = null;
+    if (op === OFS.CLOSE && ffErr.has(a0)) { over = ffErr.get(a0); ffErr.delete(a0); }
+    const fin = (r) => over === null ? r : Object.assign({}, r, { res: over });
     if (inflight || queue.length) {
       if (canAsync && ff !== undefined) {   // a write-type op on a busy window: answered now, done in order (as the port bridge does)
         const e = { key, r: null };
         queue.push({ e, op, a0, a1, a2, bytes: bytes ? bytes.slice() : null, res: () => {}, ff: true });
-        const r = { res: typeof ff === 'function' ? ff(a0, a1, a2, bytes) : ff, aux: 0, data: EMPTY_U8 };
+        const r = fin({ res: typeof ff === 'function' ? ff(a0, a1, a2, bytes) : ff, aux: 0, data: EMPTY_U8 });
         e.r = r; log.list.push(e); log.pos++;   // a retry of this syscall replays it, never sends it twice
         opfsStat.queuedWrites++;
         return r;
@@ -732,10 +750,11 @@ function initOpfs() {
       Atomics.wait(ctl, 1, prev, 1000);
     }
     if (Date.now() - start > OPFS_GRACE_MS) opfsStat.blockedMs += Date.now() - start;
-    if (logIt) { logIt.r = answer(true); return logIt.r; }
-    return answer(false);
+    if (logIt) { logIt.r = fin(answer(true)); return logIt.r; }
+    return fin(answer(false));
   };
-  opfsBr = { call, max: bdata.length };
+  const takeErr = (id) => { const e = ffErr.get(id); if (e === undefined) return 0; ffErr.delete(id); return e; };
+  opfsBr = { call, max: bdata.length, takeErr };
   return opfsBr;
 }
 // NETLINK_ROUTE, answered here (socket(AF_NETLINK, ..., NETLINK_ROUTE)): the one interface a
@@ -4545,7 +4564,13 @@ class Process {
         S.fds.delete(a[0]); S.dirState.delete(a[0]);
         if (h.file && lockTab.has(h.file)) { const f0 = h.file, me = S.selfPid, ofd = h.off;
           lockDrop((f, l) => f === f0 && ((l.kind === 'posix' && l.owner === me) || (l.kind !== 'posix' && l.owner === ofd && !ofdLive(ofd)))); }
-        if (h.file && h.file.brId) opfsMaybeRelease(h.file);   // last fd gone -> give the OPFS lock back
+        if (h.file && h.file.brId) {
+          opfsMaybeRelease(h.file);   // last fd gone -> give the OPFS lock back
+          // a write answered before it was done (the bridge was busy) that then failed: close()
+          // reports it, as Linux does for network filesystems (fsync takes it the same way)
+          const br = initOpfs(), late = br && br.takeErr ? br.takeErr(h.file.brId) : 0;
+          if (late < 0) return err(ioErrno(late));
+        }
         return 0n; }
       case 'lseek': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         // /dev/null, /dev/zero and /dev/random seek to 0 on Linux (ssh appends to a known_hosts
@@ -6917,6 +6942,10 @@ class Process {
         S.pollTimers();
         if (S.shmAt.size) S.syncShm();
         S.sigDelivered = false;
+        // posix_spawn's import returns i32 (every other syscall's i64): any BigInt on its way out --
+        // an EINTR from a signal delivered first, an err() -- trapped the caller (Python's os.system /
+        // subprocess on the in-process engine: "Cannot convert a BigInt value to a number").
+        if (sysname === 'posix_spawn') return slow(a2).then((x) => typeof x === 'bigint' ? Number(x) : x);
         if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2)) || special || S.sig.pending.size || S.stopped || S._dead !== undefined || Date.now() - S.lastYield >= QUANTUM_MS) return slow(a2);
         let v;
         const slog = { list: [], pos: 0 };
@@ -7202,18 +7231,21 @@ class Process {
   }
 
   // posix_spawn(pathPtr, argvPtr, envpPtr, fdmapPtr, fdmapLen) -> pid | -errno, in-process.
+  // Plain numbers back, as the success path's pid: the import's result is i32, and an err() BigInt
+  // from an error path trapped the caller ("Cannot convert a BigInt value to a number": Python's
+  // os.system / subprocess on the in-process engine, i.e. Android, crashed instead of failing).
   async _posixSpawnInProc(a) {
     const [a0, a1, a2, a3, a4] = a;
     let path = '', av = [], ev = null; const spec = [];
     try {
       path = this.cstr(a0); av = this.rPtrArray(a1); ev = a2 ? this.rPtrArray(a2) : null;
       for (let k = 0; k < (a4 & 0xffff); k++) spec.push([this.r32(a3 + k * 8), this.r32(a3 + k * 8 + 4)]);
-    } catch (_) { return err(E.INVAL); }
+    } catch (_) { return Number(err(E.INVAL)); }
     const target = await resolveExec(path, av, this.cwd.p, this.modKey, 0);
-    if (!target || target.eacces) return err(target ? E.ACCES : E.NOENT);
+    if (!target || target.eacces) return Number(err(target ? E.ACCES : E.NOENT));
     let childFds;
     try { childFds = spawnFdTable(this.fds, spec); }
-    catch (e) { return err(e && e.badf ? E.BADF : E.INVAL); }
+    catch (e) { return Number(err(e && e.badf ? E.BADF : E.INVAL)); }
     const proc = new Process(target.key, target.argv, ev || this.env, childFds, this.cwd.p);
     if (this.cred) proc.cred = { ...this.cred };
     proc.umask = this.umask;
