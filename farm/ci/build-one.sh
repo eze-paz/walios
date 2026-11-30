@@ -114,6 +114,15 @@ emit() {  # status reason kind smoke
       sed -n "$(( n > 300 ? n - 300 : 1 )),$(( n - 1 ))p" "$c" | grep -v '^| ' | tail -n 40 | cut -c1-300 >> "$log"
     done
   fi
+  # waf (samba's talloc/tdb/tevent) says only "The configuration failed (complete log in
+  # .../bin/config.log)" -- R110's "Testing pyext configuration: Could not build python
+  # extensions" had no reason: the failed checks' own commands and errors, from that file.
+  if [ "$1" = fail ] && [ -n "${log:-}" ] && [ -d "${bdir:-/nonexistent}" ] && grep -q 'The configuration failed' "$log" 2>/dev/null; then
+    find "$bdir" -path '*/bin/config.log' -type f 2>/dev/null | head -2 | while read -r c; do
+      echo "farm: waf ${c#"$bdir"/}, its last lines:" >> "$log"
+      grep -v '^\s*$' "$c" | tail -n 80 | cut -c1-400 >> "$log"
+    done
+  fi
   # libtoolize that saw no LT_INIT (nor AC_CONFIG_AUX_DIR) in a configure.ac that has both
   # (libnl3, gnutls since R46, with Alpine's libtool 2.6.2 and autoconf 2.73): what it finds.
   if [ "$1" = fail ] && [ -n "${log:-}" ] && [ -d "${bdir:-/nonexistent}" ] && grep -q "Remember to add 'LT_INIT'" "$log" 2>/dev/null; then
