@@ -392,6 +392,21 @@ if [ \$link = 1 ]; then
   # unqualified-id"): they follow -x none.
   for a in "\${A[@]}"; do case "\$a" in -x*) A+=(-x none); break;; esac; done
   A+=("\${NEEDED[@]}")
+  # --whole-archive takes every member, the -shared link's __wali_needed record too ("The file
+  # was not recognized as a valid object file": mosquitto's libmosquitto_common.a, which its
+  # libmosquitto_common.so.1 link had overwritten, R111): such an archive goes in as a copy
+  # without the record (its needs are read above all the same).
+  wa=0; WT=""; B=()
+  for a in "\${A[@]}"; do
+    case "\$a" in -Wl,*--no-whole-archive*) wa=0;; -Wl,*--whole-archive*) wa=1;; esac
+    c=""
+    if [ \$wa = 1 ]; then case "\$a" in *.a|*.so|*.so.*)
+      if [ -f "\$a" ] && $L/llvm-ar t "\$a" 2>/dev/null | grep -qx __wali_needed; then
+        [ -n "\$WT" ] || WT=\$(mktemp -d); c="\$WT/\${#B[@]}-\${a##*/}"
+        cp -f "\$a" "\$c" && $L/llvm-ar d "\$c" __wali_needed || c=""
+      fi;; esac; fi
+    B+=("\${c:-\$a}")
+  done; A=("\${B[@]}")
   if [ \${#G[@]} -gt 0 ]; then
     # With the overlay group first; if anything in it breaks the link, the same link without
     # it (and that attempt's own errors are what the caller sees). When that fails too, the

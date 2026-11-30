@@ -127,8 +127,10 @@ emit() {  # status reason kind smoke
   # extensions" had no reason: the failed checks' own commands and errors, from that file.
   if [ "$1" = fail ] && [ -n "${log:-}" ] && [ -d "${bdir:-/nonexistent}" ] && grep -q 'The configuration failed' "$log" 2>/dev/null; then
     find "$bdir" -path '*/bin/config.log' -type f 2>/dev/null | head -2 | while read -r c; do
-      echo "farm: waf ${c#"$bdir"/}, its last lines:" >> "$log"
-      grep -v '^\s*$' "$c" | tail -n 80 | cut -c1-400 >> "$log"
+      # its failed checks: the compiler/linker errors ("err:") and waf's verdict on them, with the
+      # commands before them (R111: the last 80 lines were only the config.h it wrote after)
+      echo "farm: waf ${c#"$bdir"/}, its failed checks:" >> "$log"
+      grep -v '^\s*$' "$c" | grep -B14 -A3 -E '^err:|Test does not build|returned [1-9]|^from .*: ' | grep -v '^#define\|^/\* #undef' | tail -n 90 | cut -c1-400 >> "$log"
     done
   fi
   # libtoolize that saw no LT_INIT (nor AC_CONFIG_AUX_DIR) in a configure.ac that has both
@@ -406,10 +408,11 @@ done
 # libtool: No such file" (R85). Symlinked like the lib dirs above.
 # Apache's (rules.mk, config_vars.mk at /usr/share/apache2/build): apache-mod-fcgid "rules.mk:
 # No such file" (R85). And com_err's et/ awk scripts, which the overlay's compile_et reads from
-# /usr/share/et (krb5, R85).
+# /usr/share/et (krb5, R85); mk_cmds's ct_c.awk/ct_c.sed in /usr/share/ss (krb5's kadmin_ct.c, R111:
+# "Couldn't find mk_cmds's template files").
 # Where the runner has the directory itself (its image ships Ubuntu's apache2, without the
 # -dev build/ dir: mod_fcgid still found no rules.mk, R86), the overlay's entries go into it.
-for d in "$OVERLAY"/usr/share/build-*/ "$OVERLAY"/usr/share/apache2/ "$OVERLAY"/usr/share/et/; do
+for d in "$OVERLAY"/usr/share/build-*/ "$OVERLAY"/usr/share/apache2/ "$OVERLAY"/usr/share/et/ "$OVERLAY"/usr/share/ss/; do
   [ -d "$d" ] || continue; n=${d#"$OVERLAY"/usr/}; n=${n%/}
   if [ ! -e "/usr/$n" ]; then sudo -n ln -s "$OVERLAY/usr/$n" "/usr/$n" 2>/dev/null && echo "farm: /usr/$n -> overlay" >> "$log"
   else for c in "$d"*; do [ -e "$c" ] || continue; m=$n/${c##*/}
