@@ -926,7 +926,7 @@ async function serve(C, op) {
     // test hook: n host round trips in a row, each bounded by ms (what a path lookup through
     // the live cloud listing does, one per directory), then EIO; sleep: plain waits instead (a
     // slow browser call that does settle, late)
-    : (debugHostWaits && rel.includes(debugHostWaits.rel)) ? ((h) => { if (h.once) debugHostWaits = null; return (async () => { C.phase = 'debug host waits'; for (let i = 0; i < h.n; i++) { if (h.sleep) await new Promise((r) => setTimeout(r, h.ms)); else await askHost(C, 'debug-wait', { i }, h.ms); } finish(C, EIO, 0); })(); })(debugHostWaits)
+    : (debugHostWaits && rel.includes(debugHostWaits.rel)) ? (async () => { C.phase = 'debug host waits'; for (let i = 0; i < debugHostWaits.n; i++) { if (debugHostWaits.sleep) await new Promise((r) => setTimeout(r, debugHostWaits.ms)); else await askHost(C, 'debug-wait', { i }, debugHostWaits.ms); } finish(C, EIO, 0); })()
     : null;
   // OPEN and RENAME may download a cloud-only file first (bounded by DOWNLOAD_MS inside).
   const budget = (op === OP.OPEN || op === OP.RENAME) ? DOWNLOAD_MS + BUDGET_MS : BUDGET_MS;
@@ -1653,7 +1653,7 @@ self.onmessage = async (ev) => {
   if (m.t === 'dl-budget') { dlBudget = m.budget || null; return; }
   if (m.t === 'debug-eio') { debugEio = m.rel ? String(m.rel) : ''; return; }
   if (m.t === 'debug-nomove') { debugNoMove = !!m.on; return; }
-  if (m.t === 'debug-hostwaits') { debugHostWaits = m.rel ? { rel: String(m.rel), n: m.n | 0, ms: +m.ms || 1000, sleep: !!m.sleep, once: !!m.once } : null; if (m.budgetMs > 0) BUDGET_MS = m.budgetMs | 0; return; }
+  if (m.t === 'debug-hostwaits') { debugHostWaits = m.rel ? { rel: String(m.rel), n: m.n | 0, ms: +m.ms || 1000, sleep: !!m.sleep } : null; if (m.budgetMs > 0) BUDGET_MS = m.budgetMs | 0; return; }
   if (m.t === 'debug-stall') { debugStall = m.rel ? String(m.rel) : ''; if (m.budgetMs > 0) BUDGET_MS = m.budgetMs | 0; return; }
   // Fire the pending change batch NOW instead of waiting out the 250ms debounce,
   // then ack. The walios() tool sends this on the guest's exit so every write is
