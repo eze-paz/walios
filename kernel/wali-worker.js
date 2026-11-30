@@ -872,6 +872,9 @@ function opfsHandle(f, create, excl) { // lazily open the per-file bridge handle
       // That used to print the cloud message below, and a whole git repo "became not a
       // repository" over it.
       if (r.res === -16) post('walios: /' + f.br + ' is locked (open in another tab or by the app) - EBUSY; retry once it is closed there\n', 2);
+      // EROFS: a write outside the folders the chat may write in (multi-folder scope, the desktop's
+      // read-only /mnt). The program already says "Read-only file system"; nothing about Dropbox.
+      else if (r.res === -30) {}
       else post('walios: /' + f.br + ' is in Dropbox but could not be downloaded (errno '
            + (-r.res) + ') - it is NOT empty; open sandpie in this browser to refresh the connection\n', 2);
     }
@@ -7874,6 +7877,13 @@ self.onmessage = async (ev) => {
 
     if (m.opfs) {
       opfsMount = norm(m.opfs, '/'); mkdirp(opfsMount); mountSetOpfs(opfsMount);
+      // Hidden directories of the mount (m.opfsHidden, e.g. ['.mnt']: the desktop's whole-PC view,
+      // which the run links at /mnt): they resolve and list their own contents, but never show in
+      // the mount root's listing, so find / grep -r / du / git from /root never walk into them.
+      for (const h of (Array.isArray(m.opfsHidden) ? m.opfsHidden : [])) {
+        const hp = opfsMount + '/' + String(h).replace(/^\/+|\/+$/g, '');
+        if (hp !== opfsMount + '/' && !dirs.has(hp)) { dirs.set(hp, new Set()); dirTouch(hp); }
+      }
       post((opfsSab || opfsPort) ? `[host] OPFS lazily mounted at ${opfsMount}${opfsPort ? ' (message bridge)' : ''}\n` : `[host] OPFS requested but no opfs bridge; ${opfsMount} is RAM-only\n`, 2);
     }
     manifest = m.manifest || {};
