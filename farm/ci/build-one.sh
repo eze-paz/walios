@@ -390,9 +390,18 @@ done
 # Apache's (rules.mk, config_vars.mk at /usr/share/apache2/build): apache-mod-fcgid "rules.mk:
 # No such file" (R85). And com_err's et/ awk scripts, which the overlay's compile_et reads from
 # /usr/share/et (krb5, R85).
+# Where the runner has the directory itself (its image ships Ubuntu's apache2, without the
+# -dev build/ dir: mod_fcgid still found no rules.mk, R86), the overlay's entries go into it.
 for d in "$OVERLAY"/usr/share/build-*/ "$OVERLAY"/usr/share/apache2/ "$OVERLAY"/usr/share/et/; do
   [ -d "$d" ] || continue; n=${d#"$OVERLAY"/usr/}; n=${n%/}
-  [ -e "/usr/$n" ] || { sudo -n ln -s "$OVERLAY/usr/$n" "/usr/$n" 2>/dev/null && echo "farm: /usr/$n -> overlay" >> "$log"; }
+  if [ ! -e "/usr/$n" ]; then sudo -n ln -s "$OVERLAY/usr/$n" "/usr/$n" 2>/dev/null && echo "farm: /usr/$n -> overlay" >> "$log"
+  else for c in "$d"*; do [ -e "$c" ] || continue; m=$n/${c##*/}
+    [ -e "/usr/$m" ] || { sudo -n ln -s "$c" "/usr/$m" 2>/dev/null && echo "farm: /usr/$m -> overlay" >> "$log"; }; done; fi
+done
+# Alpine's system groups, which recipes name in install -g (apache2: "install: invalid group
+# 'wheel'" stopped its package() before the MPMs and conf, R85/R86).
+for g in wheel abuild adm dialout audio video netdev; do
+  getent group "$g" >/dev/null || sudo -n groupadd -r "$g" 2>/dev/null || true
 done
 # Deps' headers at their Alpine path, where the host has none: configures that test the file
 # with the shell, not the compiler -- ngx_brotli's /usr/include/brotli/encode.h, nsd's
