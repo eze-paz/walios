@@ -448,6 +448,9 @@ const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK
 const hi32 = (v) => (typeof v === 'number' && v >= 2147483648) ? Math.floor(v / 4294967296) : 0;
 const auxBig = (r) => r.auxh ? (r.aux >>> 0) + r.auxh * 4294967296 : r.aux;
 class NeedAsync extends Error { constructor(promise) { super('need-async'); this.promise = promise; } }
+// The replay log's key for a call: cheap (no copy of the data), enough to recognise the same call
+// at the same place of the same syscall's re-run.
+const replayKey = (op, a0, a1, a2, bytes) => op + ',' + a0 + ',' + a1 + ',' + a2 + ',' + (bytes ? bytes.length : -1);
 const bridgeCache = new Map();          // key -> { res, aux, data }, consumed by the retry that finds it
 let bridgeSeq = 0;
 const EMPTY_U8 = new Uint8Array(0);
@@ -489,14 +492,13 @@ function portBridge(port, name, fireAndForget, probes) {
     const log = name === 'opfs' ? opfsSysLog : null;
     let lkey = '';
     if (log) {
-      lkey = bridgeKey(name, op, a0, a1, a2, bytes);
+      lkey = replayKey(op, a0, a1, a2, bytes);
       if (log.pos < log.list.length) {
         const e = log.list[log.pos];
         if (e.key === lkey && e.r) { log.pos++; return e.r; }
         log.list.length = log.pos;
       }
     }
-    const logged = (r) => { if (log) { log.list.push({ key: lkey, r }); log.pos++; } return r; };
     const ff = fireAndForget[op];
     if (ff !== undefined) {
       // Answered at once (the syscall cannot wait here), so a failure only shows up when the
@@ -506,7 +508,7 @@ function portBridge(port, name, fireAndForget, probes) {
       // file returns the error (close() reporting a deferred write error is what Linux does on
       // network filesystems), and the guest's stderr gets one loud line at once.
       const handleOp = name === 'opfs' && (op === OFS.WRITE || op === OFS.TRUNC || op === OFS.CLOSE);
-      if (handleOp && ffErr.has(a0)) { const e = ffErr.get(a0); ffErr.delete(a0); return logged({ res: e, aux: 0, data: EMPTY_U8 }); }
+      if (handleOp && ffErr.has(a0)) { const e = ffErr.get(a0); ffErr.delete(a0); const r0 = { res: e, aux: 0, data: EMPTY_U8 }; if (log) { log.list.push({ key: lkey, r: r0 }); log.pos++; } return r0; }
       send(op, a0, a1, a2, bytes).then((m) => {
         const r = m.res | 0;
         if (r >= 0 || name !== 'opfs') return;
@@ -514,7 +516,9 @@ function portBridge(port, name, fireAndForget, probes) {
         ffFailed(op, a0, r);
       });
       if (handleOp && op === OFS.CLOSE) ffErr.delete(a0);
-      return logged({ res: typeof ff === 'function' ? ff(a0, a1, a2, bytes) : ff, aux: 0, data: EMPTY_U8 });
+      const r1 = { res: typeof ff === 'function' ? ff(a0, a1, a2, bytes) : ff, aux: 0, data: EMPTY_U8 };
+      if (log) { log.list.push({ key: lkey, r: r1 }); log.pos++; }
+      return r1;
     }
     const key = bridgeKey(name, op, a0, a1, a2, bytes);
     if (probes && probes[op] !== undefined) {
@@ -530,7 +534,8 @@ function portBridge(port, name, fireAndForget, probes) {
     if (hit) {
       bridgeCache.delete(key);
       if (probes) for (const pk of probed.keys()) if (pk.startsWith(name + '|') && pk.split('|')[2] === String(a0 | 0)) probed.delete(pk);
-      return logged(hit);
+      if (log) { log.list.push({ key: lkey, r: hit }); log.pos++; }
+      return hit;
     }
     if (log) { const e = { key: lkey, r: null }; log.list.push(e); throw new NeedAsync(send(op, a0, a1, a2, bytes).then((m) => { e.r = unpack(m); })); }
     throw new NeedAsync(send(op, a0, a1, a2, bytes).then((m) => { bridgeCache.set(key, unpack(m)); }));
@@ -685,7 +690,7 @@ function initOpfs() {
     const log = canAsync ? opfsSysLog : null;
     // Replay: the n-th call of this syscall's run is the n-th call of its first run (handlers are
     // deterministic up to their bridge answers); the key guards that.
-    const key = log ? bridgeKey('opfs', op, a0, a1, a2, bytes) : '';
+    const key = log ? replayKey(op, a0, a1, a2, bytes) : '';
     if (log && log.pos < log.list.length) {
       const e = log.list[log.pos];
       if (e.key === key && e.r) { log.pos++; return e.r; }
