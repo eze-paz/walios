@@ -1558,6 +1558,30 @@ index 00000000..f76d4d74
 +
 +//go:wasmimport wali SYS_sched_yield
 +func sched_yield() int64
+diff --git a/src/runtime/mcache.go b/src/runtime/mcache.go
+index 82872f14..46f46b9f 100644
+--- a/src/runtime/mcache.go
++++ b/src/runtime/mcache.go
+@@ -158,6 +158,9 @@ func getMCache(mp *m) *mcache {
+ // Must run in a non-preemptible context since otherwise the owner of
+ // c could change.
+ func (c *mcache) refill(spc spanClass) {
++	if GOOS == "linux" && GOARCH == "wasm" {
++		wasmPreemptCheck()
++	}
+ 	// Return the current cached span to the central lists.
+ 	s := c.alloc[spc]
+ 
+@@ -240,6 +243,9 @@ func (c *mcache) refill(spc spanClass) {
+ 
+ // allocLarge allocates a span for a large object.
+ func (c *mcache) allocLarge(size uintptr, noscan bool) *mspan {
++	if GOOS == "linux" && GOARCH == "wasm" {
++		wasmPreemptCheck()
++	}
+ 	if size+pageSize < size {
+ 		throw("out of memory")
+ 	}
 diff --git a/src/runtime/mem_linux.go b/src/runtime/mem_linux.go
 index ce255376..eb10988c 100644
 --- a/src/runtime/mem_linux.go
@@ -2054,7 +2078,7 @@ index fdbeba70..fe66985a 100644
  package runtime
  
 diff --git a/src/runtime/proc.go b/src/runtime/proc.go
-index b8d4d150..5ecbc43e 100644
+index b8d4d150..18dbf367 100644
 --- a/src/runtime/proc.go
 +++ b/src/runtime/proc.go
 @@ -3429,6 +3429,23 @@ top:
@@ -2081,6 +2105,66 @@ index b8d4d150..5ecbc43e 100644
  	// Try to schedule the trace reader.
  	if traceEnabled() || traceShuttingDown() {
  		gp := traceReader()
+@@ -5031,6 +5048,11 @@ func exitsyscall() {
+ 		// so okay to clear syscallsp.
+ 		gp.syscallsp = 0
+ 		gp.m.locks--
++		if GOOS == "linux" && GOARCH == "wasm" {
++			// no sysmon: a goroutine that only makes quick syscalls (writing a large reply into
++			// a socket that never blocks) is preempted here too
++			wasmPreemptCheck()
++		}
+ 		if gp.preempt {
+ 			// Restore the preemption request in case we cleared it in newstack.
+ 			gp.stackguard0 = stackPreempt
+@@ -6914,6 +6936,47 @@ func preemptall() bool {
+ // The actual preemption will happen at some point in the future
+ // and will be indicated by the gp->status no longer being
+ // Grunning
++// linux/wasm has no sysmon, which elsewhere preempts a goroutine that has run for
++// forcePreemptNS. The program is single-threaded and has no signals either, so a goroutine
++// that computes without blocking (encoding a large JSON reply, say) used to keep every other
++// goroutine -- and the network poll in findRunnable -- off the CPU until it finished: one
++// recursive rclone rc listing froze every other rc request for seconds to minutes. The
++// allocation slow path calls this (mcache refill and large allocations: every few KB of
++// allocation), and so does the end of every syscall (a goroutine writing a large reply into a
++// socket that never blocks); every 16th call it reads the clock and, if the current goroutine
++// has had the P for forcePreemptNS, asks for its preemption exactly as preemptone does. newstack honours the
++// request at the next function prologue that may preempt; releasem re-arms it after mallocgc.
++var wasmPreempt struct {
++	n    uint32
++	tick uint32
++	when int64
++}
++
++//go:nosplit
++func wasmPreemptCheck() {
++	wasmPreempt.n++
++	if wasmPreempt.n&15 != 0 {
++		return
++	}
++	mp := getg().m
++	gp := mp.curg
++	pp := mp.p.ptr()
++	if gp == nil || pp == nil {
++		return
++	}
++	now := nanotime()
++	if pp.schedtick != wasmPreempt.tick {
++		wasmPreempt.tick = pp.schedtick
++		wasmPreempt.when = now
++		return
++	}
++	if now-wasmPreempt.when >= forcePreemptNS {
++		wasmPreempt.when = now
++		gp.preempt = true
++		gp.stackguard0 = stackPreempt
++	}
++}
++
+ func preemptone(pp *p) bool {
+ 	mp := pp.m.ptr()
+ 	if mp == nil || mp == getg().m {
 diff --git a/src/runtime/retry.go b/src/runtime/retry.go
 index 2e2f813b..c5bd89c1 100644
 --- a/src/runtime/retry.go

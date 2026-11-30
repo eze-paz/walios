@@ -85,6 +85,7 @@ const S = (C, rel) => { const scope = C.scope; const r = String(rel || '').repla
 let debugStall = '';                          // test hook, see 'debug-stall'
 let debugNoMove = false;                      // test hook: behave like a browser without handle.move()
 let debugEio = '';                            // test hook, see 'debug-eio'
+let debugHostWaits = null;                    // test hook, see 'debug-hostwaits'
 // Budgets can be shortened by the spawner (tests); prod uses the defaults below.
 let BUDGET_MS = 30000;                        // any request that is not downloading cloud bytes
 const DOWNLOAD_MS = 300000;                   // pulling one cloud-only file down (large file, slow link)
@@ -571,8 +572,16 @@ function sharedForget(rel) {
 }
 // A round trip to the host (sandpie-worker.js 'host-req'); null on timeout or no host answer.
 const hostWaits = new Map(); let hostSeq = 0;
+// Never past the request's own budget (C.deadline, set by serve): one request can ask the host
+// several times in a row (a cloud listing per directory of a path), and each wait had its own
+// bound under the watchdog's but their SUM did not -- one slow host (an rclone rcd busy with a
+// big listing) then tripped the watchdog, which poisoned the channel and retired the kernel.
+// Now the request runs out of budget by itself: null here, EIO/degraded from handle(), and the
+// channel stays healthy.
 function askHost(C, kind, data, ms) {
   const id = ++hostSeq;
+  if (C && C.deadline) ms = Math.min(ms, C.deadline - Date.now());
+  if (!(ms > 0)) return Promise.resolve(null);
   return new Promise((resolve) => {
     const t = setTimeout(() => { hostWaits.delete(id); resolve(null); }, ms);
     hostWaits.set(id, (payload) => { clearTimeout(t); hostWaits.delete(id); resolve(payload); });
@@ -913,16 +922,24 @@ async function serve(C, op) {
   C.phase = OP_NAME[op] || ('op ' + op); C.phaseRel = rel;
   // Test hook (tests/walios/e2e-android-mode.mjs): a WRITE to a matching path fails with EIO.
   if (debugEio && op === OP.WRITE && rel.includes(debugEio)) return finishNow(C, EIO, 0);
-  const work = (debugStall && rel.includes(debugStall)) ? new Promise(() => { C.phase = 'debug stall'; }) : null;
+  const work = (debugStall && rel.includes(debugStall)) ? new Promise(() => { C.phase = 'debug stall'; })
+    // test hook: n host round trips in a row, each bounded by ms (what a path lookup through
+    // the live cloud listing does, one per directory), then EIO; sleep: plain waits instead (a
+    // slow browser call that does settle, late)
+    : (debugHostWaits && rel.includes(debugHostWaits.rel)) ? (async () => { C.phase = 'debug host waits'; for (let i = 0; i < debugHostWaits.n; i++) { if (debugHostWaits.sleep) await new Promise((r) => setTimeout(r, debugHostWaits.ms)); else await askHost(C, 'debug-wait', { i }, debugHostWaits.ms); } finish(C, EIO, 0); })()
+    : null;
   // OPEN and RENAME may download a cloud-only file first (bounded by DOWNLOAD_MS inside).
   const budget = (op === OP.OPEN || op === OP.RENAME) ? DOWNLOAD_MS + BUDGET_MS : BUDGET_MS;
   const t0 = Date.now();
+  C.deadline = t0 + budget - 2000;   // askHost's waits end before the watchdog does
   let timer;
+  const job = (work || handle(C, op)).then(() => 'ok', () => 'ok');
   const r = await Promise.race([
-    (work || handle(C, op)).then(() => 'ok', () => 'ok'),
+    job,
     new Promise((res) => { timer = setTimeout(() => res('timeout'), budget); }),
   ]);
   clearTimeout(timer);
+  C.deadline = 0;
   const ms = Date.now() - t0;
   if (r === 'timeout') {
     const stuck = { t: 'stuck', op: OP_NAME[op] || op, phase: C.phase, rel: C.phaseRel, ms };
@@ -932,6 +949,10 @@ async function serve(C, op) {
     closeChannelIds(C);
     try { console.error('[opfs-worker] request stalled; channel poisoned:', stuck); } catch {}
     post(C, stuck);
+    // Poisoned only while the stalled request can still write into this channel's window: once
+    // it settles after all (a slow browser call, not a hung one), nothing stale is left and the
+    // channel serves again. The host hears it ('recovered') and need not retire the kernel.
+    job.then(() => { if (C.closed || !C.poisoned) return; C.poisoned = false; post(C, { t: 'recovered', op: stuck.op, rel: stuck.rel, ms: Date.now() - t0 }); });
   } else if (ms > 5000) {
     post(C, { t: 'slow', op: OP_NAME[op] || op, phase: C.phase, rel: C.phaseRel, ms });
   }
@@ -1632,6 +1653,7 @@ self.onmessage = async (ev) => {
   if (m.t === 'dl-budget') { dlBudget = m.budget || null; return; }
   if (m.t === 'debug-eio') { debugEio = m.rel ? String(m.rel) : ''; return; }
   if (m.t === 'debug-nomove') { debugNoMove = !!m.on; return; }
+  if (m.t === 'debug-hostwaits') { debugHostWaits = m.rel ? { rel: String(m.rel), n: m.n | 0, ms: +m.ms || 1000, sleep: !!m.sleep } : null; if (m.budgetMs > 0) BUDGET_MS = m.budgetMs | 0; return; }
   if (m.t === 'debug-stall') { debugStall = m.rel ? String(m.rel) : ''; if (m.budgetMs > 0) BUDGET_MS = m.budgetMs | 0; return; }
   // Fire the pending change batch NOW instead of waiting out the 250ms debounce,
   // then ack. The walios() tool sends this on the guest's exit so every write is

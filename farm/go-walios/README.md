@@ -25,6 +25,12 @@ rclone (farm/go-walios/rclone): v1.76.0 trimmed to the dropbox, http and local b
 set equal its linux/amd64 one). 2026-11-27: version, lsf, copy, cat on local files and an
 HTTPS http remote pass on both engines; the dropbox backend reaches the API. Needed a runtime
 change: wasm has no sysmon, so findRunnable polls the network every 10 ms itself.
+2026-11-30: no sysmon also meant no preemption: a goroutine that computes without blocking
+(rclone encoding a 39 MB rc reply) held the only P and every other goroutine -- the rc server's
+other requests too -- waited for it (rc/noop p90 2.6 s, max 6.6 s during a 220k-entry recursive
+list). The allocation slow path and every syscall exit now check the clock (every 16th call) and
+request preemption after 10 ms, as sysmon would: p90 154 ms, max 1.3 s, the listing itself faster
+(29 s vs 41 s). runtime/proc.go wasmPreemptCheck.
 
 Not yet: os/exec (no vfork), signals, structs with pointers (iovec, msghdr: walios reads
 4-byte pointers; Go writes 8), x/sys/unix for linux/wasm (rclone needs it).

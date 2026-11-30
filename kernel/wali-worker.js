@@ -1669,31 +1669,70 @@ const daemonSids = new Set();
 const AUTOSTART_MS = 30000;
 let autostartNextPid = 1 << 21;            // own pid range: a run resets nextPid, the session outlives runs
 const isDaemon = (P) => !!(P.daemon || daemonSids.has(P.sid));
+// Entry fields: ports, paths, argv, env as before; need = a program that must be installed
+// (a manifest name, `apk add`ed lazily or not, or a file on /bin, /usr/bin, /usr/local/bin);
+// wait = ms a client waits for it to listen (default AUTOSTART_MS).
+// argv is exec'd the way execve would (PATH, the manifest, "#!" scripts): argv[0] may be a
+// package program (`rclone`), not only a busybox applet. It used to be started straight on
+// busybox, so ['rclone', 'rcd', ...] died at once with "rclone: applet not found" and only
+// `sh -c 'exec rclone ...'` worked.
 function autostartSet(list) {
   for (const e of Array.isArray(list) ? list : []) {
-    if (!e || !Array.isArray(e.argv)) continue;
+    if (!e || !Array.isArray(e.argv) || !e.argv.length) continue;
     const ports = (e.ports || []).map((x) => x | 0), paths = (e.paths || []).map(String);
     const old = autostarts.find((A) => A.ports.some((p) => ports.includes(p)) || A.paths.some((p) => paths.includes(p)));
-    const A = old || {}; Object.assign(A, { ports, paths, need: e.need || '', argv: e.argv.map(String), env: e.env || {} });
+    const A = old || {};
+    Object.assign(A, { ports, paths, need: e.need || '', argv: e.argv.map(String), env: e.env || {}, wait: e.wait > 0 ? +e.wait : AUTOSTART_MS });
+    if (old) { A.at = 0; A.fails = 0; }   // a changed entry may start again at once
     if (!old) autostarts.push(A);
   }
 }
 const autostartFor = (port, path) => autostarts.find((A) => port != null ? A.ports.includes(port) : A.paths.includes(path));
-const autostartReady = (A) => !!A && !!rootProc && (!A.need || !!manifest[A.need] || files.has('/usr/bin/' + A.need));
+// Installed = in the manifest (that includes `apk add`'s lazy "fetched on first run" entries),
+// or a real file (not the 16-byte '#!wali-manifest' PATH stub of a program the manifest lost).
+function pkgPresent(name) {
+  if (!name) return true;
+  if (manifest[name]) return true;
+  for (const d of ['/usr/local/bin/', '/usr/bin/', '/bin/']) { const f = files.get(d + name); if (f && f.sym === undefined && f.size > 16) return true; }
+  return false;
+}
+const autostartReady = (A) => !!A && !!rootProc && pkgPresent(A.need);
+// The program autostart runs: a busybox applet directly, anything else through `sh -c 'exec "$@"'`
+// so execve's own resolution picks it (a package's wasm, a script, a file on PATH).
+function autostartArgv(A) {
+  const a0 = A.argv[0];
+  if (!a0.includes('/') && manifest[a0] && manifest[a0] === manifest['busybox'] && !pkgAdded.has(a0)) return A.argv;
+  return ['sh', '-c', 'exec "$@"', 'sh', ...A.argv];
+}
 // true = its server is (now) starting: the caller should wait and try again
 function autostartKick(A) {
   if (!A || !autostartReady(A)) return false;
   const now = Date.now();
   if (A.pid && procs.has(A.pid)) return now < A.until;          // started, not listening yet
-  if (A.at && now - A.at < 5000) return false;                  // it just died: not in a loop
+  // It just died: not in a loop. The pause grows with each failure in a row (5 s .. 60 s).
+  if (A.at && now - A.at < Math.min(60000, 5000 * (1 << Math.min(4, Math.max(0, (A.fails || 1) - 1))))) return false;
   const env = (rootProc.env || []).filter((kv) => !Object.prototype.hasOwnProperty.call(A.env, kv.slice(0, kv.indexOf('='))))
     .concat(Object.entries(A.env).map(([k, v]) => k + '=' + v));
-  const P = new Process(rootProc.modKey, A.argv, env, new Map([[0, { devnull: true }], [1, { devnull: true }], [2, { devnull: true }]]), '/');
+  const P = new Process(manifest['busybox'] || rootProc.modKey, autostartArgv(A), env, new Map([[0, { devnull: true }], [1, { devnull: true }], [2, { devnull: true }]]), '/');
   procs.delete(P.pid); P.pid = autostartNextPid++; P.pgid = P.sid = P.pid; P.ppid = 0; procs.set(P.pid, P);
   P.daemon = true; daemonSids.add(P.pid);
-  A.pid = P.pid; A.at = now; A.until = now + AUTOSTART_MS;
-  P.run().then(() => daemonSids.delete(P.pid), () => daemonSids.delete(P.pid));
+  A.pid = P.pid; A.at = now; A.until = now + (A.wait || AUTOSTART_MS); A.starts = (A.starts || 0) + 1;
+  const done = (code) => {
+    daemonSids.delete(P.pid);
+    A.lastExit = { code: typeof code === 'number' ? code : -1, at: Date.now(), ms: Date.now() - now };
+    A.fails = Date.now() - now > 60000 ? 0 : (A.fails || 0) + 1;   // a long life resets the back-off
+    try { self.postMessage({ t: 'autostart-exit', ports: A.ports, paths: A.paths, argv: A.argv, code: A.lastExit.code, ms: A.lastExit.ms }); } catch (_) {}
+  };
+  P.run().then(done, () => done(-1));
   return true;
+}
+// Why a client of A's port was refused (for the host's 'refused' message).
+function autostartWhy(A) {
+  if (!A) return '';
+  if (!rootProc) return ' (its server autostarts after the kernel\'s first run)';
+  if (!pkgPresent(A.need)) return ' (its server needs ' + A.need + ', which is not installed: apk add it)';
+  if (A.lastExit) return ' (its server `' + A.argv.join(' ').slice(0, 80) + '` exited with code ' + A.lastExit.code + ' after ' + A.lastExit.ms + ' ms; it is not restarted for a few seconds)';
+  return '';
 }
 // The host end of a loopback connection (see 'tcp-open' in onmessage). up = page -> guest
 // server, down = guest server -> page; the guest side is exactly what accept() hands out.
@@ -1721,7 +1760,7 @@ function hostTcpOpen(mp, dport, t0) {
     setTimeout(() => hostTcpOpen(mp, dport, t0 || Date.now()), 100);
     return; }
   if (!L) {
-    try { mp.postMessage({ t: 'refused', why: 'nothing is listening on 127.0.0.1:' + dport }); mp.close(); } catch (_) {}
+    try { mp.postMessage({ t: 'refused', why: 'nothing is listening on 127.0.0.1:' + dport + autostartWhy(autostartFor(dport)) }); mp.close(); } catch (_) {}
     try { self.postMessage({ t: 'tcp-closed', dport }); } catch (_) {}   // the host counts opens and closes
     return; }
   const up = mkPipe(), down = mkPipe();
@@ -3320,6 +3359,14 @@ function hostcallReply(kid, reply) {
 // ---- WISP socket bridge: a sibling wisp-worker (spawned by the page) owns the
 // WebSocket; we share a SAB with it (set via the 'wisp-sab' message). ----
 let wisp = null, wispSab = null;
+// The kernel thread waits (Atomics.wait) for every WISP op it sends: how many, and how long it
+// was blocked, per op -- the 'kstats' reply carries it (a host can tell a kernel that is busy
+// waiting on its socket bridge from one that is busy running guests).
+const wispStat = { calls: 0, ms: 0, maxMs: 0, op: {}, fast: 0 };
+function wispStatAdd(op, ms) {
+  wispStat.calls++; wispStat.ms += ms; if (ms > wispStat.maxMs) wispStat.maxMs = ms;
+  const o = wispStat.op[op] || (wispStat.op[op] = { n: 0, ms: 0 }); o.n++; o.ms += ms;
+}
 function initWisp() {
   if (wisp) return wisp;
   if (wispPort) {
@@ -3332,13 +3379,34 @@ function initWisp() {
   }
   if (!wispSab) { post('[host] no WISP bridge (sockets unavailable)\n', 2); return { call: () => ({ res: -38, data: new Uint8Array(0) }), OP: {} }; }
   const sab = wispSab;
-  const ctl = new Int32Array(sab, 0, 8), wdata = new Uint8Array(sab, 32);
+  // A host that sized the SAB for it (32 + 64 KB + RBYTES) gets wisp-worker.js's readiness
+  // table at the tail: poll() on a socket then reads [id, state] there instead of waiting on a
+  // POLL round trip, which stopped this whole kernel thread for each socket polled (Go's
+  // netpoller polls every armed socket every 10 ms: ~2000 round trips/s, a third of the
+  // kernel's time, with 32 rclone listings open). Unknown slot -> the round trip, as before.
+  // Only when the worker has written the table's magic: an older wisp-worker.js given the big SAB
+  // uses all of it as its window, and a 64 KB window here would cut its larger reads short.
+  const RBYTES = 8 + 512 * 8, hasReady = sab.byteLength >= 32 + 65536 + RBYTES && Atomics.load(new Int32Array(sab, sab.byteLength - RBYTES, 2), 0) === 0x57524459;
+  const ctl = new Int32Array(sab, 0, 8), wdata = new Uint8Array(sab, 32, hasReady ? sab.byteLength - 32 - RBYTES : sab.byteLength - 32);
+  const rdy = hasReady ? new Int32Array(sab, sab.byteLength - RBYTES, RBYTES / 4) : null;
+  const fastPoll = (id) => {
+    if (!rdy || id <= 0 || Atomics.load(rdy, 0) !== 0x57524459) return -1;
+    const i = 2 + (id % 512) * 2;
+    if (Atomics.load(rdy, i) !== id) return -1;
+    const v = Atomics.load(rdy, i + 1);
+    return Atomics.load(rdy, i) === id ? v : -1;
+  };
   const call = (op, a0, a1, a2, bytes) => {
+    if (op === 5) { const v = fastPoll(a0); if (v >= 0) { wispStat.fast++; return { res: v, aux: 0, data: wdata }; } }
+    // never past the data window (a write() bigger than it threw a RangeError out of the
+    // syscall): a stream socket takes a partial write, the caller sends the rest
+    if (op === 2 && bytes && bytes.length > wdata.length) { bytes = bytes.subarray(0, wdata.length); a1 = bytes.length; }
     if (bytes) wdata.set(bytes, 0);
     ctl[2] = op; ctl[3] = a0 | 0; ctl[4] = a1 | 0; ctl[5] = a2 | 0;
-    const prev = Atomics.load(ctl, 1);
+    const prev = Atomics.load(ctl, 1), t0 = performance.now();
     Atomics.add(ctl, 0, 1); Atomics.notify(ctl, 0);
     while (Atomics.load(ctl, 1) === prev) Atomics.wait(ctl, 1, prev);
+    wispStatAdd(op, performance.now() - t0);
     return { res: ctl[6], aux: ctl[7], data: wdata };
   };
   wisp = { call, OP: { CONNECT: 1, SEND: 2, RECV: 3, CLOSE: 4, POLL: 5, UDP: 6, SENDTO: 7, RECVFROM: 8, LISTEN: 10, ACCEPT: 11, PING: 9, PINGPOLL: 12, SERIALCFG: 13, SIGNALS: 14, SERIALLIST: 15 } };
@@ -7763,6 +7831,9 @@ self.onmessage = async (ev) => {
   // with the page as the client end. Port messages: {t:'data', b:ArrayBuffer} both ways,
   // {t:'close'} page -> here, {t:'open'} / {t:'eof'} / {t:'refused'} here -> page.
   if (m.t === 'tcp-open') { hostTcpOpen(m.mp, m.dport | 0); return; }
+  // Kernel health on demand (the run's 1 s stats only flow while a run is going; a daemon
+  // between runs is invisible without this).
+  if (m.t === 'kstats') { let r; try { r = Object.assign(statsSnapshot(performance.now()), { wisp: wispStat, autostarts: autostarts.map((A) => ({ ports: A.ports, pid: A.pid && procs.has(A.pid) ? A.pid : 0, starts: A.starts || 0, lastExit: A.lastExit || null })) }); } catch (e) { r = { error: String(e) }; } self.postMessage(Object.assign(r, { t: 'kstats', id: m.id })); return; }
   if (m.t === 'fbuf-open') { hostFbufOpen(m.mp); return; }
   if (m.t === 'opfs-sab') { opfsSab = m.sab; return; }
   if (m.t === 'winsize') { if (m.rows) winRows = m.rows; if (m.cols) winCols = m.cols;
