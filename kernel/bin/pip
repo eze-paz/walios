@@ -1,0 +1,19 @@
+#!/bin/sh
+# pip -- python3's own pip. CPython ships it as a bundled wheel (ensurepip) but nothing
+# installed it, so `pip` and `pip3` were "not found" while `python3 -m ensurepip` worked.
+# Bootstrap it on first use (into this kernel's python, like any other install here), then
+# hand over. Also installed as pip3.
+# The guest runs as root in its own sandbox, so pip's "running as root" warning is noise; and
+# the kernel reports directories as owned by uid 1000, so pip disabled its cache with a
+# warning on every run. No cache, then (installs live in this conversation's kernel anyway),
+# unless the caller set one. Console scripts land in /py/bin, which is on PATH.
+export PIP_ROOT_USER_ACTION="${PIP_ROOT_USER_ACTION:-ignore}"
+[ -n "$PIP_CACHE_DIR" ] || export PIP_NO_CACHE_DIR=1
+if ! python3 -c 'import pip' >/dev/null 2>&1; then
+  python3 -m ensurepip --default-pip >/dev/null 2>&1 || {
+    echo "pip: could not install pip (python3 -m ensurepip failed):" >&2
+    python3 -m ensurepip --default-pip >&2
+    exit 1
+  }
+fi
+exec python3 -m pip "$@"

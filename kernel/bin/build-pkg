@@ -1,0 +1,201 @@
+#!/bin/sh
+# build-pkg <name> — best-effort in-tab build of an Alpine aport to a runnable wasm binary.
+# Fetches the APKBUILD (GitHub aports mirror), the source tarball (Alpine distfiles cache),
+# extracts it, builds with the in-tab clang (CC=cc) + make, installs to /bin/<name>.
+# Prints machine-readable sentinels the packages panel watches: __BP_OK__/__BP_FAIL__.
+pkg="$1"
+fail() { echo "!! $1"; echo "__BP_FAIL__ $pkg"; exit 1; }
+# There used to be an in-tab xz decoder here, built on demand from a seeded xzminidec.c.
+# It could never have worked: /usr/lib/xzminidec.c IS NOT SEEDED in this image (measured --
+# "ls: /usr/lib/xzminidec.c: No such file or directory"), so ensure_xz returned 1 every time
+# and every .tar.xz package died before extraction. expat, whose only source is a .tar.xz,
+# failed there.
+#
+# It was also unnecessary. busybox tar sniffs the magic and decompresses xz itself:
+# expat-2.8.4.tar.xz extracts with a plain `tar -xf`, measured. So extraction is wextract's
+# job for every format and this shells out to nothing.
+[ -n "$pkg" ] || { echo "usage: build-pkg <package>"; exit 2; }
+echo "== build-pkg $pkg =="
+work="/tmp/bp/$pkg"; rm -rf "$work"; mkdir -p "$work/src"; cd "$work" || fail "cannot cd $work"
+
+echo "-- fetching APKBUILD"
+repo=""
+for r in main community testing; do
+  if wfetch "https://raw.githubusercontent.com/alpinelinux/aports/master/$r/$pkg/APKBUILD" -O APKBUILD 2>/dev/null && grep -q "^pkgname=" APKBUILD 2>/dev/null; then repo="$r"; break; fi
+done
+[ -n "$repo" ] || fail "no APKBUILD for $pkg (searched main/community/testing)"
+echo "   found in $repo"
+
+# APKBUILD is shell: source it for pkgver + expanded source= list. Stub abuild helpers
+# so sourcing never executes a real build step or aborts.
+pkgname="$pkg"; pkgver=""; source=""
+for h in build package check prepare default_prepare msg msg2 subpackages; do eval "$h() { :; }"; done
+. ./APKBUILD 2>/dev/null || true
+echo "   $pkgname $pkgver"
+
+echo "-- fetching + extracting source"
+got=""
+for s in $source; do
+  url="${s##*::}"                              # strip "filename::" prefix if present
+  name="${s%%::*}"; [ "$name" = "$s" ] && name="${url##*/}"
+  # NOT "skip anything that is not http". The distfiles mirror is fetched BY NAME, so a
+  # source whose upstream URL uses another scheme is still perfectly gettable -- and figlet's
+  # APKBUILD points at ftp://ftp.figlet.org, which made this `continue` skip the package
+  # outright and report "no usable source tarball", as though the package did not exist.
+  # The scheme only decides whether the UPSTREAM fallback below is usable.
+  case "$url" in https://*|http://*) upstream_ok=1 ;; *) upstream_ok="" ;; esac
+  # .tar.bz2 was missing from this list, which is the whole reason pcre2 failed: its only
+  # source is a .tar.bz2, it was filtered out here, and the run ended at "no usable source
+  # tarball fetched/extracted" without ever attempting a download. Extraction itself was
+  # never the problem -- pcre2-10.48.tar.bz2 unpacks fine (measured).
+  case "$name" in *.tar.gz|*.tgz|*.tar.xz|*.tar.bz2|*.tbz2|*.tbz|*.tar) : ;; *) continue ;; esac
+  echo "   $name"
+  # Alpine's distfiles cache is reliable + CORS/proxy-friendly; upstream is the fallback.
+  #
+  # IT IS SHARDED BY RELEASE, which is easy to miss because "edge" holds current packages and
+  # looks like the whole mirror. It is not: a package whose version has not changed in years
+  # sits under the release it last shipped in. Measured, same host, same minute:
+  #     distfiles/edge/expat-2.8.4.tar.xz    -> 200
+  #     distfiles/edge/figlet-2.2.5.tar.gz   -> 404
+  #     distfiles/figlet-2.2.5.tar.gz        -> 404   (there is no flat layout)
+  #     distfiles/v3.20/figlet-2.2.5.tar.gz  -> 200
+  # So one prefix is not a mirror lookup, it is a guess -- and figlet, whose upstream is an
+  # ftp:// URL nothing here can fetch, is reachable only through the right shard.
+  got_it=""
+  for pre in edge v3.21 v3.20 v3.19; do
+    if wfetch "https://distfiles.alpinelinux.org/distfiles/$pre/$name" -O "src/$name" 2>/dev/null && [ -s "src/$name" ]; then
+      got_it=1; break
+    fi
+  done
+  if [ -n "$got_it" ]; then :
+  elif [ -n "$upstream_ok" ] && wfetch "$url" -O "src/$name" 2>/dev/null && [ -s "src/$name" ]; then :
+  else
+    echo "   !! could not fetch $name"
+    [ -n "$upstream_ok" ] || echo "      (upstream is $url -- not a scheme curl can fetch, and the distfiles mirror does not have this name)"
+    continue
+  fi
+  # Every compressed form goes through the same path: wextract lets tar sniff the magic.
+  if wextract "src/$name" "src"; then got=1; else echo "   !! could not extract $name"; fi
+done
+[ -n "$got" ] || fail "no usable source tarball fetched/extracted"
+
+echo "-- locating build dir"
+bd=""
+for d in src/*/; do [ -d "$d" ] && bd="$d" && break; done
+[ -n "$bd" ] || fail "no build directory after extraction"
+cd "$bd" || fail "cannot cd $bd"
+echo "   $bd"
+ls Makefile makefile GNUmakefile configure 2>/dev/null | grep -q . \
+  || fail "extracted source has no Makefile/configure ($pkgname likely needs autotools bootstrap or a build system we don't drive)"
+
+# Build known C library dependencies in-tab and install them to the /opt/wali overlay
+# (the cc bridge adds -I/opt/wali/include -L/opt/wali/lib) so this package can link them.
+provide_zlib() {
+  [ -e /opt/wali/lib/libz.a ] && return 0
+  echo "   dep: building zlib → /opt/wali"
+  ( cd "$work" && rm -rf zdep && mkdir zdep && cd zdep \
+    && wfetch "https://codeload.github.com/madler/zlib/tar.gz/refs/tags/v1.3.1" -O z.tgz >/dev/null 2>&1 \
+    && wextract z.tgz . >/dev/null 2>&1 && cd zlib-1.3.1 \
+    && mkdir -p /opt/wali/include /opt/wali/lib \
+    && for f in adler32 compress crc32 deflate infback inffast inflate inftrees trees uncompr zutil; do cc -c "$f.c" -o "$f.o" || exit 1; done \
+    && ar rc libz.a *.o && ranlib libz.a \
+    && cp zlib.h zconf.h /opt/wali/include/ && cp libz.a /opt/wali/lib/ )
+}
+echo "-- dependencies"
+for d in $makedepends $depends; do
+  case "${d%%-dev}" in
+    zlib) provide_zlib || fail "could not build zlib dependency" ;;
+  esac
+done
+
+# Per-package make config: some packages need knobs to skip optional libs we don't have.
+MK=""
+case "$pkgname" in
+  git) MK="NO_OPENSSL=1 NO_CURL=1 NO_EXPAT=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 NO_TCLTK=1 NO_ICONV=1 NO_GITWEB=1 NO_REGEX=YesPlease FSMONITOR_DAEMON_BACKEND= FSMONITOR_OS_SETTINGS= NO_UNIX_SOCKETS=1 NO_SYS_POLL_H=" ;;
+esac
+
+# git 2.55 ships a MANDATORY Rust crate (target/release/libgitcore.a, built by cargo).
+# There is no cargo in-tab. Two modes:
+#   build-pkg git         -> NO_RUST=1: pure-C git (default; the install button uses this).
+#   build-pkg git rust    -> -DWITH_RUST: build libgitcore.a with the in-tab wasm rustc
+#                            (rustc.wasm + /sysroot), swapping git's cargo rule for one rustc call.
+# Build only the requested program, not `all`: git's `all` also builds the optional
+# `scalar` and `git-daemon` binaries, whose big translation units (scalar.c, daemon.c)
+# trap the in-tab clang. `make git` builds just the git binary + its deps.
+TARGET=""
+if [ "$pkgname" = git ]; then
+  TARGET="git"
+  if [ "$2" = rust ]; then
+    echo "-- WITH_RUST: git will build libgitcore.a via the in-tab rustc"
+    if [ ! -e /bin/rustc ]; then fail "rustc not available (rustc.wasm not installed)"; fi
+    if [ ! -d /sysroot/lib/rustlib/wasm32-wali-linux-musl ]; then fail "rust sysroot missing at /sysroot"; fi
+    mkdir -p target/release
+    # Replace git's 'cargo build' rule with the single cargo-free rustc invocation (M1 recipe).
+    sed -i 's#cargo build $(CARGO_ARGS)#rustc --edition 2018 --crate-type staticlib --target wasm32-wali-linux-musl --sysroot /sysroot -Ccodegen-units=1 -Cpanic=abort -o target/release/libgitcore.a src/lib.rs#' Makefile
+  else
+    MK="$MK NO_RUST=1"
+  fi
+fi
+
+echo "-- building (CC=cc${MK:+ $MK})"
+export CC=cc CXX=cc HOSTCC=cc
+if [ -x ./configure ] && [ -z "$MK" ]; then      # git & friends drive their own Makefile — skip configure
+  echo "   ./configure (best-effort)"
+  # --build is REQUIRED, not a nicety. uname reports Linux/wasm32 correctly, but a bundled
+  # config.guess has never heard of wasm32 and aborts the whole run with "cannot guess build
+  # type". config.sub DOES accept wasm32-unknown-linux-musl, so naming the triple outright
+  # skips the guess entirely -- the same thing every cross/unusual platform does.
+  # NOT --host: that puts autoconf in cross-compile mode and it stops running the test
+  # programs it builds, which here it can run perfectly well. This is a native build on a
+  # platform config.guess cannot name.
+  BUILD_TRIPLE=wasm32-unknown-linux-musl
+  ./configure --build="$BUILD_TRIPLE" > /tmp/bp/configure.log 2>&1     || { echo "   (configure failed -- last lines:)"; tail -12 /tmp/bp/configure.log | sed "s/^/     /"; echo "   (trying make anyway)"; }
+fi
+make CC=cc $MK $TARGET || make $MK $TARGET || fail "make failed"
+
+echo "-- installing"
+bin=""
+[ -e "./$pkgname" ] && bin="./$pkgname"          # -e not -f: cc outputs may stat as an odd type
+[ -z "$bin" ] && bin=$(find . -name "$pkgname" 2>/dev/null | head -n 1)
+if [ -z "$bin" ]; then                          # fall back to any wasm-magic file (backslash-0-a-s-m)
+  # NOT dd. `dd` does not exist in this busybox (measured: `command -v dd` -> MISSING), so the
+  # old `dd if="$f" bs=4 count=1 | od ...` wrote NOTHING for every candidate and this fallback
+  # silently matched nothing, always. `od -N4` reads the first four bytes by itself.
+  for f in $(find . -type f 2>/dev/null); do
+    if od -An -tx1 -N4 "$f" 2>/dev/null | grep -qi "00 61 73 6d"; then bin="$f"; break; fi
+  done
+fi
+
+if [ -n "$bin" ]; then
+  cp "$bin" "/bin/$pkgname" || fail "install to /bin/$pkgname failed"
+  echo "== installed /bin/$pkgname -- run it: $pkgname =="
+  echo "__BP_OK__ $pkg"
+  exit 0
+fi
+
+# NO EXECUTABLE IS NOT A FAILURE. Many aports are libraries and produce no program at all,
+# and this used to stop at "no built binary found" AFTER a completely successful build --
+# zlib compiles, archives, and was then thrown away with a failure sentinel. A library goes
+# into the /opt/wali overlay, which is exactly where `cc` already looks
+# (-I/opt/wali/include -L/opt/wali/lib), so the next package links it with a bare -lfoo.
+echo "-- no executable named $pkgname; looking for a library"
+libs=$(find . -name '*.a' -o -name '*.so' -o -name '*.so.*' 2>/dev/null | grep -v conftest | head -20)
+if [ -n "$libs" ]; then
+  mkdir -p /opt/wali/lib /opt/wali/include
+  n=0
+  for l in $libs; do cp "$l" /opt/wali/lib/ 2>/dev/null && n=$((n+1)); done
+  # Headers: top-level and include/, which is where a library's PUBLIC interface lives in
+  # practice. config.h is skipped deliberately -- it describes this build, not the
+  # interface, and every autotools package ships one under the same name.
+  h=0
+  for inc in $(find . -maxdepth 2 -name '*.h' 2>/dev/null | grep -v conftest | grep -v 'config\.h$' | head -40); do
+    cp "$inc" /opt/wali/include/ 2>/dev/null && h=$((h+1))
+  done
+  [ $n -gt 0 ] || fail "found library files but could not install any of them"
+  echo "== installed $n library file(s) + $h header(s) into /opt/wali =="
+  echo "   link against them with -l$(echo "$pkgname" | sed 's/^lib//')"
+  echo "__BP_OK__ $pkg"
+  exit 0
+fi
+
+fail "build produced neither an executable named $pkgname nor any library"
