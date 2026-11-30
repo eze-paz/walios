@@ -33,8 +33,13 @@ let root = null, rootReady = null;
 
 // ---- channels ----------------------------------------------------------------
 const chans = new Map();                      // ch id -> channel
-function mkChan(id, scope) {
-  return { id, scope, ctl: null, data: null, poisoned: false, closed: false, phase: '', phaseRel: '',
+// A scope of the form "*<folder>\n<folder>…" (sandpie-worker: a chat that may write in several
+// workspace folders, its own and the user's projects): /root is the whole workspace, and writes
+// are refused (EROFS) outside those folders. Reads go anywhere, as with no scope.
+function mkChan(id, scope0) {
+  let scope = scope0, writable = null;
+  if (String(scope0 || '').startsWith('*')) { writable = String(scope0).slice(1).split('\n').map((x) => x.replace(/^\/+|\/+$/g, '')).filter(Boolean); scope = ''; }
+  return { id, scope, writable, ctl: null, data: null, poisoned: false, closed: false, phase: '', phaseRel: '',
     noted: new Set(), changed: new Set(), changeTimer: null, removed: new Set(), removedTimer: null, hydrating: 0 };
 }
 // Every message about a channel carries its id, so the host routes it to that kernel.
@@ -980,6 +985,23 @@ async function serveSab(C) {
   }
 }
 
+// C.writable (see mkChan): may this request change something? Only inside the listed folders
+// (and the home's dotfolders: HOME=/root, where programs keep caches and settings).
+const EROFS = -30;
+function writeAllowed(C, op, a0, a1) {
+  const ok = (rel) => { const r = String(rel || '').replace(/^\/+/, ''); return homeShared(r) || r.startsWith('.') || C.writable.some((w) => r === w || r.startsWith(w + '/')); };
+  const one = () => td.decode(C.data.slice(0, a0));
+  const two = () => td.decode(C.data.slice(0, a0)).split(' ');
+  switch (op) {
+    case OP.OPEN: return !(a1 & 1) || ok(S(C, one()));
+    case OP.WRITE: case OP.TRUNC: { const e = handles.get(a0); return !e || ok(e.rel); }
+    case OP.UNLINK: case OP.RMDIR: case OP.MKDIR: case OP.SETMODE: case OP.SETMTIME: return ok(S(C, one()));
+    case OP.RENAME: case OP.RENAMEDIR: { const [o, n] = two(); return ok(S(C, o)) && ok(S(C, n)); }
+    case OP.SYMLINK: return ok(S(C, two()[0]));
+    case OP.LINK: return ok(S(C, two()[1]));
+    default: return true;
+  }
+}
 // Stamped into ctl[5] (the third argument slot, already read into a local) the moment a
 // request is picked up, so the kernel can tell "the bridge is slow" (a cloud-only file
 // being downloaded on open, which can legitimately take a while) from "the bridge is
@@ -991,6 +1013,7 @@ async function handle(C, op) {
   const off = (a1 >>> 0) + (ctl[7] | 0) * TWO32;   // a1 as a 64-bit offset/size (READ, WRITE, TRUNC)
   Atomics.store(ctl, 5, BRIDGE_BUSY);
   if (!root) return finish(C, EIO, 0);         // no OPFS in this browser/context
+  if (C.writable && !writeAllowed(C, op, a0, a1)) return finish(C, EROFS, 0);
   try {
     switch (op) {
       case OP.READDIR: {                     // in: path — out: JSON [{n, d?} | {n, s, m}]
