@@ -33,6 +33,19 @@ const E = { PERM:1, NOENT:2, SRCH:3, INTR:4, IO:5, NXIO:6, BADF:9, CHILD:10, AGA
 // there is no route by which an outside connection could arrive, so local is the only
 // meaning it can have -- and it is what makes a plain `nc -l -p N` work.
 const localListeners = new Map();          // port -> { port, backlog: [] }
+// Port 0 means "any free port", as on Linux: bind()/listen() on a local address with port 0
+// get one from the ephemeral range (net.ipv4.ip_local_port_range, 32768-60999), and
+// getsockname() reports it. `server.listen(0)` -- what nearly every test suite and dev server
+// does to avoid collisions -- used to fail with EINVAL here.
+let ephemeralNext = 32768;
+function allocEphemeralPort() {
+  for (let i = 0; i < 28232; i++) {
+    const p = ephemeralNext;
+    ephemeralNext = ephemeralNext >= 60999 ? 32768 : ephemeralNext + 1;
+    if (!localListeners.has(p)) return p;
+  }
+  return 0;
+}
 // AF_UNIX stream sockets, the same way: a listener is keyed by its path (or "@name" for the
 // abstract namespace) instead of a port, and a connection is a socketpair. It was ENOSYS, so
 // ssh-agent died at its first step ("unix_listener_tmp: socket: Function not implemented")
@@ -4268,7 +4281,7 @@ class Process {
           // own pipeline.
           if (a[2] === 0) return 0n;
           h.fifo.chunks.push(S.u8.slice(a[1], a[1] + a[2])); wakePipe(h.fifo); return BigInt(a[2]); }
-        if (h.spair) { if (h.spair.wr.readers <= 0) { postSignal(S, SIG.PIPE); return err(E.PIPE); } // peer end closed
+        if (h.spair) { if (h.spair.wr.readers <= 0 || h.spair.wr.shut) { postSignal(S, SIG.PIPE); return err(E.PIPE); } // peer end closed, or we shut down writing
           if (a[2] === 0) return 0n;                                   // same rule as the pipe above
           h.spair.wr.chunks.push(S.u8.slice(a[1], a[1] + a[2])); wakePipe(h.spair.wr); return BigInt(a[2]); }
         if (h.devnull) return BigInt(a[2]);
@@ -5207,7 +5220,11 @@ class Process {
       case 'bind': { const h = S.fds.get(a[0]); if (!h || !h.sock) return err(E.BADF);
         if (h.sock.unix) return unixBind(S, h, a[1], a[2] >>> 0);
         if (h.sock.nl) return 0n;   // netlink: any port id is fine, nothing else is on the bus
-        S.refresh(); h.sock.bindAddr = readSockaddr(S, a[1]); return 0n; }
+        S.refresh(); h.sock.bindAddr = readSockaddr(S, a[1]);
+        if (!h.sock.bindAddr.port && isLocalBindIp(h.sock.bindAddr.ip)) {      // port 0: an ephemeral one
+          const ep = allocEphemeralPort(); if (!ep) return err(E.ADDRINUSE);
+          h.sock.bindAddr.port = ep; h.sock.boundPort = ep; }
+        return 0n; }
       case 'listen': { const h = S.fds.get(a[0]); if (!h || !h.sock) return err(E.BADF);
         if (h.sock.unix) { if (!h.sock.unixNode) return err(E.INVAL);
           const L = h.sock.local || { port: 0, backlog: [], unix: true, cred: { pid: S.selfPid, uid: S.cred.euid, gid: S.cred.egid } };
@@ -5216,7 +5233,9 @@ class Process {
         // Loopback/any: keep it in the kernel. See localListeners above for why the relay
         // path cannot serve this (and reported every port as already in use).
         if (isLocalBindIp(ba.ip)) {
-          if (!ba.port) return err(E.INVAL);                       // ephemeral port 0: not supported locally
+          if (!ba.port) {                                          // listen() without bind(): Linux autobinds
+            const ep = allocEphemeralPort(); if (!ep) return err(E.ADDRINUSE);
+            ba.port = ep; h.sock.bindAddr = ba; }
           const prev = localListeners.get(ba.port);
           if (prev && prev !== h.sock.local) return err(E.ADDRINUSE);   // a REAL collision, unlike before
           const L = h.sock.local || { port: ba.port, backlog: [] };
@@ -5279,7 +5298,7 @@ class Process {
               if (lvl === 1 && typ === 1) { const nf = (clen - M.hdr) >> 2; h.spair.wr.fds = h.spair.wr.fds || [];
                 for (let i = 0; i < nf; i++) { const fd = S.r32(ctl + M.hdr + i * 4); const hh = S.fds.get(fd); if (hh) { h.spair.wr.fds.push({ ...hh, shared: true }); S.bumpFifo(hh); } } } }
           } else payload = S.u8.slice(a[1], a[1] + a[2]);
-          if (h.spair.wr.readers <= 0) { postSignal(S, SIG.PIPE); return err(E.PIPE); }
+          if (h.spair.wr.readers <= 0 || h.spair.wr.shut) { postSignal(S, SIG.PIPE); return err(E.PIPE); }
           h.spair.wr.chunks.push(payload); wakePipe(h.spair.wr); return BigInt(payload.length); }
         if (!h.sock) return err(E.BADF);
         if (h.sock.nl) { S.refresh(); let req;   // a netlink request: its reply is queued for the next recv
@@ -5376,7 +5395,16 @@ class Process {
         if (a[2]) S.i32(a[2], n); return 0n; }
       case 'setsockopt': { // private: level 0x5457 ('WT') marks this socket TLS -> WISP relay terminates (wisp.js conntype 3)
         const h = S.fds.get(a[0]); if (h && h.sock && (a[1]|0) === 0x5457) h.sock.tls = true; return 0n; }
-      case 'shutdown': return 0n;
+      // shutdown(2) on a local (socketpair) connection: SHUT_WR / SHUT_RDWR end this side's
+      // writing, so the peer reads EOF -- what node's socket.end(), `nc -N` and every HTTP
+      // client closing its request side rely on. It was a no-op, so a loopback server that
+      // answered and ended was never seen to end: the client waited, and server.close() with
+      // it. Every EOF check already reads `writers <= 0`; later writes get EPIPE, as on Linux.
+      case 'shutdown': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
+        const how = a[1] | 0;
+        if (h.spair && (how === 1 || how === 2) && !h.spair.wr.shut) {
+          h.spair.wr.shut = true; h.spair.wr.writers = 0; wakePipe(h.spair.wr); }
+        return 0n; }
       case 'getsockopt': { // enough for ssh/curl. SOL_SOCKET=1: SO_ERROR=4 ->0 (connected),
         // SO_TYPE=3 -> socket type, SO_SNDBUF=7/SO_RCVBUF=8 -> a real size (ssh sizes its
         // channel window from these; returning 0 stalls the session). Everything else -> 0.
