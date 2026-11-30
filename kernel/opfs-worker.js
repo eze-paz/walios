@@ -88,7 +88,7 @@ let debugEio = '';                            // test hook, see 'debug-eio'
 // Budgets can be shortened by the spawner (tests); prod uses the defaults below.
 let BUDGET_MS = 30000;                        // any request that is not downloading cloud bytes
 const DOWNLOAD_MS = 300000;                   // pulling one cloud-only file down (large file, slow link)
-const IDB_MS = 8000;                          // reading the cloud index / the mode sidecar
+const IDB_MS = 8000;                          // reading the mode sidecar (and an older host's cloud index)
 function bounded(p, ms, what) {
   let t;
   return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(Object.assign(new Error(what + ' did not finish in ' + Math.round(ms / 1000) + 's'), { name: 'TimeoutError' })), ms); })])
@@ -123,7 +123,14 @@ function note(C, msg) {
 // suppressed from every cloud-index merge; the page persists the set and replays it
 // on boot, because a Worker has no storage of its own. Shared by every channel.
 let tombs = new Set();
-const isTomb = (rel) => tombs.has(String(rel).replace(/^\/+/, '').toLowerCase());
+// A deleted folder hides everything under it too: its cloud-only children are never listed
+// (no tree walk) to be tombstoned one by one.
+const isTomb = (rel) => {
+  if (!tombs.size) return false;
+  const lo = String(rel).replace(/^\/+/, '').toLowerCase();
+  for (let i = lo.length; i > 0; i = lo.lastIndexOf('/', i - 1)) if (tombs.has(lo.slice(0, i))) return true;
+  return false;
+};
 function flushChanged(C) {
   if (C.changeTimer) { clearTimeout(C.changeTimer); C.changeTimer = null; }
   if (C.changed.size) { const rels = [...C.changed]; C.changed = new Set(); post(C, { t: 'opfs-changed', rels }); }
@@ -171,7 +178,6 @@ function reportRemoved(C, rel) {
 // provider.workerModule and talks to self.SandpieCloud only.
 // Placeholders are only ever shown when we hold a token to hydrate them with, so
 // the guest never sees a file it cannot then read.
-const IDB_DEFAULT = { db: 'sandpie-dbxfull', store: 'cloudIndex', key: 'index' };   // legacy default; the provider config's indexStore overrides it
 
 // ---- POSIX mode sidecar ----------------------------------------------------
 // OPFS stores bytes and a read-only mtime: there is no mode and no owner to set.
@@ -316,47 +322,125 @@ let cloudCfg = null;   // the provider config (null = no cloud)
 const cloudModulesLoaded = new Set();
 function cloud() { const c = self.SandpieCloud; return (c && cloudCfg && c.connected()) ? c : null; }
 function cloudName() { return (cloudCfg && cloudCfg.displayName) || 'cloud'; }
-function indexStore() { return Object.assign({}, IDB_DEFAULT, (cloudCfg && cloudCfg.indexStore) || {}); }
-function setCloud(provider) {
+function setCloud(provider, lazy, ls) {
   if (provider && provider.workerModule && !cloudModulesLoaded.has(provider.workerModule)) {
     try { importScripts(provider.workerModule); cloudModulesLoaded.add(provider.workerModule); }
     catch (e) { try { console.error('[opfs-worker] cloud provider module failed to load:', provider.workerModule, (e && e.message) || e); } catch {} }
   }
   cloudCfg = provider || null;
+  cloudLazy = !!lazy;
+  lsHost = !!ls;
   if (self.SandpieCloud) { try { self.SandpieCloud.configure(cloudCfg); } catch {} }
-  // Re-read the index on next use -- unless the host pushes it (then it is already current:
-  // every change the sync makes is pushed, see 'cloud-index').
-  if (pushedIdx === undefined) dropIndex();
+  // Listings were made with the old config -- except an older host's pushed index, which is
+  // current already (it pushes every change, see 'cloud-index').
+  if (lsHost || pushedIdx === undefined) dropIndex();
 }
+// ---- cloud-only files: listed live, one folder at a time ----
+// There is no cloud index. The host answers "what is in this cloud folder" (askHost 'cloud-ls',
+// sandpie-worker.js _cloudLs: one list_folder call through the app worker's cloud client). A folder's answer is
+// kept LS_TTL_MS, so one `ls -l` (READDIR, then a stat per entry) costs one call, not one per
+// entry; a later command sees the cloud as it is then. Only an on-demand ("dehydrated")
+// workspace has cloud-only files; an eager one lists OPFS alone, as before.
+const LS_TTL_MS = 5000;
+// Under the bridge's 30 s stall watchdog: a guest op held past it poisons the channel. Past this the guest sees local files only
+// (said once); the next listing tries again.
+const LS_MS = 20000, LS_TREE_MS = 25000;
+let cloudLazy = false;
+// The host answers 'cloud-ls' (it says so in its cloud message: ls). The kernel is served to
+// every app version at once, so an OLDER app -- which pushes a whole-workspace index instead
+// ('cloud-index', or IndexedDB) -- keeps working: lsDir/cloudEntry/lsTree below then answer from
+// that index (the legacy backend further down). Remove it once no app pushes an index.
+let lsHost = false;
+let lsDirs = new Map();      // lower-case dir -> { at, kids: Map(lower name -> {n, e}) | null = no such cloud folder }
+let lsWait = new Map();      // lower-case dir -> in-flight listing
+let lsGen = 0;               // bumped when listings are dropped: an older answer is not kept
+function dropIndex() { lsDirs = new Map(); lsWait = new Map(); lsGen++; idxByDir = idxByPath = idxPromise = null; idxGen++; }
+// Can this workspace have cloud-only files? (Listing them does not need a download budget,
+// only a connection the host can list with.)
+function haveIndex() { return lsHost ? (cloudLazy && !!(cloudCfg && cloudCfg.auth)) : !!(idxByDir && idxByDir.size); }
+const relLo = (rel) => String(rel || '').replace(/^\/+|\/+$/g, '').toLowerCase();
+function kidsOf(list) {
+  if (!list) return null;
+  const kids = new Map();
+  for (const [p, e] of Object.entries(list)) { const n = p.split('/').pop(); if (n) kids.set(n.toLowerCase(), { n, e }); }
+  return kids;
+}
+// The cloud folder's entries, or null (no cloud-only files here, no such cloud folder, or the
+// listing failed -- said once as a note; local files still list).
+async function lsDir(C, dir) {
+  if (!lsHost) {   // older host: its index
+    const ix = await loadIndex(C), lo0 = relLo(dir);
+    const kids = ix.get(lo0);
+    if (kids) return kids;
+    const self0 = idxEntry(lo0);
+    return self0 && self0.kind === 'folder' ? new Map() : null;
+  }
+  if (!haveIndex()) return null;
+  const lo = relLo(dir);
+  const have = lsDirs.get(lo);
+  if (have && Date.now() - have.at < LS_TTL_MS) return have.kids;
+  let p = lsWait.get(lo);
+  if (!p) {
+    const gen = lsGen;
+    p = (async () => {
+      if (C) C.phase = 'listing the cloud folder /' + lo;
+      const r = await askHost(C, 'cloud-ls', { rel: lo }, LS_MS);
+      if (!r || !r.ok) {
+        note(C, 'walios: could not list ' + cloudName() + ' folder /' + lo + ' (' + (r ? r.error : 'the app did not answer') + ') - only local files are shown');
+        return null;
+      }
+      const kids = r.list === false ? null : kidsOf(r.list);
+      if (gen === lsGen) lsDirs.set(lo, { at: Date.now(), kids });
+      return kids;
+    })().finally(() => { if (lsWait.get(lo) === p) lsWait.delete(lo); });
+    lsWait.set(lo, p);
+  }
+  return p;
+}
+// One cloud entry ({kind, size, serverModified, path}) by its rel, from its folder's listing.
+async function cloudEntry(C, rel) {
+  const lo = relLo(rel); if (!lo) return null;
+  const cut = lo.lastIndexOf('/');
+  const kids = await lsDir(C, cut < 0 ? '' : lo.slice(0, cut));
+  const k = kids && kids.get(cut < 0 ? lo : lo.slice(cut + 1));
+  return k ? k.e : null;
+}
+// Everything the cloud has under rel (one recursive call): lower-case rel -> entry; null when
+// it could not be listed.
+async function lsTree(C, rel) {
+  if (!lsHost) {   // older host: its index
+    await loadIndex(C);
+    const lo0 = relLo(rel), out0 = new Map();
+    for (const [k, e] of (idxByPath || new Map())) if (k === lo0 || k.startsWith(lo0 + '/')) out0.set(k, e);
+    return out0;
+  }
+  if (!haveIndex()) return null;
+  const r = await askHost(C, 'cloud-ls', { rel: relLo(rel), recursive: true }, LS_TREE_MS);
+  if (!r || !r.ok) { note(C, 'walios: could not list ' + cloudName() + ' under /' + relLo(rel) + ' (' + (r ? r.error : 'the app did not answer') + ')'); return null; }
+  const out = new Map();
+  for (const [p, e] of Object.entries(r.list || {})) out.set(p.toLowerCase(), e);
+  return out;
+}
+// ---- legacy backend: an older host's whole-workspace index ----
+const IDB_DEFAULT = { db: 'sandpie-dbxfull', store: 'cloudIndex', key: 'index' };   // the provider config's indexStore overrides it
+function indexStore() { return Object.assign({}, IDB_DEFAULT, (cloudCfg && cloudCfg.indexStore) || {}); }
 let idxByDir = null;         // lower-case dir path -> Map(lower name -> {n, e})
 let idxByPath = null;        // lower-case rel path -> entry
 let idxPromise = null;
 let idxGen = 0;              // bumped whenever the index is dropped: a load that started earlier must not install its (older) result
-// The index as the HOST pushed it ({t:'cloud-index'}): the page's sync provider holds it in
-// memory and pushes every change to the app worker, which forwards it here -- the same feed
-// the file tools and the Pyodide worker list from. undefined = never pushed (the standalone
-// /walios/ terminal, an older host, or a disconnected provider): read it from IndexedDB.
-//
-// It used to come ONLY from IndexedDB, re-read before every run. That read is the one wait
-// proven able to stall the bridge indefinitely (a readwrite transaction another context keeps
-// open on the store queues every read behind it -- reproduced in e2e-bridge-stall.mjs), and it
-// cost a full JSON.parse of the whole index per run.
-let pushedIdx;
-function dropIndex() { idxByDir = idxByPath = idxPromise = null; idxGen++; }
-
-// Resolves the parsed index, null when there is none, or the string 'timeout' when
-// IndexedDB did not answer within IDB_MS (open queued behind another connection, a read
-// queued behind another tab's transaction). Never hangs.
+let pushedIdx;               // the index as the host pushed it ({t:'cloud-index'}); undefined = read IndexedDB
+// Resolves the parsed index, null when there is none, or 'timeout' when IndexedDB did not
+// answer within IDB_MS. Never hangs.
 function idbReadIndex(key) {
   return new Promise((resolve) => {
     const st = indexStore();
     let settled = false, dbRef = null;
     const done = (v) => { if (settled) return; settled = true; clearTimeout(t); try { dbRef && dbRef.close(); } catch {} resolve(v); };
     const t = setTimeout(() => done('timeout'), IDB_MS);
-    let req; try { req = indexedDB.open(st.db); } catch { return done(null); } // no version arg: a version bump by the owner (the sync provider) must not VersionError us into silently losing the index
+    let req; try { req = indexedDB.open(st.db); } catch { return done(null); }
     req.onupgradeneeded = () => { try { req.result.createObjectStore(st.store); } catch {} };
     req.onerror = () => done(null);
-    req.onblocked = () => {};                 // bounded by the timer
+    req.onblocked = () => {};
     req.onsuccess = () => {
       const db = req.result; dbRef = db;
       if (settled) { try { db.close(); } catch {} return; }
@@ -367,11 +451,6 @@ function idbReadIndex(key) {
     };
   });
 }
-// Build parent->children once, not per listing: the index runs to tens of
-// thousands of entries and READDIR is on the guest's blocking path.
-// Is there a cloud index at all? Listing cloud-only entries does not need a
-// token -- only hydrating them does.
-function haveIndex() { return !!(idxByDir && idxByDir.size); }
 async function loadIndex(C) {
   if (idxByDir) return idxByDir;
   if (!idxPromise) idxPromise = (async () => {
@@ -382,13 +461,10 @@ async function loadIndex(C) {
       if (C) C.phase = 'reading the cloud file list (IndexedDB)';
       raw = await idbReadIndex(indexStore().key);
       if (raw === 'timeout') {
-        // Degrade, do not hang: list what is local, and look again in a minute (not on
-        // every request -- each try costs IDB_MS while the store is stuck).
         note(C, 'walios: the cloud file list did not load (IndexedDB did not answer in ' + IDB_MS / 1000 + 's) - cloud-only files are not listed right now; local files work normally');
         setTimeout(() => { if (idxGen === gen && !pushedIdx) dropIndex(); }, 60000);
         raw = null;
       }
-      // A push landed while IndexedDB was being read: it is newer, use it.
       if (gen !== idxGen) return loadIndex(C);
     }
     raw = raw || {};
@@ -400,8 +476,6 @@ async function loadIndex(C) {
       const cut = rel.lastIndexOf('/');
       const dir = cut < 0 ? '' : rel.slice(0, cut).toLowerCase();
       const name = cut < 0 ? rel : rel.slice(cut + 1);
-      // Every ancestor directory is implied by its children -- the cloud indexes
-      // folders too, but a folder entry is not guaranteed for every level.
       let d = dir;
       for (;;) {
         if (!byDir.has(d)) byDir.set(d, new Map());
@@ -420,6 +494,7 @@ async function loadIndex(C) {
   return idxPromise;
 }
 const idxEntry = (rel) => (idxByPath ? idxByPath.get(String(rel).toLowerCase()) : null);
+const cloudMs = (e) => (e && (e.serverModified || e.cloudMtime) ? (Date.parse(e.serverModified || e.cloudMtime) || 0) : 0);
 
 async function isLocal(rel) {
   try { const { d, name } = await parentOf(rel); await d.getFileHandle(name); return true; }
@@ -442,10 +517,11 @@ function caseClash(C, rel) {
   let other = null;
   const prev = createdCase.get(lo);
   if (prev && prev !== rel) other = prev;
-  if (!other && idxByDir) {
+  if (!other) {   // against the folder's cloud listing, if one is at hand (no network on a create)
     const cut = rel.lastIndexOf('/');
-    const kid = idxByDir.get(cut < 0 ? '' : rel.slice(0, cut).toLowerCase());
-    const k = kid && kid.get((cut < 0 ? rel : rel.slice(cut + 1)).toLowerCase());
+    const dk = cut < 0 ? '' : rel.slice(0, cut).toLowerCase();
+    const kd = lsHost ? (lsDirs.get(dk) || {}).kids : (idxByDir && idxByDir.get(dk));
+    const k = kd && kd.get((cut < 0 ? rel : rel.slice(cut + 1)).toLowerCase());
     if (k && k.n !== (cut < 0 ? rel : rel.slice(cut + 1))) other = (cut < 0 ? '' : rel.slice(0, cut + 1)) + k.n;
   }
   createdCase.set(lo, rel);
@@ -519,8 +595,7 @@ async function hydrate(C, rel) {
   try { return await hydrateInner(C, rel); } finally { C.hydrating--; }
 }
 async function hydrateInner(C, rel) {
-  await loadIndex(C);
-  const e = idxEntry(rel);
+  const e = await cloudEntry(C, rel);
   if (!e || e.kind === 'folder') return false;          // not a cloud file: normal ENOENT
   const c = cloud();
   if (!c) throw new Error('no ' + cloudName() + ' connection in this tab');
@@ -930,9 +1005,9 @@ async function handle(C, op) {
           data.set(sb, 0); return finish(C, sb.length, 0);
         }
         const out = [], seen = new Set();
-        await loadIndex(C);                  // needed by haveIndex() below, and cheap after the first call
+        if (!lsHost) await loadIndex(C);     // an older host's index: haveIndex() below reads it
         // A directory can be cloud-ONLY (no local copy at all), in which case the
-        // walk throws; that is not an error while we still have an index to list.
+        // walk throws; that is not an error while the cloud can list it.
         let d = null;
         C.phase = 'listing the directory (OPFS)';
         try { d = await readdirDir(rel); } catch (e) { if (!haveIndex()) throw e; }
@@ -963,18 +1038,18 @@ async function handle(C, op) {
         // kernel prints which file and why). `cloudOnly` counts what only the index
         // knows about, so the caller can say so.
         let cloudOnly = 0;
-        const kids = (await loadIndex(C)).get(rel.toLowerCase());
+        const kids = await lsDir(C, rel);
         if (kids) for (const [lname, kid] of kids) {
           if (seen.has(lname)) continue;
           if (isTomb((rel ? rel + '/' : '') + kid.n)) continue;   // deleted by the guest
           if (kid.e.kind === 'folder') { out.push({ n: kid.n, d: 1 }); continue; }
-          out.push({ n: kid.n, s: kid.e.size | 0, m: kid.e.cloudMtime ? (Date.parse(kid.e.cloudMtime) || 0) : 0 });
+          out.push({ n: kid.n, s: kid.e.size | 0, m: cloudMs(kid.e) });
           cloudOnly++;
         }
         // The scope root lists the home's .ssh too (it lives outside the folder; see S).
         if (C.scope && rel === C.scope && !out.some((e) => e.n === '.ssh')) {
           let hasSsh = false;
-          try { await walkDir('.ssh'); hasSsh = true; } catch (_) { const ix = await loadIndex(C); hasSsh = !!(ix.get('.ssh') || idxEntry('.ssh')); }
+          try { await walkDir('.ssh'); hasSsh = true; } catch (_) { hasSsh = !!(await cloudEntry(C, '.ssh')); }
           if (hasSsh) out.push({ n: '.ssh', d: 1 });
         }
         if (C.scope && rel === C.scope && shareStore && !out.some((e) => e.n === 'sandpie')) out.push({ n: 'sandpie', d: 1 });
@@ -982,8 +1057,7 @@ async function handle(C, op) {
         // (a cloud folder with no local copy and no indexed files, e.g. an empty one),
         // it is an empty directory, not a missing one. The parent listing showed it, so
         // ENOENT here read as "errno 2 -- this directory will look empty but may not be".
-        const selfEntry = idxEntry(rel);
-        const knownFolder = (selfEntry && selfEntry.kind === 'folder') || (idxByDir && idxByDir.has(rel.toLowerCase()));
+        const knownFolder = !!kids;          // the cloud listed it: it exists there
         if (!d && !out.length && !knownFolder) throw Object.assign(new Error('no such dir'), { name: 'NotFoundError' });
         // Stored modes ride along as `p`; entries without one get the kernel's default.
         await loadModes(C);
@@ -1116,23 +1190,19 @@ async function handle(C, op) {
           catch (e) { if (!(e && e.name === 'NotFoundError')) throw e; }
           tombs.add(String(rel).replace(/^\/+/, '').toLowerCase());
           markGone(rel);
-          if (!hadLocal) await loadIndex(C);         // so a cloud-only path is still "known"
-          const known = hadLocal || !!idxEntry(rel);
+          const known = hadLocal || !!(await cloudEntry(C, rel));   // a cloud-only path is still "known"
           reportRemoved(C, rel);
           await loadModes(C); dropModes(rel);
           return finish(C, known ? 0 : ENOENT, 0);
         }
         const { d, name } = await parentOf(rel);
         await d.removeEntry(name, { recursive: false });
-        // Tombstone the dir AND everything the cloud index still knows under it --
+        // Tombstone the dir, and with it everything the cloud still has under it --
         // otherwise the next listing resurrects the (now deleted) directory populated
         // with cloud-only children, the same lie UNLINK's tombstone already fixes for
         // plain files.
-        await loadIndex(C);
         const lr = String(rel).replace(/^\/+/, '').toLowerCase();
-        tombs.add(lr);
-        for (const k of (idxByPath ? [...idxByPath.keys()] : []))
-          if (k === lr || k.startsWith(lr + '/')) tombs.add(k);
+        tombs.add(lr);   // covers its cloud-only children too (isTomb checks ancestors)
         reportRemoved(C, rel);
         await loadModes(C); dropModes(rel);
         return finish(C, 0, 0);
@@ -1436,17 +1506,12 @@ async function localTree(d, rel, out) {    // every local file/dir under d (rel-
 }
 // Index-only (cloud, not downloaded) files under rel: they cannot be moved by handle.
 async function cloudOnlyUnder(C, rel, localFiles) {
+  if (!lsHost) await loadIndex(C);
   if (!haveIndex()) return 0;
-  const ix = await loadIndex(C), lo = rel.toLowerCase(), local = new Set(localFiles.map((f) => f.toLowerCase()));
+  const all = await lsTree(C, rel), local = new Set(localFiles.map((f) => f.toLowerCase()));
+  if (!all) return 0;
   let n = 0;
-  for (const [dk, kids] of ix) {
-    if (dk !== lo && !dk.startsWith(lo + '/')) continue;
-    for (const [lname, kid] of kids) {
-      if (kid.e.kind === 'folder') continue;
-      const kr = (dk ? dk + '/' : '') + lname;
-      if (!local.has(kr) && !isTomb(kr)) n++;
-    }
-  }
+  for (const [kr, e] of all) if (e.kind !== 'folder' && !local.has(kr) && !isTomb(kr)) n++;
   return n;
 }
 // Bookkeeping after a file moved from o to n (by any means): ids and private copies follow
@@ -1550,13 +1615,14 @@ self.onmessage = async (ev) => {
   // initial 'sab' message and re-sendable at any time (an access token lives ~4h;
   // the app refreshes it and pushes the new config). The host sends it before each run,
   // so the channel's degraded-mode notes may be said again.
-  if (m.t === 'cloud') { setCloud(m.provider); if (C) C.noted.clear(); else if (m.ch === undefined) for (const c of chans.values()) c.noted.clear(); return; }
-  // The host's copy of the cloud index (see pushedIdx). null = it has none: fall back to IndexedDB.
+  if (m.t === 'cloud') { setCloud(m.provider, m.dehydrated, m.ls); if (C) C.noted.clear(); else if (m.ch === undefined) for (const c of chans.values()) c.noted.clear(); return; }
+  // An older host's copy of its cloud index (see lsHost). null = it has none: IndexedDB.
   if (m.t === 'cloud-index') {
     pushedIdx = (m.index && typeof m.index === 'object') ? m.index : undefined;
-    dropIndex();
+    if (!lsHost) dropIndex();
     return;
   }
+
   // Test hook (tests/walios/e2e-bridge-stall.mjs, via the host's 'walios-debug-stall'): a
   // request whose path contains this substring never settles, standing in for the
   // unexplained stalls seen in prod. Off unless a test sets it.
