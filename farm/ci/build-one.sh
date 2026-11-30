@@ -92,6 +92,14 @@ why() {
 }
 emit() {  # status reason kind smoke
   local row deps
+  # A failed build ships no overlay unless it holds a real (non-empty) archive or .so: its partial
+  # install (headers, .pc, an 8-byte ar) under the package's own name replaced the good overlay
+  # of the base release / earlier releases -- for the later waves' links and for e2e's libtest
+  # (R110's libx11/libxft/libxmu: "no archive", over farm-91/92's working ones).
+  if [ "$1" = fail ] && [ -f "$OUT/$pkg.overlay.tar.gz" ] &&
+     ! tar tzvf "$OUT/$pkg.overlay.tar.gz" 2>/dev/null | awk '$1 ~ /^-/ && $3 > 8 && $6 ~ /\.(a|so)$/' | grep -q .; then
+    rm -f "$OUT/$pkg.overlay.tar.gz"; echo "farm: failed build -- its overlay (no archive) withheld" >> "${log:-/dev/null}"
+  fi
   # A configure that stopped on a check it cannot do in a cross build (AC_RUN_IFELSE without a
   # cross answer, AC_CHECK_FILE: apr's /dev/zero, cgdb's /dev/ptmx, dovecot's epoll test) is built
   # once more in native mode, its test programs run through binfmt (wali-run): config.site's
