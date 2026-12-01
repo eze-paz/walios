@@ -554,6 +554,10 @@ function noteWalk(C, lo) {
 // One recursive listing of root, installed as every folder's listing under it (background: the
 // guest's current request goes on with its own per-folder listing meanwhile).
 async function seedTree(C, root) {
+  // Never the whole workspace in one go (desktop/test/real-dropbox-e2e.mjs pins it: a big workspace
+  // is thousands of listing pages). A walk from the workspace root keeps its per-folder listings, and
+  // read-ahead still works folder by folder. A Dropbox-folder project's own root is one folder: fine.
+  if (!root && !(C && C.cf)) return;
   if (seeding.has(root) || trees.some((t) => under(root, t.root) && sweepLive(t))) return;
   const big = treeBig.get(root); if (big && Date.now() - big < SWEEP_MAX_MS) return;
   seeding.add(root);
