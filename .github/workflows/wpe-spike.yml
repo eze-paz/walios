@@ -42,6 +42,21 @@ jobs:
           rm $W/ov.tgz
           for t in $(find $W/ov -name '*.overlay.tar.gz'); do tar xzf "$t" -C $W/overlay; done
           find $W/overlay -name 'libicu*' | head; ls $W/overlay/usr/include | head
+      - name: ICU data (the farm's libicudata.a is a stub; JSC needs the real tables)
+        run: |
+          W=/mnt/w; V=78.3; mkdir -p $W/icudata && cd $W/icudata
+          R=https://github.com/unicode-org/icu/releases/download/release-$V
+          curl -fsSL --retry 5 -O $R/icu4c-$V-data-bin-l.zip -O $R/SHASUM512.txt
+          grep " icu4c-$V-data-bin-l.zip\$" SHASUM512.txt | sha512sum -c -
+          unzip -o -q icu4c-$V-data-bin-l.zip && D=$(find . -name 'icudt*l.dat' | head -1) && ls -l $D
+          N=$(basename $D .dat); N=${N%l}_dat
+          cp $D icudt.dat
+          printf '#include <stdalign.h>\n__attribute__((visibility("default"), used)) alignas(16) const unsigned char %s[] = {\n#embed "icudt.dat"\n};\n' "$N" > icudata.c
+          source "$TC/env.sh"
+          $CC -std=c23 -O0 -c icudata.c -o icudata.o
+          rm -f libicudata.a && $AR rcs libicudata.a icudata.o
+          for f in $(find $W/overlay -name 'libicudata.a'); do ls -l $f; cp libicudata.a $f; done
+          ls -l libicudata.a
       - name: Build jsc
         run: bash wpe/build-jsc.sh "$TC" /mnt/w out
       - name: Run jsc on the runner (host.js)
@@ -58,7 +73,7 @@ jobs:
           let o = []; for (let i = 0; i < 2e5; i++) o.push({ i, s: "k" + i }); print("gc", o.length, o[123456].s);
           (async () => { await null; print("async ok"); })();
           EOF
-          ( time timeout 300 wali-run jsc.wasm t.js ) > run.log 2>&1; echo "exit $?" >> run.log
+          rc=0; ( time timeout 300 wali-run jsc.wasm t.js ) > run.log 2>&1 || rc=$?; echo "exit $rc" >> run.log
           cat run.log
       - name: Release
         if: always()
