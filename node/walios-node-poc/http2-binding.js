@@ -149,16 +149,15 @@ function makeHttp2Binding(realm, deps) {
     const q = nativeQ.splice(0);
     for (const fn of q) {
       try { fn(); } catch (e) { reportUncaught(e); }
+      drainTicks();
     }
-    const proc = realm.process;
-    if (proc && typeof proc._tickCallback === 'function') { try { proc._tickCallback(); } catch (e) { reportUncaught(e); } }
   }
   const timersB = deps.timers;
   if (timersB && typeof timersB.setupTimers === 'function') {
     const origSetup = timersB.setupTimers;
     timersB.setupTimers = function setupTimers(processImmediate, processTimers) {
       return origSetup.call(this, function processImmediateWithNative() {
-        runNatives();
+        asNative(runNatives);
         return processImmediate.apply(this, arguments);
       }, processTimers);
     };
@@ -174,9 +173,8 @@ function makeHttp2Binding(realm, deps) {
     queueMicrotask(() => {
       nativeArmed = false;
       try {
-        const proc = realm.process;
-        if (proc && typeof proc._tickCallback === 'function') { try { proc._tickCallback(); } catch (e) { reportUncaught(e); } }
-        runNatives();
+        drainTicks();
+        asNative(runNatives);
       } finally { if (pending) pending.n--; }
     });
   }
@@ -244,18 +242,53 @@ function makeHttp2Binding(realm, deps) {
   // C++ caller goes on; `failed` tells it the callback produced no value
   const FAILED = Symbol('failed');
   function reportUncaught(e) {
+    D('uncaught', e && e.stack);
     const p = realm.pending;
     if (p && typeof p.onError === 'function') p.onError(e);
     else throw e;
   }
-  function makeCallback(obj, fn, args) {
-    if (typeof fn !== 'function') return undefined;
-    try { return fn.apply(obj, args); } catch (e) {
+  // InternalCallbackScope: a callback reached from the event loop (a socket read, a write completing,
+  // a native immediate) is the outermost scope, and node runs the nextTick queue when it returns --
+  // so a 'stream' event queued by one frame's callback fires before the next frame is processed.
+  // One reached from JS (a JSStream read, a binding call) is nested and leaves the ticks alone.
+  let outerScope = false, cbDepth = 0;
+  function asNative(fn) {
+    const prev = outerScope;
+    outerScope = true;
+    try { return fn(); } finally { outerScope = prev; }
+  }
+  // node's processTicksAndRejections, captured from the task_queue binding (setTickCallback)
+  let tickCallback = null, tickInfo = null;
+  const tq = deps.taskQueue;
+  if (tq && typeof tq.setTickCallback === 'function') {
+    tickInfo = tq.tickInfo;
+    const origSet = tq.setTickCallback;
+    tq.setTickCallback = function setTickCallback(fn) { tickCallback = fn; return origSet.apply(this, arguments); };
+  }
+  function drainTicks() {
+    if (!tickCallback || !tickInfo || !(tickInfo[0] || tickInfo[1])) return;
+    try { tickCallback(); } catch (e) {
       if (depth === 0) throw e;
       try { reportUncaught(e); } catch (e2) { deferredErrors.push(e2); }
-      return FAILED;
     }
   }
+
+  function makeCallback(obj, fn, args) {
+    if (typeof fn !== 'function') return undefined;
+    let r;
+    cbDepth++;
+    try { r = fn.apply(obj, args); } catch (e) {
+      cbDepth--;
+      if (depth === 0) throw e;
+      try { reportUncaught(e); } catch (e2) { deferredErrors.push(e2); }
+      if (outerScope && cbDepth === 0) drainTicks();
+      return FAILED;
+    }
+    cbDepth--;
+    if (outerScope && cbDepth === 0) drainTicks();
+    return r;
+  }
+
 
   // ---- strings and buffers ----
   function latin1(p, n) {
@@ -579,7 +612,9 @@ function makeHttp2Binding(realm, deps) {
       const desc = Object.getOwnPropertyDescriptor(stream, 'onread');
       let shadow = desc && 'value' in desc ? desc.value : (desc && desc.get ? desc.get.call(stream) : undefined);
       const self = this;
+      const fromJS = typeof stream.getProviderType === 'function' && stream.getProviderType() === 27;   // JSSTREAM
       const h2Onread = function onHttp2UnderlyingRead(buf) {
+        if (!fromJS && !outerScope) return asNative(() => h2Onread.call(this, buf));
         const n = SBS[kReadBytesOrError];
         if (n > 0) {
           const off = SBS[kArrayBufferOffset] || 0;
@@ -757,7 +792,8 @@ function makeHttp2Binding(realm, deps) {
     _writeUnderlying(bufs, total) {
       const stream = this._stream;
       const self = this;
-      const req = { handle: stream, oncomplete(status) { self.onStreamAfterWrite(status); } };
+      const native = !(typeof stream.getProviderType === 'function' && stream.getProviderType() === 27);
+      const req = { handle: stream, oncomplete(status) { if (native) asNative(() => self.onStreamAfterWrite(status)); else self.onStreamAfterWrite(status); } };
       let err;
       try {
         const pt = typeof stream.getProviderType === 'function' ? stream.getProviderType() : 0;
@@ -881,6 +917,7 @@ function makeHttp2Binding(realm, deps) {
 
     // ---- nghttp2 callbacks ----
     onBeginHeaders(id, cat) {
+      D('begin', this._type, id, this._currentMemory(), this._maxSessionMemory);
       const stream = this.findStream(id);
       if (!stream) {
         if (!this.canAddStream() || Http2Stream_New(this, id, cat) === null) {
@@ -961,6 +998,7 @@ function makeHttp2Binding(realm, deps) {
       return 0;
     }
     onStreamClose(id, code) {
+      D('streamclose', this._type, id, code);
       const stream = this.findStream(id);
       if (!stream || stream._isDestroyed) return 0;
       stream.close(code);
