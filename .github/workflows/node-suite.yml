@@ -1,0 +1,74 @@
+# Node's WHOLE test/parallel (v22.23.2, 3,856 tests) inside walios: the measure of "full node".
+# node/ is a mirror of sandpie's walios-node-poc/ (node on walios) + the walios-backend.js loader;
+# the served root is assembled as node/{modules,walios,walios-node-poc} with walios/ = this
+# repo's kernel/*.js + kernel/bin + node/walios-extra + the live runtime files (release
+# node-suite-assets-1). 40 shards, headless Chromium, 4 lanes, 60 s per test. The merge job
+# publishes summary.md (pass/skip/fail by module, top failure reasons) + results.tsv as release
+# node-suite-<run number>. Trigger: push of node/walios-node-poc/node-suite/request.json.
+name: node-suite
+on:
+  push:
+    branches: [main, node-suite]
+    paths: ['node/walios-node-poc/node-suite/request.json', '.github/workflows/node-suite.yml']
+permissions: { contents: write }
+concurrency: { group: node-suite, cancel-in-progress: true }
+env:
+  NODE_V: v22.23.2
+  SHARDS: 40
+  ASSETS: https://github.com/eze-paz/walios/releases/download/node-suite-assets-1
+jobs:
+  shard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39]
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: "node\nkernel", sparse-checkout-cone-mode: true }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache@v4
+        with: { path: node-src, key: 'node-src-${{ env.NODE_V }}' }
+      - name: Inputs
+        run: |
+          mkdir -p node-src
+          [ -f node-src/node.tgz ] || {
+            curl -fsSL --retry 5 -o node-src/node.tgz https://nodejs.org/dist/$NODE_V/node-$NODE_V.tar.gz
+            curl -fsSL --retry 5 -o node-src/SHASUMS256.txt https://nodejs.org/dist/$NODE_V/SHASUMS256.txt
+            (cd node-src && grep " node-$NODE_V.tar.gz\$" SHASUMS256.txt | sed "s/node-$NODE_V.tar.gz/node.tgz/" | sha256sum -c -); }
+          W=node/walios; mkdir -p $W/bin
+          cp kernel/*.js $W/; cp -r kernel/bin/. $W/bin/; cp -r node/walios-extra/. $W/
+          for f in busybox.wasm rootfs.tar.gz cacert.pem; do curl -fsSL --retry 5 -o $W/$f $ASSETS/$f; done
+          ls $W | tr '\n' ' '; echo
+          python3 -I node/walios-node-poc/node-suite/mk-shard.py node-src/node.tgz node/walios-node-poc/node-suite/nt.tar.gz ${{ matrix.shard }} $SHARDS
+          npm i -g playwright@1.63.0 >/dev/null && npx -y playwright@1.63.0 install --with-deps chromium >/dev/null
+      - name: Run
+        run: |
+          SH=run-full.sh timeout 2700 node --preserve-symlinks --preserve-symlinks-main node/walios-node-poc/node-suite/drive-nt.mjs "$PWD/node" 2400 > nt-${{ matrix.shard }}.txt 2>&1 || true
+          echo "results: $(grep -c '^NT|' nt-${{ matrix.shard }}.txt)"
+          grep -E '^NT-(HUNG|TIMEOUT|FATAL|END)' nt-${{ matrix.shard }}.txt | head -3 || true
+          grep -E '^NT\|' nt-${{ matrix.shard }}.txt | cut -d'|' -f3 | sort | uniq -c || true
+      - uses: actions/upload-artifact@v4
+        with: { name: 'nt-${{ matrix.shard }}', path: 'nt-${{ matrix.shard }}.txt', retention-days: 30 }
+  merge:
+    needs: shard
+    if: always()
+    runs-on: ubuntu-24.04
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: node/walios-node-poc/node-suite }
+      - uses: actions/cache/restore@v4
+        with: { path: node-src, key: 'node-src-${{ env.NODE_V }}' }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'nt-*', path: res, merge-multiple: true }
+      - name: Merge + publish
+        run: |
+          [ -f node-src/node.tgz ] || { mkdir -p node-src; curl -fsSL --retry 5 -o node-src/node.tgz https://nodejs.org/dist/$NODE_V/node-$NODE_V.tar.gz; }
+          python3 -I node/walios-node-poc/node-suite/merge-nt.py node-src/node.tgz res out
+          cat out/summary.md >> "$GITHUB_STEP_SUMMARY"
+          tar czf out/raw.tar.gz -C res .
+          TAG=node-suite-${{ github.run_number }}
+          gh release create "$TAG" --prerelease --target ${{ github.sha }} --title "$TAG" --notes "node v22 test/parallel in walios (node-suite.yml)" out/summary.md out/results.tsv out/raw.tar.gz
