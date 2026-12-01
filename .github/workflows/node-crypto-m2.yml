@@ -20,7 +20,11 @@ jobs:
       - uses: actions/cache@v4
         with: { path: "${{ github.workspace }}/../ncw", key: "ncw-m2-ossl3.0.16-wasisdk25-${{ hashFiles('node/walios-node-poc/crypto/build.sh', 'node/walios-node-poc/crypto/wasi-compat.h') }}" }
       - name: Build
-        run: bash node/walios-node-poc/crypto/build.sh ../ncw 2>&1 | grep -v "warning: '.*' is deprecated\|OSSL_DEPRECATED\|^ *[0-9]* | \|note: '.*' has been explicitly marked deprecated\|^ *| *\^\|^In file included" | tail -80; test -f ../ncw/crypto.wasm
+        run: |
+          bash node/walios-node-poc/crypto/build.sh ../ncw > ../build.log 2>&1 || true
+          grep -E "error|Error" ../build.log | head -60
+          tail -15 ../build.log
+          test -f ../ncw/crypto.wasm
       - name: Smoke
         run: node node/walios-node-poc/crypto/smoke.mjs ../ncw/crypto.wasm
       - name: Binding tests
