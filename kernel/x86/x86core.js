@@ -358,13 +358,36 @@ class Mem {
     this.flush();
   }
   // ---- demand paging: make page vp present (returns false = SIGSEGV) ----
-  fault(va, write) {
+  // code coverage (X86_COVER): which pages of executable mappings are ever fetched from. A fault
+  // whose eip is on the faulting page (or the instruction runs into it) is an instruction fetch;
+  // pages first touched as data are re-armed (rearmCode) so a later fetch still faults.
+  coverKey(x, vp) { return x.file ? (x.file.path || 'file') + ':' + ((x.foff + (((vp << 12) >>> 0) - x.s)) >>> 12) : 'anon:' + vp; }
+  noteFetch(x, vp, eip) {
+    if (!this.cover || !(x.prot & PROT_EXEC) || eip === undefined) return;
+    const ep = eip >>> 12;
+    if (ep === vp || (ep + 1 === vp && (eip & 0xFFF) > 0xFF0)) this.cover.exec.add(this.coverKey(x, vp));
+  }
+  rearmCode() {
+    let n = 0;
+    for (const x of this.vmas) {
+      if (!(x.prot & PROT_EXEC)) continue;
+      for (let vp = x.s >>> 12, ve = x.e >>> 12; vp < ve; vp++) {
+        const f = this.frameOf[vp]; if (!f || this.cover.exec.has(this.coverKey(x, vp))) continue;
+        const pt = this.m.ptOf[vp >>> 10]; if (!pt || !(this.m.phys32[(pt >> 2) + (vp & 1023)] & 1)) continue;
+        this.m.phys32[(pt >> 2) + (vp & 1023)] = 0; n++;
+      }
+    }
+    if (n) this.flush();
+    return n;
+  }
+  fault(va, write, eip) {
     const x = this.findVma(va);
     if (!x) return false;
     if (write && !(x.prot & PROT_WRITE)) return false;
     if (!write && !(x.prot & (PROT_READ | PROT_EXEC))) return false;
     const vp = va >>> 12;
-    if (this.frameOf[vp]) { this.setPte(vp, this.frameOf[vp], x.prot); this.flush(); return true; }   // (prot was raised since)
+    if (this.frameOf[vp]) { this.noteFetch(x, vp, eip); this.setPte(vp, this.frameOf[vp], x.prot); this.flush(); return true; }   // (prot was raised since, or re-armed)
+    this.noteFetch(x, vp, eip);
     this.stats.faults++;
     if (x.file && (x.flags & 1) && !(x.flags & 0x20) && x.file.pages) {
       // MAP_SHARED: every mapping of the file shares one frame per file page (shm, memfd)
@@ -381,7 +404,7 @@ class Mem {
     }
     if (x.file && !(x.flags & 0x20)) {
       // file-backed: fault around (up to 16 pages within the vma), one read
-      let n = 1; const lim = Math.min(16, (x.e >>> 12) - vp);
+      let n = 1; const lim = Math.min((this.cover && (x.prot & PROT_EXEC)) ? 1 : 16, (x.e >>> 12) - vp);
       while (n < lim && !this.frameOf[vp + n]) n++;
       const off = x.foff + (((vp << 12) >>> 0) - x.s);
       const data = x.file.read(off, n * PAGE);

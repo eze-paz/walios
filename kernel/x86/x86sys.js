@@ -174,10 +174,18 @@ class Proc {
     let sliceStart = monoMs(), lastYield = sliceStart;
     this.runStart = sliceStart;
     const T = this.times = { cpu: 0, trap: 0, idle: 0, kcalls: 0, kms: 0, yields: 0 };
+    const C = this.mem.cover; let lastArm = monoMs(), icPrev = m.u32[X.G.instruction_counter >> 2];
+    this.insns = 0;
     while (!this.exited) {
       const a0 = monoMs();
       const r = m.run();
       const a1 = monoMs(); T.cpu += a1 - a0;
+      { const ic = m.u32[X.G.instruction_counter >> 2]; this.insns += (ic - icPrev) >>> 0; icPrev = ic; }
+      if (C) {   // eip sampling, ~one sample per v86 time slice (weighted by its CPU time)
+        const x = this.mem.findVma(m.eip); const k = x ? this.mem.coverKey(x, m.eip >>> 12) : '?';
+        C.samples.set(k, (C.samples.get(k) || 0) + (a1 - a0));
+        if (a1 - lastArm > 300) { C.rearms += this.mem.rearmCode(); lastArm = monoMs(); }
+      }
       if (r === true) { this.trap(); T.trap += monoMs() - a1; }
       else if (r === 'hlt') { this.log('[x86] cpu halted at ' + m.eip.toString(16)); this.fatal(SIGNUM.SIGILL); }
       const now = monoMs();
@@ -199,7 +207,7 @@ class Proc {
     m.toUser(f.eip, f.esp, f.eflags);
     if (f.vec === 14) {
       const cr2 = m.i32[(X.G.cr >> 2) + 2] >>> 0;
-      if (mem.fault(cr2, !!(f.err & 2))) { if (this.trace) { const x = mem.findVma(cr2); this.log(`[x86]   mapped ${x && x.name} foff=${x && x.foff.toString(16)} s=${x && x.s.toString(16)} bytes@eip=${[...(mem.read(f.eip, 8) || [])].map((b) => b.toString(16)).join(' ')}`); } return; }
+      if (mem.fault(cr2, !!(f.err & 2), f.eip)) { if (this.trace) { const x = mem.findVma(cr2); this.log(`[x86]   mapped ${x && x.name} foff=${x && x.foff.toString(16)} s=${x && x.s.toString(16)} bytes@eip=${[...(mem.read(f.eip, 8) || [])].map((b) => b.toString(16)).join(' ')}`); } return; }
       this.log(`[x86] SIGSEGV: ${(f.err & 2) ? 'write' : 'read'} at 0x${cr2.toString(16)} eip=0x${f.eip.toString(16)} tid=${this.cur.tid}`);
       this.dumpRegs();
       this.fatal(SIGNUM.SIGSEGV); return;

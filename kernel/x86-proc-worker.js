@@ -112,6 +112,11 @@ self.onmessage = async (ev) => {
     const M = await new self.X86.Machine({ log: warn, syncJit: env.includes('X86_SYNC_JIT=1') }).init(mod, mem);
     M.setupCpu();
     const P = new self.X86SYS.Proc(M, B, { log: warn, trace: traceOn, stats: statsOn, verify: env.includes('X86_VERIFY=1') });
+    if (env.includes('X86_COVER=1')) P.mem.cover = { exec: new Set(), samples: new Map(), rearms: 0 };
+    // JIT shape: one page and 50 extra blocks per module (default 3 pages / 250). Measured on
+    // chromium --dump-dom: CPU 26.5 s -> 16.9 s; v86's default JIT gained nothing over no JIT.
+    { const j = env.find((e) => e.startsWith('X86_JIT=')) || 'X86_JIT=1,50,,';   // maxpages,extra_blocks,loop_safety,disabled
+      j.slice(8).split(',').forEach((v, i) => { if (v !== '') M.ex.set_jit_config([1, 3, 2, 0][i], +v); }); }
     const brk = env.find((e) => e.startsWith('X86_BREAK='));
     if (brk) P.mem.breaks = brk.slice(10).split(',').map((x) => { const i = x.lastIndexOf('+'); return { file: x.slice(0, i), off: parseInt(x.slice(i + 1), 16) }; });
     P.exec(path, gargv, env);
@@ -121,6 +126,17 @@ self.onmessage = async (ev) => {
     if (statsOn) {
       warn(`x86 ${path}: v86 load ${(t1 - t0).toFixed(0)} ms, init+exec ${(t2 - t1).toFixed(0)} ms, run ${(t3 - t2).toFixed(0)} ms, syscalls ${P.nsys}, page faults ${P.mem.stats.faults} (file ${P.mem.stats.fileFaults}), guest frames ${P.mem.stats.framesHigh} (${(P.mem.stats.framesHigh * 4 / 1024).toFixed(0)} MB)`);
       if (P.times) warn(`x86 time: cpu ${P.times.cpu.toFixed(0)} ms, traps ${P.times.trap.toFixed(0)} ms (kernel calls ${P.times.kcalls} = ${P.times.kms.toFixed(0)} ms, of which idle waits ${P.times.idle.toFixed(0)} ms), jit modules ${M.jitCompiled || 0}`);
+      warn(`x86 guest instructions ${(P.insns / 1e9).toFixed(2)} G = ${(P.insns / 1e6 / (P.times.cpu / 1000)).toFixed(1)} M/s of CPU time; jit cache entries ${M.ex.jit_get_cache_size ? M.ex.jit_get_cache_size() : '?'}`);
+      const C = P.mem.cover;
+      if (C) {
+        const byFile = new Map(); for (const k of C.exec) { const f = k.slice(0, k.lastIndexOf(':')); byFile.set(f, (byFile.get(f) || 0) + 1); }
+        warn(`x86 cover: ${C.exec.size} code pages executed = ${(C.exec.size * 4 / 1024).toFixed(1)} MB (re-arms ${C.rearms}); by file: ` + [...byFile].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([f, n]) => f.split('/').pop() + ' ' + (n * 4 / 1024).toFixed(1) + 'MB').join(', '));
+        const ss = [...C.samples.values()].sort((a, b) => b - a), tot = ss.reduce((a, b) => a + b, 0);
+        const need = (q) => { let acc = 0; for (let i = 0; i < ss.length; i++) { acc += ss[i]; if (acc >= q * tot) return i + 1; } return ss.length; };
+        warn(`x86 cpu-time samples: ${ss.length} distinct pages; pages holding 50% / 90% / 99% of CPU time: ${need(0.5)} / ${need(0.9)} / ${need(0.99)}`);
+        const hot = [...C.samples].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => k.split('/').pop() + ' ' + (100 * v / tot).toFixed(1) + '%');
+        warn('x86 hottest pages: ' + hot.join(', '));
+      }
       if (P.kslow) warn('x86 kernel time by call: ' + [...P.kslow].sort((x, y) => y[1] - x[1]).slice(0, 8).map(([n, d]) => n + ':' + d.toFixed(0)).join(' '));
       warn('x86 top syscalls: ' + [...P.counts].sort((x, y) => y[1] - x[1]).slice(0, 15).map(([n, c]) => (self.X86SYS.NAME[n] || n) + ':' + c).join(' '));
     }
