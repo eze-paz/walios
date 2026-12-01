@@ -3417,8 +3417,28 @@ const PATH_ARGS = {
   rename: [[null, 0, false], [null, 1, false]], renameat: [[0, 1, false], [2, 3, false]], renameat2: [[0, 1, false], [2, 3, false]],
   link: [[null, 0, false], [null, 1, false]], linkat: [[0, 1, ['follow', 4]], [2, 3, false]],
 };
+// ---- the folders this run may write in (multi-folder chats) ---------------------------------
+// A chat that may write in several workspace folders gets /root = the whole workspace, and the
+// bridge refuses (EROFS) a change outside those folders (opfs-worker writeAllowed). But most
+// changes go to the bridge fire-and-forget (unlink, mkdir, rename, chmod, chown, truncate...):
+// the kernel had already applied them and said 0, so `rm` "worked", the file came back with
+// the next listing, and a refused chmod/chown stayed in this kernel's memory. The host now sends
+// the same folders (m.opfsWritable) and the kernel refuses first, with the same rule.
+let opfsWritable = null;
+const WRITE_SYSCALLS = new Set(['creat', 'unlink', 'unlinkat', 'rmdir', 'mknod', 'mknodat', 'mkdir', 'mkdirat', 'chmod', 'fchmodat',
+  'chown', 'lchown', 'fchownat', 'truncate', 'truncate64', 'utimes', 'futimesat', 'utimensat', 'symlink', 'symlinkat',
+  'rename', 'renameat', 'renameat2', 'link', 'linkat']);
+function opfsRO(p) {
+  if (!opfsWritable || !inOpfs(p)) return false;
+  const r = opfsRel(p);
+  // (opfs-worker writeAllowed: the home's dot-folders -- HOME=/root keeps caches and settings
+  // there -- and the app's own shared folder are writable from every chat)
+  if (r.startsWith('.') || r === 'sandpie' || r.startsWith('sandpie/')) return false;
+  return !opfsWritable.some((w) => r === w || r.startsWith(w + '/'));
+}
 // -> errno or 0, before the syscall runs
 function sysPathCheck(S, name, a) {
+  if (opfsWritable && (name === 'fchmod' || name === 'fchown')) { const h = S.fds.get(a[0]); if (h && h.path && opfsRO(h.path)) return E2.ROFS; }
   const spec = PATH_ARGS[name]; if (!spec) return 0;
   // "." / ".." as the last component, before any filesystem (FUSE included) sees the call:
   // rmdir -> EINVAL / ENOTEMPTY, rename -> EBUSY (Linux's do_rmdir / do_renameat2)
@@ -3440,6 +3460,14 @@ function sysPathCheck(S, name, a) {
       const t = S.cstr(tp); if (t.length >= PATH_MAX / 3 && te.encode(t).length >= PATH_MAX) return E2.NAMETOOLONG; }
     const e = pathCheck(S, di === null ? -100 : a[di], raw, follow);
     if (e) return e;
+    if (opfsWritable) {
+      // a change outside the writable folders: EROFS (link: only the NEW name counts; open: only
+      // for writing, creating or truncating)
+      let w = WRITE_SYSCALLS.has(name);
+      if (fl === 'open' || fl === 'openat') w = !!(a[fl === 'open' ? 1 : 2] & (0o3 | 0o100 | 0o1000));
+      if ((name === 'link' || name === 'linkat') && pi === spec[0][1]) w = false;
+      if (w) { let p = S.atPath(di === null ? -100 : a[di], raw); if (follow) p = S.follow(p); if (opfsRO(p)) return E2.ROFS; }
+    }
   }
   return 0;
 }
@@ -4467,7 +4495,7 @@ class Process {
 
   sys(name, a) {
     const S = this;
-    if (PATH_ARGS[name]) { const pe = sysPathCheck(S, name, a); if (pe) return err(pe); }
+    if (PATH_ARGS[name] || (opfsWritable && (name === 'fchmod' || name === 'fchown'))) { const pe = sysPathCheck(S, name, a); if (pe) return err(pe); }
     // FUSE: a syscall on a FUSE mount or file is answered with a promise (fuseRoute)
     if (fuseLive) { const fr = fuseRoute(S, name, a); if (fr !== undefined) return fr; }
     switch (name) {
@@ -8237,6 +8265,8 @@ self.onmessage = async (ev) => {
       // Hidden directories of the mount (m.opfsHidden, e.g. ['.mnt']: the desktop's whole-PC view,
       // which the run links at /mnt): they resolve and list their own contents, but never show in
       // the mount root's listing, so find / grep -r / du / git from /root never walk into them.
+      opfsWritable = Array.isArray(m.opfsWritable) && m.opfsWritable.length
+        ? m.opfsWritable.map((w) => String(w).replace(/^\/+|\/+$/g, '')).filter(Boolean) : null;
       for (const h of (Array.isArray(m.opfsHidden) ? m.opfsHidden : [])) {
         const hp = opfsMount + '/' + String(h).replace(/^\/+|\/+$/g, '');
         if (hp !== opfsMount + '/' && !dirs.has(hp)) { dirs.set(hp, new Set()); dirTouch(hp); }
