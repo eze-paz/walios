@@ -424,7 +424,7 @@ let lsHost = false;
 let lsDirs = new Map();      // lower-case dir -> { at, kids: Map(lower name -> {n, e}) | null = no such cloud folder }
 let lsWait = new Map();      // lower-case dir -> in-flight listing
 let lsGen = 0;               // bumped when listings are dropped: an older answer is not kept
-function dropIndex() { lsDirs = new Map(); lsWait = new Map(); lsGen++; idxByDir = idxByPath = idxPromise = null; idxGen++; }
+function dropIndex() { lsDirs = new Map(); lsWait = new Map(); lsGen++; idxByDir = idxByPath = idxPromise = null; idxGen++; trees = []; treeBig = new Map(); }
 // Can this workspace have cloud-only files? (Listing them does not need a download budget,
 // only a connection the host can list with.)
 function haveIndex() { return lsHost ? (cloudLazy && !!(cloudCfg && cloudCfg.auth)) : !!(idxByDir && idxByDir.size); }
@@ -448,7 +448,7 @@ async function lsDir(C, dir) {
   if (!haveIndex()) return null;
   const lo = relLo(dir);
   const have = lsDirs.get(lo);
-  if (have && Date.now() - have.at < LS_TTL_MS) return have.kids;
+  if (have && (Date.now() - have.at < LS_TTL_MS || sweepLive(have.tree))) return have.kids;
   let p = lsWait.get(lo);
   if (!p) {
     const gen = lsGen;
@@ -461,6 +461,7 @@ async function lsDir(C, dir) {
       }
       const kids = r.list === false ? null : kidsOf(r.list);
       if (gen === lsGen) lsDirs.set(lo, { at: Date.now(), kids });
+      noteWalk(C, lo);
       return kids;
     })().finally(() => { if (lsWait.get(lo) === p) lsWait.delete(lo); });
     lsWait.set(lo, p);
@@ -490,6 +491,171 @@ async function lsTree(C, rel) {
   const out = new Map();
   for (const [p, e] of Object.entries(r.list || {})) out.set(p.toLowerCase(), e);
   return out;
+}
+// ---- sweeps: one command reading a whole cloud folder tree (grep -r, find -exec cat, cp -r) ----
+// Measured 2026-12-01 (1,097 files / 60 MB, desktop/test/grep-cloud-bench.mjs): a cold `grep -r`
+// over a dehydrated folder took 848 s -- one list_folder per directory (~428, ~72 s) and one
+// download per file, strictly one at a time (a channel serves one request at a time, so even 8
+// parallel readers in the guest downloaded one file at a time). A sweep is recognized here, at
+// the storage layer, whatever program makes it:
+//   1. three cloud listings in a row within SWEEP_IDLE_MS = a walk: the walk's top folder is
+//      listed ONCE, recursively (capped at TREE_CAP entries; a capped answer is incomplete and is
+//      not used -- that tree is "too big" and keeps the per-folder listings). Every folder under
+//      it is then answered from that one listing for as long as the walk keeps using it;
+//   2. three cloud-only files opened in one tree (or one folder) = a sweep: the rest of that
+//      tree's cloud-only files come down in the background, RA_CONC at a time, outside the
+//      channel's one-at-a-time loop. The guest's own open waits for an in-flight read-ahead of
+//      the same file instead of downloading it twice. It stops when the guest stops reading
+//      there (SWEEP_IDLE_MS), at RA_MAX_BYTES, or where the per-command download budget ends.
+// Nothing fails on a guess: a tree too big to list, or a file too big to read ahead, is simply
+// left to the old per-file path.
+const SWEEP_IDLE_MS = 10000, SWEEP_MAX_MS = 15 * 60000, TREE_CAP = 10001, SWEEP_LS_N = 3, SWEEP_OPEN_N = 3;
+const RA_CONC = 12, RA_MAX_FILE = 100 * 1048576, RA_MAX_BYTES = 512 * 1048576;
+let walk = null;             // { root, n, t }: recent per-folder cloud listings (lower-case rels)
+let trees = [];              // [{ root, at, used, names: Map(lo -> name), files: [lo] }] live tree listings
+let treeBig = new Map();     // root -> when it was too big to list in one go (not tried again for a while)
+const seeding = new Set();   // roots being listed
+const under = (lo, root) => root === '' || lo === root || lo.startsWith(root + '/');
+// Is this tree listing still in use? Using it keeps it alive (a slow cold walk takes minutes).
+function sweepLive(t) {
+  if (!t) return false;
+  const now = Date.now();
+  if (now - t.used > SWEEP_IDLE_MS || now - t.at > SWEEP_MAX_MS) return false;
+  t.used = now;
+  return true;
+}
+function noteWalk(C, lo) {
+  if (!lsHost) return;
+  const now = Date.now();
+  // A walk goes DOWN from the first folder it lists. A listing outside it starts a new walk:
+  // two unrelated commands in a row must not merge into one walk of their common ancestor
+  // (often the whole workspace -- measured: it listed and read ahead every project).
+  if (walk && now - walk.t < SWEEP_IDLE_MS && under(lo, walk.root)) { walk.n++; walk.t = now; }
+  else walk = { root: lo, n: 1, t: now };
+  if (walk.n >= SWEEP_LS_N) seedTree(C, walk.root);
+}
+// One recursive listing of root, installed as every folder's listing under it (background: the
+// guest's current request goes on with its own per-folder listing meanwhile).
+async function seedTree(C, root) {
+  if (seeding.has(root) || trees.some((t) => under(root, t.root) && sweepLive(t))) return;
+  const big = treeBig.get(root); if (big && Date.now() - big < SWEEP_MAX_MS) return;
+  seeding.add(root);
+  const gen = lsGen;
+  let r = null;
+  try { r = await askHost(C, 'cloud-ls', { rel: root, recursive: true, cap: TREE_CAP }, LS_TREE_MS); } finally { seeding.delete(root); }
+  if (!r || !r.ok || !r.list || gen !== lsGen) return;
+  if (r.capped) { treeBig.set(root, Date.now()); return; }
+  const now = Date.now();
+  const t = { root, at: now, used: now, names: new Map(), files: [] };
+  const dirs = new Map([[root, new Map()]]);
+  for (const [p, e] of Object.entries(r.list)) {
+    const lo = p.toLowerCase(), cut = lo.lastIndexOf('/'), parent = cut < 0 ? '' : lo.slice(0, cut), n = p.slice(cut + 1);
+    if (!under(parent, root)) continue;
+    if (!dirs.has(parent)) dirs.set(parent, new Map());
+    dirs.get(parent).set(n.toLowerCase(), { n, e });
+    t.names.set(lo, n);
+    if (e.kind === 'folder') { if (!dirs.has(lo)) dirs.set(lo, new Map()); }
+    else t.files.push(lo);
+  }
+  t.files.sort();
+  for (const [d, kids] of dirs) lsDirs.set(d, { at: now, kids, tree: t });
+  trees = trees.filter((x) => !under(x.root, root) && sweepLive(x));
+  trees.push(t);
+}
+// ---- read-ahead ----
+// lower-case rel -> { p, cancelled, writing }: a file coming down in the background.
+const raFly = new Map();
+// The guest touched rel (any open): a read-ahead over its tree/folder is still wanted.
+function raTouch(C, lo) {
+  const s = C.ra;
+  if (s && under(lo, s.scope)) s.t = Date.now();
+}
+// A cloud-only file was just downloaded for the guest: is this a sweep? Then read ahead.
+function readAhead(C, rel) {
+  if (!cloud()) return;
+  const lo = relLo(rel), now = Date.now();
+  const cut = lo.lastIndexOf('/'), dir = cut < 0 ? '' : lo.slice(0, cut);
+  const t = trees.find((x) => under(lo, x.root) && sweepLive(x));
+  const scope = t ? t.root : dir;
+  let s = C.ra;
+  if (!s || s.scope !== scope || now - s.t > SWEEP_IDLE_MS) s = C.ra = { scope, n: 0, t: now, started: false, stop: false };
+  s.n++; s.t = now;
+  if (s.started || s.n < SWEEP_OPEN_N) return;
+  s.started = true;
+  // The guest's own spelling of the scope (OPFS names are case-sensitive; the cloud's are not).
+  const pre = scope ? String(rel).replace(/^\/+/, '').slice(0, scope.length) : '';
+  let list;   // [{ lo, rel, e }] in path order
+  if (t) {
+    list = [];
+    for (const f of t.files) {
+      const segs = f.slice(scope ? scope.length + 1 : 0).split('/'), names = [];
+      let acc = scope, ok = true;
+      for (const sg of segs) { acc = acc ? acc + '/' + sg : sg; const n = t.names.get(acc); if (!n) { ok = false; break; } names.push(n); }
+      const kid = ok && lsDirs.get(f.slice(0, f.lastIndexOf('/') < 0 ? 0 : f.lastIndexOf('/')));
+      const ent = kid && kid.kids && kid.kids.get(f.slice(f.lastIndexOf('/') + 1));
+      if (ent) list.push({ lo: f, rel: (pre ? pre + '/' : '') + names.join('/'), e: ent.e });
+    }
+  } else {
+    const have = lsDirs.get(dir); if (!have || !have.kids) return;
+    list = [...have.kids.values()].filter((k) => k.e.kind !== 'folder')
+      .map((k) => ({ lo: (dir ? dir + '/' : '') + k.n.toLowerCase(), rel: (pre ? pre + '/' : '') + k.n, e: k.e }))
+      .sort((a, b) => (a.lo < b.lo ? -1 : a.lo > b.lo ? 1 : 0));
+  }
+  // The guest walks in name order: start just past the file it opened, then wrap around.
+  let i = list.findIndex((f) => f.lo > lo); if (i < 0) i = 0;
+  runReadAhead(C, s, list.slice(i).concat(list.slice(0, i)));
+}
+function runReadAhead(C, s, order) {
+  let i = 0, bytes = 0, fly = 0, flyBytes = 0;
+  const alive = () => !s.stop && C.ra === s && Date.now() - s.t <= SWEEP_IDLE_MS && !C.closed && !C.poisoned && !!cloud();
+  const lane = async () => {
+    while (i < order.length && alive()) {
+      const f = order[i++], size = f.e.size | 0;
+      if (raFly.has(f.lo) || isTomb(f.rel) || raIsGone(f.lo) || size > RA_MAX_FILE || (sharedDirs && isShared(f.rel))) continue;
+      if (await isLocal(f.rel) || raFly.has(f.lo)) continue;
+      // The per-command budget counts downloads still in flight too (they count once written):
+      // RA_CONC lanes checking it at once would otherwise all pass it.
+      if (dlBudget && !inGitDir(f.rel) && ((C.dlN | 0) + fly >= dlBudget.files || (C.dlBytes | 0) + flyBytes + size > dlBudget.bytes)) { s.stop = true; return; }
+      if (bytes + size > RA_MAX_BYTES) { s.stop = true; return; }
+      bytes += size; fly++; flyBytes += size;
+      const job = { cancelled: false, writing: null, p: null };
+      raFly.set(f.lo, job);
+      job.p = raOne(C, f, job);
+      try { await job.p; } catch (_) {} finally { fly--; flyBytes -= size; if (raFly.get(f.lo) === job) raFly.delete(f.lo); }
+    }
+  };
+  for (let k = 0; k < RA_CONC; k++) lane();
+}
+async function raOne(C, f, job) {
+  const c = cloud(); if (!c) return;
+  const bytes = await bounded(Promise.resolve().then(() => c.download(f.e.path || (c.workingRoot() + '/' + f.rel))), DOWNLOAD_MS, 'downloading ' + f.rel);
+  // Re-checked at the last moment: the guest may have deleted, renamed or created it meanwhile.
+  if (job.cancelled || isTomb(f.rel) || raIsGone(f.lo) || await isLocal(f.rel)) return;
+  job.writing = (async () => {
+    if (job.cancelled) return;
+    const { d, name } = await parentOf(f.rel, 1);
+    if (job.cancelled) return;
+    const sh = await openSync(await d.getFileHandle(name, { create: true }), 12);
+    try { sh.truncate(0); shWrite(sh, bytes, 0); sh.flush(); } finally { sh.close(); }
+    bump(f.rel);
+    C.dlN = (C.dlN || 0) + 1; C.dlBytes = (C.dlBytes || 0) + bytes.length;
+    post(C, { t: 'hydrated', rel: f.rel, size: bytes.length, rev: f.e.rev || '' });
+  })();
+  await job.writing;
+}
+// Before the guest deletes or renames rel: read-aheads under it are called off, and one already
+// writing finishes first, so it cannot land after the delete (resurrecting the file) or recreate
+// a renamed folder under its old name.
+// A path renamed away is not tombstoned until the page answers (its delete handshake), and the
+// cloud still lists it meanwhile: queued read-aheads skip it from the moment of the rename.
+const raGone = new Set();
+const raIsGone = (lo) => { if (!raGone.size) return false; for (let i = lo.length; i > 0; i = lo.lastIndexOf('/', i - 1)) if (raGone.has(lo.slice(0, i))) return true; return false; };
+async function raSettle(rel, gone) {
+  if (gone) raGone.add(relLo(rel));
+  if (!raFly.size) return;
+  const lo = relLo(rel), wait = [];
+  for (const [k, job] of raFly) if (under(k, lo)) { job.cancelled = true; if (job.writing) wait.push(job.writing.catch(() => {})); }
+  if (wait.length) await Promise.all(wait);
 }
 // ---- legacy backend: an older host's whole-workspace index ----
 const IDB_DEFAULT = { db: 'sandpie-dbxfull', store: 'cloudIndex', key: 'index' };   // the provider config's indexStore overrides it
@@ -667,10 +833,17 @@ async function sharedHydrate(C, rel) {
 
 async function hydrate(C, rel) {
   if (sharedDirs && isShared(rel)) return (await isLocal(rel)) || sharedHydrate(C, rel);
+  const lo = relLo(rel);
+  raTouch(C, lo);
+  const fly = raFly.get(lo);             // coming down in a read-ahead: wait for it, not a second download
+  if (fly) { C.phase = 'waiting for the read-ahead of the cloud-only file'; C.phaseRel = rel; try { await fly.p; } catch (_) {} }
   if (await isLocal(rel)) return true;
   if (isTomb(rel)) return false;         // the guest deleted it; do not pull it back
   C.hydrating++;
-  try { return await hydrateInner(C, rel); } finally { C.hydrating--; }
+  let ok;
+  try { ok = await hydrateInner(C, rel); } finally { C.hydrating--; }
+  if (ok) readAhead(C, rel);
+  return ok;
 }
 async function hydrateInner(C, rel) {
   const e = await cloudEntry(C, rel);
@@ -692,7 +865,7 @@ async function hydrateInner(C, rel) {
   C.dlN = (C.dlN || 0) + 1; C.dlBytes = (C.dlBytes || 0) + bytes.length;
   // Tell the spawner, which records a clean sync-state entry so a later edit
   // writes back instead of the copy being re-downloaded or treated as new.
-  post(C, { t: 'hydrated', rel, size: bytes.length });
+  post(C, { t: 'hydrated', rel, size: bytes.length, rev: e.rev || '' });
   return true;
 }
 
@@ -1285,6 +1458,7 @@ async function handle(C, op) {
         // no token -- and the file stayed in the listing. A delete needs no bytes:
         // drop the local copy if there is one, tombstone the path either way, and let
         // the page propagate the remote delete.
+        await raSettle(rel);
         if (op === OP.UNLINK) {
           letGo(rel);
           // POSIX: unlink() on a directory is EISDIR -- never a silent directory delete
@@ -1380,6 +1554,7 @@ async function handle(C, op) {
         if (!oldRel || !newRel) return finish(C, EINVAL, 0);
         if (newRel === oldRel) return finish(C, 0, 0);
         if (newRel.startsWith(oldRel + '/')) return finish(C, EINVAL, 0);
+        await raSettle(oldRel); await raSettle(newRel);
         let src;
         try { src = await walkDir(oldRel); }
         catch (e) { return finish(C, e && e.name === 'TypeMismatchError' ? ENOTDIR : ENOENT, 0); }
@@ -1402,6 +1577,7 @@ async function handle(C, op) {
         for (const o of tree.dirs) carry.push([newRel + o.slice(oldRel.length), inoFor(C, o, true)]);
         for (const o of tree.files) carry.push([newRel + o.slice(oldRel.length), inoFor(C, o, false)]);
         const inosMoved = () => { dropInos(oldRel); dropInos(newRel); carryInos(carry); };
+        raGone.add(relLo(oldRel));             // moving now: queued read-aheads skip the old name
         // ATOMIC where the browser has directory move() (Firefox 151; Chromium 149-153 does not).
         if (!debugNoMove && typeof src.move === 'function') {
           for (const f of tree.files) letGo(f);
@@ -1513,6 +1689,7 @@ async function handle(C, op) {
         letGo(oldRel); letGo(newRel);
         try { await hydrate(C, oldRel); } catch {}   // cannot move bytes that are still in the cloud
         await loadModes(C); const ino = inoFor(C, oldRel, false);
+        await raSettle(oldRel, true); await raSettle(newRel);   // a read-ahead must not land on either name
         const { d: od, name: on } = await parentOf(oldRel);
         const { d: nd, name: nn } = await parentOf(newRel, 1);
         const oh = await od.getFileHandle(on);
