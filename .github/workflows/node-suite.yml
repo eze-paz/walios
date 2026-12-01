@@ -40,7 +40,7 @@ jobs:
             (cd node-src && grep " node-$NODE_V.tar.gz\$" SHASUMS256.txt | sed "s/node-$NODE_V.tar.gz/node.tgz/" | sha256sum -c -); }
           W=node/walios; mkdir -p $W/bin
           cp kernel/*.js $W/; cp -r kernel/bin/. $W/bin/; cp -r node/walios-extra/. $W/
-          for f in busybox.wasm rootfs.tar.gz cacert.pem; do curl -fsSL --retry 5 -o $W/$f $ASSETS/$f; done
+          for f in busybox.wasm rootfs.tar.gz cacert.pem git-core.tar.gz; do curl -fsSL --retry 10 --retry-all-errors --retry-delay 10 -o $W/$f $ASSETS/$f; done
           ls $W | tr '\n' ' '; echo
           python3 -I node/walios-node-poc/node-suite/mk-shard.py node-src/node.tgz node/walios-node-poc/node-suite/nt.tar.gz ${{ matrix.shard }} $SHARDS
           npm i -g playwright@1.63.0 >/dev/null && npx -y playwright@1.63.0 install --with-deps chromium >/dev/null
