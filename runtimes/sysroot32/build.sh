@@ -59,6 +59,9 @@ sed -E -i '/CASE_SYSCALL \((poll|ppoll),/ s/va_arg\(ap, unsigned long long\)/va_
 # `x=$(file -b f)` captured it and `xz -dc` would have prefixed the decompressed data.
 sed -i '/printf("Invalid syscall var call -- NR/d' "$A/syscall_var.h"
 grep -q 'Invalid syscall var call' "$A/syscall_var.h" && { echo "sysroot32: the syscall_var.h printf is still there" >&2; exit 1; }
+# syscall(n, ...) reaches the kernel for every number walios implements (WALI's dispatcher maps
+# 140 of 357; the rest answered ENOSYS in libc): see syscalls-extra.py.
+python3 "$HERE/syscalls-extra.py" "$M"
 mkdir -p "$M/src/unistd/wasm32"; cp "$HERE/src/lseek.c" "$M/src/unistd/wasm32/lseek.c"
 # -D__WALI_ASYNCIFY_FORK: the opt-out walios musl-patches/asyncify-fork.md describes. Such a
 # program gets musl's real fork() (_Fork -> SYS_fork, returning twice once the binary is run

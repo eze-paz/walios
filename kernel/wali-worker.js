@@ -4066,6 +4066,98 @@ class Process {
     this.mmapLive.set(base, need);
     return base;
   }
+  // ---- mmap at an address (MAP_FIXED, MAP_FIXED_NOREPLACE, hints) ----
+  // Linear memory has three kinds of bytes: live mappings (mmapLive), free mapping space
+  // (mmapFree, plus everything past the current end of memory, up to the module's maximum), and
+  // the rest -- the binary's data, its stack, brk, side modules -- which a hint or
+  // MAP_FIXED_NOREPLACE must treat as taken. MAP_FIXED takes the range whatever it holds, as on
+  // Linux (it replaces mappings; clobbering the program's own data is the program's business).
+  // Addresses are byte-exact; lengths round up to 4 KB (Linux's page).
+  mmapRangeFree(addr, end) {
+    this.refresh();
+    const size = this.membuf.byteLength, fl = this.mmapFree;
+    let pos = addr;
+    while (pos < end) {
+      if (pos >= size) return this.memory.buffer.byteLength + (end - pos) <= this.mmapMaxBytes();
+      let lo = 0, hi = fl.length - 1, hit = null;
+      while (lo <= hi) { const mid = (lo + hi) >> 1, b = fl[mid]; if (pos < b.base) hi = mid - 1; else if (pos >= b.base + b.len) lo = mid + 1; else { hit = b; break; } }
+      if (!hit) return false;
+      pos = hit.base + hit.len;
+    }
+    return true;
+  }
+  mmapMaxBytes() {
+    if (this._mmapMax === undefined) {
+      let pages = 65536;   // 4 GB: wasm32's ceiling when the module states no maximum
+      const lim = modSharedMem.get(this.modKey); if (lim && lim.maximum) pages = lim.maximum;
+      this._mmapMax = pages * PAGE;
+    }
+    return this._mmapMax;
+  }
+  // Make [addr, end) a live mapping: grow memory to cover it, take it out of the free list and
+  // out of any live mapping it overlaps (those are split, as munmap would), zero it.
+  // false = beyond the module's maximum memory.
+  mmapClaim(addr, end) {
+    this.refresh();
+    const size = this.membuf.byteLength;
+    if (end > size) {
+      const pages = Math.ceil((end - size) / PAGE);
+      if (size + pages * PAGE > this.mmapMaxBytes()) return false;
+      try { this.memory.grow(pages); } catch (_) { return false; }
+      this.refresh();
+      // the new memory past the range (and before it, when the address was a hint past the end)
+      // is free mapping space
+      const nsize = this.membuf.byteLength;
+      if (addr > size) this.mmapFreeAdd(size, addr - size);
+      if (nsize > end) this.mmapFreeAdd(end, nsize - end);
+    }
+    // out of the free list
+    const fl = this.mmapFree, out = [];
+    for (const b of fl) {
+      const be = b.base + b.len;
+      if (be <= addr || b.base >= end) { out.push(b); continue; }
+      if (b.base < addr) out.push({ base: b.base, len: addr - b.base });
+      if (be > end) out.push({ base: end, len: be - end });
+    }
+    this.mmapFree = out;
+    // out of overlapping live mappings
+    for (const [b, l] of [...this.mmapLive]) {
+      const be = b + l;
+      if (be <= addr || b >= end) continue;
+      this.mmapLive.delete(b);
+      if (b < addr) this.mmapLive.set(b, addr - b);
+      if (be > end) this.mmapLive.set(end, be - end);
+    }
+    this.mmapLive.set(addr, end - addr);
+    this.refresh(); this.u8.fill(0, addr, end);
+    return true;
+  }
+  mmapFreeAdd(base, len) {
+    if (len <= 0) return;
+    const fl = this.mmapFree;
+    let lo = 0, hi = fl.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (fl[mid].base < base) lo = mid + 1; else hi = mid; }
+    fl.splice(lo, 0, { base, len });
+    if (lo + 1 < fl.length && fl[lo].base + fl[lo].len === fl[lo + 1].base) { fl[lo].len += fl[lo + 1].len; fl.splice(lo + 1, 1); }
+    if (lo > 0 && fl[lo - 1].base + fl[lo - 1].len === fl[lo].base) { fl[lo - 1].len += fl[lo].len; fl.splice(lo, 1); }
+  }
+  mmapLiveOverlaps(addr, end) { for (const [b, l] of this.mmapLive) if (b < end && b + l > addr) return true; return false; }
+  // mmap(addr, len, prot, flags, fd, off) -> base or -errno
+  mmapDo(addr, len, flags) {
+    const FIXED = 0x10, NOREPLACE = 0x100000;
+    const need = Math.ceil(len / 4096) * 4096, end = addr + need;
+    if (flags & (FIXED | NOREPLACE)) {
+      if (addr % 4096) return -E.INVAL;
+      if (end > 0x100000000) return -E.NOMEM;
+      if ((flags & NOREPLACE) && !(flags & FIXED)) {
+        if (!this.mmapRangeFree(addr, end)) return -E.EXIST;
+      }
+      return this.mmapClaim(addr, end) ? addr : -E.NOMEM;
+    }
+    // a hint: honoured when the page-aligned range is free mapping space
+    if (addr && !(addr % 4096) && end <= 0x100000000 && this.mmapRangeFree(addr, end) && this.mmapClaim(addr, end)) return addr;
+    return this.mmapAlloc(len);
+  }
   mmapRelease(base, len) {
     const n = Math.max(PAGE, Math.ceil(len / PAGE) * PAGE), end = base + n;
     // A guest may unmap only PART of a mapping (aligned allocators mmap extra and
@@ -5068,7 +5160,10 @@ class Process {
       case 'brk': { S.refresh(); if (!S.heapBrk) S.heapBrk = S.membuf.byteLength;
         if (a[0] === 0 || a[0] <= S.heapBrk) return BigInt(S.heapBrk); return err(E.NOMEM); }
       case 'mmap': {
-        const base = S.mmapAlloc(a[1]);
+        if (!(a[1] >>> 0)) return err(E.INVAL);
+        if (!(a[3] & 0x20)) { const h = S.fds.get(a[4]); if (!h || !h.file) return err(E.BADF); }
+        const base = S.mmapDo(a[0] >>> 0, a[1] >>> 0, a[3] | 0);
+        if (base < 0) return BigInt(base);
         if (!(a[3] & 0x20)) {
           const h = S.fds.get(a[4]); if (!h || !h.file) return err(E.BADF);
           S.wbytes(base, fileRead(h.file, Number(a[5]), a[1]));
@@ -5086,17 +5181,23 @@ class Process {
         // pthread_getattr_np, "succeeded" on address -8192).
         const old = a[0] >>> 0, olen = a[1] >>> 0, nlen = a[2] >>> 0, fl = a[3] | 0;
         S.refresh();
-        if ((old & 4095) || !nlen || (fl & ~3) || (fl & 2)) return err(E.INVAL);   // MREMAP_FIXED: not supported
+        if ((old & 4095) || !nlen || (fl & ~3) || ((fl & 2) && !(fl & 1))) return err(E.INVAL);   // MREMAP_FIXED needs MAYMOVE
         if (!olen || old < 4096 || old + olen > S.membuf.byteLength) return err(E2.FAULT);
         let live = false;
         for (const [b, l] of S.mmapLive) if (old >= b && old + olen <= b + l) { live = true; break; }
-        if (nlen <= olen) {
+        if (nlen <= olen && !(fl & 2)) {
           const keep = Math.ceil(nlen / PAGE) * PAGE;
           if (live && keep < olen) S.mmapRelease(old + keep, olen - keep);
           return BigInt(old);
         }
+        // Linux grows in place when the pages after the mapping are free
+        const oend = old + Math.ceil(olen / 4096) * 4096, nend = old + Math.ceil(nlen / 4096) * 4096;
+        if (live && !(fl & 2) && S.mmapRangeFree(oend, nend) && S.mmapClaim(oend, nend)) {
+          for (const [b0, l0] of S.mmapLive) if (old >= b0 && old < b0 + l0 && b0 + l0 === oend) { S.mmapLive.delete(oend); S.mmapLive.set(b0, nend - b0); break; }
+          return BigInt(old);
+        }
         if (!(fl & 1)) return err(E.NOMEM);
-        const b = Number(S.sys('mmap', [0, nlen, 3, 0x22, -1, 0n])); if (b < 0) return BigInt(b);
+        const b = (fl & 2) ? S.mmapDo(a[4] >>> 0, nlen, 0x10 | 0x20) : Number(S.sys('mmap', [0, nlen, 3, 0x22, -1, 0n])); if (b < 0) return BigInt(b);
         S.refresh(); S.u8.copyWithin(b, old, old + olen);
         if (live) S.mmapRelease(old, olen);
         return BigInt(b); }
@@ -5431,6 +5532,64 @@ class Process {
           return 0n; }
         return 0n; }
       case 'sched_getaffinity': { S.i64(a[2], 1n); return 8n; }
+      // Scheduling and robust-futex calls a single-CPU, non-real-time Linux answers trivially.
+      // They reached the kernel only through musl's typed wrappers before; now raw syscall()
+      // dispatches them too (runtimes/sysroot32/syscalls-extra.py), so they must not ENOSYS.
+      case 'sched_setaffinity': return 0n;
+      // preadv/pwritev(2)(fd, iov, cnt, pos_l, pos_h[, flags]): pread64/pwrite64 per buffer at
+      // a moving offset; a short transfer ends the call. A 32-bit caller splits the offset into
+      // two longs (musl: (long)off, (long)(off>>32)); a 64-bit one passes it whole in pos_l.
+      case 'preadv': case 'preadv2': case 'pwritev': case 'pwritev2': {
+        const lo = Number(a[3]), hi = Number(a[4]) >>> 0;
+        let off = hi ? (lo >>> 0) + hi * 4294967296 : (lo < 0 ? lo >>> 0 : lo);
+        if (name.endsWith('2') && off === 0xFFFFFFFF && hi === 0xFFFFFFFF) return S.sys(name.startsWith('p') && name[1] === 'r' ? 'readv' : 'writev', [a[0], a[1], a[2]]);   // offset -1: current position
+        const op = name[1] === 'r' ? 'pread64' : 'pwrite64';
+        let t = 0n;
+        for (let i = 0; i < (a[2] | 0); i++) {
+          const [p, l] = S.iovAt(a[1], i); if (!l) continue;
+          const r = S.sys(op, [a[0], p, l, BigInt(off)]);
+          if (r < 0n) return t > 0n ? t : r;
+          t += r; off += Number(r);
+          if (Number(r) < l) break;
+        }
+        return t; }
+      // fallocate(fd, mode, off, len): mode 0 extends the file to off+len (zeros); punching holes
+      // and the other modes are EOPNOTSUPP, as on a filesystem without them
+      case 'fallocate': {
+        const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
+        if (!h.file) return err(h.dir ? E.ISDIR : E2.NODEV || 19);
+        if (h.acc === 0) return err(E.BADF);
+        if ((a[1] | 0) !== 0) return err(95);
+        const off = Number(a[2]), len = Number(a[3]);
+        if (off < 0 || len <= 0) return err(E.INVAL);
+        if (off + len > h.file.size) { const r = S.sys('ftruncate', [a[0], BigInt(off + len)]); if (r < 0n) return r; }
+        return 0n; }
+      case 'set_robust_list': return 0n;
+      case 'get_robust_list': { if (a[1]) S.i32(a[1], 0); if (a[2]) S.i32(a[2], 12); return 0n; }   // (head, len) of a struct robust_list_head
+      case 'sched_getparam': { if (a[1]) S.i32(a[1], 0); return 0n; }
+      case 'sched_setparam': return 0n;
+      case 'sched_getscheduler': return 0n;                                  // SCHED_OTHER
+      case 'sched_setscheduler': return (a[1] | 0) === 0 ? 0n : err(E.PERM);   // real-time classes need privilege
+      case 'sched_get_priority_max': case 'sched_get_priority_min': { const pol = a[0] | 0; return (pol === 1 || pol === 2) ? (name.endsWith('max') ? 99n : 1n) : 0n; }
+      case 'sched_rr_get_interval': { if (a[1]) { S.i64(a[1], 0n); S.wLong(a[1] + 8, 0, 100000000); } return 0n; }   // 100 ms
+      case 'getpriority': return 20n;                                         // the kernel's 20 - nice, nice 0
+      case 'setpriority': return 0n;
+      case 'getcpu': { if (a[0]) S.i32(a[0], 0); if (a[1]) S.i32(a[1], 0); return 0n; }
+      case 'sync': return 0n;
+      case 'syncfs': return S.fds.has(a[0]) ? 0n : err(E.BADF);
+      case 'personality': return 0n;                                          // PER_LINUX (a query and a set both answer the old one)
+      case 'time': { const t = BigInt(Math.floor(nowEpoch() / 1000)); if (a[0]) S.i64(a[0], t); return t; }
+      // memfd_create: an anonymous RAM file with no name in the tree; /proc/self/fd/N reads
+      // "/memfd:<name> (deleted)" as on Linux.
+      case 'memfd_create': {
+        const fl = a[1] >>> 0;
+        if (fl & ~(1 | 2 | 8 | 0x10 | (0x3F << 26))) return err(E.INVAL);
+        if (fl & 4) return err(E.INVAL);                                      // MFD_HUGETLB: no hugetlbfs
+        const nm = a[0] ? S.cstr(a[0]) : ''; if (nm.length > 249) return err(E.INVAL);
+        const t = Date.now(), g = S.allocFd();
+        S.fds.set(g, { path: `/memfd:${nm} (deleted)`, file: { data: new Uint8Array(0), size: 0, mode: 0o100777, uid: S.cred.euid, gid: S.cred.egid, mtimeMs: t, ctimeMs: t, atimeMs: t, memfd: true },
+          off: { v: 0 }, append: false, cloexec: !!(fl & 1), acc: 2 });
+        return BigInt(g); }
       case 'sched_yield': return 0n;
       // membarrier(cmd, flags): wasm shared memory is sequentially consistent and every thread
       // reaches the kernel through atomics, so the barrier asked for has already happened.
