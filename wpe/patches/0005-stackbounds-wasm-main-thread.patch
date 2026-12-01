@@ -1,0 +1,25 @@
+diff --git a/Source/WTF/wtf/StackBounds.cpp b/Source/WTF/wtf/StackBounds.cpp
+--- a/Source/WTF/wtf/StackBounds.cpp
++++ b/Source/WTF/wtf/StackBounds.cpp
+@@ -137,8 +137,21 @@ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
+ 
+ #endif // OS(OPENBSD)
+ 
++#if defined(__wasm__)
++// wasm-ld's bounds of the main thread's C stack (the shadow stack in linear memory).
++extern "C" char __stack_low[];
++extern "C" char __stack_high[];
++#endif
++
+ StackBounds StackBounds::currentThreadStackBoundsInternal()
+ {
++#if defined(__wasm__)
++    // walios: the C stack is not where musl's main-thread probe looks (it walks pages below
++    // the auxv as on a native process), so the main thread's bounds come from the linker.
++    // Other threads' stacks are the ones pthread_create allocated: pthread_getattr_np is right.
++    if (getpid() == static_cast<pid_t>(syscall(SYS_gettid)))
++        return StackBounds { static_cast<void*>(__stack_high), static_cast<void*>(__stack_low) };
++#endif
+     auto ret = newThreadStackBounds(pthread_self());
+ #if OS(LINUX)
+     // on glibc, pthread_attr_getstack will generally return the limit size (minus a guard page)
