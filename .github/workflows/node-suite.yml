@@ -41,6 +41,9 @@ jobs:
           W=node/walios; mkdir -p $W/bin
           cp kernel/*.js $W/; cp -r kernel/bin/. $W/bin/; cp -r node/walios-extra/. $W/
           for f in busybox.wasm rootfs.tar.gz cacert.pem git-core.tar.gz; do curl -fsSL --retry 10 --retry-all-errors --retry-delay 10 -o $W/$f $ASSETS/$f; done
+          # OpenSSL for node (crypto-binding.js): the crypto.wasm release named in request.json
+          CW=$(node -e "console.log(require('./node/walios-node-poc/node-suite/request.json').crypto || '')")
+          if [ -n "$CW" ]; then curl -fsSL --retry 10 --retry-all-errors --retry-delay 10 -o node/walios-node-poc/crypto.wasm "https://github.com/${{ github.repository }}/releases/download/$CW/crypto.wasm"; ls -la node/walios-node-poc/crypto.wasm; fi
           ls $W | tr '\n' ' '; echo
           python3 -I node/walios-node-poc/node-suite/mk-shard.py node-src/node.tgz node/walios-node-poc/node-suite/nt.tar.gz ${{ matrix.shard }} $SHARDS
           npm i -g playwright@1.63.0 >/dev/null && npx -y playwright@1.63.0 install --with-deps chromium >/dev/null

@@ -385,7 +385,7 @@ function makeBindings(vfs, trace, realm) {
       },
       Object.fromEntries(errnoEntries.map(([k, v]) => ['UV_' + k, -Math.abs(v)])),
     ),
-    config: { hasOpenSSL: false, fipsMode: false, hasIntl: true, hasSmallICU: false, hasNodeOptions: false, hasInspector: false, noBrowserGlobals: false, bits: 64, hasDtrace: false, isDebugBuild: false, hasCachedBuiltins: false },
+    config: { hasOpenSSL: !!(realm && realm.loadWasm), fipsMode: false, hasIntl: true, hasSmallICU: false, hasNodeOptions: false, hasInspector: false, noBrowserGlobals: false, bits: 64, hasDtrace: false, isDebugBuild: false, hasCachedBuiltins: false },
     options: {
       // node v22's full option table with its real defaults, plus this process's command line
       // (cli-options.js; parsed in boot.js before any lib/ code reads an option).
@@ -404,6 +404,25 @@ function makeBindings(vfs, trace, realm) {
       setGetSourceMapErrorSource: () => {}, setEnhanceStackForFatalException: () => {},
       setMaybeCacheGeneratedSourceMap: () => {}, getContinuationPreservedEmbedderData: () => undefined,
       noSideEffectsToString: (v) => { try { return String(v); } catch { return '<toString threw>'; } },
+      // getErrorSourcePositions(err): where `err` was captured, as node's C++ reads it from V8's
+      // message -- here from V8's structured call sites (Error.prepareStackTrace) plus the line
+      // of the script through the vfs. assert.ok() uses it for "The expression evaluated to a
+      // falsy value: ..."; the object it passes is a throwaway {} nothing else reads the stack of.
+      getErrorSourcePositions: (err) => {
+        const prev = Error.prepareStackTrace;
+        let frames;
+        try { Error.prepareStackTrace = (_e, f) => f; frames = err && err.stack; } catch (_) {} finally { Error.prepareStackTrace = prev; }
+        const f = Array.isArray(frames) ? frames[0] : null;
+        if (!f) return { sourceLine: '', scriptResourceName: '', lineNumber: 0, startColumn: 0 };
+        const file = (f.getScriptNameOrSourceURL && f.getScriptNameOrSourceURL()) || f.getFileName() || '';
+        const lineNumber = f.getLineNumber() || 0, startColumn = Math.max(0, (f.getColumnNumber() || 1) - 1);
+        let sourceLine = '';
+        try {
+          const fd = vfs.open(file.replace(/^file:\/\//, ''), 0, 0);
+          try { sourceLine = new TextDecoder().decode(vfs.readAll(fd)).split(/\r?\n/)[lineNumber - 1] || ''; } finally { vfs.close(fd); }
+        } catch (_) {}
+        return { sourceLine, scriptResourceName: file, lineNumber, startColumn };
+      },
       triggerUncaughtException: (e) => { throw e; },
       exitCodes: {
         kNoFailure: 0, kGenericUserError: 1, kInvalidCommandLineArgument: 9,
@@ -1157,6 +1176,10 @@ function makeBindings(vfs, trace, realm) {
   table.messaging = require('./messaging.js').makeMessaging(realm, { symbols: table.symbols, Serializer: table.serdes.Serializer, Deserializer: table.serdes.Deserializer });
   // worker_threads (worker-binding.js): threads of this process over the messaging link
   table.worker = require('./worker-binding.js').makeWorkerBinding(realm, table.messaging);
+  // crypto (crypto-binding.js): node's internalBinding('crypto') over OpenSSL 3 in crypto.wasm,
+  // loaded on first use through realm.loadWasm. Without that hook there is no OpenSSL here
+  // (process.versions.openssl is unset, so node's lib/ treats crypto as absent).
+  if (realm && realm.loadWasm) table.crypto = require('./crypto-binding.js').makeCryptoBinding(realm);
 
   const seen = new Map();
   return function internalBinding(name) {

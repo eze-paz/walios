@@ -1,1 +1,1 @@
-{ "node": "v22.23.2", "shards": 40, "sandpie": "f70e1e72", "note": "run 2: + git-core.tar.gz boot bundle, download retries" }
+{ "node": "v22.23.2", "shards": 40, "crypto": "node-crypto-m2-5", "sandpie": "node-crypto branch", "note": "run 3: OpenSSL crypto (crypto-binding.js + crypto.wasm m2-5), getErrorSourcePositions, internal/deps (acorn, cjs-module-lexer, minimatch)" }

@@ -37,7 +37,10 @@ function shimFactories(deps) {
   }
 
   const { https } = httpsShim.install(EventEmitter, pending);
-  const out = { crypto: cryptoShim, zlib: zlibShim.install(pending, deps.require) };
+  const out = { zlib: zlibShim.install(pending, deps.require) };
+  // crypto: node's own lib/crypto.js over crypto-binding.js (OpenSSL in crypto.wasm) when the host
+  // can load it (deps.hasCryptoWasm, boot.js); otherwise the hand-written hashes below.
+  if (!deps.hasCryptoWasm) out.crypto = cryptoShim;
 
   // `tls` is REAL TLS where the host has it: shim-tls.js puts walios' own tlswrap
   // (OpenSSL, in its own process -- no dlopen, which is what made this look impossible)

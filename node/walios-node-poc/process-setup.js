@@ -210,6 +210,18 @@ function setupProcess(rt) {
     const BM = R('internal/bootstrap/realm').BuiltinModule;
     if (BM && BM.exposeInternals) BM.exposeInternals();
   }
+  // setupWebCrypto: with OpenSSL (crypto-binding.js), globalThis.crypto is node's webcrypto --
+  // Crypto/CryptoKey/SubtleCrypto over the same binding -- not the page's Web Crypto (which is
+  // async-only and is not what require('crypto').webcrypto returns)
+  if (internalBinding('config').hasOpenSSL && !getOptionValue('--no-experimental-global-webcrypto')) {
+    try {
+      const { defineReplaceableLazyAttribute, exposeLazyInterfaces } = R('internal/util');
+      defineReplaceableLazyAttribute(globalThis, 'internal/crypto/webcrypto', ['crypto'], false, function cryptoThisCheck() {
+        if (this !== globalThis && this != null) throw new (R('internal/errors').codes.ERR_INVALID_THIS)('nullish or must be the global object');
+      });
+      exposeLazyInterfaces(globalThis, 'internal/crypto/webcrypto', ['Crypto', 'CryptoKey', 'SubtleCrypto']);
+    } catch (_) {}
+  }
   // --stack-trace-limit (a V8 flag node maps onto Error.stackTraceLimit)
   const stl = getOptionValue('--stack-trace-limit');
   if (typeof stl === 'number' && stl !== 10) Error.stackTraceLimit = stl;

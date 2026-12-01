@@ -319,13 +319,28 @@ async function runNode() {
     } catch (_) { /* nothing we can do */ }
   };
 
+  // crypto.wasm & co. next to this worker, SYNCHRONOUSLY (realm.loadWasm, boot.js): a sync XHR is
+  // allowed in a worker and goes through the HTTP cache. Each module is fetched once per worker.
+  const wasmCache = new Map();
+  function loadWasm(name) {
+    if (wasmCache.has(name)) return wasmCache.get(name);
+    const x = new XMLHttpRequest();
+    x.open('GET', new URL('./' + name, self.location.href).href, false);
+    x.responseType = 'arraybuffer';
+    x.send();
+    if (x.status !== 200 || !x.response) throw new Error(name + ': HTTP ' + x.status);
+    const bytes = new Uint8Array(x.response);
+    wasmCache.set(name, bytes);
+    return bytes;
+  }
+
   raw('runNode entered; names=' + names.length + ' libSources=' + (libSources ? Object.keys(libSources).length : 'NULL'));
 
   let vfs, rt;
   try {
     vfs = new KernelVfs(sys, arena);
 
-    const bootOpts = { sources: libSources, vfs, shimFactories, sys, mem: arena, trace, threadLink, thread: threadMode };
+    const bootOpts = { sources: libSources, vfs, shimFactories, sys, mem: arena, trace, threadLink, thread: threadMode, loadWasm };
     // a thread's options are its execArgv (inherited from the parent by default), not argv
     if (threadMode) bootOpts.cli = require('./cli-options.js').parseCli(setup.execArgv || []);
     rt = boot(null, bootOpts);

@@ -72,7 +72,9 @@ for (const t of tests) {
   const sys = makeSyscalls(names, makeHostCall(ctl));
   const arena = makeArena(memory, 1 << 16);
   const vfs = new KernelVfs(sys, arena);
-  const rt = boot(null, { sources, vfs, shimFactories, sys, mem: arena });
+  // crypto.wasm from next to the bundle (or $CRYPTO_WASM), as the worker's sync XHR would fetch it
+  const loadWasm = (name) => readFileSync(process.env[name === 'crypto.wasm' ? 'CRYPTO_WASM' : '_'] || join(here, name));
+  const rt = boot(null, { sources, vfs, shimFactories, sys, mem: arena, loadWasm });
   const fs = rt.require('fs');
   for (const [p, d] of files) { fs.mkdirSync(p.slice(0, p.lastIndexOf('/')), { recursive: true }); fs.writeFileSync(p, d); }
   let code;

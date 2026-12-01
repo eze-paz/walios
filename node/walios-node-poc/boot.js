@@ -30,6 +30,11 @@ function boot(libDir, opts = {}) {
   // The command line, parsed BEFORE any lib/ code runs: internal/options.js caches the option
   // values on first read, and the bootstrap reads them. (cli-options.js; node-main uses it too.)
   realm.cli = opts.cli || null;
+  // loadWasm(name): a module next to this one (crypto.wasm), its bytes SYNCHRONOUSLY -- node's
+  // crypto API is synchronous (createHash().digest()), so the binding instantiates on first use.
+  // The node worker answers with a sync XHR, nt-host with a file read. Without it: no OpenSSL.
+  realm.loadWasm = opts.loadWasm || null;
+  const OPENSSL = realm.loadWasm ? '3.0.16' : null;
   if (!realm.cli && opts.sys && opts.sys.argc && opts.mem) {
     try {
       const argv = require('./node-main.js').readArgv(opts.sys, opts.mem);
@@ -54,13 +59,14 @@ function boot(libDir, opts = {}) {
   const process = {
     platform: 'linux', arch: 'wasm32',
     version: 'v22.23.2',
-    versions: { node: '22.23.2', v8: '12.4.0', walios: '0.0.1' },
+    versions: Object.assign({ node: '22.23.2', v8: '12.4.0', walios: '0.0.1' }, OPENSSL ? { openssl: OPENSSL } : {}),
     // process.config: the build's gyp variables, which node's own test/common reads at load
     // (process.config.variables.*) to decide what to skip. Truthful for THIS node: the page's
-    // V8 with full ICU, no OpenSSL binding, no inspector, a static (not shared) build.
+    // V8 with full ICU, OpenSSL 3.0 when crypto.wasm can load (crypto-binding.js), no inspector,
+    // a static (not shared) build.
     config: Object.freeze({ target_defaults: { default_configuration: 'Release' },
       variables: Object.freeze({ asan: 0, coverage: false, is_debug: 0, node_module_version: 127,
-        node_shared: false, node_shared_openssl: false, node_use_openssl: 'false', openssl_is_fips: false,
+        node_shared: false, node_shared_openssl: false, node_use_openssl: OPENSSL ? 'true' : 'false', openssl_is_fips: false,
         node_use_amaro: false, node_use_node_code_cache: false, node_use_node_snapshot: false,
         node_use_v8_platform: true, v8_enable_i18n_support: 1, v8_enable_inspector: 0,
         icu_small: false, node_builtin_shareable_builtins: [], host_arch: 'wasm32', target_arch: 'wasm32',
@@ -288,7 +294,7 @@ function boot(libDir, opts = {}) {
   if (opts.shimFactories) {
     try {
       const EE = requireBuiltin('events');
-      Object.assign(shims, opts.shimFactories({ EventEmitter: EE, require: requireBuiltin, pending, sys: opts.sys, mem: opts.mem }));
+      Object.assign(shims, opts.shimFactories({ EventEmitter: EE, require: requireBuiltin, pending, sys: opts.sys, mem: opts.mem, hasCryptoWasm: !!realm.loadWasm }));
     } catch (e) { trace.stderr.push('shim wiring failed: ' + e.message); }
   }
 
