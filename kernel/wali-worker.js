@@ -215,18 +215,22 @@ let inoSeq = 1000; const dirInos = new Map();
 // every kernel, tab and boot. A per-kernel counter gave the same file 1024 in one tab and 1010
 // in another, and git's index (which stores st_ino) then saw every file as changed in each
 // fresh kernel and re-read them all. 52 bits from two FNV-1a passes, offset past the counter.
-// (Deviation: a rename changes the number; Linux keeps it. Cross-kernel stability won.)
+// A rename keeps the number, as on Linux: the entry carries the old one (f.pino for a file,
+// opfsDirIno for a directory) and the bridge records it for the new name (IN_KEY in
+// opfs-worker.js), so other kernels and the next boot see the same number.
 function pathIno(s) {
   let h1 = 0x811c9dc5, h2 = 0x01000193 ^ 0x5bd1e995;
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2 ^ c, 0x01000193) ^ (h2 >>> 13); }
   return 2 ** 40 + (h1 >>> 0) * 2 ** 12 + ((h2 >>> 0) & 0xfff);
 }
+const opfsDirIno = new Map();   // /root directory path -> the number a rename carried over
 function inoOf(x) {
   if (typeof x === 'string') {
-    if (inOpfs(x)) return pathIno('d:' + opfsRel(x));
+    if (inOpfs(x)) { const v = opfsDirIno.get(x); return v !== undefined ? v : pathIno('d:' + opfsRel(x)); }
     let n = dirInos.get(x); if (!n) dirInos.set(x, n = ++inoSeq); return n;
   }
   if (x.linkIno) return x.linkIno;   // a link() copy on the mount reports its source's inode (OP.LINK)
+  if (x.pino) return x.pino;         // renamed on the mount: the number it had before
   if (x.br !== undefined) return pathIno('f:' + x.br);
   if (!x.ino) x.ino = ++inoSeq; return x.ino;
 }
@@ -461,7 +465,7 @@ function protectedDelete(S, p) {
   }
   return true;
 }
-const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20 };
+const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20, SETOWNER: 21 };
 // ---- bridges without SharedArrayBuffer (in-process engine) ----
 // The OPFS and WISP workers answer over a MessagePort here (sandpie-worker.js wires
 // one when the page has no SAB; the 'opfs-port' / 'wisp-port' messages). The VFS and
@@ -481,6 +485,15 @@ const hi32 = (v) => (typeof v === 'number' && v >= 2147483648) ? Math.floor(v / 
 const auxBig = (r) => r.auxh ? (r.aux >>> 0) + r.auxh * 4294967296 : r.aux;
 class NeedAsync extends Error { constructor(promise) { super('need-async'); this.promise = promise; } }
 const bridgeCache = new Map();          // key -> { res, aux, data }, consumed by the retry that finds it
+// Is a re-run waiting to use an answer? An answer no re-run took within REPLAY_MS (the syscall
+// went another way) is dropped here: left in, it would hold opfsLoadDir's refresh off for ever.
+const REPLAY_MS = 2000;
+function replayPending() {
+  if (!bridgeCache.size) return false;
+  const now = Date.now(); let live = false;
+  for (const [k, v] of bridgeCache) { if (now - (v.at || 0) > REPLAY_MS) bridgeCache.delete(k); else live = true; }
+  return live;
+}
 let bridgeSeq = 0;
 const EMPTY_U8 = new Uint8Array(0);
 let opfsPort = null, wispPort = null;
@@ -546,7 +559,7 @@ function portBridge(port, name, fireAndForget, probes) {
       if (probes) for (const pk of probed.keys()) if (pk.startsWith(name + '|') && pk.split('|')[2] === String(a0 | 0)) probed.delete(pk);
       return hit;
     }
-    throw new NeedAsync(send(op, a0, a1, a2, bytes).then((m) => { bridgeCache.set(key, unpack(m)); }));
+    throw new NeedAsync(send(op, a0, a1, a2, bytes).then((m) => { bridgeCache.set(key, { ...unpack(m), at: Date.now() }); }));
   };
   // No SAB window: a read asks for the whole range in one call (a retry must find the
   // one answer it is waiting for, not the first of several chunks). `port` tells the
@@ -567,7 +580,7 @@ function ffFailed(op, a0, r) {
   post('[host] ' + what + ' ' + (where || 'the workspace') + ' FAILED (' + (ERRNO_NAME[r] || ('errno ' + (-r))) + '): the data was NOT saved\n', 2);
 }
 const OPFS_FF = { [OFS.WRITE]: (a0, a1, a2) => a2, [OFS.TRUNC]: 0, [OFS.CLOSE]: 0, [OFS.UNLINK]: 0, [OFS.MKDIR]: 0,
-                  [OFS.RMDIR]: 0, [OFS.RENAME]: 0, [OFS.RELEASE]: 0, [OFS.SETMODE]: 0, [OFS.UNLOCK]: 0 };
+                  [OFS.RMDIR]: 0, [OFS.RENAME]: 0, [OFS.RELEASE]: 0, [OFS.SETMODE]: 0, [OFS.UNLOCK]: 0, [OFS.SETOWNER]: 0 };
 // ---- modes for OPFS-backed files ------------------------------------------
 // OPFS has no modes. The bridge (opfs-worker.js) keeps a sidecar of the ones the
 // guest set explicitly and hands them back with each listing; anything without a
@@ -587,6 +600,13 @@ function opfsSaveMode(f) {
   const br = initOpfs(); if (!br) return;
   try { const pb = te.encode(f.br); br.call(OFS.SETMODE, pb.length, f.sym !== undefined ? 0o120777 : (f.mode & 0o7777), 0, pb); } catch (_) {}
 }
+// Persist the owner of a /root entry (path p): the bridge keeps non-root owners (OW_KEY in
+// opfs-worker.js) and lists them back as `o`. Best-effort, like opfsSaveMode.
+function opfsSaveOwner(p, uid, gid) {
+  if (!inOpfs(p) || p === opfsMount) return;
+  const br = initOpfs(); if (!br) return;
+  try { const pb = te.encode(opfsRel(p)); br.call(OFS.SETOWNER, pb.length, uid >>> 0, gid >>> 0, pb); } catch (_) {}
+}
 // A symlink on the OPFS mount: OPFS has no symlinks, so the bridge stores a small file holding
 // the target and marks it S_IFLNK in its mode sidecar (it lists back with `l` = target). It
 // used to live in RAM only: gone on the next boot and invisible to other tabs, so a git
@@ -598,9 +618,54 @@ function opfsSymlink(lp, tgt) {
   const r = br.call(OFS.SYMLINK, pb.length, 0, 0, pb);
   return r.res < 0 ? ioErrno(r.res) : 0;
 }
+// ---- write-behind for /root files (both engines) ----------------------------------------
+// A write() on /root used to be one bridge request each: on the worker engine a blocking round
+// trip to the bridge thread, ~2.4 ms for 4 KB (the in-process engine already answered at once
+// and sent it fire-and-forget, 72 us). Now small writes that continue one another are held per
+// file (f.wb) and go to the bridge as ONE request, like a page cache's writeback:
+//  - any other bridge request first sends every held write (wbWrap), so the bridge sees all
+//    requests in the order the guest made them: a read, stat, truncate, rename, fsync or close
+//    -- of this file or any other -- always finds the data in place;
+//  - a held write is sent when the next write does not continue it, at WB_MAX bytes, when the
+//    fd is closed, on fsync, and WB_IDLE_MS after the first held write (other kernels and tabs
+//    see it then, as with NFS);
+//  - the first write of each open handle goes at once (its failure is that write's); then
+//  - a send that fails is kept as f.wbErr and reported by the file's next write, fsync or
+//    close (Linux reports writeback errors the same way); write() itself checks what it can at
+//    once (the handle opens first, so EACCES/ENOENT/EBADF are immediate).
+// Shared code: only the transport under it differs (worker engine: one blocking request per
+// batch; in-process: the batch goes fire-and-forget like every write before).
+const WB_MAX = 1 << 20, WB_IDLE_MS = 20;
+const wbFiles = new Set();
+let wbFlushing = false, wbTimer = 0;
+function wbFlush(f) {                     // -> 0, or the failure (negative errno), kept in f.wbErr
+  const b = f.wb; if (!b) return 0;
+  f.wb = null; wbFiles.delete(f);
+  const br = initOpfs(); if (!br) { f.wbErr = -E.IO; return f.wbErr; }
+  const data = b.parts.length === 1 ? b.parts[0] : concatU8(b.parts);
+  const call = br.rawCall || br.call;
+  wbFlushing = true;
+  try {
+    for (let done = 0; done < data.length;) {
+      const chunk = Math.min(data.length - done, br.max);
+      const r = call(OFS.WRITE, b.id, b.pos + done, chunk, data.subarray(done, done + chunk));
+      if (r.res < 0) { f.wbErr = r.res; ffFailed(OFS.WRITE, b.id, r.res); return r.res; }
+      if (r.res === 0) { f.wbErr = -E.IO; return f.wbErr; }
+      done += r.res;
+    }
+  } finally { wbFlushing = false; }
+  return 0;
+}
+function wbFlushAll() { if (wbTimer) { clearTimeout(wbTimer); wbTimer = 0; } for (const f of [...wbFiles]) wbFlush(f); }
+function wbWrap(br) {
+  const raw = br.call; br.rawCall = raw;
+  br.call = (op, a0, a1, a2, bytes) => { if (wbFiles.size && !wbFlushing) wbFlushAll(); return raw(op, a0, a1, a2, bytes); };
+  return br;
+}
+const wbTake = (f) => { const e = f.wbErr || 0; f.wbErr = 0; return e; };   // a held write's failure, reported once
 function initOpfs() {
   if (opfsBr) return opfsBr;
-  if (opfsPort) { opfsBr = portBridge(opfsPort, 'opfs', OPFS_FF); return opfsBr; }
+  if (opfsPort) { opfsBr = wbWrap(portBridge(opfsPort, 'opfs', OPFS_FF)); return opfsBr; }
   if (!opfsSab) return null;
   const ctl = new Int32Array(opfsSab, 0, 8), bdata = new Uint8Array(opfsSab, 32);
   const call = (op, a0, a1, a2, bytes) => {
@@ -634,7 +699,7 @@ function initOpfs() {
     }
     return { res: ctl[6], aux: ctl[7], auxh: ctl[2], data: bdata };
   };
-  opfsBr = { call, max: bdata.length };
+  opfsBr = wbWrap({ call, max: bdata.length });
   return opfsBr;
 }
 // NETLINK_ROUTE, answered here (socket(AF_NETLINK, ..., NETLINK_ROUTE)): the one interface a
@@ -721,9 +786,27 @@ function linkMaterialize(pb) {        // make the pending alias pb a real store 
       try { const r2 = br.call(OFS.SETMTIME, nb.length, Math.floor(ms / 1000) | 0, ms % 1000, nb); if (r2.res >= 0) fa.opfsM = ms; } catch (_) {}
     }
   }
+  if (ok && (fa.uid || fa.gid)) opfsSaveOwner(pb, fa.uid | 0, fa.gid | 0);   // OP.LINK copies the mode, not the owner
   clearTimeout(pl.timer); pendingLinks.delete(pb); delete fa.pendingFrom;
-  if (!ok) rmEntry(pb);
+  if (!ok) { rmEntry(pb); if (fa.nlinkRef) linkDrop(fa); }
 }
+// The names of a /root hard link are separate store files (copies, above) and separate file
+// objects here, but ONE inode to the guest: nlinkRef.peers holds every name's object, and
+// mode, owner and ctime changes go to all of them (pjdfstest link/00: chmod/chown through one
+// name, lstat through another). A RAM link is the same object under both names: no peers.
+const linkPeers = (f) => (f.nlinkRef && f.nlinkRef.peers) ? [...f.nlinkRef.peers] : [f];
+function linkCtime(f) { const t = Date.now(); for (const g of linkPeers(f)) g.ctimeMs = t; f.ctimeMs = t; }
+function linkDrop(f) {                 // f's name is gone: one link fewer for the others, ctime moves
+  const ref = f.nlinkRef;
+  if (ref && ref.n > 1) { ref.n--; if (ref.peers) ref.peers.delete(f); } else f.unlinked = true;
+  linkCtime(f);
+}
+function linkSwap(of, nf) {            // a renamed /root file: the new object is the same inode
+  const ref = of.nlinkRef; if (!ref) return;
+  nf.nlinkRef = ref; if (of.linkIno) nf.linkIno = of.linkIno;
+  if (ref.peers) { ref.peers.delete(of); ref.peers.add(nf); }
+}
+const fileAbs = (g) => g.br !== undefined ? opfsMount + '/' + g.br : null;
 function linkFlushFrom(f) { if (f && pendingLinks.size) for (const [pb, pl] of [...pendingLinks]) if (pl.src === f) linkMaterialize(pb); }
 function linkFlushPath(p) {           // before anything changes p: settle the links it is part of
   if (!pendingLinks.size) return;
@@ -753,9 +836,21 @@ function opfsDropTree(c) {
 // enumeration). It used to clear the listing's stamp instead, which made the re-read look
 // like a first listing -- and a first listing prunes nothing, so a file deleted mid-run
 // kept showing in `ls` and still passed `[ -e ]`.
+// A listing that just FAILED is not asked again for OPFS_FAIL_MS. It is deliberately not cached as
+// an answer, so the next lookup in the same syscall listed again; in the in-process engine each
+// ask is a NeedAsync and a re-run of the syscall, and with a bridge that answers every request EIO
+// at once (stalled, poisoned) the syscall re-ran for ever: the run hung until its deadline.
+const opfsListFailed = new Map(), OPFS_FAIL_MS = 2000;
 function opfsLoadDir(p, refresh = true, force = false) {   // merge one directory's OPFS listing
   const now = Date.now(), at = opfsLoaded.get(p);
-  if (!force && at !== undefined && at >= opfsEpoch && (!refresh || now - at < OPFS_LIST_TTL)) return; opfsLoaded.set(p, now);
+  const ft = opfsListFailed.get(p); if (ft !== undefined && now - ft < OPFS_FAIL_MS) return;
+  // A re-run of a syscall (in-process engine: NeedAsync, see bridgeCache) must make the bridge
+  // calls its first run made, so the answers waiting in bridgeCache are the ones it uses. A
+  // re-listing because the TTL ran out in between broke that: symlink() sent OP.SYMLINK, the
+  // re-run listed the directory first, found the link its own first run had made, and said
+  // EEXIST (pjdfstest unlink/11, rename/14, now and then). So while answers wait, a listing
+  // that is merely old is used as it is.
+  if (!force && at !== undefined && at >= opfsEpoch && (!refresh || now - at < OPFS_LIST_TTL || replayPending())) return; opfsLoaded.set(p, now);
   const br = initOpfs(); if (!br) return;
   const pb = te.encode(opfsRel(p));
   let r;
@@ -783,6 +878,8 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
       post('walios: OPFS listing of /' + opfsRel(p) + ' failed (errno ' + (-r.res)
            + ') - this directory will look empty but may not be\n', 2); }
     opfsLoaded.delete(p);            // do not cache a failure as if it were an answer
+    opfsListFailed.set(p, Date.now());   // ... but do not ask again at once (see OPFS_FAIL_MS)
+    if (opfsListFailed.size > 1000) opfsListFailed.clear();
     return;
   }
   // aux = how many of these entries exist ONLY in Dropbox and cannot be fetched
@@ -804,6 +901,8 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
     // `cat x` said "Is a directory" about a file. Anything still open stays (see opfsDropTree).
     if (e.d) {
       if (e.p !== undefined) dirModes.set(child, e.p & 0o7777);
+      if (e.i !== undefined) opfsDirIno.set(child, e.i); else opfsDirIno.delete(child);
+      if (e.o) dirOwners.set(child, { uid: e.o[0], gid: e.o[1] }); else dirOwners.delete(child);
       const f = files.get(child);
       if (f && opfsGone(f)) files.delete(child);
       if (!files.has(child)) mkdirp(child);
@@ -815,11 +914,13 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
       if (!f) {
         dirs.get(p).add(e.n);
         if (e.l !== undefined && e.p !== undefined && (e.p & 0o170000) === 0o120000) {   // a symlink (see opfsSymlink)
-          files.set(child, { br: opfsRel(child), size: te.encode(e.l).length, mtimeMs: e.m, data: null, mode: 0o120777, sym: e.l });
+          files.set(child, { br: opfsRel(child), size: te.encode(e.l).length, mtimeMs: e.m, data: null, mode: 0o120777, sym: e.l,
+                             ...(e.o ? { uid: e.o[0], gid: e.o[1] } : {}) });
           continue;
         }
         files.set(child, { br: opfsRel(child), size: e.s, mtimeMs: e.m, opfsM: e.m, data: null,
-                           mode: e.p !== undefined ? (0o100000 | (e.p & 0o7777)) : opfsGuessMode(opfsRel(child)) });
+                           mode: e.p !== undefined ? (0o100000 | (e.p & 0o7777)) : opfsGuessMode(opfsRel(child)),
+                           ...(e.i !== undefined ? { pino: e.i } : {}), ...(e.o ? { uid: e.o[0], gid: e.o[1] } : {}) });
       } else if (f.br !== undefined && !f.brId && e.s !== undefined) {
         // A file's stat must not change without a write: git's rm/checkout compare stat data
         // without re-reading content. So this kernel's own write keeps the mtime it gave the file
@@ -1161,7 +1262,22 @@ function sparseTrunc(f, n) {
 function fileWrite(f, pos, bytes) {
   if (f.br !== undefined) {
     fileIoError = 0;
+    { const late = wbTake(f); if (late < 0) { fileIoError = ioErrno(late); return 0; } }   // an earlier held write failed
     const br = initOpfs(), id = opfsHandle(f, true); if (!id) { fileIoError = opfsOpenErr || E.IO; return 0; }
+    // Held only once this handle has taken a write: the FIRST write of an open goes at once, so a
+    // file that cannot be written (locked elsewhere, the store failing) fails that write() itself
+    // -- `echo x >> f` exits 1 -- and only a stream of writes is held (see write-behind above).
+    if (bytes.length < WB_MAX && f.wbOk === id) {
+      const b = f.wb;
+      if (b && b.id === id && pos === b.pos + b.len && b.len + bytes.length <= WB_MAX) { b.parts.push(bytes.slice()); b.len += bytes.length; }
+      else {
+        if (b) { const e = wbFlush(f); if (e < 0) { f.wbErr = 0; fileIoError = ioErrno(e); return 0; } }
+        f.wb = { id, pos, len: bytes.length, parts: [bytes.slice()] }; wbFiles.add(f);
+      }
+      if (!wbTimer) wbTimer = setTimeout(() => { wbTimer = 0; wbFlushAll(); }, WB_IDLE_MS);
+      f.size = Math.max(f.size, pos + bytes.length); f.mtimeMs = f.ctimeMs = Date.now(); f.ownWrite = true;
+      return bytes.length;
+    }
     let done = 0;
     while (done < bytes.length) {
       const chunk = Math.min(bytes.length - done, br.max);
@@ -1175,6 +1291,7 @@ function fileWrite(f, pos, bytes) {
     // git rm --cached f` failed 'staged content different' once the mtime moved. A file keeps
     // the mtime this kernel gave it; another tab may see OPFS's and re-read it: slower, correct.)
     f.size = Math.max(f.size, pos + done); f.mtimeMs = f.ctimeMs = Date.now(); f.ownWrite = true;
+    if (done > 0 && !fileIoError) f.wbOk = id;
     return done;
   }
   if (f.pages || pos + bytes.length > SPARSE_AT) return sparseWrite(f, pos, bytes);
@@ -1270,11 +1387,13 @@ const modCache = new Map();   // key -> WebAssembly.Module
 // --import-memory relinks was none of them: every process started cold.
 // Fork children take spares too: the parent's memory is copied over the child's before it
 // rewinds, and a spare's instance has never run, so it is the same as a cold one.
-// Up to two per module, because a fork+exec takes two in a row, faster than one warms.
+// Up to four per module: a fork+exec takes two in a row, and with two the exec's spare was
+// still warming (2026-12-01, busybox sh -c : on the worker engine: the exec waited ~11 ms for
+// it every time; with four it waits 0, and the command got 8-25% faster in paired runs).
 // A module with a big initial memory (clang) gets none: an idle spare would pin it.
 const LOWMEM = /iP(hone|od|ad)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); // iOS: jetsam kills the tab on big wasm footprints
 const STATELESS = LOWMEM;   // iPhone stateless mode (2026-11-29, user-approved): every command boots cold - no VM or python snapshots are saved, restored or built, so an OOM can never poison the next boot
-const SPARE_POOL = (lim) => (LOWMEM ? 0 : (!lim || lim.initial <= 160 ? 2 : 1));   // 160 pages = 10MB; iOS: no spare pool
+const SPARE_POOL = (lim) => (LOWMEM ? 0 : (!lim || lim.initial <= 160 ? 4 : 1));   // 160 pages = 10MB; iOS: no spare pool
 const SPARE_MAX_PAGES = 512;
 const spares = new Map();          // modKey -> [{ w, ctl, bulk, memory, ready, settle }]
 function takeSpare(modKey) {
@@ -1713,31 +1832,70 @@ const daemonSids = new Set();
 const AUTOSTART_MS = 30000;
 let autostartNextPid = 1 << 21;            // own pid range: a run resets nextPid, the session outlives runs
 const isDaemon = (P) => !!(P.daemon || daemonSids.has(P.sid));
+// Entry fields: ports, paths, argv, env as before; need = a program that must be installed
+// (a manifest name, `apk add`ed lazily or not, or a file on /bin, /usr/bin, /usr/local/bin);
+// wait = ms a client waits for it to listen (default AUTOSTART_MS).
+// argv is exec'd the way execve would (PATH, the manifest, "#!" scripts): argv[0] may be a
+// package program (`rclone`), not only a busybox applet. It used to be started straight on
+// busybox, so ['rclone', 'rcd', ...] died at once with "rclone: applet not found" and only
+// `sh -c 'exec rclone ...'` worked.
 function autostartSet(list) {
   for (const e of Array.isArray(list) ? list : []) {
-    if (!e || !Array.isArray(e.argv)) continue;
+    if (!e || !Array.isArray(e.argv) || !e.argv.length) continue;
     const ports = (e.ports || []).map((x) => x | 0), paths = (e.paths || []).map(String);
     const old = autostarts.find((A) => A.ports.some((p) => ports.includes(p)) || A.paths.some((p) => paths.includes(p)));
-    const A = old || {}; Object.assign(A, { ports, paths, need: e.need || '', argv: e.argv.map(String), env: e.env || {} });
+    const A = old || {};
+    Object.assign(A, { ports, paths, need: e.need || '', argv: e.argv.map(String), env: e.env || {}, wait: e.wait > 0 ? +e.wait : AUTOSTART_MS });
+    if (old) { A.at = 0; A.fails = 0; }   // a changed entry may start again at once
     if (!old) autostarts.push(A);
   }
 }
 const autostartFor = (port, path) => autostarts.find((A) => port != null ? A.ports.includes(port) : A.paths.includes(path));
-const autostartReady = (A) => !!A && !!rootProc && (!A.need || !!manifest[A.need] || files.has('/usr/bin/' + A.need));
+// Installed = in the manifest (that includes `apk add`'s lazy "fetched on first run" entries),
+// or a real file (not the 16-byte '#!wali-manifest' PATH stub of a program the manifest lost).
+function pkgPresent(name) {
+  if (!name) return true;
+  if (manifest[name]) return true;
+  for (const d of ['/usr/local/bin/', '/usr/bin/', '/bin/']) { const f = files.get(d + name); if (f && f.sym === undefined && f.size > 16) return true; }
+  return false;
+}
+const autostartReady = (A) => !!A && !!rootProc && pkgPresent(A.need);
+// The program autostart runs: a busybox applet directly, anything else through `sh -c 'exec "$@"'`
+// so execve's own resolution picks it (a package's wasm, a script, a file on PATH).
+function autostartArgv(A) {
+  const a0 = A.argv[0];
+  if (!a0.includes('/') && manifest[a0] && manifest[a0] === manifest['busybox'] && !pkgAdded.has(a0)) return A.argv;
+  return ['sh', '-c', 'exec "$@"', 'sh', ...A.argv];
+}
 // true = its server is (now) starting: the caller should wait and try again
 function autostartKick(A) {
   if (!A || !autostartReady(A)) return false;
   const now = Date.now();
   if (A.pid && procs.has(A.pid)) return now < A.until;          // started, not listening yet
-  if (A.at && now - A.at < 5000) return false;                  // it just died: not in a loop
+  // It just died: not in a loop. The pause grows with each failure in a row (5 s .. 60 s).
+  if (A.at && now - A.at < Math.min(60000, 5000 * (1 << Math.min(4, Math.max(0, (A.fails || 1) - 1))))) return false;
   const env = (rootProc.env || []).filter((kv) => !Object.prototype.hasOwnProperty.call(A.env, kv.slice(0, kv.indexOf('='))))
     .concat(Object.entries(A.env).map(([k, v]) => k + '=' + v));
-  const P = new Process(rootProc.modKey, A.argv, env, new Map([[0, { devnull: true }], [1, { devnull: true }], [2, { devnull: true }]]), '/');
+  const P = new Process(manifest['busybox'] || rootProc.modKey, autostartArgv(A), env, new Map([[0, { devnull: true }], [1, { devnull: true }], [2, { devnull: true }]]), '/');
   procs.delete(P.pid); P.pid = autostartNextPid++; P.pgid = P.sid = P.pid; P.ppid = 0; procs.set(P.pid, P);
   P.daemon = true; daemonSids.add(P.pid);
-  A.pid = P.pid; A.at = now; A.until = now + AUTOSTART_MS;
-  P.run().then(() => daemonSids.delete(P.pid), () => daemonSids.delete(P.pid));
+  A.pid = P.pid; A.at = now; A.until = now + (A.wait || AUTOSTART_MS); A.starts = (A.starts || 0) + 1;
+  const done = (code) => {
+    daemonSids.delete(P.pid);
+    A.lastExit = { code: typeof code === 'number' ? code : -1, at: Date.now(), ms: Date.now() - now };
+    A.fails = Date.now() - now > 60000 ? 0 : (A.fails || 0) + 1;   // a long life resets the back-off
+    try { self.postMessage({ t: 'autostart-exit', ports: A.ports, paths: A.paths, argv: A.argv, code: A.lastExit.code, ms: A.lastExit.ms }); } catch (_) {}
+  };
+  P.run().then(done, () => done(-1));
   return true;
+}
+// Why a client of A's port was refused (for the host's 'refused' message).
+function autostartWhy(A) {
+  if (!A) return '';
+  if (!rootProc) return ' (its server autostarts after the kernel\'s first run)';
+  if (!pkgPresent(A.need)) return ' (its server needs ' + A.need + ', which is not installed: apk add it)';
+  if (A.lastExit) return ' (its server `' + A.argv.join(' ').slice(0, 80) + '` exited with code ' + A.lastExit.code + ' after ' + A.lastExit.ms + ' ms; it is not restarted for a few seconds)';
+  return '';
 }
 // The host end of a loopback connection (see 'tcp-open' in onmessage). up = page -> guest
 // server, down = guest server -> page; the guest side is exactly what accept() hands out.
@@ -1765,7 +1923,7 @@ function hostTcpOpen(mp, dport, t0) {
     setTimeout(() => hostTcpOpen(mp, dport, t0 || Date.now()), 100);
     return; }
   if (!L) {
-    try { mp.postMessage({ t: 'refused', why: 'nothing is listening on 127.0.0.1:' + dport }); mp.close(); } catch (_) {}
+    try { mp.postMessage({ t: 'refused', why: 'nothing is listening on 127.0.0.1:' + dport + autostartWhy(autostartFor(dport)) }); mp.close(); } catch (_) {}
     try { self.postMessage({ t: 'tcp-closed', dport }); } catch (_) {}   // the host counts opens and closes
     return; }
   const up = mkPipe(), down = mkPipe();
@@ -2949,9 +3107,16 @@ function unlinkPath(S, p) {
   if (!files.has(p)) return err(E.ISDIR);
   if (protectedDelete(S, p)) return err(E.PERM);
   const f = files.get(p);
-  if (f.nlinkRef && f.nlinkRef.n > 1) f.nlinkRef.n--;   // one name fewer (st_nlink)
-  else f.unlinked = true;                                // its last name: open fds see st_nlink 0
-  f.ctimeMs = Date.now();                                // the inode changed (its link count)
+  // Its last name goes while a process has it open: POSIX keeps the file until the last close,
+  // and the open fds still read and write it (pjdfstest unlink/14; a temp file unlinked at once).
+  // The store copy is deleted now, so its bytes move into this kernel's RAM first, where those
+  // fds find them (the same file object). Read BEFORE anything changes: in the in-process
+  // engine the read can re-run this syscall. (Past ORPHAN_MAX the fds get errors, as before.)
+  let orphan = null;
+  if (f.br !== undefined && !f.pendingFrom && !(f.nlinkRef && f.nlinkRef.n > 1) && f.size <= ORPHAN_MAX && opfsFileInUse(f)) {
+    const b = fileRead(f, 0, f.size); if (!fileIoError && b.length === f.size) orphan = b.slice();
+  }
+  linkDrop(f);   // one name fewer (st_nlink; its last name: open fds see 0); the inode's ctime moves
   if (f.pendingFrom) {                       // a pending link alias: never stored, nothing to delete
     const pl = pendingLinks.get(p); if (pl) { clearTimeout(pl.timer); pendingLinks.delete(p); }
     rmEntry(p); return 0n;
@@ -2973,8 +3138,13 @@ function unlinkPath(S, p) {
     if (heirs.length) linkFlushFrom(f);      // otherwise: copies first, then the ordinary unlink
   }
   if (f.br !== undefined) { const r = opfsPathOp(OFS.UNLINK, f.br); if (r < 0) return BigInt(r); f.brId = 0; }
+  if (orphan) {                              // a RAM file from here on, same inode number
+    f.pino = inoOf(f); delete f.br; f.data = orphan; f.wb = null; f.wbErr = 0; delete f.wbOk; delete f.opfsM;
+    if (f.brRel) { clearTimeout(f.brRel); f.brRel = 0; }
+  }
   rmEntry(p); return 0n;
 }
+const ORPHAN_MAX = 256 << 20;
 function rmdirPath(S, p) {
   pyTreeTouch(p);
   if (isProcPath(p)) return err(E.ACCES);
@@ -2994,8 +3164,8 @@ function rmdirPath(S, p) {
 // NAME_MAX (255), then a walk of the components: EACCES where a directory denies search (x)
 // to a non-root caller, ENOTDIR where a non-directory is used as one, ELOOP after 40
 // symlinks (Linux's MAXSYMLINKS; follow() below gave up silently after 8). The walk only
-// ANSWERS errors it is sure of: a missing name, /proc, /dev, the OPFS workspace (not listed
-// yet) and FUSE mounts (the daemon or fuseWalk checks there) are left to the syscall.
+// ANSWERS errors it is sure of: a missing name, /proc, /dev and FUSE mounts (the daemon or
+// fuseWalk checks there) are left to the syscall. The OPFS workspace is listed as it walks.
 const PATH_MAX = 4096, NAME_MAX = 255, MAXSYMLINKS = 40;
 const E2 = { FAULT: 14, BUSY: 16, MLINK: 31, NAMETOOLONG: 36, LOOP: 40, TXTBSY: 26, FBIG: 27, ROFS: 30 };
 // A directory's owner and permission bits (RAM and OPFS directories keep them in side maps).
@@ -3036,36 +3206,40 @@ function nodeAt(p) {
   const f = files.get(p);
   return f ? { f, uid: f.uid ?? 0, gid: f.gid ?? 0, mode: f.mode } : null;
 }
-function nodeTouchC(n) { if (n.dir !== undefined) dirTouchC(n.dir); else n.f.ctimeMs = Date.now(); }
+function nodeTouchC(n) { if (n.dir !== undefined) dirTouchC(n.dir); else linkCtime(n.f); }
 function nodeSetMode(n, bits) {
   if (n.dir !== undefined) dirSetMode(n.dir, bits);
-  else { n.f.mode = (n.f.mode & ~0o7777) | (bits & 0o7777); opfsSaveMode(n.f); }
+  else for (const g of linkPeers(n.f)) { g.mode = (g.mode & ~0o7777) | (bits & 0o7777); opfsSaveMode(g); }
   n.mode = (n.mode & ~0o7777) | (bits & 0o7777); nodeTouchC(n);
 }
 function nodeSetOwner(n, uid, gid) {
-  if (n.dir !== undefined) { if (uid === 0 && gid === 0) dirOwners.delete(n.dir); else dirOwners.set(n.dir, { uid, gid }); }
-  else { n.f.uid = uid; n.f.gid = gid; }
+  if (n.dir !== undefined) { if (uid === 0 && gid === 0) dirOwners.delete(n.dir); else dirOwners.set(n.dir, { uid, gid }); opfsSaveOwner(n.dir, uid, gid); }
+  else for (const g of linkPeers(n.f)) { g.uid = uid; g.gid = gid; if (g.br !== undefined) opfsSaveOwner(fileAbs(g), uid, gid); }
   n.uid = uid; n.gid = gid; nodeTouchC(n);
 }
 const inGroup = (S, g) => g === S.cred.egid || (S.cred.groups || []).includes(g);
 // Linux may_create / may_delete for a non-root caller: write and search on the directory;
 // with its sticky bit only the owner of the entry or of the directory may remove or replace
-// it. -> errno or 0. (Root: always allowed. OPFS directories keep no owners: allowed.)
+// it. -> errno or 0. (Root: always allowed. /root directories too: their owners are kept
+// by the bridge, see opfsSaveOwner; the workspace root itself is root's 0755.)
 function mayCreateIn(S, par) {
-  if (S.cred.euid === 0 || !dirs.has(par) || inOpfs(par)) return 0;
+  if (S.cred.euid === 0 || !dirs.has(par)) return 0;
   return credMay(S, dirAttr(par), 3) ? 0 : E.ACCES;
 }
 function mayDeleteIn(S, par, n) {
   const e = mayCreateIn(S, par); if (e) return e;
-  if (S.cred.euid === 0 || !dirs.has(par) || inOpfs(par)) return 0;
+  if (S.cred.euid === 0 || !dirs.has(par)) return 0;
   const d = dirAttr(par);
   if ((d.mode & 0o1000) && n && n.uid !== S.cred.euid && d.uid !== S.cred.euid) return E.PERM;
   return 0;
 }
 // Owner of a new inode in par: the caller's euid, and the directory's group when it is
 // setgid (BSD group semantics; a new subdirectory inherits the setgid bit too).
+// A FIFO, device node or socket: an in-memory node wherever it lives (OPFS stores only bytes),
+// so on /root too it is renamed and linked as the same node, never copied into the store.
+const isSpecialNode = (f) => !!(f && (f.fnode || f.dev !== undefined || f.sock));
 function newOwner(S, par) {
-  const d = dirs.has(par) && !inOpfs(par) ? dirAttr(par) : null;
+  const d = dirs.has(par) ? dirAttr(par) : null;
   return (d && (d.mode & 0o2000)) ? { uid: S.cred.euid, gid: d.gid, sgid: true } : { uid: S.cred.euid, gid: S.cred.egid, sgid: false };
 }
 // The largest file ext4 holds with 4 KiB blocks (16 TiB - 4 KiB): EFBIG past it, as there.
@@ -3087,7 +3261,7 @@ function ownerChange(S, n, u, g) {
     let m = n.f.mode;
     if (m & 0o4000) m &= ~0o4000;
     if ((m & 0o2010) === 0o2010) m &= ~0o2000;
-    if (m !== n.f.mode) { n.f.mode = m; opfsSaveMode(n.f); }
+    if (m !== n.f.mode) for (const g of linkPeers(n.f)) { g.mode = m; opfsSaveMode(g); }
   }
   return 0n;
 }
@@ -3107,7 +3281,7 @@ function relatimeDir(p) {
 }
 function killPriv(f) {
   let m = f.mode; if (m & 0o4000) m &= ~0o4000; if ((m & 0o2010) === 0o2010) m &= ~0o2000;
-  if (m !== f.mode) { f.mode = m; f.ctimeMs = Date.now(); opfsSaveMode(f); }
+  if (m !== f.mode) { for (const g of linkPeers(f)) { g.mode = m; opfsSaveMode(g); } linkCtime(f); }
 }
 function truncFile(f, n) {
   if (n < 0) return err(E.INVAL);
@@ -3202,7 +3376,11 @@ function pathCheck(S, dirfd, raw, follow) {
     const c = q.shift(), last = q.length === 0;
     if (c === '.') continue;
     if (c === '..') { cur = cur.slice(0, cur.lastIndexOf('/')) || '/'; continue; }
-    if (cur === '/proc' || cur.startsWith('/proc/') || cur === '/dev' || cur.startsWith('/dev/') || inOpfs(cur)) return 0;
+    if (cur === '/proc' || cur.startsWith('/proc/') || cur === '/dev' || cur.startsWith('/dev/')) return 0;
+    // /root: list the directory first (cached; the syscall itself faults the same path), then
+    // walk it like RAM -- ENOTDIR through a file, ELOOP, EACCES without search permission
+    // were all answered ENOENT or not at all there.
+    if (inOpfs(cur)) opfsFault(cur);
     if (!dirs.has(cur)) return 0;
     if (S.cred.euid !== 0 && !credMay(S, dirAttr(cur), 1)) return E.ACCES;
     const nxt = cur === '/' ? '/' + c : cur + '/' + c;
@@ -3364,6 +3542,14 @@ function hostcallReply(kid, reply) {
 // ---- WISP socket bridge: a sibling wisp-worker (spawned by the page) owns the
 // WebSocket; we share a SAB with it (set via the 'wisp-sab' message). ----
 let wisp = null, wispSab = null;
+// The kernel thread waits (Atomics.wait) for every WISP op it sends: how many, and how long it
+// was blocked, per op -- the 'kstats' reply carries it (a host can tell a kernel that is busy
+// waiting on its socket bridge from one that is busy running guests).
+const wispStat = { calls: 0, ms: 0, maxMs: 0, op: {}, fast: 0 };
+function wispStatAdd(op, ms) {
+  wispStat.calls++; wispStat.ms += ms; if (ms > wispStat.maxMs) wispStat.maxMs = ms;
+  const o = wispStat.op[op] || (wispStat.op[op] = { n: 0, ms: 0 }); o.n++; o.ms += ms;
+}
 function initWisp() {
   if (wisp) return wisp;
   if (wispPort) {
@@ -3376,13 +3562,34 @@ function initWisp() {
   }
   if (!wispSab) { post('[host] no WISP bridge (sockets unavailable)\n', 2); return { call: () => ({ res: -38, data: new Uint8Array(0) }), OP: {} }; }
   const sab = wispSab;
-  const ctl = new Int32Array(sab, 0, 8), wdata = new Uint8Array(sab, 32);
+  // A host that sized the SAB for it (32 + 64 KB + RBYTES) gets wisp-worker.js's readiness
+  // table at the tail: poll() on a socket then reads [id, state] there instead of waiting on a
+  // POLL round trip, which stopped this whole kernel thread for each socket polled (Go's
+  // netpoller polls every armed socket every 10 ms: ~2000 round trips/s, a third of the
+  // kernel's time, with 32 rclone listings open). Unknown slot -> the round trip, as before.
+  // Only when the worker has written the table's magic: an older wisp-worker.js given the big SAB
+  // uses all of it as its window, and a 64 KB window here would cut its larger reads short.
+  const RBYTES = 8 + 512 * 8, hasReady = sab.byteLength >= 32 + 65536 + RBYTES && Atomics.load(new Int32Array(sab, sab.byteLength - RBYTES, 2), 0) === 0x57524459;
+  const ctl = new Int32Array(sab, 0, 8), wdata = new Uint8Array(sab, 32, hasReady ? sab.byteLength - 32 - RBYTES : sab.byteLength - 32);
+  const rdy = hasReady ? new Int32Array(sab, sab.byteLength - RBYTES, RBYTES / 4) : null;
+  const fastPoll = (id) => {
+    if (!rdy || id <= 0 || Atomics.load(rdy, 0) !== 0x57524459) return -1;
+    const i = 2 + (id % 512) * 2;
+    if (Atomics.load(rdy, i) !== id) return -1;
+    const v = Atomics.load(rdy, i + 1);
+    return Atomics.load(rdy, i) === id ? v : -1;
+  };
   const call = (op, a0, a1, a2, bytes) => {
+    if (op === 5) { const v = fastPoll(a0); if (v >= 0) { wispStat.fast++; return { res: v, aux: 0, data: wdata }; } }
+    // never past the data window (a write() bigger than it threw a RangeError out of the
+    // syscall): a stream socket takes a partial write, the caller sends the rest
+    if (op === 2 && bytes && bytes.length > wdata.length) { bytes = bytes.subarray(0, wdata.length); a1 = bytes.length; }
     if (bytes) wdata.set(bytes, 0);
     ctl[2] = op; ctl[3] = a0 | 0; ctl[4] = a1 | 0; ctl[5] = a2 | 0;
-    const prev = Atomics.load(ctl, 1);
+    const prev = Atomics.load(ctl, 1), t0 = performance.now();
     Atomics.add(ctl, 0, 1); Atomics.notify(ctl, 0);
     while (Atomics.load(ctl, 1) === prev) Atomics.wait(ctl, 1, prev);
+    wispStatAdd(op, performance.now() - t0);
     return { res: ctl[6], aux: ctl[7], data: wdata };
   };
   wisp = { call, OP: { CONNECT: 1, SEND: 2, RECV: 3, CLOSE: 4, POLL: 5, UDP: 6, SENDTO: 7, RECVFROM: 8, LISTEN: 10, ACCEPT: 11, PING: 9, PINGPOLL: 12, SERIALCFG: 13, SIGNALS: 14, SERIALLIST: 15 } };
@@ -4198,7 +4405,7 @@ class Process {
       // gave it rw-rw-rw-. The new file is the caller's: setgid parent -> the parent's group.)
       addFile(path2, new Uint8Array(0), 0o100000 | ((mode ?? 0o666) & ~this.umask & 0o7777));
       f = files.get(path2);
-      { const ow = newOwner(this, parentOf(path2)); f.uid = ow.uid; f.gid = ow.gid; }
+      { const ow = newOwner(this, parentOf(path2)); f.uid = ow.uid; f.gid = ow.gid; if (ow.uid || ow.gid) opfsSaveOwner(path2, ow.uid, ow.gid); }
       // In the in-process engine the bridge create below restarts this syscall (NeedAsync);
       // the replay must not find the entry added just above, or O_CREAT|O_EXCL (mutool's
       // output, mkstemp) fails EEXIST on its own file: take it back before the restart.
@@ -4384,6 +4591,8 @@ class Process {
         if (h.file && lockTab.has(h.file)) { const f0 = h.file, me = S.selfPid, ofd = h.off;
           lockDrop((f, l) => f === f0 && ((l.kind === 'posix' && l.owner === me) || (l.kind !== 'posix' && l.owner === ofd && !ofdLive(ofd)))); }
         if (h.file && h.file.brId) opfsMaybeRelease(h.file);   // last fd gone -> give the OPFS lock back
+        if (h.file && h.file.br !== undefined && (h.file.wb || h.file.wbErr)) {   // held writes go now; a failure is close()'s error
+          wbFlush(h.file); const late = wbTake(h.file); if (late < 0) return err(ioErrno(late)); }
         return 0n; }
       case 'lseek': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         // /dev/null, /dev/zero and /dev/random seek to 0 on Linux (ssh appends to a known_hosts
@@ -4522,7 +4731,7 @@ class Process {
         // the new directory: the caller's (setgid parent: the parent's group, and setgid too);
         // mkdir's mode keeps permission and sticky bits only, as Linux
         const ow = newOwner(S, parentOf(p));
-        mkdirp(p); if (ow.uid !== 0 || ow.gid !== 0) dirOwners.set(p, { uid: ow.uid, gid: ow.gid });
+        mkdirp(p); if (ow.uid !== 0 || ow.gid !== 0) { dirOwners.set(p, { uid: ow.uid, gid: ow.gid }); opfsSaveOwner(p, ow.uid, ow.gid); }
         { const want = ((name === 'mkdir' ? a[1] : a[2]) & 0o1777 & ~S.umask) | (ow.sgid ? 0o2000 : 0); if (want !== 0o755) dirSetMode(p, want); else dirModes.set(p, want); }
         // opfsLoaded is a MAP (path -> when we last listed it), not a Set. This said
         // .add(p), which threw TypeError -- and the dispatcher turns ANY handler exception
@@ -4561,12 +4770,12 @@ class Process {
           if (na.dir !== undefined && nb.dir === undefined) return err(E.NOTDIR);
           if (na.dir === undefined && nb.dir !== undefined) return err(E.ISDIR); }
         else { const pe = mayCreateIn(S, parentOf(pb)); if (pe) return err(pe); }
-        if (na.dir !== undefined && parentOf(pa) !== parentOf(pb) && S.cred.euid !== 0 && !inOpfs(pa) && !credMay(S, na, 2)) return err(E.ACCES);
+        if (na.dir !== undefined && parentOf(pa) !== parentOf(pb) && S.cred.euid !== 0 && !credMay(S, na, 2)) return err(E.ACCES);
         if (!isAppPath(pb) && protectedDelete(S, pa)) return err(E.PERM);   // moving out of the workspace == deleting it
         // the new name keeps the old file's identity: mode (+x!), owner, times, symlink target
         const keepAttrs = (nf, of) => { nf.mode = of.mode; if (of.uid !== undefined) nf.uid = of.uid; if (of.gid !== undefined) nf.gid = of.gid; nf.mtimeMs = of.mtimeMs;
           nf.atimeMs = of.atimeMs; nf.timesX = of.timesX; nf.ctimeMs = Date.now(); if (of.sym !== undefined) nf.sym = of.sym; };
-        const dropTarget = () => { if (nb && nb.f) { if (nb.f.nlinkRef && nb.f.nlinkRef.n > 1) nb.f.nlinkRef.n--; else nb.f.unlinked = true; nb.f.ctimeMs = Date.now(); } };
+        const dropTarget = () => { if (nb && nb.f) linkDrop(nb.f); };   // the replaced file: one link fewer (rename/23)
         if (dirs.has(pa)) {                              // directory rename: re-key the whole subtree
           if (dirs.has(pb) && dirs.get(pb).size) return err(E.NOTEMPTY);
           const opa = inOpfs(pa), opb = inOpfs(pb);
@@ -4578,6 +4787,13 @@ class Process {
             const r = opfsPathOp(OFS.RENAMEDIR, opfsRel(pa), opfsRel(pb));
             if (r < 0) return BigInt(r);
             for (const k of [...opfsLoaded.keys()]) if (k === pa || k.startsWith(pa + '/') || k === pb || k.startsWith(pb + '/')) opfsLoaded.delete(k);
+          }
+          if (opa) {
+            const carry = [];
+            for (const k of dirs.keys()) if (k === pa || k.startsWith(pa + '/')) carry.push([pb + k.slice(pa.length), inoOf(k)]);
+            for (const [k, v] of files) if (k.startsWith(pa + '/') && v.br !== undefined) v.pino = inoOf(v);
+            for (const k of [...opfsDirIno.keys()]) if (k === pa || k.startsWith(pa + '/') || k === pb || k.startsWith(pb + '/')) opfsDirIno.delete(k);
+            for (const [k, v] of carry) opfsDirIno.set(k, v);
           }
           rmEntry(pb);
           const paParent = pa.slice(0, pa.lastIndexOf('/')) || '/';
@@ -4592,17 +4808,18 @@ class Process {
           return 0n; }
         const f = files.get(pa); if (!f) return err(E.NOENT);
         if (f.br !== undefined && inOpfs(pb)) {          // OPFS -> OPFS: rename in the store
+          const ino = inoOf(f);
           const r = opfsPathOp(OFS.RENAME, f.br, opfsRel(pb)); if (r < 0) return BigInt(r);
-          rmEntry(pb); rmEntry(pa);
+          dropTarget(); rmEntry(pb); rmEntry(pa);
           addFile(pb, new Uint8Array(0)); const nf = files.get(pb);
-          nf.br = opfsRel(pb); nf.brId = 0; nf.data = null; nf.size = f.size; keepAttrs(nf, f);
+          nf.br = opfsRel(pb); nf.brId = 0; nf.data = null; nf.size = f.size; keepAttrs(nf, f); nf.pino = ino; linkSwap(f, nf); linkCtime(nf);
           if ((nf.mode & 0o7777) !== (OPFS_DEFAULT_MODE & 0o7777)) opfsSaveMode(nf); return 0n; }
         if (f.br !== undefined) {                        // OPFS -> RAM: pull bytes out, drop the store copy
           const bytes = fileRead(f, 0, f.size); const r = opfsPathOp(OFS.UNLINK, f.br); if (r < 0) return BigInt(r);
-          rmEntry(pb); rmEntry(pa); addFile(pb, bytes.slice()); keepAttrs(files.get(pb), f); return 0n; }
-        if (inOpfs(pb)) {                                // RAM -> OPFS: persist into the store
+          dropTarget(); rmEntry(pb); rmEntry(pa); addFile(pb, bytes.slice()); keepAttrs(files.get(pb), f); return 0n; }
+        if (inOpfs(pb) && !isSpecialNode(f)) {           // RAM -> OPFS: persist into the store
           const bytes = f.data ? f.data.subarray(0, f.size) : new Uint8Array(0);
-          rmEntry(pb); rmEntry(pa);
+          dropTarget(); rmEntry(pb); rmEntry(pa);
           addFile(pb, new Uint8Array(0)); const nf = files.get(pb);
           nf.br = opfsRel(pb); nf.data = null; nf.size = 0;
           if (!opfsHandle(nf, true)) return err(E.ACCES);
@@ -4610,6 +4827,8 @@ class Process {
           fileWrite(nf, 0, bytes); keepAttrs(nf, f);
           if ((nf.mode & 0o7777) !== (OPFS_DEFAULT_MODE & 0o7777)) opfsSaveMode(nf); return 0n; }
         // RAM -> RAM: the same inode under its new name (hard links, inode number, pipe node...)
+        // (a special node renamed over a /root file: that file leaves the store too)
+        if (nb && nb.f && nb.f.br !== undefined) { const r = opfsPathOp(OFS.UNLINK, nb.f.br); if (r < 0) return BigInt(r); }
         dropTarget(); rmEntry(pb); rmEntry(pa);
         { const par = parentOf(pb); mkdirp(par); dirs.get(par).add(baseOf(pb)); dirTouch(par); }
         files.set(pb, f); f.ctimeMs = Date.now(); return 0n; }
@@ -4659,7 +4878,7 @@ class Process {
         if (inOpfs(lp) && lp !== opfsMount) { const e = opfsSymlink(lp, tgt); if (e) return err(e); }
         addFile(lp, new Uint8Array(0), 0o120777); const lf = files.get(lp);
         if (inOpfs(lp)) { lf.br = opfsRel(lp); lf.data = null; lf.size = te.encode(tgt).length; }
-        lf.sym = tgt; { const ow = newOwner(S, parentOf(lp)); lf.uid = ow.uid; lf.gid = ow.gid; } return 0n; }
+        lf.sym = tgt; { const ow = newOwner(S, parentOf(lp)); lf.uid = ow.uid; lf.gid = ow.gid; if (ow.uid || ow.gid) opfsSaveOwner(lp, ow.uid, ow.gid); } return 0n; }
       case 'link': case 'linkat': { const oi = name === 'link' ? 0 : 1, ni = name === 'link' ? 1 : 3;
         // link() does not follow a final symlink (the link itself gets a new name); linkat
         // follows only with AT_SYMLINK_FOLLOW. Linux's order: the source must exist, the new
@@ -4672,10 +4891,10 @@ class Process {
         opfsFault(pb);
         { const par = parentOf(pb); opfsFault(par); if (!dirs.has(par)) return err(files.has(par) ? E.NOTDIR : E.NOENT); }
         if (files.has(pb) || dirs.has(pb)) return err(E.EXIST);
-        if ((dirs.has(pa) ? inOpfs(pa) : f.br !== undefined) !== inOpfs(pb)) return err(E.XDEV); // RAM <-> the mount: two filesystems
+        if ((dirs.has(pa) ? inOpfs(pa) : (f.br !== undefined || (isSpecialNode(f) && inOpfs(pa)))) !== inOpfs(pb)) return err(E.XDEV); // RAM <-> the mount: two filesystems
         { const pe = mayCreateIn(S, parentOf(pb)); if (pe) return err(pe); }
         if (!f) return err(E.PERM);                                  // no links to directories
-        f.ctimeMs = Date.now();                                      // the inode changed (its link count)
+        linkCtime(f);                                                // the inode changed (its link count)
         if (f.br !== undefined) {
           // On the mount: OPFS has no hard links, so the bridge makes a COPY under the new
           // name, mode and mtime included (opfs-worker OP.LINK). git's clone --local and its pack
@@ -4686,14 +4905,16 @@ class Process {
           opfsFault(parent); if (!dirs.has(parent)) return err(E.NOENT);
           if (!initOpfs()) return err(E.IO);
           if (f.pendingFrom) linkMaterialize(pa);   // a link of a link: the first one becomes real
-          dirs.get(parent).add(pb.slice(pb.lastIndexOf('/') + 1));
+          dirs.get(parent).add(pb.slice(pb.lastIndexOf('/') + 1)); dirTouch(parent);   // a new entry: the directory's mtime/ctime move
           // Same inode as the source, in this kernel: git's clone --local checks a fresh link by
           // comparing st_ino/mode/size/uid with the source ("hardlink different from source").
           // A pending alias (pendingLinks above): the copy -- or a rename -- comes later.
           // st_nlink: both names count each other in this kernel (find -links, git's t5605)
           const ref = f.nlinkRef || (f.nlinkRef = { n: 1 }); ref.n++;
-          files.set(pb, { br: opfsRel(pb), size: f.size, mtimeMs: f.mtimeMs, opfsM: undefined, data: null, mode: f.mode,
-                          linkIno: inoOf(f), pendingFrom: f, nlinkRef: ref, ...(f.uid !== undefined ? { uid: f.uid, gid: f.gid } : {}) });
+          if (!ref.peers) ref.peers = new Set([f]);
+          const lf = { br: opfsRel(pb), size: f.size, mtimeMs: f.mtimeMs, opfsM: undefined, data: null, mode: f.mode, ctimeMs: f.ctimeMs, atimeMs: f.atimeMs,
+                       linkIno: inoOf(f), pendingFrom: f, nlinkRef: ref, ...(f.uid !== undefined ? { uid: f.uid, gid: f.gid } : {}) };
+          ref.peers.add(lf); files.set(pb, lf);
           pendingLinks.set(pb, { src: f, timer: linkTimer(pb) });
           return 0n;
         }
@@ -4722,6 +4943,7 @@ class Process {
         const f = h.file;
         if (!f || f.br === undefined || !f.brId) return 0n;
         const br = initOpfs(); if (!br) return err(E.IO);
+        { wbFlush(f); const held = wbTake(f); if (held < 0) return err(ioErrno(held)); }   // held writes first (write-behind)
         const r = br.call(OFS.FSYNC, f.brId, 0, 0, null);
         const late = br.takeErr ? br.takeErr(f.brId) : 0;
         if (late < 0) return err(ioErrno(late));
@@ -4855,8 +5077,29 @@ class Process {
         return BigInt(base); }
       case 'munmap': { S.mmapRelease(a[0] >>> 0, a[1]); return 0n; }
       case 'mprotect': case 'madvise': case 'msync': return 0n;   // msync: Xvfb's -fbdir block handler calls it every cycle; the framebuffer lives in process memory anyway
-      case 'mremap': { if (a[2] <= a[1]) return BigInt(a[0]);
-        const b = Number(S.sys('mmap', [0, a[2], 3, 0x22, -1, 0n])); S.refresh(); S.u8.copyWithin(b, a[0], a[0] + a[1]); return BigInt(b); }
+      case 'mremap': {
+        // As Linux: the old range must be mapped (EFAULT), a mapping moves only with
+        // MREMAP_MAYMOVE (without it, growing answers ENOMEM: Linux cannot grow it in place
+        // either), and a moved or shrunk mapping gives its old pages back. The old version
+        // copied from wherever a[0] pointed (a negative a[0] counted from the END of memory),
+        // moved without MAYMOVE and never freed (2026-12-01: musl's main-thread stack probe,
+        // pthread_getattr_np, "succeeded" on address -8192).
+        const old = a[0] >>> 0, olen = a[1] >>> 0, nlen = a[2] >>> 0, fl = a[3] | 0;
+        S.refresh();
+        if ((old & 4095) || !nlen || (fl & ~3) || (fl & 2)) return err(E.INVAL);   // MREMAP_FIXED: not supported
+        if (!olen || old < 4096 || old + olen > S.membuf.byteLength) return err(E2.FAULT);
+        let live = false;
+        for (const [b, l] of S.mmapLive) if (old >= b && old + olen <= b + l) { live = true; break; }
+        if (nlen <= olen) {
+          const keep = Math.ceil(nlen / PAGE) * PAGE;
+          if (live && keep < olen) S.mmapRelease(old + keep, olen - keep);
+          return BigInt(old);
+        }
+        if (!(fl & 1)) return err(E.NOMEM);
+        const b = Number(S.sys('mmap', [0, nlen, 3, 0x22, -1, 0n])); if (b < 0) return BigInt(b);
+        S.refresh(); S.u8.copyWithin(b, old, old + olen);
+        if (live) S.mmapRelease(old, olen);
+        return BigInt(b); }
       case 'shmget': { const key = a[0] | 0, size = a[1] >>> 0, flags = a[2] | 0;
         let seg = key !== 0 ? shmSegs.get(key) : null;
         if (!seg) {
@@ -6265,10 +6508,13 @@ class Process {
       const src = new Uint8Array(opts.forkFrom.memory.buffer);
       const need = src.length - this.memory.buffer.byteLength;
       if (need > 0) { this.memory.grow(Math.ceil(need / PAGE)); this.membuf = null; this.refresh(); }
+      // (32 bits at a time: byte by byte this scan was ~4 ms of a ~15 ms fork of busybox sh)
       let hw = src.length;
+      const w32 = new Int32Array(src.buffer, 0, src.length >>> 2);
       for (let a = Math.floor((src.length - 1) / PAGE) * PAGE; a >= 0; a -= PAGE) {
         let nz = false; const end = Math.min(a + PAGE, src.length);
-        for (let b = a; b < end; b++) if (src[b]) { nz = true; break; }
+        for (let b = a >>> 2, e = end >>> 2; b < e; b++) if (w32[b]) { nz = true; break; }
+        if (!nz) for (let b = (end >>> 2) << 2; b < end; b++) if (src[b]) { nz = true; break; }   // (a ragged tail)
         if (nz) break;
         hw = a;
       }
@@ -6794,6 +7040,10 @@ class Process {
         S.pollTimers();
         if (S.shmAt.size) S.syncShm();
         S.sigDelivered = false;
+        // posix_spawn's import returns i32 (every other syscall's i64): any BigInt on its way out --
+        // an EINTR from a signal delivered first, an err() -- trapped the caller (Python's os.system /
+        // subprocess on the in-process engine: "Cannot convert a BigInt value to a number").
+        if (sysname === 'posix_spawn') return slow(a2).then((x) => typeof x === 'bigint' ? Number(x) : x);
         if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2)) || special || S.sig.pending.size || S.stopped || S._dead !== undefined || Date.now() - S.lastYield >= QUANTUM_MS) return slow(a2);
         let v;
         try { v = S.sys(sysname, map(a2)); }         // a value, not a promise: the guest is not suspended
@@ -7870,6 +8120,9 @@ self.onmessage = async (ev) => {
   // with the page as the client end. Port messages: {t:'data', b:ArrayBuffer} both ways,
   // {t:'close'} page -> here, {t:'open'} / {t:'eof'} / {t:'refused'} here -> page.
   if (m.t === 'tcp-open') { hostTcpOpen(m.mp, m.dport | 0); return; }
+  // Kernel health on demand (the run's 1 s stats only flow while a run is going; a daemon
+  // between runs is invisible without this).
+  if (m.t === 'kstats') { let r; try { r = Object.assign(statsSnapshot(performance.now()), { wisp: wispStat, autostarts: autostarts.map((A) => ({ ports: A.ports, pid: A.pid && procs.has(A.pid) ? A.pid : 0, starts: A.starts || 0, lastExit: A.lastExit || null })) }); } catch (e) { r = { error: String(e) }; } self.postMessage(Object.assign(r, { t: 'kstats', id: m.id })); return; }
   if (m.t === 'fbuf-open') { hostFbufOpen(m.mp); return; }
   if (m.t === 'opfs-sab') { opfsSab = m.sab; return; }
   if (m.t === 'winsize') { if (m.rows) winRows = m.rows; if (m.cols) winCols = m.cols;

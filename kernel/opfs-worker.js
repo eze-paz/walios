@@ -25,7 +25,7 @@
 // SAB layout (same shape as the wisp bridge): Int32Array ctl at 0 —
 // [0]=req seq, [1]=done seq, [2]=op, [3..5]=args, [6]=res, [7]=aux; data at 32.
 'use strict';
-const OP = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20 };
+const OP = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20, SETOWNER: 21 };
 const EDQUOT = -122;   // shellfs download budget spent (the kernel names dbxsearch)
 const EPERM = -1, ENOENT = -2, EIO = -5, EBADF = -9, EACCES = -13, EEXIST = -17, EBUSY = -16, EINVAL = -22, ENOSPC = -28, ENOTEMPTY = -39, EISDIR = -21, EXDEV = -18, ENOTDIR = -20;
 const te = new TextEncoder(), td = new TextDecoder();
@@ -90,6 +90,7 @@ const S = (C, rel) => { const scope = C.scope; const r = String(rel || '').repla
 let debugStall = '';                          // test hook, see 'debug-stall'
 let debugNoMove = false;                      // test hook: behave like a browser without handle.move()
 let debugEio = '';                            // test hook, see 'debug-eio'
+let debugHostWaits = null;                    // test hook, see 'debug-hostwaits'
 // Budgets can be shortened by the spawner (tests); prod uses the defaults below.
 let BUDGET_MS = 30000;                        // any request that is not downloading cloud bytes
 const DOWNLOAD_MS = 300000;                   // pulling one cloud-only file down (large file, slow link)
@@ -203,6 +204,63 @@ let modes = null, modesPromise = null;         // rel path -> mode bits (0..0o77
 // paths that never exist: harmless.)
 const MT_KEY = '\u0000mt:';
 const mtimes = new Map();                      // rel path -> [mtime ms, base lastModified]
+// Inode numbers that a rename carried over, under IN_KEY + rel. The kernel numbers a /root
+// file by a hash of its path (stable across kernels and reboots: git's index stores st_ino),
+// so a rename used to give the file a new number -- Linux keeps it (pjdfstest rename/00, 09,
+// 10). A rename now records the number the entry had under its OLD name for its new name
+// (every entry of a renamed directory too); the listing hands it back as `i`. Only renamed
+// entries get a record, so the store stays small. pathIno must match wali-worker.js's.
+const IN_KEY = '\u0000in:';
+// Owners (uid, gid) of /root entries, under OW_KEY + rel: only ones that are not root's, so
+// the store stays small. OPFS keeps no owner, so a file a non-root process made (postgres,
+// sshd's privilege-separated user, pjdfstest's -u 65534) read as root's after a reboot or in
+// another kernel -- and the kernel could not enforce directory permissions on /root at all.
+const OW_KEY = '\u0000ow:';
+const owners = new Map();                      // rel path -> [uid, gid]
+const inos = new Map();                        // rel path -> inode number
+function pathIno(s) {
+  let h1 = 0x811c9dc5, h2 = 0x01000193 ^ 0x5bd1e995;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2 ^ c, 0x01000193) ^ (h2 >>> 13); }
+  return 2 ** 40 + (h1 >>> 0) * 2 ** 12 + ((h2 >>> 0) & 0xfff);
+}
+// The kernel hashes the path below ITS mount (no scope): undo S()'s scope prefix.
+const unscoped = (C, r) => { const sc = C && C.scope; if (!sc || homeShared(r)) return r; return r === sc ? '' : r.startsWith(sc + '/') ? r.slice(sc.length + 1) : r; };
+const inoFor = (C, rel, dir) => { const v = inos.get(rel); return v !== undefined ? v : pathIno((dir ? 'd:' : 'f:') + unscoped(C, rel)); };
+function dropInos(rel) {
+  const gone = []; for (const k of inos.keys()) if (k === rel || k.startsWith(rel + '/')) gone.push(k);
+  if (!gone.length) return;
+  for (const k of gone) inos.delete(k);
+  metaWrite((s) => { for (const k of gone) s.delete(IN_KEY + k); });
+  busPost({ t: 'idrop', rel });
+}
+function setOwner(rel, uid, gid) {
+  rel = normRel(rel); if (!modes || !rel) return;
+  const v = (uid || gid) ? [uid >>> 0, gid >>> 0] : null;
+  if (v) { owners.set(rel, v); metaWrite((s) => s.put(v, OW_KEY + rel)); }
+  else { if (!owners.has(rel)) return; owners.delete(rel); metaWrite((s) => s.delete(OW_KEY + rel)); }
+  busPost({ t: 'ow', rel, v });
+}
+function dropOwners(rel) {
+  const gone = []; for (const k of owners.keys()) if (k === rel || k.startsWith(rel + '/')) gone.push(k);
+  if (!gone.length) return;
+  for (const k of gone) owners.delete(k);
+  metaWrite((s) => { for (const k of gone) s.delete(OW_KEY + k); });
+  busPost({ t: 'owdrop', rel });
+}
+function moveOwners(oldRel, newRel) {          // the entry keeps its owner under the new name
+  dropOwners(newRel);
+  const mv = []; for (const [k, v] of owners) if (k === oldRel || k.startsWith(oldRel + '/')) mv.push([k, newRel + k.slice(oldRel.length), v]);
+  if (!mv.length) return;
+  for (const [o, n, v] of mv) { owners.delete(o); owners.set(n, v); }
+  metaWrite((s) => { for (const [o, n, v] of mv) { s.delete(OW_KEY + o); s.put(v, OW_KEY + n); } });
+  busPost({ t: 'owmove', mv });
+}
+function carryInos(sets) {                     // [[new rel, inode number]]: after a rename
+  if (!sets.length) return;
+  for (const [n, v] of sets) inos.set(n, v);
+  metaWrite((s) => { for (const [n, v] of sets) s.put(v, IN_KEY + n); });
+  busPost({ t: 'ino', sets });
+}
 const normRel = (rel) => String(rel).replace(/^\/+/, '');
 // Bounded (IDB_MS): an open can queue forever behind another connection's version change
 // or another tab's long transaction. A late success closes the connection it was given.
@@ -233,6 +291,8 @@ async function loadModes(C) {
       tx.oncomplete = () => { const ks = rk.result || [], vs = rv.result || [];
         for (let i = 0; i < ks.length; i++) {
           if (typeof ks[i] === 'string' && ks[i].startsWith(MT_KEY)) { if (Array.isArray(vs[i])) mtimes.set(ks[i].slice(MT_KEY.length), vs[i]); }
+          else if (typeof ks[i] === 'string' && ks[i].startsWith(IN_KEY)) { if (typeof vs[i] === 'number') inos.set(ks[i].slice(IN_KEY.length), vs[i]); }
+          else if (typeof ks[i] === 'string' && ks[i].startsWith(OW_KEY)) { if (Array.isArray(vs[i])) owners.set(ks[i].slice(OW_KEY.length), vs[i]); }
           else m.set(ks[i], vs[i] | 0);
         }
         res(); };
@@ -272,6 +332,11 @@ try {
     else if (m.t === 'move') { for (const [o, n, v] of m.mv) { modes.delete(o); modes.set(n, v); } }
     else if (m.t === 'mt') { if (m.v) mtimes.set(m.rel, m.v); else mtimes.delete(m.rel); }
     else if (m.t === 'mtmove') { for (const [o, n, v] of m.mv) { mtimes.delete(o); mtimes.set(n, v); } }
+    else if (m.t === 'ino') { for (const [n, v] of m.sets) inos.set(n, v); }
+    else if (m.t === 'ow') { if (m.v) owners.set(m.rel, m.v); else owners.delete(m.rel); }
+    else if (m.t === 'owdrop') { for (const k of [...owners.keys()]) if (k === m.rel || k.startsWith(m.rel + '/')) owners.delete(k); }
+    else if (m.t === 'owmove') { for (const [o, n, v] of m.mv) { owners.delete(o); owners.set(n, v); } }
+    else if (m.t === 'idrop') { for (const k of [...inos.keys()]) if (k === m.rel || k.startsWith(m.rel + '/')) inos.delete(k); }
   };
 } catch (_) { modesBus = null; }
 const busPost = (m) => { try { if (modesBus) modesBus.postMessage(m); } catch (_) {} };
@@ -307,7 +372,7 @@ function moveMtimes(oldRel, newRel) {          // rename keeps the mtime (Linux)
 }
 function dropModes(rel) {                      // a path (and anything under it) is gone
   rel = normRel(rel); if (!modes || !rel) return;
-  dropMtimes(rel);
+  dropMtimes(rel); dropInos(rel); dropOwners(rel);
   const gone = []; for (const k of modes.keys()) if (k === rel || k.startsWith(rel + '/')) gone.push(k);
   if (!gone.length) return;
   for (const k of gone) modes.delete(k);
@@ -316,7 +381,7 @@ function dropModes(rel) {                      // a path (and anything under it)
 }
 function moveModes(oldRel, newRel) {
   oldRel = normRel(oldRel); newRel = normRel(newRel); if (!modes || !oldRel || !newRel) return;
-  moveMtimes(oldRel, newRel);
+  moveMtimes(oldRel, newRel); moveOwners(oldRel, newRel);
   const mv = []; for (const [k, v] of modes) if (k === oldRel || k.startsWith(oldRel + '/')) mv.push([k, newRel + k.slice(oldRel.length), v]);
   if (!mv.length) return;
   for (const [o, n, v] of mv) { modes.delete(o); modes.set(n, v); }
@@ -576,8 +641,16 @@ function sharedForget(rel) {
 }
 // A round trip to the host (sandpie-worker.js 'host-req'); null on timeout or no host answer.
 const hostWaits = new Map(); let hostSeq = 0;
+// Never past the request's own budget (C.deadline, set by serve): one request can ask the host
+// several times in a row (a cloud listing per directory of a path), and each wait had its own
+// bound under the watchdog's but their SUM did not -- one slow host (an rclone rcd busy with a
+// big listing) then tripped the watchdog, which poisoned the channel and retired the kernel.
+// Now the request runs out of budget by itself: null here, EIO/degraded from handle(), and the
+// channel stays healthy.
 function askHost(C, kind, data, ms) {
   const id = ++hostSeq;
+  if (C && C.deadline) ms = Math.min(ms, C.deadline - Date.now());
+  if (!(ms > 0)) return Promise.resolve(null);
   return new Promise((resolve) => {
     const t = setTimeout(() => { hostWaits.delete(id); resolve(null); }, ms);
     hostWaits.set(id, (payload) => { clearTimeout(t); hostWaits.delete(id); resolve(payload); });
@@ -906,7 +979,7 @@ async function snapRead(C, e, at, len) {
 }
 
 const OP_NAME = Object.fromEntries(Object.entries(OP).map(([k, v]) => [v, k]));
-const PATH_OPS = new Set([OP.READDIR, OP.OPEN, OP.UNLINK, OP.RMDIR, OP.MKDIR, OP.RENAME, OP.SETMODE]);
+const PATH_OPS = new Set([OP.READDIR, OP.OPEN, OP.UNLINK, OP.RMDIR, OP.MKDIR, OP.RENAME, OP.SETMODE, OP.SETOWNER]);
 // The watchdog every request goes through (both serve loops). handle() always answers by
 // itself unless one of its awaits never settles; then this answers EIO at the budget,
 // reports what it was waiting on, and poisons the channel (see the top of the file).
@@ -918,16 +991,24 @@ async function serve(C, op) {
   C.phase = OP_NAME[op] || ('op ' + op); C.phaseRel = rel;
   // Test hook (tests/walios/e2e-android-mode.mjs): a WRITE to a matching path fails with EIO.
   if (debugEio && op === OP.WRITE && rel.includes(debugEio)) return finishNow(C, EIO, 0);
-  const work = (debugStall && rel.includes(debugStall)) ? new Promise(() => { C.phase = 'debug stall'; }) : null;
+  const work = (debugStall && rel.includes(debugStall)) ? new Promise(() => { C.phase = 'debug stall'; })
+    // test hook: n host round trips in a row, each bounded by ms (what a path lookup through
+    // the live cloud listing does, one per directory), then EIO; sleep: plain waits instead (a
+    // slow browser call that does settle, late)
+    : (debugHostWaits && rel.includes(debugHostWaits.rel)) ? (async () => { C.phase = 'debug host waits'; for (let i = 0; i < debugHostWaits.n; i++) { if (debugHostWaits.sleep) await new Promise((r) => setTimeout(r, debugHostWaits.ms)); else await askHost(C, 'debug-wait', { i }, debugHostWaits.ms); } finish(C, EIO, 0); })()
+    : null;
   // OPEN and RENAME may download a cloud-only file first (bounded by DOWNLOAD_MS inside).
   const budget = (op === OP.OPEN || op === OP.RENAME) ? DOWNLOAD_MS + BUDGET_MS : BUDGET_MS;
   const t0 = Date.now();
+  C.deadline = t0 + budget - 2000;   // askHost's waits end before the watchdog does
   let timer;
+  const job = (work || handle(C, op)).then(() => 'ok', () => 'ok');
   const r = await Promise.race([
-    (work || handle(C, op)).then(() => 'ok', () => 'ok'),
+    job,
     new Promise((res) => { timer = setTimeout(() => res('timeout'), budget); }),
   ]);
   clearTimeout(timer);
+  C.deadline = 0;
   const ms = Date.now() - t0;
   if (r === 'timeout') {
     const stuck = { t: 'stuck', op: OP_NAME[op] || op, phase: C.phase, rel: C.phaseRel, ms };
@@ -937,6 +1018,10 @@ async function serve(C, op) {
     closeChannelIds(C);
     try { console.error('[opfs-worker] request stalled; channel poisoned:', stuck); } catch {}
     post(C, stuck);
+    // Poisoned only while the stalled request can still write into this channel's window: once
+    // it settles after all (a slow browser call, not a hung one), nothing stale is left and the
+    // channel serves again. The host hears it ('recovered') and need not retire the kernel.
+    job.then(() => { if (C.closed || !C.poisoned) return; C.poisoned = false; post(C, { t: 'recovered', op: stuck.op, rel: stuck.rel, ms: Date.now() - t0 }); });
   } else if (ms > 5000) {
     post(C, { t: 'slow', op: OP_NAME[op] || op, phase: C.phase, rel: C.phaseRel, ms });
   }
@@ -995,7 +1080,7 @@ function writeAllowed(C, op, a0, a1) {
   switch (op) {
     case OP.OPEN: return !(a1 & 1) || ok(S(C, one()));
     case OP.WRITE: case OP.TRUNC: { const e = handles.get(a0); return !e || ok(e.rel); }
-    case OP.UNLINK: case OP.RMDIR: case OP.MKDIR: case OP.SETMODE: case OP.SETMTIME: return ok(S(C, one()));
+    case OP.UNLINK: case OP.RMDIR: case OP.MKDIR: case OP.SETMODE: case OP.SETMTIME: case OP.SETOWNER: return ok(S(C, one()));
     case OP.RENAME: case OP.RENAMEDIR: { const [o, n] = two(); return ok(S(C, o)) && ok(S(C, n)); }
     case OP.SYMLINK: return ok(S(C, two()[0]));
     case OP.LINK: return ok(S(C, two()[1]));
@@ -1086,6 +1171,8 @@ async function handle(C, op) {
         await loadModes(C);
         if (modes.size) for (const e of out) { const pm = modes.get((rel ? rel + '/' : '') + e.n); if (pm !== undefined) e.p = pm; }
         if (mtimes.size) for (const e of out) if (!e.d && e.m) e.m = mtimeOf((rel ? rel + '/' : '') + e.n, e.m);   // explicit mtimes (MT_KEY)
+        if (owners.size) for (const e of out) { const v = owners.get((rel ? rel + '/' : '') + e.n); if (v !== undefined) e.o = v; }   // non-root owners (OW_KEY)
+        if (inos.size) for (const e of out) { const v = inos.get((rel ? rel + '/' : '') + e.n); if (v !== undefined) e.i = v; }   // carried by a rename (IN_KEY)
         // Symlinks carry their target (`l`): the file's content. A cloud-only one (no local
         // copy yet) lists as a plain file until it is downloaded.
         if (d) await Promise.all(out.filter((e) => !e.d && isLinkMode(e.p)).map(async (e) => {
@@ -1310,6 +1397,11 @@ async function handle(C, op) {
         // Cloud-only files cannot be moved by handle: keep the old answer (EXDEV -> mv copies
         // through the store, downloading them) rather than strand them under the old name.
         if (await cloudOnlyUnder(C, oldRel, tree.files)) return finish(C, EXDEV, 0);
+        await loadModes(C);
+        const carry = [[newRel, inoFor(C, oldRel, true)]];
+        for (const o of tree.dirs) carry.push([newRel + o.slice(oldRel.length), inoFor(C, o, true)]);
+        for (const o of tree.files) carry.push([newRel + o.slice(oldRel.length), inoFor(C, o, false)]);
+        const inosMoved = () => { dropInos(oldRel); dropInos(newRel); carryInos(carry); };
         // ATOMIC where the browser has directory move() (Firefox 151; Chromium 149-153 does not).
         if (!debugNoMove && typeof src.move === 'function') {
           for (const f of tree.files) letGo(f);
@@ -1319,14 +1411,14 @@ async function handle(C, op) {
           if (ok) {
             for (const o of tree.files) movedFile(C, o, newRel + o.slice(oldRel.length));
             for (const k of [...dirCache.keys()]) if (k === oldRel || k.startsWith(oldRel + '/')) dirCache.delete(k);
-            await loadModes(C); moveModes(oldRel, newRel);
+            await loadModes(C); moveModes(oldRel, newRel); inosMoved();
             return finish(C, 0, 0);
           }
         }
         const id = jid();
         const logged = await journalOp((st) => st.put({ id, from: oldRel, to: newRel }, id));
         await moveTree(C, oldRel, newRel); caseClash(C, newRel);
-        await loadModes(C); moveModes(oldRel, newRel);
+        await loadModes(C); moveModes(oldRel, newRel); inosMoved();
         if (logged) await journalOp((st) => st.delete(id));
         return finish(C, 0, 0);
       }
@@ -1390,6 +1482,11 @@ async function handle(C, op) {
         await loadModes(C); setMode(rel, a1);
         return finish(C, 0, 0);
       }
+      case OP.SETOWNER: {                    // in: path, a1 = uid, a2 = gid (0, 0 = root's: forget)
+        const rel = S(C, td.decode(data.slice(0, a0)));
+        await loadModes(C); setOwner(rel, a1, a2);
+        return finish(C, 0, 0);
+      }
       case OP.MKDIR: {                       // in: path
         const mrel = S(C, td.decode(data.slice(0, a0)));
         caseClash(C, mrel);
@@ -1415,6 +1512,7 @@ async function handle(C, op) {
         const [oldRel, newRel] = td.decode(data.slice(0, a0)).split('\0').map((r) => S(C, r));
         letGo(oldRel); letGo(newRel);
         try { await hydrate(C, oldRel); } catch {}   // cannot move bytes that are still in the cloud
+        await loadModes(C); const ino = inoFor(C, oldRel, false);
         const { d: od, name: on } = await parentOf(oldRel);
         const { d: nd, name: nn } = await parentOf(newRel, 1);
         const oh = await od.getFileHandle(on);
@@ -1444,6 +1542,7 @@ async function handle(C, op) {
         bump(oldRel); bump(newRel);
         reportChange(C, newRel); reportRemoved(C, oldRel);
         await loadModes(C); moveModes(oldRel, newRel);
+        dropInos(oldRel); dropInos(newRel); carryInos([[newRel, ino]]);
         return finish(C, 0, 0);
       }
       case OP.FSYNC: {                       // durability barrier on an open handle
@@ -1655,6 +1754,7 @@ self.onmessage = async (ev) => {
   if (m.t === 'dl-budget') { dlBudget = m.budget || null; return; }
   if (m.t === 'debug-eio') { debugEio = m.rel ? String(m.rel) : ''; return; }
   if (m.t === 'debug-nomove') { debugNoMove = !!m.on; return; }
+  if (m.t === 'debug-hostwaits') { debugHostWaits = m.rel ? { rel: String(m.rel), n: m.n | 0, ms: +m.ms || 1000, sleep: !!m.sleep } : null; if (m.budgetMs > 0) BUDGET_MS = m.budgetMs | 0; return; }
   if (m.t === 'debug-stall') { debugStall = m.rel ? String(m.rel) : ''; if (m.budgetMs > 0) BUDGET_MS = m.budgetMs | 0; return; }
   // Fire the pending change batch NOW instead of waiting out the 250ms debounce,
   // then ack. The walios() tool sends this on the guest's exit so every write is

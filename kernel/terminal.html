@@ -263,7 +263,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) push
 
 // WISP socket bridge: a persistent sibling worker owns the WebSocket to the relay,
 // giving the shell real TCP/UDP/ICMP (wget, nc, telnet, ssh, ping).
-const wispSab = new SharedArrayBuffer(32 + 65536);
+const wispSab = new SharedArrayBuffer(32 + 65536 + 4104);   // + wisp-worker.js's socket readiness table (wali-worker.js polls from it)
 const wispWorker = new Worker('wisp-worker.js');
 const RELAY_URL = (location.port === '8791')
   ? `ws://${location.hostname}:8790`
