@@ -1,0 +1,34 @@
+# Milestone-2 work loop for walios-node's crypto: build crypto.wasm from node/walios-node-poc/crypto
+# (OpenSSL 3.0.16, wasi-sdk 25), run the smoke test and m2-test.cjs (crypto-binding.js over this
+# crypto.wasm, compared with the runner's Node 22 crypto), publish node-crypto-m2-<run>.
+name: node-crypto-m2
+on:
+  push:
+    branches: [node-crypto-m2]
+    paths: ['node/walios-node-poc/crypto/**', '.github/workflows/node-crypto-m2.yml']
+permissions: { contents: write }
+concurrency: { group: node-crypto-m2, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: node/walios-node-poc/crypto }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache@v4
+        with: { path: "${{ github.workspace }}/../ncw", key: "ncw-m2-ossl3.0.16-wasisdk25-${{ hashFiles('node/walios-node-poc/crypto/build.sh', 'node/walios-node-poc/crypto/wasi-compat.h') }}" }
+      - name: Build
+        run: bash node/walios-node-poc/crypto/build.sh ../ncw 2>&1 | grep -v "warning: '.*' is deprecated\|OSSL_DEPRECATED\|^ *[0-9]* | \|note: '.*' has been explicitly marked deprecated\|^ *| *\^\|^In file included" | tail -80; test -f ../ncw/crypto.wasm
+      - name: Smoke
+        run: node node/walios-node-poc/crypto/smoke.mjs ../ncw/crypto.wasm
+      - name: Binding tests
+        if: always()
+        run: node node/walios-node-poc/crypto/m2-test.cjs ../ncw/crypto.wasm
+      - name: Release
+        if: always()
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          [ -f ../ncw/crypto.wasm ] || exit 0
+          gh release create "node-crypto-m2-${{ github.run_number }}" --prerelease --target ${{ github.sha }} --title "node-crypto-m2-${{ github.run_number }}" --notes "milestone-2 work build" ../ncw/crypto.wasm
