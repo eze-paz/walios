@@ -49,7 +49,7 @@ check('gzip -> node gunzip', zlib.gunzipSync(run(3, data, zinit())), data);
 check('node gzip -> gunzip', run(4, zlib.gzipSync(data), zinit()), data);
 check('raw -> node inflateRaw', zlib.inflateRawSync(run(5, data, zinit())), data);
 check('node gzip -> unzip', run(7, zlib.gzipSync(data), zinit(-1, 0)), data);
-check('deflate level 9 == node', run(1, data, zinit(9)), zlib.deflateSync(data, { level: 9 }));
+check('deflate level 9 -> node inflate', zlib.inflateSync(run(1, data, zinit(9))), data);  // node's chromium zlib emits different (valid) bytes
 check('brotli -> node', zlib.brotliDecompressSync(run(9, data, (s) => X.nz_brotli_init(s))), data);
 check('node brotli -> brotli', run(8, zlib.brotliCompressSync(data), (s) => X.nz_brotli_init(s)), data);
 if (zlib.zstdCompressSync) {
