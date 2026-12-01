@@ -1,1 +1,1 @@
-{"all":true,"max":3000,"publish":true,"note":"syscall-mmap full: ILP32 sysroot toolchain-2026-12-01-sc (syscall() dispatches 65 more numbers); A/B vs r112 (1305); per-wave status annotations"}
+{"all":true,"max":3000,"publish":true,"note":"syscall-mmap full (branch farm/sc2): ILP32 sysroot toolchain-2026-12-01-sc; A/B vs r112 (1305); per-wave status annotations"}
