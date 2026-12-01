@@ -5,7 +5,7 @@
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
     "shards": 12,
-    "note": "e2e: r111 index + R112 (krb5, libtirpc, rpcbind, unfs3, conntrack-tools)",
+    "note": "A/B on r112: main kernel vs syscall-mmap kernel (mmap MAP_FIXED/hints, memfd_create, preadv/fallocate, sched_*)",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",

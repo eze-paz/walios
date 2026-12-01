@@ -254,13 +254,90 @@ function funcIdx(fn, desc) {
   const table = inst.exports.__indirect_function_table;
   const idx = table.length; table.grow(1); table.set(idx, fn);
   if (desc) tableLog.set(idx, desc); else snapUnsafe = snapUnsafe || 'table slot of unknown origin';
+  if (!dlDepth) postDlState();   // a dlsym()'d function: a later thread needs that slot too
   return idx;
+}
+
+// The process's side modules and the table slots handed out for them, for the kernel: a thread
+// started later re-links them (relinkForThread). Sent after every dlopen and every slot added
+// outside one. (No timer: this worker runs the guest synchronously, so its event loop never
+// turns while the process lives -- a postMessage is the only way out.)
+let dlDepth = 0;
+function postDlState() {
+  try {
+    const table = inst.exports.__indirect_function_table;
+    self.postMessage({ t: 'dl-state', tableLen: table ? table.length : 0,
+      dl: dlRecs.map((r) => ({ mod: r.mod, memBase: r.memBase, memSize: r.memSize, tableBase: r.tableBase, tlsBase: r.tlsBase, tlsSize: r.tlsSize, gotFunc: r.gotFunc })),
+      table: [...tableLog] });
+  } catch (_) {}
+}
+
+// A new thread of a process that has side modules: link each at the base the process gave it,
+// against THIS instance (its own __stack_pointer), with the same GOT values, then refill the
+// table slots funcIdx handed out. Nothing in memory is rewritten: the modules' data segments are
+// passive and initialised once (their start function checks a flag in memory), and relocations
+// and constructors are not run again -- the shared memory already holds their effects. Each
+// module's thread-locals get a FRESH block for this thread, initialised from its TLS image.
+function relinkForThread(snap) {
+  const exp = inst.exports, table = exp.__indirect_function_table, mem = gMemory || exp.memory;
+  if (table.length < snap.tableLen) table.grow(snap.tableLen - table.length);
+  const Gi = (v) => new WebAssembly.Global({ value: 'i32', mutable: false }, v >>> 0);
+  const BASE = new Set(['memory', '__indirect_function_table', '__stack_pointer', '__memory_base', '__table_base']);
+  for (const r of snap.dl) {
+    const env = { memory: mem, __indirect_function_table: table, __stack_pointer: exp.__stack_pointer,
+                  __memory_base: Gi(r.memBase), __table_base: Gi(r.tableBase) };
+    const gotMem = {}, gotFunc = {};
+    let sideInst = null;
+    for (const im of WebAssembly.Module.imports(r.mod)) {
+      if (im.module === 'env') {
+        if (BASE.has(im.name)) continue;
+        const sym = exp[im.name];
+        env[im.name] = (sym !== undefined) ? sym : ((...a) => {
+          const own = sideInst && sideInst.exports[im.name];
+          if (typeof own === 'function') return own(...a);
+          const alt = dlHandles.map((h) => h.inst.exports[im.name]).find((f) => typeof f === 'function');
+          if (alt) return alt(...a);
+          throw new Error('unresolved dynamic fn: ' + im.name);
+        });
+      } else if (im.module === 'GOT.mem') {
+        const sym = exp[im.name];
+        gotMem[im.name] = new WebAssembly.Global({ value: 'i32', mutable: true }, (sym && sym.value !== undefined) ? sym.value : Number(sym || 0));
+      } else if (im.module === 'GOT.func') {
+        gotFunc[im.name] = new WebAssembly.Global({ value: 'i32', mutable: true }, (r.gotFunc[im.name] || 0) >>> 0);
+      }
+    }
+    const waliProxy = new Proxy(waliBag || {}, { get: (t, n) => t[n] || (typeof n !== 'string' ? undefined
+                                : (() => { throw new Error('unresolved wali import from side module: ' + n); })) });
+    sideInst = new WebAssembly.Instance(r.mod, { env, wali: waliProxy, 'GOT.mem': gotMem, 'GOT.func': gotFunc });
+    for (const k in gotMem) { const e = sideInst.exports[k]; if (e && e.value !== undefined) gotMem[k].value = r.memBase + e.value; }
+    let tlsBase = -1;
+    if (r.tlsBase >= 0 && typeof sideInst.exports.__wasm_init_tls === 'function') {
+      const ts = sideInst.exports.__tls_size ? sideInst.exports.__tls_size.value : 0;
+      const ta = Math.max(sideInst.exports.__tls_align ? sideInst.exports.__tls_align.value : 16, 16);
+      const raw = mem.buffer.byteLength;
+      mem.grow(Math.ceil((ts + ta) / PAGE) || 1);
+      tlsBase = (raw + ta - 1) & ~(ta - 1);
+      new Uint8Array(mem.buffer).fill(0, tlsBase, tlsBase + ts);
+      sideInst.exports.__wasm_init_tls(tlsBase);
+    }
+    dlHandles.push({ inst: sideInst, symCache: new Map() });
+    dlRecs.push({ ...r, tlsBase });
+  }
+  for (const [idx, d] of snap.table) {
+    const fn = d.h < 0 ? exp[d.name] : (dlHandles[d.h] && dlHandles[d.h].inst.exports[d.name]);
+    if (typeof fn === 'function') { table.set(idx, fn); tableLog.set(idx, d); }
+  }
 }
 
 function warn(msg) { try { self.postMessage({ t: 'warn', s: msg }); } catch (_) {} }
 const warned = new Set();
 
 function dlopen(pathPtr) {
+  dlDepth++;
+  try { const h = dlopen1(pathPtr); if (h >= 0) postDlState(); return h; }
+  finally { dlDepth--; }
+}
+function dlopen1(pathPtr) {
   let ph = 'read';
   const guestPath = cstr(pathPtr);
   try {
@@ -457,6 +534,11 @@ self.onmessage = async (ev) => {
                          error: 'module memory is not shared; the kernel cannot map it' });
       return;
     }
+    // A thread of a process with side modules: link them before it runs (see relinkForThread).
+    if (m.dl && m.dl.dl && m.dl.dl.length) {
+      try { relinkForThread(m.dl); }
+      catch (e) { self.postMessage({ t: 'ready', ok: false, error: 'side modules for this thread: ' + errText(e) }); return; }
+    }
     self.postMessage({ t: 'ready', ok: true, memory });
     return;
   }
@@ -542,6 +624,7 @@ function driveRestore(snap, code, testFail) {
       if (typeof fn !== 'function') throw new Error('table slot ' + idx + ': no export ' + d.name);
       table.set(idx, fn); tableLog.set(idx, d);
     }
+    postDlState();   // the threads this restored process starts need these modules too
     tLink = performance.now() - t0;
     if (testFail) throw new Error('test failure (WALIOS_SNAPSHOT_TEST_FAIL)');
     const src = new Uint8Array(snap.mem, 0, snap.len), dst = new Uint8Array(mem.buffer);

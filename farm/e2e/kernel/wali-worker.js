@@ -1,4 +1,4 @@
-// WALI browser syscall host v2 — process model edition.
+// WALI browser syscall host v2 â€” process model edition.
 // vfork/execve/wait4/pipes on top of the in-memory VFS + OPFS mount.
 // Child branch runs in-place under an fd overlay (vfork semantics, guest
 // longjmps back via wasm-EH SJLJ); wait4 runs parked children synchronously.
@@ -33,6 +33,66 @@ const E = { PERM:1, NOENT:2, SRCH:3, INTR:4, IO:5, NXIO:6, BADF:9, CHILD:10, AGA
 // there is no route by which an outside connection could arrive, so local is the only
 // meaning it can have -- and it is what makes a plain `nc -l -p N` work.
 const localListeners = new Map();          // port -> { port, backlog: [] }
+// Port 0 means "any free port", as on Linux: bind()/listen() on a local address with port 0
+// get one from the ephemeral range (net.ipv4.ip_local_port_range, 32768-60999), and
+// getsockname() reports it. `server.listen(0)` -- what nearly every test suite and dev server
+// does to avoid collisions -- used to fail with EINVAL here.
+// UDP on the loopback, inside the kernel: a datagram socket bound to a local address (or
+// autobound by its first send, as on Linux) owns a queue keyed by its port, and a datagram
+// to 127.x/0.0.0.0 lands straight in the destination's queue -- source address and datagram
+// boundaries kept. It used to go to the relay, which has no route back to a local socket,
+// so a UDP server and client on the same machine (dgram, DNS stubs, syslog, statsd...) never
+// heard each other. A socket that has also talked to the outside keeps the relay path.
+const localUdp = new Map();                // port -> { pkts: [{ data, from }], readWaiters: [] }
+const isLoopDest = (ip) => !!ip && (ip.startsWith('127.') || ip === '0.0.0.0' || ip === '::1' || ip === '::');
+function udpBindLocal(h, port) {
+  if (!port) { do { port = allocEphemeralPort(); } while (port && localUdp.has(port)); if (!port) return false; }
+  else if (localUdp.has(port) && localUdp.get(port) !== h.sock.lq) return false;
+  const q = h.sock.lq || { pkts: [], readWaiters: [] };
+  if (h.sock.lqPort && h.sock.lqPort !== port && localUdp.get(h.sock.lqPort) === q) localUdp.delete(h.sock.lqPort);
+  localUdp.set(port, q); h.sock.lq = q; h.sock.lqPort = port; h.sock.boundPort = port;
+  if (!h.sock.bindAddr) h.sock.bindAddr = { ip: '0.0.0.0', port };
+  h.sock.bindAddr.port = port;
+  return true;
+}
+function udpSendLocal(h, dest, payload) {
+  if (payload.length > 65507) return err(E.MSGSIZE || 90);
+  if (!h.sock.lq && !udpBindLocal(h, 0)) return err(E.ADDRINUSE);
+  const q = localUdp.get(dest.port);
+  // nobody bound there: the datagram is dropped, as on Linux (sendto still succeeds)
+  if (q) { q.pkts.push({ data: payload.slice(), from: { ip: '127.0.0.1', port: h.sock.lqPort } }); wakePipe(q); }
+  return BigInt(payload.length);
+}
+// a socket that never talked to the relay waits on its local queue (and polls on it)
+const udpLocalOnly = (h) => !!(h && h.sock && h.sock.udp && h.sock.lq && !h.sock.wispUsed);
+let ephemeralNext = 32768;
+function allocEphemeralPort() {
+  for (let i = 0; i < 28232; i++) {
+    const p = ephemeralNext;
+    ephemeralNext = ephemeralNext >= 60999 ? 32768 : ephemeralNext + 1;
+    if (!localListeners.has(p)) return p;
+  }
+  return 0;
+}
+// AF_UNIX stream sockets, the same way: a listener is keyed by its path (or "@name" for the
+// abstract namespace) instead of a port, and a connection is a socketpair. It was ENOSYS, so
+// ssh-agent died at its first step ("unix_listener_tmp: socket: Function not implemented")
+// and ssh-add, gpg-agent, python's multiprocessing managers... had nothing to talk to.
+// The path is not a file in the VFS: ls/stat do not show it, and unlink just ends its name.
+const unixListeners = new Map();           // path -> { path, backlog: [], cred }
+// sockaddr_un: sa_family (u16) then sun_path. A leading NUL = abstract name (its length is
+// addrlen-2, NULs included); otherwise a NUL-terminated path, resolved like any other.
+function readSun(S, p, len) { S.refresh();
+  const n = Math.max(0, Math.min((len >>> 0) - 2, 108)), b = S.u8.slice(p + 2, p + 2 + n);   // a copy: TextDecoder refuses views of shared memory
+  if (!n) return null;
+  if (b[0] === 0) return '@' + td.decode(b.subarray(1));
+  const z = b.indexOf(0), s = td.decode(z < 0 ? b : b.subarray(0, z));
+  return s ? S.atPath(-100, s) : null; }
+function writeSun(S, p, lenp, key) { S.refresh();
+  const nm = key && key[0] !== '@' ? te.encode(key) : null;
+  S.u8.fill(0, p, p + 2); S.dv.setUint16(p, 1, true);
+  if (nm) { S.u8.set(nm.subarray(0, 107), p + 2); S.u8[p + 2 + Math.min(nm.length, 107)] = 0; }
+  if (lenp) S.i32(lenp, nm ? 2 + Math.min(nm.length, 107) + 1 : 2); }
 const isLocalBindIp = (ip) => !ip || ip === '0.0.0.0' || ip === '::' || ip === '127.0.0.1'
   || (typeof ip === 'string' && (ip.startsWith('127.') || ip === '::1'));
 const err = (e) => BigInt(-e);
@@ -155,18 +215,22 @@ let inoSeq = 1000; const dirInos = new Map();
 // every kernel, tab and boot. A per-kernel counter gave the same file 1024 in one tab and 1010
 // in another, and git's index (which stores st_ino) then saw every file as changed in each
 // fresh kernel and re-read them all. 52 bits from two FNV-1a passes, offset past the counter.
-// (Deviation: a rename changes the number; Linux keeps it. Cross-kernel stability won.)
+// A rename keeps the number, as on Linux: the entry carries the old one (f.pino for a file,
+// opfsDirIno for a directory) and the bridge records it for the new name (IN_KEY in
+// opfs-worker.js), so other kernels and the next boot see the same number.
 function pathIno(s) {
   let h1 = 0x811c9dc5, h2 = 0x01000193 ^ 0x5bd1e995;
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2 ^ c, 0x01000193) ^ (h2 >>> 13); }
   return 2 ** 40 + (h1 >>> 0) * 2 ** 12 + ((h2 >>> 0) & 0xfff);
 }
+const opfsDirIno = new Map();   // /root directory path -> the number a rename carried over
 function inoOf(x) {
   if (typeof x === 'string') {
-    if (inOpfs(x)) return pathIno('d:' + opfsRel(x));
+    if (inOpfs(x)) { const v = opfsDirIno.get(x); return v !== undefined ? v : pathIno('d:' + opfsRel(x)); }
     let n = dirInos.get(x); if (!n) dirInos.set(x, n = ++inoSeq); return n;
   }
   if (x.linkIno) return x.linkIno;   // a link() copy on the mount reports its source's inode (OP.LINK)
+  if (x.pino) return x.pino;         // renamed on the mount: the number it had before
   if (x.br !== undefined) return pathIno('f:' + x.br);
   if (!x.ino) x.ino = ++inoSeq; return x.ino;
 }
@@ -177,7 +241,12 @@ const dirMtimes = new Map();
 // milliseconds, so two entries added within one ms left the mtime unchanged -- and git's
 // untracked cache, which trusts a directory whose mtime did not move, listed stale results
 // (t7063, intermittently). Linux stamps in nanoseconds; collisions there do not happen.
-const dirTouch = (p) => { const last = dirMtimes.get(p) || 0, now = Date.now(); dirMtimes.set(p, now > last ? now : last + 0.01); };
+const dirTouch = (p) => { const last = dirMtimes.get(p) || 0, now = Date.now(), t = now > last ? now : last + 0.01; dirMtimes.set(p, t); dirCtimes.set(p, t); dirExact.delete(p); };
+// ...and the rest of a directory's times (stat's st_ctime / st_atime): ctime moves with every
+// change to the directory or its attributes; atime only when utimensat sets it. dirExact:
+// times set by utimensat, to the nanosecond ([[asec, ans], [msec, mns]]).
+const dirCtimes = new Map(), dirAtimes = new Map(), dirExact = new Map();
+const dirTouchC = (p) => dirCtimes.set(p, Math.max(Date.now(), dirMtimes.get(p) || 0));
 // Directory owners. stat reported every directory as uid/gid 1000 (putStat's fallback) while
 // files and processes are uid 0: git's safe.directory check (owner of the repo dir == euid)
 // then refused every repository whose config did not list it -- "detected dubious ownership",
@@ -195,12 +264,12 @@ function addFile(p, data, mode = 0o100644) {
   const parent = p.slice(0, p.lastIndexOf('/')) || '/';
   mkdirp(parent);
   dirs.get(parent).add(p.slice(p.lastIndexOf('/') + 1));
-  files.set(p, { data, size: data.length, mode, mtimeMs: Date.now() });
+  const t = Date.now(); files.set(p, { data, size: data.length, mode, mtimeMs: t, ctimeMs: t, atimeMs: t });
   dirTouch(parent);
 }
 function rmEntry(p) {
   const parent = p.slice(0, p.lastIndexOf('/')) || '/';
-  files.delete(p); dirs.delete(p); dirMtimes.delete(p); dirOwners.delete(p); dirModes.delete(p);
+  files.delete(p); dirs.delete(p); dirMtimes.delete(p); dirOwners.delete(p); dirModes.delete(p); dirCtimes.delete(p); dirAtimes.delete(p); dirExact.delete(p);
   const d = dirs.get(parent); if (d) { d.delete(p.slice(p.lastIndexOf('/') + 1)); dirTouch(parent); }
 }
 // Package CDN fallback (walios-backend.js PKG_BASE). The run message maps each CDN url to
@@ -349,7 +418,7 @@ function vmSnapshot(roots, max) {
 // ---- lazy OPFS mount (the riscv-vm ?p9lazy model): a sibling opfs-worker
 // (spawned by the page, SAB set via the 'opfs-sab' message) owns every OPFS
 // handle. We fault a directory's LISTING in on first touch of any path under
-// it, and open a per-file handle only when the file is actually read/written —
+// it, and open a per-file handle only when the file is actually read/written â€”
 // so mount cost is O(1) and untouched files hold no exclusive locks. ----
 let opfsSab = null, opfsMount = null, opfsBr = null, opfsDead = false;   // opfsDead: the bridge never answered; every op is EIO
 const opfsListWarned = new Set();   // directories whose failed listing was already reported (a failure is retried, the warning is not)
@@ -361,6 +430,7 @@ const opfsListWarned = new Set();   // directories whose failed listing was alre
 // reconciles the cached entries against the fresh listing (see there).
 const opfsLoaded = new Map();
 const OPFS_LIST_TTL = 1500;
+const OPFS_ENUM_FRESH = 300;   // ms: getdents takes a listing this recent as it is (see there)
 
 // The app's OWN workspace, inside the OPFS root the guest mounts at /root:
 // sandpie/{config,conversations,memory,scripts,secrets,skills,...}. It is the
@@ -395,7 +465,7 @@ function protectedDelete(S, p) {
   }
   return true;
 }
-const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20 };
+const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20, SETOWNER: 21 };
 // ---- bridges without SharedArrayBuffer (in-process engine) ----
 // The OPFS and WISP workers answer over a MessagePort here (sandpie-worker.js wires
 // one when the page has no SAB; the 'opfs-port' / 'wisp-port' messages). The VFS and
@@ -415,6 +485,15 @@ const hi32 = (v) => (typeof v === 'number' && v >= 2147483648) ? Math.floor(v / 
 const auxBig = (r) => r.auxh ? (r.aux >>> 0) + r.auxh * 4294967296 : r.aux;
 class NeedAsync extends Error { constructor(promise) { super('need-async'); this.promise = promise; } }
 const bridgeCache = new Map();          // key -> { res, aux, data }, consumed by the retry that finds it
+// Is a re-run waiting to use an answer? An answer no re-run took within REPLAY_MS (the syscall
+// went another way) is dropped here: left in, it would hold opfsLoadDir's refresh off for ever.
+const REPLAY_MS = 2000;
+function replayPending() {
+  if (!bridgeCache.size) return false;
+  const now = Date.now(); let live = false;
+  for (const [k, v] of bridgeCache) { if (now - (v.at || 0) > REPLAY_MS) bridgeCache.delete(k); else live = true; }
+  return live;
+}
 let bridgeSeq = 0;
 const EMPTY_U8 = new Uint8Array(0);
 let opfsPort = null, wispPort = null;
@@ -480,7 +559,7 @@ function portBridge(port, name, fireAndForget, probes) {
       if (probes) for (const pk of probed.keys()) if (pk.startsWith(name + '|') && pk.split('|')[2] === String(a0 | 0)) probed.delete(pk);
       return hit;
     }
-    throw new NeedAsync(send(op, a0, a1, a2, bytes).then((m) => { bridgeCache.set(key, unpack(m)); }));
+    throw new NeedAsync(send(op, a0, a1, a2, bytes).then((m) => { bridgeCache.set(key, { ...unpack(m), at: Date.now() }); }));
   };
   // No SAB window: a read asks for the whole range in one call (a retry must find the
   // one answer it is waiting for, not the first of several chunks). `port` tells the
@@ -501,7 +580,7 @@ function ffFailed(op, a0, r) {
   post('[host] ' + what + ' ' + (where || 'the workspace') + ' FAILED (' + (ERRNO_NAME[r] || ('errno ' + (-r))) + '): the data was NOT saved\n', 2);
 }
 const OPFS_FF = { [OFS.WRITE]: (a0, a1, a2) => a2, [OFS.TRUNC]: 0, [OFS.CLOSE]: 0, [OFS.UNLINK]: 0, [OFS.MKDIR]: 0,
-                  [OFS.RMDIR]: 0, [OFS.RENAME]: 0, [OFS.RELEASE]: 0, [OFS.SETMODE]: 0, [OFS.UNLOCK]: 0 };
+                  [OFS.RMDIR]: 0, [OFS.RENAME]: 0, [OFS.RELEASE]: 0, [OFS.SETMODE]: 0, [OFS.UNLOCK]: 0, [OFS.SETOWNER]: 0 };
 // ---- modes for OPFS-backed files ------------------------------------------
 // OPFS has no modes. The bridge (opfs-worker.js) keeps a sidecar of the ones the
 // guest set explicitly and hands them back with each listing; anything without a
@@ -521,6 +600,13 @@ function opfsSaveMode(f) {
   const br = initOpfs(); if (!br) return;
   try { const pb = te.encode(f.br); br.call(OFS.SETMODE, pb.length, f.sym !== undefined ? 0o120777 : (f.mode & 0o7777), 0, pb); } catch (_) {}
 }
+// Persist the owner of a /root entry (path p): the bridge keeps non-root owners (OW_KEY in
+// opfs-worker.js) and lists them back as `o`. Best-effort, like opfsSaveMode.
+function opfsSaveOwner(p, uid, gid) {
+  if (!inOpfs(p) || p === opfsMount) return;
+  const br = initOpfs(); if (!br) return;
+  try { const pb = te.encode(opfsRel(p)); br.call(OFS.SETOWNER, pb.length, uid >>> 0, gid >>> 0, pb); } catch (_) {}
+}
 // A symlink on the OPFS mount: OPFS has no symlinks, so the bridge stores a small file holding
 // the target and marks it S_IFLNK in its mode sidecar (it lists back with `l` = target). It
 // used to live in RAM only: gone on the next boot and invisible to other tabs, so a git
@@ -532,9 +618,54 @@ function opfsSymlink(lp, tgt) {
   const r = br.call(OFS.SYMLINK, pb.length, 0, 0, pb);
   return r.res < 0 ? ioErrno(r.res) : 0;
 }
+// ---- write-behind for /root files (both engines) ----------------------------------------
+// A write() on /root used to be one bridge request each: on the worker engine a blocking round
+// trip to the bridge thread, ~2.4 ms for 4 KB (the in-process engine already answered at once
+// and sent it fire-and-forget, 72 us). Now small writes that continue one another are held per
+// file (f.wb) and go to the bridge as ONE request, like a page cache's writeback:
+//  - any other bridge request first sends every held write (wbWrap), so the bridge sees all
+//    requests in the order the guest made them: a read, stat, truncate, rename, fsync or close
+//    -- of this file or any other -- always finds the data in place;
+//  - a held write is sent when the next write does not continue it, at WB_MAX bytes, when the
+//    fd is closed, on fsync, and WB_IDLE_MS after the first held write (other kernels and tabs
+//    see it then, as with NFS);
+//  - the first write of each open handle goes at once (its failure is that write's); then
+//  - a send that fails is kept as f.wbErr and reported by the file's next write, fsync or
+//    close (Linux reports writeback errors the same way); write() itself checks what it can at
+//    once (the handle opens first, so EACCES/ENOENT/EBADF are immediate).
+// Shared code: only the transport under it differs (worker engine: one blocking request per
+// batch; in-process: the batch goes fire-and-forget like every write before).
+const WB_MAX = 1 << 20, WB_IDLE_MS = 20;
+const wbFiles = new Set();
+let wbFlushing = false, wbTimer = 0;
+function wbFlush(f) {                     // -> 0, or the failure (negative errno), kept in f.wbErr
+  const b = f.wb; if (!b) return 0;
+  f.wb = null; wbFiles.delete(f);
+  const br = initOpfs(); if (!br) { f.wbErr = -E.IO; return f.wbErr; }
+  const data = b.parts.length === 1 ? b.parts[0] : concatU8(b.parts);
+  const call = br.rawCall || br.call;
+  wbFlushing = true;
+  try {
+    for (let done = 0; done < data.length;) {
+      const chunk = Math.min(data.length - done, br.max);
+      const r = call(OFS.WRITE, b.id, b.pos + done, chunk, data.subarray(done, done + chunk));
+      if (r.res < 0) { f.wbErr = r.res; ffFailed(OFS.WRITE, b.id, r.res); return r.res; }
+      if (r.res === 0) { f.wbErr = -E.IO; return f.wbErr; }
+      done += r.res;
+    }
+  } finally { wbFlushing = false; }
+  return 0;
+}
+function wbFlushAll() { if (wbTimer) { clearTimeout(wbTimer); wbTimer = 0; } for (const f of [...wbFiles]) wbFlush(f); }
+function wbWrap(br) {
+  const raw = br.call; br.rawCall = raw;
+  br.call = (op, a0, a1, a2, bytes) => { if (wbFiles.size && !wbFlushing) wbFlushAll(); return raw(op, a0, a1, a2, bytes); };
+  return br;
+}
+const wbTake = (f) => { const e = f.wbErr || 0; f.wbErr = 0; return e; };   // a held write's failure, reported once
 function initOpfs() {
   if (opfsBr) return opfsBr;
-  if (opfsPort) { opfsBr = portBridge(opfsPort, 'opfs', OPFS_FF); return opfsBr; }
+  if (opfsPort) { opfsBr = wbWrap(portBridge(opfsPort, 'opfs', OPFS_FF)); return opfsBr; }
   if (!opfsSab) return null;
   const ctl = new Int32Array(opfsSab, 0, 8), bdata = new Uint8Array(opfsSab, 32);
   const call = (op, a0, a1, a2, bytes) => {
@@ -568,10 +699,40 @@ function initOpfs() {
     }
     return { res: ctl[6], aux: ctl[7], auxh: ctl[2], data: bdata };
   };
-  opfsBr = { call, max: bdata.length };
+  opfsBr = wbWrap({ call, max: bdata.length });
   return opfsBr;
 }
-const inOpfs = (p) => opfsMount && (p === opfsMount || p.startsWith(opfsMount + '/'));
+// NETLINK_ROUTE, answered here (socket(AF_NETLINK, ..., NETLINK_ROUTE)): the one interface a
+// walios process has, loopback -- link "lo" (index 1, UP|LOOPBACK|RUNNING), 127.0.0.1/8 and
+// ::1/128. Dump requests (RTM_GETLINK, RTM_GETADDR, what musl's getifaddrs/if_nameindex send)
+// get the messages plus NLMSG_DONE in one datagram; anything else an NLMSG_ERROR (EOPNOTSUPP).
+function nlRouteReply(req) {
+  const rv = new DataView(req.buffer, req.byteOffset, req.byteLength);
+  const type = req.length >= 16 ? rv.getUint16(4, true) : 0, seq = req.length >= 16 ? rv.getUint32(8, true) : 0;
+  const fam = req.length >= 17 ? req[16] : 0, msgs = [];
+  const attr = (t, data) => { const b = new Uint8Array((4 + data.length + 3) & ~3); const v = new DataView(b.buffer); v.setUint16(0, 4 + data.length, true); v.setUint16(2, t, true); b.set(data, 4); return b; };
+  const msg = (mtype, body, flags) => { const b = new Uint8Array(16 + body.length); const v = new DataView(b.buffer);
+    v.setUint32(0, b.length, true); v.setUint16(4, mtype, true); v.setUint16(6, flags, true); v.setUint32(8, seq, true); b.set(body, 16); msgs.push(b); };
+  const u32 = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
+  const str = (s) => concatU8([te.encode(s), new Uint8Array(1)]);
+  if (type === 18) {                    // RTM_GETLINK -> RTM_NEWLINK lo
+    const ifi = new Uint8Array(16), v = new DataView(ifi.buffer); v.setUint16(2, 772, true); v.setInt32(4, 1, true); v.setUint32(8, 0x49, true);
+    msg(16, concatU8([ifi, attr(3, str('lo')), attr(4, u32(65536)), attr(1, new Uint8Array(6)), attr(2, new Uint8Array(6))]), 2);
+  } else if (type === 22) {             // RTM_GETADDR -> RTM_NEWADDR 127.0.0.1/8, ::1/128
+    const ifa = (family, plen) => { const b = new Uint8Array(8); b[0] = family; b[1] = plen; b[2] = 0x80; b[3] = 254; new DataView(b.buffer).setUint32(4, 1, true); return b; };
+    if (fam === 0 || fam === 2) { const ip = new Uint8Array([127, 0, 0, 1]); msg(20, concatU8([ifa(2, 8), attr(1, ip), attr(2, ip), attr(3, str('lo'))]), 2); }
+    if (fam === 0 || fam === 10) { const ip = new Uint8Array(16); ip[15] = 1; msg(20, concatU8([ifa(10, 128), attr(1, ip)]), 2); }
+  } else {                              // NLMSG_ERROR: -EOPNOTSUPP + the request's header
+    const e = new Uint8Array(4 + 16); new DataView(e.buffer).setInt32(0, -95, true); e.set(req.subarray(0, 16), 4); msg(2, e, 0);
+    return concatU8(msgs);
+  }
+  msg(3, u32(0), 2);                    // NLMSG_DONE
+  return concatU8(msgs);
+}
+// (always a boolean: with no mount, `opfsMount && ...` was undefined, and link()'s same-filesystem
+//  check `(f.br !== undefined) !== inOpfs(pb)` read false !== undefined as two filesystems --
+//  every hard link failed EXDEV in a kernel without an OPFS mount; Xvfb's lock file among them)
+const inOpfs = (p) => !!opfsMount && (p === opfsMount || p.startsWith(opfsMount + '/'));
 const opfsRel = (p) => p === opfsMount ? '' : p.slice(opfsMount.length + 1);
 function opfsPathOp(op, rel, rel2) {
   const br = initOpfs(); if (!br) return -E.NOSYS;
@@ -625,9 +786,27 @@ function linkMaterialize(pb) {        // make the pending alias pb a real store 
       try { const r2 = br.call(OFS.SETMTIME, nb.length, Math.floor(ms / 1000) | 0, ms % 1000, nb); if (r2.res >= 0) fa.opfsM = ms; } catch (_) {}
     }
   }
+  if (ok && (fa.uid || fa.gid)) opfsSaveOwner(pb, fa.uid | 0, fa.gid | 0);   // OP.LINK copies the mode, not the owner
   clearTimeout(pl.timer); pendingLinks.delete(pb); delete fa.pendingFrom;
-  if (!ok) rmEntry(pb);
+  if (!ok) { rmEntry(pb); if (fa.nlinkRef) linkDrop(fa); }
 }
+// The names of a /root hard link are separate store files (copies, above) and separate file
+// objects here, but ONE inode to the guest: nlinkRef.peers holds every name's object, and
+// mode, owner and ctime changes go to all of them (pjdfstest link/00: chmod/chown through one
+// name, lstat through another). A RAM link is the same object under both names: no peers.
+const linkPeers = (f) => (f.nlinkRef && f.nlinkRef.peers) ? [...f.nlinkRef.peers] : [f];
+function linkCtime(f) { const t = Date.now(); for (const g of linkPeers(f)) g.ctimeMs = t; f.ctimeMs = t; }
+function linkDrop(f) {                 // f's name is gone: one link fewer for the others, ctime moves
+  const ref = f.nlinkRef;
+  if (ref && ref.n > 1) { ref.n--; if (ref.peers) ref.peers.delete(f); } else f.unlinked = true;
+  linkCtime(f);
+}
+function linkSwap(of, nf) {            // a renamed /root file: the new object is the same inode
+  const ref = of.nlinkRef; if (!ref) return;
+  nf.nlinkRef = ref; if (of.linkIno) nf.linkIno = of.linkIno;
+  if (ref.peers) { ref.peers.delete(of); ref.peers.add(nf); }
+}
+const fileAbs = (g) => g.br !== undefined ? opfsMount + '/' + g.br : null;
 function linkFlushFrom(f) { if (f && pendingLinks.size) for (const [pb, pl] of [...pendingLinks]) if (pl.src === f) linkMaterialize(pb); }
 function linkFlushPath(p) {           // before anything changes p: settle the links it is part of
   if (!pendingLinks.size) return;
@@ -657,9 +836,21 @@ function opfsDropTree(c) {
 // enumeration). It used to clear the listing's stamp instead, which made the re-read look
 // like a first listing -- and a first listing prunes nothing, so a file deleted mid-run
 // kept showing in `ls` and still passed `[ -e ]`.
+// A listing that just FAILED is not asked again for OPFS_FAIL_MS. It is deliberately not cached as
+// an answer, so the next lookup in the same syscall listed again; in the in-process engine each
+// ask is a NeedAsync and a re-run of the syscall, and with a bridge that answers every request EIO
+// at once (stalled, poisoned) the syscall re-ran for ever: the run hung until its deadline.
+const opfsListFailed = new Map(), OPFS_FAIL_MS = 2000;
 function opfsLoadDir(p, refresh = true, force = false) {   // merge one directory's OPFS listing
   const now = Date.now(), at = opfsLoaded.get(p);
-  if (!force && at !== undefined && at >= opfsEpoch && (!refresh || now - at < OPFS_LIST_TTL)) return; opfsLoaded.set(p, now);
+  const ft = opfsListFailed.get(p); if (ft !== undefined && now - ft < OPFS_FAIL_MS) return;
+  // A re-run of a syscall (in-process engine: NeedAsync, see bridgeCache) must make the bridge
+  // calls its first run made, so the answers waiting in bridgeCache are the ones it uses. A
+  // re-listing because the TTL ran out in between broke that: symlink() sent OP.SYMLINK, the
+  // re-run listed the directory first, found the link its own first run had made, and said
+  // EEXIST (pjdfstest unlink/11, rename/14, now and then). So while answers wait, a listing
+  // that is merely old is used as it is.
+  if (!force && at !== undefined && at >= opfsEpoch && (!refresh || now - at < OPFS_LIST_TTL || replayPending())) return; opfsLoaded.set(p, now);
   const br = initOpfs(); if (!br) return;
   const pb = te.encode(opfsRel(p));
   let r;
@@ -687,6 +878,8 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
       post('walios: OPFS listing of /' + opfsRel(p) + ' failed (errno ' + (-r.res)
            + ') - this directory will look empty but may not be\n', 2); }
     opfsLoaded.delete(p);            // do not cache a failure as if it were an answer
+    opfsListFailed.set(p, Date.now());   // ... but do not ask again at once (see OPFS_FAIL_MS)
+    if (opfsListFailed.size > 1000) opfsListFailed.clear();
     return;
   }
   // aux = how many of these entries exist ONLY in Dropbox and cannot be fetched
@@ -708,6 +901,8 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
     // `cat x` said "Is a directory" about a file. Anything still open stays (see opfsDropTree).
     if (e.d) {
       if (e.p !== undefined) dirModes.set(child, e.p & 0o7777);
+      if (e.i !== undefined) opfsDirIno.set(child, e.i); else opfsDirIno.delete(child);
+      if (e.o) dirOwners.set(child, { uid: e.o[0], gid: e.o[1] }); else dirOwners.delete(child);
       const f = files.get(child);
       if (f && opfsGone(f)) files.delete(child);
       if (!files.has(child)) mkdirp(child);
@@ -719,11 +914,13 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
       if (!f) {
         dirs.get(p).add(e.n);
         if (e.l !== undefined && e.p !== undefined && (e.p & 0o170000) === 0o120000) {   // a symlink (see opfsSymlink)
-          files.set(child, { br: opfsRel(child), size: te.encode(e.l).length, mtimeMs: e.m, data: null, mode: 0o120777, sym: e.l });
+          files.set(child, { br: opfsRel(child), size: te.encode(e.l).length, mtimeMs: e.m, data: null, mode: 0o120777, sym: e.l,
+                             ...(e.o ? { uid: e.o[0], gid: e.o[1] } : {}) });
           continue;
         }
         files.set(child, { br: opfsRel(child), size: e.s, mtimeMs: e.m, opfsM: e.m, data: null,
-                           mode: e.p !== undefined ? (0o100000 | (e.p & 0o7777)) : opfsGuessMode(opfsRel(child)) });
+                           mode: e.p !== undefined ? (0o100000 | (e.p & 0o7777)) : opfsGuessMode(opfsRel(child)),
+                           ...(e.i !== undefined ? { pino: e.i } : {}), ...(e.o ? { uid: e.o[0], gid: e.o[1] } : {}) });
       } else if (f.br !== undefined && !f.brId && e.s !== undefined) {
         // A file's stat must not change without a write: git's rm/checkout compare stat data
         // without re-reading content. So this kernel's own write keeps the mtime it gave the file
@@ -753,12 +950,17 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
 // next step of the path is not in it (something created elsewhere shows up), when it was
 // never listed or was listed before this run (opfsEpoch). getdents re-reads the
 // directory it enumerates regardless, so ls/find still see every change.
-function opfsFault(p) {
+// self=false: p's own contents are not wanted (stat, access): only what is ABOVE it is
+// listed. A directory is known from its parent's listing; listing its entries just to say
+// "it exists" made `ls` of a folder with 41 subfolders ask the bridge for 44 listings, and a
+// walk list every folder it merely passed (2026-11-22: 7.4 s for that `ls` in a PC folder).
+function opfsFault(p, self = true) {
   if (!inOpfs(p)) return;
   const segs = p === opfsMount ? [] : opfsRel(p).split('/');
   let cur = opfsMount;
   for (let i = 0; ; i++) {
     const next = i < segs.length ? cur + '/' + segs[i] : null;
+    if (next === null && !self) break;
     opfsLoadDir(cur, next !== null && !files.has(next) && !dirs.has(next));
     if (next === null || !(dirs.has(next) && !files.has(next))) break;
     cur = next;
@@ -812,6 +1014,9 @@ function opfsHandle(f, create, excl) { // lazily open the per-file bridge handle
       // That used to print the cloud message below, and a whole git repo "became not a
       // repository" over it.
       if (r.res === -16) post('walios: /' + f.br + ' is locked (open in another tab or by the app) - EBUSY; retry once it is closed there\n', 2);
+      // EROFS: a write outside the folders the chat may write in (multi-folder scope, the desktop's
+      // read-only /mnt). The program already says "Read-only file system"; nothing about Dropbox.
+      else if (r.res === -30) {}
       else post('walios: /' + f.br + ' is in Dropbox but could not be downloaded (errno '
            + (-r.res) + ') - it is NOT empty; open sandpie in this browser to refresh the connection\n', 2);
     }
@@ -1011,12 +1216,68 @@ function fileRead(f, pos, n) {
     if (size >= 0) f.size = size;
     return out ? out.subarray(0, got) : new Uint8Array(0);
   }
-  return f.data.subarray(pos, Math.min(pos + n, f.size));
+  if (f.pages) return sparseRead(f, pos, n);
+  // (a file grown by truncate holds fewer bytes than its size: the rest reads as zeros)
+  const end = Math.min(pos + n, f.size);
+  if (end <= f.data.length || end <= pos) return f.data.subarray(pos, end);
+  const out = new Uint8Array(end - pos); if (pos < f.data.length) out.set(f.data.subarray(pos, f.data.length)); return out;
+}
+// Sparse RAM files. A RAM file is one contiguous buffer, so a write far past the end -- a
+// 2 GiB offset (pjdfstest open/25), a database's preallocated tail -- asked the browser for
+// that much memory and failed. Past SPARSE_AT the file switches to 1 MiB pages, holes are
+// never stored (they read as zeros), as on tmpfs. Code that wants f.data whole still gets
+// it (made on demand); assigning f.data turns the file back into one buffer.
+const SPARSE_AT = 256 * 1024 * 1024, PAGE_SZ = 1 << 20;
+function sparseOn(f) {
+  if (f.pages) return;
+  const pages = new Map(), d = f.data || new Uint8Array(0), n = Math.min(d.length, f.size);
+  for (let o = 0; o < n; o += PAGE_SZ) { const c = d.subarray(o, Math.min(n, o + PAGE_SZ)); if (c.some((x) => x)) { const pg = new Uint8Array(PAGE_SZ); pg.set(c); pages.set(o / PAGE_SZ, pg); } }
+  f.pages = pages;
+  Object.defineProperty(f, 'data', { configurable: true, enumerable: true,
+    get() { const out = new Uint8Array(this.size); for (const [i, pg] of this.pages) out.set(pg.subarray(0, Math.max(0, Math.min(PAGE_SZ, this.size - i * PAGE_SZ))), i * PAGE_SZ); return out; },
+    set(v) { delete this.pages; Object.defineProperty(this, 'data', { configurable: true, enumerable: true, writable: true, value: v }); } });
+}
+function sparseWrite(f, pos, bytes) {
+  sparseOn(f);
+  for (let done = 0; done < bytes.length;) {
+    const i = Math.floor((pos + done) / PAGE_SZ), o = (pos + done) - i * PAGE_SZ, k = Math.min(PAGE_SZ - o, bytes.length - done);
+    let pg = f.pages.get(i); if (!pg) f.pages.set(i, pg = new Uint8Array(PAGE_SZ));
+    pg.set(bytes.subarray(done, done + k), o); done += k;
+  }
+  f.size = Math.max(f.size, pos + bytes.length); f.mtimeMs = f.ctimeMs = Date.now();
+  return bytes.length;
+}
+function sparseRead(f, pos, n) {
+  const end = Math.min(pos + n, f.size); if (end <= pos) return new Uint8Array(0);
+  const out = new Uint8Array(end - pos);
+  for (let at = pos; at < end;) {
+    const i = Math.floor(at / PAGE_SZ), o = at - i * PAGE_SZ, k = Math.min(PAGE_SZ - o, end - at);
+    const pg = f.pages.get(i); if (pg) out.set(pg.subarray(o, o + k), at - pos); at += k;
+  }
+  return out;
+}
+function sparseTrunc(f, n) {
+  for (const i of [...f.pages.keys()]) { if (i * PAGE_SZ >= n) f.pages.delete(i); else if ((i + 1) * PAGE_SZ > n) f.pages.get(i).fill(0, n - i * PAGE_SZ); }
 }
 function fileWrite(f, pos, bytes) {
   if (f.br !== undefined) {
     fileIoError = 0;
+    { const late = wbTake(f); if (late < 0) { fileIoError = ioErrno(late); return 0; } }   // an earlier held write failed
     const br = initOpfs(), id = opfsHandle(f, true); if (!id) { fileIoError = opfsOpenErr || E.IO; return 0; }
+    // Held only once this handle has taken a write: the FIRST write of an open goes at once, so a
+    // file that cannot be written (locked elsewhere, the store failing) fails that write() itself
+    // -- `echo x >> f` exits 1 -- and only a stream of writes is held (see write-behind above).
+    if (bytes.length < WB_MAX && f.wbOk === id) {
+      const b = f.wb;
+      if (b && b.id === id && pos === b.pos + b.len && b.len + bytes.length <= WB_MAX) { b.parts.push(bytes.slice()); b.len += bytes.length; }
+      else {
+        if (b) { const e = wbFlush(f); if (e < 0) { f.wbErr = 0; fileIoError = ioErrno(e); return 0; } }
+        f.wb = { id, pos, len: bytes.length, parts: [bytes.slice()] }; wbFiles.add(f);
+      }
+      if (!wbTimer) wbTimer = setTimeout(() => { wbTimer = 0; wbFlushAll(); }, WB_IDLE_MS);
+      f.size = Math.max(f.size, pos + bytes.length); f.mtimeMs = f.ctimeMs = Date.now(); f.ownWrite = true;
+      return bytes.length;
+    }
     let done = 0;
     while (done < bytes.length) {
       const chunk = Math.min(bytes.length - done, br.max);
@@ -1029,19 +1290,35 @@ function fileWrite(f, pos, bytes) {
     // breaks git -- rm/checkout compare stat data WITHOUT re-reading content, so `git add f &&
     // git rm --cached f` failed 'staged content different' once the mtime moved. A file keeps
     // the mtime this kernel gave it; another tab may see OPFS's and re-read it: slower, correct.)
-    f.size = Math.max(f.size, pos + done); f.mtimeMs = Date.now(); f.ownWrite = true;
+    f.size = Math.max(f.size, pos + done); f.mtimeMs = f.ctimeMs = Date.now(); f.ownWrite = true;
+    if (done > 0 && !fileIoError) f.wbOk = id;
     return done;
   }
+  if (f.pages || pos + bytes.length > SPARSE_AT) return sparseWrite(f, pos, bytes);
   if (pos + bytes.length > f.data.length) {
     const nd = new Uint8Array(Math.max(pos + bytes.length, f.data.length * 2, 4096));
     nd.set(f.data.subarray(0, f.size)); f.data = nd;
   }
-  f.data.set(bytes, pos); f.size = Math.max(f.size, pos + bytes.length); f.mtimeMs = Date.now();
+  f.data.set(bytes, pos); f.size = Math.max(f.size, pos + bytes.length); f.mtimeMs = f.ctimeMs = Date.now();
   return bytes.length;
 }
 
 // ================= global kernel state =================
 let nextPid = 100, syscallTotal = 0, procCount = 0;
+// The next free pid. Each run starts counting at 100 again, but processes from earlier runs live
+// on (anything started with &, the X server and window manager the display autostarts), and a
+// pid handed out twice overwrote the older process in `procs`: it vanished from ps, kill and
+// wait (the display test's "jwm running" check, 2026-11-30). Skip every pid still alive or
+// still to be reaped by its parent.
+function allocPid() {
+  for (;;) {
+    const p = nextPid++;
+    if (procs.has(p)) continue;
+    let held = false;
+    for (const Q of procs.values()) if ((Q.childTasks && Q.childTasks.has(p)) || (Q.reaped && Q.reaped.has(p))) { held = true; break; }
+    if (!held) return p;
+  }
+}
 // ---- walios monitor (stats every second while a run is live; the page draws it) ----
 // CPU: every process worker keeps its own guest-running time in its control block (see
 // CPU_ACC in wali-proc-worker.js); cpuLive holds the blocks being served right now, and a
@@ -1110,9 +1387,13 @@ const modCache = new Map();   // key -> WebAssembly.Module
 // --import-memory relinks was none of them: every process started cold.
 // Fork children take spares too: the parent's memory is copied over the child's before it
 // rewinds, and a spare's instance has never run, so it is the same as a cold one.
-// Up to two per module, because a fork+exec takes two in a row, faster than one warms.
+// Up to four per module: a fork+exec takes two in a row, and with two the exec's spare was
+// still warming (2026-12-01, busybox sh -c : on the worker engine: the exec waited ~11 ms for
+// it every time; with four it waits 0, and the command got 8-25% faster in paired runs).
 // A module with a big initial memory (clang) gets none: an idle spare would pin it.
-const SPARE_POOL = (lim) => (!lim || lim.initial <= 160 ? 2 : 1);   // 160 pages = 10MB
+const LOWMEM = /iP(hone|od|ad)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); // iOS: jetsam kills the tab on big wasm footprints
+const STATELESS = LOWMEM;   // iPhone stateless mode (2026-11-29, user-approved): every command boots cold - no VM or python snapshots are saved, restored or built, so an OOM can never poison the next boot
+const SPARE_POOL = (lim) => (LOWMEM ? 0 : (!lim || lim.initial <= 160 ? 4 : 1));   // 160 pages = 10MB; iOS: no spare pool
 const SPARE_MAX_PAGES = 512;
 const spares = new Map();          // modKey -> [{ w, ctl, bulk, memory, ready, settle }]
 function takeSpare(modKey) {
@@ -1123,7 +1404,7 @@ function prepareSpare(modKey, plan) {
   if (!plan || NODE_STUB_RE.test(modKey)) return;
   const mod = modCache.get(modKey);
   if (!mod) return;
-  const lim = plan.memory ? (modSharedMem.get(modKey) || { initial: 256, maximum: 16384 }) : null;
+  const lim = plan.memory ? (modSharedMem.get(modKey) || { initial: 256, maximum: LOWMEM ? 2048 : 16384 }) : null;
   if (lim && lim.initial > SPARE_MAX_PAGES) return;
   const list = spares.get(modKey) || [];
   spares.set(modKey, list);
@@ -1134,7 +1415,7 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('wali-proc-worker.js?v=tfork5');
+      const w = new Worker('wali-proc-worker.js?v=tfork6');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
@@ -1146,6 +1427,26 @@ function prepareSpare(modKey, plan) {
     } catch (_) { return; }
   }
 }
+// [oom-lab] Memory-pressure helpers: the wasm OOM at process start is transient.
+let wasmMemPressure = false;              // set while a start is retrying after OOM
+// An OOM start-failure must not masquerade as 127 ("command not found"): exit 137 is
+// the OOM-kill convention (128+9), and the stderr line names the real cause.
+const oomNote = (s) => /out of memory|cannot allocate wasm memory/i.test(s || '')
+  ? ' -- OUT OF MEMORY (exit 137, wasm budget exhausted), NOT "command not found" (127)' : '';
+function dropSpareAny() {                 // free ONE pinned spare (worker + its memory)
+  for (const [k, list] of spares) { const sp = list.shift();
+    if (!list.length) spares.delete(k);
+    if (sp) { try { sp.w.terminate(); } catch (_) {} return true; } }
+  return false;
+}
+function waitForMemRoom(ms) {             // resolve early when a process exits, else at ms
+  const before = procs.size;
+  return new Promise((res) => { if (procs.size < before) return res();
+    const t0 = Date.now();
+    const iv = setInterval(() => { if (procs.size < before || Date.now() - t0 >= ms) { clearInterval(iv); res(); } }, 50);
+  });
+}
+
 const modSharedMem = new Map(); // key -> {initial, maximum} for a shared env.memory import (wasi-threads)
 // walios-node: a process whose USERSPACE is JavaScript on the page's own V8 rather
 // than a wasm guest. Everything else is identical -- same control block, same
@@ -1349,7 +1650,7 @@ function compileGuest(key, bytes) {
 // engines; the other two -- and the SAB bridges that existed only to feed a parked
 // kernel -- are gone.)
 const KSPIN_MS = 0.02;   // _serve: poll this long for a process's next request before waitAsync (see there)
-const BLOCKING = new Set(['read', 'readv', 'wait4', 'poll', 'ppoll', 'select', 'pselect6', 'epoll_wait', 'epoll_pwait', 'nanosleep', 'clock_nanosleep', 'execve', 'recvmsg', 'recvfrom', 'pause', 'sigsuspend', 'rt_sigsuspend', 'accept', 'accept4', 'futex']);
+const BLOCKING = new Set(['read', 'readv', 'wait4', 'poll', 'ppoll', 'select', 'pselect6', 'epoll_wait', 'epoll_pwait', 'nanosleep', 'clock_nanosleep', 'execve', 'recvmsg', 'recvfrom', 'pause', 'sigsuspend', 'rt_sigsuspend', 'accept', 'accept4', 'futex', 'connect']);
 // fcntl/flock park only when they wait for a lock (F_SETLKW / F_OFD_SETLKW, flock without
 // LOCK_NB). Routing EVERY fcntl through sysAsync cost git ~10% (it calls F_GETFD/F_SETFD on
 // nearly every open): measured with tests/walios/perf-git-ab.mjs.
@@ -1381,6 +1682,14 @@ const KCTL = { BYTES: 512, ARGS: 64, RET: 192, MAXARGS: 16, IDLE: 0, REQ: 1, REP
 const INPROC_AVAILABLE = typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
 let INPROC = typeof SharedArrayBuffer !== 'function';
 const QUANTUM_MS = 10;          // in-process engine: longest run between event-loop yields
+// One event-loop turn, without setTimeout(0): browsers stretch a nested zero timer to 4 ms or
+// more, and the in-process engine yields every QUANTUM_MS -- 3000 stat calls spent half their
+// time in those yields (5.7 ms each, 2026-11-23, tests/walios/bench-concurrency.mjs). A message
+// on our own channel is an ordinary task: the messages and timers already queued run first.
+const turnQ = [];
+const turnCh = typeof MessageChannel === 'function' ? new MessageChannel() : null;
+if (turnCh) turnCh.port1.onmessage = () => { const r = turnQ.shift(); if (r) r(); };
+const nextTurn = () => new Promise((res) => { if (!turnCh) return setTimeout(res, 0); turnQ.push(res); turnCh.port2.postMessage(0); });
 const INPROC_ASYNC_PAGES = 16;  // 1MB Asyncify unwind buffer, as in wali-proc-worker.js
 // stdin: the page posts {t:'stdin'} chunks; a blocked read waits in sysAsync
 let stdinChunks = [], stdinEOF = false, stdinWaiters = [];
@@ -1407,6 +1716,38 @@ function defaultTermios() { const t = new Uint8Array(60); const dv = new DataVie
   dv.setUint32(8, 0xbf, true); dv.setUint32(12, ISIG | ICANON | ECHO | 0x10, true);
   // c_cc @17: VINTR=^C, VQUIT=^\, VERASE=DEL, VKILL=^U, VEOF=^D, VMIN=1, VSUSP=^Z
   t[17] = 3; t[18] = 28; t[19] = 127; t[20] = 21; t[21] = 4; t[23] = 1; t[27] = 26; return t; }
+
+// ---- serial ports (desktop app only): /dev/ttyS<N> is the PC's COM<N+1>, the WSL convention ----
+// The relay on the PC opens the port (desktop/wisp/udp-serial.js); the fd is a WISP stream like
+// a socket, so read/write/poll/close are the socket paths. Raw only: no line discipline (echo,
+// canonical lines, CR/NL mapping) is applied, whatever the termios says -- what a serial program
+// (pyserial, minicom, a Modbus RTU tool) sets anyway. tcsetattr sends speed/size/parity/stop
+// bits/CRTSCTS to the relay; TIOCM* sets DTR/RTS.
+let serialCache = { at: 0, names: [] };
+function serialPorts() {   // ['COM3', ...] that exist on the PC now (2 s cache); [] outside the desktop app
+  if (Date.now() - serialCache.at < 2000) return serialCache.names;
+  let names = [];
+  try { const br = initWisp(); if (br.OP && br.OP.SERIALLIST) { const r = br.call(br.OP.SERIALLIST, 0, 0, 0);
+    const n = r.res > 0 ? r.res : 0; names = td.decode(r.data.slice(0, n)).split('\n').map((l) => l.split('\t')[0].trim()).filter((x) => /^COM\d+$/i.test(x)); } } catch (_) {}
+  serialCache = { at: Date.now(), names }; return names;
+}
+const serialDevOf = (p) => { const m = /^\/dev\/ttyS(\d{1,3})$/.exec(p); return m ? 'COM' + (+m[1] + 1) : null; };
+const serialHas = (com) => serialPorts().some((x) => x.toUpperCase() === com.toUpperCase());
+// Linux CBAUD codes -> baud (B0..B38400, then the 0o10000 extended set)
+const SERIAL_BAUD = [0, 50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800, 2400, 4800, 9600, 19200, 38400];
+const SERIAL_BAUDX = [0, 57600, 115200, 230400, 460800, 500000, 576000, 921600, 1000000, 1152000, 1500000, 2000000, 2500000, 3000000, 3500000, 4000000];
+function serialTermios() {   // 9600 8N1 raw, CREAD|CLOCAL
+  const t = new Uint8Array(60); const dv = new DataView(t.buffer);
+  dv.setUint32(8, 0o15 | 0o60 | 0o200 | 0o4000, true); t[23] = 1; dv.setUint32(52, 9600, true); dv.setUint32(56, 9600, true); return t; }
+function serialSendCfg(sock) {   // termios -> 0xF7 [baud:u32][bits][parity][stop][rtscts]
+  const dv = new DataView(sock.termios.buffer), cf = dv.getUint32(8, true);
+  const code = cf & 0o10017; let baud = code & 0o10000 ? SERIAL_BAUDX[code & 0o17] : SERIAL_BAUD[code];
+  if ((code & 0o10017) === 0o10000) baud = dv.getUint32(56, true);   // BOTHER: c_ospeed
+  const bits = [5, 6, 7, 8][(cf >> 4) & 3], parity = (cf & 0o400) ? ((cf & 0o1000) ? 1 : 2) : 0;
+  const p = new Uint8Array(8); new DataView(p.buffer).setUint32(0, baud || 9600, true);
+  p[4] = bits; p[5] = parity; p[6] = (cf & 0o100) ? 2 : 1; p[7] = (cf & 0o20000000000) ? 1 : 0;
+  const br = initWisp(); br.call(br.OP.SERIALCFG, sock.id, 0, 0, p);
+}
 function newPty() { const id = nextPtyId++; ptys.set(id, { toSlave: [], toMaster: [], line: [], termios: defaultTermios(), rows: winRows, cols: winCols, pgrp: 0, slaveWaiters: [], masterWaiters: [] }); return id; }
 function wakePty(list) { if (list && list.length) { const w = list.splice(0); for (const f of w) f(); } }
 function ptyStatObj(id, master) { return { size: 0, mode: 0o020620, nlink: 1, uid: 1000, gid: 5, dev: 6, ino: master ? 2 : 1000 + id, rdev: master ? ((5 << 8) | 2) : ((136 << 8) | id) }; }
@@ -1477,6 +1818,139 @@ function fifoOpen(f, acc) {                // an open() of a named pipe node: th
   return { fifo: pp, end: 'r' };
 }
 function wakePipe(fifo) { if (fifo.readWaiters && fifo.readWaiters.length) { const w = fifo.readWaiters; fifo.readWaiters = []; for (const f of w) f(); } }
+// ---- servers started on their first client ----
+// The host registers a server per port/socket path (sandpie: the X display -- 127.0.0.1:6000
+// and /tmp/.X11-unix/X0 -- served by Xvfb + a window manager). A connect() that finds nobody
+// listening there starts it ONCE, if its program (need) is installed, and waits until it
+// listens (sysAsync 'connect'; at most AUTOSTART_MS). So `DISPLAY=:0 xeyes` just works, and
+// so does opening the display pane first. The session runs in its own session id, outside
+// any run: a tool deadline (killall) or a suspend (stopall) does not take it down; it ends
+// when the kernel does. If it dies, the next client starts it again (not within 5 s of the
+// last start: a server that cannot come up is not restarted in a loop).
+const autostarts = [];
+const daemonSids = new Set();
+const AUTOSTART_MS = 30000;
+let autostartNextPid = 1 << 21;            // own pid range: a run resets nextPid, the session outlives runs
+const isDaemon = (P) => !!(P.daemon || daemonSids.has(P.sid));
+// Entry fields: ports, paths, argv, env as before; need = a program that must be installed
+// (a manifest name, `apk add`ed lazily or not, or a file on /bin, /usr/bin, /usr/local/bin);
+// wait = ms a client waits for it to listen (default AUTOSTART_MS).
+// argv is exec'd the way execve would (PATH, the manifest, "#!" scripts): argv[0] may be a
+// package program (`rclone`), not only a busybox applet. It used to be started straight on
+// busybox, so ['rclone', 'rcd', ...] died at once with "rclone: applet not found" and only
+// `sh -c 'exec rclone ...'` worked.
+function autostartSet(list) {
+  for (const e of Array.isArray(list) ? list : []) {
+    if (!e || !Array.isArray(e.argv) || !e.argv.length) continue;
+    const ports = (e.ports || []).map((x) => x | 0), paths = (e.paths || []).map(String);
+    const old = autostarts.find((A) => A.ports.some((p) => ports.includes(p)) || A.paths.some((p) => paths.includes(p)));
+    const A = old || {};
+    Object.assign(A, { ports, paths, need: e.need || '', argv: e.argv.map(String), env: e.env || {}, wait: e.wait > 0 ? +e.wait : AUTOSTART_MS });
+    if (old) { A.at = 0; A.fails = 0; }   // a changed entry may start again at once
+    if (!old) autostarts.push(A);
+  }
+}
+const autostartFor = (port, path) => autostarts.find((A) => port != null ? A.ports.includes(port) : A.paths.includes(path));
+// Installed = in the manifest (that includes `apk add`'s lazy "fetched on first run" entries),
+// or a real file (not the 16-byte '#!wali-manifest' PATH stub of a program the manifest lost).
+function pkgPresent(name) {
+  if (!name) return true;
+  if (manifest[name]) return true;
+  for (const d of ['/usr/local/bin/', '/usr/bin/', '/bin/']) { const f = files.get(d + name); if (f && f.sym === undefined && f.size > 16) return true; }
+  return false;
+}
+const autostartReady = (A) => !!A && !!rootProc && pkgPresent(A.need);
+// The program autostart runs: a busybox applet directly, anything else through `sh -c 'exec "$@"'`
+// so execve's own resolution picks it (a package's wasm, a script, a file on PATH).
+function autostartArgv(A) {
+  const a0 = A.argv[0];
+  if (!a0.includes('/') && manifest[a0] && manifest[a0] === manifest['busybox'] && !pkgAdded.has(a0)) return A.argv;
+  return ['sh', '-c', 'exec "$@"', 'sh', ...A.argv];
+}
+// true = its server is (now) starting: the caller should wait and try again
+function autostartKick(A) {
+  if (!A || !autostartReady(A)) return false;
+  const now = Date.now();
+  if (A.pid && procs.has(A.pid)) return now < A.until;          // started, not listening yet
+  // It just died: not in a loop. The pause grows with each failure in a row (5 s .. 60 s).
+  if (A.at && now - A.at < Math.min(60000, 5000 * (1 << Math.min(4, Math.max(0, (A.fails || 1) - 1))))) return false;
+  const env = (rootProc.env || []).filter((kv) => !Object.prototype.hasOwnProperty.call(A.env, kv.slice(0, kv.indexOf('='))))
+    .concat(Object.entries(A.env).map(([k, v]) => k + '=' + v));
+  const P = new Process(manifest['busybox'] || rootProc.modKey, autostartArgv(A), env, new Map([[0, { devnull: true }], [1, { devnull: true }], [2, { devnull: true }]]), '/');
+  procs.delete(P.pid); P.pid = autostartNextPid++; P.pgid = P.sid = P.pid; P.ppid = 0; procs.set(P.pid, P);
+  P.daemon = true; daemonSids.add(P.pid);
+  A.pid = P.pid; A.at = now; A.until = now + (A.wait || AUTOSTART_MS); A.starts = (A.starts || 0) + 1;
+  const done = (code) => {
+    daemonSids.delete(P.pid);
+    A.lastExit = { code: typeof code === 'number' ? code : -1, at: Date.now(), ms: Date.now() - now };
+    A.fails = Date.now() - now > 60000 ? 0 : (A.fails || 0) + 1;   // a long life resets the back-off
+    try { self.postMessage({ t: 'autostart-exit', ports: A.ports, paths: A.paths, argv: A.argv, code: A.lastExit.code, ms: A.lastExit.ms }); } catch (_) {}
+  };
+  P.run().then(done, () => done(-1));
+  return true;
+}
+// Why a client of A's port was refused (for the host's 'refused' message).
+function autostartWhy(A) {
+  if (!A) return '';
+  if (!rootProc) return ' (its server autostarts after the kernel\'s first run)';
+  if (!pkgPresent(A.need)) return ' (its server needs ' + A.need + ', which is not installed: apk add it)';
+  if (A.lastExit) return ' (its server `' + A.argv.join(' ').slice(0, 80) + '` exited with code ' + A.lastExit.code + ' after ' + A.lastExit.ms + ' ms; it is not restarted for a few seconds)';
+  return '';
+}
+// The host end of a loopback connection (see 'tcp-open' in onmessage). up = page -> guest
+// server, down = guest server -> page; the guest side is exactly what accept() hands out.
+// The host end of the zero-copy display: the page asks for the framebuffer region Xvfb
+// mmap'ed from its -fbdir file (the mmap case registers it). Retries for a while: Xvfb
+// mmaps when the session starts, and the panel may ask before that. The reply carries the
+// process's SharedArrayBuffer itself -- the page reads live pixels out of it, no copies.
+function hostFbufOpen(mp, t0) {
+  if (!mp) return;
+  if (INPROC) { try { mp.postMessage({ t: 'fbuf', ok: false, why: 'the in-process engine has no SharedArrayBuffer' }); } catch (_) {} return; }   // a posted ArrayBuffer would be a stale copy
+  for (const [path, e] of fbMaps) {
+    if (!procs.get(e.pid)) { fbMaps.delete(path); continue; }   // the X server is gone
+    try { mp.postMessage({ t: 'fbuf', path, buf: e.sab, base: e.base, len: e.len }); } catch (_) {}
+    return;
+  }
+  if (!t0) { t0 = Date.now(); try { mp.postMessage({ t: 'starting' }); } catch (_) {} }
+  if (Date.now() - t0 < 8000) setTimeout(() => hostFbufOpen(mp, t0), 250);
+  else { try { mp.postMessage({ t: 'fbuf', ok: false, why: 'no Xvfb -fbdir framebuffer mmap seen' }); } catch (_) {} }
+}
+function hostTcpOpen(mp, dport, t0) {
+  if (!mp) return;
+  const L = localListeners.get(dport);
+  if (!L && autostartKick(autostartFor(dport))) {   // e.g. the display pane opened before any X client ran
+    if (!t0) { try { mp.postMessage({ t: 'starting', dport }); } catch (_) {} }
+    setTimeout(() => hostTcpOpen(mp, dport, t0 || Date.now()), 100);
+    return; }
+  if (!L) {
+    try { mp.postMessage({ t: 'refused', why: 'nothing is listening on 127.0.0.1:' + dport + autostartWhy(autostartFor(dport)) }); mp.close(); } catch (_) {}
+    try { self.postMessage({ t: 'tcp-closed', dport }); } catch (_) {}   // the host counts opens and closes
+    return; }
+  const up = mkPipe(), down = mkPipe();
+  L.backlog.push({ srv: { rd: up, wr: down } });
+  let closed = false;
+  const end = (tell) => {
+    if (closed) return; closed = true;
+    if (--up.writers <= 0) wakePipe(up);   // the server reads EOF
+    down.readers--;                        // its next write gets EPIPE
+    if (tell) { try { mp.postMessage({ t: 'eof' }); } catch (_) {} }
+    try { mp.close(); } catch (_) {}
+    try { self.postMessage({ t: 'tcp-closed', dport }); } catch (_) {}
+  };
+  const drain = () => {
+    if (closed) return;
+    if (down.chunks.length) { const b = pipeRead(down, Infinity); try { mp.postMessage({ t: 'data', b: b.buffer }, [b.buffer]); } catch (_) { end(false); return; } }
+    if (down.writers <= 0) { end(true); return; }   // the server closed its end
+    down.readWaiters.push(drain);
+  };
+  mp.onmessage = (ev) => {
+    const d = ev.data; if (!d || closed) return;
+    if (d.t === 'data' && d.b) { if (up.readers <= 0) { end(true); return; } up.chunks.push(new Uint8Array(d.b)); wakePipe(up); }
+    else if (d.t === 'close') end(false);
+  };
+  try { mp.postMessage({ t: 'open', dport }); } catch (_) {}
+  drain();
+}
 // Free every loopback listener (localListeners) that no live process holds a socket of any
 // more. close() freed the port only for an UNSHARED fd, and a process killed or exiting with
 // its listener open never freed it: git daemon (its socket shared with each forked child)
@@ -1484,7 +1958,7 @@ function wakePipe(fifo) { if (fifo.readWaiters && fifo.readWaiters.length) { con
 // Deferred a turn, so the exiting process has left `procs` by then.
 let listenerSweepQueued = false;
 function listenerSweepSoon() {
-  if (listenerSweepQueued || !localListeners.size) return;
+  if (listenerSweepQueued || (!localListeners.size && !unixListeners.size)) return;
   listenerSweepQueued = true;
   setTimeout(() => {
     listenerSweepQueued = false;
@@ -1494,13 +1968,15 @@ function listenerSweepSoon() {
       try { for (const h of P.fds.values()) if (h && h.sock && h.sock.local) held.add(h.sock.local); } catch (_) {}
     }
     for (const [port, L] of [...localListeners]) if (!held.has(L)) localListeners.delete(port);
+    for (const [path, L] of [...unixListeners]) if (!held.has(L)) unixListeners.delete(path);
   }, 0);
 }
 function releaseFds(fdMap) { for (const h of fdMap.values()) {
   if (h && h.sock && h.sock.listener) listenerSweepSoon();
   if (h && h.fifo) { fifoDrop(h); if (h.alsoW) fifoDrop({ fifo: h.fifo, end: 'w' }); }
   else if (h && h.spair) { if (--h.spair.wr.writers <= 0) wakePipe(h.spair.wr); h.spair.rd.readers--; }
-  else if (h && h.file && h.file.brId) opfsMaybeRelease(h.file); } }   // a process that exits with files open
+  else if (h && h.file && h.file.brId) opfsMaybeRelease(h.file);
+  else if (h && (h.fusedev || h.fuse)) fuseFdDrop(h); } }   // a process that exits with files open
 function wakeWaiters(S) { if (S.waitWaiters.length) { const w = S.waitWaiters; S.waitWaiters = []; for (const f of w) f(); } }
 // execve: drop close-on-exec fds from the image's table (POSIX). Pipe ends must
 // release their refcount or the reader never sees EOF (writers stays high).
@@ -1509,6 +1985,7 @@ function execDropCloexec(fdMap) {
     if (h.sock && h.sock.listener) listenerSweepSoon();
     if (h.fifo) { fifoDrop(h); if (h.alsoW) fifoDrop({ fifo: h.fifo, end: 'w' }); }
     else if (h.spair) { if (--h.spair.wr.writers <= 0) wakePipe(h.spair.wr); h.spair.rd.readers--; }
+    else if (h.fusedev || h.fuse) fuseFdDrop(h);
     fdMap.delete(fd);
   }
   return fdMap;
@@ -1535,6 +2012,9 @@ const isSigHandler = (ptr) => !!ptr && !isSigIgn(ptr);          // 0 = SIG_DFL
 const SIG_STOPPERS = new Set([SIG.STOP, SIG.TSTP, SIG.TTIN, SIG.TTOU]);
 // SysV shared memory: host-side buffers, snapshot in/out at attach/detach (see node host)
 const shmSegs = new Map(), shmById = new Map(); let nextShmId = 1;
+// MAP_SHARED file mmaps (Xvfb's -fbdir framebuffer): path -> { pid, sab, base, len }. The process
+// keeps drawing into that region of its own memory; 'fbuf-open' hands the page the same SharedArrayBuffer, so it reads live pixels with no copies.
+const fbMaps = new Map();
 const procs = new Map();             // live pid -> Process (kill routing)
 // ZOMBIES: an exited child its parent has not wait()ed for yet. Linux keeps such a pid
 // (in its process group) until it is reaped; here the Process left procs the moment it
@@ -1553,7 +2033,7 @@ const zombies = new Map();
 // its CPU), every process but the caller reads as sleeping, zombies are not listed.
 const KSTART = Date.now();                    // kernel boot (uptime, process start times)
 const isProcPath = (p) => p === '/proc' || p.startsWith('/proc/');
-const PROC_PID_FILES = ['cmdline', 'comm', 'environ', 'stat', 'statm', 'status'];
+const PROC_PID_FILES = ['cmdline', 'comm', 'environ', 'mountinfo', 'mounts', 'stat', 'statm', 'status'];
 const PROC_FILES = ['cpuinfo', 'loadavg', 'meminfo', 'mounts', 'stat', 'uptime', 'version'];
 const procComm = (P) => P.comm || String((P.argv && P.argv[0]) || '?').split('/').pop().slice(0, 15);   // comm: prctl(PR_SET_NAME)
 // The CPU count is what sched_getaffinity reports (1), so nproc, os.cpu_count() and
@@ -1577,6 +2057,8 @@ function procText(S, P, name) {
     case 'cmdline': return (P.argv || []).map((a) => a + '\0').join('');
     case 'comm': return comm + '\n';
     case 'environ': return (P.env || []).map((e) => e + '\0').join('');
+    case 'mounts': return mountsText();
+    case 'mountinfo': return mountinfoText();
   }
   return '';
 }
@@ -1589,8 +2071,7 @@ function procGlobalText(name) {
     case 'cpuinfo': return Array.from({ length: cpus }, (_, i) => `processor\t: ${i}\nmodel name\t: WebAssembly (walios)\ncpu MHz\t\t: 0.000\nbogomips\t: 0.00\n\n`).join('');
     case 'stat': return `cpu  0 0 0 0 0 0 0 0 0 0\n${Array.from({ length: cpus }, (_, i) => `cpu${i} 0 0 0 0 0 0 0 0 0 0\n`).join('')}intr 0\nctxt 0\nbtime ${Math.floor(KSTART / 1000)}\nprocesses ${nextPid - 100}\nprocs_running 1\nprocs_blocked 0\n`;
     case 'version': return 'Linux version 6.1.0-wali (walios) #1 WALI-browser\n';
-    case 'mounts': return 'rootfs / rootfs rw 0 0\nproc /proc proc ro 0 0\n'
-      + (opfsMount ? `opfs ${opfsMount} opfs rw 0 0\n` : '') ;
+    case 'mounts': return mountsText();
   }
   return '';
 }
@@ -1645,16 +2126,997 @@ function procStat(n) {
   if (n.kind === 'link') return { size: n.target.length, mode: 0o120777, uid: 0, gid: 0, ino: inoOf(n.path) };
   return { size: 0, mode: 0o100444, uid: n.uid, gid: n.uid, ino: inoOf(n.path) };
 }
+
+// ================= mount table =================
+// What is mounted where: /proc/mounts reads it, mount(2)/umount2(2) change it, and a path's
+// filesystem is the longest mount path that contains it (mountOf). The built-in mounts are
+// the RAM root, /proc, /dev and the OPFS workspace (opfsMount, set by the run message); their
+// syscalls are served by the code above and below as before. Added at run time:
+//   fuse  -- served by a FUSE daemon (a guest process) through /dev/fuse (FUSE section below)
+//   bind  -- another directory seen under a second path (mount --bind; see bindXlate)
+// Users who mount nothing pay nothing: FUSE routing is skipped while fuseLive is 0 and bind
+// translation while bindLive is 0.
+const mountTab = [];                  // longest path first
+let mountSeq = 0, fuseLive = 0, bindLive = 0, fuseConnSeq = 0, fuseFilesOpen = 0;
+const underPath = (p, root) => root === '/' || p === root || p.startsWith(root + '/');
+function mountRecount() {
+  mountTab.sort((x, y) => (y.path.length - x.path.length) || (y.id - x.id));
+  bindLive = mountTab.filter((m) => m.type === 'bind').length;
+  fuseLive = mountTab.filter((m) => m.type === 'fuse').length + fuseFilesOpen;
+}
+function mountAdd(m) { m.id = ++mountSeq; mountTab.push(m); mountRecount(); return m; }
+function mountRemove(m) { const i = mountTab.indexOf(m); if (i >= 0) mountTab.splice(i, 1); mountRecount(); }
+function mountOf(p) { for (const m of mountTab) if (underPath(p, m.path)) return m; return null; }
+mountAdd({ path: '/', type: 'ram', source: 'rootfs', fstype: 'rootfs', opts: 'rw' });
+mountAdd({ path: '/proc', type: 'proc', source: 'proc', fstype: 'proc', opts: 'rw,nosuid,nodev,noexec' });
+mountAdd({ path: '/dev', type: 'dev', source: 'devtmpfs', fstype: 'devtmpfs', opts: 'rw,nosuid' });
+let opfsMountEnt = null;
+function mountSetOpfs(p) {           // the run message names the workspace mount point
+  if (opfsMountEnt && opfsMountEnt.path === p) return;
+  if (opfsMountEnt) { mountRemove(opfsMountEnt); opfsMountEnt = null; }
+  if (p) opfsMountEnt = mountAdd({ path: p, type: 'opfs', source: 'opfs', fstype: 'opfs', opts: 'rw' });
+}
+const mountEsc = (s) => s.replace(/[ \t\n\\]/g, (c) => '\\' + c.charCodeAt(0).toString(8).padStart(3, '0'));
+function mountsText() {
+  return [...mountTab].sort((x, y) => x.id - y.id).map((m) => `${mountEsc(m.source)} ${mountEsc(m.path)} ${m.fstype} ${m.opts} 0 0\n`).join('');
+}
+// /proc/<pid>/mountinfo (proc(5)): mount id, parent id, major:minor, root, mount point,
+// per-mount options, optional fields, "-", fstype, source, superblock options. What Go's
+// FUSE libraries (bazil.org/fuse, go-fuse: rclone mount) and util-linux read.
+function mountinfoText() {
+  const devOf = (m) => m.type === 'fuse' ? `0:${40 + m.conn.id}` : m.type === 'bind' ? null : m.type === 'ram' || m.type === 'opfs' ? '0:1' : `0:${m.id + 1}`;
+  return [...mountTab].sort((x, y) => x.id - y.id).map((m) => {
+    const par = m.path === '/' ? m : mountTab.find((q) => q !== m && q.id < m.id && underPath(m.path, q.path)) || m;
+    let dev = devOf(m), root = '/';
+    if (m.type === 'bind') { const src = mountOf(m.src) || m; dev = devOf(src) || '0:1'; root = src.path === '/' ? m.src : (m.src.slice(src.path.length) || '/'); }
+    const mo = m.opts.split(',').filter((o) => /^(rw|ro|nosuid|nodev|noexec|relatime|noatime)$/.test(o)).join(',') || 'rw';
+    const so = m.opts.split(',').filter((o) => !/^(nosuid|nodev|noexec|relatime|noatime|bind)$/.test(o)).join(',') || 'rw';
+    return `${m.id + 20} ${par.id + 20} ${dev} ${mountEsc(root)} ${mountEsc(m.path)} ${mo} - ${m.fstype} ${mountEsc(m.source)} ${so}\n`;
+  }).join('');
+}
+// A bind mount shows directory m.src under m.path: a path under m.path is the same path under
+// m.src. Applied where every syscall path is made (Process.atPath), so the filesystem behind
+// m.src -- RAM, the OPFS mount or a FUSE mount -- serves it unchanged. (Deviation: getcwd and
+// /proc/self/cwd inside a bind mount name the source path.)
+function bindXlate(p) {
+  for (let i = 0; i < 8; i++) {
+    const m = mountOf(p); if (!m || m.type !== 'bind') return p;
+    p = p === m.path ? m.src : (m.src === '/' ? '' : m.src) + p.slice(m.path.length);
+  }
+  return p;
+}
+
+// ================= FUSE =================
+// The Linux FUSE kernel protocol (include/uapi/linux/fuse.h, 7.36 offered, 7.31+ accepted):
+// a filesystem served by a guest process (the daemon: libfuse, bazil/fuse, go-fuse...) that
+// opened /dev/fuse and passed the fd to mount(2) as "fd=N". A syscall on a path under the
+// mount becomes FUSE requests (LOOKUP per path component, GETATTR, OPEN, READ...), queued on
+// the connection; the daemon read()s them from /dev/fuse and write()s the replies.
+//
+// The daemon is another walios process served by THIS thread, so a request must never block
+// the thread the way the OPFS SAB bridge does: every syscall that touches a FUSE mount or a
+// FUSE file is answered with a promise (fuseRoute, at the top of Process.sys), which the
+// worker engine's serve loop awaits and the in-process engine's Suspending import suspends
+// on -- the calling process parks, everything else (the daemon included) keeps running. The
+// daemon's read() on /dev/fuse parks on the connection's readWaiters like a pipe read, and
+// poll/select/epoll on it arm the same waiters.
+//
+// Kernel-side caches follow the daemon's timeouts: a LOOKUP answer (entry) is trusted for
+// entry_valid, attributes for attr_valid; 0 means ask every time. NOTIFY_INVAL_ENTRY/INODE drop
+// them. Nodes are FORGOTten (with their lookup count) once no cached name and no open file
+// refers to them. A daemon that closes /dev/fuse (or dies) leaves the mount answering ENOTCONN
+// until umount, as on Linux; a signal that would kill the caller ends its wait (EINTR, the
+// daemon gets INTERRUPT), a handled one sends INTERRUPT and keeps waiting.
+const FUSE_OP = { LOOKUP: 1, FORGET: 2, GETATTR: 3, SETATTR: 4, READLINK: 5, SYMLINK: 6, MKNOD: 8, MKDIR: 9, UNLINK: 10, RMDIR: 11,
+  RENAME: 12, LINK: 13, OPEN: 14, READ: 15, WRITE: 16, STATFS: 17, RELEASE: 18, FSYNC: 20, FLUSH: 25, INIT: 26, OPENDIR: 27,
+  READDIR: 28, RELEASEDIR: 29, FSYNCDIR: 30, ACCESS: 34, CREATE: 35, INTERRUPT: 36, DESTROY: 38, READDIRPLUS: 44, RENAME2: 45 };
+const FUSE_MINOR = 36;
+// INIT flags offered: ASYNC_READ 1, ATOMIC_O_TRUNC 1<<3, BIG_WRITES 1<<5, DONT_MASK 1<<6,
+// DO_READDIRPLUS 1<<13, READDIRPLUS_AUTO 1<<14, PARALLEL_DIROPS 1<<18, MAX_PAGES 1<<22, INIT_EXT 1<<30
+const FUSE_INIT_FLAGS = (1 | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 13) | (1 << 14) | (1 << 18) | (1 << 22) | (1 << 30)) >>> 0;
+const FUSE_CAP = { ATOMIC_O_TRUNC: 1 << 3, DO_READDIRPLUS: 1 << 13 };
+const FUSE_IO = 131072;               // bytes per READ/WRITE request (max_write lowers writes)
+const EN = { NODEV: 19, NOTCONN: 107, DEADLK: 35, LOOP: 40, NAMETOOLONG: 36, NOTSUP: 95 };
+// (fuseConnSeq, fuseFilesOpen: declared with the mount table, which counts open FUSE files at load time)
+class FuseConn {
+  constructor() {
+    this.id = ++fuseConnSeq; this.q = []; this.readWaiters = []; this.pending = new Map(); this.uniq = 0;
+    this.refs = 1;                    // fds that refer to this /dev/fuse open (dup, fork)
+    this.mount = null; this.dead = false; this.ended = false; this.deadErr = EN.NOTCONN;
+    this.init = null; this.initWait = []; this.parked = 0;
+    this.entries = new Map();         // path relative to the mount -> { nodeid (0 = negative), exp }
+    this.attrs = new Map();           // nodeid -> { at, exp }
+    this.nodes = new Map();           // nodeid -> { nlookup, keys: Set, open }
+    this.noAccess = false; this.noCreate = false; this.noPlus = false; this.noFlush = false; this.noFsync = false;
+    this.openFiles = 0;
+  }
+}
+const fuseNow = () => performance.now();
+const fuseValid = (dv, sOff, nOff) => Number(dv.getBigUint64(sOff, true)) * 1000 + dv.getUint32(nOff, true) / 1e6;
+function fuseAttr(dv, o) {
+  return { ino: Number(dv.getBigUint64(o, true)), size: Number(dv.getBigUint64(o + 8, true)),
+    mtimeMs: Number(dv.getBigUint64(o + 32, true)) * 1000 + dv.getUint32(o + 52, true) / 1e6,
+    // all three times, to the nanosecond (stat's st_atim / st_mtim / st_ctim)
+    atimeX: [Number(dv.getBigInt64(o + 24, true)), dv.getUint32(o + 48, true)], mtimeX: [Number(dv.getBigInt64(o + 32, true)), dv.getUint32(o + 52, true)],
+    ctimeMs: Number(dv.getBigInt64(o + 40, true)) * 1000 + dv.getUint32(o + 56, true) / 1e6,
+    mode: dv.getUint32(o + 60, true), nlink: dv.getUint32(o + 64, true), uid: dv.getUint32(o + 68, true),
+    gid: dv.getUint32(o + 72, true), rdev: devFrom32(dv.getUint32(o + 76, true)) };
+}
+// Device numbers: userspace dev_t (musl/glibc 64-bit makedev) <-> the 32-bit "new" encoding
+// the FUSE protocol carries (Linux new_encode_dev / new_decode_dev).
+function devMajMin(d) { d = BigInt.asUintN(64, BigInt(d)); return [Number(((d >> 32n) & 0xfffff000n) | ((d >> 8n) & 0xfffn)), Number(((d >> 12n) & 0xffffff00n) | (d & 0xffn))]; }
+function devTo32(d) { const [ma, mi] = devMajMin(d); return ((mi & 0xff) | ((ma & 0xfff) << 8) | ((mi & ~0xff) << 12)) >>> 0; }
+function devFrom32(v) { const ma = (v & 0xfff00) >>> 8, mi = (v & 0xff) | ((v >>> 12) & 0xfff00);
+  return Number((BigInt(ma & 0xfffff000) << 32n) | (BigInt(ma & 0xfff) << 8n) | (BigInt(mi & 0xffffff00) << 12n) | BigInt(mi & 0xff)); }
+const fuseIsDir = (at) => (at.mode & 0o170000) === 0o040000;
+const fuseIsLnk = (at) => (at.mode & 0o170000) === 0o120000;
+function fuseBody(n) { const b = new Uint8Array(n); return { b, dv: new DataView(b.buffer) }; }
+function fuseName(...names) {        // NUL-terminated names, back to back
+  const parts = names.map((s) => te.encode(s)); const out = new Uint8Array(parts.reduce((t, x) => t + x.length + 1, 0));
+  let o = 0; for (const x of parts) { out.set(x, o); o += x.length + 1; } return out;
+}
+const fuseCat = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a, 0); o.set(b, a.length); return o; };
+function fuseMsg(conn, op, nodeid, S, body, unique) {
+  const msg = new Uint8Array(40 + body.length), dv = new DataView(msg.buffer);
+  dv.setUint32(0, msg.length, true); dv.setUint32(4, op, true); dv.setBigUint64(8, BigInt(unique), true);
+  dv.setBigUint64(16, BigInt(nodeid), true);
+  dv.setUint32(24, S ? (S.cred.euid >>> 0) : 0, true); dv.setUint32(28, S ? (S.cred.egid >>> 0) : 0, true); dv.setUint32(32, S ? S.pid : 0, true);
+  msg.set(body, 40);
+  return msg;
+}
+function fuseQueue(conn, msg) { conn.q.push(msg); wakePipe(conn); }
+// Would the caller's pending signals kill it (or stop the wait for good)? Then it stops waiting.
+function fuseFatalPending(S) {
+  for (const sg of S.sig.pending) {
+    if (sg === SIG.KILL) return true;
+    if ((S.sig.mask >> BigInt(sg - 1)) & 1n) continue;
+    const h = S.sig.handlers.get(sg);
+    if (!(h && h.ptr) && !SIG_DFL_IGNORE.has(sg) && !SIG_STOPPERS.has(sg)) return true;
+  }
+  return false;
+}
+// Does S hold this connection's /dev/fuse fd (it is the daemon)? With no daemon read parked,
+// a request from the daemon itself could never be answered: EDEADLK instead of a hang.
+function fuseHolds(S, conn) { for (const h of S.fds.values()) if (h && h.fusedev === conn) return true; return false; }
+// One request -> { err, data }. S = the calling process (its creds in the header; null: the kernel).
+async function fuseRequest(conn, op, nodeid, S, body) {
+  if (conn.dead) return { err: conn.deadErr };
+  if (op !== FUSE_OP.INIT && !conn.init) { await new Promise((res) => conn.initWait.push(res)); if (conn.dead) return { err: conn.deadErr }; }
+  if (S && conn.parked === 0 && fuseHolds(S, conn)) return { err: EN.DEADLK };
+  const unique = (conn.uniq += 2);
+  if (op === FUSE_OP.FORGET) { fuseQueue(conn, fuseMsg(conn, op, nodeid, S, body, unique)); return { err: 0 }; }   // no reply
+  const req = { op, done: false, res: null, wake: [] };
+  conn.pending.set(unique, req);
+  fuseQueue(conn, fuseMsg(conn, op, nodeid, S, body, unique));
+  let interrupted = false;
+  while (!req.done) {
+    const w = S ? await S.sigRace((fin) => req.wake.push(() => fin('ev'))) : await new Promise((res) => req.wake.push(() => res('ev')));
+    if (req.done) break;
+    if (w !== 'sig' || !S) continue;
+    if (!interrupted) {                 // FUSE_INTERRUPT: same unique with bit 0 set, as Linux does
+      interrupted = true;
+      const ib = fuseBody(8); ib.dv.setBigUint64(0, BigInt(unique), true);
+      if (!conn.dead && !conn.noInterrupt) fuseQueue(conn, fuseMsg(conn, FUSE_OP.INTERRUPT, 0, S, ib.b, unique | 1));
+    }
+    if (fuseFatalPending(S)) { conn.pending.delete(unique); return { err: E.INTR }; }
+  }
+  return req.res;
+}
+function fuseSettle(req, res) { if (req.done) return; req.done = true; req.res = res; const w = req.wake; req.wake = []; for (const f of w) f(); }
+// The daemon is gone (its last /dev/fuse fd closed) or the connection failed: every waiter gets
+// errno, every later request too. The mount stays until umount (Linux: ENOTCONN).
+function fuseAbort(conn, errno = EN.NOTCONN) {
+  if (conn.dead) return;
+  conn.dead = true; conn.deadErr = errno; conn.ended = true; conn.q = [];
+  for (const req of conn.pending.values()) fuseSettle(req, { err: errno });
+  conn.pending.clear();
+  const iw = conn.initWait; conn.initWait = []; for (const f of iw) f();
+  wakePipe(conn);
+}
+// Unmounted and no file open any more: the daemon's next read() gets ENODEV (how it learns to exit).
+function fuseMaybeEnd(conn) {
+  if (conn.mount || conn.openFiles > 0 || conn.ended) return;
+  conn.ended = true; conn.q = [];
+  for (const req of conn.pending.values()) fuseSettle(req, { err: EN.NOTCONN });
+  conn.pending.clear();
+  wakePipe(conn);
+}
+function fuseFdRetain(h) {
+  if (!h) return;
+  if (h.fusedev) h.fusedev.refs++;
+  if (h.fuse) h.fuse.refs++;
+}
+// One fd referring to a /dev/fuse open or a FUSE file is gone (close, dup2 over it, exec
+// cloexec, process exit). The last one of a file sends FLUSH + RELEASE without waiting.
+function fuseFdDrop(h) {
+  if (!h) return;
+  if (h.fusedev) { if (--h.fusedev.refs <= 0) fuseAbort(h.fusedev); }
+  if (h.fuse) { const f = h.fuse; if (--f.refs <= 0) fuseRelease(f, null); }
+}
+// The open file description's last reference: RELEASE(DIR) (FLUSH first for a file, unless S
+// already sent it from close()). -> promise of the RELEASE's { err }.
+function fuseRelease(f, S) {
+  if (f.released) return Promise.resolve({ err: 0 });
+  f.released = true;
+  const conn = f.conn;
+  fuseFilesOpen--; conn.openFiles--; mountRecount();
+  const node = conn.nodes.get(f.nodeid); if (node) node.open--;
+  const rb = fuseBody(24); rb.dv.setBigUint64(0, BigInt(f.fh), true); rb.dv.setUint32(8, f.flags >>> 0, true);
+  const p = fuseRequest(conn, f.dir ? FUSE_OP.RELEASEDIR : FUSE_OP.RELEASE, f.nodeid, S, rb.b).then((r) => {
+    fuseForgetMaybe(conn, f.nodeid); fuseMaybeEnd(conn); return r; });
+  return p;
+}
+function fuseForgetMaybe(conn, nodeid) {
+  if (nodeid === 1) return;
+  const node = conn.nodes.get(nodeid);
+  if (!node || node.keys.size || node.open > 0) return;
+  conn.nodes.delete(nodeid); conn.attrs.delete(nodeid);
+  if (node.nlookup > 0 && !conn.dead && conn.init) {
+    const fb = fuseBody(8); fb.dv.setBigUint64(0, BigInt(node.nlookup), true);
+    fuseQueue(conn, fuseMsg(conn, FUSE_OP.FORGET, nodeid, null, fb.b, (conn.uniq += 2)));
+  }
+}
+// Drop cached names: `key` and (sub) everything below it. Their nodes are forgotten when unused.
+function fuseEvict(conn, key, sub = true) {
+  for (const [k, e] of [...conn.entries]) {
+    if (k !== key && !(sub && (key === '' || k.startsWith(key + '/')))) continue;
+    conn.entries.delete(k);
+    if (e.nodeid) { const node = conn.nodes.get(e.nodeid); if (node) node.keys.delete(k); fuseForgetMaybe(conn, e.nodeid); }
+  }
+}
+// A fuse_entry_out at dv/o for name `key`: the daemon counted one more lookup of the node.
+function fuseNoteEntry(conn, key, dv, o) {
+  const nodeid = Number(dv.getBigUint64(o, true)), now = fuseNow();
+  if (!nodeid) { conn.entries.set(key, { nodeid: 0, exp: now + fuseValid(dv, o + 16, o + 32) }); return 0; }
+  const old = conn.entries.get(key);
+  let node = conn.nodes.get(nodeid); if (!node) conn.nodes.set(nodeid, node = { nlookup: 0, keys: new Set(), open: 0 });
+  node.nlookup++;
+  if (old && old.nodeid && old.nodeid !== nodeid) { const on = conn.nodes.get(old.nodeid); if (on) on.keys.delete(key); conn.entries.set(key, { nodeid, exp: 0 }); fuseForgetMaybe(conn, old.nodeid); }
+  node.keys.add(key);
+  conn.entries.set(key, { nodeid, exp: now + fuseValid(dv, o + 16, o + 32) });
+  conn.attrs.set(nodeid, { at: fuseAttr(dv, o + 40), exp: now + fuseValid(dv, o + 24, o + 36) });
+  return nodeid;
+}
+// The daemon's notifications (write() of a message with unique 0; error = the code).
+function fuseNotify(conn, code, data) {
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const pathOf = (nodeid) => { if (nodeid === 1) return ''; const n = conn.nodes.get(nodeid); return n && n.keys.size ? n.keys.values().next().value : null; };
+  switch (code) {
+    case 2: {                                   // NOTIFY_INVAL_INODE { ino, off, len }
+      if (data.length < 24) return -E.INVAL;
+      conn.attrs.delete(Number(dv.getBigUint64(0, true))); return 0; }
+    case 3: case 6: {                           // NOTIFY_INVAL_ENTRY { parent, namelen, flags } name / NOTIFY_DELETE { parent, child, namelen }
+      const hdr = code === 3 ? 16 : 24; if (data.length < hdr) return -E.INVAL;
+      const parent = Number(dv.getBigUint64(0, true)), nl = dv.getUint32(code === 3 ? 8 : 16, true);
+      if (data.length < hdr + nl) return -E.INVAL;
+      const name = td.decode(data.subarray(hdr, hdr + nl)), pp = pathOf(parent);
+      if (pp === null) return code === 6 ? -E.NOENT : 0;   // nothing cached under it
+      const key = pp ? pp + '/' + name : name;
+      if (code === 6) { const e = conn.entries.get(key); if (e) conn.attrs.delete(e.nodeid); }
+      fuseEvict(conn, key); return 0; }
+    case 1: return 0;                           // NOTIFY_POLL: poll() here re-asks anyway
+    default: return -38;                        // STORE / RETRIEVE (no page cache here)
+  }
+}
+// write() on /dev/fuse: one complete reply or notification. -> bytes taken or -errno.
+function fuseDevWrite(conn, bytes) {
+  if (conn.ended) return -EN.NODEV;
+  if (bytes.length < 16) return -E.INVAL;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const len = dv.getUint32(0, true), error = dv.getInt32(4, true), unique = Number(dv.getBigUint64(8, true));
+  if (len !== bytes.length) return -E.INVAL;
+  const data = bytes.slice(16);
+  if (unique === 0) { const r = fuseNotify(conn, error, data); return r < 0 ? r : len; }
+  if (error > 0 || error < -4095) return -E.INVAL;
+  // An answer to an INTERRUPT (odd unique): ENOSYS = the daemon does not do interrupts, so none
+  // are sent again (Linux: fc->no_interrupt); anything else is dropped. Never an error to it.
+  if (unique % 2) { if (error === -38) conn.noInterrupt = true; return len; }
+  const req = conn.pending.get(unique);
+  if (!req) return -E.NOENT;                    // answered after the caller gave up (interrupted): dropped
+  conn.pending.delete(unique);
+  if (req.op === FUSE_OP.INIT) {
+    const d = new DataView(data.buffer);
+    if (error || data.length < 8 || d.getUint32(0, true) !== 7) { fuseSettle(req, { err: E.CONNREFUSED }); fuseAbort(conn, E.CONNREFUSED); return len; }
+    const minor = d.getUint32(4, true), flags = data.length >= 16 ? d.getUint32(12, true) : 0;
+    const maxWrite = data.length >= 24 ? d.getUint32(20, true) : 4096;
+    conn.init = { minor: Math.min(minor, FUSE_MINOR), flags, maxWrite: Math.max(4096, Math.min(maxWrite || 4096, FUSE_IO)) };
+    if (!(flags & FUSE_CAP.DO_READDIRPLUS)) conn.noPlus = true;
+    const iw = conn.initWait; conn.initWait = []; for (const f of iw) f();
+  }
+  fuseSettle(req, { err: error ? -error : 0, data });
+  return len;
+}
+// read() on /dev/fuse (non-blocking part; a blocking one waits in sysAsync). -> message or errno.
+function fuseDevRead(conn, n) {
+  if (conn.ended) return EN.NODEV;
+  if (!conn.q.length) return E.AGAIN;
+  if (n < conn.q[0].length) return E.INVAL;   // Linux: the buffer must hold a whole request
+  return conn.q.shift();
+}
+// mount(2) for -t fuse[.subtype]: "fd=N,rootmode=...,user_id=...,group_id=...[,allow_other,...]"
+function fuseMount(S, source, target, fstype, flags, data) {
+  const opts = {}; for (const kv of String(data || '').split(',')) { if (!kv) continue; const i = kv.indexOf('='); opts[i < 0 ? kv : kv.slice(0, i)] = i < 0 ? true : kv.slice(i + 1); }
+  if (!/^\d+$/.test(String(opts.fd)) || opts.rootmode === undefined || opts.user_id === undefined || opts.group_id === undefined) return E.INVAL;
+  const h = S.fds.get(+opts.fd); if (!h || !h.fusedev) return E.INVAL;
+  const conn = h.fusedev; if (conn.mount || conn.dead) return E.INVAL;
+  const keep = ['default_permissions', 'allow_other', 'max_read', 'blksize'].filter((k) => opts[k] !== undefined).map((k) => opts[k] === true ? k : k + '=' + opts[k]);
+  const ro = flags & 1;
+  const m = mountAdd({ path: target, type: 'fuse', source: source || fstype, fstype, conn, dev: 40 + conn.id,   // st_dev = makedev(0, 40+id), as mountinfo says
+    opts: [ro ? 'ro' : 'rw', 'nosuid', 'nodev', 'relatime', 'user_id=' + opts.user_id, 'group_id=' + opts.group_id, ...keep].join(','), ro: !!ro, defaultPerms: opts.default_permissions !== undefined,
+    allowOther: opts.allow_other !== undefined, ownerUid: +opts.user_id, ownerGid: +opts.group_id });
+  conn.mount = m;
+  // INIT now; the daemon answers it from its first read(). Requests wait for the answer.
+  const ib = fuseBody(64);
+  ib.dv.setUint32(0, 7, true); ib.dv.setUint32(4, FUSE_MINOR, true); ib.dv.setUint32(8, FUSE_IO, true); ib.dv.setUint32(12, FUSE_INIT_FLAGS, true);
+  fuseRequest(conn, FUSE_OP.INIT, 0, null, ib.b);
+  return 0;
+}
+function fuseUmount(m, flags) {
+  const conn = m.conn;
+  if (!(flags & 3) && conn.openFiles > 0) return E.BUSY || 16;   // MNT_FORCE 1 / MNT_DETACH 2 go ahead
+  mountRemove(m); conn.mount = null;
+  if (flags & 1) fuseAbort(conn);             // MNT_FORCE: abort the connection
+  fuseEvict(conn, '');
+  fuseMaybeEnd(conn);
+  return 0;
+}
+// A FUSE syscall's view of the process and its mount: requests made through it restore the
+// caller's thread id after every wait (another thread's syscall may have run meanwhile).
+function fuseCtx(S, m) { const tid = S.curTid; return { S, m, conn: m.conn, back: () => { S.curTid = tid; } }; }
+async function fcall(ctx, op, nodeid, body) { const r = await fuseRequest(ctx.conn, op, nodeid, ctx.S, body); ctx.back(); return r; }
+async function fuseLookup(ctx, parent, key, name) {
+  const conn = ctx.conn, e = conn.entries.get(key);
+  if (e && e.exp > fuseNow()) { if (!e.nodeid) return { err: E.NOENT }; const ga = await fuseGetattr(ctx, e.nodeid); return ga.err ? { err: ga.err } : { nodeid: e.nodeid, at: ga.at }; }
+  if (te.encode(name).length > 255) return { err: EN.NAMETOOLONG };
+  const r = await fcall(ctx, FUSE_OP.LOOKUP, parent, fuseName(name));
+  if (r.err) { if (e) fuseEvict(conn, key); return { err: r.err }; }
+  if (r.data.length < 128) return { err: E.IO };
+  const dv = new DataView(r.data.buffer), nodeid = fuseNoteEntry(conn, key, dv, 0);
+  return nodeid ? { nodeid, at: fuseAttr(dv, 40) } : { err: E.NOENT };
+}
+async function fuseGetattr(ctx, nodeid, fh) {
+  const c = ctx.conn.attrs.get(nodeid);
+  if (c && c.exp > fuseNow()) return { at: c.at };
+  const gb = fuseBody(16);
+  if (fh !== undefined) { gb.dv.setUint32(0, 1, true); gb.dv.setBigUint64(8, BigInt(fh), true); }   // FUSE_GETATTR_FH
+  const r = await fcall(ctx, FUSE_OP.GETATTR, nodeid, gb.b);
+  if (r.err) return { err: r.err };
+  if (r.data.length < 104) return { err: E.IO };
+  const dv = new DataView(r.data.buffer), at = fuseAttr(dv, 16);
+  ctx.conn.attrs.set(nodeid, { at, exp: fuseNow() + fuseValid(dv, 0, 8) });
+  return { at };
+}
+// Resolve path p (absolute, inside ctx.m) -> { nodeid, key, at } or { err } (err ENOENT keeps
+// parent/name/key, which create-type calls use), or { redirect } when a symlink in it leads
+// out of this mount. follow: whether a symlink as the LAST component is followed.
+async function fuseWalk(ctx, p, follow, depth = 0) {
+  const m = ctx.m;
+  const rel = p === m.path ? '' : p.slice(m.path === '/' ? 1 : m.path.length + 1);
+  const segs = rel ? rel.split('/') : [];
+  let nodeid = 1, key = '';
+  const ra = await fuseGetattr(ctx, 1); if (ra.err) return { err: ra.err };
+  let at = ra.at;
+  for (let i = 0; i < segs.length; i++) {
+    if (!fuseIsDir(at)) return { err: E.NOTDIR };
+    if (m.defaultPerms && !fuseMayAccess(ctx.S, m, at, 1)) return { err: E.ACCES };   // search permission on each directory
+    const name = segs[i], k = key ? key + '/' + name : name;
+    const lr = await fuseLookup(ctx, nodeid, k, name);
+    if (lr.err) return (lr.err === E.NOENT && i === segs.length - 1) ? { err: E.NOENT, parent: nodeid, name, key: k } : { err: lr.err };
+    const ga = { at: lr.at };
+    if (fuseIsLnk(ga.at) && (i < segs.length - 1 || follow)) {
+      if (depth >= MAXSYMLINKS) return { err: EN.LOOP };
+      const rl = await fcall(ctx, FUSE_OP.READLINK, lr.nodeid, EMPTY_U8); if (rl.err) return { err: rl.err };
+      const tgt = td.decode(rl.data), here = m.path + (key ? '/' + key : '');
+      const np = norm((tgt.startsWith('/') ? tgt : (m.path === '/' ? '' : here) + '/' + tgt) + '/' + segs.slice(i + 1).join('/'), '/');
+      if (!underPath(np, m.path) || mountOf(np) !== m) return { redirect: np };
+      return fuseWalk(ctx, np, follow, depth + 1);
+    }
+    nodeid = lr.nodeid; key = k; at = lr.at;
+  }
+  return { nodeid, key, at };
+}
+const fuseKeyParent = (key) => key.includes('/') ? key.slice(0, key.lastIndexOf('/')) : '';
+const fuseStatObj = (m, at) => ({ dev: m.dev, ino: at.ino, nlink: at.nlink, mode: at.mode, uid: at.uid, gid: at.gid, rdev: at.rdev, size: at.size, mtimeMs: at.mtimeMs,
+  ctimeMs: at.ctimeMs, atimeX: at.atimeX, mtimeX: at.mtimeX });
+// Parent dir of p inside the mount: { nodeid (parent), name, key } for a name to create/remove.
+async function fuseParent(ctx, p) {
+  const i = p.lastIndexOf('/'), dir = p.slice(0, i) || '/', name = p.slice(i + 1);
+  if (!name || !underPath(dir, ctx.m.path) || p === ctx.m.path) return { err: p === ctx.m.path ? E.BUSY || 16 : E.INVAL };
+  const w = await fuseWalk(ctx, dir, true);
+  if (w.redirect) return { err: E.XDEV };
+  if (w.err) return { err: w.err };
+  if (!fuseIsDir(w.at)) return { err: E.NOTDIR };
+  return { nodeid: w.nodeid, name, key: w.key ? w.key + "/" + name : name, dirKey: w.key, at: w.at };
+}
+// default_permissions: changing a directory's entries needs write + search on it; with the
+// sticky bit only the owner of the entry or of the directory (or root) may remove/rename it
+// (EPERM, as Linux). -> errno or 0. Without default_permissions the daemon decides.
+function fuseDirWrite(S, m, dirAt) {
+  if (!m.defaultPerms || !dirAt) return 0;
+  return fuseMayAccess(S, m, dirAt, 3) ? 0 : E.ACCES;
+}
+function fuseSticky(S, m, dirAt, at) {
+  if (!m.defaultPerms || !dirAt || !at || S.cred.euid === 0 || !(dirAt.mode & 0o1000)) return 0;
+  return (at.uid === S.cred.euid || dirAt.uid === S.cred.euid) ? 0 : E.PERM;
+}
+function fuseMayAccess(S, m, at, want) {   // default_permissions: the kernel checks mode bits itself
+  if (!want || S.cred.euid === 0) return true;
+  const cls = at.uid === S.cred.euid ? 6 : (at.gid === S.cred.egid || (S.cred.groups || []).includes(at.gid)) ? 3 : 0;
+  return !(want & ~((at.mode >> cls) & 7));
+}
+// The open file description of a FUSE file: shared by dup/fork copies of the fd (refs).
+function fuseOpenFile(ctx, nodeid, key, fh, flags, dir, openFlags) {
+  const conn = ctx.conn; fuseFilesOpen++; conn.openFiles++; mountRecount();
+  let node = conn.nodes.get(nodeid); if (!node && nodeid !== 1) conn.nodes.set(nodeid, node = { nlookup: 0, keys: new Set(), open: 0 });
+  if (node) node.open++;
+  return { conn, m: ctx.m, nodeid, key, fh, flags, dir, refs: 1, direct: !!(openFlags & 1), released: false };
+}
+async function fuseSetattr(ctx, nodeid, set) {   // set: { mode, uid, gid, size, mtimeMs ('now'), atime/mtime ('now' | [sec, nsec]), fh }
+  const sb = fuseBody(88); let valid = 0; const dv = sb.dv;
+  if (set.mode !== undefined) { valid |= 1; dv.setUint32(68, set.mode >>> 0, true); }
+  if (set.uid !== undefined) { valid |= 2; dv.setUint32(76, set.uid >>> 0, true); }
+  if (set.gid !== undefined) { valid |= 4; dv.setUint32(80, set.gid >>> 0, true); }
+  if (set.size !== undefined) { valid |= 8; dv.setBigUint64(16, BigInt(set.size), true); }
+  if (set.mtimeMs !== undefined) {
+    if (set.mtimeMs === 'now') valid |= 32 | 256;
+    else { valid |= 32; const ms = Math.max(0, set.mtimeMs); dv.setBigUint64(40, BigInt(Math.floor(ms / 1000)), true); dv.setUint32(60, Math.floor((ms % 1000) * 1e6), true); }
+  }
+  if (set.atimeNow) valid |= 16 | 128;
+  const tset = (x, bit, nowBit, so, no) => { if (x === undefined || x === 'omit') return; if (x === 'now') { valid |= bit | nowBit; return; }
+    valid |= bit; dv.setBigInt64(so, BigInt(x[0]), true); dv.setUint32(no, x[1] >>> 0, true); };
+  tset(set.atime, 16, 128, 32, 56); tset(set.mtime, 32, 256, 40, 60);
+  if (set.fh !== undefined) { valid |= 64; dv.setBigUint64(8, BigInt(set.fh), true); }
+  dv.setUint32(0, valid, true);
+  const r = await fcall(ctx, FUSE_OP.SETATTR, nodeid, sb.b);
+  if (r.err) return r.err;
+  if (r.data.length >= 104) { const d = new DataView(r.data.buffer); ctx.conn.attrs.set(nodeid, { at: fuseAttr(d, 16), exp: fuseNow() + fuseValid(d, 0, 8) }); }
+  else ctx.conn.attrs.delete(nodeid);
+  return 0;
+}
+async function fuseReadAt(ctx, f, pos, n) {   // -> Uint8Array or errno (number)
+  const parts = []; let got = 0;
+  while (got < n) {
+    const ask = Math.min(n - got, FUSE_IO);
+    const rb = fuseBody(40); rb.dv.setBigUint64(0, BigInt(f.fh), true); rb.dv.setBigUint64(8, BigInt(pos + got), true); rb.dv.setUint32(16, ask, true); rb.dv.setUint32(32, f.flags >>> 0, true);
+    const r = await fcall(ctx, FUSE_OP.READ, f.nodeid, rb.b);
+    if (r.err) { if (!got) return r.err; break; }
+    const d = r.data.length > ask ? r.data.subarray(0, ask) : r.data;
+    if (d.length) { parts.push(d); got += d.length; }
+    if (d.length < ask) break;                // EOF (or a short read, which FUSE treats as EOF without direct_io)
+  }
+  return parts.length === 1 ? parts[0] : concatU8(parts);
+}
+async function fuseWriteAt(ctx, f, pos, bytes) {   // -> count or -errno
+  const maxW = (ctx.conn.init && ctx.conn.init.maxWrite) || 4096; let done = 0;
+  while (done < bytes.length) {
+    const n = Math.min(bytes.length - done, maxW);
+    const wb = fuseBody(40); wb.dv.setBigUint64(0, BigInt(f.fh), true); wb.dv.setBigUint64(8, BigInt(pos + done), true); wb.dv.setUint32(16, n, true); wb.dv.setUint32(32, f.flags >>> 0, true);
+    const r = await fcall(ctx, FUSE_OP.WRITE, f.nodeid, fuseCat(wb.b, bytes.subarray(done, done + n)));
+    if (r.err) { if (!done) return -r.err; break; }
+    const w = r.data.length >= 4 ? new DataView(r.data.buffer).getUint32(0, true) : 0;
+    done += w; if (w < n) break;
+  }
+  ctx.conn.attrs.delete(f.nodeid);            // size / mtime changed
+  return done;
+}
+// ---- syscall routing ----
+// Called at the top of Process.sys while anything FUSE is live: undefined = not FUSE (the
+// ordinary handlers run), else a promise of the syscall's result.
+const FUSE_FD_SYS = new Set(['read', 'readv', 'pread64', 'pread', 'preadv', 'preadv2', 'write', 'writev', 'pwrite64', 'pwrite', 'pwritev', 'pwritev2',
+  'close', 'lseek', 'fstat', 'getdents64', 'fsync', 'fdatasync', 'ftruncate', 'fchmod', 'fchown', 'fstatfs', 'fchdir', 'mmap', 'fallocate']);
+function fuseRoute(S, name, a) {
+  if (FUSE_FD_SYS.has(name)) {
+    const h = S.fds.get(name === 'mmap' ? a[4] : a[0]);
+    if (!h || !h.fuse || (name === 'mmap' && (a[3] & 0x20))) return undefined;
+    return fuseFdSys(S, name, a, h);
+  }
+  if (name === 'newfstatat' && a[1] && S.cstr(a[1]) === '') { const h = S.fds.get(a[0]); return h && h.fuse ? fuseFdSys(S, 'fstat', [a[0], a[2]], h) : undefined; }
+  if (name === 'utimensat' && !a[1]) { const h = S.fds.get(a[0]); return h && h.fuse ? fuseFdSys(S, 'futimens', a, h) : undefined; }
+  if (!fuseLive || fuseFilesOpen === fuseLive) return undefined;   // files open, but nothing mounted
+  const P = (dirfd, ptr) => S.atPath(dirfd, S.cstr(ptr));
+  let p, p2, follow = true;
+  switch (name) {
+    case 'open': p = P(-100, a[0]); break;
+    case 'openat': p = P(a[0], a[1]); break;
+    case 'stat': p = P(-100, a[0]); break;
+    case 'lstat': p = P(-100, a[0]); follow = false; break;
+    case 'newfstatat': p = P(a[0], a[1]); follow = !((a[3] | 0) & 0x100); break;
+    case 'access': p = P(-100, a[0]); break;
+    case 'faccessat': case 'faccessat2': p = P(a[0], a[1]); break;
+    case 'readlink': p = P(-100, a[0]); follow = false; break;
+    case 'readlinkat': p = P(a[0], a[1]); follow = false; break;
+    case 'unlink': case 'rmdir': p = P(-100, a[0]); follow = false; break;
+    case 'unlinkat': p = P(a[0], a[1]); follow = false; break;
+    case 'mkdir': p = P(-100, a[0]); follow = false; break;
+    case 'mkdirat': p = P(a[0], a[1]); follow = false; break;
+    case 'mknod': p = P(-100, a[0]); follow = false; break;
+    case 'mknodat': p = P(a[0], a[1]); follow = false; break;
+    case 'rename': p = P(-100, a[0]); p2 = P(-100, a[1]); follow = false; break;
+    case 'renameat': case 'renameat2': p = P(a[0], a[1]); p2 = P(a[2], a[3]); follow = false; break;
+    case 'link': p = S.follow(P(-100, a[0])); p2 = P(-100, a[1]); follow = false; break;
+    case 'linkat': p = P(a[0], a[1]); if ((a[4] | 0) & 0x400) p = S.follow(p); p2 = P(a[2], a[3]); follow = false; break;
+    case 'symlink': p = P(-100, a[1]); follow = false; break;
+    case 'symlinkat': p = P(a[1], a[2]); follow = false; break;
+    case 'chdir': p = P(-100, a[0]); break;
+    case 'chmod': p = P(-100, a[0]); break;
+    case 'fchmodat': p = P(a[0], a[1]); break;
+    case 'chown': p = P(-100, a[0]); break;
+    case 'lchown': p = P(-100, a[0]); follow = false; break;
+    case 'fchownat': p = P(a[0], a[1]); follow = !((a[4] | 0) & 0x100); break;
+    case 'truncate': p = P(-100, a[0]); break;
+    case 'utimes': p = P(-100, a[0]); break;
+    case 'utimensat': p = P(a[0], a[1]); follow = !((a[3] | 0) & 0x100); break;
+    case 'statfs': p = P(-100, a[0]); break;
+    case 'umount2': case 'mount': return undefined;
+    default: return undefined;
+  }
+  // The FUSE mount behind p: directly, or through symlinks of the ordinary filesystems on
+  // the way (S.follow resolves those; a FUSE path stays as it is).
+  const fm = (q) => { const m = mountOf(q); return m && m.type === 'fuse' ? m : null; };
+  let m = fm(p), m2 = p2 !== undefined ? fm(p2) : null;
+  if (!m && follow) { const q = S.follow(p); if (q !== p && (m = fm(q))) p = q; }
+  if (!m && !m2) return undefined;
+  if (p2 !== undefined && m !== m2) return Promise.resolve(err(E.XDEV));   // rename/link across filesystems
+  return fusePathSys(S, name, a, m, p, p2, follow);
+}
+// Run an ordinary (synchronous) handler from a FUSE syscall: a bridge answer it needs first
+// (NeedAsync, in-process engine) is awaited here and the handler run again.
+async function fuseLegacy(ctx, fn) {
+  for (;;) { ctx.back(); try { return fn(); } catch (e) { if (!(e instanceof NeedAsync)) throw e; await e.promise; } }
+}
+// Path syscalls on a FUSE mount.
+async function fusePathSys(S, name, a, m, p, p2, follow) {
+  const ctx = fuseCtx(S, m), conn = m.conn;
+  // Without allow_other only the mounting user may use the mount (Linux: fuse_allow_current_process)
+  if (!m.allowOther && (S.cred.euid !== m.ownerUid || S.cred.egid !== m.ownerGid)) return err(E.ACCES);
+  if (conn.dead) return err(conn.deadErr);
+  const rofs = () => m.ro ? err(30) : null;    // EROFS
+  switch (name) {
+    case 'stat': case 'lstat': case 'newfstatat': {
+      const sp = name === 'newfstatat' ? a[2] : a[1];
+      const w = await fuseWalk(ctx, p, follow);
+      if (w.redirect) return fuseLegacy(ctx, () => S.statPath(w.redirect, sp, follow));
+      if (w.err) return err(w.err);
+      S.putStat(sp, fuseStatObj(m, w.at)); return 0n; }
+    case 'access': case 'faccessat': case 'faccessat2': {
+      const mask = (name === 'access' ? a[1] : a[2]) & 7;
+      const w = await fuseWalk(ctx, p, true);
+      if (w.redirect) return fuseLegacy(ctx, () => { opfsFault(w.redirect, false); const rf = S.follow(w.redirect); return (dirs.has(rf) || files.has(rf)) ? 0n : err(E.NOENT); });
+      if (w.err) return err(w.err);
+      if (!mask) return 0n;
+      if ((mask & 2) && m.ro) return err(30);
+      if (m.defaultPerms || conn.noAccess) {
+        if ((mask & 1) && !fuseIsDir(w.at) && !(w.at.mode & 0o111)) return err(E.ACCES);
+        return fuseMayAccess(S, m, w.at, mask & 6) ? 0n : err(E.ACCES);
+      }
+      const ab = fuseBody(8); ab.dv.setUint32(0, mask, true);
+      const r = await fcall(ctx, FUSE_OP.ACCESS, w.nodeid, ab.b);
+      if (r.err === 38) { conn.noAccess = true; return 0n; }
+      return r.err ? err(r.err) : 0n; }
+    case 'readlink': case 'readlinkat': {
+      const lbuf = name === 'readlink' ? a[1] : a[2], llen = name === 'readlink' ? a[2] : a[3];
+      const w = await fuseWalk(ctx, p, false);
+      if (w.err) return err(w.err);
+      if (!fuseIsLnk(w.at)) return err(E.INVAL);
+      const r = await fcall(ctx, FUSE_OP.READLINK, w.nodeid, EMPTY_U8); if (r.err) return err(r.err);
+      const n = Math.min(r.data.length, llen >>> 0); S.wbytes(lbuf, r.data.subarray(0, n)); return BigInt(n); }
+    case 'open': case 'openat': return fuseOpen(ctx, p, name === 'open' ? a[1] : a[2], name === 'open' ? a[2] : a[3]);
+    case 'chdir': {
+      const w = await fuseWalk(ctx, p, true);
+      if (w.redirect) return err(E.NOENT);
+      if (w.err) return err(w.err);
+      if (!fuseIsDir(w.at)) return err(E.NOTDIR);
+      S.cwd.p = p; return 0n; }
+    case 'mkdir': case 'mkdirat': {
+      if (rofs()) return rofs();
+      const pp = await fuseParent(ctx, p); if (pp.err) return err(pp.err);
+      const ex = await fuseLookup(ctx, pp.nodeid, pp.key, pp.name); if (!ex.err) return err(E.EXIST);
+      { const pe = fuseDirWrite(S, m, pp.at); if (pe) return err(pe); }
+      const mode = ((name === 'mkdir' ? a[1] : a[2]) & 0o7777);
+      const mb = fuseBody(8); mb.dv.setUint32(0, mode & ~S.umask, true); mb.dv.setUint32(4, S.umask, true);
+      const r = await fcall(ctx, FUSE_OP.MKDIR, pp.nodeid, fuseCat(mb.b, fuseName(pp.name)));
+      if (r.err) return err(r.err);
+      if (r.data.length >= 128) fuseNoteEntry(conn, pp.key, new DataView(r.data.buffer), 0);
+      conn.attrs.delete(pp.nodeid); return 0n; }
+    case 'mknod': case 'mknodat': {
+      if (rofs()) return rofs();
+      const mode = (name === 'mknod' ? a[1] : a[2]) | 0, fmt = mode & 0o170000;
+      if (fmt === 0o040000) return err(E.PERM);
+      if (![0, 0o100000, 0o010000, 0o020000, 0o060000, 0o140000].includes(fmt)) return err(E.INVAL);
+      if ((fmt === 0o020000 || fmt === 0o060000) && S.cred.euid !== 0) return err(E.PERM);   // CAP_MKNOD
+      const pp = await fuseParent(ctx, p); if (pp.err) return err(pp.err);
+      { const ex = await fuseLookup(ctx, pp.nodeid, pp.key, pp.name); if (!ex.err) return err(E.EXIST); }
+      { const pe = fuseDirWrite(S, m, pp.at); if (pe) return err(pe); }
+      const dev = (fmt === 0o020000 || fmt === 0o060000) ? devTo32((name === 'mknod' ? a[2] : a[3]) ?? 0) : 0;
+      const mb = fuseBody(16); mb.dv.setUint32(0, ((fmt || 0o100000) | (mode & 0o7777 & ~S.umask)) >>> 0, true); mb.dv.setUint32(4, dev, true); mb.dv.setUint32(8, S.umask, true);
+      const r = await fcall(ctx, FUSE_OP.MKNOD, pp.nodeid, fuseCat(mb.b, fuseName(pp.name)));
+      if (r.err) return err(r.err);
+      let nid; if (r.data.length >= 128) nid = fuseNoteEntry(conn, pp.key, new DataView(r.data.buffer), 0);
+      conn.attrs.delete(pp.nodeid); return a.wantNode ? { nodeid: nid } : 0n; }
+    case 'unlink': case 'rmdir': case 'unlinkat': {
+      if (rofs()) return rofs();
+      const dir = name === 'rmdir' || (name === 'unlinkat' && (a[2] & 0x200));
+      const pp = await fuseParent(ctx, p); if (pp.err) return err(pp.err);
+      { const w = await fuseLookup(ctx, pp.nodeid, pp.key, pp.name);
+        if (w.err) return err(w.err);
+        if (!dir && fuseIsDir(w.at)) return err(E.ISDIR);   // unlink of a directory is EISDIR
+        if (dir && !fuseIsDir(w.at)) return err(E.NOTDIR);
+        const pe = fuseDirWrite(S, m, pp.at) || fuseSticky(S, m, pp.at, w.at); if (pe) return err(pe); }
+      const r = await fcall(ctx, dir ? FUSE_OP.RMDIR : FUSE_OP.UNLINK, pp.nodeid, fuseName(pp.name));
+      if (r.err) return err(r.err);
+      const e = conn.entries.get(pp.key); if (e && e.nodeid) conn.attrs.delete(e.nodeid);   // nlink changed
+      fuseEvict(conn, pp.key); conn.attrs.delete(pp.nodeid); return 0n; }
+    case 'rename': case 'renameat': case 'renameat2': {
+      if (rofs()) return rofs();
+      const flags = name === 'renameat2' ? (a[4] >>> 0) : 0;
+      if (p2 === p) return 0n;
+      if (underPath(p2, p)) return err(E.INVAL);
+      const pa = await fuseParent(ctx, p); if (pa.err) return err(pa.err);
+      const pb = await fuseParent(ctx, p2); if (pb.err) return err(pb.err);
+      if (m.defaultPerms) {
+        const sw = await fuseLookup(ctx, pa.nodeid, pa.key, pa.name); if (sw.err) return err(sw.err);
+        const tw = await fuseLookup(ctx, pb.nodeid, pb.key, pb.name);
+        const pe = fuseDirWrite(S, m, pa.at) || fuseDirWrite(S, m, pb.at) || fuseSticky(S, m, pa.at, sw.at) || (!tw.err && fuseSticky(S, m, pb.at, tw.at))
+          || (fuseIsDir(sw.at) && pa.nodeid !== pb.nodeid && !fuseMayAccess(S, m, sw.at, 2) ? E.ACCES : 0);   // moving a directory rewrites its ".."
+        if (pe) return err(pe);
+      }
+      let r;
+      if (flags) {
+        const rb = fuseBody(16); rb.dv.setBigUint64(0, BigInt(pb.nodeid), true); rb.dv.setUint32(8, flags, true);
+        r = await fcall(ctx, FUSE_OP.RENAME2, pa.nodeid, fuseCat(rb.b, fuseName(pa.name, pb.name)));
+      } else {
+        const rb = fuseBody(8); rb.dv.setBigUint64(0, BigInt(pb.nodeid), true);
+        r = await fcall(ctx, FUSE_OP.RENAME, pa.nodeid, fuseCat(rb.b, fuseName(pa.name, pb.name)));
+      }
+      if (r.err) return err(r.err);
+      fuseEvict(conn, pa.key); fuseEvict(conn, pb.key); conn.attrs.delete(pa.nodeid); conn.attrs.delete(pb.nodeid);
+      return 0n; }
+    case 'link': case 'linkat': {
+      if (rofs()) return rofs();
+      const w = await fuseWalk(ctx, p, false); if (w.err) return err(w.err);
+      if (fuseIsDir(w.at)) return err(E.PERM);
+      const pb = await fuseParent(ctx, p2); if (pb.err) return err(pb.err);
+      { const ex = await fuseLookup(ctx, pb.nodeid, pb.key, pb.name); if (!ex.err) return err(E.EXIST); }
+      { const pe = fuseDirWrite(S, m, pb.at); if (pe) return err(pe); }
+      const lb = fuseBody(8); lb.dv.setBigUint64(0, BigInt(w.nodeid), true);
+      const r = await fcall(ctx, FUSE_OP.LINK, pb.nodeid, fuseCat(lb.b, fuseName(pb.name)));
+      if (r.err) return err(r.err);
+      if (r.data.length >= 128) fuseNoteEntry(conn, pb.key, new DataView(r.data.buffer), 0);
+      conn.attrs.delete(w.nodeid); conn.attrs.delete(pb.nodeid); return 0n; }
+    case 'symlink': case 'symlinkat': {
+      if (rofs()) return rofs();
+      const tgt = S.cstr(a[0]);
+      const pp = await fuseParent(ctx, p); if (pp.err) return err(pp.err);
+      { const ex = await fuseLookup(ctx, pp.nodeid, pp.key, pp.name); if (!ex.err) return err(E.EXIST); }
+      { const pe = fuseDirWrite(S, m, pp.at); if (pe) return err(pe); }
+      const r = await fcall(ctx, FUSE_OP.SYMLINK, pp.nodeid, fuseName(pp.name, tgt));
+      if (r.err) return err(r.err);
+      if (r.data.length >= 128) fuseNoteEntry(conn, pp.key, new DataView(r.data.buffer), 0);
+      conn.attrs.delete(pp.nodeid); return 0n; }
+    case 'chmod': case 'fchmodat': case 'chown': case 'lchown': case 'fchownat': case 'truncate': case 'utimes': case 'utimensat': {
+      if (rofs()) return rofs();
+      const w = await fuseWalk(ctx, p, follow);
+      if (w.redirect) return err(E.NOENT);
+      if (w.err) return err(w.err);
+      const set = {};
+      if (name === 'chmod' || name === 'fchmodat') {
+        const pe = fuseModeSet(S, m, w.at, (name === 'chmod' ? a[1] : a[2]) & 0o7777, set); if (pe) return err(pe);
+      } else if (name === 'truncate') {
+        if (fuseIsDir(w.at)) return err(E.ISDIR);
+        if (Number(a[1]) < 0) return err(E.INVAL);
+        if (m.defaultPerms && !fuseMayAccess(S, m, w.at, 2)) return err(E.ACCES);
+        set.size = Number(a[1]);
+      } else if (name === 'utimes' || name === 'utimensat') {
+        const t = fuseTimes(S, name, name === 'utimes' ? a[1] : a[2]); if (t === null) return 0n; if (t.err) return err(t.err);
+        const pe = fuseTimesOk(S, m, w.at, t); if (pe) return err(pe);
+        set.atime = t.atime; set.mtime = t.mtime;
+      } else {
+        const pi = name === 'fchownat' ? 1 : 0;
+        const pe = fuseOwnerSet(S, m, w.at, a[pi + 1] | 0, a[pi + 2] | 0, set); if (pe) return err(pe);
+        if (!Object.keys(set).length) return 0n;
+      }
+      const e2 = await fuseSetattr(ctx, w.nodeid, set); return e2 ? err(e2) : 0n; }
+    case 'statfs': {
+      const w = await fuseWalk(ctx, p, true); if (w.err) return err(w.err);
+      return fuseStatfs(ctx, w.nodeid, a[1]); }
+  }
+  return err(E.NOSYS);
+}
+// utimes / utimensat / futimens times -> { atime, mtime }: each 'now', 'omit' or [sec, nsec];
+// null when both are UTIME_OMIT (nothing to do), { err } for a bad nanosecond count.
+function fuseTimes(S, name, tp) {
+  if (!tp) return { atime: 'now', mtime: 'now' };
+  S.refresh();
+  const tv = name === 'utimes' || name === 'futimesat';
+  const rd = (o) => { const sec = Number(S.r64(o)); if (tv) return [sec, Number(S.r64(o + 8)) * 1000];
+    const ns = S.tsNs(o); if (ns === 0x3fffffff) return 'now'; if (ns === 0x3ffffffe) return 'omit';
+    return ns < 0 || ns > 999999999 ? null : [sec, ns]; };
+  const at = rd(tp), mt = rd(tp + 16);
+  if (at === null || mt === null) return { err: E.INVAL };
+  if (at === 'omit' && mt === 'omit') return null;
+  return { atime: at, mtime: mt };
+}
+// Who may set times (default_permissions; Linux's utimes rules): explicit times -- the owner
+// or root (EPERM); only "now" -- also anyone with write permission (EACCES).
+function fuseTimesOk(S, m, at, t) {
+  if (!m.defaultPerms || S.cred.euid === 0 || at.uid === S.cred.euid) return 0;
+  if (Array.isArray(t.atime) || Array.isArray(t.mtime)) return E.PERM;
+  return fuseMayAccess(S, m, at, 2) ? 0 : E.ACCES;
+}
+// chmod (setattr_prepare): the owner or root; a non-root caller outside the group loses S_ISGID.
+function fuseModeSet(S, m, at, md, set) {
+  if (S.cred.euid !== 0 && at.uid !== S.cred.euid) return E.PERM;
+  if (S.cred.euid !== 0 && !inGroup(S, at.gid)) md &= ~0o2000;
+  set.mode = (at.mode & 0o170000) | md; return 0;
+}
+// chown (chown_ok / chgrp_ok): root anything, the owner its own uid and a group it is in; a
+// non-directory loses S_ISUID, and S_ISGID when group-executable (sent as a mode change in
+// the same SETATTR, as Linux does without handle_killpriv).
+function fuseOwnerSet(S, m, at, u, g, set) {
+  if (m.defaultPerms && S.cred.euid !== 0) {
+    if (u !== -1 && !(at.uid === S.cred.euid && u === at.uid)) return E.PERM;
+    if (g !== -1 && !(at.uid === S.cred.euid && (g === at.gid || inGroup(S, g)))) return E.PERM;
+  }
+  if (u !== -1) set.uid = u; if (g !== -1) set.gid = g;
+  if (!fuseIsDir(at)) { let md = at.mode & 0o7777; if (md & 0o4000) md &= ~0o4000; if ((md & 0o2010) === 0o2010) md &= ~0o2000;
+    if (md !== (at.mode & 0o7777)) set.mode = (at.mode & 0o170000) | md; }
+  return 0;
+}
+async function fuseStatfs(ctx, nodeid, sp) {
+  const r = await fcall(ctx, FUSE_OP.STATFS, nodeid, EMPTY_U8);
+  const S = ctx.S; S.refresh(); S.u8.fill(0, sp, sp + 120);
+  S.i64(sp, 0x65735546n);                      // FUSE_SUPER_MAGIC
+  if (r.err === 38 || (!r.err && r.data.length < 80)) { S.i64(sp + 8, 4096n); S.i64(sp + 64, 255n); S.i64(sp + 72, 4096n); return 0n; }   // ENOSYS: Linux reports zeros
+  if (r.err) return err(r.err);
+  const d = new DataView(r.data.buffer);
+  for (let i = 0; i < 5; i++) S.i64(sp + 16 + 8 * i, d.getBigUint64(8 * i, true));          // blocks bfree bavail files ffree
+  S.i64(sp + 8, BigInt(d.getUint32(40, true))); S.i64(sp + 64, BigInt(d.getUint32(44, true)));
+  S.i64(sp + 72, BigInt(d.getUint32(48, true) || d.getUint32(40, true)));
+  return 0n;
+}
+// open/openat/creat on a FUSE path -> fd.
+async function fuseOpen(ctx, p, flags, mode) {
+  const S = ctx.S, m = ctx.m, conn = ctx.conn;
+  const O_CREAT = 0o100, O_EXCL = 0o200, O_TRUNC = 0o1000, O_APPEND = 0o2000, O_DIRECTORY = 0o200000, O_NOFOLLOW = 0o400000;
+  const ce = !!(flags & 0o2000000), acc = flags & 3;
+  // the flags the daemon sees: the access mode and file status flags (no create/trunc/cloexec bits)
+  const fFlags = flags & ~(O_CREAT | O_EXCL | 0o400 | 0o2000000) & ~((conn.init && (conn.init.flags & FUSE_CAP.ATOMIC_O_TRUNC)) ? 0 : O_TRUNC);
+  let w = await fuseWalk(ctx, p, !(flags & O_NOFOLLOW) && !((flags & O_CREAT) && (flags & O_EXCL)));
+  if (w.redirect) return fuseLegacy(ctx, () => S.openAt(w.redirect, flags, mode));
+  if (!w.err && (flags & O_CREAT) && (flags & O_EXCL)) return err(E.EXIST);
+  if (!w.err && fuseIsLnk(w.at)) return err(EN.LOOP);   // O_NOFOLLOW on a symlink
+  let fh, openFlags = 0, nodeid, key;
+  if (w.err) {
+    if (w.err !== E.NOENT || !(flags & O_CREAT) || w.parent === undefined) return err(w.err);
+    if (m.defaultPerms) { const pa = await fuseGetattr(ctx, w.parent); if (pa.err) return err(pa.err); const pe = fuseDirWrite(S, m, pa.at); if (pe) return err(pe); }
+    if (m.ro) return err(30);
+    const cmode = (0o100000 | ((mode ?? 0o666) & 0o7777 & ~S.umask)) >>> 0;
+    if (!conn.noCreate) {
+      const cb = fuseBody(16); cb.dv.setUint32(0, (fFlags | (flags & (O_CREAT | O_EXCL))) >>> 0, true);   /* CREATE keeps O_CREAT/O_EXCL, as Linux sends them (libfuse passthrough open()s with them) */ cb.dv.setUint32(4, cmode, true); cb.dv.setUint32(8, S.umask, true);
+      const r = await fcall(ctx, FUSE_OP.CREATE, w.parent, fuseCat(cb.b, fuseName(w.name)));
+      if (r.err === 38) conn.noCreate = true;
+      else if (r.err) return err(r.err);
+      else {
+        if (r.data.length < 144) return err(E.IO);
+        const d = new DataView(r.data.buffer);
+        nodeid = fuseNoteEntry(conn, w.key, d, 0); key = w.key;
+        fh = Number(d.getBigUint64(128, true)); openFlags = d.getUint32(136, true);
+        conn.attrs.delete(w.parent);
+      }
+    }
+    if (nodeid === undefined) {                 // no CREATE: MKNOD + OPEN, as Linux falls back
+      const mb = fuseBody(16); mb.dv.setUint32(0, cmode, true); mb.dv.setUint32(8, S.umask, true);
+      const r = await fcall(ctx, FUSE_OP.MKNOD, w.parent, fuseCat(mb.b, fuseName(w.name)));
+      if (r.err) return err(r.err);
+      if (r.data.length < 128) return err(E.IO);
+      nodeid = fuseNoteEntry(conn, w.key, new DataView(r.data.buffer), 0); key = w.key;
+      conn.attrs.delete(w.parent);
+    }
+  } else { nodeid = w.nodeid; key = w.key; }
+  const at = w.at || (await fuseGetattr(ctx, nodeid)).at || { mode: 0o100644 };
+  const isDir = fuseIsDir(at);
+  if (isDir && (acc || (flags & O_TRUNC))) return err(E.ISDIR);
+  if (!isDir && (flags & O_DIRECTORY)) return err(E.NOTDIR);
+  if (m.ro && (acc || (flags & O_TRUNC))) return err(30);
+  if (m.defaultPerms && !w.err && !fuseMayAccess(S, m, at, (acc !== 1 ? 4 : 0) | (acc !== 0 || (flags & O_TRUNC) ? 2 : 0))) return err(E.ACCES);
+  // Special files are the kernel's, not the daemon's (Linux init_special_inode / may_open):
+  // a FIFO is a pipe kept here, a device on a nodev mount is EACCES (else no driver: ENXIO),
+  // a socket node ENXIO.
+  { const fmt = at.mode & 0o170000;
+    if (fmt === 0o020000 || fmt === 0o060000) return err(/(^|,)nodev(,|$)/.test(m.opts) ? E.ACCES : E.NXIO);
+    if (fmt === 0o140000) return err(E.NXIO);
+    if (fmt === 0o010000) {
+      const k = conn.id + ':' + nodeid; let fnode = fuseFifos.get(k); if (!fnode) fuseFifos.set(k, fnode = { fnode: { pipe: null } });
+      if (acc === 1 && (flags & 0o4000) && !(fnode.fnode.pipe && fnode.fnode.pipe.readers > 0)) return err(E.NXIO);
+      const g = S.allocFd(); S.fds.set(g, { ...fifoOpen(fnode, acc), cloexec: ce, nonblock: !!(flags & 0o4000) }); return BigInt(g);
+    } }
+  if (fh === undefined) {
+    const ob = fuseBody(8); ob.dv.setUint32(0, isDir ? (flags & ~(O_CREAT | O_EXCL | O_TRUNC | 0o2000000)) >>> 0 : fFlags >>> 0, true);
+    const r = await fcall(ctx, isDir ? FUSE_OP.OPENDIR : FUSE_OP.OPEN, nodeid, ob.b);
+    if (r.err) return err(r.err);
+    if (r.data.length >= 16) { const d = new DataView(r.data.buffer); fh = Number(d.getBigUint64(0, true)); openFlags = d.getUint32(8, true); } else fh = 0;
+  }
+  const f = fuseOpenFile(ctx, nodeid, key, fh, isDir ? flags : fFlags, isDir, openFlags);
+  if ((flags & O_TRUNC) && !isDir && !(conn.init && (conn.init.flags & FUSE_CAP.ATOMIC_O_TRUNC))) {
+    const e2 = await fuseSetattr(ctx, nodeid, { size: 0, fh });
+    if (e2) { fuseRelease(f, S); return err(e2); }
+  }
+  if ((flags & O_TRUNC) || (flags & O_CREAT)) conn.attrs.delete(nodeid);
+  const g = S.allocFd();
+  S.fds.set(g, { path: p, fuse: f, dir: isDir, off: { v: 0 }, append: !!(flags & O_APPEND), cloexec: ce, acc, nonblock: !!(flags & 0o4000) });
+  return BigInt(g);
+}
+// Syscalls on an fd of a FUSE file or directory.
+async function fuseFdSys(S, name, a, h) {
+  const f = h.fuse, ctx = fuseCtx(S, f.m), conn = f.conn;
+  if (name === 'close') {
+    S.fds.delete(a[0]); S.dirState.delete(a[0]);
+    if (--f.refs > 0) {                         // another fd still refers to it: FLUSH only (Linux flushes on every close)
+      if (!f.dir && !conn.dead && !conn.noFlush) fuseFlush(ctx, f);
+      return 0n; }
+    let fe = 0;
+    if (!f.dir && !conn.dead && !conn.noFlush) fe = await fuseFlush(ctx, f);
+    f.flushed = true;
+    fuseRelease(f, S);                          // RELEASE is not waited for (Linux neither)
+    return fe ? err(fe) : 0n;
+  }
+  if (conn.dead) return err(conn.deadErr);
+  switch (name) {
+    case 'read': case 'pread64': case 'pread': {
+      if (f.dir) return err(E.ISDIR);
+      if (h.acc === 1) return err(E.BADF);
+      const pos = name === 'read' ? h.off.v : Number(a[3]);
+      const b = await fuseReadAt(ctx, f, pos, a[2] >>> 0); if (typeof b === 'number') return err(b);
+      S.wbytes(a[1], b); if (name === 'read') h.off.v += b.length; return BigInt(b.length); }
+    case 'readv': case 'preadv': case 'preadv2': {
+      if (f.dir) return err(E.ISDIR);
+      if (h.acc === 1) return err(E.BADF);
+      const iov = []; let total = 0;
+      for (let i = 0; i < a[2]; i++) { const ip = S.r32(a[1] + i * 8), l = S.r32(a[1] + i * 8 + 4); if (l) { iov.push([ip, l]); total += l; } }
+      const pos = name === 'readv' ? h.off.v : Number(a[3]);
+      const b = await fuseReadAt(ctx, f, pos, total); if (typeof b === 'number') return err(b);
+      let done = 0; for (const [ip, l] of iov) { if (done >= b.length) break; const k = Math.min(l, b.length - done); S.wbytes(ip, b.subarray(done, done + k)); done += k; }
+      if (name === 'readv') h.off.v += b.length; return BigInt(b.length); }
+    case 'write': case 'pwrite64': case 'pwrite': case 'writev': case 'pwritev': case 'pwritev2': {
+      if (f.dir) return err(E.ISDIR);
+      if (h.acc === 0) return err(E.BADF);
+      S.refresh();
+      let bytes;
+      if (name === 'write' || name === 'pwrite64' || name === 'pwrite') { if ((a[2] | 0) < 0) return err(E.INVAL); bytes = S.u8.slice(a[1], a[1] + (a[2] >>> 0)); }
+      else { const parts = []; for (let i = 0; i < a[2]; i++) { const ip = S.r32(a[1] + i * 8), l = S.r32(a[1] + i * 8 + 4); if (l) parts.push(S.u8.slice(ip, ip + l)); } bytes = concatU8(parts); }
+      const positional = name !== 'write' && name !== 'writev';
+      let pos = positional ? Number(a[3]) : h.off.v;
+      if (h.append && !positional) { conn.attrs.delete(f.nodeid); const ga = await fuseGetattr(ctx, f.nodeid, f.fh); if (ga.err) return err(ga.err); pos = ga.at.size; }
+      if (!bytes.length) return 0n;
+      if (S.cred.euid !== 0) {   // a non-root write drops S_ISUID / S_ISGID (Linux, without handle_killpriv: a SETATTR of the mode)
+        const ga = await fuseGetattr(ctx, f.nodeid); if (!ga.err) { const md = ga.at.mode; let k = md;
+          if (k & 0o4000) k &= ~0o4000; if ((k & 0o2010) === 0o2010) k &= ~0o2000;
+          if (k !== md) { const e2 = await fuseSetattr(ctx, f.nodeid, { mode: k, fh: f.fh }); if (e2) return err(e2); } } }
+      const w = await fuseWriteAt(ctx, f, pos, bytes); if (w < 0) return err(-w);
+      if (!positional) h.off.v = pos + w; return BigInt(w); }
+    case 'lseek': {
+      const o = h.off, wh = a[2] | 0;
+      let base;
+      if (wh === 0) base = 0; else if (wh === 1) base = o.v;
+      else if (wh === 2) { conn.attrs.delete(f.nodeid); const ga = await fuseGetattr(ctx, f.nodeid, f.fh); if (ga.err) return err(ga.err); base = ga.at.size; }
+      else return err(E.INVAL);
+      const nv = base + Number(a[1]); if (nv < 0) return err(E.INVAL);
+      o.v = nv; if (f.dir && wh === 0 && nv === 0) S.dirState.delete(a[0]);   // rewinddir
+      return BigInt(nv); }
+    case 'fstat': {
+      const ga = await fuseGetattr(ctx, f.nodeid, f.dir ? undefined : f.fh); if (ga.err) return err(ga.err);
+      S.putStat(a[1], fuseStatObj(f.m, ga.at)); return 0n; }
+    case 'fstatfs': return fuseStatfs(ctx, f.nodeid, a[1]);
+    case 'fchdir': { if (!f.dir) return err(E.NOTDIR); S.cwd.p = h.path; return 0n; }
+    case 'fsync': case 'fdatasync': {
+      if (f.dir ? conn.noFsyncDir : conn.noFsync) return 0n;
+      const fb = fuseBody(16); fb.dv.setBigUint64(0, BigInt(f.fh), true); fb.dv.setUint32(8, name === 'fdatasync' ? 1 : 0, true);
+      const r = await fcall(ctx, f.dir ? FUSE_OP.FSYNCDIR : FUSE_OP.FSYNC, f.nodeid, fb.b);
+      if (r.err === 38) { if (f.dir) conn.noFsyncDir = true; else conn.noFsync = true; return 0n; }
+      return r.err ? err(r.err) : 0n; }
+    case 'ftruncate': {
+      if (f.dir) return err(E.ISDIR);
+      if (h.acc === 0) return err(E.INVAL);
+      const e2 = await fuseSetattr(ctx, f.nodeid, { size: Number(a[1]), fh: f.fh }); return e2 ? err(e2) : 0n; }
+    case 'fallocate': return err(EN.NOTSUP);
+    case 'fchmod': {
+      const ga = await fuseGetattr(ctx, f.nodeid); if (ga.err) return err(ga.err);
+      const set = {}; const pe = fuseModeSet(S, f.m, ga.at, a[1] & 0o7777, set); if (pe) return err(pe);
+      const e2 = await fuseSetattr(ctx, f.nodeid, set); return e2 ? err(e2) : 0n; }
+    case 'fchown': {
+      const ga = await fuseGetattr(ctx, f.nodeid); if (ga.err) return err(ga.err);
+      const set = {}; const pe = fuseOwnerSet(S, f.m, ga.at, a[1] | 0, a[2] | 0, set); if (pe) return err(pe);
+      if (!Object.keys(set).length) return 0n;
+      const e2 = await fuseSetattr(ctx, f.nodeid, set); return e2 ? err(e2) : 0n; }
+    case 'futimens': {
+      const t = fuseTimes(S, 'utimensat', a[2]); if (t === null) return 0n; if (t.err) return err(t.err);
+      const ga = await fuseGetattr(ctx, f.nodeid); if (ga.err) return err(ga.err);
+      const pe = fuseTimesOk(S, f.m, ga.at, t); if (pe) return err(pe);
+      const set = { atime: t.atime, mtime: t.mtime }; if (!f.dir) set.fh = f.fh;
+      const e2 = await fuseSetattr(ctx, f.nodeid, set); return e2 ? err(e2) : 0n; }
+    case 'mmap': {                              // a private copy of the range (no shared mappings of FUSE files)
+      if (f.dir) return err(E.ACCES);
+      const len = a[1] >>> 0, base = S.mmapAlloc(len);
+      const b = await fuseReadAt(ctx, f, Number(a[5]), len); if (typeof b === 'number') return err(b);
+      S.wbytes(base, b); return BigInt(base); }
+    case 'getdents64': return fuseGetdents(ctx, h, a);
+  }
+  return err(E.NOSYS);
+}
+async function fuseFlush(ctx, f) {
+  const fb = fuseBody(24); fb.dv.setBigUint64(0, BigInt(f.fh), true);
+  const r = await fcall(ctx, FUSE_OP.FLUSH, f.nodeid, fb.b);
+  if (r.err === 38) { ctx.conn.noFlush = true; return 0; }
+  return r.err || 0;
+}
+// getdents64 on a FUSE directory: the whole listing is read on the first call (READDIRPLUS,
+// which also primes the name and attribute caches, or READDIR), then handed out in pieces.
+async function fuseGetdents(ctx, h, a) {
+  const S = ctx.S, f = h.fuse, conn = ctx.conn;
+  if (!f.dir) return err(E.NOTDIR);
+  let st = S.dirState.get(a[0]);
+  if (!st) {
+    const ents = []; let off = 0;
+    for (;;) {
+      const plus = !conn.noPlus;
+      const rb = fuseBody(40); rb.dv.setBigUint64(0, BigInt(f.fh), true); rb.dv.setBigUint64(8, BigInt(off), true); rb.dv.setUint32(16, 65536, true);
+      const r = await fcall(ctx, plus ? FUSE_OP.READDIRPLUS : FUSE_OP.READDIR, f.nodeid, rb.b);
+      if (r.err === 38 && plus) { conn.noPlus = true; continue; }
+      if (r.err) { if (!ents.length) return err(r.err); break; }
+      if (!r.data.length) break;
+      const d = new DataView(r.data.buffer); let q = 0, last = off;
+      while (q + (plus ? 152 : 24) <= r.data.length) {
+        const eo = q; if (plus) q += 128;
+        const ino = d.getBigUint64(q, true), doff = Number(d.getBigUint64(q + 8, true)), nl = d.getUint32(q + 16, true), type = d.getUint32(q + 20, true);
+        if (q + 24 + nl > r.data.length) break;
+        const nm = td.decode(r.data.subarray(q + 24, q + 24 + nl));
+        if (plus && nm !== '.' && nm !== '..' && d.getBigUint64(eo, true) !== 0n) fuseNoteEntry(conn, f.key ? f.key + '/' + nm : nm, d, eo);
+        ents.push({ nm, ino, type }); last = doff;
+        q += (24 + nl + 7) & ~7;
+      }
+      if (last === off) break;                  // no progress: the daemon has nothing more
+      off = last;
+      if (ents.length > 1000000) break;
+    }
+    if (!ents.some((e) => e.nm === '.')) ents.unshift({ nm: '.', ino: 1n, type: 4 }, { nm: '..', ino: 1n, type: 4 });
+    st = { ents, pos: 0 }; S.dirState.set(a[0], st);
+  }
+  let off = 0;
+  S.refresh();
+  while (st.pos < st.ents.length) {
+    const e = st.ents[st.pos], nb = te.encode(e.nm), reclen = (19 + nb.length + 1 + 7) & ~7;
+    if (off + reclen > a[2]) break;
+    S.i64(a[1] + off, e.ino || 1n); S.i64(a[1] + off + 8, BigInt(st.pos + 1));
+    S.refresh(); S.dv.setUint16(a[1] + off + 16, reclen, true); S.u8[a[1] + off + 18] = e.type || 0;
+    S.wbytes(a[1] + off + 19, nb); S.u8[a[1] + off + 19 + nb.length] = 0;
+    off += reclen; st.pos++;
+  }
+  if (!off && st.pos < st.ents.length) return err(E.INVAL);   // buffer too small for the next entry
+  return BigInt(off);
+}
 // unlink / rmdir on a resolved path (the bodies of the syscalls; unlinkat shares them).
 function unlinkPath(S, p) {
   pyTreeTouch(p);
   if (isProcPath(p)) return err(E.ACCES);
   // Linux: unlink() of a directory is EISDIR, not ENOENT (Python's os.remove, Git's
   // remove-or-rmdir fallbacks all branch on it).
-  opfsFault(p); if (!files.has(p)) return err(dirs.has(p) ? E.ISDIR : E.NOENT);
+  // (Linux's may_delete order: the name must exist, then write+search on its directory, the
+  // sticky rule, and only then EISDIR.)
+  opfsFault(p); if (!files.has(p) && !dirs.has(p)) return err(E.NOENT);
+  { const pe = mayDeleteIn(S, parentOf(p), nodeAt(p)); if (pe) return err(pe); }
+  if (!files.has(p)) return err(E.ISDIR);
   if (protectedDelete(S, p)) return err(E.PERM);
   const f = files.get(p);
-  if (f.nlinkRef && f.nlinkRef.n > 1) f.nlinkRef.n--;   // one name fewer (st_nlink)
+  // Its last name goes while a process has it open: POSIX keeps the file until the last close,
+  // and the open fds still read and write it (pjdfstest unlink/14; a temp file unlinked at once).
+  // The store copy is deleted now, so its bytes move into this kernel's RAM first, where those
+  // fds find them (the same file object). Read BEFORE anything changes: in the in-process
+  // engine the read can re-run this syscall. (Past ORPHAN_MAX the fds get errors, as before.)
+  let orphan = null;
+  if (f.br !== undefined && !f.pendingFrom && !(f.nlinkRef && f.nlinkRef.n > 1) && f.size <= ORPHAN_MAX && opfsFileInUse(f)) {
+    const b = fileRead(f, 0, f.size); if (!fileIoError && b.length === f.size) orphan = b.slice();
+  }
+  linkDrop(f);   // one name fewer (st_nlink; its last name: open fds see 0); the inode's ctime moves
   if (f.pendingFrom) {                       // a pending link alias: never stored, nothing to delete
     const pl = pendingLinks.get(p); if (pl) { clearTimeout(pl.timer); pendingLinks.delete(p); }
     rmEntry(p); return 0n;
@@ -1676,16 +3138,310 @@ function unlinkPath(S, p) {
     if (heirs.length) linkFlushFrom(f);      // otherwise: copies first, then the ordinary unlink
   }
   if (f.br !== undefined) { const r = opfsPathOp(OFS.UNLINK, f.br); if (r < 0) return BigInt(r); f.brId = 0; }
+  if (orphan) {                              // a RAM file from here on, same inode number
+    f.pino = inoOf(f); delete f.br; f.data = orphan; f.wb = null; f.wbErr = 0; delete f.wbOk; delete f.opfsM;
+    if (f.brRel) { clearTimeout(f.brRel); f.brRel = 0; }
+  }
   rmEntry(p); return 0n;
 }
+const ORPHAN_MAX = 256 << 20;
 function rmdirPath(S, p) {
   pyTreeTouch(p);
   if (isProcPath(p)) return err(E.ACCES);
-  opfsFault(p); if (!dirs.has(p)) return err(E.NOENT);
+  opfsFault(p); if (!dirs.has(p) && !files.has(p)) return err(E.NOENT);
+  { const pe = mayDeleteIn(S, parentOf(p), nodeAt(p)); if (pe) return err(pe); }
+  if (!dirs.has(p)) return err(E.NOTDIR);
+  if (p === '/' || (mountOf(p) || {}).path === p) return err(E2.BUSY);   // a mount point
   if (protectedDelete(S, p)) return err(E.PERM);
   if (dirs.get(p).size) return err(E.NOTEMPTY);
   if (inOpfs(p) && p !== opfsMount) { const r = opfsPathOp(OFS.RMDIR, opfsRel(p)); if (r < 0 && r !== -E.NOENT) return BigInt(r); }
   rmEntry(p); return 0n;
+}
+// ================= Linux path and permission semantics (RAM filesystem) =================
+// What path resolution owes every path syscall before the syscall's own work, in Linux's
+// order (pjdfstest checks each): EFAULT for a path outside the process's memory, ENOENT for
+// "", ENAMETOOLONG for a path of PATH_MAX (4096) bytes or more or a component longer than
+// NAME_MAX (255), then a walk of the components: EACCES where a directory denies search (x)
+// to a non-root caller, ENOTDIR where a non-directory is used as one, ELOOP after 40
+// symlinks (Linux's MAXSYMLINKS; follow() below gave up silently after 8). The walk only
+// ANSWERS errors it is sure of: a missing name, /proc, /dev and FUSE mounts (the daemon or
+// fuseWalk checks there) are left to the syscall. The OPFS workspace is listed as it walks.
+const PATH_MAX = 4096, NAME_MAX = 255, MAXSYMLINKS = 40;
+const E2 = { FAULT: 14, BUSY: 16, MLINK: 31, NAMETOOLONG: 36, LOOP: 40, TXTBSY: 26, FBIG: 27, ROFS: 30 };
+// A directory's owner and permission bits (RAM and OPFS directories keep them in side maps).
+// stat(2) of a RAM / OPFS directory: st_nlink = 2 + its subdirectories (".", its name in the
+// parent, and each child's ".."), as Linux filesystems count.
+function dirStatObj(p) {
+  if (!dirMtimes.has(p)) dirTouch(p);
+  const a = dirAttr(p), kids = dirs.get(p); let n = 2;
+  if (kids) for (const k of kids) if (dirs.has(p === '/' ? '/' + k : p + '/' + k)) n++;
+  const x = dirExact.get(p);
+  return { size: 4096, mode: a.mode, ino: inoOf(p), uid: a.uid, gid: a.gid, nlink: n, mtimeMs: dirMtimes.get(p), ctimeMs: dirCtimes.get(p),
+           atimeMs: dirAtimes.get(p), atimeX: x && x[0], mtimeX: x && x[1] };
+}
+function fileTimes(f) {
+  const x = f.timesX && f.timesX.m === f.mtimeMs ? f.timesX : null;
+  return { mtimeMs: f.mtimeMs, atimeMs: f.atimeMs, ctimeMs: f.ctimeMs, atimeX: x && f.atimeMs === x.a ? x.ax : undefined, mtimeX: x ? x.mx : undefined };
+}
+function fileStatObj(f) {
+  return { ...fileTimes(f), size: f.fnode || f.dev !== undefined || f.sock ? 0 : f.size, mode: f.mode, uid: f.uid ?? 0, gid: f.gid ?? 0, ino: inoOf(f),
+           nlink: f.unlinked ? 0 : f.nlinkRef ? f.nlinkRef.n : 1, rdev: f.rdev || 0 };
+}
+function dirAttr(p) { const ow = dirOwners.get(p); return { uid: ow ? ow.uid : 0, gid: ow ? ow.gid : 0, mode: 0o040000 | (dirModes.has(p) ? dirModes.get(p) : 0o755) }; }
+// rwx for this process (want: r4 w2 x1). Root passes r/w always and x on a directory; x on
+// a file needs some x bit (Linux's CAP_DAC_OVERRIDE rule).
+function credMay(S, o, want) {
+  if (S.cred.euid === 0) return !(want & 1) || (o.mode & 0o170000) === 0o040000 || !!(o.mode & 0o111);
+  const g = S.cred.groups || [];
+  const cls = o.uid === S.cred.euid ? 6 : (o.gid === S.cred.egid || g.includes(o.gid)) ? 3 : 0;
+  return !(want & ~((o.mode >> cls) & 7));
+}
+// ---- inodes at a resolved path (RAM files, RAM/OPFS directories) ----
+// the last component as written ("a/b/." -> "."), before normalizing drops it
+const lastComp = (raw) => { const q = raw.split('/').filter(Boolean); return q.length ? q[q.length - 1] : ''; };
+const parentOf = (p) => p.slice(0, p.lastIndexOf('/')) || '/';
+const baseOf = (p) => p.slice(p.lastIndexOf('/') + 1);
+function nodeAt(p) {
+  if (dirs.has(p)) return { dir: p, ...dirAttr(p) };
+  const f = files.get(p);
+  return f ? { f, uid: f.uid ?? 0, gid: f.gid ?? 0, mode: f.mode } : null;
+}
+function nodeTouchC(n) { if (n.dir !== undefined) dirTouchC(n.dir); else linkCtime(n.f); }
+function nodeSetMode(n, bits) {
+  if (n.dir !== undefined) dirSetMode(n.dir, bits);
+  else for (const g of linkPeers(n.f)) { g.mode = (g.mode & ~0o7777) | (bits & 0o7777); opfsSaveMode(g); }
+  n.mode = (n.mode & ~0o7777) | (bits & 0o7777); nodeTouchC(n);
+}
+function nodeSetOwner(n, uid, gid) {
+  if (n.dir !== undefined) { if (uid === 0 && gid === 0) dirOwners.delete(n.dir); else dirOwners.set(n.dir, { uid, gid }); opfsSaveOwner(n.dir, uid, gid); }
+  else for (const g of linkPeers(n.f)) { g.uid = uid; g.gid = gid; if (g.br !== undefined) opfsSaveOwner(fileAbs(g), uid, gid); }
+  n.uid = uid; n.gid = gid; nodeTouchC(n);
+}
+const inGroup = (S, g) => g === S.cred.egid || (S.cred.groups || []).includes(g);
+// Linux may_create / may_delete for a non-root caller: write and search on the directory;
+// with its sticky bit only the owner of the entry or of the directory may remove or replace
+// it. -> errno or 0. (Root: always allowed. /root directories too: their owners are kept
+// by the bridge, see opfsSaveOwner; the workspace root itself is root's 0755.)
+function mayCreateIn(S, par) {
+  if (S.cred.euid === 0 || !dirs.has(par)) return 0;
+  return credMay(S, dirAttr(par), 3) ? 0 : E.ACCES;
+}
+function mayDeleteIn(S, par, n) {
+  const e = mayCreateIn(S, par); if (e) return e;
+  if (S.cred.euid === 0 || !dirs.has(par)) return 0;
+  const d = dirAttr(par);
+  if ((d.mode & 0o1000) && n && n.uid !== S.cred.euid && d.uid !== S.cred.euid) return E.PERM;
+  return 0;
+}
+// Owner of a new inode in par: the caller's euid, and the directory's group when it is
+// setgid (BSD group semantics; a new subdirectory inherits the setgid bit too).
+// A FIFO, device node or socket: an in-memory node wherever it lives (OPFS stores only bytes),
+// so on /root too it is renamed and linked as the same node, never copied into the store.
+const isSpecialNode = (f) => !!(f && (f.fnode || f.dev !== undefined || f.sock));
+function newOwner(S, par) {
+  const d = dirs.has(par) ? dirAttr(par) : null;
+  return (d && (d.mode & 0o2000)) ? { uid: S.cred.euid, gid: d.gid, sgid: true } : { uid: S.cred.euid, gid: S.cred.egid, sgid: false };
+}
+// The largest file ext4 holds with 4 KiB blocks (16 TiB - 4 KiB): EFBIG past it, as there.
+const MAX_FILE_SIZE = 2 ** 44 - 4096;
+function modeChange(S, n, md) {
+  if (S.cred.euid !== 0 && n.uid !== S.cred.euid) return err(E.PERM);
+  let bits = md & 0o7777;
+  if (S.cred.euid !== 0 && !inGroup(S, n.gid)) bits &= ~0o2000;
+  if (n.f && n.f.sym !== undefined) return 0n;   // (a symlink's own mode never changes on Linux)
+  nodeSetMode(n, bits); return 0n;
+}
+function ownerChange(S, n, u, g) {
+  if (S.cred.euid !== 0) {
+    if (u !== -1 && !(n.uid === S.cred.euid && u === n.uid)) return err(E.PERM);
+    if (g !== -1 && !(n.uid === S.cred.euid && (g === n.gid || inGroup(S, g)))) return err(E.PERM);
+  }
+  nodeSetOwner(n, u !== -1 ? u : n.uid, g !== -1 ? g : n.gid);
+  if (n.dir === undefined && n.f.sym === undefined) {
+    let m = n.f.mode;
+    if (m & 0o4000) m &= ~0o4000;
+    if ((m & 0o2010) === 0o2010) m &= ~0o2000;
+    if (m !== n.f.mode) for (const g of linkPeers(n.f)) { g.mode = m; opfsSaveMode(g); }
+  }
+  return 0n;
+}
+// A write by a caller without CAP_FSETID (non-root) drops S_ISUID, and S_ISGID when the
+// file is group-executable (Linux file_remove_privs): a setuid program edited by someone
+// else stops being one.
+// atime as Linux's default "relatime": a read moves it when it is not newer than the mtime or
+// the ctime, or is a day old (atime used to move only by utimensat, as on a noatime mount).
+function relatime(f) {
+  const now = Date.now(), at = f.atimeMs ?? f.mtimeMs ?? 0;
+  if (at <= (f.mtimeMs ?? 0) || at <= (f.ctimeMs ?? 0) || now - at >= 86400000) f.atimeMs = now;
+}
+function relatimeDir(p) {
+  const now = Date.now(), at = dirAtimes.get(p) ?? dirMtimes.get(p) ?? 0;
+  if (at <= (dirMtimes.get(p) ?? 0) || at <= (dirCtimes.get(p) ?? 0) || now - at >= 86400000) {
+    dirAtimes.set(p, now); const x = dirExact.get(p); if (x && x[0]) dirExact.set(p, [undefined, x[1]]); }
+}
+function killPriv(f) {
+  let m = f.mode; if (m & 0o4000) m &= ~0o4000; if ((m & 0o2010) === 0o2010) m &= ~0o2000;
+  if (m !== f.mode) { for (const g of linkPeers(f)) { g.mode = m; opfsSaveMode(g); } linkCtime(f); }
+}
+function truncFile(f, n) {
+  if (n < 0) return err(E.INVAL);
+  if (n > MAX_FILE_SIZE) return err(E2.FBIG);
+  if (f.fnode || f.dev || f.sock) return err(E.INVAL);
+  if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, n, 0, null); f.ownWrite = true; }
+  else if (f.pages) sparseTrunc(f, n);
+  else if (f.data && n < f.size) f.data.fill(0, n, Math.min(f.size, f.data.length));
+  f.mtimeMs = f.ctimeMs = Date.now();
+  f.size = n; return 0n;
+}
+// ---- AF_UNIX sockets (stream), served inside this kernel ----
+// bind() makes the socket's inode (S_IFSOCK, mode 0777 & ~umask) at its path -- EADDRINUSE
+// when the name exists -- or names it in the abstract namespace (sun_path[0] = 0); listen()
+// hangs a backlog on the inode, connect() finds it by path (write permission on it needed)
+// and the two ends are a socketpair, exactly as loopback TCP (localListeners) is served.
+const unixAbstract = new Map();       // abstract name -> socket node { sockL }
+const fuseFifos = new Map();          // "<FUSE connection>:<nodeid>" -> the pipe behind a FIFO on a FUSE mount
+const unixFuse = new Map();           // "<FUSE connection>:<nodeid>" -> socket node, for sockets on a FUSE mount
+function unixPath(S, sa, len) {
+  S.refresh(); if (len < 2 || S.dv.getUint16(sa, true) !== 1) return { e: E.INVAL };
+  const n = Math.min(len - 2, 108); const b = S.u8.slice(sa + 2, sa + 2 + n);
+  if (n > 0 && b[0] === 0) return { abs: td.decode(b.subarray(1)) };
+  const z = b.indexOf(0); const path = td.decode(z >= 0 ? b.subarray(0, z) : b);
+  if (!path) return { e: E.INVAL };
+  return { path };
+}
+function unixBind(S, h, sa, len) {
+  if (h.sock.unixNode) return err(E.INVAL);
+  const u = unixPath(S, sa, len); if (u.e) return err(u.e);
+  if (u.abs !== undefined) { if (unixAbstract.has(u.abs)) return err(E.ADDRINUSE); const node = { sockL: null }; unixAbstract.set(u.abs, node); h.sock.unixNode = node; h.sock.unixName = '\0' + u.abs; return 0n; }
+  { const pe = pathCheck(S, -100, u.path, false); if (pe) return err(pe); }
+  const p = S.atPath(-100, u.path), par = parentOf(p);
+  if (fuseLive) { const m = mountOf(p); if (m && m.type === 'fuse') return (async () => {   // on a FUSE mount: the daemon makes the inode
+    const r = await fusePathSys(S, 'mknodat', Object.assign([0, 0, 0o140777, 0], { wantNode: true }), m, p, undefined, false);
+    if (typeof r === 'bigint') return r === err(E.EXIST) ? err(E.ADDRINUSE) : r;
+    const node = { sockL: null }; unixFuse.set(m.conn.id + ':' + r.nodeid, node); h.sock.unixNode = node; h.sock.unixName = u.path; return 0n; })(); }
+  opfsFault(par); opfsFault(p);
+  if (!dirs.has(par)) return err(files.has(par) ? E.NOTDIR : E.NOENT);
+  if (files.has(p) || dirs.has(p)) return err(E.ADDRINUSE);
+  { const pe = mayCreateIn(S, par); if (pe) return err(pe); }
+  addFile(p, new Uint8Array(0), 0o140000 | (0o777 & ~S.umask));
+  const nf = files.get(p), ow = newOwner(S, par); nf.uid = ow.uid; nf.gid = ow.gid; nf.sock = true; nf.sockL = null;
+  h.sock.unixNode = nf; h.sock.unixName = u.path; return 0n;
+}
+function unixConnect(S, h, sa, len) {
+  const u = unixPath(S, sa, len); if (u.e) return err(u.e);
+  let node;
+  if (u.abs !== undefined) { node = unixAbstract.get(u.abs); if (!node) return err(E.CONNREFUSED); }
+  else {
+    { const pe = pathCheck(S, -100, u.path, true); if (pe) return err(pe); }
+    const p = S.follow(S.atPath(-100, u.path));
+    if (fuseLive) { const m = mountOf(p); if (m && m.type === 'fuse') return (async () => {
+      const ctx = fuseCtx(S, m), w = await fuseWalk(ctx, p, true); if (w.err) return err(w.err); if (w.redirect) return err(E.CONNREFUSED);
+      if ((w.at.mode & 0o170000) !== 0o140000) return err(E.CONNREFUSED);
+      if (m.defaultPerms && !fuseMayAccess(S, m, w.at, 2)) return err(E.ACCES);
+      const nd = unixFuse.get(m.conn.id + ':' + w.nodeid); return unixJoin(h, nd && nd.sockL); })(); }
+    opfsFault(p);
+    node = files.get(p);
+    if (!node) {   // nothing ever bound it: maybe its server autostarts (the X display)
+      if (autostartKick(autostartFor(null, p))) { S.autoWait = true; return err(E.AGAIN); }
+      return err(dirs.has(p) ? E.CONNREFUSED : E.NOENT); }
+    if (!node.sock) return err(E.CONNREFUSED);
+    if (!credMay(S, { uid: node.uid ?? 0, gid: node.gid ?? 0, mode: node.mode }, 2)) return err(E.ACCES);
+  }
+  return unixJoin(h, node.sockL);
+}
+function unixJoin(h, L) {
+  if (!L) return err(E.CONNREFUSED);
+  const f1 = mkPipe(), f2 = mkPipe();
+  L.backlog.push({ srv: { rd: f1, wr: f2 }, cred: L.cred });   // peer cred for SO_PEERCRED (ssh-agent getpeereid)
+  h.spair = { rd: f2, wr: f1 }; h.peer = L.cred; h.sock.connectedLocal = true;
+  return 0n;
+}
+function pathPtrBad(S, p) { S.refresh(); const a = p >>> 0; return a === 0 || a >= S.u8.length; }
+function pathCheck(S, dirfd, raw, follow) {
+  if (raw === '') return E.NOENT;
+  if (raw.length >= PATH_MAX / 3 && te.encode(raw).length >= PATH_MAX) return E2.NAMETOOLONG;
+  if (raw.length > NAME_MAX / 3) for (const c of raw.split('/')) if (c.length > NAME_MAX / 3 && te.encode(c).length > NAME_MAX) return E2.NAMETOOLONG;
+  if (bindLive) return 0;
+  let cur;
+  if (raw[0] === '/') cur = '/';
+  else if ((dirfd | 0) === -100) cur = S.cwd.p;
+  else { const h = S.fds.get(dirfd | 0); if (!h) return E.BADF;
+    if (h.fuse) return 0;
+    if (!h.dir || h.proc) return h.dir ? 0 : E.NOTDIR;
+    cur = h.path; }
+  const q = raw.split('/').filter(Boolean);
+  if (raw.length > 1 && raw.endsWith('/')) { q.push('.'); follow = true; }   // "x/": x must be a directory (followed)
+  let hops = 0;
+  while (q.length) {
+    const c = q.shift(), last = q.length === 0;
+    if (c === '.') continue;
+    if (c === '..') { cur = cur.slice(0, cur.lastIndexOf('/')) || '/'; continue; }
+    if (cur === '/proc' || cur.startsWith('/proc/') || cur === '/dev' || cur.startsWith('/dev/')) return 0;
+    // /root: list the directory first (cached; the syscall itself faults the same path), then
+    // walk it like RAM -- ENOTDIR through a file, ELOOP, EACCES without search permission
+    // were all answered ENOENT or not at all there.
+    if (inOpfs(cur)) opfsFault(cur);
+    if (!dirs.has(cur)) return 0;
+    if (S.cred.euid !== 0 && !credMay(S, dirAttr(cur), 1)) return E.ACCES;
+    const nxt = cur === '/' ? '/' + c : cur + '/' + c;
+    if (fuseLive) { const m = mountOf(nxt); if (m && m.type === 'fuse') return 0; }
+    if (last && !follow) return 0;
+    const f = files.get(nxt);
+    if (f && f.sym !== undefined) {
+      if (++hops > MAXSYMLINKS) return E2.LOOP;
+      if (f.sym === '') return E.NOENT;
+      if (f.sym[0] === '/') cur = '/';
+      q.unshift(...f.sym.split('/').filter(Boolean));
+      if (f.sym.length > 1 && f.sym.endsWith('/') && last) q.push('.');
+      continue;
+    }
+    if (f) { if (!last) return E.NOTDIR; return 0; }
+    if (!dirs.has(nxt)) return 0;   // missing: the syscall answers (ENOENT, or creates it)
+    cur = nxt;
+  }
+  return 0;
+}
+// Which syscalls take which paths: [dirfd arg (null = AT_FDCWD), path arg, follow the final
+// component (true/false, or the AT_* flags arg and the bit that says follow / nofollow)].
+const PATH_ARGS = {
+  open: [[null, 0, 'open']], openat: [[0, 1, 'openat']], creat: [[null, 0, true]],
+  stat: [[null, 0, true]], lstat: [[null, 0, false]], newfstatat: [[0, 1, ['nofollow', 3]]], statx: [[0, 1, ['nofollow', 2]]],
+  access: [[null, 0, true]], faccessat: [[0, 1, true]], faccessat2: [[0, 1, ['nofollow', 3]]],
+  readlink: [[null, 0, false]], readlinkat: [[0, 1, false]],
+  unlink: [[null, 0, false]], rmdir: [[null, 0, false]], unlinkat: [[0, 1, false]],
+  mknod: [[null, 0, false]], mknodat: [[0, 1, false]], mkdir: [[null, 0, false]], mkdirat: [[0, 1, false]],
+  chdir: [[null, 0, true]], chmod: [[null, 0, true]], fchmodat: [[0, 1, true]],
+  chown: [[null, 0, true]], lchown: [[null, 0, false]], fchownat: [[0, 1, ['nofollow', 4]]],
+  truncate: [[null, 0, true]], truncate64: [[null, 0, true]], utimes: [[null, 0, true]], futimesat: [[0, 1, true]], utimensat: [[0, 1, ['nofollow', 3]]],
+  statfs: [[null, 0, true]], symlink: [[null, 1, false]], symlinkat: [[1, 2, false]],
+  rename: [[null, 0, false], [null, 1, false]], renameat: [[0, 1, false], [2, 3, false]], renameat2: [[0, 1, false], [2, 3, false]],
+  link: [[null, 0, false], [null, 1, false]], linkat: [[0, 1, ['follow', 4]], [2, 3, false]],
+};
+// -> errno or 0, before the syscall runs
+function sysPathCheck(S, name, a) {
+  const spec = PATH_ARGS[name]; if (!spec) return 0;
+  // "." / ".." as the last component, before any filesystem (FUSE included) sees the call:
+  // rmdir -> EINVAL / ENOTEMPTY, rename -> EBUSY (Linux's do_rmdir / do_renameat2)
+  if (name === 'rmdir' || (name === 'unlinkat' && (a[2] & 0x200)) || name.startsWith('rename')) {
+    for (const [, pi] of spec) { if (pathPtrBad(S, a[pi])) return E2.FAULT; const lc = lastComp(S.cstr(a[pi]));
+      if (lc === '.' || lc === '..') return name.startsWith('rename') ? E2.BUSY : lc === '.' ? E.INVAL : E.NOTEMPTY; }
+  }
+  for (const [di, pi, fl] of spec) {
+    const ptr = a[pi];
+    if (name === 'utimensat' && !ptr) return 0;                 // futimens: the fd itself
+    if (pathPtrBad(S, ptr)) return E2.FAULT;
+    const raw = S.cstr(ptr);
+    if (raw === '' && Array.isArray(fl) && (a[fl[1]] & 0x1000)) continue;   // AT_EMPTY_PATH
+    let follow = fl;
+    if (fl === 'open' || fl === 'openat') { const flags = a[fl === 'open' ? 1 : 2] | 0; follow = !(flags & 0o400000) && !((flags & 0o300) === 0o300); }
+    else if (Array.isArray(fl)) follow = fl[0] === 'follow' ? !!(a[fl[1]] & 0x400) : !(a[fl[1]] & 0x100);
+    if (name === 'symlink' || name === 'symlinkat') {          // the target is stored, not walked: only its length counts
+      const tp = a[0]; if (pathPtrBad(S, tp)) return E2.FAULT;
+      const t = S.cstr(tp); if (t.length >= PATH_MAX / 3 && te.encode(t).length >= PATH_MAX) return E2.NAMETOOLONG; }
+    const e = pathCheck(S, di === null ? -100 : a[di], raw, follow);
+    if (e) return e;
+  }
+  return 0;
 }
 function addZombie(pid, parent, pgid) {
   if (!parent || procs.get(parent.pid) !== parent) return;
@@ -1706,7 +3462,7 @@ function postSignal(P, sig) {
   const w = P.sig.waiters; P.sig.waiters = []; for (const f of w) f('sig');
 }
 function signalPgrp(pgid, sig) { let n = 0; for (const P of procs.values()) if (P.pgid === pgid) { postSignal(P, sig); n++; } return n; }
-// a child just STOPPED (job control): the parent must learn about it — SIGCHLD plus a
+// a child just STOPPED (job control): the parent must learn about it â€” SIGCHLD plus a
 // wake of its suspended wait4(WUNTRACED), exactly like on exit. Without this, ^Z left
 // the shell asleep in waitpid forever (it is only woken when a child *exits*).
 function notifyStopped(child) {
@@ -1732,7 +3488,7 @@ function pipeRead(fifo, n) {
 // output was drawn from that column -- the "staircase" `ls` after a walios: warning.
 // Translate the way the pty would, and start on a fresh line.
 // stdout/stderr bytes -> text with a streaming decoder per fd: a UTF-8 character split across
-// two write() calls (× → é...) came out as two U+FFFD before (run_walios output, 2026-11-10).
+// two write() calls (Ã— â†’ Ã©...) came out as two U+FFFD before (run_walios output, 2026-11-10).
 const _stdDec = new Map();
 function stdDec(fd) { let d = _stdDec.get(fd); if (!d) _stdDec.set(fd, d = new TextDecoder()); return d; }
 function post(s, fd) {
@@ -1786,28 +3542,57 @@ function hostcallReply(kid, reply) {
 // ---- WISP socket bridge: a sibling wisp-worker (spawned by the page) owns the
 // WebSocket; we share a SAB with it (set via the 'wisp-sab' message). ----
 let wisp = null, wispSab = null;
+// The kernel thread waits (Atomics.wait) for every WISP op it sends: how many, and how long it
+// was blocked, per op -- the 'kstats' reply carries it (a host can tell a kernel that is busy
+// waiting on its socket bridge from one that is busy running guests).
+const wispStat = { calls: 0, ms: 0, maxMs: 0, op: {}, fast: 0 };
+function wispStatAdd(op, ms) {
+  wispStat.calls++; wispStat.ms += ms; if (ms > wispStat.maxMs) wispStat.maxMs = ms;
+  const o = wispStat.op[op] || (wispStat.op[op] = { n: 0, ms: 0 }); o.n++; o.ms += ms;
+}
 function initWisp() {
   if (wisp) return wisp;
   if (wispPort) {
     // SEND/SENDTO answer their length at once (the worker buffers towards the relay);
     // CLOSE answers 0. Everything else carries an answer the kernel needs.
     // POLL probes answer 0 (nothing to read) and PINGPOLL -11 (EAGAIN: still in flight) until a reply lands.
-    const br = portBridge(wispPort, 'wisp', { 2: (a0, a1) => a1, 7: (a0, a1) => a1, 4: 0 }, { 5: 0, 12: -11 });
-    wisp = { call: br.call, port: true, OP: { CONNECT: 1, SEND: 2, RECV: 3, CLOSE: 4, POLL: 5, UDP: 6, SENDTO: 7, RECVFROM: 8, LISTEN: 10, ACCEPT: 11, PING: 9, PINGPOLL: 12 } };
+    const br = portBridge(wispPort, 'wisp', { 2: (a0, a1) => a1, 7: (a0, a1) => a1, 4: 0, 13: 0, 14: 0 }, { 5: 0, 12: -11 });
+    wisp = { call: br.call, port: true, OP: { CONNECT: 1, SEND: 2, RECV: 3, CLOSE: 4, POLL: 5, UDP: 6, SENDTO: 7, RECVFROM: 8, LISTEN: 10, ACCEPT: 11, PING: 9, PINGPOLL: 12, SERIALCFG: 13, SIGNALS: 14, SERIALLIST: 15 } };
     return wisp;
   }
   if (!wispSab) { post('[host] no WISP bridge (sockets unavailable)\n', 2); return { call: () => ({ res: -38, data: new Uint8Array(0) }), OP: {} }; }
   const sab = wispSab;
-  const ctl = new Int32Array(sab, 0, 8), wdata = new Uint8Array(sab, 32);
+  // A host that sized the SAB for it (32 + 64 KB + RBYTES) gets wisp-worker.js's readiness
+  // table at the tail: poll() on a socket then reads [id, state] there instead of waiting on a
+  // POLL round trip, which stopped this whole kernel thread for each socket polled (Go's
+  // netpoller polls every armed socket every 10 ms: ~2000 round trips/s, a third of the
+  // kernel's time, with 32 rclone listings open). Unknown slot -> the round trip, as before.
+  // Only when the worker has written the table's magic: an older wisp-worker.js given the big SAB
+  // uses all of it as its window, and a 64 KB window here would cut its larger reads short.
+  const RBYTES = 8 + 512 * 8, hasReady = sab.byteLength >= 32 + 65536 + RBYTES && Atomics.load(new Int32Array(sab, sab.byteLength - RBYTES, 2), 0) === 0x57524459;
+  const ctl = new Int32Array(sab, 0, 8), wdata = new Uint8Array(sab, 32, hasReady ? sab.byteLength - 32 - RBYTES : sab.byteLength - 32);
+  const rdy = hasReady ? new Int32Array(sab, sab.byteLength - RBYTES, RBYTES / 4) : null;
+  const fastPoll = (id) => {
+    if (!rdy || id <= 0 || Atomics.load(rdy, 0) !== 0x57524459) return -1;
+    const i = 2 + (id % 512) * 2;
+    if (Atomics.load(rdy, i) !== id) return -1;
+    const v = Atomics.load(rdy, i + 1);
+    return Atomics.load(rdy, i) === id ? v : -1;
+  };
   const call = (op, a0, a1, a2, bytes) => {
+    if (op === 5) { const v = fastPoll(a0); if (v >= 0) { wispStat.fast++; return { res: v, aux: 0, data: wdata }; } }
+    // never past the data window (a write() bigger than it threw a RangeError out of the
+    // syscall): a stream socket takes a partial write, the caller sends the rest
+    if (op === 2 && bytes && bytes.length > wdata.length) { bytes = bytes.subarray(0, wdata.length); a1 = bytes.length; }
     if (bytes) wdata.set(bytes, 0);
     ctl[2] = op; ctl[3] = a0 | 0; ctl[4] = a1 | 0; ctl[5] = a2 | 0;
-    const prev = Atomics.load(ctl, 1);
+    const prev = Atomics.load(ctl, 1), t0 = performance.now();
     Atomics.add(ctl, 0, 1); Atomics.notify(ctl, 0);
     while (Atomics.load(ctl, 1) === prev) Atomics.wait(ctl, 1, prev);
+    wispStatAdd(op, performance.now() - t0);
     return { res: ctl[6], aux: ctl[7], data: wdata };
   };
-  wisp = { call, OP: { CONNECT: 1, SEND: 2, RECV: 3, CLOSE: 4, POLL: 5, UDP: 6, SENDTO: 7, RECVFROM: 8, LISTEN: 10, ACCEPT: 11, PING: 9, PINGPOLL: 12 } };
+  wisp = { call, OP: { CONNECT: 1, SEND: 2, RECV: 3, CLOSE: 4, POLL: 5, UDP: 6, SENDTO: 7, RECVFROM: 8, LISTEN: 10, ACCEPT: 11, PING: 9, PINGPOLL: 12, SERIALCFG: 13, SIGNALS: 14, SERIALLIST: 15 } };
   return wisp;
 }
 function readSockaddr(S, p) { S.refresh();
@@ -1836,7 +3621,7 @@ function writeSockaddr(S, p, d) { S.refresh(); S.u8.fill(0, p, p + 16);
 function inetChecksum(b) { let s = 0; for (let i = 0; i + 1 < b.length; i += 2) s += (b[i] << 8) | b[i + 1];
   if (b.length & 1) s += b[b.length - 1] << 8; while (s >> 16) s = (s & 0xffff) + (s >> 16); return (~s) & 0xffff; }
 // Build the ICMP echo REPLY the guest's ping expects: echo the request's id/seq and
-// data (so its RTT timestamp round-trips), and — for a SOCK_RAW socket — prepend a
+// data (so its RTT timestamp round-trips), and â€” for a SOCK_RAW socket â€” prepend a
 // minimal IPv4 header with the pinged host as source (ping reads ihl then the ICMP).
 function buildIcmpReply(pg) { const data = pg.data || new Uint8Array(0);
   const icmp = new Uint8Array(8 + data.length);
@@ -1919,7 +3704,7 @@ class Process {
         else post('[host] wasi: fd 3 is already open, so no "/" preopen could be installed -- this program cannot open files by path\n', 2);
       } }
     this.cwd = { p: cwd || '/' };
-    this.pid = nextPid++;
+    this.pid = allocPid();
     this.startMs = Date.now();       // /proc/<pid>/stat starttime (execve keeps the old one: startProcess)
     this.heapBrk = 0;
     this.dlHandles = [];             // dlopen()'d side modules (wasm dynamic linking)
@@ -2165,6 +3950,7 @@ class Process {
     if (h.sock && h.sock.local && h.sock.listener) return h.sock.local.backlog.length > 0;
     if (h.pty !== undefined) { const p = ptys.get(h.pty); return h.master ? p.toMaster.length > 0 : (p.toSlave.length > 0 || !!p.slaveEof); }
     if (h.tfd) { this.pollTfd(h.tfd); return h.tfd.count > 0; }
+    if (h.fusedev) return h.fusedev.q.length > 0 || h.fusedev.ended;
     if (h.sock && h.sock.icmp) { const pg = h.sock.ping;
       if (pg && pg.status === null) { const pk = initWisp().call(initWisp().OP.PINGPOLL, pg.id, 0, 0);
         if (pk.res === 0) pg.status = 0; else if (pk.res !== -11) pg.status = pk.res; }
@@ -2202,9 +3988,9 @@ class Process {
     return { rd, wr, tmo, commit };
   }
   allocFd() { let g = 0; while (this.fds.has(g)) g++; return g; } // POSIX lowest-free fd
-  bumpFifo(h) { if (h && h.fifo) { if (h.end === 'w') h.fifo.writers++; else if (h.end === 'r') { h.fifo.readers++; if (h.alsoW) h.fifo.writers++; } } else if (h && h.spair) { h.spair.wr.writers++; h.spair.rd.readers++; } }
+  bumpFifo(h) { if (h && h.fifo) { if (h.end === 'w') h.fifo.writers++; else if (h.end === 'r') { h.fifo.readers++; if (h.alsoW) h.fifo.writers++; } } else if (h && h.spair) { h.spair.wr.writers++; h.spair.rd.readers++; } else if (h && (h.fusedev || h.fuse)) fuseFdRetain(h); }
   refresh() { const buf = this.memory.buffer; if (this.membuf !== buf || (this.u8 && this.u8.byteLength !== buf.byteLength)) { this.membuf = buf; this.u8 = new Uint8Array(buf); this.dv = new DataView(buf); } }
-  cstr(p) { this.refresh(); let e = p; while (this.u8[e] !== 0) e++; return td.decode(this.u8.slice(p, e)); }
+  cstr(p) { this.refresh(); const u = this.u8, n = u.length; p >>>= 0; let e = p; while (e < n && u[e] !== 0) e++; return td.decode(u.slice(p, e)); }   // (stops at the end of memory: a bad pointer is not an endless loop)
   wbytes(p, b) { this.refresh(); this.u8.set(b, p); }
   wstr(p, s, max) { const b = te.encode(s); const n = max ? Math.min(b.length, max - 1) : b.length; this.wbytes(p, b.subarray(0, n)); this.u8[p + n] = 0; return n; }
   // argv/env strings: bytes, not UTF-8 (bdec/benc)
@@ -2219,13 +4005,21 @@ class Process {
   // Element i of a long[] (musl passes select/ppoll/itimer/rusage times as long[]), and a
   // timespec's tv_nsec: a long after the 64-bit tv_sec, whose other half is ILP32 padding.
   get L() { return this.ilp32 ? 4 : 8; }
+  // LP64 processes (wali.abi "lp64": Go's linux/wasm, which uses linux/amd64's struct
+  // layouts) keep pointers and size_t in 8-byte struct slots; C binaries use 4.
+  get P() { return this.lp64 ? 8 : 4; }
+  rP(p) { this.refresh(); return this.lp64 ? Number(this.dv.getBigUint64(p, true)) : this.r32(p); }
+  wP(p, v) { this.refresh(); if (this.lp64) this.dv.setBigUint64(p, BigInt(v), true); else this.i32(p, v); }
+  iovAt(base, i) { const P = this.P; return [this.rP(base + i * 2 * P), this.rP(base + i * 2 * P + P)]; }   // iovec[i] -> [base, len]
+  // msghdr: name, namelen, iov, iovlen, control, controllen, flags; cmsghdr header size
+  get msg() { return this.lp64 ? { name: 0, namelen: 8, iov: 16, iovlen: 24 } : { name: 0, namelen: 4, iov: 8, iovlen: 12 }; }
   rLong(p, i = 0) { this.refresh(); return this.ilp32 ? this.dv.getInt32(p + 4 * i, true) : Number(this.dv.getBigInt64(p + 8 * i, true)); }
   wLong(p, i, v) { this.refresh(); if (this.ilp32) this.dv.setInt32(p + 4 * i, Number(v), true); else this.dv.setBigInt64(p + 8 * i, BigInt(v), true); }
   tsNs(p) { return this.rLong(p + 8); }
   // struct msghdr / cmsghdr: 64-bit long pads msg_iovlen and msg_controllen to 8 bytes and the
   // cmsghdr header to 16; ILP32 has neither pad.
-  get msgCtl() { return this.ilp32 ? { ctl: 16, ctllen: 20, flags: 24, hdr: 12 } : { ctl: 20, ctllen: 24, flags: 32, hdr: 16 }; }
-  rPtrArray(p) { const out = []; for (;;) { const q = this.r32(p); if (!q) break; out.push(this.cstrB(q)); p += 4; } return out; }
+  get msgCtl() { return this.lp64 ? { ctl: 32, ctllen: 40, flags: 48, hdr: 16 } : this.ilp32 ? { ctl: 16, ctllen: 20, flags: 24, hdr: 12 } : { ctl: 20, ctllen: 24, flags: 32, hdr: 16 }; }
+  rPtrArray(p) { const out = []; for (;;) { const q = this.rP(p); if (!q) break; out.push(this.cstrB(q)); p += this.P; } return out; }
   // A syscall's path, with symlinks in its PARENT components resolved (the last one is left for
   // the caller: open/stat follow it, lstat/unlink/rename/mkdir do not) -- what Linux does for
   // every path argument. mkdir/unlink/rmdir/rename took the path literally, so `mkdir
@@ -2235,7 +4029,8 @@ class Process {
     let p;
     if (s.startsWith('/')) p = norm(s, '/');
     else if ((dirfd | 0) === -100) p = norm(s, this.cwd.p);
-    else { const h = this.fds.get(dirfd); p = norm(s, h && h.path && dirs.has(h.path) ? h.path : this.cwd.p); }
+    else { const h = this.fds.get(dirfd); p = norm(s, h && h.path && (dirs.has(h.path) || (h.fuse && h.fuse.dir)) ? h.path : this.cwd.p); }
+    if (bindLive) p = bindXlate(p);
     // A trailing slash names the DIRECTORY, so a final symlink is followed even by lstat
     // (POSIX path resolution): `stat link/`, `ls -ld link/` see the directory.
     if (s.length > 1 && s.endsWith('/')) return this.follow(p);
@@ -2270,6 +4065,98 @@ class Process {
     this.refresh();
     this.mmapLive.set(base, need);
     return base;
+  }
+  // ---- mmap at an address (MAP_FIXED, MAP_FIXED_NOREPLACE, hints) ----
+  // Linear memory has three kinds of bytes: live mappings (mmapLive), free mapping space
+  // (mmapFree, plus everything past the current end of memory, up to the module's maximum), and
+  // the rest -- the binary's data, its stack, brk, side modules -- which a hint or
+  // MAP_FIXED_NOREPLACE must treat as taken. MAP_FIXED takes the range whatever it holds, as on
+  // Linux (it replaces mappings; clobbering the program's own data is the program's business).
+  // Addresses are byte-exact; lengths round up to 4 KB (Linux's page).
+  mmapRangeFree(addr, end) {
+    this.refresh();
+    const size = this.membuf.byteLength, fl = this.mmapFree;
+    let pos = addr;
+    while (pos < end) {
+      if (pos >= size) return this.memory.buffer.byteLength + (end - pos) <= this.mmapMaxBytes();
+      let lo = 0, hi = fl.length - 1, hit = null;
+      while (lo <= hi) { const mid = (lo + hi) >> 1, b = fl[mid]; if (pos < b.base) hi = mid - 1; else if (pos >= b.base + b.len) lo = mid + 1; else { hit = b; break; } }
+      if (!hit) return false;
+      pos = hit.base + hit.len;
+    }
+    return true;
+  }
+  mmapMaxBytes() {
+    if (this._mmapMax === undefined) {
+      let pages = 65536;   // 4 GB: wasm32's ceiling when the module states no maximum
+      const lim = modSharedMem.get(this.modKey); if (lim && lim.maximum) pages = lim.maximum;
+      this._mmapMax = pages * PAGE;
+    }
+    return this._mmapMax;
+  }
+  // Make [addr, end) a live mapping: grow memory to cover it, take it out of the free list and
+  // out of any live mapping it overlaps (those are split, as munmap would), zero it.
+  // false = beyond the module's maximum memory.
+  mmapClaim(addr, end) {
+    this.refresh();
+    const size = this.membuf.byteLength;
+    if (end > size) {
+      const pages = Math.ceil((end - size) / PAGE);
+      if (size + pages * PAGE > this.mmapMaxBytes()) return false;
+      try { this.memory.grow(pages); } catch (_) { return false; }
+      this.refresh();
+      // the new memory past the range (and before it, when the address was a hint past the end)
+      // is free mapping space
+      const nsize = this.membuf.byteLength;
+      if (addr > size) this.mmapFreeAdd(size, addr - size);
+      if (nsize > end) this.mmapFreeAdd(end, nsize - end);
+    }
+    // out of the free list
+    const fl = this.mmapFree, out = [];
+    for (const b of fl) {
+      const be = b.base + b.len;
+      if (be <= addr || b.base >= end) { out.push(b); continue; }
+      if (b.base < addr) out.push({ base: b.base, len: addr - b.base });
+      if (be > end) out.push({ base: end, len: be - end });
+    }
+    this.mmapFree = out;
+    // out of overlapping live mappings
+    for (const [b, l] of [...this.mmapLive]) {
+      const be = b + l;
+      if (be <= addr || b >= end) continue;
+      this.mmapLive.delete(b);
+      if (b < addr) this.mmapLive.set(b, addr - b);
+      if (be > end) this.mmapLive.set(end, be - end);
+    }
+    this.mmapLive.set(addr, end - addr);
+    this.refresh(); this.u8.fill(0, addr, end);
+    return true;
+  }
+  mmapFreeAdd(base, len) {
+    if (len <= 0) return;
+    const fl = this.mmapFree;
+    let lo = 0, hi = fl.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (fl[mid].base < base) lo = mid + 1; else hi = mid; }
+    fl.splice(lo, 0, { base, len });
+    if (lo + 1 < fl.length && fl[lo].base + fl[lo].len === fl[lo + 1].base) { fl[lo].len += fl[lo + 1].len; fl.splice(lo + 1, 1); }
+    if (lo > 0 && fl[lo - 1].base + fl[lo - 1].len === fl[lo].base) { fl[lo - 1].len += fl[lo].len; fl.splice(lo, 1); }
+  }
+  mmapLiveOverlaps(addr, end) { for (const [b, l] of this.mmapLive) if (b < end && b + l > addr) return true; return false; }
+  // mmap(addr, len, prot, flags, fd, off) -> base or -errno
+  mmapDo(addr, len, flags) {
+    const FIXED = 0x10, NOREPLACE = 0x100000;
+    const need = Math.ceil(len / 4096) * 4096, end = addr + need;
+    if (flags & (FIXED | NOREPLACE)) {
+      if (addr % 4096) return -E.INVAL;
+      if (end > 0x100000000) return -E.NOMEM;
+      if ((flags & NOREPLACE) && !(flags & FIXED)) {
+        if (!this.mmapRangeFree(addr, end)) return -E.EXIST;
+      }
+      return this.mmapClaim(addr, end) ? addr : -E.NOMEM;
+    }
+    // a hint: honoured when the page-aligned range is free mapping space
+    if (addr && !(addr % 4096) && end <= 0x100000000 && this.mmapRangeFree(addr, end) && this.mmapClaim(addr, end)) return addr;
+    return this.mmapAlloc(len);
   }
   mmapRelease(base, len) {
     const n = Math.max(PAGE, Math.ceil(len / PAGE) * PAGE), end = base + n;
@@ -2308,12 +4195,12 @@ class Process {
       const exp = this.inst.exports, table = exp.__indirect_function_table;
       let memBase = 0;
       if (info.memsize > 0) {
-        // honor the module's required data alignment (dylink memalign, log2) — malloc only gives 16B;
+        // honor the module's required data alignment (dylink memalign, log2) â€” malloc only gives 16B;
         // over-allocate + round up so higher-aligned statics (SIMD/64B) land correctly.
         const align = 1 << (info.memalign || 0);
         // Take the region the way the host's own mmap does (grow at the end of
         // linear memory) instead of calling the guest's malloc. A guest call made from
-        // THIS JS frame can park — musl's malloc drops into an mmap/brk syscall — and
+        // THIS JS frame can park â€” musl's malloc drops into an mmap/brk syscall â€” and
         // that is why dlopen failed for EVERY C extension in the browser while working
         // in the node host (asyncify).
         // memory.grow is a pure JS-side operation, and `case 'mmap'` allocates with
@@ -2421,19 +4308,25 @@ class Process {
   }
   putStat(p, o) {
     this.refresh(); this.u8.fill(0, p, p + 144);
-    this.i64(p, BigInt(o.dev || 1)); this.i64(p + 8, BigInt(o.ino || 1)); this.i64(p + 16, BigInt(o.nlink || 1));
+    this.i64(p, BigInt(o.dev || 1)); this.i64(p + 8, BigInt(o.ino || 1)); this.i64(p + 16, BigInt(o.nlink ?? 1));
     this.i32(p + 24, o.mode); this.i32(p + 28, o.uid ?? 1000); this.i32(p + 32, o.gid ?? 1000);
     this.i64(p + 40, BigInt(o.rdev || 0));
     this.i64(p + 48, BigInt(o.size)); this.i64(p + 56, 4096n); this.i64(p + 64, BigInt(Math.ceil(o.size / 512)));
-    const t = (off, ms) => { this.i64(p + off, BigInt(Math.floor(ms / 1000))); this.i64(p + off + 8, BigInt(Math.floor((ms % 1000) * 1e6))); };
-    { const mt = o.mtimeMs ?? Date.now(); t(72, mt); t(88, mt); t(104, mt); }   // ?? not ||: mtime 0 (the epoch, `touch -d @0`, git chmtime =0) is a time, not "unknown"
+    const t = (off, ms) => { const s = Math.floor(ms / 1000); this.i64(p + off, BigInt(s)); this.i64(p + off + 8, BigInt(Math.min(999999999, Math.round((ms - s * 1000) * 1e6)))); };
+    const tx = (off, x) => { this.i64(p + off, BigInt(x[0])); this.i64(p + off + 8, BigInt(x[1])); };
+    // ?? not ||: mtime 0 (the epoch, `touch -d @0`, git chmtime =0) is a time, not "unknown".
+    // atime and ctime default to the mtime; X = the exact [sec, nsec] utimensat set.
+    { const mt = o.mtimeMs ?? Date.now();
+      if (o.atimeX) tx(72, o.atimeX); else t(72, o.atimeMs ?? mt);
+      if (o.mtimeX) tx(88, o.mtimeX); else t(88, mt);
+      t(104, o.ctimeMs ?? mt); }
   }
   followDir(p) {         // resolve symlinks in the parent components only (lstat semantics)
     const i = p.lastIndexOf('/');
     return i <= 0 ? p : this.follow(p.slice(0, i)) + p.slice(i);
   }
-  follow(p, depth = 0) { // resolve symlinks (parents + final component), max 8 hops
-    if (depth > 8) return p;
+  follow(p, depth = 0) { // resolve symlinks (parents + final component), max 40 hops (Linux's MAXSYMLINKS; pathCheck answers ELOOP past it)
+    if (depth > 40) return p;
     const segs = p.split('/').filter(Boolean); let cur = '';
     for (let i = 0; i < segs.length; i++) {
       cur += '/' + segs[i];
@@ -2464,6 +4357,8 @@ class Process {
     if (path2 === '/proc/self/exe') { this.putStat(sp, { size: 1, mode: 0o100755 }); return 0n; }
     if (path2 === '/dev/hostcall') { this.putStat(sp, { size: 0, mode: 0o020666 }); return 0n; }   // so `[ -e /dev/hostcall ]` and os.path.exists() say yes
     if (path2 === '/dev/walios-snapshot') { this.putStat(sp, { size: 0, mode: 0o020222 }); return 0n; }
+    if (path2 === '/dev/fuse') { this.putStat(sp, { size: 0, mode: 0o020666, rdev: (10 << 8) | 229 }); return 0n; }
+    { const com = serialDevOf(path2); if (com) { if (!serialHas(com)) return err(E.NOENT); this.putStat(sp, { size: 0, mode: 0o020660 }); return 0n; } }
     if (isProcPath(path2)) {
       const n = procNode(this, path2, followLinks);
       if (!n) return err(E.NOENT);
@@ -2474,13 +4369,12 @@ class Process {
     // the OPFS fault-in has to happen on the resolved path -- `ls /files/` stats each
     // entry as /files/<name> with lstat, which used to miss everything behind the link.
     path2 = followLinks ? this.follow(path2) : this.followDir(path2);
-    opfsFault(path2);
-    if (dirs.has(path2)) { if (!dirMtimes.has(path2)) dirTouch(path2); const ow = dirOwners.get(path2);
-      this.putStat(sp, { size: 4096, mode: 0o040000 | (dirModes.has(path2) ? dirModes.get(path2) : 0o755), ino: inoOf(path2), mtimeMs: dirMtimes.get(path2), uid: ow ? ow.uid : 0, gid: ow ? ow.gid : 0 }); return 0n; }
+    opfsFault(path2, false);
+    if (dirs.has(path2)) { this.putStat(sp, dirStatObj(path2)); return 0n; }
     let f = files.get(path2); if (!f) return err(E.NOENT);
-    if (f.sym !== undefined) { this.putStat(sp, { size: f.sym.length, mode: 0o120777, ino: inoOf(f), mtimeMs: f.mtimeMs, uid: f.uid ?? 0, gid: f.gid ?? 0 }); return 0n; }
+    if (f.sym !== undefined) { this.putStat(sp, { ...fileTimes(f), size: te.encode(f.sym).length, mode: 0o120777, ino: inoOf(f), uid: f.uid ?? 0, gid: f.gid ?? 0, nlink: f.nlinkRef ? f.nlinkRef.n : 1 }); return 0n; }
     if (f.mtimeDirty) { opfsSettleMtime(f, path2); f = files.get(path2) || f; }
-    this.putStat(sp, { size: f.size, mode: f.mode, mtimeMs: f.mtimeMs, uid: f.uid ?? 0, gid: f.gid ?? 0, ino: inoOf(f), nlink: f.nlinkRef ? f.nlinkRef.n : 1 });
+    this.putStat(sp, fileStatObj(f));
     return 0n;
   }
   openAt(path2, flags, mode) {
@@ -2491,6 +4385,15 @@ class Process {
     opfsFault(path2);
     if (path2 === '/dev/ptmx') { const id = newPty(); const g = this.allocFd(); this.fds.set(g, { pty: id, master: true, cloexec: ce }); return BigInt(g); }
     if (path2 === '/dev/null') { const g = this.allocFd(); this.fds.set(g, { devnull: true, cloexec: ce }); return BigInt(g); }
+    // /dev/fuse: each open is a new FUSE connection, handed to mount(2) as fd=N (see FUSE)
+    if (path2 === '/dev/fuse') { const g = this.allocFd(); this.fds.set(g, { fusedev: new FuseConn(), cloexec: ce, nonblock: !!(flags & 0o4000) }); return BigInt(g); }
+    { const com = serialDevOf(path2); if (com) {   // serial port (desktop app): a WISP stream to COM<N+1>
+      if (!serialHas(com)) return err(E.NOENT);
+      const br = initWisp(); const spec = te.encode(`${com}|0|S`);
+      const r = br.call(br.OP.CONNECT, spec.length, 0, 0, spec); if (r.res < 0) return BigInt(r.res);
+      const nb = !!(flags & 0o4000), g = this.allocFd();
+      this.fds.set(g, { sock: { id: r.res, serial: com, termios: serialTermios(), nonblock: nb }, cloexec: ce, nonblock: nb, path: path2 });
+      return BigInt(g); } }
     // /dev/stdin, /dev/stdout, /dev/stderr: open() them and you get a DUP of that fd, which
     // is what Linux gives you (they are symlinks into /proc/self/fd). Shell and build glue
     // leans on them constantly -- `cmd > /dev/stdout`, `... < /dev/stdin`, and the
@@ -2525,7 +4428,7 @@ class Process {
     if (path2 === '/dev/walios-snapshot') { const g = this.allocFd(); this.fds.set(g, { snapdev: true, cloexec: ce }); return BigInt(g); }
     if (path2 === '/dev/urandom' || path2 === '/dev/random' || path2 === '/dev/hwrng') { const g = this.allocFd(); this.fds.set(g, { devrandom: true, cloexec: ce }); return BigInt(g); }
     // /dev/tty = the process's CONTROLLING terminal. ssh (and sudo, passwd, git) read
-    // prompts here, NOT from stdin — so without this an unknown-host "yes/no" or a
+    // prompts here, NOT from stdin â€” so without this an unknown-host "yes/no" or a
     // password prompt can't be answered and the tool fails outright.
     if (path2 === '/dev/tty') { let ptyId = this.ctty;
       if (ptyId === undefined) for (const fd of [0, 1, 2]) { const h0 = this.fds.get(fd); if (h0 && h0.pty !== undefined) { ptyId = h0.pty; break; } }
@@ -2558,7 +4461,9 @@ class Process {
     // A directory opened for writing (or truncated) is EISDIR on Linux; it opened as a directory
     // fd, so the write silently went nowhere -- git format-patch "wrote" a cover letter onto a
     // directory and exited 0 (t4014).
-    if (dirs.has(path2) && ((flags & 3) || (flags & O_TRUNC))) return err(E.ISDIR);
+    if (dirs.has(path2) && (flags & O_CREAT) && (flags & O_EXCL)) return err(E.EXIST);
+    if (dirs.has(path2) && ((flags & 3) || (flags & (O_TRUNC | O_CREAT)))) return err(E.ISDIR);
+    if (dirs.has(path2) && this.cred.euid !== 0 && !credMay(this, dirAttr(path2), 4)) return err(E.ACCES);   // reading a directory needs r
     if (dirs.has(path2)) { const g = this.allocFd(); this.fds.set(g, { path: path2, dir: true, cloexec: ce }); return BigInt(g); }
     if (flags & O_DIRECTORY) {   // POSIX: a MISSING dir is ENOENT, not ENOTDIR (git index-pack scans objects/XX and treats ENOTDIR as fatal)
       if (files.has(path2)) return err(E.NOTDIR);                                   // path exists as a file
@@ -2568,10 +4473,14 @@ class Process {
     path2 = this.follow(path2);
     let f = files.get(path2);
     if (f && pendingLinks.size && (f.pendingFrom || (flags & 3) || (flags & O_TRUNC))) { linkFlushPath(path2); f = files.get(path2); }
-    if (f && f.sym === undefined) {   // existing regular file: enforce rw bits
-      const acc = flags & 3, want = (acc !== 1 ? 4 : 0) | (acc !== 0 ? 2 : 0);
-      if (!this.mayAccess(f, want)) return err(E.ACCES);
+    if (f && (flags & O_CREAT) && (flags & O_EXCL)) return err(E.EXIST);   // before any permission check, as Linux
+    if (f && f.sym === undefined) {   // existing file: enforce rw bits (O_TRUNC needs w even with O_RDONLY)
+      const acc = flags & 3, want = (acc !== 1 ? 4 : 0) | (acc !== 0 ? 2 : 0) | ((flags & O_TRUNC) ? 2 : 0);
+      if (!credMay(this, { uid: f.uid ?? 0, gid: f.gid ?? 0, mode: f.mode }, want)) return err(E.ACCES);
     }
+    if (f && (f.dev || f.sock)) return err(E.NXIO);   // a device node with no driver / a socket node
+    // O_WRONLY|O_NONBLOCK on a FIFO nobody reads: ENXIO (it would otherwise wait for a reader)
+    if (f && f.fnode && (flags & 3) === 1 && (flags & 0o4000) && !(f.fnode.pipe && f.fnode.pipe.readers > 0)) return err(E.NXIO);
     if (f && f.fnode) {               // a named pipe: an end of its shared pipe (see fifoOpen)
       const g = this.allocFd();
       this.fds.set(g, { ...fifoOpen(f, flags & 3), cloexec: ce, nonblock: !!(flags & 0o4000) });
@@ -2582,10 +4491,13 @@ class Process {
       // The parent directory must exist: O_CREAT makes the file, never its directories (addFile
       // would mkdir -p them). mkstemp("nodir/tXXXXXX") succeeded instead of ENOENT (t0070).
       { const par = path2.slice(0, path2.lastIndexOf('/')) || '/';   // (opfsFault(path2) above has listed it)
-        if (!dirs.has(par)) return err(files.has(par) ? E.NOTDIR : E.NOENT); }
-      addFile(path2, new Uint8Array(0), 0o100000 | ((mode || 0o666) & ~this.umask & 0o7777));
+        if (!dirs.has(par)) return err(files.has(par) ? E.NOTDIR : E.NOENT);
+        const pe = mayCreateIn(this, par); if (pe) return err(pe); }
+      // (mode 0 is mode 0: open(O_CREAT, 0) makes a file nobody may open again -- `|| 0o666`
+      // gave it rw-rw-rw-. The new file is the caller's: setgid parent -> the parent's group.)
+      addFile(path2, new Uint8Array(0), 0o100000 | ((mode ?? 0o666) & ~this.umask & 0o7777));
       f = files.get(path2);
-      f.uid = this.cred.euid; f.gid = this.cred.egid;
+      { const ow = newOwner(this, parentOf(path2)); f.uid = ow.uid; f.gid = ow.gid; if (ow.uid || ow.gid) opfsSaveOwner(path2, ow.uid, ow.gid); }
       // In the in-process engine the bridge create below restarts this syscall (NeedAsync);
       // the replay must not find the entry added just above, or O_CREAT|O_EXCL (mutool's
       // output, mkstemp) fails EEXIST on its own file: take it back before the restart.
@@ -2600,13 +4512,13 @@ class Process {
         if ((f.mode & 0o7777) !== (OPFS_DEFAULT_MODE & 0o7777)) opfsSaveMode(f); }   // ...and so does a 0600 asked for at create (ssh-keygen)
     } else if ((flags & O_CREAT) && (flags & O_EXCL)) return err(E.EXIST);
     if (flags & O_TRUNC) {
-      if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, 0, 0, null); f.ownWrite = true; f.mtimeMs = Date.now(); }
-      else f.data = new Uint8Array(0);
+      if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, 0, 0, null); f.ownWrite = true; f.mtimeMs = f.ctimeMs = Date.now(); }
+      else { f.data = new Uint8Array(0); f.mtimeMs = f.ctimeMs = Date.now(); }
       f.size = 0;
     }
     const g = this.allocFd();
     // `off` is a shared cell (the POSIX "open file description" offset). dup/dup2/F_DUPFD and
-    // fork copy the handle with `{...h}`, which copies `off` BY REFERENCE — so all those fds
+    // fork copy the handle with `{...h}`, which copies `off` BY REFERENCE â€” so all those fds
     // share ONE file offset. Storing the offset as a bare number would give each a private copy,
     // which corrupts `{ echo a; cmd|cmd; echo b; } > file` (forked writers clobber each other).
     this.fds.set(g, { path: path2, file: f, off: { v: (flags & O_APPEND) ? f.size : 0 }, append: !!(flags & O_APPEND), cloexec: ce, acc: flags & 3 });
@@ -2624,7 +4536,7 @@ class Process {
     const ctx = this.childStack.pop();
     // The child branch ran on a COPY of the fd table, with a ref taken on every pipe
     // end it inherited (see sys 'fork'). An exec HANDS that copy to the new image,
-    // which releases it when it finishes — but a child that merely EXITS was dropping
+    // which releases it when it finishes â€” but a child that merely EXITS was dropping
     // the copy on the floor, so each pipe end kept a phantom writer for ever and the
     // reader never saw EOF. That is why `git clone ... | tail` hung: git forks
     // children that exit without exec'ing, and every one of them left the pipe to
@@ -2647,9 +4559,13 @@ class Process {
 
   sys(name, a) {
     const S = this;
+    if (PATH_ARGS[name]) { const pe = sysPathCheck(S, name, a); if (pe) return err(pe); }
+    // FUSE: a syscall on a FUSE mount or file is answered with a promise (fuseRoute)
+    if (fuseLive) { const fr = fuseRoute(S, name, a); if (fr !== undefined) return fr; }
     switch (name) {
       case 'read': {
         const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
+        if (h.fusedev) { const m = fuseDevRead(h.fusedev, a[2] >>> 0); if (typeof m === 'number') return err(m); S.wbytes(a[1], m); return BigInt(m.length); }
         if (h.file && h.acc === 1) return err(E.BADF);   // O_WRONLY
         if (h.std !== undefined) { if (h.std !== 0) return err(E.BADF);
           const b = drainStdinAsync(a[2]); if (b === null) return h.nonblock ? err(E.AGAIN) : 0n; S.wbytes(a[1], b); return BigInt(b.length); }
@@ -2662,21 +4578,29 @@ class Process {
         if (h.tfd) { const t = h.tfd; // timerfd: 8-byte expiration count (a blocking read waits in sysAsync)
           if (!t.count) return err(E.AGAIN);
           if (a[2] < 8) return err(E.INVAL);
-          S.i64(a[1], BigInt(t.count)); t.count = 0; return 8n; }
+          S.i64(a[1], BigInt(t.sem ? 1 : t.count)); t.count = t.sem ? t.count - 1 : 0; return 8n; }
         if (h.pty !== undefined) { const p = ptys.get(h.pty); const q = h.master ? p.toMaster : p.toSlave;
           if (!q.length) {
             if (!h.master && p.slaveEof) { p.slaveEof--; return 0n; } // ^D on an empty line = EOF
             return S.sigDelivered ? err(E.INTR) : err(E.AGAIN); } // ^C at this boundary reads as EINTR
           const k = Math.min(q.length, a[2]); S.wbytes(a[1], Uint8Array.from(q.splice(0, k))); return BigInt(k); }
+        if (h.sock && h.sock.udp && h.sock.lq && (h.sock.lq.pkts.length || !h.sock.wispUsed)) { const d = h.sock.lq.pkts.shift(); if (!d) return err(E.AGAIN);
+          const k = Math.min(d.data.length, a[2]); S.wbytes(a[1], d.data.subarray(0, k)); return BigInt(k); }
         if (h.sock) { const br = initWisp(); if (h.sock.nonblock) { const pk = br.call(br.OP.POLL, h.sock.id, 0, 0); if (pk.res <= 0) return err(E.AGAIN); } const r = br.call(h.sock.udp ? br.OP.RECVFROM : br.OP.RECV, h.sock.id, a[2], 0); if (r.res <= 0) return BigInt(r.res); S.wbytes(a[1], r.data.subarray(0, r.res)); return BigInt(r.res); }
         if (h.dir) return err(E.ISDIR);
         if (!h.file) return err(E.BADF);
-        const b = fileRead(h.file, h.off.v, a[2]); { const ie = ioFailed(); if (ie) return err(ie); } S.wbytes(a[1], b); h.off.v += b.length; return BigInt(b.length);
+        const b = fileRead(h.file, h.off.v, a[2]); { const ie = ioFailed(); if (ie) return err(ie); } S.wbytes(a[1], b); h.off.v += b.length; relatime(h.file); return BigInt(b.length);
       }
       case 'write': { if ((a[2] | 0) < 0) return err(E.INVAL); // guard: negative size must not slice from the end
         const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         if (h.file && h.acc === 0) return err(E.BADF);   // O_RDONLY: was written anyway
         S.refresh();
+        if (h.fusedev) { const r = fuseDevWrite(h.fusedev, S.u8.slice(a[1], a[1] + a[2])); return BigInt(r); }
+        if (h.tfd && h.tfd.efd) { // eventfd: an 8-byte value added to the counter, which wakes its readers
+          if ((a[2] | 0) < 8) return err(E.INVAL);
+          const v = Number(S.dv.getBigUint64(a[1], true)); if (v >= 2 ** 53) return err(E.INVAL);
+          h.tfd.count += v; if (v) { const w = h.tfd.waiters; h.tfd.waiters = []; for (const f of w) f('ev'); }
+          return 8n; }
         if (h.std !== undefined) { const sfd = h.std === 0 ? 1 : h.std; post(stdDec(sfd).decode(S.u8.slice(a[1], a[1] + a[2]), { stream: true }), sfd); return BigInt(a[2]); }
         if (h.snapdev) { const why = pySnapCapture(S, a[0], td.decode(S.u8.slice(a[1], a[1] + a[2]))); if (why) { if (pySnapDebug(S)) post('[snapshot] refused: ' + why + '\n', 2); return err(E.INVAL); } return BigInt(a[2]); }
         if (h.fifo) { if (fifoNoReader(h.fifo)) { postSignal(S, SIG.PIPE); return err(E.PIPE); } // no reader will ever come back: SIGPIPE (dfl kills) + EPIPE
@@ -2686,7 +4610,7 @@ class Process {
           // own pipeline.
           if (a[2] === 0) return 0n;
           h.fifo.chunks.push(S.u8.slice(a[1], a[1] + a[2])); wakePipe(h.fifo); return BigInt(a[2]); }
-        if (h.spair) { if (h.spair.wr.readers <= 0) { postSignal(S, SIG.PIPE); return err(E.PIPE); } // peer end closed
+        if (h.spair) { if (h.spair.wr.readers <= 0 || h.spair.wr.shut) { postSignal(S, SIG.PIPE); return err(E.PIPE); } // peer end closed, or we shut down writing
           if (a[2] === 0) return 0n;                                   // same rule as the pipe above
           h.spair.wr.chunks.push(S.u8.slice(a[1], a[1] + a[2])); wakePipe(h.spair.wr); return BigInt(a[2]); }
         if (h.devnull) return BigInt(a[2]);
@@ -2695,13 +4619,28 @@ class Process {
         if (h.hostcall) { hostcallWrite(h.hostcall, S.u8.slice(a[1], a[1] + a[2])); return BigInt(a[2]); }
         if (h.devrandom) return BigInt(a[2]);
         if (h.pty !== undefined) { const p = ptys.get(h.pty); const b = S.u8.slice(a[1], a[1] + a[2]); if (h.master) ptyMasterWrite(p, b); else ptySlaveWrite(p, b); return BigInt(a[2]); }
+        // write() on a CONNECTED UDP socket is a datagram to its connect() address (Go's
+        // resolver does exactly this); OP.SEND is the TCP stream op and failed with EPIPE.
+        if (h.sock && h.sock.udp && h.sock.dest && isLoopDest(h.sock.dest.ip)) return udpSendLocal(h, h.sock.dest, S.u8.slice(a[1], a[1] + a[2]));
+        if (h.sock && h.sock.udp) { if (!h.sock.dest) return err(E.DESTADDRREQ || 89); h.sock.wispUsed = true; const br = initWisp(); const payload = S.u8.slice(a[1], a[1] + a[2]);
+          const addr = te.encode(`${h.sock.dest.ip}|${h.sock.dest.port}`); const packed = new Uint8Array(payload.length + addr.length); packed.set(payload, 0); packed.set(addr, payload.length);
+          h.sock.lastDest = h.sock.dest; const r = br.call(br.OP.SENDTO, h.sock.id, payload.length, addr.length, packed); return BigInt(r.res); }
         if (h.sock) { const br = initWisp(); const r = br.call(br.OP.SEND, h.sock.id, a[2], 0, S.u8.slice(a[1], a[1] + a[2])); return BigInt(r.res); }
         if (!h.file) return err(E.BADF);
+        if (S.cred.euid !== 0) killPriv(h.file);
         const w = fileWrite(h.file, h.append ? h.file.size : h.off.v, S.u8.slice(a[1], a[1] + a[2])); { const ie = ioFailed(); if (ie) return err(ie); } h.off.v += w; return BigInt(w);
       }
-      case 'writev': { let t = 0n; for (let i = 0; i < a[2]; i++) { const p = S.r32(a[1] + i * 8), l = S.r32(a[1] + i * 8 + 4); if (!l) continue; const r = S.sys('write', [a[0], p, l]); if (r < 0n) return t > 0n ? t : r; t += r; } return t; }
-      case 'readv': {
+      case 'writev': {
+        { const h = S.fds.get(a[0]); if (h && h.fusedev) {   // one reply, gathered from the iovecs (libfuse writes header + payload); iovAt keeps it correct for LP64 Go daemons (rclone) too
+          const parts = []; for (let i = 0; i < a[2]; i++) { const [p, l] = S.iovAt(a[1], i); if (l) parts.push(S.u8.slice(p, p + l)); }
+          return BigInt(fuseDevWrite(h.fusedev, concatU8(parts))); } }
+        let t = 0n; for (let i = 0; i < a[2]; i++) { const [p, l] = S.iovAt(a[1], i); if (!l) continue; const r = S.sys('write', [a[0], p, l]); if (r < 0n) return t > 0n ? t : r; t += r; } return t; }      case 'readv': {
         { const h0 = S.fds.get(a[0]); if (h0 && h0.file && h0.acc === 1) return err(E.BADF); }   // O_WRONLY
+        { const h = S.fds.get(a[0]); if (h && h.fusedev) {   // one request, scattered over the iovecs
+          const iov = []; let total = 0; for (let i = 0; i < a[2]; i++) { const [p, l] = S.iovAt(a[1], i); if (l) { iov.push([p, l]); total += l; } }
+          const m = fuseDevRead(h.fusedev, total); if (typeof m === 'number') return err(m);
+          let done = 0; for (const [p, l] of iov) { if (done >= m.length) break; const k = Math.min(l, m.length - done); S.wbytes(p, m.subarray(done, done + k)); done += k; }
+          return BigInt(m.length); } }
         // A regular file is read in ONE fileRead for all the buffers, then scattered: the
         // per-buffer loop below moved the offset and wrote guest memory after the first
         // buffer, and in the in-process engine the second buffer's bridge read restarts the
@@ -2711,46 +4650,57 @@ class Process {
         { const h = S.fds.get(a[0]);
           if (h && h.file && !h.dir && h.std === undefined && !h.fifo && !h.spair && !h.sock && h.pty === undefined && !h.hostcall && !h.tfd && !h.devnull && !h.devzero && !h.devrandom) {
             const iov = []; let total = 0;
-            for (let i = 0; i < a[2]; i++) { const p = S.r32(a[1] + i * 8), l = S.r32(a[1] + i * 8 + 4); if (l) { iov.push([p, l]); total += l; } }
+            for (let i = 0; i < a[2]; i++) { const [p, l] = S.iovAt(a[1], i); if (l) { iov.push([p, l]); total += l; } }
             const b = fileRead(h.file, h.off.v, total); { const ie = ioFailed(); if (ie) return err(ie); }
             let done = 0;
             for (const [p, l] of iov) { if (done >= b.length) break; const k = Math.min(l, b.length - done); S.wbytes(p, b.subarray(done, done + k)); done += k; }
-            h.off.v += b.length; return BigInt(b.length);
+            h.off.v += b.length; relatime(h.file); return BigInt(b.length);
           } }
-        let t = 0n; for (let i = 0; i < a[2]; i++) { const p = S.r32(a[1] + i * 8), l = S.r32(a[1] + i * 8 + 4); if (!l) continue; const r = S.sys('read', [a[0], p, l]); if (r < 0n) return t > 0n ? t : r; t += r; if (Number(r) < l) break; } return t; }
+        let t = 0n; for (let i = 0; i < a[2]; i++) { const [p, l] = S.iovAt(a[1], i); if (!l) continue; const r = S.sys('read', [a[0], p, l]); if (r < 0n) return t > 0n ? t : r; t += r; if (Number(r) < l) break; } return t; }
       case 'pread64': case 'pread': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF); if (!h.file) return err(E.SPIPE); if (h.acc === 1) return err(E.BADF);
-        const b = fileRead(h.file, Number(a[3]), a[2]); { const ie = ioFailed(); if (ie) return err(ie); } S.wbytes(a[1], b); return BigInt(b.length); }   // positional read, does NOT move the fd offset (git reads packs this way)
+        const b = fileRead(h.file, Number(a[3]), a[2]); { const ie = ioFailed(); if (ie) return err(ie); } S.wbytes(a[1], b); relatime(h.file); return BigInt(b.length); }   // positional read, does NOT move the fd offset (git reads packs this way)
       case 'pwrite64': case 'pwrite': { const h = S.fds.get(a[0]); if (!h || !h.file || h.acc === 0) return err(E.BADF);
+        if (S.cred.euid !== 0) killPriv(h.file);
         const w = fileWrite(h.file, Number(a[3]), S.u8.slice(a[1], a[1] + a[2])); { const ie = ioFailed(); if (ie) return err(ie); } return BigInt(w); }   // a failed write was a silent 0
       case 'open': return S.openAt(S.atPath(-100, S.cstr(a[0])), a[1], a[2]);
       case 'openat': return S.openAt(S.atPath(a[0], S.cstr(a[1])), a[2], a[3]);
       case 'close': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
+        if (h.fusedev || h.fuse) { S.fds.delete(a[0]); S.dirState.delete(a[0]); fuseFdDrop(h); return 0n; }
         if (h.fifo) { fifoDrop(h); if (h.alsoW) fifoDrop({ fifo: h.fifo, end: 'w' }); S.fds.delete(a[0]); return 0n; }
         if (h.spair) { if (--h.spair.wr.writers <= 0) wakePipe(h.spair.wr); h.spair.rd.readers--; S.fds.delete(a[0]); return 0n; }
         if (h.tfd) { if (h.tfd.to) clearTimeout(h.tfd.to); const w = h.tfd.waiters; h.tfd.waiters = []; for (const f of w) f('t'); S.fds.delete(a[0]); return 0n; }
-        // a dup'd/forked socket fd shares ONE wisp stream — only an unshared close may
+        // a dup'd/forked socket fd shares ONE wisp stream â€” only an unshared close may
         // tear it down, or a child's close_range kills the parent's live connection.
         // Closing a local listener frees the port, or the next bind of it would get a
         // (this time genuine) EADDRINUSE from a listener nobody can reach any more.
+        if (h.sock && h.sock.unix && h.sock.listener && !h.shared && h.sock.unixNode && h.sock.unixNode.sockL === h.sock.local) h.sock.unixNode.sockL = null;
         if (h.sock && h.sock.local && h.sock.listener && !h.shared
             && localListeners.get(h.sock.local.port) === h.sock.local) localListeners.delete(h.sock.local.port);
         else if (h.sock && h.sock.listener) { S.fds.delete(a[0]); listenerSweepSoon(); }   // shared: free it once nobody holds it
+        if (h.sock && h.sock.lq && !h.shared && localUdp.get(h.sock.lqPort) === h.sock.lq) localUdp.delete(h.sock.lqPort);
         if (h.sock && h.sock.id && !h.shared) initWisp().call(initWisp().OP.CLOSE, h.sock.id, 0, 0);
         S.fds.delete(a[0]); S.dirState.delete(a[0]);
         if (h.file && lockTab.has(h.file)) { const f0 = h.file, me = S.selfPid, ofd = h.off;
           lockDrop((f, l) => f === f0 && ((l.kind === 'posix' && l.owner === me) || (l.kind !== 'posix' && l.owner === ofd && !ofdLive(ofd)))); }
         if (h.file && h.file.brId) opfsMaybeRelease(h.file);   // last fd gone -> give the OPFS lock back
+        if (h.file && h.file.br !== undefined && (h.file.wb || h.file.wbErr)) {   // held writes go now; a failure is close()'s error
+          wbFlush(h.file); const late = wbTake(h.file); if (late < 0) return err(ioErrno(late)); }
         return 0n; }
       case 'lseek': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
-        if (h.std !== undefined || h.fifo || h.sock || h.pty !== undefined || h.devnull || h.devrandom || h.devzero) return err(E.SPIPE);
+        // /dev/null, /dev/zero and /dev/random seek to 0 on Linux (ssh appends to a known_hosts
+        // of /dev/null: "Failed to add terminating newline ... Invalid seek")
+        if (h.devnull || h.devrandom || h.devzero) return 0n;
+        if (h.std !== undefined || h.fifo || h.sock || h.pty !== undefined || h.fusedev) return err(E.SPIPE);
         const size = h.file ? h.file.size : 0; const o = (h.off ??= { v: 0 });
         o.v = a[2] === 0 ? Number(a[1]) : a[2] === 1 ? o.v + Number(a[1]) : size + Number(a[1]);
         return BigInt(o.v); }
       case 'fstat': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         if (h.pty !== undefined) { S.putStat(a[1], ptyStatObj(h.pty, h.master)); return 0n; }
         if (h.devnull) { S.putStat(a[1], { size: 0, mode: 0o020620 }); return 0n; }
+        if (h.fusedev) { S.putStat(a[1], { size: 0, mode: 0o020666, rdev: (10 << 8) | 229 }); return 0n; }
         if (h.devzero) { S.putStat(a[1], { size: 0, mode: 0o020666 }); return 0n; }
         if (h.devrandom) { S.putStat(a[1], { size: 0, mode: 0o020666 }); return 0n; }
+        if (h.sock && h.sock.serial) { S.putStat(a[1], { size: 0, mode: 0o020660 }); return 0n; }   // serial port: a character device
         if (h.std !== undefined || h.fifo || h.sock || h.spair) { S.putStat(a[1], { size: 0, mode: (h.fifo || h.sock || h.spair) ? 0o010600 : 0o020620 }); return 0n; }
         if (h.exe) { S.putStat(a[1], { size: 1, mode: 0o100755 }); return 0n; }
         // An open OPFS-backed file: stat THE FILE (not whatever its path names now) with its
@@ -2762,9 +4712,12 @@ class Process {
           // current: skip the round trip. Only an fd whose size is older asks again.
           if (f.mtimeDirty) opfsSettleMtime(f, h.path);
           if (id && !(Date.now() - (f.sizeAt || 0) < 25)) { const r = initOpfs().call(OFS.STAT, id, 0, 0, null); if (r.res >= 0) { const ab = auxBig(r); if (ab > 0) { f.size = ab - 1; f.sizeAt = Date.now(); } } }
-          S.putStat(a[1], { size: f.size, mode: f.mode, mtimeMs: f.mtimeMs, uid: f.uid ?? 0, gid: f.gid ?? 0, ino: inoOf(f), nlink: f.nlinkRef ? f.nlinkRef.n : 1 });
+          S.putStat(a[1], fileStatObj(f));
           return 0n;
         }
+        // An open RAM file: stat THE FILE, not its path -- renamed or unlinked since, the path
+        // names something else or nothing (an unlinked file reports st_nlink 0).
+        if (h.file && !h.dir && h.file.br === undefined && !isProcPath(h.path || '')) { S.putStat(a[1], fileStatObj(h.file)); return 0n; }
         return S.statPath(h.path, a[1]); }
       case 'stat': case 'lstat': { const p = S.atPath(-100, S.cstr(a[0])); let m;
         if (p === '/dev/ptmx') { S.putStat(a[1], ptyStatObj(0, true)); return 0n; }
@@ -2791,10 +4744,10 @@ class Process {
           return (!want || S.mayAccess(f, want)) ? 0n : err(E.ACCES);
         }
         if (p === '/dev/null' || p === '/dev/tty' || p === '/dev/ptmx' || p === '/dev/urandom' || p === '/dev/random'
-            || p === '/dev/zero' || p === '/dev/full' || p === '/dev/stdin' || p === '/dev/stdout' || p === '/dev/stderr')
+            || p === '/dev/zero' || p === '/dev/full' || p === '/dev/stdin' || p === '/dev/stdout' || p === '/dev/stderr' || p === '/dev/fuse')
           return 0n; // devices exist (scripts' `test -e`)
         { const m = p.match(/^\/dev\/pts\/(\d+)$/); if (m) return ptys.has(+m[1]) ? 0n : err(E.NOENT); }
-        opfsFault(p); const pf = S.follow(p);
+        opfsFault(p, false); const pf = S.follow(p);
         const want = (name === 'access' ? (a[1] | 0) : (a[2] | 0)) & 7;
         if (dirs.has(pf)) return 0n;
         const f = files.get(pf); if (!f) return err(E.NOENT);
@@ -2819,26 +4772,36 @@ class Process {
           if (rl && rl.sym !== undefined) return put(rl.sym); }
         return err(E.INVAL); }
       case 'unlink': return unlinkPath(S, S.atPath(-100, S.cstr(a[0])));
-      case 'rmdir': return rmdirPath(S, S.atPath(-100, S.cstr(a[0])));
+      case 'rmdir': { const r = S.cstr(a[0]), lc = lastComp(r); if (lc === '.') return err(E.INVAL); if (lc === '..') return err(E.NOTEMPTY);
+        return rmdirPath(S, S.atPath(-100, r)); }
       // unlinkat(dirfd, path, flags): AT_REMOVEDIR (0x200) = rmdir. It was missing (ENOSYS), and
       // Python's shutil.rmtree deletes through it (os.unlink/os.rmdir with dir_fd): every
       // rmtree failed -- pip's temp-dir cleanup printed "Function not implemented" tracebacks.
-      case 'unlinkat': { const p = S.atPath(a[0], S.cstr(a[1])); return (a[2] & 0x200) ? rmdirPath(S, p) : unlinkPath(S, p); }
+      case 'unlinkat': { const r = S.cstr(a[1]);
+        if (a[2] & 0x200) { const lc = lastComp(r); if (lc === '.') return err(E.INVAL); if (lc === '..') return err(E.NOTEMPTY); }
+        const p = S.atPath(a[0], r); return (a[2] & 0x200) ? rmdirPath(S, p) : unlinkPath(S, p); }
       case 'mknod': case 'mknodat': {
         // mkfifo(3) is mknod(path, S_IFIFO|mode, 0). Named pipes live in the kernel's file
         // table only (on the mount too: OPFS cannot hold one; a fresh kernel does not see it).
-        // A type-less mode makes a regular file, as POSIX says; devices are EPERM, as for a
-        // process without CAP_MKNOD.
+        // A type-less mode makes a regular file, as POSIX says. Device nodes (root only, as
+        // CAP_MKNOD) and socket nodes are inodes with no driver behind them: stat sees their
+        // type and st_rdev, open() is ENXIO (Linux, for a major nothing registered).
         const p = name === 'mknod' ? S.atPath(-100, S.cstr(a[0])) : S.atPath(a[0], S.cstr(a[1]));
         const mode = (name === 'mknod' ? a[1] : a[2]) | 0, fmt = mode & 0o170000;
-        if (fmt !== 0o010000 && fmt !== 0 && fmt !== 0o100000) return err(E.PERM);
+        if (fmt === 0o040000) return err(E.PERM);
+        if (![0, 0o100000, 0o010000, 0o020000, 0o060000, 0o140000].includes(fmt)) return err(E.INVAL);
+        if ((fmt === 0o020000 || fmt === 0o060000) && S.cred.euid !== 0) return err(E.PERM);
         const par = p.slice(0, p.lastIndexOf('/')) || '/'; opfsFault(par); opfsFault(p);
         if (!dirs.has(par)) return err(files.has(par) ? E.NOTDIR : E.NOENT);
         if (files.has(p) || dirs.has(p)) return err(E.EXIST);
+        { const pe = mayCreateIn(S, par); if (pe) return err(pe); }
         const perm = mode & 0o7777 & ~S.umask;
-        if (fmt === 0o010000) {
-          addFile(p, new Uint8Array(0), 0o010000 | perm);
-          const nf = files.get(p); nf.fnode = { pipe: null }; nf.uid = S.cred.euid; nf.gid = S.cred.egid;
+        if (fmt === 0o010000 || fmt === 0o020000 || fmt === 0o060000 || fmt === 0o140000) {
+          addFile(p, new Uint8Array(0), fmt | perm);
+          const nf = files.get(p), ow = newOwner(S, par); nf.uid = ow.uid; nf.gid = ow.gid; nf.ctimeMs = nf.mtimeMs;
+          if (fmt === 0o010000) nf.fnode = { pipe: null };
+          else if (fmt === 0o140000) nf.sock = true;
+          else { const d = name === 'mknod' ? a[2] : a[3]; nf.dev = true; nf.rdev = Number(BigInt.asUintN(64, BigInt(d ?? 0))); }
           return 0n;
         }
         // regular file: the ordinary create path (OPFS-backed on the mount)
@@ -2856,8 +4819,12 @@ class Process {
         // ...and in a directory that does not exist it is ENOENT (ENOTDIR under a file): mkdirp
         // made the missing parents too, so `mkdir a/b/c` worked without -p.
         { const par = p.slice(0, p.lastIndexOf('/')) || '/'; if (!dirs.has(par)) return err(files.has(par) ? E.NOTDIR : E.NOENT); }
-        mkdirp(p); if (S.cred.euid !== 0 || S.cred.egid !== 0) dirOwners.set(p, { uid: S.cred.euid, gid: S.cred.egid });
-        { const want = (name === 'mkdir' ? a[1] : a[2]) & 0o7777 & ~S.umask; if (want !== 0o755) dirSetMode(p, want); else dirModes.set(p, want); }
+        { const pe = mayCreateIn(S, parentOf(p)); if (pe) return err(pe); }
+        // the new directory: the caller's (setgid parent: the parent's group, and setgid too);
+        // mkdir's mode keeps permission and sticky bits only, as Linux
+        const ow = newOwner(S, parentOf(p));
+        mkdirp(p); if (ow.uid !== 0 || ow.gid !== 0) { dirOwners.set(p, { uid: ow.uid, gid: ow.gid }); opfsSaveOwner(p, ow.uid, ow.gid); }
+        { const want = ((name === 'mkdir' ? a[1] : a[2]) & 0o1777 & ~S.umask) | (ow.sgid ? 0o2000 : 0); if (want !== 0o755) dirSetMode(p, want); else dirModes.set(p, want); }
         // opfsLoaded is a MAP (path -> when we last listed it), not a Set. This said
         // .add(p), which threw TypeError -- and the dispatcher turns ANY handler exception
         // into -1, so every mkdir in the workspace reported EPERM "Operation not permitted"
@@ -2868,17 +4835,40 @@ class Process {
         if (inOpfs(p) && p !== opfsMount) { const r = opfsPathOp(OFS.MKDIR, opfsRel(p)); if (r < 0) return BigInt(r); opfsLoaded.set(p, Date.now()); }
         return 0n; }
       case 'rename': case 'renameat': case 'renameat2': {
-        const pa = name === 'rename' ? S.atPath(-100, S.cstr(a[0])) : S.atPath(a[0], S.cstr(a[1]));
-        const pb = name === 'rename' ? S.atPath(-100, S.cstr(a[1])) : S.atPath(a[2], S.cstr(a[3]));
+        const ra = S.cstr(name === 'rename' ? a[0] : a[1]), rb = S.cstr(name === 'rename' ? a[1] : a[3]);
+        // "." or ".." as either last component: EBUSY (Linux's do_renameat2)
+        if (['.', '..'].includes(lastComp(ra)) || ['.', '..'].includes(lastComp(rb))) return err(E2.BUSY);
+        const pa = name === 'rename' ? S.atPath(-100, ra) : S.atPath(a[0], ra);
+        const pb = name === 'rename' ? S.atPath(-100, rb) : S.atPath(a[2], rb);
+        const rflags = name === 'renameat2' ? (a[4] | 0) : 0;   // RENAME_NOREPLACE 1 (RENAME_EXCHANGE 2: not supported)
+        if (rflags & ~1) return err(E.INVAL);
         opfsFault(pa); opfsFault(pb); pyTreeTouch(pa); pyTreeTouch(pb);
         linkFlushPath(pa); linkFlushPath(pb);   // pending link() copies (see pendingLinks)
+        // Linux's checks, in its order: the source exists, the target's directory exists; a
+        // source that is an ancestor of the target is EINVAL, a target that is an ancestor of
+        // the source ENOTEMPTY; the same inode under both names does nothing; then may_delete
+        // on the source (write+search on its directory, sticky), may_delete on an existing
+        // target (and ENOTDIR / EISDIR when the types differ) or may_create on the target's
+        // directory; a directory moving to another directory needs write on itself (its "..").
+        const na = nodeAt(pa); if (!na) return err(E.NOENT);
+        { const par = parentOf(pb); opfsFault(par); if (!dirs.has(par)) return err(files.has(par) ? E.NOTDIR : E.NOENT); }
+        const nb = nodeAt(pb);
+        if (na.dir !== undefined && pb.startsWith(pa + '/')) return err(E.INVAL);
+        if (nb && nb.dir !== undefined && pa.startsWith(pb + '/')) return err(E.NOTEMPTY);
+        if (pa === pb || (na.f && nb && nb.f === na.f)) return 0n;   // POSIX: two names of one file: nothing happens
+        if (nb && (rflags & 1)) return err(E.EXIST);
+        { const pe = mayDeleteIn(S, parentOf(pa), na); if (pe) return err(pe); }
+        if (nb) { const pe = mayDeleteIn(S, parentOf(pb), nb); if (pe) return err(pe);
+          if (na.dir !== undefined && nb.dir === undefined) return err(E.NOTDIR);
+          if (na.dir === undefined && nb.dir !== undefined) return err(E.ISDIR); }
+        else { const pe = mayCreateIn(S, parentOf(pb)); if (pe) return err(pe); }
+        if (na.dir !== undefined && parentOf(pa) !== parentOf(pb) && S.cred.euid !== 0 && !credMay(S, na, 2)) return err(E.ACCES);
         if (!isAppPath(pb) && protectedDelete(S, pa)) return err(E.PERM);   // moving out of the workspace == deleting it
         // the new name keeps the old file's identity: mode (+x!), owner, times, symlink target
-        const keepAttrs = (nf, of) => { nf.mode = of.mode; if (of.uid !== undefined) nf.uid = of.uid; if (of.gid !== undefined) nf.gid = of.gid; nf.mtimeMs = of.mtimeMs; if (of.sym !== undefined) nf.sym = of.sym; };
+        const keepAttrs = (nf, of) => { nf.mode = of.mode; if (of.uid !== undefined) nf.uid = of.uid; if (of.gid !== undefined) nf.gid = of.gid; nf.mtimeMs = of.mtimeMs;
+          nf.atimeMs = of.atimeMs; nf.timesX = of.timesX; nf.ctimeMs = Date.now(); if (of.sym !== undefined) nf.sym = of.sym; };
+        const dropTarget = () => { if (nb && nb.f) linkDrop(nb.f); };   // the replaced file: one link fewer (rename/23)
         if (dirs.has(pa)) {                              // directory rename: re-key the whole subtree
-          if (files.has(pb)) return err(E.NOTDIR);
-          if (pb === pa) return 0n;                     // POSIX: a name onto itself does nothing
-          if (pb.startsWith(pa + '/')) return err(E.INVAL);
           if (dirs.has(pb) && dirs.get(pb).size) return err(E.NOTEMPTY);
           const opa = inOpfs(pa), opb = inOpfs(pb);
           if (opa !== opb || pa === opfsMount || pb === opfsMount) return err(E.XDEV); // RAM<->OPFS: mv copies
@@ -2890,37 +4880,50 @@ class Process {
             if (r < 0) return BigInt(r);
             for (const k of [...opfsLoaded.keys()]) if (k === pa || k.startsWith(pa + '/') || k === pb || k.startsWith(pb + '/')) opfsLoaded.delete(k);
           }
+          if (opa) {
+            const carry = [];
+            for (const k of dirs.keys()) if (k === pa || k.startsWith(pa + '/')) carry.push([pb + k.slice(pa.length), inoOf(k)]);
+            for (const [k, v] of files) if (k.startsWith(pa + '/') && v.br !== undefined) v.pino = inoOf(v);
+            for (const k of [...opfsDirIno.keys()]) if (k === pa || k.startsWith(pa + '/') || k === pb || k.startsWith(pb + '/')) opfsDirIno.delete(k);
+            for (const [k, v] of carry) opfsDirIno.set(k, v);
+          }
           rmEntry(pb);
           const paParent = pa.slice(0, pa.lastIndexOf('/')) || '/';
-          const pd = dirs.get(paParent); if (pd) pd.delete(pa.slice(pa.lastIndexOf('/') + 1));
+          const pd = dirs.get(paParent); if (pd) { pd.delete(pa.slice(pa.lastIndexOf('/') + 1)); dirTouch(paParent); }
           for (const [k, v] of [...files]) if (k.startsWith(pa + '/')) { files.delete(k); const nk = pb + k.slice(pa.length); files.set(nk, v); if (v.br !== undefined) v.br = opfsRel(nk); }
           for (const [k, v] of [...dirs]) if (k === pa || k.startsWith(pa + '/')) { dirs.delete(k); dirs.set(pb + k.slice(pa.length), v); }
+          // ...and the directories' own attributes and inode numbers go with them
+          for (const M of [dirOwners, dirModes, dirMtimes, dirCtimes, dirAtimes, dirExact, dirInos])
+            for (const [k, v] of [...M]) if (k === pa || k.startsWith(pa + '/')) { M.delete(k); M.set(pb + k.slice(pa.length), v); }
           const pbParent = pb.slice(0, pb.lastIndexOf('/')) || '/'; mkdirp(pbParent);
-          dirs.get(pbParent).add(pb.slice(pb.lastIndexOf('/') + 1));
+          dirs.get(pbParent).add(pb.slice(pb.lastIndexOf('/') + 1)); dirTouch(pbParent); dirTouchC(pb);
           return 0n; }
         const f = files.get(pa); if (!f) return err(E.NOENT);
-        if (dirs.has(pb)) return err(E.ISDIR);           // a file onto a directory (was EEXIST from the store)
-        if (pb === pa) return 0n;
         if (f.br !== undefined && inOpfs(pb)) {          // OPFS -> OPFS: rename in the store
+          const ino = inoOf(f);
           const r = opfsPathOp(OFS.RENAME, f.br, opfsRel(pb)); if (r < 0) return BigInt(r);
-          rmEntry(pb); rmEntry(pa);
+          dropTarget(); rmEntry(pb); rmEntry(pa);
           addFile(pb, new Uint8Array(0)); const nf = files.get(pb);
-          nf.br = opfsRel(pb); nf.brId = 0; nf.data = null; nf.size = f.size; keepAttrs(nf, f);
+          nf.br = opfsRel(pb); nf.brId = 0; nf.data = null; nf.size = f.size; keepAttrs(nf, f); nf.pino = ino; linkSwap(f, nf); linkCtime(nf);
           if ((nf.mode & 0o7777) !== (OPFS_DEFAULT_MODE & 0o7777)) opfsSaveMode(nf); return 0n; }
         if (f.br !== undefined) {                        // OPFS -> RAM: pull bytes out, drop the store copy
           const bytes = fileRead(f, 0, f.size); const r = opfsPathOp(OFS.UNLINK, f.br); if (r < 0) return BigInt(r);
-          rmEntry(pb); rmEntry(pa); addFile(pb, bytes.slice()); keepAttrs(files.get(pb), f); return 0n; }
-        if (inOpfs(pb)) {                                // RAM -> OPFS: persist into the store
+          dropTarget(); rmEntry(pb); rmEntry(pa); addFile(pb, bytes.slice()); keepAttrs(files.get(pb), f); return 0n; }
+        if (inOpfs(pb) && !isSpecialNode(f)) {           // RAM -> OPFS: persist into the store
           const bytes = f.data ? f.data.subarray(0, f.size) : new Uint8Array(0);
-          rmEntry(pb); rmEntry(pa);
+          dropTarget(); rmEntry(pb); rmEntry(pa);
           addFile(pb, new Uint8Array(0)); const nf = files.get(pb);
           nf.br = opfsRel(pb); nf.data = null; nf.size = 0;
           if (!opfsHandle(nf, true)) return err(E.ACCES);
           initOpfs().call(OFS.TRUNC, nf.brId, 0, 0, null);
           fileWrite(nf, 0, bytes); keepAttrs(nf, f);
           if ((nf.mode & 0o7777) !== (OPFS_DEFAULT_MODE & 0o7777)) opfsSaveMode(nf); return 0n; }
-        rmEntry(pb); rmEntry(pa);                        // RAM -> RAM
-        addFile(pb, f.data || new Uint8Array(0)); const nf = files.get(pb); nf.size = f.size; keepAttrs(nf, f); return 0n; }
+        // RAM -> RAM: the same inode under its new name (hard links, inode number, pipe node...)
+        // (a special node renamed over a /root file: that file leaves the store too)
+        if (nb && nb.f && nb.f.br !== undefined) { const r = opfsPathOp(OFS.UNLINK, nb.f.br); if (r < 0) return BigInt(r); }
+        dropTarget(); rmEntry(pb); rmEntry(pa);
+        { const par = parentOf(pb); mkdirp(par); dirs.get(par).add(baseOf(pb)); dirTouch(par); }
+        files.set(pb, f); f.ctimeMs = Date.now(); return 0n; }
       case 'chdir': { let p = S.atPath(-100, S.cstr(a[0]));
         if (isProcPath(p)) { const n = procNode(S, p, true); if (!n) return err(E.NOENT);
           if (n.kind === 'dir') { S.cwd.p = n.path; return 0n; }
@@ -2935,42 +4938,55 @@ class Process {
       case 'fchdir': { const h = S.fds.get(a[0]); if (!h || !h.dir) return err(E.BADF); S.cwd.p = h.path; return 0n; }
       case 'getcwd': { if (te.encode(S.cwd.p).length + 1 > (a[1] >>> 0)) return err(34);   // ERANGE: was silently truncated
         return BigInt(S.wstr(a[0], S.cwd.p, a[1]) + 1); }
+      // chmod: the owner or root. A non-root caller outside the file's group loses S_ISGID
+      // silently (Linux, without CAP_FSETID). ctime moves.
       case 'chmod': case 'fchmodat': { const p = S.follow(S.atPath(name === 'chmod' ? -100 : a[0], S.cstr(name === 'chmod' ? a[0] : a[1])));
-        opfsFault(p); const md = name === 'chmod' ? a[1] : a[2];
-        if (dirs.has(p)) { const ow = dirOwners.get(p); if (S.cred.euid !== 0 && (ow ? ow.uid : 0) !== S.cred.euid) return err(E.PERM); dirSetMode(p, md); return 0n; }
-        linkFlushPath(p);
-        const f = files.get(p); if (!f) return err(E.NOENT);
-        if (S.cred.euid !== 0 && (f.uid ?? 0) !== S.cred.euid) return err(E.PERM);
-        f.mode = (f.mode & ~0o7777) | (md & 0o7777); opfsSaveMode(f); return 0n; }
-      case 'fchmod': { const h = S.fds.get(a[0]); if (!h || !h.file) return err(E.BADF);
-        if (S.cred.euid !== 0 && (h.file.uid ?? 0) !== S.cred.euid) return err(E.PERM);
-        h.file.mode = (h.file.mode & ~0o7777) | (a[1] & 0o7777); opfsSaveMode(h.file); return 0n; }
+        opfsFault(p); linkFlushPath(p);
+        const n = nodeAt(p); if (!n) return err(E.NOENT);
+        return modeChange(S, n, name === 'chmod' ? a[1] : a[2]); }
+      case 'fchmod': { const h = S.fds.get(a[0]); if (!h || (!h.file && !h.dir)) return err(E.BADF);
+        const n = h.dir ? (dirs.has(h.path) ? nodeAt(h.path) : null) : { f: h.file, uid: h.file.uid ?? 0, gid: h.file.gid ?? 0, mode: h.file.mode };
+        if (!n) return err(E.NOENT);
+        return modeChange(S, n, a[1]); }
+      // chown (Linux chown_ok / chgrp_ok): root may set anything; the owner may only "change"
+      // the uid to itself and the gid to a group it is in; -1 leaves either as it is. A
+      // non-directory loses S_ISUID, and S_ISGID when group-executable, whoever changes it.
       case 'chown': case 'lchown': case 'fchownat': { const pi = name === 'fchownat' ? 1 : 0, di = name === 'fchownat' ? a[0] : -100;
-        const p = S.follow(S.atPath(di, S.cstr(a[pi]))); opfsFault(p);
-        if (S.cred.euid !== 0) return err(E.PERM);
-        const f = files.get(p); if (!f && !dirs.has(p)) return err(E.NOENT);
-        if (f) { const u = a[pi + 1] | 0, g = a[pi + 2] | 0; if (u !== -1) f.uid = u; if (g !== -1) f.gid = g; }
-        else { const o = dirOwners.get(p) || { uid: 0, gid: 0 }, u = a[pi + 1] | 0, g = a[pi + 2] | 0; dirOwners.set(p, { uid: u !== -1 ? u : o.uid, gid: g !== -1 ? g : o.gid }); }
-        return 0n; }
-      case 'fchown': { const h = S.fds.get(a[0]); if (!h || !h.file) return err(E.BADF);
-        if (S.cred.euid !== 0) return err(E.PERM);
-        if ((a[1] | 0) !== -1) h.file.uid = a[1] | 0; if ((a[2] | 0) !== -1) h.file.gid = a[2] | 0; return 0n; }
+        const nofollow = name === 'lchown' || (name === 'fchownat' && (a[4] & 0x100));
+        let p = S.atPath(di, S.cstr(a[pi])); if (!nofollow) p = S.follow(p);
+        opfsFault(p); linkFlushPath(p);
+        const n = nodeAt(p); if (!n) return err(E.NOENT);
+        return ownerChange(S, n, a[pi + 1] | 0, a[pi + 2] | 0); }
+      case 'fchown': { const h = S.fds.get(a[0]); if (!h || (!h.file && !h.dir)) return err(E.BADF);
+        const n = h.dir ? (dirs.has(h.path) ? nodeAt(h.path) : null) : { f: h.file, uid: h.file.uid ?? 0, gid: h.file.gid ?? 0, mode: h.file.mode };
+        if (!n) return err(E.NOENT);
+        return ownerChange(S, n, a[1] | 0, a[2] | 0); }
       case 'umask': { const old = S.umask; S.umask = a[0] & 0o777; return BigInt(old); }
       case 'symlink': case 'symlinkat': { const tgt = S.cstr(a[0]);
         const lp = S.atPath(name === 'symlink' ? -100 : a[1], S.cstr(name === 'symlink' ? a[1] : a[2]));
         opfsFault(lp); if (files.has(lp) || dirs.has(lp)) return err(E.EXIST);
+        { const par = parentOf(lp); opfsFault(par); if (!dirs.has(par)) return err(files.has(par) ? E.NOTDIR : E.NOENT);
+          const pe = mayCreateIn(S, par); if (pe) return err(pe); }
         if (inOpfs(lp) && lp !== opfsMount) { const e = opfsSymlink(lp, tgt); if (e) return err(e); }
         addFile(lp, new Uint8Array(0), 0o120777); const lf = files.get(lp);
         if (inOpfs(lp)) { lf.br = opfsRel(lp); lf.data = null; lf.size = te.encode(tgt).length; }
-        lf.sym = tgt; lf.uid = S.cred.euid; lf.gid = S.cred.egid; return 0n; }
+        lf.sym = tgt; { const ow = newOwner(S, parentOf(lp)); lf.uid = ow.uid; lf.gid = ow.gid; if (ow.uid || ow.gid) opfsSaveOwner(lp, ow.uid, ow.gid); } return 0n; }
       case 'link': case 'linkat': { const oi = name === 'link' ? 0 : 1, ni = name === 'link' ? 1 : 3;
-        const pa = S.follow(S.atPath(name === 'link' ? -100 : a[0], S.cstr(a[oi])));
+        // link() does not follow a final symlink (the link itself gets a new name); linkat
+        // follows only with AT_SYMLINK_FOLLOW. Linux's order: the source must exist, the new
+        // name's directory must, the new name must not (EEXIST), same filesystem (EXDEV), write
+        // permission on the new directory (EACCES), and no directory as the source (EPERM).
+        let pa = S.atPath(name === 'link' ? -100 : a[0], S.cstr(a[oi]));
+        if (name === 'linkat' && (a[4] & 0x400)) pa = S.follow(pa);
         const pb = S.atPath(name === 'link' ? -100 : a[2], S.cstr(a[ni]));
-        opfsFault(pa); const f = files.get(pa); if (!f) return err(E.NOENT);
-        if (dirs.has(pa)) return err(E.PERM);                       // no links to directories
+        opfsFault(pa); const f = files.get(pa); if (!f && !dirs.has(pa)) return err(E.NOENT);
         opfsFault(pb);
+        { const par = parentOf(pb); opfsFault(par); if (!dirs.has(par)) return err(files.has(par) ? E.NOTDIR : E.NOENT); }
         if (files.has(pb) || dirs.has(pb)) return err(E.EXIST);
-        if ((f.br !== undefined) !== inOpfs(pb)) return err(E.XDEV); // RAM <-> the mount: two filesystems
+        if ((dirs.has(pa) ? inOpfs(pa) : (f.br !== undefined || (isSpecialNode(f) && inOpfs(pa)))) !== inOpfs(pb)) return err(E.XDEV); // RAM <-> the mount: two filesystems
+        { const pe = mayCreateIn(S, parentOf(pb)); if (pe) return err(pe); }
+        if (!f) return err(E.PERM);                                  // no links to directories
+        linkCtime(f);                                                // the inode changed (its link count)
         if (f.br !== undefined) {
           // On the mount: OPFS has no hard links, so the bridge makes a COPY under the new
           // name, mode and mtime included (opfs-worker OP.LINK). git's clone --local and its pack
@@ -2981,30 +4997,35 @@ class Process {
           opfsFault(parent); if (!dirs.has(parent)) return err(E.NOENT);
           if (!initOpfs()) return err(E.IO);
           if (f.pendingFrom) linkMaterialize(pa);   // a link of a link: the first one becomes real
-          dirs.get(parent).add(pb.slice(pb.lastIndexOf('/') + 1));
+          dirs.get(parent).add(pb.slice(pb.lastIndexOf('/') + 1)); dirTouch(parent);   // a new entry: the directory's mtime/ctime move
           // Same inode as the source, in this kernel: git's clone --local checks a fresh link by
           // comparing st_ino/mode/size/uid with the source ("hardlink different from source").
           // A pending alias (pendingLinks above): the copy -- or a rename -- comes later.
           // st_nlink: both names count each other in this kernel (find -links, git's t5605)
           const ref = f.nlinkRef || (f.nlinkRef = { n: 1 }); ref.n++;
-          files.set(pb, { br: opfsRel(pb), size: f.size, mtimeMs: f.mtimeMs, opfsM: undefined, data: null, mode: f.mode,
-                          linkIno: inoOf(f), pendingFrom: f, nlinkRef: ref, ...(f.uid !== undefined ? { uid: f.uid, gid: f.gid } : {}) });
+          if (!ref.peers) ref.peers = new Set([f]);
+          const lf = { br: opfsRel(pb), size: f.size, mtimeMs: f.mtimeMs, opfsM: undefined, data: null, mode: f.mode, ctimeMs: f.ctimeMs, atimeMs: f.atimeMs,
+                       linkIno: inoOf(f), pendingFrom: f, nlinkRef: ref, ...(f.uid !== undefined ? { uid: f.uid, gid: f.gid } : {}) };
+          ref.peers.add(lf); files.set(pb, lf);
           pendingLinks.set(pb, { src: f, timer: linkTimer(pb) });
           return 0n;
         }
         const parent = pb.slice(0, pb.lastIndexOf('/')) || '/'; mkdirp(parent);
-        dirs.get(parent).add(pb.slice(pb.lastIndexOf('/') + 1));
+        dirs.get(parent).add(pb.slice(pb.lastIndexOf('/') + 1)); dirTouch(parent);
         (f.nlinkRef || (f.nlinkRef = { n: 1 })).n++;
         files.set(pb, f); return 0n; } // same object: a real hard link
-      case 'truncate': { const p = S.follow(S.atPath(-100, S.cstr(a[0]))); opfsFault(p); linkFlushPath(p);
+      // truncate/ftruncate: EISDIR for a directory, EACCES without write permission, EINVAL for
+      // a negative length or a read-only fd, EFBIG past the largest file; mtime and ctime move
+      // (Linux sets both on every truncate). A RAM file shrinks its bytes too: data past the
+      // new end must read back as zeros when the file grows again.
+      case 'truncate': case 'truncate64': { const p = S.follow(S.atPath(-100, S.cstr(a[0]))); opfsFault(p); linkFlushPath(p);
+        if (dirs.has(p)) return err(E.ISDIR);
         const f = files.get(p); if (!f) return err(E.NOENT);
-        if (!S.mayAccess(f, 2)) return err(E.ACCES);
-        if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, Number(a[1]), 0, null); f.ownWrite = true; f.mtimeMs = Date.now(); }
-        f.size = Number(a[1]); return 0n; }
-      case 'ftruncate': { const h = S.fds.get(a[0]); if (!h || !h.file) return err(E.BADF); if (h.acc === 0) return err(E.INVAL);   // Linux: EINVAL for a read-only fd
+        if (!credMay(S, { uid: f.uid ?? 0, gid: f.gid ?? 0, mode: f.mode }, 2)) return err(E.ACCES);
+        return truncFile(f, Number(a[1])); }
+      case 'ftruncate': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF); if (!h.file) return err(h.dir ? E.ISDIR : E.INVAL); if (h.acc === 0) return err(E.INVAL);   // Linux: EINVAL for a read-only fd
         const f = h.file; linkFlushFrom(f);
-        if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, Number(a[1]), 0, null); f.ownWrite = true; f.mtimeMs = Date.now(); }
-        f.size = Number(a[1]); return 0n; }
+        return truncFile(f, Number(a[1])); }
       case 'fsync': case 'fdatasync': {
         // A durability barrier for OPFS-backed files: the bridge flushes the file's writer, or
         // (file locked elsewhere, writes in a private copy) tries to save the copy -- EIO if it
@@ -3014,30 +5035,58 @@ class Process {
         const f = h.file;
         if (!f || f.br === undefined || !f.brId) return 0n;
         const br = initOpfs(); if (!br) return err(E.IO);
+        { wbFlush(f); const held = wbTake(f); if (held < 0) return err(ioErrno(held)); }   // held writes first (write-behind)
         const r = br.call(OFS.FSYNC, f.brId, 0, 0, null);
         const late = br.takeErr ? br.takeErr(f.brId) : 0;
         if (late < 0) return err(ioErrno(late));
         if (r.res < 0) return err(ioErrno(r.res));
         return 0n;
       }
-      case 'utimensat': case 'utimes': case 'futimesat': { // touch/make set mtimes (atime not modeled)
+      // utimensat / utimes / futimesat / futimens: atime and mtime, each a time, "now"
+      // (UTIME_NOW, or no times at all) or left alone (UTIME_OMIT); ctime moves. Who may (Linux):
+      // explicit times -- the owner or root (else EPERM); only "now" -- also anyone who may
+      // write the file (else EACCES). Times keep their nanoseconds (st_*tim).
+      case 'utimensat': case 'utimes': case 'futimesat': {
         const UTIME_NOW = 0x3fffffff, UTIME_OMIT = 0x3ffffffe;
         let f, dirP = null;
-        if (name !== 'utimes' && !a[1]) { const h = S.fds.get(a[0]); if (!h || (!h.file && !h.dir)) return err(E.BADF); if (h.dir) dirP = h.path; else f = h.file; } // futimens: NULL path = the fd itself
-        else { const p = S.follow(name === 'utimes' ? S.atPath(-100, S.cstr(a[0])) : S.atPath(a[0], S.cstr(a[1])));
+        if (name === 'utimensat' && !a[1]) { const h = S.fds.get(a[0]); if (!h || (!h.file && !h.dir)) return err(E.BADF); if (h.dir) dirP = h.path; else f = h.file; } // futimens: NULL path = the fd itself
+        else { let p = name === 'utimes' ? S.atPath(-100, S.cstr(a[0])) : S.atPath(a[0], S.cstr(a[1]));
+          if (!(name === 'utimensat' && (a[3] & 0x100))) p = S.follow(p);   // AT_SYMLINK_NOFOLLOW: the link itself
           opfsFault(p); linkFlushPath(p);
           if (dirs.has(p)) dirP = p;
           else { f = files.get(p); if (!f) return err(E.NOENT); } }
         const tp = name === 'utimes' ? a[1] : a[2];
-        let mt = Date.now();
+        const tv = name !== 'utimensat';      // utimes, futimesat: struct timeval (usec)
+        let at = 'now', mtt = 'now';          // 'now' | 'omit' | [sec, nsec]
         if (tp) { S.refresh();
-          if (name === 'utimes') mt = Number(S.r64(tp + 16)) * 1000 + Number(S.r64(tp + 24)) / 1000; // timeval[1] = mtime
-          else { const ns = S.tsNs(tp + 16);                                                         // timespec[1] = mtime
-            if (ns === UTIME_OMIT) return 0n;
-            if (ns !== UTIME_NOW) mt = Number(S.r64(tp + 16)) * 1000 + ns / 1e6; } }
+          const rd = (o) => { const sec = Number(S.r64(o)); if (tv) return [sec, Number(S.r64(o + 8)) * 1000];
+            const ns = S.tsNs(o); if (ns === UTIME_NOW) return 'now'; if (ns === UTIME_OMIT) return 'omit';
+            if (ns < 0 || ns > 999999999) return null; return [sec, ns]; };
+          at = rd(tp); mtt = rd(tp + 16);
+          if (at === null || mtt === null) return err(E.INVAL); }
+        if (at === 'omit' && mtt === 'omit') return 0n;
+        { const n = dirP !== null ? nodeAt(dirP) : { f, uid: f.uid ?? 0, gid: f.gid ?? 0, mode: f.mode };
+          if (S.cred.euid !== 0 && n && n.uid !== S.cred.euid) {
+            if ((at !== 'now' && at !== 'omit') || (mtt !== 'now' && mtt !== 'omit')) return err(E.PERM);
+            if (!credMay(S, n, 2)) return err(E.ACCES);
+          } }
+        const now = Date.now(), ms = (x) => x === 'now' ? now : x[0] * 1000 + x[1] / 1e6, ex = (x) => x === 'now' ? undefined : x;
         // A directory's time was ignored: git's untracked cache (t7063) back-dates directories
         // with chmtime and then expects the change to be seen. Kept in this kernel (dirMtimes).
-        if (dirP !== null) { dirMtimes.set(dirP, mt); return 0n; }
+        if (dirP !== null) {
+          const old = dirExact.get(dirP) || [];
+          if (mtt !== 'omit') dirMtimes.set(dirP, ms(mtt));
+          if (at !== 'omit') dirAtimes.set(dirP, ms(at));
+          dirCtimes.set(dirP, now);
+          dirExact.set(dirP, [at === 'omit' ? old[0] : ex(at), mtt === 'omit' ? old[1] : ex(mtt)]);
+          return 0n; }
+        { const ox = f.timesX && f.timesX.m === f.mtimeMs ? f.timesX : null;
+          const ax0 = ox && ox.a === f.atimeMs ? ox.ax : undefined, mx0 = ox ? ox.mx : undefined;
+          if (at !== 'omit') f.atimeMs = ms(at);
+          f.ctimeMs = now;
+          if (mtt === 'omit') { f.timesX = { m: f.mtimeMs, a: f.atimeMs, ax: at === 'omit' ? ax0 : ex(at), mx: mx0 }; return 0n; }
+          f.timesX = { m: ms(mtt), a: f.atimeMs, ax: at === 'omit' ? ax0 : ex(at), mx: ex(mtt) }; }
+        const mt = ms(mtt);
         f.mtimeMs = mt;
         // On the mount the time must outlive this kernel's memory: OPFS keeps its own
         // lastModified, which the next listing reported instead (git's cruft packs, prune and
@@ -3060,6 +5109,7 @@ class Process {
         if (a[0] !== a[1]) { const old = S.fds.get(a[1]);
           if (old && old.fifo) { fifoDrop(old); if (old.alsoW) fifoDrop({ fifo: old.fifo, end: 'w' }); }
           else if (old && old.spair) { if (--old.spair.wr.writers <= 0) wakePipe(old.spair.wr); old.spair.rd.readers--; }
+          else if (old && (old.fusedev || old.fuse)) fuseFdDrop(old);
           S.fds.set(a[1], { ...h, cloexec: name === 'dup3' && !!(a[2] & 0o2000000) }); S.bumpFifo(h); } return BigInt(a[1]); }
       case 'pipe': case 'pipe2': {
         const nb = name === 'pipe2' && !!(a[1] & 0x800);
@@ -3090,7 +5140,7 @@ class Process {
           }
           return err(E.NOSYS);
         }
-        const pid = nextPid++;
+        const pid = allocPid();
         const cfds = new Map([...S.fds].map(([k, v]) => { v.shared = true; return [k, { ...v }]; })); // both copies shared: closing one must not tear down the backing socket
         for (const v of cfds.values()) S.bumpFifo(v); // child inherits a ref on each pipe end
         // The child branch runs on the parent's state: chdir/sigaction/sigprocmask/umask
@@ -3110,16 +5160,47 @@ class Process {
       case 'brk': { S.refresh(); if (!S.heapBrk) S.heapBrk = S.membuf.byteLength;
         if (a[0] === 0 || a[0] <= S.heapBrk) return BigInt(S.heapBrk); return err(E.NOMEM); }
       case 'mmap': {
-        const base = S.mmapAlloc(a[1]);
+        if (!(a[1] >>> 0)) return err(E.INVAL);
+        if (!(a[3] & 0x20)) { const h = S.fds.get(a[4]); if (!h || !h.file) return err(E.BADF); }
+        const base = S.mmapDo(a[0] >>> 0, a[1] >>> 0, a[3] | 0);
+        if (base < 0) return BigInt(base);
         if (!(a[3] & 0x20)) {
           const h = S.fds.get(a[4]); if (!h || !h.file) return err(E.BADF);
           S.wbytes(base, fileRead(h.file, Number(a[5]), a[1]));
+          if (a[3] & 1) fbMaps.set(h.path, { pid: S.pid, sab: S.membuf, base, len: a[1] >>> 0 });   // MAP_SHARED: see fbMaps
         }
         return BigInt(base); }
       case 'munmap': { S.mmapRelease(a[0] >>> 0, a[1]); return 0n; }
-      case 'mprotect': case 'madvise': return 0n;
-      case 'mremap': { if (a[2] <= a[1]) return BigInt(a[0]);
-        const b = Number(S.sys('mmap', [0, a[2], 3, 0x22, -1, 0n])); S.refresh(); S.u8.copyWithin(b, a[0], a[0] + a[1]); return BigInt(b); }
+      case 'mprotect': case 'madvise': case 'msync': return 0n;   // msync: Xvfb's -fbdir block handler calls it every cycle; the framebuffer lives in process memory anyway
+      case 'mremap': {
+        // As Linux: the old range must be mapped (EFAULT), a mapping moves only with
+        // MREMAP_MAYMOVE (without it, growing answers ENOMEM: Linux cannot grow it in place
+        // either), and a moved or shrunk mapping gives its old pages back. The old version
+        // copied from wherever a[0] pointed (a negative a[0] counted from the END of memory),
+        // moved without MAYMOVE and never freed (2026-12-01: musl's main-thread stack probe,
+        // pthread_getattr_np, "succeeded" on address -8192).
+        const old = a[0] >>> 0, olen = a[1] >>> 0, nlen = a[2] >>> 0, fl = a[3] | 0;
+        S.refresh();
+        if ((old & 4095) || !nlen || (fl & ~3) || ((fl & 2) && !(fl & 1))) return err(E.INVAL);   // MREMAP_FIXED needs MAYMOVE
+        if (!olen || old < 4096 || old + olen > S.membuf.byteLength) return err(E2.FAULT);
+        let live = false;
+        for (const [b, l] of S.mmapLive) if (old >= b && old + olen <= b + l) { live = true; break; }
+        if (nlen <= olen && !(fl & 2)) {
+          const keep = Math.ceil(nlen / PAGE) * PAGE;
+          if (live && keep < olen) S.mmapRelease(old + keep, olen - keep);
+          return BigInt(old);
+        }
+        // Linux grows in place when the pages after the mapping are free
+        const oend = old + Math.ceil(olen / 4096) * 4096, nend = old + Math.ceil(nlen / 4096) * 4096;
+        if (live && !(fl & 2) && S.mmapRangeFree(oend, nend) && S.mmapClaim(oend, nend)) {
+          for (const [b0, l0] of S.mmapLive) if (old >= b0 && old < b0 + l0 && b0 + l0 === oend) { S.mmapLive.delete(oend); S.mmapLive.set(b0, nend - b0); break; }
+          return BigInt(old);
+        }
+        if (!(fl & 1)) return err(E.NOMEM);
+        const b = (fl & 2) ? S.mmapDo(a[4] >>> 0, nlen, 0x10 | 0x20) : Number(S.sys('mmap', [0, nlen, 3, 0x22, -1, 0n])); if (b < 0) return BigInt(b);
+        S.refresh(); S.u8.copyWithin(b, old, old + olen);
+        if (live) S.mmapRelease(old, olen);
+        return BigInt(b); }
       case 'shmget': { const key = a[0] | 0, size = a[1] >>> 0, flags = a[2] | 0;
         let seg = key !== 0 ? shmSegs.get(key) : null;
         if (!seg) {
@@ -3140,6 +5221,7 @@ class Process {
       case 'getdents64': {
         const h = S.fds.get(a[0]); if (!h || !h.dir) return err(E.BADF);
         let st = S.dirState.get(a[0]);
+        if (!st && !h.proc && dirs.has(h.path)) relatimeDir(h.path);   // a listing reads the directory (atime, relatime)
         if (!st) {
           // Re-read the OPFS listing at the start of each enumeration, so entries
           // created by another tab / the host app since we first looked show up
@@ -3149,9 +5231,13 @@ class Process {
             const kinds = n && n.kind === 'dir' ? n.names : new Map();
             st = { names: ['.', '..', ...kinds.keys()], kinds, pos: 0 };
           } else {
-            if (inOpfs(h.path)) opfsLoadDir(h.path, true, true);
+            // ...unless it was listed a moment ago: opening the directory has just listed it,
+            // and re-reading at once made every folder of a walk cost two listings (each a
+            // round trip to the bridge in a PC folder).
+            if (inOpfs(h.path)) { const at = opfsLoaded.get(h.path); if (!(at !== undefined && at >= opfsEpoch && Date.now() - at < OPFS_ENUM_FRESH)) opfsLoadDir(h.path, true, true); }
             st = { names: ['.', '..', ...(dirs.get(h.path) || [])], pos: 0 };   // || []: it may have just been found gone
             if (h.path === '/' && !st.names.includes('proc')) st.names.push('proc');
+            if (h.path === '/dev') for (const c of serialPorts()) { const n = 'ttyS' + (+c.slice(3) - 1); if (!st.names.includes(n)) st.names.push(n); }
           }
           S.dirState.set(a[0], st);
         }
@@ -3194,6 +5280,23 @@ class Process {
             case 0x40045441: { const p2 = ptys.get(h.pty); if (p2) p2.fg = S; const g = S.allocFd(); S.fds.set(g, { pty: h.pty, master: false }); return BigInt(g); }
             default: return 0n;
           } }
+        if (h.sock && h.sock.serial) { const sk = h.sock, br = initWisp();
+          switch (req) {
+            case 0x5401: S.wbytes(a[2], sk.termios); return 0n;                                   // TCGETS
+            case 0x5402: case 0x5403: case 0x5404:                                                // TCSETS / W / F
+              sk.termios = S.u8.slice(a[2], a[2] + 60); serialSendCfg(sk); return 0n;
+            case 0x5415: S.i32(a[2], sk.mctrl ?? (0x002 | 0x004 | 0x020 | 0x040 | 0x100)); return 0n;   // TIOCMGET: LE|DTR|RTS|CTS|DSR|CD
+            case 0x5416: case 0x5417: case 0x5418: {                                              // TIOCMBIS / BIC / SET
+              const v = S.r32(a[2]); let m = sk.mctrl ?? (0x002 | 0x004 | 0x020 | 0x040 | 0x100);
+              m = req === 0x5416 ? (m | v) : req === 0x5417 ? (m & ~v) : v; sk.mctrl = m;
+              const touch = req === 0x5418 ? 0x006 : v;
+              br.call(br.OP.SIGNALS, sk.id, 0, 0, Uint8Array.of(touch & 0x002 ? +!!(m & 0x002) : 0xff, touch & 0x004 ? +!!(m & 0x004) : 0xff, 0xff)); return 0n; }
+            case 0x5427: br.call(br.OP.SIGNALS, sk.id, 0, 0, Uint8Array.of(0xff, 0xff, 1)); return 0n;   // TIOCSBRK
+            case 0x5428: br.call(br.OP.SIGNALS, sk.id, 0, 0, Uint8Array.of(0xff, 0xff, 0)); return 0n;   // TIOCCBRK
+            case 0x5409: case 0x540a: case 0x540b: case 0x540c: case 0x540d: return 0n;            // TCSBRK TCXONC TCFLSH TIOCEXCL TIOCNXCL
+            case 0x5413: S.u8.fill(0, a[2], a[2] + 8); return 0n;                                 // TIOCGWINSZ: 0x0
+            default: return 0n;
+          } }
         if (h.std === undefined) return err(E.NOTTY);
         if (req === 0x5413) { S.dv.setUint16(a[2], winRows, true); S.dv.setUint16(a[2] + 2, winCols, true); S.i32(a[2] + 4, 0); } // ssh reads local tty size here
         if (req === 0x5401) S.wbytes(a[2], defaultTermios());
@@ -3201,7 +5304,7 @@ class Process {
       case 'fcntl': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         if (a[1] === 0 || a[1] === 1030) { // F_DUPFD / F_DUPFD_CLOEXEC: arg is a 32-bit int (the
           // minimum fd). musl passes it variadic as a 64-bit long with garbage high bits, so mask
-          // to 32 bits — else the dup lands at a bogus fd number and poisons the fd table.
+          // to 32 bits â€” else the dup lands at a bogus fd number and poisons the fd table.
           const min = Number(BigInt.asUintN(32, BigInt(a[2] || 0))); let g = min; while (S.fds.has(g)) g++;
           h.shared = true; S.fds.set(g, { ...h, cloexec: a[1] === 1030 }); S.bumpFifo(h); return BigInt(g);
         }
@@ -3217,6 +5320,34 @@ class Process {
         if (a[1] === 5 || a[1] === 6 || a[1] === 7 || a[1] === 36 || a[1] === 37 || a[1] === 38) return lockTry(S, 'fcntl', [a[0], a[1], a[2]]);
         return 0n; }
       case 'flock': return lockTry(S, 'flock', a);
+      // mount(2): FUSE (fstype fuse / fuse.<subtype>, data "fd=N,rootmode=..,user_id=..,group_id=..")
+      // and bind mounts (MS_BIND). The mount table (mountTab) is what /proc/mounts lists.
+      case 'mount': {
+        if (S.cred.euid !== 0) return err(E.PERM);
+        const src = a[0] ? S.cstr(a[0]) : '', fstype = a[2] ? S.cstr(a[2]) : '', flags = a[3] >>> 0, data = a[4] ? S.cstr(a[4]) : '';
+        const tgt = S.follow(S.atPath(-100, S.cstr(a[1])));
+        opfsFault(tgt);
+        const tm = mountOf(tgt);
+        if (!dirs.has(tgt) && !(tm && tm.path === tgt && tm.type === 'fuse')) return err(files.has(tgt) ? E.NOTDIR : E.NOENT);
+        if (flags & 32) return 0n;                                   // MS_REMOUNT: options are not tracked
+        if (flags & 4096) {                                          // MS_BIND
+          const sp = S.follow(S.atPath(-100, src)); opfsFault(sp);
+          const sm = mountOf(sp);
+          if (!dirs.has(sp) && !(sm && sm.type === 'fuse')) return err(E.NOENT);
+          if (underPath(sp, tgt) && sp !== tgt) return err(EN.LOOP);
+          mountAdd({ path: tgt, type: 'bind', src: sp, source: sp, fstype: (sm && sm.fstype) || 'none', opts: (flags & 1) ? 'ro' : 'rw' });
+          return 0n; }
+        if (fstype === 'fuse' || fstype.startsWith('fuse.')) { const e2 = fuseMount(S, src, tgt, fstype, flags, data); return e2 ? err(e2) : 0n; }
+        return err(EN.NODEV); }                                      // no such filesystem type
+      case 'umount2': case 'umount': {
+        if (S.cred.euid !== 0) return err(E.PERM);
+        const flags = name === 'umount2' ? (a[1] >>> 0) : 0;
+        if (flags & ~0xf) return err(E.INVAL);
+        const tgt = S.follow(S.atPath(-100, S.cstr(a[0])));
+        const m = mountTab.find((x) => x.path === tgt && (x.type === 'fuse' || x.type === 'bind'));
+        if (!m) return err(E.INVAL);                                 // not a mount point
+        if (m.type === 'bind') { mountRemove(m); return 0n; }
+        const e2 = fuseUmount(m, flags); return e2 ? err(e2) : 0n; }
       case 'clock_gettime': { if (a[0] === 1 || a[0] === 4) { const ms = performance.now(); S.i64(a[1], BigInt(Math.floor(ms / 1000))); S.i64(a[1] + 8, BigInt(Math.floor((ms % 1000) * 1e6))); return 0n; }
         // CLOCK_REALTIME with sub-ms resolution, as on Linux: musl's mkdtemp/mkstemp name their
         // retries from tv_nsec, and Date.now()'s whole ms gave all 100 retries in one ms the same
@@ -3234,6 +5365,14 @@ class Process {
         }
         return 0n; }
       case 'getitimer': { if (a[1]) { S.refresh(); S.wrItimer(a[1], a[0] | 0); } return 0n; }
+      // eventfd(initval, flags): a counter a write adds to and a read takes (all of it, or 1 with
+      // EFD_SEMAPHORE), waiting while it is 0 -- timerfd's machinery (count, waiters, read, poll/
+      // select/epoll readiness, close) without the timer. GLib's main loop wakes itself with one:
+      // ENOSYS sent it to a pipe and every GLib/GTK program printed a warning.
+      case 'eventfd': case 'eventfd2': { const fl = name === 'eventfd2' ? (a[1] | 0) : 0, g = S.allocFd();
+        S.fds.set(g, { tfd: { count: Number(a[0]) >>> 0, deadline: 0, intervalMs: 0, to: null, waiters: [], efd: true, sem: !!(fl & 1) },
+                       nonblock: !!(fl & 0x800), cloexec: !!(fl & 0x80000) });
+        return BigInt(g); }
       case 'timerfd_create': { const g = S.allocFd();
         S.fds.set(g, { tfd: { count: 0, deadline: 0, intervalMs: 0, to: null, waiters: [] }, nonblock: !!(a[1] & 0x800) });
         return BigInt(g); }
@@ -3345,7 +5484,7 @@ class Process {
         const old = S.sig.handlers.get(sig);
         if (a[2]) { S.i32(a[2], old ? old.ptr : 0); S.i32(a[2] + 4, old ? old.flags : 0); S.i64(a[2] + 8, 0n); S.i64(a[2] + 16, BigInt.asIntN(64, (old && old.mask) || 0n)); }
         // k_sigaction (verified by dumping a real sigaction call): handler@0, flags@4, sa_mask@16
-        if (a[1]) S.sig.handlers.set(sig, { ptr: S.r32(a[1]), flags: S.r32(a[1] + 4), mask: BigInt.asUintN(64, S.r64(a[1] + 16)) });
+        if (a[1]) S.sig.handlers.set(sig, S.lp64 ? { ptr: S.rP(a[1]), flags: S.r32(a[1] + 8), mask: BigInt.asUintN(64, S.r64(a[1] + 24)) } : { ptr: S.r32(a[1]), flags: S.r32(a[1] + 4), mask: BigInt.asUintN(64, S.r64(a[1] + 16)) });
         return 0n; }
       case 'rt_sigprocmask': { const how = a[0] | 0; S.refresh();
         // Read the new set BEFORE writing the old one: ash's sigprocmask2() passes the SAME
@@ -3393,7 +5532,71 @@ class Process {
           return 0n; }
         return 0n; }
       case 'sched_getaffinity': { S.i64(a[2], 1n); return 8n; }
+      // Scheduling and robust-futex calls a single-CPU, non-real-time Linux answers trivially.
+      // They reached the kernel only through musl's typed wrappers before; now raw syscall()
+      // dispatches them too (runtimes/sysroot32/syscalls-extra.py), so they must not ENOSYS.
+      case 'sched_setaffinity': return 0n;
+      // preadv/pwritev(2)(fd, iov, cnt, pos_l, pos_h[, flags]): pread64/pwrite64 per buffer at
+      // a moving offset; a short transfer ends the call. A 32-bit caller splits the offset into
+      // two longs (musl: (long)off, (long)(off>>32)); a 64-bit one passes it whole in pos_l.
+      case 'preadv': case 'preadv2': case 'pwritev': case 'pwritev2': {
+        const lo = Number(a[3]), hi = Number(a[4]) >>> 0;
+        let off = hi ? (lo >>> 0) + hi * 4294967296 : (lo < 0 ? lo >>> 0 : lo);
+        if (name.endsWith('2') && off === 0xFFFFFFFF && hi === 0xFFFFFFFF) return S.sys(name.startsWith('p') && name[1] === 'r' ? 'readv' : 'writev', [a[0], a[1], a[2]]);   // offset -1: current position
+        const op = name[1] === 'r' ? 'pread64' : 'pwrite64';
+        let t = 0n;
+        for (let i = 0; i < (a[2] | 0); i++) {
+          const [p, l] = S.iovAt(a[1], i); if (!l) continue;
+          const r = S.sys(op, [a[0], p, l, BigInt(off)]);
+          if (r < 0n) return t > 0n ? t : r;
+          t += r; off += Number(r);
+          if (Number(r) < l) break;
+        }
+        return t; }
+      // fallocate(fd, mode, off, len): mode 0 extends the file to off+len (zeros); punching holes
+      // and the other modes are EOPNOTSUPP, as on a filesystem without them
+      case 'fallocate': {
+        const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
+        if (!h.file) return err(h.dir ? E.ISDIR : E2.NODEV || 19);
+        if (h.acc === 0) return err(E.BADF);
+        if ((a[1] | 0) !== 0) return err(95);
+        const off = Number(a[2]), len = Number(a[3]);
+        if (off < 0 || len <= 0) return err(E.INVAL);
+        if (off + len > h.file.size) { const r = S.sys('ftruncate', [a[0], BigInt(off + len)]); if (r < 0n) return r; }
+        return 0n; }
+      case 'set_robust_list': return 0n;
+      case 'get_robust_list': { if (a[1]) S.i32(a[1], 0); if (a[2]) S.i32(a[2], 12); return 0n; }   // (head, len) of a struct robust_list_head
+      case 'sched_getparam': { if (a[1]) S.i32(a[1], 0); return 0n; }
+      case 'sched_setparam': return 0n;
+      case 'sched_getscheduler': return 0n;                                  // SCHED_OTHER
+      case 'sched_setscheduler': return (a[1] | 0) === 0 ? 0n : err(E.PERM);   // real-time classes need privilege
+      case 'sched_get_priority_max': case 'sched_get_priority_min': { const pol = a[0] | 0; return (pol === 1 || pol === 2) ? (name.endsWith('max') ? 99n : 1n) : 0n; }
+      case 'sched_rr_get_interval': { if (a[1]) { S.i64(a[1], 0n); S.wLong(a[1] + 8, 0, 100000000); } return 0n; }   // 100 ms
+      case 'getpriority': return 20n;                                         // the kernel's 20 - nice, nice 0
+      case 'setpriority': return 0n;
+      case 'getcpu': { if (a[0]) S.i32(a[0], 0); if (a[1]) S.i32(a[1], 0); return 0n; }
+      case 'sync': return 0n;
+      case 'syncfs': return S.fds.has(a[0]) ? 0n : err(E.BADF);
+      case 'personality': return 0n;                                          // PER_LINUX (a query and a set both answer the old one)
+      case 'time': { const t = BigInt(Math.floor(nowEpoch() / 1000)); if (a[0]) S.i64(a[0], t); return t; }
+      // memfd_create: an anonymous RAM file with no name in the tree; /proc/self/fd/N reads
+      // "/memfd:<name> (deleted)" as on Linux.
+      case 'memfd_create': {
+        const fl = a[1] >>> 0;
+        if (fl & ~(1 | 2 | 8 | 0x10 | (0x3F << 26))) return err(E.INVAL);
+        if (fl & 4) return err(E.INVAL);                                      // MFD_HUGETLB: no hugetlbfs
+        const nm = a[0] ? S.cstr(a[0]) : ''; if (nm.length > 249) return err(E.INVAL);
+        const t = Date.now(), g = S.allocFd();
+        S.fds.set(g, { path: `/memfd:${nm} (deleted)`, file: { data: new Uint8Array(0), size: 0, mode: 0o100777, uid: S.cred.euid, gid: S.cred.egid, mtimeMs: t, ctimeMs: t, atimeMs: t, memfd: true },
+          off: { v: 0 }, append: false, cloexec: !!(fl & 1), acc: 2 });
+        return BigInt(g); }
       case 'sched_yield': return 0n;
+      // membarrier(cmd, flags): wasm shared memory is sequentially consistent and every thread
+      // reaches the kernel through atomics, so the barrier asked for has already happened.
+      // ENOSYS sent musl to its fallback -- signal every thread of the process and wait for
+      // each -- which hung a threaded Tcl started from python (tkinter's first update()).
+      // QUERY (0) answers GLOBAL | PRIVATE_EXPEDITED | REGISTER_PRIVATE_EXPEDITED.
+      case 'membarrier': return (a[0] | 0) === 0 ? 1n | 8n | 16n : 0n;
       // RLIMIT_NOFILE (res 7) MUST be small: closefrom()/close-all-fds loops up to this
       // limit, so a huge value = millions of close() calls (ssh spun ~8.3M and took ~10s).
       case 'prlimit64': { const res = a[1] | 0, v = res === 7 ? 1024n : 0x800000n; if (a[3]) { S.i64(a[3], v); S.i64(a[3] + 8, v); } return 0n; }
@@ -3413,7 +5616,7 @@ class Process {
         return 0n; }
       case 'getrandom': { const b = new Uint8Array(Math.min(a[1], 65536)); crypto.getRandomValues(b); S.wbytes(a[0], b); return BigInt(b.length); }
       // ---- epoll (level-triggered approximation over the same readiness logic).
-      // CPython's asyncio picks EpollSelector on linux builds — ENOSYS killed it outright.
+      // CPython's asyncio picks EpollSelector on linux builds â€” ENOSYS killed it outright.
       case 'epoll_create': case 'epoll_create1': { const g = S.allocFd();
         S.fds.set(g, { ep: new Map(), cloexec: name === 'epoll_create1' && !!(a[0] & 0x80000) });
         return BigInt(g); }
@@ -3427,29 +5630,47 @@ class Process {
         return err(E.INVAL); }
       // SOCK_NONBLOCK in the type argument has to land on the FD as well as on the
       // socket. The blocking-wait guards in sysAsync test h.nonblock, and only
-      // ioctl(FIONBIO) was setting that — so a socket born non-blocking (curl does
+      // ioctl(FIONBIO) was setting that â€” so a socket born non-blocking (curl does
       // socket(AF_INET, SOCK_STREAM|SOCK_NONBLOCK, IPPROTO_TCP)) still took the
       // waiting path, and recvfrom parked in sockWait instead of returning EAGAIN.
       // On a keep-alive connection nothing more ever arrives, so curl hung there for
       // ever and its own --max-time timer never got to run. `Connection: close` hid
       // it: the server closes, the wait ends, and curl finishes.
       case 'socket': { const dom = a[0] & 0xff, type = a[1] & 0xff, proto = a[2] | 0, nonblock = !!(a[1] & 0x800), cx = !!(a[1] & 0x80000);
+        // AF_UNIX stream sockets (and seqpacket, served as a stream): inside this kernel, see unixBind
+        if (dom === 1 && (type === 1 || type === 5)) { const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, dom: 1, unix: true, nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
+        // NETLINK_ROUTE (AF_NETLINK=16): just enough for musl's getifaddrs/if_nameindex -- a dump
+        // of links and addresses (see nlRouteReply). It was ENOSYS: Xvfb, avahi-style tools and
+        // anything listing interfaces got none ("getifaddrs returns Function not implemented").
+        if (dom === 16 && proto === 0) { const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, nl: true, nlq: [], nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
         if (dom !== 2 && dom !== 10) return err(E.NOSYS);
         const br = initWisp();
         // ICMP: SOCK_RAW (rawhdr -> recv includes the IP header) or the unprivileged
         // SOCK_DGRAM "ping socket" (IPPROTO_ICMP). Reachability comes from the relay.
         if (type === 3 || (type === 2 && (proto === 1 || proto === 58))) {
           const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, icmp: true, rawhdr: type === 3, v6: dom === 10, nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
-        if (type === 2) { const r = br.call(br.OP.UDP, 0, 0, 0); if (r.res < 0) return BigInt(r.res); const g = S.allocFd(); S.fds.set(g, { sock: { id: r.res, udp: true, nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
+        if (type === 2) { const r = br.call(br.OP.UDP, 0, 0, 0); const g = S.allocFd(); S.fds.set(g, { sock: { id: r.res > 0 ? r.res : 0, udp: true, nonblock }, cloexec: cx, nonblock }); return BigInt(g); }   // no relay: still a socket, loopback-only
         const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, dom, nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
       case 'bind': { const h = S.fds.get(a[0]); if (!h || !h.sock) return err(E.BADF);
-        S.refresh(); h.sock.bindAddr = readSockaddr(S, a[1]); return 0n; }
+        if (h.sock.unix) return unixBind(S, h, a[1], a[2] >>> 0);
+        if (h.sock.nl) return 0n;   // netlink: any port id is fine, nothing else is on the bus
+        S.refresh(); h.sock.bindAddr = readSockaddr(S, a[1]);
+        if (h.sock.udp && isLocalBindIp(h.sock.bindAddr.ip)) return udpBindLocal(h, h.sock.bindAddr.port) ? 0n : err(E.ADDRINUSE);
+        if (!h.sock.bindAddr.port && isLocalBindIp(h.sock.bindAddr.ip)) {      // port 0: an ephemeral one
+          const ep = allocEphemeralPort(); if (!ep) return err(E.ADDRINUSE);
+          h.sock.bindAddr.port = ep; h.sock.boundPort = ep; }
+        return 0n; }
       case 'listen': { const h = S.fds.get(a[0]); if (!h || !h.sock) return err(E.BADF);
+        if (h.sock.unix) { if (!h.sock.unixNode) return err(E.INVAL);
+          const L = h.sock.local || { port: 0, backlog: [], unix: true, cred: { pid: S.selfPid, uid: S.cred.euid, gid: S.cred.egid } };
+          h.sock.unixNode.sockL = L; h.sock.listener = true; h.sock.local = L; return 0n; }
         const ba = h.sock.bindAddr || { ip: '0.0.0.0', port: 0 };
         // Loopback/any: keep it in the kernel. See localListeners above for why the relay
         // path cannot serve this (and reported every port as already in use).
         if (isLocalBindIp(ba.ip)) {
-          if (!ba.port) return err(E.INVAL);                       // ephemeral port 0: not supported locally
+          if (!ba.port) {                                          // listen() without bind(): Linux autobinds
+            const ep = allocEphemeralPort(); if (!ep) return err(E.ADDRINUSE);
+            ba.port = ep; h.sock.bindAddr = ba; }
           const prev = localListeners.get(ba.port);
           if (prev && prev !== h.sock.local) return err(E.ADDRINUSE);   // a REAL collision, unlike before
           const L = h.sock.local || { port: ba.port, backlog: [] };
@@ -3468,9 +5689,10 @@ class Process {
           // the relay accept below documents, so nothing special is needed to park.
           if (!c) return err(E.AGAIN);
           S.refresh();
-          if (a[1]) { const n = writeSockaddr(S, a[1], { ip: '127.0.0.1', port: h.sock.local.port }); if (a[2]) S.i32(a[2], n); }
+          if (h.sock.unix) { if (a[1]) writeSun(S, a[1], a[2], null); }   // the connecting end is unnamed
+          else if (a[1]) { const n = writeSockaddr(S, a[1], { ip: '127.0.0.1', port: h.sock.local.port }); if (a[2]) S.i32(a[2], n); }
           const g = S.allocFd();
-          S.fds.set(g, { spair: c.srv, nonblock: !!(a[3] & 0x800), cloexec: !!(a[3] & 0x80000) });
+          S.fds.set(g, { spair: c.srv, peer: c.cred, unixName: h.sock.unix ? h.sock.local.path : undefined, nonblock: !!(a[3] & 0x800), cloexec: !!(a[3] & 0x80000) });
           return BigInt(g); }
         const br = initWisp();
         const r = br.call(br.OP.ACCEPT, h.sock.id, 1, 0);   // never park here: sysAsync loops on EAGAIN
@@ -3481,6 +5703,7 @@ class Process {
         const g = S.allocFd(); S.fds.set(g, { sock: { id: r.res, dom: h.sock.dom, nonblock: !!(a[3] & 0x800) }, cloexec: !!(a[3] & 0x80000) });
         return BigInt(g); }
       case 'connect': { const h = S.fds.get(a[0]); if (!h || !h.sock) return err(E.BADF); S.refresh();
+        if (h.sock.unix) return unixConnect(S, h, a[1], a[2] >>> 0);
         const dst = readSockaddr(S, a[1]);
         if (h.sock.udp || h.sock.icmp) { h.sock.dest = dst; return 0n; }
         // A loopback destination is served in here, by whoever is listening on that port.
@@ -3489,9 +5712,11 @@ class Process {
         // checked BEFORE h.sock everywhere).
         if (dst.ip && (dst.ip === '127.0.0.1' || dst.ip.startsWith('127.') || dst.ip === '::1')) {
           const L = localListeners.get(dst.port);
-          if (!L) return err(E.CONNREFUSED);        // nothing listening: the honest answer
+          if (!L) {
+            if (autostartKick(autostartFor(dst.port))) { S.autoWait = true; return err(E.AGAIN); }   // its server is starting: sysAsync waits
+            return err(E.CONNREFUSED); }          // nothing listening: the honest answer
           const f1 = mkPipe(), f2 = mkPipe();
-          L.backlog.push({ srv: { rd: f1, wr: f2 } });
+          L.backlog.push({ srv: { rd: f1, wr: f2 }, cred: L.cred });   // peer cred for SO_PEERCRED (ssh-agent getpeereid)
           h.spair = { rd: f2, wr: f1 };
           h.sock.connectedLocal = true;
           return 0n; }
@@ -3500,21 +5725,28 @@ class Process {
       case 'sendto': case 'sendmsg': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         if (h.spair) { S.refresh(); let payload;
           if (name === 'sendmsg') {
-            const iov = S.r32(a[1] + 8), iovn = S.r32(a[1] + 12); const parts = [];
-            for (let i = 0; i < iovn; i++) { const p = S.r32(iov + i * 8), l = S.r32(iov + i * 8 + 4); if (l) parts.push(S.u8.slice(p, p + l)); }
+            const iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); const parts = [];
+            for (let i = 0; i < iovn; i++) { const [p, l] = S.iovAt(iov, i); if (l) parts.push(S.u8.slice(p, p + l)); }
             payload = concatU8(parts);
-            const M = S.msgCtl, ctl = S.r32(a[1] + M.ctl), ctllen = S.r32(a[1] + M.ctllen);
+            const M = S.msgCtl, ctl = S.rP(a[1] + M.ctl), ctllen = S.rP(a[1] + M.ctllen);
             if (ctl && ctllen >= M.hdr) { const clen = S.r32(ctl), lvl = S.r32(ctl + M.hdr - 8), typ = S.r32(ctl + M.hdr - 4);
               if (lvl === 1 && typ === 1) { const nf = (clen - M.hdr) >> 2; h.spair.wr.fds = h.spair.wr.fds || [];
                 for (let i = 0; i < nf; i++) { const fd = S.r32(ctl + M.hdr + i * 4); const hh = S.fds.get(fd); if (hh) { h.spair.wr.fds.push({ ...hh, shared: true }); S.bumpFifo(hh); } } } }
           } else payload = S.u8.slice(a[1], a[1] + a[2]);
-          if (h.spair.wr.readers <= 0) { postSignal(S, SIG.PIPE); return err(E.PIPE); }
+          if (h.spair.wr.readers <= 0 || h.spair.wr.shut) { postSignal(S, SIG.PIPE); return err(E.PIPE); }
           h.spair.wr.chunks.push(payload); wakePipe(h.spair.wr); return BigInt(payload.length); }
         if (!h.sock) return err(E.BADF);
+        if (h.sock.nl) { S.refresh(); let req;   // a netlink request: its reply is queued for the next recv
+          if (name === 'sendmsg') { const M = S.msg, iov = S.rP(a[1] + M.iov), iovn = S.rP(a[1] + M.iovlen), parts = [];
+            for (let i = 0; i < iovn; i++) { const [p, l] = S.iovAt(iov, i); if (l) parts.push(S.u8.slice(p, p + l)); }
+            req = concatU8(parts); }
+          else req = S.u8.slice(a[1], a[1] + a[2]);
+          h.sock.nlq.push(nlRouteReply(req)); return BigInt(req.length); }
+        if (h.sock.unix) return err(h.sock.dgram ? E.CONNREFUSED : 107);   // unconnected AF_UNIX: ENOTCONN
         const br = initWisp(); S.refresh(); let payload, dest = h.sock.dest;
-        if (name === 'sendmsg') { const np = S.r32(a[1]); if (np) dest = readSockaddr(S, np);
-          const iov = S.r32(a[1] + 8), iovn = S.r32(a[1] + 12); const parts = [];
-          for (let i = 0; i < iovn; i++) { const p = S.r32(iov + i * 8), l = S.r32(iov + i * 8 + 4); if (l) parts.push(S.u8.slice(p, p + l)); }
+        if (name === 'sendmsg') { const np = S.rP(a[1] + S.msg.name); if (np) dest = readSockaddr(S, np);
+          const iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); const parts = [];
+          for (let i = 0; i < iovn; i++) { const [p, l] = S.iovAt(iov, i); if (l) parts.push(S.u8.slice(p, p + l)); }
           payload = new Uint8Array(parts.reduce((n, x) => n + x.length, 0)); let o = 0; for (const x of parts) { payload.set(x, o); o += x.length; } }
         else { payload = S.u8.slice(a[1], a[1] + a[2]); if (a[4]) dest = readSockaddr(S, a[4]); }
         if (h.sock.icmp) { if (!dest) return err(E.INVAL); h.sock.lastDest = dest;
@@ -3526,7 +5758,8 @@ class Process {
           const kr = br.call(br.OP.PING, spec.length, 0, 0, spec);   // kickoff -> ping id
           h.sock.ping = { id: kr.res, dst: dest, icmpId, icmpSeq, data: payload.slice(8), rawhdr: h.sock.rawhdr, status: null };
           return BigInt(payload.length); }
-        if (h.sock.udp) { if (!dest) return err(E.INVAL); h.sock.lastDest = dest;
+        if (h.sock.udp && dest && isLoopDest(dest.ip)) return udpSendLocal(h, dest, payload);
+        if (h.sock.udp) { if (!dest) return err(E.INVAL); h.sock.lastDest = dest; h.sock.wispUsed = true;
           const addr = te.encode(`${dest.ip}|${dest.port}`); const packed = new Uint8Array(payload.length + addr.length); packed.set(payload, 0); packed.set(addr, payload.length);
           const r = br.call(br.OP.SENDTO, h.sock.id, payload.length, addr.length, packed); return BigInt(r.res); }
         const r = br.call(br.OP.SEND, h.sock.id, payload.length, 0, payload); return BigInt(r.res); }
@@ -3545,14 +5778,23 @@ class Process {
             const b = pipeRead(h.spair.rd, a[2]); S.wbytes(a[1], b);
             if (a[4]) { const n = writeSockaddr(S, a[4], { ip: '127.0.0.1', port: 0 }); if (a[5]) S.i32(a[5], n); }
             return BigInt(b.length); }
-          const iov = S.r32(a[1] + 8), iovn = S.r32(a[1] + 12); let total = 0;
-          for (let i = 0; i < iovn; i++) { const p = S.r32(iov + i * 8), l = S.r32(iov + i * 8 + 4); if (!l) continue; const b = pipeRead(h.spair.rd, l); if (!b.length) break; S.wbytes(p, b); total += b.length; if (b.length < l) break; }
-          const M = S.msgCtl, ctl = S.r32(a[1] + M.ctl), ctllen = S.r32(a[1] + M.ctllen);
+          const iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); let total = 0;
+          for (let i = 0; i < iovn; i++) { const [p, l] = S.iovAt(iov, i); if (!l) continue; const b = pipeRead(h.spair.rd, l); if (!b.length) break; S.wbytes(p, b); total += b.length; if (b.length < l) break; }
+          const M = S.msgCtl, ctl = S.rP(a[1] + M.ctl), ctllen = S.rP(a[1] + M.ctllen);
           if (ctl && ctllen >= M.hdr + 4 && h.spair.rd.fds && h.spair.rd.fds.length) { const hh = h.spair.rd.fds.shift(); const g = S.allocFd(); S.fds.set(g, hh);
-            S.i32(ctl, M.hdr + 4); S.i32(ctl + M.hdr - 8, 1); S.i32(ctl + M.hdr - 4, 1); S.i32(ctl + M.hdr, g); S.i32(a[1] + M.ctllen, M.hdr + 4);
-          } else if (ctl) S.i32(a[1] + M.ctllen, 0);
+            S.i32(ctl, M.hdr + 4); S.i32(ctl + M.hdr - 8, 1); S.i32(ctl + M.hdr - 4, 1); S.i32(ctl + M.hdr, g); S.wP(a[1] + M.ctllen, M.hdr + 4);
+          } else if (ctl) S.wP(a[1] + M.ctllen, 0);
           return BigInt(total); }
         if (!h.sock) return err(E.BADF);
+        if (h.sock.nl) { S.refresh();   // netlink: the queued reply, one datagram per call; nothing queued = EAGAIN
+          const q = h.sock.nlq; if (!q.length) return err(E.AGAIN);
+          const nla = (p, lp) => { if (!p) return; S.u8.fill(0, p, p + 12); S.dv.setUint16(p, 16, true); if (lp) S.i32(lp, 12); };   // sockaddr_nl, from the kernel (pid 0)
+          if (name === 'recvfrom') { const b = q.shift(); const n = Math.min(b.length, a[2] >>> 0); S.wbytes(a[1], b.subarray(0, n)); nla(a[4], a[5]); return BigInt(n); }
+          const b = q.shift(), iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); let off = 0;
+          for (let i = 0; i < iovn && off < b.length; i++) { const [p, l] = S.iovAt(iov, i); const k = Math.min(l, b.length - off); S.wbytes(p, b.subarray(off, off + k)); off += k; }
+          nla(S.rP(a[1] + S.msg.name), a[1] + S.msg.namelen); const M = S.msgCtl; if (S.rP(a[1] + M.ctl)) S.wP(a[1] + M.ctllen, 0);
+          return BigInt(off); }
+        if (h.sock.unix) return h.nonblock ? err(E.AGAIN) : err(107);      // unconnected AF_UNIX: nothing will ever arrive
         if (h.sock.icmp) { const pg = h.sock.ping;   // reply synthesised locally once the relay confirms
           if (pg && pg.status === null) { const pk = initWisp().call(initWisp().OP.PINGPOLL, pg.id, 0, 0);  // self-drive (nonblock ping via poll)
             if (pk.res === 0) pg.status = 0; else if (pk.res !== -11) pg.status = pk.res; }
@@ -3560,38 +5802,75 @@ class Process {
           const pkt = buildIcmpReply(pg); h.sock.ping = null;
           if (name === 'recvfrom') { const k = Math.min(pkt.length, a[2]); S.wbytes(a[1], pkt.subarray(0, k));
             if (a[4]) { const n = writeSockaddr(S, a[4], pg.dst); if (a[5]) S.i32(a[5], n); } return BigInt(k); }
-          const np = S.r32(a[1]); if (np) { const n = writeSockaddr(S, np, pg.dst); S.i32(a[1] + 4, n); }
-          const iov = S.r32(a[1] + 8), iovn = S.r32(a[1] + 12); let off = 0, tot = 0;
-          for (let i = 0; i < iovn && off < pkt.length; i++) { const p = S.r32(iov + i * 8), l = S.r32(iov + i * 8 + 4); if (!l) continue;
+          const np = S.rP(a[1] + S.msg.name); if (np) { const n = writeSockaddr(S, np, pg.dst); S.i32(a[1] + S.msg.namelen, n); }
+          const iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); let off = 0, tot = 0;
+          for (let i = 0; i < iovn && off < pkt.length; i++) { const [p, l] = S.iovAt(iov, i); if (!l) continue;
             const k = Math.min(l, pkt.length - off); S.wbytes(p, pkt.subarray(off, off + k)); off += k; tot += k; }
           return BigInt(tot); }
+        // a datagram from the local queue: one per call, source address included; a short
+        // buffer truncates it (the rest is lost, as on Linux)
+        if (h.sock.udp && h.sock.lq && (h.sock.lq.pkts.length || !h.sock.wispUsed)) {
+          // MSG_PEEK (2): look without taking -- `nc -u -l` peeks the first datagram for its peer
+          const peek = ((name === 'recvfrom' ? a[3] : a[2]) & 2) !== 0;
+          const d = peek ? h.sock.lq.pkts[0] : h.sock.lq.pkts.shift();
+          if (!d) return err(E.AGAIN);
+          S.refresh();
+          if (name === 'recvfrom') {
+            const k = Math.min(d.data.length, a[2]); S.wbytes(a[1], d.data.subarray(0, k));
+            if (a[4]) { const n = writeSockaddr(S, a[4], d.from); if (a[5]) S.i32(a[5], n); }
+            return BigInt(k); }
+          const np = S.rP(a[1] + S.msg.name); if (np) { const n = writeSockaddr(S, np, d.from); S.i32(a[1] + S.msg.namelen, n); }
+          const iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); let off = 0;
+          for (let i = 0; i < iovn && off < d.data.length; i++) { const [pp, l] = S.iovAt(iov, i); if (!l) continue;
+            const k = Math.min(l, d.data.length - off); S.wbytes(pp, d.data.subarray(off, off + k)); off += k; }
+          return BigInt(off); }
         const br = initWisp(); const op = h.sock.udp ? br.OP.RECVFROM : br.OP.RECV;
         if (h.sock.nonblock) { const pk = br.call(br.OP.POLL, h.sock.id, 0, 0); if (pk.res <= 0) return err(E.AGAIN); }
         if (name === 'recvfrom') { const r = br.call(op, h.sock.id, a[2], 0); if (r.res <= 0) return BigInt(r.res); S.wbytes(a[1], r.data.subarray(0, r.res));
           if (a[4] && h.sock.lastDest) { const n = writeSockaddr(S, a[4], h.sock.lastDest); if (a[5]) S.i32(a[5], n); } return BigInt(r.res); }
-        const np = S.r32(a[1]); if (np && h.sock.lastDest) { const n = writeSockaddr(S, np, h.sock.lastDest); S.i32(a[1] + 4, n); }
-        const iov = S.r32(a[1] + 8), iovn = S.r32(a[1] + 12); let total = 0;
-        for (let i = 0; i < iovn; i++) { const p = S.r32(iov + i * 8), l = S.r32(iov + i * 8 + 4); if (!l) continue;
+        const np = S.rP(a[1] + S.msg.name); if (np && h.sock.lastDest) { const n = writeSockaddr(S, np, h.sock.lastDest); S.i32(a[1] + S.msg.namelen, n); }
+        const iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); let total = 0;
+        for (let i = 0; i < iovn; i++) { const [p, l] = S.iovAt(iov, i); if (!l) continue;
           const r = br.call(op, h.sock.id, l, 0); if (r.res < 0) return total || BigInt(r.res); if (r.res === 0) break; S.wbytes(p, r.data.subarray(0, r.res)); total += r.res;
           if (r.res < l || br.port) break; }   // message bridge: one receive per call (a second one would restart the syscall and lose the first)
         return BigInt(total); }
       case 'getsockname': case 'getpeername': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         S.refresh();
-        if (h.spair) { // AF_UNIX pair is unnamed — python's socket(fileno=) sniffs the family here (EBADF broke asyncio's self-pipe)
-          S.u8.fill(0, a[1], a[1] + 4); S.dv.setUint16(a[1], 1, true); if (a[2]) S.i32(a[2], 2); return 0n; }
+        if (h.spair) { // AF_UNIX pair is unnamed â€” python's socket(fileno=) sniffs the family here (EBADF broke asyncio's self-pipe)
+          // ...except the ends of a NAMED unix socket: the accepted end's own name is the
+          // listener's path, the connecting end's peer is the path it connected to
+          writeSun(S, a[1], a[2], name === 'getsockname' ? h.unixName : h.unixPeer); return 0n; }
         if (!h.sock) return err(E.BADF);
+        if (h.sock.unix) { const b = te.encode(name === 'getsockname' ? (h.sock.unixName || '') : ''); S.u8.fill(0, a[1], a[1] + 2 + b.length + 1);
+          S.dv.setUint16(a[1], 1, true); S.wbytes(a[1] + 2, b); if (a[2]) S.i32(a[2], 2 + b.length + (b.length ? 1 : 0)); return 0n; }
         const ba = (name === 'getpeername' ? (h.sock.dest || h.sock.lastDest) : null) || h.sock.bindAddr || { ip: '0.0.0.0', port: 0 };
         const n = writeSockaddr(S, a[1], { ip: ba.ip === '::' ? '0.0.0.0' : ba.ip, port: (name === 'getsockname' && h.sock.boundPort) || ba.port });
         if (a[2]) S.i32(a[2], n); return 0n; }
       case 'setsockopt': { // private: level 0x5457 ('WT') marks this socket TLS -> WISP relay terminates (wisp.js conntype 3)
         const h = S.fds.get(a[0]); if (h && h.sock && (a[1]|0) === 0x5457) h.sock.tls = true; return 0n; }
-      case 'shutdown': return 0n;
+      // shutdown(2) on a local (socketpair) connection: SHUT_WR / SHUT_RDWR end this side's
+      // writing, so the peer reads EOF -- what node's socket.end(), `nc -N` and every HTTP
+      // client closing its request side rely on. It was a no-op, so a loopback server that
+      // answered and ended was never seen to end: the client waited, and server.close() with
+      // it. Every EOF check already reads `writers <= 0`; later writes get EPIPE, as on Linux.
+      case 'shutdown': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
+        const how = a[1] | 0;
+        if (h.spair && (how === 1 || how === 2) && !h.spair.wr.shut) {
+          h.spair.wr.shut = true; h.spair.wr.writers = 0; wakePipe(h.spair.wr); }
+        return 0n; }
       case 'getsockopt': { // enough for ssh/curl. SOL_SOCKET=1: SO_ERROR=4 ->0 (connected),
         // SO_TYPE=3 -> socket type, SO_SNDBUF=7/SO_RCVBUF=8 -> a real size (ssh sizes its
         // channel window from these; returning 0 stalls the session). Everything else -> 0.
         const level = a[1] | 0, opt = a[2] | 0, optval = a[3], optlen = a[4];
+        // SO_PEERCRED (17): struct ucred { pid, uid, gid } of the other end. ssh-agent refuses a
+        // client whose uid is not its own (getpeereid); this returned 4 bytes of 0 and left uid
+        // and gid as whatever was in the caller's buffer. A plain socketpair's peer is ourselves.
+        if (level === 1 && opt === 17) { const h = S.fds.get(a[0]);
+          const c = (h && h.peer) || { pid: S.selfPid, uid: S.cred.euid, gid: S.cred.egid };
+          if (optval) { S.i32(optval, c.pid); S.i32(optval + 4, c.uid); S.i32(optval + 8, c.gid); }
+          if (optlen) S.i32(optlen, 12); return 0n; }
         if (optval) { let v = 0;
-          if (level === 1 && opt === 3) { const h = S.fds.get(a[0]); v = (h && h.sock && (h.sock.udp || h.sock.icmp)) ? 2 : 1; } // SO_TYPE
+          if (level === 1 && opt === 3) { const h = S.fds.get(a[0]); v = (h && h.sock && (h.sock.udp || h.sock.icmp || h.sock.dgram)) ? 2 : 1; } // SO_TYPE
           else if (level === 1 && (opt === 7 || opt === 8)) v = 262144; // SO_SNDBUF / SO_RCVBUF
           S.i32(optval, v); }
         if (optlen) S.i32(optlen, 4);
@@ -3615,6 +5894,11 @@ class Process {
     switch (name) {
       case 'read': case 'readv': {
         const h = S.fds.get(a[0]);
+        if (h && h.fusedev && !h.nonblock) { const c = h.fusedev;   // the daemon waits for the next request
+          while (!c.q.length && !c.ended) { c.parked++; let w;
+            try { w = await S.sigRace(res => c.readWaiters.push(() => res('ev'))); } finally { c.parked--; }
+            if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } }
+          return (back(), S).sys(name, a); }
         if (h && h.std === 0 && !h.nonblock) { while (!stdinChunks.length && !stdinEOF) {           const w = await S.sigRace(res => stdinWaiters.push(() => res('ev')));
           if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } } return (back(), S).sys(name, a); }
         if (h && h.hostcall && !h.nonblock) { while (!h.hostcall.chunks.length) {
@@ -3631,7 +5915,9 @@ class Process {
             const w = await S.sigRace(res => h.tfd.waiters.push(res));
             if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } }
           S.refresh(); if (a[2] < 8) return err(E.INVAL);
-          S.i64(a[1], BigInt(h.tfd.count)); h.tfd.count = 0; return 8n; }
+          S.i64(a[1], BigInt(h.tfd.sem ? 1 : h.tfd.count)); h.tfd.count = h.tfd.sem ? h.tfd.count - 1 : 0; return 8n; }
+        if (udpLocalOnly(h) && !h.nonblock && !h.sock.nonblock) { while (!h.sock.lq.pkts.length) { const w = await S.sigRace(res => h.sock.lq.readWaiters.push(() => res('ev')));
+          if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } } return (back(), S).sys(name, a); }
         // Blocking socket read: poll the WISP bridge with a signal race instead of a
         // frozen Atomics.wait, so ^C (SIGINT) can interrupt a stuck recv (e.g. telnet).
         if (h && h.sock && (h.sock.id || h.sock.icmp) && !h.nonblock) { const v = await S.sockWait(h); if (v !== null) return v; }
@@ -3641,6 +5927,8 @@ class Process {
         const h = S.fds.get(a[0]);
         if (h && h.spair && !h.nonblock) { while (!h.spair.rd.chunks.length && (!h.spair.rd.fds || !h.spair.rd.fds.length) && h.spair.rd.writers > 0) {           const w = await S.sigRace(res => h.spair.rd.readWaiters.push(() => res('ev')));
           if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } } }
+        if (udpLocalOnly(h) && !h.nonblock && !h.sock.nonblock) { while (!h.sock.lq.pkts.length) { const w = await S.sigRace(res => h.sock.lq.readWaiters.push(() => res('ev')));
+          if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } } return (back(), S).sys(name, a); }
         if (h && h.sock && (h.sock.id || h.sock.icmp) && !h.nonblock) { const v = await S.sockWait(h); if (v !== null) return v; }
         return (back(), S).sys(name, a);
       }
@@ -3740,6 +6028,14 @@ class Process {
         }
       }
       case 'wait4': return await S.wait4Async(a);
+      case 'connect': {   // only waits while an autostarted server comes up (sys sets autoWait)
+        for (;;) {
+          S.autoWait = false;
+          const r = (back(), S).sys(name, a);
+          if (!(S.autoWait && r === err(E.AGAIN))) return r;
+          const w = await S.sigRace((fin) => setTimeout(() => fin('t'), 50));
+          if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; }
+        } }
       case 'poll': case 'ppoll': return await S.pollAsync(name, a);
       case 'select': case 'pselect6': { // suspend-capable select: waiters for fifos/ptys/stdin, ticker for sockets
         const { rd, wr, tmo, commit } = S.selectParse(name, a);
@@ -3755,6 +6051,7 @@ class Process {
               else if (h.spair) { h.spair.rd.readWaiters.push(() => fin(true)); hasOther = true; }
               else if (h.pty !== undefined) { const p = ptys.get(h.pty); (h.master ? p.masterWaiters : p.slaveWaiters).push(() => fin(true)); hasOther = true; }
               else if (h.tfd) { h.tfd.waiters.push(() => fin(true)); hasOther = true; }
+              else if (h.fusedev) { h.fusedev.readWaiters.push(() => fin(true)); hasOther = true; }
               else if (h.std === 0) { stdinWaiters.push(() => fin(true)); hasOther = true; }
               else if (h.sock) hasSock = true; }
             let ms = hasSock ? 15 : (hasOther ? Infinity : 50);
@@ -3772,19 +6069,23 @@ class Process {
           if (n > 0) return BigInt(n);
           const remaining = end - Date.now();
           if (remaining <= 0) return 0n;
-          const woke = await S.sigRace((fin) => {
+          const fconns = [];   // FUSE daemons waiting here count as able to serve (fuseRequest's EDEADLK guard)
+          for (const [fd, it] of h.ep) { const hh = (it.events & 1) && S.fds.get(fd); if (hh && hh.fusedev) { fconns.push(hh.fusedev); hh.fusedev.parked++; } }
+          let woke;
+          try { woke = await S.sigRace((fin) => {
             let hasSock = false, hasOther = false;
             for (const [fd, it] of h.ep) { if (!(it.events & 1)) continue; const hh = S.fds.get(fd); if (!hh) continue;
               if (hh.fifo) { hh.fifo.readWaiters.push(() => fin(true)); hasOther = true; }
               else if (hh.spair) { hh.spair.rd.readWaiters.push(() => fin(true)); hasOther = true; }
               else if (hh.pty !== undefined) { const p = ptys.get(hh.pty); (hh.master ? p.masterWaiters : p.slaveWaiters).push(() => fin(true)); hasOther = true; }
               else if (hh.tfd) { hh.tfd.waiters.push(() => fin(true)); hasOther = true; }
+              else if (hh.fusedev) { hh.fusedev.readWaiters.push(() => fin(true)); hasOther = true; }
               else if (hh.std === 0) { stdinWaiters.push(() => fin(true)); hasOther = true; }
               else if (hh.sock) hasSock = true; }
             let ms = hasSock ? 15 : (hasOther ? Infinity : 50);
             ms = Math.min(ms, remaining);
             if (Number.isFinite(ms)) setTimeout(() => fin(false), ms);
-          });
+          }); } finally { for (const c of fconns) c.parked--; }
           if (woke === 'sig') { const v = await (back(), S).onSigWakeAsync(false); if (v !== null) return v; }
         } }
       default: return (back(), S).sys(name, a);
@@ -3839,9 +6140,15 @@ class Process {
         if (h && h.std === 0) { const rdy = stdinChunks.length || stdinEOF; if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitStdin = true; }
         else if (h && h.fifo) { const rdy = h.fifo.chunks.length || fifoEOF(h.fifo); if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(h.fifo); }
         else if (h && h.spair) { const rdy = h.spair.rd.chunks.length || h.spair.rd.writers <= 0; if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(h.spair.rd); }
+        else if (udpLocalOnly(h)) { const rdy = h.sock.lq.pkts.length > 0; if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(h.sock.lq); }
+        // An in-kernel listener (loopback TCP, AF_UNIX) is readable when a connection waits. It
+        // fell to the catch-all below (always ready), so a poll-driven server spun: ssh-agent
+        // logged "accept from AUTH_SOCKET: Resource temporarily unavailable" in a tight loop.
+        else if (h && h.sock && h.sock.local && h.sock.listener) { const rdy = h.sock.local.backlog.length > 0; if ((ev & 1) && rdy) re |= 1; else if (ev & 1) waitSock = true; }
         else if (h && h.sock && h.sock.id) { const pk = initWisp().call(initWisp().OP.POLL, h.sock.id, 0, 0); if ((ev & 1) && pk.res > 0) re |= 1; else if (ev & 1) waitSock = true; if (ev & 4) re |= 4; }
         else if (h && h.pty !== undefined) { const p = ptys.get(h.pty); const q = h.master ? p.toMaster : p.toSlave; const rdy = q.length || (!h.master && p.slaveEof); if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitPtys.push(h.master ? p.masterWaiters : p.slaveWaiters); }
         else if (h && h.tfd) { S.pollTfd(h.tfd); if ((ev & 1) && h.tfd.count > 0) re |= 1; if (!h.tfd.count) waitPtys.push(h.tfd.waiters); }
+        else if (h && h.fusedev) { const c = h.fusedev, rdy = c.q.length || c.ended; if ((ev & 1) && rdy) re |= 1; if (c.ended) re |= 8; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(c); }   // POLLERR once unmounted (libfuse's fuse_kern_unmount asks)
         else if (fd < 0) re = 0; else if (!h) re = 0x20; else re = ev & 5;
         S.dv.setInt16(a[0] + i * 8 + 6, re, true); if (re) ready++;
       }
@@ -3853,18 +6160,23 @@ class Process {
       if (r.ready > 0) return BigInt(r.ready);
       const remaining = deadline - Date.now();
       if (remaining <= 0) return 0n;
-      const woke = await S.sigRace((fin) => {
+      // A FUSE daemon waiting in poll() for its next request (Go's netpoller, bazil/go-fuse)
+      // counts as able to serve one (the EDEADLK guard in fuseRequest).
+      const fconns = r.waitFifos.filter((f) => f instanceof FuseConn);
+      for (const c of fconns) c.parked++;
+      let woke;
+      try { woke = await S.sigRace((fin) => {
         for (const f of r.waitFifos) f.readWaiters.push(() => fin(true));
         for (const wl of r.waitPtys) wl.push(() => fin(true));
         if (r.waitStdin) stdinWaiters.push(() => fin(true));
-        // A WISP socket has no event-driven waiter — its readiness must be re-polled on
+        // A WISP socket has no event-driven waiter â€” its readiness must be re-polled on
         // a short ticker, ALWAYS, even when a pty/stdin/fifo waiter is also armed. Without
         // this, poll([socket, stdin]) blocks on stdin and never notices socket data (the
         // ssh handshake deadlock). Also tick when there's nothing else to wake us.
         let ms = r.waitSock ? 15 : ((!r.waitFifos.length && !r.waitPtys.length && !r.waitStdin) ? 50 : Infinity);
         ms = Math.min(ms, remaining);
         if (Number.isFinite(ms)) setTimeout(() => fin(false), ms);
-      });
+      }); } finally { for (const c of fconns) c.parked--; }
       if (woke === 'sig') { const v = await S.onSigWakeAsync(false); if (v !== null) return v; }
     }
   }
@@ -3879,6 +6191,7 @@ class Process {
     this.forkMacro = WebAssembly.Module.exports(mod).some((e) => e.name === '__wali_fork_begin');
     // walios ILP32 binaries (32-bit long; walios/build/sysroot32) say so in a custom section
     this.ilp32 = WebAssembly.Module.customSections(mod, 'wali.abi').some((b) => td.decode(new Uint8Array(b)).includes('ilp32'));
+    this.lp64 = WebAssembly.Module.customSections(mod, 'wali.abi').some((b) => td.decode(new Uint8Array(b)).includes('lp64'));
     for (const im of WebAssembly.Module.imports(mod)) {
       if (im.module === 'wasi_snapshot_preview1') {
         (extra.wasi_snapshot_preview1 = extra.wasi_snapshot_preview1 || {})[im.name] =
@@ -4187,7 +6500,7 @@ class Process {
   // wasi-threads: the shared linear memory (env.memory import), created once per process
   getSharedMemory() {
     if (!this.sharedMem) {
-      const lim = modSharedMem.get(this.modKey) || { initial: 256, maximum: 16384 };
+      let lim = modSharedMem.get(this.modKey) || { initial: 256, maximum: LOWMEM ? 2048 : 16384 }; if (LOWMEM && lim.maximum > 2048) lim = { initial: lim.initial, maximum: Math.max(2048, lim.initial) };   // vfs29: cpython is built with --max-memory=2GB and the binary's own declared plan wins over the fallback cap, so iOS python still reserved the 2GB memory and jetsam killed the tab - clamp the declared plan too (import matching allows provided.max <= import.max)
       this.sharedMem = new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true });
     }
     return this.sharedMem;
@@ -4227,6 +6540,38 @@ class Process {
     return { names, sigv, parms, handlers, memory, table };
   }
 
+  // [oom-lab] Proc-worker creation + init handshake, factored out verbatim from
+  // runInWorker so the OOM retry path can boot a fresh worker without duplicating it.
+  async _bootProcWorker(mod, plan, bulk, spare, st) {
+    this._bulk = bulk;
+    const ctl = spare ? spare.ctl : new SharedArrayBuffer(KCTL.BYTES);
+    const w = spare ? spare.w : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork6');
+    this.procWorker = w;
+    const ready = spare ? spare.ready : new Promise((res) => { this._procReady = res; });
+    // The spare may not have seen its own 'ready' yet, and installing this process's
+    // onmessage below replaces the handler that was waiting for it -- so route it here.
+    if (spare) this._procReady = spare.settle;
+    this._ctl = ctl;
+    w.onmessage = (ev) => {
+      const m = ev.data;
+      if (m.t === 'ready') { this._procReady(m); return; }
+      if (m.t === 'snap-dl') { pySnapLoaderLog(this, m); return; }
+      if (m.t === 'dl-state') { this.dlState = m; return; }   // its side modules, for the threads it starts (threadSpawn)
+      if (m.t === 'restored' || m.t === 'restore-failed') { if (this._restoreAck) this._restoreAck(m); return; }
+      if (m.t === 'warn') { post('[host] ' + m.s + '\n', 2); return; }
+      if (m.t === 'trap') { post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
+      if (m.t === 'node-thread') { this.nodeThreadRoute(m, this.pid); return; }
+      if (m.t === 'exit') { st.exit = m.code; }
+    };
+    if (NODE_STUB_RE.test(this.modKey)) this._nodeMain = w;
+    w.onerror = (ev) => { if (this._restoreAck) { this._restoreAck({ t: 'restore-failed', error: 'worker failed: ' + (ev.message || ev) }); return; }   // (before the guest ran: start cold)
+                          post(`[host] process worker for pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
+                          if (st.exit === null) st.exit = 139; Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
+    if (!spare) w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory });
+    const r = await ready;
+    return { w, ctl, st, r };
+  }
+
   async runInWorker(opts) {
     // A python3 that can start from a snapshot (decided before anything is built for it).
     const pick = opts ? null : await pySnapPick(this).catch((e) => { if (pySnapDebug(this)) post('[snapshot] cold: ' + ((e && e.message) || e) + '\n', 2); return null; });
@@ -4238,7 +6583,27 @@ class Process {
     // instance was built on.
     const spare = this.sharedMem ? null : takeSpare(this.modKey);
     if (spare && spare.memory) this.sharedMem = spare.memory;
-    const plan = this._workerPlan(mod);
+    let plan;
+    try { plan = this._workerPlan(mod); }
+    catch (e) {
+      // [oom-lab] The HOST side allocates too: getSharedMemory() runs new WebAssembly.Memory()
+      // inside _workerPlan(), and at the tab's wasm budget that throws. It used to escape as a
+      // fatal unhandled rejection that killed the WHOLE session (exit 127, 2026-11-29 OOM-repro
+      // validation). Treat it like the worker-side OOM: free one pinned spare, wait for a live
+      // process to exit, retry; then fail THIS process with 137, naming the real cause.
+      const s = String((e && e.message) || e);
+      if (/could not allocate|out of memory|cannot allocate/i.test(s)) {
+        wasmMemPressure = true;
+        for (let attempt = 1; attempt <= 3 && !plan; attempt++) {
+          dropSpareAny();
+          await waitForMemRoom(400 * attempt);
+          post(`[host] pid ${this.pid} start OOM (host side), retry ${attempt}/3 (procs=${procs.size})\n`, 2);
+          try { plan = this._workerPlan(mod); } catch (_) {}
+        }
+        wasmMemPressure = false;
+      }
+      if (!plan) { const oom = oomNote(s); post(`[host] pid ${this.pid} failed to start: ${s}${oom}\n`, 2); this.retire(); return oom ? 137 : 127; }
+    }
     if (!plan) { post(`[host] no import signatures for ${this.modKey} (compiled without bytes)\n`, 2); return 127; }
     this._plan = plan;
     // Staging buffer for dlopen: the guest links side modules itself (it owns the
@@ -4252,33 +6617,46 @@ class Process {
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
     }
     this._bulk = bulk;
-    const ctl = spare ? spare.ctl : new SharedArrayBuffer(KCTL.BYTES);
-    const w = spare ? spare.w : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork5');
-    this.procWorker = w;
     const st = { exit: null };
-    const ready = spare ? spare.ready : new Promise((res) => { this._procReady = res; });
-    // The spare may not have seen its own 'ready' yet, and installing this process's
-    // onmessage below replaces the handler that was waiting for it -- so route it here.
-    if (spare) this._procReady = spare.settle;
-    this._ctl = ctl;
-    w.onmessage = (ev) => {
-      const m = ev.data;
-      if (m.t === 'ready') { this._procReady(m); return; }
-      if (m.t === 'snap-dl') { pySnapLoaderLog(this, m); return; }
-      if (m.t === 'restored' || m.t === 'restore-failed') { if (this._restoreAck) this._restoreAck(m); return; }
-      if (m.t === 'warn') { post('[host] ' + m.s + '\n', 2); return; }
-      if (m.t === 'trap') { post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
-      if (m.t === 'exit') { st.exit = m.code; }
-    };
-    w.onerror = (ev) => { if (this._restoreAck) { this._restoreAck({ t: 'restore-failed', error: 'worker failed: ' + (ev.message || ev) }); return; }   // (before the guest ran: start cold)
-                          post(`[host] process worker for pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
-                          if (st.exit === null) st.exit = 139; Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
-    if (!spare) w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory });
-    const r = await ready;
+    const boot0 = await this._bootProcWorker(mod, plan, bulk, spare, st);
+    let w = boot0.w, r = boot0.r, ctl = boot0.ctl;
+    // [oom-lab] An instantiate OOM is TRANSIENT: the tab's wasm budget is exhausted
+    // right now, not this binary broken. Free one pinned spare memory, wait for a
+    // live process to exit, and retry on a fresh cold worker (bounded retries).
+    if (!r.ok && /out of memory|cannot allocate wasm memory/i.test(r.error || '')) {
+      wasmMemPressure = true;
+      for (let attempt = 1; attempt <= 3 && !r.ok; attempt++) {
+        try { w.terminate(); } catch (_) {}   // a failed boot worker is dead weight: it may pin a memory (WebKit frees terminated-worker memories lazily)
+        dropSpareAny();
+        await waitForMemRoom(400 * attempt);
+        post(`[host] pid ${this.pid} start OOM, retry ${attempt}/3 (procs=${procs.size})\n`, 2);
+        const b = await this._bootProcWorker(mod, plan, bulk, null, st);
+        w = b.w; r = b.r; ctl = b.ctl;
+      }
+      // [oom-kill] Still exhausted and nothing freed a memory on its own (iPhone: long-lived
+      // services never exit and backgrounded tabs freeze the live ones) -- every further
+      // start would OOM forever. OOM-kill the youngest OTHER live process (Linux oom-killer
+      // semantics: it is most likely the transient burst, not a service), then boot once more.
+      if (!r.ok && procs.size > 1) {
+        let victim = null;
+        for (const P of procs.values()) { if (P === this || isDaemon(P)) continue; if (!victim || P.pid > victim.pid) victim = P; }
+        if (!victim) for (const P of procs.values()) { if (P === this) continue; if (!victim || P.pid > victim.pid) victim = P; }
+        if (victim) {
+          post(`[host] OOM: killing pid ${victim.pid} to free wasm memory\n`, 2);
+          try { victim.groupExit(137); } catch (_) {}
+          await waitForMemRoom(600);
+          try { w.terminate(); } catch (_) {}
+          const b = await this._bootProcWorker(mod, plan, bulk, null, st);
+          w = b.w; r = b.r; ctl = b.ctl;
+        }
+      }
+      wasmMemPressure = false;
+    }
+    this.procWorker = w; this._ctl = ctl;
     // Start the NEXT ones warming while this process runs -- a shell or a build is the same
     // few modules over and over, so the guess is nearly always right.
-    try { prepareSpare(this.modKey, plan); } catch (_) {}
-    if (!r.ok) { post(`[host] pid ${this.pid} failed to start: ${r.error}\n`, 2); w.terminate(); this.retire(); return 127; }
+    try { if (!wasmMemPressure) prepareSpare(this.modKey, plan); } catch (_) {}
+    if (!r.ok) { const oom = oomNote(r.error); post(`[host] pid ${this.pid} failed to start: ${r.error}${oom}\n`, 2); w.terminate(); this.retire(); return oom ? 137 : 127; }
     this.memory = r.memory; this.membuf = null; this.refresh();
 
     if (opts && opts.forkFrom) {
@@ -4289,10 +6667,13 @@ class Process {
       const src = new Uint8Array(opts.forkFrom.memory.buffer);
       const need = src.length - this.memory.buffer.byteLength;
       if (need > 0) { this.memory.grow(Math.ceil(need / PAGE)); this.membuf = null; this.refresh(); }
+      // (32 bits at a time: byte by byte this scan was ~4 ms of a ~15 ms fork of busybox sh)
       let hw = src.length;
+      const w32 = new Int32Array(src.buffer, 0, src.length >>> 2);
       for (let a = Math.floor((src.length - 1) / PAGE) * PAGE; a >= 0; a -= PAGE) {
         let nz = false; const end = Math.min(a + PAGE, src.length);
-        for (let b = a; b < end; b++) if (src[b]) { nz = true; break; }
+        for (let b = a >>> 2, e = end >>> 2; b < e; b++) if (w32[b]) { nz = true; break; }
+        if (!nz) for (let b = (end >>> 2) << 2; b < end; b++) if (src[b]) { nz = true; break; }   // (a ragged tail)
         if (nz) break;
         hw = a;
       }
@@ -4354,37 +6735,60 @@ class Process {
     }
     const plan = this._plan, mod = modCache.get(this.modKey);
     if (!plan || !mod || !this.memory) return -1;
+    // A node process's thread (worker_threads): another node worker on the same process --
+    // same pid, fds and memory, its own control block -- which boots a node realm in thread
+    // mode instead of calling a wasm entry, so the wasm-entry checks below do not apply.
+    const isNode = NODE_STUB_RE.test(this.modKey);
     // A second instance only shares memory if the module IMPORTS it. One that defines its
     // own would get a private copy -- threads that cannot see each other -- so refuse.
-    if (!plan.memory) {
+    if (!plan.memory && !isNode) {
       if (!unknownSyscalls.has('threads:' + this.modKey)) { unknownSyscalls.add('threads:' + this.modKey);
         post(`[host] pid ${this.pid}: this binary defines its own memory, so threads cannot share it -> pthread_create EAGAIN (relink with --import-memory or run scripts/wasm-import-memory.mjs)\n`, 2); }
       return -1;
     }
-    if (!WebAssembly.Module.exports(mod).some((e) => e.name === entry)) { post(`[host] pid ${this.pid}: no ${entry} export; cannot start a thread\n`, 2); return -1; }
+    if (!isNode && !WebAssembly.Module.exports(mod).some((e) => e.name === entry)) { post(`[host] pid ${this.pid}: no ${entry} export; cannot start a thread\n`, 2); return -1; }
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker('wali-proc-worker.js?v=tfork5');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork6');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
+    w._tid = tid;
+    if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
     (this._threads = this._threads || []).push(w);
     const st = { exit: null };
     const ready = new Promise((res) => {
       w.onmessage = (ev) => { const m = ev.data;
         if (m.t === 'ready') { w._ph = 'ready'; res(m); }
         else if (m.t === 'warn') post('[host] ' + m.s + '\n', 2);
-        else if (m.t === 'trap') post(`[host] thread ${tid} of pid ${this.pid}: ${m.error}\n`, 2); };
+        else if (m.t === 'dl-state') this.dlState = m;
+        else if (m.t === 'trap') post(`[host] thread ${tid} of pid ${this.pid}: ${m.error}\n`, 2);
+        else if (m.t === 'node-thread') this.nodeThreadRoute(m, tid); };
     });
     w.onerror = (ev) => { post(`[host] thread ${tid} of pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
-    w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk: this._bulk, memory: this.memory });
+    // dl: the side modules the process has dlopen()ed (its workers report them: 'dl-state'). A
+    // thread's start function can live in one -- Tcl's notifier thread, started from inside
+    // _tkinter.so -- and a new instance of the main module alone has no such table slot: the
+    // thread never ran and its creator waited for it forever (tkinter's first update()).
+    w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk: this._bulk, memory: this.memory, dl: this.dlState || undefined });
     ready.then((r) => {
       if (!r.ok) { post(`[host] thread ${tid} of pid ${this.pid} failed to start: ${r.error}\n`, 2); return; }
       w._ph = 'run'; w.postMessage({ t: 'run', mode: 'thread', entry, tid, startArg: Number(startArg) });
       return this._serve(w, ctl, plan, this._bulk, st, false, tid);
     }).catch((e) => post(`[host] thread ${tid} of pid ${this.pid}: ${(e && e.stack) || e}\n`, 2))
-      .finally(() => { try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1); });
+      .finally(() => { try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1);
+        if (this._nodeThreads) this._nodeThreads.delete(tid); });
     return tid;
+  }
+
+  // worker_threads messaging between the threads of a node process: {t:'node-thread', to, data}
+  // from one thread worker is handed to another (`to`: a tid; the main thread is tid 0 or the
+  // pid). Through postMessage, so SharedArrayBuffers stay shared and nothing is copied twice.
+  nodeThreadRoute(m, fromTid) {
+    const to = m.to | 0;
+    const target = (to === 0 || to === this.pid) ? this._nodeMain : (this._nodeThreads && this._nodeThreads.get(to));
+    if (!target) return;
+    try { target.postMessage({ t: 'node-thread', from: (fromTid === this.pid ? 0 : fromTid), data: m.data }); } catch (e) { post(`[host] node-thread message from ${fromTid} to ${to}: ${e}\n`, 2); }
   }
 
   // exit_group from any thread: the whole process ends with that code -- every thread
@@ -4472,6 +6876,7 @@ class Process {
           if (!h) throw new Error('no handler for ' + nm);
           const tk = performance.now();
           try { v = h(...args); } finally { kBusyMs += performance.now() - tk; }
+          if (v && typeof v.then === 'function') { v = await v; this.curTid = tid; }   // a FUSE syscall: the process waits, this thread does not
         }
         ret = (typeof v === 'bigint') ? v : BigInt(Math.trunc(Number(v) || 0));
       } catch (e0) {
@@ -4537,7 +6942,7 @@ class Process {
         // (git-lfs too) hung. The child, like on Linux, is a copy of just the calling thread;
         // it rewinds through that thread's entry instead of _start (proc worker driveThread).
         if (!isMain) this.curTid = tid;   // the child inherits THIS thread's signal mask
-        const childPid = nextPid++;
+        const childPid = allocPid();
         const child = this.spawnForkChildMeta(childPid);
         const buf = Number(i64[KCTL.RET >> 3]);
         const sp = Number(i64[KCTL.ARGS >> 3]), tls = Number(i64[(KCTL.ARGS >> 3) + 1]);   // parent's stack pointer / TLS base (-1: not exported)
@@ -4769,7 +7174,7 @@ class Process {
         while (S.stopped) { await new Promise((res) => S.contWaiters.push(res)); const dv2 = await S.predeliverAsync(); if (dv2 !== null) return dv2; }
         if (S._dead !== undefined) throw new ExitError(S._dead, true);
         const now = Date.now();
-        if (now - S.lastYield >= QUANTUM_MS) { S.lastYield = now; await new Promise((res) => setTimeout(res, 0)); }
+        if (now - S.lastYield >= QUANTUM_MS) { S.lastYield = now; await nextTurn(); }
         if (STRACE && (blocking || special)) stracePost(`[strace ${S.pid}] ${sysname}(${map(a2).join(', ')}) ...\n`, 2);
         let v;
         for (;;) {
@@ -4794,6 +7199,10 @@ class Process {
         S.pollTimers();
         if (S.shmAt.size) S.syncShm();
         S.sigDelivered = false;
+        // posix_spawn's import returns i32 (every other syscall's i64): any BigInt on its way out --
+        // an EINTR from a signal delivered first, an err() -- trapped the caller (Python's os.system /
+        // subprocess on the in-process engine: "Cannot convert a BigInt value to a number").
+        if (sysname === 'posix_spawn') return slow(a2).then((x) => typeof x === 'bigint' ? Number(x) : x);
         if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2)) || special || S.sig.pending.size || S.stopped || S._dead !== undefined || Date.now() - S.lastYield >= QUANTUM_MS) return slow(a2);
         let v;
         try { v = S.sys(sysname, map(a2)); }         // a value, not a promise: the guest is not suspended
@@ -4857,9 +7266,9 @@ class Process {
     if (!mod) { post(`[host] no module for ${this.modKey}\n`, 2); this.retire(); return 127; }
     // A clean JS stack: a promising export must not start inside another guest's
     // suspending import (execve and posix_spawn get here from one).
-    await new Promise((res) => setTimeout(res, 0));
+    await nextTurn();
     try { this.inst = new WebAssembly.Instance(mod, this._makeInProcImports(mod)); }
-    catch (e) { post(`[host] pid ${this.pid} failed to start: ${(e && e.message) || e}\n`, 2); this.retire(); return 127; }
+    catch (e) { const s = String((e && e.message) || e); const oom = oomNote(s); post(`[host] pid ${this.pid} failed to start: ${s}${oom}\n`, 2); this.retire(); return oom ? 137 : 127; }
     this._inprocInit();
     let res = null;
     if (pick) {
@@ -4874,7 +7283,7 @@ class Process {
         if (pySnapDebug(this)) post('[snapshot] restore failed, starting cold: ' + why + '\n', 2);
         this.sharedMem = null; this.dlHandles = []; this.dlRecs = []; this.tableLog = new Map(); this.snapUnsafe = '';
         try { this.inst = new WebAssembly.Instance(mod, this._makeInProcImports(mod)); }
-        catch (e) { post(`[host] pid ${this.pid} failed to start: ${(e && e.message) || e}\n`, 2); this.retire(); return 127; }
+        catch (e) { const s = String((e && e.message) || e); const oom = oomNote(s); post(`[host] pid ${this.pid} failed to start: ${s}${oom}\n`, 2); this.retire(); return oom ? 137 : 127; }
         this._inprocInit();
       } else {
         if (pySnapDebug(this)) post(`[snapshot] '${pick.snap.layer}' (${pick.mode}, in-process): mount ${pick.mountMs.toFixed(0)}ms, restore ${(performance.now() - t0).toFixed(0)}ms ${JSON.stringify(ms)}, ${(pick.snap.stat.kept / 1048576).toFixed(0)} of ${(pick.snap.len / 1048576).toFixed(0)}MB, built in ${pick.snap.stat.buildMs}ms\n`, 2);
@@ -4992,7 +7401,7 @@ class Process {
       // this plain JS stack, before this process rewinds -- the copy is what makes it a
       // fork rather than a race. The child then runs as a concurrent task.
       this.inst.exports.asyncify_stop_unwind();
-      const childPid = nextPid++;
+      const childPid = allocPid();
       const child = this._spawnForkChildInProc(childPid);
       const ctask = child._driveInProc(true).then((r) => {
         const code = r.replaced !== undefined ? r.replaced : r.code;
@@ -5117,7 +7526,7 @@ class Process {
     procs.set(childPid, child);
     child.fds = new Map([...this.fds].map(([k, v]) => { v.shared = true; return [k, { ...v }]; }));
     for (const v of child.fds.values()) child.bumpFifo(v);
-    child.heapBrk = this.heapBrk; child.ctty = this.ctty; child.ilp32 = this.ilp32; child.comm = this.comm;   // fork keeps the task name; execve resets it
+    child.heapBrk = this.heapBrk; child.ctty = this.ctty; child.ilp32 = this.ilp32; child.lp64 = this.lp64; child.comm = this.comm;   // fork keeps the task name; execve resets it
     child.nextFd = this.nextFd; child.umask = this.umask;
     child.sig.handlers = new Map(this.sig.handlers); child.sig.mask = this.sig.mask;
     return child;
@@ -5167,13 +7576,13 @@ async function ensureModule(key) {
   return true;
 }
 
-// Resolve a program name to a module key WITHOUT requiring it compiled yet — the
+// Resolve a program name to a module key WITHOUT requiring it compiled yet â€” the
 // async exec path calls ensureModule() on the result. VFS binaries are compiled
 // here (bytes are local). Returns the key, or null if unresolvable.
 function resolveExecKey(p, cwd, selfKey) {
   let key = resolveModuleKey(p, selfKey);   // manifest URL (maybe uncompiled) or null
   if (!key) {
-    // not in the manifest — maybe it's a wasm binary sitting in the VFS
+    // not in the manifest â€” maybe it's a wasm binary sitting in the VFS
     // (e.g. one microcc just emitted, or a file under the OPFS mount).
     const vp = p.startsWith('/') ? norm(p, '/') : norm(p, cwd);
     opfsFault(vp);
@@ -5228,7 +7637,7 @@ function scriptExecRewrite(p, argv, cwd, given) {
   if (!f || f.sym !== undefined || f.data === undefined && f.br === undefined) return null;
   const head = f.br !== undefined ? fileRead(f, 0, 256) : f.data.subarray(0, Math.min(256, f.size));
   if (head.length >= 4 && head[0] === 0 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d) return null; // wasm
-  if (head.includes(0)) return null; // binary data — not a script
+  if (head.includes(0)) return null; // binary data â€” not a script
   if (head.length >= 2 && head[0] === 0x23 && head[1] === 0x21) { // '#!'
     let nl = head.indexOf(0x0a); if (nl < 0) nl = head.length;
     const line = td.decode(head.subarray(2, nl)).trim();
@@ -5289,8 +7698,32 @@ function vfsFollow(p, depth = 0) {
   }
   return p;
 }
+// A real wasm FILE at an explicit path runs that file, as on Linux, even when its name is a
+// manifest program's: `apk add openssh` puts ssh 10.6 at /usr/bin/ssh (and /usr/local/bin/ssh
+// links to it), while the built-in ssh is the manifest's. Its /bin/ssh is a '#!wali-manifest'
+// stub, not wasm, so a path to the stub (and a bare name) still resolves by name.
+function vfsWasmKey(p, cwd) {
+  if (!p.includes('/') || p === '/proc/self/exe') return null;
+  const vp = vfsFollow(p.startsWith('/') ? norm(p, '/') : norm(p, cwd));
+  opfsFault(vp);
+  const f = files.get(vp);
+  if (!f || f.sym !== undefined || (f.data === undefined && f.br === undefined) || f.size < 8) return null;
+  const head = f.br !== undefined ? fileRead(f, 0, 4) : f.data.subarray(0, 4);
+  if (!(head[0] === 0 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d)) return null;
+  if (!((f.mode ?? 0o100755) & 0o111)) return null;   // not executable: the EACCES path below
+  const key = 'vfs:' + vp + '@' + f.size + ':' + Math.floor(f.mtimeMs || 0);
+  if (!modCache.has(key)) {
+    try { compileGuest(key, (f.br !== undefined ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size)).slice()); }
+    catch (e) { post(`[host] ${vp}: not a loadable wasm program (${e.message || e}), running the built-in\n`, 2); return null; }
+  }
+  return key;
+}
 async function resolveExec(p, argv, cwd, selfKey, depth) {
   let given = p;   // the name a "#!" interpreter receives: the path as execve got it (Linux)
+  if (resolveModuleKey(p, selfKey)) {
+    const vk = vfsWasmKey(p, cwd);
+    if (vk) return (await ensureModule(vk)) ? { key: vk, argv } : null;
+  }
   if (p.includes('/') && !resolveModuleKey(p, selfKey)) {
     const vp = vfsFollow(p.startsWith('/') ? norm(p, '/') : norm(p, cwd));
     if (vp !== (p.startsWith('/') ? norm(p, '/') : norm(p, cwd))) p = vp;
@@ -5330,6 +7763,7 @@ function retainFd(h) {
   if (!h) return h;
   if (h.fifo) { if (h.end === 'w') h.fifo.writers++; else if (h.end === 'r') { h.fifo.readers++; if (h.alsoW) h.fifo.writers++; } }
   else if (h.spair) { h.spair.wr.writers++; h.spair.rd.readers++; }
+  else if (h.fusedev || h.fuse) fuseFdRetain(h);
   return h;
 }
 // Build the child's fd table: the parent's non-cloexec fds, then the explicit
@@ -5459,7 +7893,7 @@ async function pySync(fn) {
 }
 // Which snapshot this process should start from, or null (= cold). Async: it may read the
 // script, peek stdin and mount the bundles the snapshot needs.
-async function pySnapPick(P) {
+async function pySnapPick(P) { if (STATELESS) return null;   // stateless: python always starts cold
   if (!pySnapCfg || P.pySnapLayer || !pyIsPython(P.modKey)) return null;
   const e = envMap(P.env);
   if (e.WALIOS_NO_SNAPSHOT) return null;
@@ -5524,7 +7958,7 @@ async function pySnapPick(P) {
 
 // A run needed a layer nobody has: ask the host (once). It answers with a snapshot another
 // kernel built, or tells this kernel to build it.
-function pySnapWant(w) {
+function pySnapWant(w) { if (STATELESS) return;   // stateless: never ask the host for a layer
   const L = w.layer;
   if (!pySnapCfg || pySnapDead.has(L.name) || pySnapAsked.has(L.name)) return;
   pySnapAsked.add(L.name);
@@ -5532,7 +7966,7 @@ function pySnapWant(w) {
   pySnapCfg.want.set(L.name, w);
   self.postMessage({ t: 'py-snap-need', layer: L.name, local: INPROC || undefined });   // (in-process: this kernel's own copy)
 }
-function pySnapBuild(name) {
+function pySnapBuild(name) { if (STATELESS) { self.postMessage({ t: 'py-snap-failed', layer: name, why: 'stateless device' }); return; }
   const w = pySnapCfg && pySnapCfg.want && pySnapCfg.want.get(name);
   if (!w) { self.postMessage({ t: 'py-snap-failed', layer: name, why: 'nothing to build from' }); return; }
   const L = w.layer;
@@ -5596,7 +8030,7 @@ function pyBundlesMounted(S) {
   return [...mountedTars].filter(([u]) => ok.has(u));
 }
 // A builder wrote /dev/walios-snapshot. Returns '' or why it was refused.
-function pySnapCapture(S, fd, payload) {
+function pySnapCapture(S, fd, payload) { if (STATELESS) return 'stateless device: snapshots off';
   if (!S.pySnapLayer) return 'only a snapshot builder can write here';
   if (!INPROC && (!S.procWorker || !S._ctl)) return 'no process worker';
   if (S._threads && S._threads.length) return 'the process has threads';
@@ -5823,7 +8257,7 @@ self.onmessage = async (ev) => {
   if (m.t === 'py-snap') { pySnapAccept(m.snap); return; }
   if (m.t === 'py-snap-build') { if (pySnapCfg) pySnapBuild(m.layer); else self.postMessage({ t: 'py-snap-failed', layer: m.layer, why: 'snapshots are off here' }); return; }
   if (m.t === 'py-snap-drop') { pySnaps.delete(m.layer); return; }   // the host answered a /dev/hostcall request
-  if (m.t === 'vm-snapshot') {   // per-conversation VM state; see vmSnapshot
+  if (m.t === 'vm-snapshot') { if (STATELESS) { self.postMessage({ t: 'vm-snapshot', id: m.id, files: 0, skipped: 0, bytes: 0, pkgs: [] }); return; }   // stateless: reply empty - the host then DELETES the stored entry (see _waliosVmSave)   // per-conversation VM state; see vmSnapshot
     let r;
     try { r = vmSnapshot(m.roots || ['/tmp', '/usr/local', '/opt'], m.max || (128 << 20)); }
     catch (e) { r = { error: String((e && e.message) || e) }; }
@@ -5834,6 +8268,21 @@ self.onmessage = async (ev) => {
     loadTar(m.url, m.prefix, pyTreeTouch).then(() => self.postMessage({ t: 'tar-mounted', url: m.url, ok: true }),
                                   (e) => self.postMessage({ t: 'tar-mounted', url: m.url, ok: false, err: String(e && e.message || e) }));
     return; }
+  // Which loopback ports have a guest server listening (the X display pane asks before it
+  // hands over a port: an X server is 127.0.0.1:6000+N).
+  if (m.t === 'listening') { self.postMessage({ t: 'listening', id: m.id, ports: [...localListeners.keys()], auto: autostarts.filter(autostartReady).flatMap((A) => A.ports) }); return; }
+  // Servers started on their first client (see autostarts): [{ ports, paths, need, argv, env }].
+  if (m.t === 'autostart') { autostartSet(m.list); return; }
+  // A HOST-side client of a guest loopback server: m.mp is a MessagePort whose other end the
+  // page holds (modules/walios-x11.js, the X display pane). It is connect() to 127.0.0.1:dport
+  // done from outside: the same socketpair a guest connect pushes on the listener's backlog,
+  // with the page as the client end. Port messages: {t:'data', b:ArrayBuffer} both ways,
+  // {t:'close'} page -> here, {t:'open'} / {t:'eof'} / {t:'refused'} here -> page.
+  if (m.t === 'tcp-open') { hostTcpOpen(m.mp, m.dport | 0); return; }
+  // Kernel health on demand (the run's 1 s stats only flow while a run is going; a daemon
+  // between runs is invisible without this).
+  if (m.t === 'kstats') { let r; try { r = Object.assign(statsSnapshot(performance.now()), { wisp: wispStat, autostarts: autostarts.map((A) => ({ ports: A.ports, pid: A.pid && procs.has(A.pid) ? A.pid : 0, starts: A.starts || 0, lastExit: A.lastExit || null })) }); } catch (e) { r = { error: String(e) }; } self.postMessage(Object.assign(r, { t: 'kstats', id: m.id })); return; }
+  if (m.t === 'fbuf-open') { hostFbufOpen(m.mp); return; }
   if (m.t === 'opfs-sab') { opfsSab = m.sab; return; }
   if (m.t === 'winsize') { if (m.rows) winRows = m.rows; if (m.cols) winCols = m.cols;
     for (const p of ptys.values()) { p.rows = winRows; p.cols = winCols; if (p.pgrp) signalPgrp(p.pgrp, SIG.WINCH); } // POSIX: a size change raises SIGWINCH on the fg group so TUIs (vi, ssh) re-render
@@ -5845,7 +8294,7 @@ self.onmessage = async (ev) => {
     // had already done, every time. groupExit() is the same teardown exit_group uses, so a
     // parked wait4 or a blocked read is released rather than left hanging.
     // 137 = 128 + SIGKILL, what a shell reports for a killed job.
-    for (const P of [...procs.values()]) { if (P.daemon) continue; try { P.groupExit(137); } catch (_) {} }   // (a snapshot builder is the kernel's, not the run's)
+    for (const P of [...procs.values()]) { if (isDaemon(P)) continue; try { P.groupExit(137); } catch (_) {} }   // (a snapshot builder is the kernel's, not the run's)
     self.postMessage({ t: 'killed-all' });
     return; }
   // SUSPEND / RESUME. killall preserves the FILESYSTEM but destroys the RUN: a ./configure
@@ -5860,7 +8309,7 @@ self.onmessage = async (ev) => {
   // so it can fall back to killing rather than silently leave something burning CPU.
   if (m.t === 'stopall' || m.t === 'contall') {
     const sig = m.t === 'stopall' ? SIG.STOP : SIG.CONT;
-    const all = [...procs.values()].filter((P) => !P.daemon);
+    const all = [...procs.values()].filter((P) => !isDaemon(P));
     for (const P of all) { try { postSignal(P, sig); } catch (_) {} }
     const settle = () => {
       const parked = all.filter((P) => procs.has(P.pid) && P.stopped).length;
@@ -5909,13 +8358,60 @@ self.onmessage = async (ev) => {
     if (INPROC && !INPROC_AVAILABLE) throw new Error('this browser has neither SharedArrayBuffer (cross-origin isolation) nor JSPI (WebAssembly.Suspending); walios cannot run here');
     if (INPROC) post(`[host] engine: in-process (JSPI${typeof SharedArrayBuffer === 'function' ? ', forced' : ', no SharedArrayBuffer'})\n`, 2);
     artFallback = m.artFallback || {};   // CDN url -> this server's copy (see fetchArt); before the first tar
-    for (const [url, prefix] of m.tars || []) await loadTar(url, prefix);
+    // Blob: tars are the saved-kernel snapshot (host IndexedDB handback, _waliosVmRestore).
+    // A corrupt or evicted one (iOS evicts IndexedDB under memory pressure) must not throw
+    // out of the boot path and fatally poison EVERY future run of the conversation before
+    // any command executes (iPhone exit-127 loop, 2026-11-16 / re-fix 2026-11-29): drop it,
+    // tell the host to delete the stored entry, start cold. Real asset tars stay strict.
+    // Asset tars fetch CONCURRENTLY -- a cold boot on a phone used to download them one by
+    // one, stacking serial RTTs onto the 84s first-call incident (2026-11-29) -- then install
+    // in message order, so mount precedence is unchanged and a failed asset tar still fails
+    // the boot (strict). Blob: tars (the saved-kernel snapshot) stay sequential and guarded.
+    const _bootTars = [], _bootBlobs = [];
+    for (const t of m.tars || []) (/^blob:/.test(t[0]) ? _bootBlobs : _bootTars).push(t);
+    let _bootErr = null;
+    const _bootBytes = await Promise.all(_bootTars.map(async ([url]) => {
+      try {
+        const resp = await fetchArt(url);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
+        return new Uint8Array(await new Response(resp.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+      } catch (e) { return e; }
+    }));
+    _bootTars.forEach(([url, prefix], i) => {
+      const b = _bootBytes[i];
+      if (b instanceof Error) { post(`[host] bundle ${url} failed: ${b.message || b}\n`, 2); if (!_bootErr) _bootErr = b; return; }
+      installTar(b, prefix); mountedTars.set(url, prefix);
+    });
+    if (_bootErr) throw _bootErr;
+    for (const [url, prefix] of _bootBlobs) {
+      try { await loadTar(url, prefix); }
+      catch (e) {
+        post(`[host] saved kernel snapshot unreadable, starting cold: ${e.message || e}\n`, 2);
+        try { self.postMessage({ t: 'vm-snap-bad' }); } catch (_) {}
+      }
+    }
+
     if (m.opfs) {
-      opfsMount = norm(m.opfs, '/'); mkdirp(opfsMount);
+      opfsMount = norm(m.opfs, '/'); mkdirp(opfsMount); mountSetOpfs(opfsMount);
+      // Hidden directories of the mount (m.opfsHidden, e.g. ['.mnt']: the desktop's whole-PC view,
+      // which the run links at /mnt): they resolve and list their own contents, but never show in
+      // the mount root's listing, so find / grep -r / du / git from /root never walk into them.
+      for (const h of (Array.isArray(m.opfsHidden) ? m.opfsHidden : [])) {
+        const hp = opfsMount + '/' + String(h).replace(/^\/+|\/+$/g, '');
+        if (hp !== opfsMount + '/' && !dirs.has(hp)) { dirs.set(hp, new Set()); dirTouch(hp); }
+      }
       post((opfsSab || opfsPort) ? `[host] OPFS lazily mounted at ${opfsMount}${opfsPort ? ' (message bridge)' : ''}\n` : `[host] OPFS requested but no opfs bridge; ${opfsMount} is RAM-only\n`, 2);
     }
     manifest = m.manifest || {};
+    if (m.autostart) autostartSet(m.autostart);   // servers started on their first client (the X display)
     lazyTars = m.lazyTars || {};   // moduleKey -> companion tars, mounted on first exec of that program
+    // Packages `apk add` registered in this kernel stay installed across runs, as they would on
+    // Linux: each run's manifest dropped them, so a process still running from an earlier run
+    // (a daemon, a background job) exec'd a packaged program in the gap before the next `apk
+    // add` and busybox said "applet not found" (pjdfstest rename/09 through a FUSE daemon).
+    for (const [n, pm] of pkgAddedMsgs) { manifest[n] = pm.url;
+      if (Array.isArray(pm.tars) && pm.tars.length) lazyTars[pm.url] = pm.tars;
+      if (pm.lazyTars && typeof pm.lazyTars === 'object') Object.assign(lazyTars, pm.lazyTars); }
     if (m.noMmapPool) { mmapPool = false; post('[host] mmap pool DISABLED (always-grow)\n', 2); }
     // PATH discoverability: the shell stat()s $PATH for a command before exec'ing
     // it, so give every manifest program a tiny executable stub at /bin/<name>.
