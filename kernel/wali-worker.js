@@ -4043,11 +4043,32 @@ class Process {
     this.putStat(sp, fileStatObj(f));
     return 0n;
   }
+  // Every open file description remembers its access mode (F_GETFL): /proc files, devices and
+  // ptys were created without one and read back as O_RDWR (chromium CHECKs that the
+  // /proc/<pid>/statm fd it hands out is read-only).
   openAt(path2, flags, mode) {
+    const r = this.openAt0(path2, flags, mode);
+    if (typeof r === 'bigint' && r >= 0n) { const h = this.fds.get(Number(r)); if (h && h.acc === undefined && h.end === undefined) h.acc = flags & 3; }
+    return r;
+  }
+  openAt0(path2, flags, mode) {
     const O_CREAT = 0o100, O_TRUNC = 0o1000, O_APPEND = 0o2000, O_DIRECTORY = 0o200000, O_EXCL = 0o200;
     const ce = !!(flags & 0o2000000); // O_CLOEXEC: dropped from the fd table at execve
     if ((flags & 3) || (flags & (O_CREAT | O_TRUNC))) pyTreeTouch(path2);
     if (path2 === '/proc/self/exe') { const g = this.allocFd(); this.fds.set(g, { exe: true, cloexec: ce }); return BigInt(g); }
+    // /proc/self/fd/N: a regular file reopens as a NEW open file description of the same file,
+    // with THIS open's access mode and its own offset (Linux) -- chromium derives the read-only
+    // fd of a shared-memory region this way; it was ENOENT once the file was unlinked. Anything
+    // else (pipe, socket, ...) gets a dup of the same object.
+    { const pm = /^\/proc\/(?:self|thread-self|(\d+))\/fd\/(\d+)$/.exec(path2);
+      if (pm && (!pm[1] || +pm[1] === this.pid)) {
+        const src = this.fds.get(+pm[2]);
+        if (!src) return err(E.NOENT);
+        const g = this.allocFd();
+        if (src.file) this.fds.set(g, { ...src, off: { v: (flags & O_APPEND) ? src.file.size : 0 }, append: !!(flags & O_APPEND), acc: flags & 3, cloexec: ce, nonblock: !!(flags & 0o4000) });
+        else { this.fds.set(g, { ...src, cloexec: ce }); this.bumpFifo(src); }
+        return BigInt(g);
+      } }
     opfsFault(path2);
     if (path2 === '/dev/ptmx') { const id = newPty(); const g = this.allocFd(); this.fds.set(g, { pty: id, master: true, cloexec: ce }); return BigInt(g); }
     if (path2 === '/dev/null') { const g = this.allocFd(); this.fds.set(g, { devnull: true, cloexec: ce }); return BigInt(g); }

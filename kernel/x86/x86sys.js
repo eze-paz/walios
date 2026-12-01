@@ -307,7 +307,11 @@ class Proc {
       if (e && e.isProcExit) throw e;      // the kernel ended us (exit_group, a fatal signal)
       this.log(`[x86] syscall ${NAME[nr] || nr} threw: ${e && e.stack || e}`); r = -E.FAULT;
     }
-    if (this.trace) this.log(`[x86] ${this.cur.tid} ${NAME[nr] || nr}(${a.slice(0, (h && h.length) || 3).map((x) => (x >>> 0).toString(16)).join(', ')}) = ${typeof r === 'symbol' ? 'BLOCK' : r}`);
+    if (this.trace) {
+      const PATHARG = { 5: 0, 295: 1, 383: 1, 33: 0, 307: 1, 439: 1, 300: 1, 195: 0, 196: 0, 85: 0, 305: 1, 10: 0, 301: 1, 39: 0, 296: 1 };
+      const pa = PATHARG[nr] !== undefined ? ' "' + (this.str(a[PATHARG[nr]] >>> 0) || '?') + '"' : '';
+      this.log(`[x86] ${this.cur.tid} ${NAME[nr] || nr}(${a.slice(0, (h && h.length) || 3).map((x) => (x >>> 0).toString(16)).join(', ')})${pa} = ${typeof r === 'symbol' ? 'BLOCK' : r}`);
+    }
     if (r === BLOCK) { if (!this.inSched) this.schedule(); return; }
     if (this.exited || r === undefined) return;
     m.setReg(EAX, r | 0);
@@ -840,7 +844,7 @@ def('openat', function (dirfd, path, flags, mode) { const p = this.cinStr(path);
 def('creat', function (path, mode) { const p = this.cinStr(path); if (p < 0) return -E.FAULT; return this.call('SYS_openat', -100, p, 0x241, mode); });
 Proc.prototype.fixOpen = function (fd) { if (fd >= 0) this.fdNonblock.delete(fd); return fd; };
 def('openat2', function () { return -E.NOSYS; });
-def('close', function (fd) { this.fdNonblock.delete(fd); this.epolls.delete(fd); return this.call('SYS_close', fd); });
+def('close', function (fd) { this.fdNonblock.delete(fd); this.epolls.delete(fd); if (this.seals) this.seals.delete(fd); return this.call('SYS_close', fd); });
 def('close_range', function (a, b, fl) { return -E.NOSYS; });
 def('read', function (fd, buf, n) {
   n = U(n); if (this.mayBlock(fd, 1)) return BLOCK;
@@ -885,13 +889,20 @@ def('_llseek', function (fd, hi, lo, res, wh) {
   const r = this.call('SYS_lseek', fd, U(hi) * 4294967296 + U(lo), wh); if (r < 0) return r;
   const o = new Uint8Array(8); new DataView(o.buffer).setBigInt64(0, BigInt(r), true); return this.mem.write(U(res), o) ? 0 : -E.FAULT;
 });
-def('dup', function (fd) { return this.call('SYS_dup', fd); });
+def('dup', function (fd) { const r = this.call('SYS_dup', fd); if (r >= 0 && this.seals && this.seals.has(fd)) this.seals.set(r, this.seals.get(fd)); return r; });
 def('dup2', function (a, b) { this.fdNonblock.delete(b); return this.call('SYS_dup2', a, b); });
 def('dup3', function (a, b, f) { this.fdNonblock.delete(b); return this.call('SYS_dup3', a, b, f); });
 def('pipe', function (fds) { const p = this.alloc(8); const r = this.call('SYS_pipe2', p, 0); if (r < 0) return r; return this.cout(p, U(fds), 8) ? 0 : -E.FAULT; });
 def('pipe2', function (fds, fl) { const p = this.alloc(8); const r = this.call('SYS_pipe2', p, fl); if (r < 0) return r; return this.cout(p, U(fds), 8) ? 0 : -E.FAULT; });
 function fcntl(p, fd, cmd, arg) {
   if (cmd === 4 /*F_SETFL*/) p.fdNonblock.delete(fd);
+  if (cmd === 1033 || cmd === 1034) {   // F_ADD_SEALS / F_GET_SEALS: memfds only (kept here; walios has no seals)
+    const cur = p.seals && p.seals.get(fd);
+    if (cur === undefined) return -E.INVAL;
+    if (cmd === 1034) return cur;
+    if (cur & 1) return -E.PERM;
+    p.seals.set(fd, cur | (U(arg) & 0x1F)); return 0;
+  }
   if (cmd === 5 || cmd === 6 || cmd === 7 || cmd === 12 || cmd === 13 || cmd === 14 || cmd === 36 || cmd === 37 || cmd === 38) {
     // locks: struct flock (i386 32-bit offsets for 5/6/7, flock64 for 12-14 / OFD 36-38) -> ILP32 flock (64-bit off_t)
     const is64 = cmd >= 12; const b = p.mem.read(U(arg), is64 ? 24 : 16); if (!b) return -E.FAULT; const w = new DataView(b.buffer);
@@ -991,16 +1002,19 @@ def('getxattr', function () { return -95; }); def('lgetxattr', function () { ret
 def('listxattr', function () { return 0; }); SYS[233] = function () { return -95; }; def('flistxattr', function () { return 0; });
 def('inotify_init', function () { return -E.NOSYS; }); def('inotify_init1', function () { return -E.NOSYS; });
 def('memfd_create', function (name, fl) {
+  fl = U(fl);
+  if (fl & ~(1 | 2 | 4 | 8 | 0x10 | (0x3F << 26))) return -E.INVAL;   // MFD_CLOEXEC ALLOW_SEALING HUGETLB NOEXEC_SEAL EXEC + huge sizes
+  if (fl & 4) return -E.INVAL;                                         // no hugetlbfs
   // an anonymous file in /tmp (walios has no memfd); unlinked right away
   this.memfdSeq = (this.memfdSeq || 0) + 1;
   const path = `/tmp/.x86memfd-${this.pid}-${this.memfdSeq}`;
   const p = this.alloc(64); const b = te.encode(path); this.bu8().set(b, p); this.bu8()[p + b.length] = 0;
   const fd = this.call('SYS_openat', -100, p, 0x42 | 0x80000 * ((fl & 1) ? 1 : 0) | 0x80 /*O_EXCL*/, 0o600);
-  if (fd >= 0) this.call('SYS_unlinkat', -100, p, 0);
+  if (fd >= 0) { this.call('SYS_unlinkat', -100, p, 0); if (!this.seals) this.seals = new Map(); this.seals.set(fd, (fl & 2) ? 0 : 1 /*F_SEAL_SEAL*/); }
   return fd;
 });
 def('eventfd', function (v) { return this.call('SYS_eventfd2', v, 0); });
-def('eventfd2', function (v, fl) { return this.call('SYS_eventfd2', v, fl); });
+def('eventfd2', function (v, fl) { if (U(fl) & ~(1 | 0x800 | 0x80000)) return -E.INVAL; return this.call('SYS_eventfd2', v, fl); });
 def('timerfd_create', function (c, fl) { return this.call('SYS_timerfd_create', c, fl); });
 def('timerfd_settime64', function (fd, fl, nv, old) { const p = this.cin(U(nv), 32); if (p < 0) return -E.FAULT; const o = old ? this.alloc(32) : 0; const r = this.call('SYS_timerfd_settime', fd, fl, p, o); if (r >= 0 && old) this.cout(o, U(old), 32); return r; });
 def('timerfd_settime', function (fd, fl, nv, old) { const b = this.mem.read(U(nv), 16); if (!b) return -E.FAULT; const w = new DataView(b.buffer); const p = this.alloc(32), d = this.bdv(); for (let i = 0; i < 4; i++) d.setBigInt64(p + i * 8, BigInt(w.getInt32(i * 4, true)), true); return this.call('SYS_timerfd_settime', fd, fl, p, 0); });
