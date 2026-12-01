@@ -78,6 +78,18 @@ function makeCryptoBinding(realm) {
     if (typeof X._initialize === 'function') X._initialize();
     return X;
   }
+  // process.emitWarning / a command-line option, as node's C++ reaches them through env
+  function emitWarning(...args) {
+    const proc = realm.process || globalThis.process;
+    try { if (proc && typeof proc.emitWarning === 'function') proc.emitWarning(...args); } catch (_) {}
+  }
+  function cliOption(name) { const v = realm.cli && realm.cli.values; return v ? v[name] : undefined; }
+  // A Buffer with its own exact-size ArrayBuffer, as node's Buffer::Copy makes (never the pool:
+  // WebCrypto hands result.buffer to the caller)
+  function ownBuf(x) {
+    if (!(x instanceof Uint8Array)) return B().from(x);
+    const ab = new ArrayBuffer(x.length); new Uint8Array(ab).set(x); return B().from(ab);
+  }
   function concat(parts) { let n = 0; for (const p of parts) n += p.length; const o = new Uint8Array(n); n = 0; for (const p of parts) { o.set(p, n); n += p.length; } return o; }
 
   // Allocations scoped to one call: every pointer made through `s` is freed when fn returns.
@@ -184,15 +196,19 @@ function makeCryptoBinding(realm) {
     return viewBytes(v);
   }
   // ByteSource::FromSecretKeyBytes: a string or buffer source, or a secret KeyObjectHandle
+  // Node's C++ unwraps a KeyObject (NativeKeyObject) the same as its KeyObjectHandle
+  const nativeKeyHandles = new WeakMap();
+  function asHandle(v) { return v instanceof KeyObjectHandle ? v : (v && typeof v === 'object' && nativeKeyHandles.get(v)) || null; }
   function secretBytes(v) {
     if (typeof v === 'string') return new Uint8Array(B().from(v, 'utf8'));
     if (isBufferSource(v)) return viewBytes(v);
-    if (v instanceof KeyObjectHandle) return v._secret();
+    const h = asHandle(v);
+    if (h) return h._secret();
     return new Uint8Array(0);
   }
   function encodeOut(bytes, enc, def) {
     const e = normEnc(enc, def);
-    const buf = B().from(bytes.buffer ? bytes : new Uint8Array(bytes));
+    const buf = ownBuf(bytes.buffer ? bytes : new Uint8Array(bytes));
     return e === 'buffer' ? buf : buf.toString(e);
   }
   const toArrayBuffer = (bytes) => { const ab = new ArrayBuffer(bytes.length); new Uint8Array(ab).set(bytes); return ab; };
@@ -591,7 +607,7 @@ function makeCryptoBinding(realm) {
   }
   // A key given to Sign/Verify/SignJob/publicEncrypt...: a KeyObjectHandle (+3 ignored args) or (data, format, type, passphrase)
   function keyArg(args, i, privateOnly) {
-    const v = args[i];
+    const v = asHandle(args[i]) || args[i];
     if (v instanceof KeyObjectHandle) return { pk: v._asym(), type: v._type };
     if (privateOnly) return { pk: parsePrivate(v, args[i + 1], args[i + 2], args[i + 3]), type: kKeyTypePrivate };
     return parsePublicOrPrivate(v, args[i + 1], args[i + 2], args[i + 3]);
@@ -602,7 +618,7 @@ function makeCryptoBinding(realm) {
     clearErrors();
     const out = takeOut((s, W, lp) => W.nc_pk_write_public(pk.p, format, typeof type === 'number' ? type : kKeyEncodingSPKI, lp));
     if (!out) throw cryptoError('Failed to encode public key');
-    return format === kKeyFormatPEM ? td.decode(out) : B().from(out);
+    return format === kKeyFormatPEM ? td.decode(out) : ownBuf(out);
   }
   function cipherKnown(name) { return scope((s, W) => { const o = s.alloc(20); return W.nc_cipher_info(s.cstr(name), o) >= 0; }); }
   function writePrivate(pk, format, type, cipher, passphrase) {
@@ -620,14 +636,14 @@ function makeCryptoBinding(realm) {
       if (status === 1) { clearErrors(); throw new Error('Failed to encode private key'); }
       throw cryptoError('Failed to encode private key');
     }
-    return format === kKeyFormatPEM ? td.decode(out) : B().from(out);
+    return format === kKeyFormatPEM ? td.decode(out) : ownBuf(out);
   }
   function checkExportCipher(cipher, passphrase) {
     if (typeof cipher === 'string' && !cipherKnown(cipher)) throw nodeErr('ERR_CRYPTO_UNKNOWN_CIPHER', 'Unknown cipher');
     if (isBufferSource(passphrase) && viewBytes(passphrase).length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'passphrase is too big', RangeError);
   }
 
-  const b64u = (bytes) => B().from(bytes).toString('base64url');
+  const b64u = (bytes) => ownBuf(bytes).toString('base64url');
   const fromB64 = (s) => new Uint8Array(B().from(s, 'base64'));
   function rsaParam(pk, which) { return takeOut((s, W, lp) => W.nc_rsa_param(pk.p, which, lp)); }
   function ecParam(pk, which) { return takeOut((s, W, lp) => W.nc_ec_jwk_param(pk.p, which, lp)); }
@@ -672,7 +688,7 @@ function makeCryptoBinding(realm) {
     // init(kKeyTypeSecret, bytes) | init(kKeyTypePublic|Private, data, format, type, passphrase)
     init(type, data, format, ktype, passphrase) {
       if (type === kKeyTypeSecret) { this._type = kKeyTypeSecret; this._key = copy(viewBytes(data)); return; }
-      if (type === kKeyTypePublic) { this._pk = parsePublicOrPrivate(data, format, ktype, passphrase).pk; this._type = kKeyTypePublic; return; }
+      if (type === kKeyTypePublic) { this._pk = data instanceof KeyObjectHandle ? data._asym() : parsePublicOrPrivate(data, format, ktype, passphrase).pk; this._type = kKeyTypePublic; return; }
       this._pk = parsePrivate(data, format, ktype, passphrase); this._type = kKeyTypePrivate;
     }
     _secret() { if (this._type !== kKeyTypeSecret) throw nodeErr('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', 'Invalid key object type', TypeError); return this._key; }
@@ -703,7 +719,7 @@ function makeCryptoBinding(realm) {
     }
     // export() secret | export(format, type) public | export(format, type, cipher, passphrase) private
     export(format, type, cipher, passphrase) {
-      if (this._type === kKeyTypeSecret) return B().from(this._key);
+      if (this._type === kKeyTypeSecret) return ownBuf(this._key);
       if (this._type === kKeyTypePublic) return writePublic(this._pk, format, type);
       checkExportCipher(cipher, passphrase);
       return writePrivate(this._pk, format, type, cipher, passphrase);
@@ -792,6 +808,7 @@ function makeCryptoBinding(realm) {
   class NativeKeyObject {
     constructor(handle) {
       if (!(handle instanceof KeyObjectHandle)) throw nodeErr('ERR_INVALID_ARG_TYPE', 'The "handle" argument must be of type object.', TypeError);
+      nativeKeyHandles.set(this, handle);
     }
   }
   const createNativeKeyObjectClass = (cb) => cb(NativeKeyObject);
@@ -947,7 +964,7 @@ function makeCryptoBinding(realm) {
       if (!sig) throw signError('PEM_read_bio_PrivateKey failed');
       if (dsaEnc === kSigEncP1363) sig = toP1363(pk, sig);
       clearErrors();
-      return B().from(sig);
+      return ownBuf(sig);
     }
   }
   class Verify extends SignBase {
@@ -1045,7 +1062,7 @@ function makeCryptoBinding(realm) {
     const out = takeOut((s, W, lp) => W.nc_pk_cipher(op, pk.p, padding, md ? s.cstr(md) : 0, 0, s.put(label), label.length, s.put(buf), buf.length, lp));
     if (!out) throw cryptoError();
     clearErrors();
-    return B().from(out);
+    return ownBuf(out);
   }
 
   // ---- ECDH (crypto_ec.cc) ------------------------------------------------------------------------
@@ -1069,18 +1086,18 @@ function makeCryptoBinding(realm) {
       if (status === 1) throw nodeErr('ERR_CRYPTO_INVALID_KEYPAIR', 'Invalid key pair', RangeError);
       if (status === 2) return 'ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY';
       if (status === 3 || !out) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to compute ECDH key');
-      return B().from(out);
+      return ownBuf(out);
     }
     getPublicKey(form) {
       const out = takeOut((s, W, lp) => W.nc_ecdh_get_public(this._k, form >>> 0, lp));
       clearErrors();
       if (!out) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to get ECDH public key');
-      return B().from(out);
+      return ownBuf(out);
     }
     getPrivateKey() {
       const out = takeOut((s, W, lp) => W.nc_ecdh_get_private(this._k, lp));
       if (!out) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to get ECDH private key');
-      return B().from(out);
+      return ownBuf(out);
     }
     setPrivateKey(key) {
       const d = viewBytes(key);
@@ -1115,7 +1132,7 @@ function makeCryptoBinding(realm) {
     if (status === 1) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to get EC_GROUP');
     if (status === 2) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to convert Buffer to EC_POINT');
     if (!out) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to get public key length');
-    return B().from(out);
+    return ownBuf(out);
   }
   // new ECDHBitsJob(mode, publicKey, privateKey)
   class ECDHBitsJob extends CryptoJob {
@@ -1146,7 +1163,7 @@ function makeCryptoBinding(realm) {
       if (!X.nc_dh_generate(this._dh)) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Key generation failed');
       return this.getPublicKey();
     }
-    _get(which, err) { const o = takeOut((s, W, lp) => W.nc_dh_get(this._dh, which, lp)); if (!o) throw nodeErr('ERR_CRYPTO_INVALID_STATE', err); return B().from(o); }
+    _get(which, err) { const o = takeOut((s, W, lp) => W.nc_dh_get(this._dh, which, lp)); if (!o) throw nodeErr('ERR_CRYPTO_INVALID_STATE', err); return ownBuf(o); }
     getPrime() { return this._get(0, 'p is null'); }
     getGenerator() { return this._get(1, 'g is null'); }
     getPublicKey() { return this._get(2, 'No public key - did you forget to generate one?'); }
@@ -1159,7 +1176,7 @@ function makeCryptoBinding(realm) {
       if (c === 3) throw nodeErr('ERR_CRYPTO_INVALID_KEYLEN', 'Supplied key is too small', RangeError);
       if (c === 4) throw nodeErr('ERR_CRYPTO_INVALID_KEYLEN', 'Supplied key is too large', RangeError);
       const out = takeOut((s, W, lp) => W.nc_dh_compute(this._dh, s.put(d), d.length, lp));
-      return B().from(out || new Uint8Array(0));
+      return ownBuf(out || new Uint8Array(0));
     }
     _setKey(which, key) {
       const d = viewBytes(key);
@@ -1213,7 +1230,7 @@ function makeCryptoBinding(realm) {
     wasm(); clearErrors();
     const out = takeOut((s, W, lp) => W.nc_pk_derive(ours._asym().p, theirs._asym().p, lp));
     if (!out || !out.length) throw cryptoError('diffieHellman failed');
-    return B().from(out);
+    return ownBuf(out);
   }
 
   // ---- WebCrypto jobs (crypto_aes.cc, crypto_rsa.cc, crypto_ec.cc) --------------------------------------
@@ -1393,7 +1410,7 @@ function makeCryptoBinding(realm) {
     validToDate() { return new Date(Number(X.nc_x509_time(this._x, 1)) * 1000); }
     serialNumber() { return this._text(6); }
     pem() { return this._text(7); }
-    raw() { const o = takeOut((s, W, lp) => W.nc_x509_text(this._x, 8, lp)); return o ? B().from(o) : undefined; }
+    raw() { const o = takeOut((s, W, lp) => W.nc_x509_text(this._x, 8, lp)); return o ? ownBuf(o) : undefined; }
     _fp(md) { const o = takeOut((s, W, lp) => W.nc_x509_fingerprint(this._x, s.cstr(md), lp)); return o ? td.decode(o) : undefined; }
     fingerprint() { return this._fp('sha1'); }
     fingerprint256() { return this._fp('sha256'); }
@@ -1465,12 +1482,12 @@ function makeCryptoBinding(realm) {
           set('modulus', td.decode(takeOut((s, W, lp) => W.nc_rsa_modulus_hex(pk.p, lp))));
           set('bits', X.nc_rsa_modulus_bits(pk.p));
           set('exponent', '0x' + BigInt.asUintN(64, BigInt(X.nc_rsa_exponent_word(pk.p))).toString(16));
-          set('pubkey', B().from(takeOut((s, W, lp) => W.nc_rsa_pubkey_der(pk.p, lp))));
+          set('pubkey', ownBuf(takeOut((s, W, lp) => W.nc_rsa_pubkey_der(pk.p, lp))));
         } else if (id === EVP.EC) {
           const bits = X.nc_ec_order_bits(pk.p);
           if (bits > 0) set('bits', bits);
           const pt = takeOut((s, W, lp) => W.nc_ec_point(pk.p, X.nc_ec_conv_form(pk.p), lp));
-          if (pt) set('pubkey', B().from(pt));
+          if (pt) set('pubkey', ownBuf(pt));
           const nid = X.nc_ec_curve_nid(pk.p);
           if (nid) {
             set('asn1Curve', cstrAt(X.nc_nid2sn(nid)) || undefined);
@@ -1505,8 +1522,8 @@ function makeCryptoBinding(realm) {
     return d;
   }
   function certVerifySpkac(v) { wasm(); const d = spkacInput(v); if (!d.length) return ''; return scope((s, W) => W.nc_spkac_verify(s.put(d), d.length)) === 1; }
-  function certExportPublicKey(v) { wasm(); const d = spkacInput(v); if (!d.length) return ''; const o = takeOut((s, W, lp) => W.nc_spkac_pubkey(s.put(d), d.length, lp)); return o ? B().from(o) : ''; }
-  function certExportChallenge(v) { wasm(); const d = spkacInput(v); if (!d.length) return ''; const o = takeOut((s, W, lp) => W.nc_spkac_challenge(s.put(d), d.length, lp)); return o ? B().from(o) : ''; }
+  function certExportPublicKey(v) { wasm(); const d = spkacInput(v); if (!d.length) return ''; const o = takeOut((s, W, lp) => W.nc_spkac_pubkey(s.put(d), d.length, lp)); return o ? ownBuf(o) : ''; }
+  function certExportChallenge(v) { wasm(); const d = spkacInput(v); if (!d.length) return ''; const o = takeOut((s, W, lp) => W.nc_spkac_challenge(s.put(d), d.length, lp)); return o ? ownBuf(o) : ''; }
 
 
   // ---- ciphers --------------------------------------------------------------------------------
@@ -1584,8 +1601,7 @@ function makeCryptoBinding(realm) {
         return { key: s2.read(k, info.key), iv: s2.read(v, info.iv) };
       });
       if (this._kind === kCipher && (info.mode === MODE.CTR || info.mode === MODE.GCM || info.mode === MODE.CCM)) {
-        const proc = realm.process || globalThis.process;
-        try { if (proc && typeof proc.emitWarning === 'function') proc.emitWarning(`Use Cipheriv for counter mode of ${name}`); } catch (_) {}
+        emitWarning(`Use Cipheriv for counter mode of ${name}`);
       }
       this._commonInit(name, info, key, iv, tagLen);
     }
@@ -1661,7 +1677,7 @@ function makeCryptoBinding(realm) {
       if (this._kind === kDecipher && this._isAuth()) this._passTag();
       const out = scope((s, W) => {
         const block = W.nc_cipher_block(this._ctx);
-        const o = s.alloc(bytes.length + block);
+        const o = s.alloc(bytes.length + 2 * block + 16); // key-wrap modes write up to len+15
         const n = W.nc_cipher_update(this._ctx, o, s.put(bytes), bytes.length);
         if (n < 0) {
           // CCM: a wrong tag fails the update; final() reports it
@@ -1671,7 +1687,7 @@ function makeCryptoBinding(realm) {
         return s.read(o, n);
       });
       if (!out) throw cryptoError('Trying to add data in unsupported state');
-      return B().from(out);
+      return ownBuf(out);
     }
     final() {
       if (!this._ctx) throw nodeErr('ERR_CRYPTO_INVALID_STATE', 'Invalid state');
@@ -1699,7 +1715,7 @@ function makeCryptoBinding(realm) {
       if (!ok) err = cryptoError(isAuth ? 'Unsupported state or unable to authenticate data' : 'Unsupported state');
       this._free();
       if (err) throw err;
-      return B().from(out);
+      return ownBuf(out);
     }
     setAutoPadding(ap) {
       if (!this._ctx) return false;
@@ -1709,7 +1725,7 @@ function makeCryptoBinding(realm) {
     }
     getAuthTag() {
       if (this._ctx || this._kind !== kCipher || this._authTagLen === kNoAuthTagLength || !this._tag) return undefined;
-      return B().from(this._tag);
+      return ownBuf(this._tag);
     }
     setAuthTag(tag) {
       if (!this._ctx || !this._isAuth() || this._kind !== kDecipher || this._tagState !== kAuthTagUnknown) return false;
@@ -1720,6 +1736,9 @@ function makeCryptoBinding(realm) {
         ? (this._authTagLen === kNoAuthTagLength || this._authTagLen === len) && validGcmTag(len)
         : this._authTagLen === len;
       if (!valid) throw nodeErr('ERR_CRYPTO_INVALID_AUTH_TAG', `Invalid authentication tag length: ${len}`, TypeError);
+      if (mode === MODE.GCM && this._authTagLen === kNoAuthTagLength && len !== 16 && cliOption('--pending-deprecation')) {
+        emitWarning('Using AES-GCM authentication tags of less than 128 bits without specifying the authTagLength option when initializing decryption is deprecated.', 'DeprecationWarning', 'DEP0182');
+      }
       this._authTagLen = len; this._tagState = kAuthTagKnown; this._tag = copy(t);
       return true;
     }

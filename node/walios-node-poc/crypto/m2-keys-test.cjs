@@ -15,7 +15,7 @@ const sortKeys = (o) => Object.fromEntries(Object.entries(o).sort());
 const { kKeyTypePublic: PUB, kKeyTypePrivate: PRIV, kKeyFormatPEM: PEM, kKeyFormatDER: DER, kKeyFormatJWK: JWK,
   kKeyEncodingPKCS1: PKCS1, kKeyEncodingPKCS8: PKCS8, kKeyEncodingSPKI: SPKI, kKeyEncodingSEC1: SEC1, kCryptoJobSync: SYNC } = b;
 
-const privHandle = (pem, pass) => { const h = new b.KeyObjectHandle(); h.init(PRIV, Buffer.from(pem), PEM, undefined, pass); return h; };
+const privHandle = (pem, pass, fmt) => { const h = new b.KeyObjectHandle(); h.init(PRIV, Buffer.from(pem), fmt === undefined ? PEM : fmt, fmt === undefined ? undefined : b.kKeyEncodingPKCS8, pass); return h; };
 const pubHandle = (pem) => { const h = new b.KeyObjectHandle(); h.init(PUB, Buffer.from(pem), PEM, undefined, undefined); return h; };
 
 const kinds = {
@@ -52,7 +52,9 @@ for (const [name, kp] of Object.entries(kinds)) t('keys ' + name, () => {
   pass(`${name} encrypted pkcs8 (node reads mine)`, back.export({ format: 'pem', type: 'pkcs8' }) === privPem);
   const nodeEnc = kp.privateKey.export({ format: 'pem', type: 'pkcs8', cipher: 'aes-128-cbc', passphrase: 'pw2' });
   pass(`${name} encrypted pkcs8 (mine reads node)`, privHandle(nodeEnc, Buffer.from('pw2')).export(PEM, PKCS8) === privPem);
-  try { privHandle(nodeEnc); pass(`${name} missing passphrase`, false); } catch (e) { pass(`${name} missing passphrase`, e.code === 'ERR_MISSING_PASSPHRASE', e.code); }
+  try { privHandle(nodeEnc); pass(`${name} missing passphrase`, false); } catch (e) { pass(`${name} missing passphrase (PEM: node 22 + OpenSSL 3 says interrupted or cancelled)`, /interrupted or cancelled/.test(e.message), e.message); }
+  const nodeDer = kp.privateKey.export({ format: 'der', type: 'pkcs8', cipher: 'aes-128-cbc', passphrase: 'pw2' });
+  try { privHandle(nodeDer, undefined, b.kKeyFormatDER); pass(`${name} missing passphrase DER`, false); } catch (e) { pass(`${name} missing passphrase DER`, e.code === 'ERR_MISSING_PASSPHRASE', e.code + ' ' + e.message); }
 });
 function normDetail(d) { const o = { ...d }; if (o.publicExponent !== undefined) o.publicExponent = typeof o.publicExponent === 'bigint' ? o.publicExponent.toString() : BigInt('0x' + Buffer.from(o.publicExponent).toString('hex')).toString(); return o; }
 

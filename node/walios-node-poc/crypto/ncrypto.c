@@ -456,12 +456,11 @@ static int is_encrypted_pkcs8(const unsigned char *d, size_t n)
 }
 static EVP_PKEY *key_or_error(EVP_PKEY *pk, int had_pass, int *status)
 {
-	unsigned long e = ERR_peek_error(), last = ERR_peek_last_error();
+	unsigned long e = ERR_peek_error();
 	if (e) {
-		/* OpenSSL 3.0.16's decoders queue "interrupted or cancelled" first and PEM's "bad password
-		 * read" last; node's own build reports the missing passphrase, so either end counts. */
-		int bad_pw = (ERR_GET_LIB(e) == ERR_LIB_PEM && ERR_GET_REASON(e) == PEM_R_BAD_PASSWORD_READ) ||
-		             (ERR_GET_LIB(last) == ERR_LIB_PEM && ERR_GET_REASON(last) == PEM_R_BAD_PASSWORD_READ);
+		/* node's keyOrError: only the OLDEST error counts (OpenSSL 3 PEM decoders queue
+		 * "interrupted or cancelled" first, and node's tests expect that message) */
+		int bad_pw = ERR_GET_LIB(e) == ERR_LIB_PEM && ERR_GET_REASON(e) == PEM_R_BAD_PASSWORD_READ;
 		if (bad_pw && !had_pass) *status = PK_NEED_PASSPHRASE;
 		else *status = PK_FAILED;
 		EVP_PKEY_free(pk);
