@@ -5185,7 +5185,7 @@ class Process {
         if (!olen || old < 4096 || old + olen > S.membuf.byteLength) return err(E2.FAULT);
         let live = false;
         for (const [b, l] of S.mmapLive) if (old >= b && old + olen <= b + l) { live = true; break; }
-        if (nlen <= olen) {
+        if (nlen <= olen && !(fl & 2)) {
           const keep = Math.ceil(nlen / PAGE) * PAGE;
           if (live && keep < olen) S.mmapRelease(old + keep, olen - keep);
           return BigInt(old);
@@ -5536,6 +5536,34 @@ class Process {
       // They reached the kernel only through musl's typed wrappers before; now raw syscall()
       // dispatches them too (runtimes/sysroot32/syscalls-extra.py), so they must not ENOSYS.
       case 'sched_setaffinity': return 0n;
+      // preadv/pwritev(2)(fd, iov, cnt, pos_l, pos_h[, flags]): pread64/pwrite64 per buffer at
+      // a moving offset; a short transfer ends the call. A 32-bit caller splits the offset into
+      // two longs (musl: (long)off, (long)(off>>32)); a 64-bit one passes it whole in pos_l.
+      case 'preadv': case 'preadv2': case 'pwritev': case 'pwritev2': {
+        const lo = Number(a[3]), hi = Number(a[4]) >>> 0;
+        let off = hi ? (lo >>> 0) + hi * 4294967296 : (lo < 0 ? lo >>> 0 : lo);
+        if (name.endsWith('2') && off === 0xFFFFFFFF && hi === 0xFFFFFFFF) return S.sys(name.startsWith('p') && name[1] === 'r' ? 'readv' : 'writev', [a[0], a[1], a[2]]);   // offset -1: current position
+        const op = name[1] === 'r' ? 'pread64' : 'pwrite64';
+        let t = 0n;
+        for (let i = 0; i < (a[2] | 0); i++) {
+          const [p, l] = S.iovAt(a[1], i); if (!l) continue;
+          const r = S.sys(op, [a[0], p, l, BigInt(off)]);
+          if (r < 0n) return t > 0n ? t : r;
+          t += r; off += Number(r);
+          if (Number(r) < l) break;
+        }
+        return t; }
+      // fallocate(fd, mode, off, len): mode 0 extends the file to off+len (zeros); punching holes
+      // and the other modes are EOPNOTSUPP, as on a filesystem without them
+      case 'fallocate': {
+        const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
+        if (!h.file) return err(h.dir ? E.ISDIR : E2.NODEV || 19);
+        if (h.acc === 0) return err(E.BADF);
+        if ((a[1] | 0) !== 0) return err(95);
+        const off = Number(a[2]), len = Number(a[3]);
+        if (off < 0 || len <= 0) return err(E.INVAL);
+        if (off + len > h.file.size) { const r = S.sys('ftruncate', [a[0], BigInt(off + len)]); if (r < 0n) return r; }
+        return 0n; }
       case 'set_robust_list': return 0n;
       case 'get_robust_list': { if (a[1]) S.i32(a[1], 0); if (a[2]) S.i32(a[2], 12); return 0n; }   // (head, len) of a struct robust_list_head
       case 'sched_getparam': { if (a[1]) S.i32(a[1], 0); return 0n; }
