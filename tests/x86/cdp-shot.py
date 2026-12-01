@@ -6,16 +6,23 @@ import os, sys, json, time, base64, subprocess
 
 CHROME = '/usr/lib/chromium/chromium-headless-shell'
 t0 = time.time()
-r_cmd, w_cmd = os.pipe()      # we write -> chrome reads fd 3
-r_out, w_out = os.pipe()      # chrome writes fd 4 -> we read
-def child_fds():
-    pass
-args = [CHROME, '--headless', '--no-sandbox', '--single-process', '--no-zygote', '--disable-gpu',
-        '--js-flags=--jitless', '--remote-debugging-pipe', '--window-size=800,600', 'about:blank']
-# fds 3 and 4 in the child: dup our pipe ends there with a tiny shell wrapper (busybox sh)
-sh = 'exec %s 3<&%d 4>&%d 2>/dev/null' % (' '.join(args), r_cmd, w_out)
-p = subprocess.Popen(['/bin/sh', '-c', sh], pass_fds=(r_cmd, w_out))
-os.close(r_cmd); os.close(w_out)
+if os.environ.get('CDP_FIFO'):
+    # the shell started chrome with 3</tmp/cdp-in 4>/tmp/cdp-out (walios python cannot fork here)
+    w_cmd = os.open(os.environ['CDP_FIFO'] + '-in', os.O_WRONLY)
+    r_out = os.open(os.environ['CDP_FIFO'] + '-out', os.O_RDONLY)
+    class _P:
+        returncode = None
+        def poll(self): return None
+        def wait(self): return None
+    p = _P()
+else:
+    r_cmd, w_cmd = os.pipe()      # we write -> chrome reads fd 3
+    r_out, w_out = os.pipe()      # chrome writes fd 4 -> we read
+    args = [CHROME, '--headless', '--no-sandbox', '--single-process', '--no-zygote', '--disable-gpu',
+            '--js-flags=--jitless', '--remote-debugging-pipe', '--window-size=800,600', 'about:blank']
+    sh = 'exec %s 3<&%d 4>&%d 2>/dev/null' % (' '.join(args), r_cmd, w_out)
+    p = subprocess.Popen(['/bin/sh', '-c', sh], pass_fds=(r_cmd, w_out))
+    os.close(r_cmd); os.close(w_out)
 buf = b''
 nid = 0
 def send(method, params=None, session=None):
