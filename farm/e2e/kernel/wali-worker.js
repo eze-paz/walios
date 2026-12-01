@@ -4855,8 +4855,29 @@ class Process {
         return BigInt(base); }
       case 'munmap': { S.mmapRelease(a[0] >>> 0, a[1]); return 0n; }
       case 'mprotect': case 'madvise': case 'msync': return 0n;   // msync: Xvfb's -fbdir block handler calls it every cycle; the framebuffer lives in process memory anyway
-      case 'mremap': { if (a[2] <= a[1]) return BigInt(a[0]);
-        const b = Number(S.sys('mmap', [0, a[2], 3, 0x22, -1, 0n])); S.refresh(); S.u8.copyWithin(b, a[0], a[0] + a[1]); return BigInt(b); }
+      case 'mremap': {
+        // As Linux: the old range must be mapped (EFAULT), a mapping moves only with
+        // MREMAP_MAYMOVE (without it, growing answers ENOMEM: Linux cannot grow it in place
+        // either), and a moved or shrunk mapping gives its old pages back. The old version
+        // copied from wherever a[0] pointed (a negative a[0] counted from the END of memory),
+        // moved without MAYMOVE and never freed (2026-12-01: musl's main-thread stack probe,
+        // pthread_getattr_np, "succeeded" on address -8192).
+        const old = a[0] >>> 0, olen = a[1] >>> 0, nlen = a[2] >>> 0, fl = a[3] | 0;
+        S.refresh();
+        if ((old & 4095) || !nlen || (fl & ~3) || (fl & 2)) return err(E.INVAL);   // MREMAP_FIXED: not supported
+        if (!olen || old < 4096 || old + olen > S.membuf.byteLength) return err(E2.FAULT);
+        let live = false;
+        for (const [b, l] of S.mmapLive) if (old >= b && old + olen <= b + l) { live = true; break; }
+        if (nlen <= olen) {
+          const keep = Math.ceil(nlen / PAGE) * PAGE;
+          if (live && keep < olen) S.mmapRelease(old + keep, olen - keep);
+          return BigInt(old);
+        }
+        if (!(fl & 1)) return err(E.NOMEM);
+        const b = Number(S.sys('mmap', [0, nlen, 3, 0x22, -1, 0n])); if (b < 0) return BigInt(b);
+        S.refresh(); S.u8.copyWithin(b, old, old + olen);
+        if (live) S.mmapRelease(old, olen);
+        return BigInt(b); }
       case 'shmget': { const key = a[0] | 0, size = a[1] >>> 0, flags = a[2] | 0;
         let seg = key !== 0 ? shmSegs.get(key) : null;
         if (!seg) {

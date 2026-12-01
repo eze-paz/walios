@@ -33,6 +33,47 @@ const E = { PERM:1, NOENT:2, SRCH:3, INTR:4, IO:5, NXIO:6, BADF:9, CHILD:10, AGA
 // there is no route by which an outside connection could arrive, so local is the only
 // meaning it can have -- and it is what makes a plain `nc -l -p N` work.
 const localListeners = new Map();          // port -> { port, backlog: [] }
+// Port 0 means "any free port", as on Linux: bind()/listen() on a local address with port 0
+// get one from the ephemeral range (net.ipv4.ip_local_port_range, 32768-60999), and
+// getsockname() reports it. `server.listen(0)` -- what nearly every test suite and dev server
+// does to avoid collisions -- used to fail with EINVAL here.
+// UDP on the loopback, inside the kernel: a datagram socket bound to a local address (or
+// autobound by its first send, as on Linux) owns a queue keyed by its port, and a datagram
+// to 127.x/0.0.0.0 lands straight in the destination's queue -- source address and datagram
+// boundaries kept. It used to go to the relay, which has no route back to a local socket,
+// so a UDP server and client on the same machine (dgram, DNS stubs, syslog, statsd...) never
+// heard each other. A socket that has also talked to the outside keeps the relay path.
+const localUdp = new Map();                // port -> { pkts: [{ data, from }], readWaiters: [] }
+const isLoopDest = (ip) => !!ip && (ip.startsWith('127.') || ip === '0.0.0.0' || ip === '::1' || ip === '::');
+function udpBindLocal(h, port) {
+  if (!port) { do { port = allocEphemeralPort(); } while (port && localUdp.has(port)); if (!port) return false; }
+  else if (localUdp.has(port) && localUdp.get(port) !== h.sock.lq) return false;
+  const q = h.sock.lq || { pkts: [], readWaiters: [] };
+  if (h.sock.lqPort && h.sock.lqPort !== port && localUdp.get(h.sock.lqPort) === q) localUdp.delete(h.sock.lqPort);
+  localUdp.set(port, q); h.sock.lq = q; h.sock.lqPort = port; h.sock.boundPort = port;
+  if (!h.sock.bindAddr) h.sock.bindAddr = { ip: '0.0.0.0', port };
+  h.sock.bindAddr.port = port;
+  return true;
+}
+function udpSendLocal(h, dest, payload) {
+  if (payload.length > 65507) return err(E.MSGSIZE || 90);
+  if (!h.sock.lq && !udpBindLocal(h, 0)) return err(E.ADDRINUSE);
+  const q = localUdp.get(dest.port);
+  // nobody bound there: the datagram is dropped, as on Linux (sendto still succeeds)
+  if (q) { q.pkts.push({ data: payload.slice(), from: { ip: '127.0.0.1', port: h.sock.lqPort } }); wakePipe(q); }
+  return BigInt(payload.length);
+}
+// a socket that never talked to the relay waits on its local queue (and polls on it)
+const udpLocalOnly = (h) => !!(h && h.sock && h.sock.udp && h.sock.lq && !h.sock.wispUsed);
+let ephemeralNext = 32768;
+function allocEphemeralPort() {
+  for (let i = 0; i < 28232; i++) {
+    const p = ephemeralNext;
+    ephemeralNext = ephemeralNext >= 60999 ? 32768 : ephemeralNext + 1;
+    if (!localListeners.has(p)) return p;
+  }
+  return 0;
+}
 // AF_UNIX stream sockets, the same way: a listener is keyed by its path (or "@name" for the
 // abstract namespace) instead of a port, and a connection is a socketpair. It was ENOSYS, so
 // ssh-agent died at its first step ("unix_listener_tmp: socket: Function not implemented")
@@ -4244,6 +4285,8 @@ class Process {
             if (!h.master && p.slaveEof) { p.slaveEof--; return 0n; } // ^D on an empty line = EOF
             return S.sigDelivered ? err(E.INTR) : err(E.AGAIN); } // ^C at this boundary reads as EINTR
           const k = Math.min(q.length, a[2]); S.wbytes(a[1], Uint8Array.from(q.splice(0, k))); return BigInt(k); }
+        if (h.sock && h.sock.udp && h.sock.lq && (h.sock.lq.pkts.length || !h.sock.wispUsed)) { const d = h.sock.lq.pkts.shift(); if (!d) return err(E.AGAIN);
+          const k = Math.min(d.data.length, a[2]); S.wbytes(a[1], d.data.subarray(0, k)); return BigInt(k); }
         if (h.sock) { const br = initWisp(); if (h.sock.nonblock) { const pk = br.call(br.OP.POLL, h.sock.id, 0, 0); if (pk.res <= 0) return err(E.AGAIN); } const r = br.call(h.sock.udp ? br.OP.RECVFROM : br.OP.RECV, h.sock.id, a[2], 0); if (r.res <= 0) return BigInt(r.res); S.wbytes(a[1], r.data.subarray(0, r.res)); return BigInt(r.res); }
         if (h.dir) return err(E.ISDIR);
         if (!h.file) return err(E.BADF);
@@ -4268,7 +4311,7 @@ class Process {
           // own pipeline.
           if (a[2] === 0) return 0n;
           h.fifo.chunks.push(S.u8.slice(a[1], a[1] + a[2])); wakePipe(h.fifo); return BigInt(a[2]); }
-        if (h.spair) { if (h.spair.wr.readers <= 0) { postSignal(S, SIG.PIPE); return err(E.PIPE); } // peer end closed
+        if (h.spair) { if (h.spair.wr.readers <= 0 || h.spair.wr.shut) { postSignal(S, SIG.PIPE); return err(E.PIPE); } // peer end closed, or we shut down writing
           if (a[2] === 0) return 0n;                                   // same rule as the pipe above
           h.spair.wr.chunks.push(S.u8.slice(a[1], a[1] + a[2])); wakePipe(h.spair.wr); return BigInt(a[2]); }
         if (h.devnull) return BigInt(a[2]);
@@ -4279,7 +4322,8 @@ class Process {
         if (h.pty !== undefined) { const p = ptys.get(h.pty); const b = S.u8.slice(a[1], a[1] + a[2]); if (h.master) ptyMasterWrite(p, b); else ptySlaveWrite(p, b); return BigInt(a[2]); }
         // write() on a CONNECTED UDP socket is a datagram to its connect() address (Go's
         // resolver does exactly this); OP.SEND is the TCP stream op and failed with EPIPE.
-        if (h.sock && h.sock.udp) { if (!h.sock.dest) return err(E.DESTADDRREQ || 89); const br = initWisp(); const payload = S.u8.slice(a[1], a[1] + a[2]);
+        if (h.sock && h.sock.udp && h.sock.dest && isLoopDest(h.sock.dest.ip)) return udpSendLocal(h, h.sock.dest, S.u8.slice(a[1], a[1] + a[2]));
+        if (h.sock && h.sock.udp) { if (!h.sock.dest) return err(E.DESTADDRREQ || 89); h.sock.wispUsed = true; const br = initWisp(); const payload = S.u8.slice(a[1], a[1] + a[2]);
           const addr = te.encode(`${h.sock.dest.ip}|${h.sock.dest.port}`); const packed = new Uint8Array(payload.length + addr.length); packed.set(payload, 0); packed.set(addr, payload.length);
           h.sock.lastDest = h.sock.dest; const r = br.call(br.OP.SENDTO, h.sock.id, payload.length, addr.length, packed); return BigInt(r.res); }
         if (h.sock) { const br = initWisp(); const r = br.call(br.OP.SEND, h.sock.id, a[2], 0, S.u8.slice(a[1], a[1] + a[2])); return BigInt(r.res); }
@@ -4334,6 +4378,7 @@ class Process {
         if (h.sock && h.sock.local && h.sock.listener && !h.shared
             && localListeners.get(h.sock.local.port) === h.sock.local) localListeners.delete(h.sock.local.port);
         else if (h.sock && h.sock.listener) { S.fds.delete(a[0]); listenerSweepSoon(); }   // shared: free it once nobody holds it
+        if (h.sock && h.sock.lq && !h.shared && localUdp.get(h.sock.lqPort) === h.sock.lq) localUdp.delete(h.sock.lqPort);
         if (h.sock && h.sock.id && !h.shared) initWisp().call(initWisp().OP.CLOSE, h.sock.id, 0, 0);
         S.fds.delete(a[0]); S.dirState.delete(a[0]);
         if (h.file && lockTab.has(h.file)) { const f0 = h.file, me = S.selfPid, ofd = h.off;
@@ -5202,12 +5247,17 @@ class Process {
         // SOCK_DGRAM "ping socket" (IPPROTO_ICMP). Reachability comes from the relay.
         if (type === 3 || (type === 2 && (proto === 1 || proto === 58))) {
           const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, icmp: true, rawhdr: type === 3, v6: dom === 10, nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
-        if (type === 2) { const r = br.call(br.OP.UDP, 0, 0, 0); if (r.res < 0) return BigInt(r.res); const g = S.allocFd(); S.fds.set(g, { sock: { id: r.res, udp: true, nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
+        if (type === 2) { const r = br.call(br.OP.UDP, 0, 0, 0); const g = S.allocFd(); S.fds.set(g, { sock: { id: r.res > 0 ? r.res : 0, udp: true, nonblock }, cloexec: cx, nonblock }); return BigInt(g); }   // no relay: still a socket, loopback-only
         const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, dom, nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
       case 'bind': { const h = S.fds.get(a[0]); if (!h || !h.sock) return err(E.BADF);
         if (h.sock.unix) return unixBind(S, h, a[1], a[2] >>> 0);
         if (h.sock.nl) return 0n;   // netlink: any port id is fine, nothing else is on the bus
-        S.refresh(); h.sock.bindAddr = readSockaddr(S, a[1]); return 0n; }
+        S.refresh(); h.sock.bindAddr = readSockaddr(S, a[1]);
+        if (h.sock.udp && isLocalBindIp(h.sock.bindAddr.ip)) return udpBindLocal(h, h.sock.bindAddr.port) ? 0n : err(E.ADDRINUSE);
+        if (!h.sock.bindAddr.port && isLocalBindIp(h.sock.bindAddr.ip)) {      // port 0: an ephemeral one
+          const ep = allocEphemeralPort(); if (!ep) return err(E.ADDRINUSE);
+          h.sock.bindAddr.port = ep; h.sock.boundPort = ep; }
+        return 0n; }
       case 'listen': { const h = S.fds.get(a[0]); if (!h || !h.sock) return err(E.BADF);
         if (h.sock.unix) { if (!h.sock.unixNode) return err(E.INVAL);
           const L = h.sock.local || { port: 0, backlog: [], unix: true, cred: { pid: S.selfPid, uid: S.cred.euid, gid: S.cred.egid } };
@@ -5216,7 +5266,9 @@ class Process {
         // Loopback/any: keep it in the kernel. See localListeners above for why the relay
         // path cannot serve this (and reported every port as already in use).
         if (isLocalBindIp(ba.ip)) {
-          if (!ba.port) return err(E.INVAL);                       // ephemeral port 0: not supported locally
+          if (!ba.port) {                                          // listen() without bind(): Linux autobinds
+            const ep = allocEphemeralPort(); if (!ep) return err(E.ADDRINUSE);
+            ba.port = ep; h.sock.bindAddr = ba; }
           const prev = localListeners.get(ba.port);
           if (prev && prev !== h.sock.local) return err(E.ADDRINUSE);   // a REAL collision, unlike before
           const L = h.sock.local || { port: ba.port, backlog: [] };
@@ -5279,7 +5331,7 @@ class Process {
               if (lvl === 1 && typ === 1) { const nf = (clen - M.hdr) >> 2; h.spair.wr.fds = h.spair.wr.fds || [];
                 for (let i = 0; i < nf; i++) { const fd = S.r32(ctl + M.hdr + i * 4); const hh = S.fds.get(fd); if (hh) { h.spair.wr.fds.push({ ...hh, shared: true }); S.bumpFifo(hh); } } } }
           } else payload = S.u8.slice(a[1], a[1] + a[2]);
-          if (h.spair.wr.readers <= 0) { postSignal(S, SIG.PIPE); return err(E.PIPE); }
+          if (h.spair.wr.readers <= 0 || h.spair.wr.shut) { postSignal(S, SIG.PIPE); return err(E.PIPE); }
           h.spair.wr.chunks.push(payload); wakePipe(h.spair.wr); return BigInt(payload.length); }
         if (!h.sock) return err(E.BADF);
         if (h.sock.nl) { S.refresh(); let req;   // a netlink request: its reply is queued for the next recv
@@ -5304,7 +5356,8 @@ class Process {
           const kr = br.call(br.OP.PING, spec.length, 0, 0, spec);   // kickoff -> ping id
           h.sock.ping = { id: kr.res, dst: dest, icmpId, icmpSeq, data: payload.slice(8), rawhdr: h.sock.rawhdr, status: null };
           return BigInt(payload.length); }
-        if (h.sock.udp) { if (!dest) return err(E.INVAL); h.sock.lastDest = dest;
+        if (h.sock.udp && dest && isLoopDest(dest.ip)) return udpSendLocal(h, dest, payload);
+        if (h.sock.udp) { if (!dest) return err(E.INVAL); h.sock.lastDest = dest; h.sock.wispUsed = true;
           const addr = te.encode(`${dest.ip}|${dest.port}`); const packed = new Uint8Array(payload.length + addr.length); packed.set(payload, 0); packed.set(addr, payload.length);
           const r = br.call(br.OP.SENDTO, h.sock.id, payload.length, addr.length, packed); return BigInt(r.res); }
         const r = br.call(br.OP.SEND, h.sock.id, payload.length, 0, payload); return BigInt(r.res); }
@@ -5352,6 +5405,23 @@ class Process {
           for (let i = 0; i < iovn && off < pkt.length; i++) { const [p, l] = S.iovAt(iov, i); if (!l) continue;
             const k = Math.min(l, pkt.length - off); S.wbytes(p, pkt.subarray(off, off + k)); off += k; tot += k; }
           return BigInt(tot); }
+        // a datagram from the local queue: one per call, source address included; a short
+        // buffer truncates it (the rest is lost, as on Linux)
+        if (h.sock.udp && h.sock.lq && (h.sock.lq.pkts.length || !h.sock.wispUsed)) {
+          // MSG_PEEK (2): look without taking -- `nc -u -l` peeks the first datagram for its peer
+          const peek = ((name === 'recvfrom' ? a[3] : a[2]) & 2) !== 0;
+          const d = peek ? h.sock.lq.pkts[0] : h.sock.lq.pkts.shift();
+          if (!d) return err(E.AGAIN);
+          S.refresh();
+          if (name === 'recvfrom') {
+            const k = Math.min(d.data.length, a[2]); S.wbytes(a[1], d.data.subarray(0, k));
+            if (a[4]) { const n = writeSockaddr(S, a[4], d.from); if (a[5]) S.i32(a[5], n); }
+            return BigInt(k); }
+          const np = S.rP(a[1] + S.msg.name); if (np) { const n = writeSockaddr(S, np, d.from); S.i32(a[1] + S.msg.namelen, n); }
+          const iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); let off = 0;
+          for (let i = 0; i < iovn && off < d.data.length; i++) { const [pp, l] = S.iovAt(iov, i); if (!l) continue;
+            const k = Math.min(l, d.data.length - off); S.wbytes(pp, d.data.subarray(off, off + k)); off += k; }
+          return BigInt(off); }
         const br = initWisp(); const op = h.sock.udp ? br.OP.RECVFROM : br.OP.RECV;
         if (h.sock.nonblock) { const pk = br.call(br.OP.POLL, h.sock.id, 0, 0); if (pk.res <= 0) return err(E.AGAIN); }
         if (name === 'recvfrom') { const r = br.call(op, h.sock.id, a[2], 0); if (r.res <= 0) return BigInt(r.res); S.wbytes(a[1], r.data.subarray(0, r.res));
@@ -5376,7 +5446,16 @@ class Process {
         if (a[2]) S.i32(a[2], n); return 0n; }
       case 'setsockopt': { // private: level 0x5457 ('WT') marks this socket TLS -> WISP relay terminates (wisp.js conntype 3)
         const h = S.fds.get(a[0]); if (h && h.sock && (a[1]|0) === 0x5457) h.sock.tls = true; return 0n; }
-      case 'shutdown': return 0n;
+      // shutdown(2) on a local (socketpair) connection: SHUT_WR / SHUT_RDWR end this side's
+      // writing, so the peer reads EOF -- what node's socket.end(), `nc -N` and every HTTP
+      // client closing its request side rely on. It was a no-op, so a loopback server that
+      // answered and ended was never seen to end: the client waited, and server.close() with
+      // it. Every EOF check already reads `writers <= 0`; later writes get EPIPE, as on Linux.
+      case 'shutdown': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
+        const how = a[1] | 0;
+        if (h.spair && (how === 1 || how === 2) && !h.spair.wr.shut) {
+          h.spair.wr.shut = true; h.spair.wr.writers = 0; wakePipe(h.spair.wr); }
+        return 0n; }
       case 'getsockopt': { // enough for ssh/curl. SOL_SOCKET=1: SO_ERROR=4 ->0 (connected),
         // SO_TYPE=3 -> socket type, SO_SNDBUF=7/SO_RCVBUF=8 -> a real size (ssh sizes its
         // channel window from these; returning 0 stalls the session). Everything else -> 0.
@@ -5435,6 +5514,8 @@ class Process {
             if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } }
           S.refresh(); if (a[2] < 8) return err(E.INVAL);
           S.i64(a[1], BigInt(h.tfd.sem ? 1 : h.tfd.count)); h.tfd.count = h.tfd.sem ? h.tfd.count - 1 : 0; return 8n; }
+        if (udpLocalOnly(h) && !h.nonblock && !h.sock.nonblock) { while (!h.sock.lq.pkts.length) { const w = await S.sigRace(res => h.sock.lq.readWaiters.push(() => res('ev')));
+          if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } } return (back(), S).sys(name, a); }
         // Blocking socket read: poll the WISP bridge with a signal race instead of a
         // frozen Atomics.wait, so ^C (SIGINT) can interrupt a stuck recv (e.g. telnet).
         if (h && h.sock && (h.sock.id || h.sock.icmp) && !h.nonblock) { const v = await S.sockWait(h); if (v !== null) return v; }
@@ -5444,6 +5525,8 @@ class Process {
         const h = S.fds.get(a[0]);
         if (h && h.spair && !h.nonblock) { while (!h.spair.rd.chunks.length && (!h.spair.rd.fds || !h.spair.rd.fds.length) && h.spair.rd.writers > 0) {           const w = await S.sigRace(res => h.spair.rd.readWaiters.push(() => res('ev')));
           if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } } }
+        if (udpLocalOnly(h) && !h.nonblock && !h.sock.nonblock) { while (!h.sock.lq.pkts.length) { const w = await S.sigRace(res => h.sock.lq.readWaiters.push(() => res('ev')));
+          if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } } return (back(), S).sys(name, a); }
         if (h && h.sock && (h.sock.id || h.sock.icmp) && !h.nonblock) { const v = await S.sockWait(h); if (v !== null) return v; }
         return (back(), S).sys(name, a);
       }
@@ -5655,6 +5738,7 @@ class Process {
         if (h && h.std === 0) { const rdy = stdinChunks.length || stdinEOF; if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitStdin = true; }
         else if (h && h.fifo) { const rdy = h.fifo.chunks.length || fifoEOF(h.fifo); if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(h.fifo); }
         else if (h && h.spair) { const rdy = h.spair.rd.chunks.length || h.spair.rd.writers <= 0; if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(h.spair.rd); }
+        else if (udpLocalOnly(h)) { const rdy = h.sock.lq.pkts.length > 0; if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(h.sock.lq); }
         // An in-kernel listener (loopback TCP, AF_UNIX) is readable when a connection waits. It
         // fell to the catch-all below (always ready), so a poll-driven server spun: ssh-agent
         // logged "accept from AUTH_SOCKET: Resource temporarily unavailable" in a tight loop.
@@ -6074,8 +6158,10 @@ class Process {
       if (m.t === 'restored' || m.t === 'restore-failed') { if (this._restoreAck) this._restoreAck(m); return; }
       if (m.t === 'warn') { post('[host] ' + m.s + '\n', 2); return; }
       if (m.t === 'trap') { post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
+      if (m.t === 'node-thread') { this.nodeThreadRoute(m, this.pid); return; }
       if (m.t === 'exit') { st.exit = m.code; }
     };
+    if (NODE_STUB_RE.test(this.modKey)) this._nodeMain = w;
     w.onerror = (ev) => { if (this._restoreAck) { this._restoreAck({ t: 'restore-failed', error: 'worker failed: ' + (ev.message || ev) }); return; }   // (before the guest ran: start cold)
                           post(`[host] process worker for pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           if (st.exit === null) st.exit = 139; Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
@@ -6244,19 +6330,25 @@ class Process {
     }
     const plan = this._plan, mod = modCache.get(this.modKey);
     if (!plan || !mod || !this.memory) return -1;
+    // A node process's thread (worker_threads): another node worker on the same process --
+    // same pid, fds and memory, its own control block -- which boots a node realm in thread
+    // mode instead of calling a wasm entry, so the wasm-entry checks below do not apply.
+    const isNode = NODE_STUB_RE.test(this.modKey);
     // A second instance only shares memory if the module IMPORTS it. One that defines its
     // own would get a private copy -- threads that cannot see each other -- so refuse.
-    if (!plan.memory) {
+    if (!plan.memory && !isNode) {
       if (!unknownSyscalls.has('threads:' + this.modKey)) { unknownSyscalls.add('threads:' + this.modKey);
         post(`[host] pid ${this.pid}: this binary defines its own memory, so threads cannot share it -> pthread_create EAGAIN (relink with --import-memory or run scripts/wasm-import-memory.mjs)\n`, 2); }
       return -1;
     }
-    if (!WebAssembly.Module.exports(mod).some((e) => e.name === entry)) { post(`[host] pid ${this.pid}: no ${entry} export; cannot start a thread\n`, 2); return -1; }
+    if (!isNode && !WebAssembly.Module.exports(mod).some((e) => e.name === entry)) { post(`[host] pid ${this.pid}: no ${entry} export; cannot start a thread\n`, 2); return -1; }
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker('wali-proc-worker.js?v=tfork6');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork6');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
+    w._tid = tid;
+    if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
     (this._threads = this._threads || []).push(w);
     const st = { exit: null };
     const ready = new Promise((res) => {
@@ -6264,7 +6356,8 @@ class Process {
         if (m.t === 'ready') { w._ph = 'ready'; res(m); }
         else if (m.t === 'warn') post('[host] ' + m.s + '\n', 2);
         else if (m.t === 'dl-state') this.dlState = m;
-        else if (m.t === 'trap') post(`[host] thread ${tid} of pid ${this.pid}: ${m.error}\n`, 2); };
+        else if (m.t === 'trap') post(`[host] thread ${tid} of pid ${this.pid}: ${m.error}\n`, 2);
+        else if (m.t === 'node-thread') this.nodeThreadRoute(m, tid); };
     });
     w.onerror = (ev) => { post(`[host] thread ${tid} of pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
@@ -6278,8 +6371,19 @@ class Process {
       w._ph = 'run'; w.postMessage({ t: 'run', mode: 'thread', entry, tid, startArg: Number(startArg) });
       return this._serve(w, ctl, plan, this._bulk, st, false, tid);
     }).catch((e) => post(`[host] thread ${tid} of pid ${this.pid}: ${(e && e.stack) || e}\n`, 2))
-      .finally(() => { try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1); });
+      .finally(() => { try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1);
+        if (this._nodeThreads) this._nodeThreads.delete(tid); });
     return tid;
+  }
+
+  // worker_threads messaging between the threads of a node process: {t:'node-thread', to, data}
+  // from one thread worker is handed to another (`to`: a tid; the main thread is tid 0 or the
+  // pid). Through postMessage, so SharedArrayBuffers stay shared and nothing is copied twice.
+  nodeThreadRoute(m, fromTid) {
+    const to = m.to | 0;
+    const target = (to === 0 || to === this.pid) ? this._nodeMain : (this._nodeThreads && this._nodeThreads.get(to));
+    if (!target) return;
+    try { target.postMessage({ t: 'node-thread', from: (fromTid === this.pid ? 0 : fromTid), data: m.data }); } catch (e) { post(`[host] node-thread message from ${fromTid} to ${to}: ${e}\n`, 2); }
   }
 
   // exit_group from any thread: the whole process ends with that code -- every thread
