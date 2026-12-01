@@ -22,7 +22,7 @@ jobs:
         id: tc
         with: { path: '${{ env.TC }}', key: '${{ env.TC_KEY }}' }
       - if: steps.tc.outputs.cache-hit != 'true'
-        run: bash farm/ci/toolchain.sh "$TC"
+        run: for t in 1 2 3; do bash farm/ci/toolchain.sh "$TC" && break; [ $t = 3 ] && exit 1; echo "toolchain try $t failed, retrying"; sleep 30; done
       - run: bash farm/ci/libc-envpatch.sh "$TC"
       - name: Host tools
         run: |
