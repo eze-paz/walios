@@ -1,0 +1,33 @@
+# http2.wasm for walios-node: nghttp2 1.69.0 (wasi-sdk) + node/walios-node-poc/http2wasm/h2glue.c, the
+# nghttp2 half of internalBinding('http2'). Smoke-tested (client+server sessions in one instance), then
+# published as release node-http2-<run> (http2.wasm). Trigger: push of node/walios-node-poc/http2wasm/**.
+name: node-http2
+on:
+  push:
+    branches: [main, node-http2]
+    paths: ['node/walios-node-poc/http2wasm/**', '.github/workflows/node-http2.yml']
+permissions: { contents: write }
+concurrency: { group: node-http2, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: node/walios-node-poc/http2wasm }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache@v4
+        with: { path: "${{ github.workspace }}/../nhw", key: "nhw-ng1.69.0-wasisdk25-${{ hashFiles('node/walios-node-poc/http2wasm/build.sh') }}" }
+      - name: Build
+        run: bash node/walios-node-poc/http2wasm/build.sh ../nhw
+      - name: Smoke
+        run: node node/walios-node-poc/http2wasm/smoke.mjs ../nhw/http2.wasm
+      - name: Release
+        if: always()
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          [ -f ../nhw/http2.wasm ] || exit 0
+          TAG=node-http2-${{ github.run_number }}
+          gzip -9 -k ../nhw/http2.wasm
+          gh release create "$TAG" --prerelease --target ${{ github.sha }} --title "$TAG" --notes "walios-node http2.wasm (nghttp2 1.69.0, wasi-sdk 25)" ../nhw/http2.wasm ../nhw/http2.wasm.gz
