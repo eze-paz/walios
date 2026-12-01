@@ -22,6 +22,13 @@ EMU="-D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_MM
 if [ ! -f "$W/openssl-$OSSL/libcrypto.a" ]; then
   [ -d "openssl-$OSSL" ] || curl -fsSL --retry 6 --retry-all-errors "https://github.com/openssl/openssl/releases/download/openssl-$OSSL/openssl-$OSSL.tar.gz" | tar xz
   ( cd "openssl-$OSSL"
+    # Entropy: OpenSSL's unix seeding reaches getentropy() only on ELF platforms and has no /dev
+    # here, so the DRBG never seeded (RAND_bytes failed; keygen, RSA blinding and ECDSA nonces need
+    # it). On wasi, syscall_random() = wasi-libc getentropy() = WASI random_get, 256 bytes a call
+    # (its caller loops over partial reads).
+    RU=providers/implementations/rands/seeding/rand_unix.c
+    grep -q 'walios: wasi-libc getentropy' $RU || sed -i '/^static ssize_t syscall_random(void \*buf, size_t buflen)$/{n;s|^{$|{\n#  if defined(__wasi__) /* walios: wasi-libc getentropy = WASI random_get, at most 256 bytes */\n    extern int getentropy(void *, size_t);\n    if (buflen > 256)\n        buflen = 256;\n    return getentropy(buf, buflen) == 0 ? (ssize_t)buflen : -1;\n#  endif|}' $RU
+    grep -q 'walios: wasi-libc getentropy' $RU || { echo "rand_unix.c: entropy patch did not apply" >&2; exit 1; }
     # linux-generic32: a portable 32-bit target, no assembly. No threads (one node thread = one
     # instance), no sockets/DSO/engines/async/secure heap: none exist in a wasi reactor.
     CC="$CC" AR="$WASI_SDK/bin/llvm-ar" RANLIB="$WASI_SDK/bin/llvm-ranlib" \
