@@ -6158,8 +6158,10 @@ class Process {
       if (m.t === 'restored' || m.t === 'restore-failed') { if (this._restoreAck) this._restoreAck(m); return; }
       if (m.t === 'warn') { post('[host] ' + m.s + '\n', 2); return; }
       if (m.t === 'trap') { post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
+      if (m.t === 'node-thread') { this.nodeThreadRoute(m, this.pid); return; }
       if (m.t === 'exit') { st.exit = m.code; }
     };
+    if (NODE_STUB_RE.test(this.modKey)) this._nodeMain = w;
     w.onerror = (ev) => { if (this._restoreAck) { this._restoreAck({ t: 'restore-failed', error: 'worker failed: ' + (ev.message || ev) }); return; }   // (before the guest ran: start cold)
                           post(`[host] process worker for pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           if (st.exit === null) st.exit = 139; Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
@@ -6328,19 +6330,25 @@ class Process {
     }
     const plan = this._plan, mod = modCache.get(this.modKey);
     if (!plan || !mod || !this.memory) return -1;
+    // A node process's thread (worker_threads): another node worker on the same process --
+    // same pid, fds and memory, its own control block -- which boots a node realm in thread
+    // mode instead of calling a wasm entry, so the wasm-entry checks below do not apply.
+    const isNode = NODE_STUB_RE.test(this.modKey);
     // A second instance only shares memory if the module IMPORTS it. One that defines its
     // own would get a private copy -- threads that cannot see each other -- so refuse.
-    if (!plan.memory) {
+    if (!plan.memory && !isNode) {
       if (!unknownSyscalls.has('threads:' + this.modKey)) { unknownSyscalls.add('threads:' + this.modKey);
         post(`[host] pid ${this.pid}: this binary defines its own memory, so threads cannot share it -> pthread_create EAGAIN (relink with --import-memory or run scripts/wasm-import-memory.mjs)\n`, 2); }
       return -1;
     }
-    if (!WebAssembly.Module.exports(mod).some((e) => e.name === entry)) { post(`[host] pid ${this.pid}: no ${entry} export; cannot start a thread\n`, 2); return -1; }
+    if (!isNode && !WebAssembly.Module.exports(mod).some((e) => e.name === entry)) { post(`[host] pid ${this.pid}: no ${entry} export; cannot start a thread\n`, 2); return -1; }
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker('wali-proc-worker.js?v=tfork6');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork6');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
+    w._tid = tid;
+    if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
     (this._threads = this._threads || []).push(w);
     const st = { exit: null };
     const ready = new Promise((res) => {
@@ -6348,7 +6356,8 @@ class Process {
         if (m.t === 'ready') { w._ph = 'ready'; res(m); }
         else if (m.t === 'warn') post('[host] ' + m.s + '\n', 2);
         else if (m.t === 'dl-state') this.dlState = m;
-        else if (m.t === 'trap') post(`[host] thread ${tid} of pid ${this.pid}: ${m.error}\n`, 2); };
+        else if (m.t === 'trap') post(`[host] thread ${tid} of pid ${this.pid}: ${m.error}\n`, 2);
+        else if (m.t === 'node-thread') this.nodeThreadRoute(m, tid); };
     });
     w.onerror = (ev) => { post(`[host] thread ${tid} of pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
@@ -6362,8 +6371,19 @@ class Process {
       w._ph = 'run'; w.postMessage({ t: 'run', mode: 'thread', entry, tid, startArg: Number(startArg) });
       return this._serve(w, ctl, plan, this._bulk, st, false, tid);
     }).catch((e) => post(`[host] thread ${tid} of pid ${this.pid}: ${(e && e.stack) || e}\n`, 2))
-      .finally(() => { try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1); });
+      .finally(() => { try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1);
+        if (this._nodeThreads) this._nodeThreads.delete(tid); });
     return tid;
+  }
+
+  // worker_threads messaging between the threads of a node process: {t:'node-thread', to, data}
+  // from one thread worker is handed to another (`to`: a tid; the main thread is tid 0 or the
+  // pid). Through postMessage, so SharedArrayBuffers stay shared and nothing is copied twice.
+  nodeThreadRoute(m, fromTid) {
+    const to = m.to | 0;
+    const target = (to === 0 || to === this.pid) ? this._nodeMain : (this._nodeThreads && this._nodeThreads.get(to));
+    if (!target) return;
+    try { target.postMessage({ t: 'node-thread', from: (fromTid === this.pid ? 0 : fromTid), data: m.data }); } catch (e) { post(`[host] node-thread message from ${fromTid} to ${to}: ${e}\n`, 2); }
   }
 
   // exit_group from any thread: the whole process ends with that code -- every thread
