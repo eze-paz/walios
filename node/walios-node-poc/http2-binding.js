@@ -126,7 +126,6 @@ const SIZEOF_SESSION = 1000, SIZEOF_STREAM = 400, SIZEOF_PING = 80, SIZEOF_SETTI
 const PROVIDER_HTTP2SESSION = 23, PROVIDER_HTTP2STREAM = 24, PROVIDER_HTTP2PING = 25, PROVIDER_HTTP2SETTINGS = 26;
 
 function makeHttp2Binding(realm, deps) {
-  const D = (typeof process !== 'undefined' && process.env && process.env.H2DBG && process.stderr) ? (...a) => process.stderr.write('[h2] ' + a.join(' ') + String.fromCharCode(10)) : () => {};
   const SBS = deps.streamBaseState;
   const kReadBytesOrError = deps.kReadBytesOrError, kArrayBufferOffset = deps.kArrayBufferOffset;
   const kBytesWritten = deps.kBytesWritten, kLastWriteWasAsync = deps.kLastWriteWasAsync;
@@ -252,7 +251,6 @@ function makeHttp2Binding(realm, deps) {
   // C++ caller goes on; `failed` tells it the callback produced no value
   const FAILED = Symbol('failed');
   function reportUncaught(e) {
-    D('uncaught', e && e.stack);
     const p = realm.pending;
     if (p && typeof p.onError === 'function') p.onError(e);
     else throw e;
@@ -660,7 +658,6 @@ function makeHttp2Binding(realm, deps) {
     }
 
     onStreamRead(nread, bytes) {
-      D('read', this._type, nread);
       withScope(this, () => {
         if (nread <= 0) {
           if (nread < 0) this._passReadError(nread);
@@ -721,7 +718,6 @@ function makeHttp2Binding(realm, deps) {
 
     // ---- writing ----
     maybeScheduleWrite() {
-      D('sched', this._type);
       if (!this._s || this._destroyed) return;   // SendPendingData would do nothing
       if (X.nghttp2_session_want_write(this._ng)) {
         this._flags |= S_WRITE_SCHEDULED;
@@ -765,7 +761,6 @@ function makeHttp2Binding(realm, deps) {
       }
     }
     sendPendingData() {
-      D('send', this._type, this._flags);
       if (this._destroyed) return 0;
       this._flags &= ~S_WRITE_SCHEDULED;
       if (this._flags & S_SENDING) return 1;
@@ -845,7 +840,6 @@ function makeHttp2Binding(realm, deps) {
     }
     maybeNotifyGracefulCloseComplete() {
       if (!this._gracefulClose || !this._s) return;
-      D('graceful?', this._type, X.nghttp2_session_want_write(this._ng), X.nghttp2_session_want_read(this._ng));
       if (X.nghttp2_session_want_write(this._ng) === 0 && X.nghttp2_session_want_read(this._ng) === 0) {
         makeCallback(this, this.ongracefulclosecomplete, []);
       }
@@ -853,7 +847,6 @@ function makeHttp2Binding(realm, deps) {
 
     // ---- close ----
     close(code, socketClosed) {
-      D('close', this._type, code, socketClosed);
       if (this._flags & S_CLOSING) return;
       this._flags |= S_CLOSING;
       if (this._stream) {
@@ -931,7 +924,6 @@ function makeHttp2Binding(realm, deps) {
 
     // ---- nghttp2 callbacks ----
     onBeginHeaders(id, cat) {
-      D('begin', this._type, id, this._currentMemory(), this._maxSessionMemory);
       const stream = this.findStream(id);
       if (!stream) {
         if (!this.canAddStream() || Http2Stream_New(this, id, cat) === null) {
@@ -1012,7 +1004,6 @@ function makeHttp2Binding(realm, deps) {
       return 0;
     }
     onStreamClose(id, code) {
-      D('streamclose', this._type, id, code);
       const stream = this.findStream(id);
       if (!stream || stream._isDestroyed) return 0;
       stream.close(code);
