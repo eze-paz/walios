@@ -30,6 +30,9 @@ jobs:
       - name: Binding tests
         if: always()
         run: node node/walios-node-poc/crypto/m2-test.cjs ../ncw/crypto.wasm
+      - name: Milestone 2 tests
+        if: always()
+        run: node node/walios-node-poc/crypto/m2-keys-test.cjs ../ncw/crypto.wasm
       - name: Release
         if: always()
         env: { GH_TOKEN: '${{ github.token }}' }

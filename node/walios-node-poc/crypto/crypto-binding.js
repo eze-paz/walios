@@ -102,29 +102,58 @@ function makeCryptoBinding(realm) {
   function unavailable(what) {
     return nodeErr('ERR_FEATURE_UNAVAILABLE_ON_PLATFORM', `The feature ${what} is unavailable on the current platform, which is being used to run Node.js`, TypeError);
   }
-  // node's ThrowCryptoError: the OpenSSL error's text if there is one (else `msg`), decorated
-  // with .library/.reason/.code as crypto_util.cc's error::Decorate does. Clears the queue.
-  function cryptoError(msg) {
+  // The OpenSSL error queue, oldest first: [{ code, text }], emptied.
+  function takeErrors() {
     const W = wasm();
-    return scope((s) => {
-      const buf = s.alloc(256);
-      const e = W.nc_err(buf, 256) >>> 0;
-      const text = e ? cstrAt(buf) : (msg != null ? msg : 'error:00000000:lib(0)::reason(0)');
-      const err = new Error(text);
-      if (e) {
-        const lib = cstrAt(W.nc_err_lib(e)), reason = cstrAt(W.nc_err_reason(e));
-        if (lib) err.library = lib;
-        if (reason) {
-          err.reason = reason;
-          const ln = (e & 0x80000000) ? 2 : ((e >>> 23) & 0xff);
-          const libName = OSSL_LIBS[ln] || '';
-          const prefix = libName === 'SSL' ? '' : 'OSSL_';
-          err.code = 'ERR_' + prefix + (libName ? libName + '_' : '') + reason.replace(/ /g, '_').toUpperCase();
-        }
-      }
-      W.nc_err_clear();
-      return err;
+    return scope((s2) => {
+      const cap = 16384, buf = s2.alloc(cap);
+      const n = W.nc_err_all(buf, cap);
+      if (!n) return [];
+      const NL = String.fromCharCode(10), TAB = String.fromCharCode(9);
+      return (cstrAt(buf) || '').split(NL).filter(Boolean).map((l) => { const t = l.indexOf(TAB); return { code: Number(l.slice(0, t)) >>> 0, text: l.slice(t + 1) }; });
     });
+  }
+  // error::Decorate: .library/.reason/.code from an OpenSSL error code
+  function decorate(err, e) {
+    if (!e) return err;
+    const W = X;
+    const lib = cstrAt(W.nc_err_lib(e)), reason = cstrAt(W.nc_err_reason(e));
+    if (lib) err.library = lib;
+    if (reason) {
+      err.reason = reason;
+      const ln = (e & 0x80000000) ? 2 : ((e >>> 23) & 0xff);
+      const libName = OSSL_LIBS[ln] || '';
+      const prefix = libName === 'SSL' ? '' : 'OSSL_';
+      err.code = 'ERR_' + prefix + (libName ? libName + '_' : '') + reason.replace(/ /g, '_').toUpperCase();
+    }
+    return err;
+  }
+  function errText(e) { return scope((s2, W) => { const b = s2.alloc(256); W.nc_err_string(e, b, 256); return cstrAt(b); }); }
+  // node's ThrowCryptoError(env, ERR_get_error(), msg): the oldest error's text (else msg),
+  // decorated; every other queued error goes to .opensslErrorStack (newest first).
+  function cryptoError(msg) {
+    wasm();
+    const errs = takeErrors();
+    const first = errs.shift();
+    const err = decorate(new Error(first ? first.text : (msg != null ? msg : 'error:00000000:lib(0)::reason(0)')), first ? first.code : 0);
+    if (errs.length) err.opensslErrorStack = errs.reverse().map((x) => x.text);
+    return err;
+  }
+  // ThrowCryptoError with a code captured earlier (the queue was already cleared)
+  function cryptoErrorFromCode(code, msg) {
+    wasm();
+    const err = new Error(code ? errText(code) : (msg != null ? msg : 'error:00000000:lib(0)::reason(0)'));
+    return decorate(err, code);
+  }
+  // a CryptoJob's error (CryptoErrorStore::ToException): the oldest queued error, the rest in
+  // .opensslErrorStack, or the job's own message when OpenSSL said nothing. Not decorated.
+  function jobError(msg) {
+    wasm();
+    const errs = takeErrors();
+    if (!errs.length) return new Error(msg);
+    const err = new Error(errs[0].text);
+    if (errs.length > 1) err.opensslErrorStack = errs.slice(1).reverse().map((x) => x.text);
+    return err;
   }
   const clearErrors = () => { if (X) X.nc_err_clear(); };
 
@@ -169,7 +198,7 @@ function makeCryptoBinding(realm) {
   const toArrayBuffer = (bytes) => { const ab = new ArrayBuffer(bytes.length); new Uint8Array(ab).set(bytes); return ab; };
 
   // ---- digests ----------------------------------------------------------------------------
-  const isXofName = (n) => /^shake-?(128|256)$/i.test(n);
+  const isXofName = (n) => scope((s2, W) => (W.nc_md_flags(s2.cstr(n)) & 0x2) !== 0);   // EVP_MD_FLAG_XOF
   const xofDefault = (n) => (/128/.test(n) ? 16 : 32);
   function mdSize(name) { return scope((s, W) => W.nc_md_size(s.cstr(name))); }
 
@@ -491,36 +520,264 @@ function makeCryptoBinding(realm) {
   }
 
   // ---- keys -----------------------------------------------------------------------------------
-  class KeyObjectHandle {
-    constructor() { this._type = undefined; this._key = null; }
-    init(type, ...args) {
-      if (type === kKeyTypeSecret) { this._type = kKeyTypeSecret; this._key = copy(viewBytes(args[0])); return; }
-      throw unavailable(type === kKeyTypePublic ? 'crypto public keys' : 'crypto private keys');
+  const kKeyFormatDER = 0, kKeyFormatPEM = 1, kKeyFormatJWK = 2;
+  const kKeyEncodingPKCS1 = 0, kKeyEncodingPKCS8 = 1, kKeyEncodingSPKI = 2, kKeyEncodingSEC1 = 3;
+  // EVP_PKEY_* (OpenSSL NIDs)
+  const EVP = { RSA: 6, RSA2: 19, RSA_PSS: 912, DSA: 116, DH: 28, DHX: 920, EC: 408, ED25519: 1087, ED448: 1088, X25519: 1034, X448: 1035 };
+  const ASYM_TYPE = { 6: 'rsa', 912: 'rsa-pss', 116: 'dsa', 28: 'dh', 408: 'ec', 1087: 'ed25519', 1088: 'ed448', 1034: 'x25519', 1035: 'x448' };
+  const utf8 = (s) => new Uint8Array(B().from(String(s), 'utf8'));
+  const td = new TextDecoder();
+
+  // A C buffer (malloc'd, length in *len) as a Uint8Array; null when the call returned 0.
+  function takeOut(fn) {
+    return scope((s, W) => {
+      const lenp = s.alloc(4);
+      const p = fn(s, W, lenp);
+      if (!p) return null;
+      const n = dv().getUint32(lenp, true);
+      const r = u8().slice(p, p + n);
+      W.nc_free(p);
+      return r;
+    });
+  }
+  const i32At = (p) => dv().getInt32(p, true);
+
+  // An EVP_PKEY*, shared by every handle that refers to it; freed when the last one is collected.
+  class PKey {
+    constructor(p) { this.p = p; track(this, 'nc_pk_free', p); }
+    get id() { return X.nc_pk_id(this.p); }
+  }
+
+  // ncrypto TryParsePrivateKey (KeyObjectData::GetPrivateKeyFromJs for bytes)
+  function parsePrivate(data, format, type, passphrase) {
+    wasm();
+    const d = typeof data === 'string' ? utf8(data) : viewBytes(data);
+    const t = typeof type === 'number' ? type : kKeyEncodingPKCS1;
+    const hasPass = isBufferSource(passphrase);
+    const pw = hasPass ? viewBytes(passphrase) : null;
+    if (pw && pw.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'passphrase is too big', RangeError);
+    clearErrors();
+    const r = scope((s, W) => {
+      const st = s.alloc(4);
+      const p = W.nc_pk_parse_private(s.put(d), d.length, format, t, pw ? s.put(pw) : 0, pw ? pw.length : 0, hasPass ? 1 : 0, st);
+      return { p, status: i32At(st) };
+    });
+    if (r.p) { clearErrors(); return new PKey(r.p); }
+    if (r.status === 3) { clearErrors(); throw nodeErr('ERR_MISSING_PASSPHRASE', 'Passphrase required for encrypted key', TypeError); }
+    throw cryptoError('Failed to read private key');
+  }
+  // KeyObjectData::GetPublicOrPrivateKeyFromJs for bytes: { pk, type }
+  function parsePublicOrPrivate(data, format, type, passphrase) {
+    wasm();
+    const d = viewBytes(data);
+    if (d.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'keyData is too big', RangeError);
+    const t = typeof type === 'number' ? type : kKeyEncodingPKCS1;
+    clearErrors();
+    if (format === kKeyFormatPEM) {
+      const r = scope((s, W) => { const st = s.alloc(4); const p = W.nc_pk_parse_public_pem(s.put(d), d.length, st); return { p, status: i32At(st) }; });
+      if (r.p) { clearErrors(); return { pk: new PKey(r.p), type: kKeyTypePublic }; }
+      if (r.status === 1) return { pk: parsePrivate(d, format, t, passphrase), type: kKeyTypePrivate };
+      throw cryptoError('Failed to read asymmetric key');
     }
-    _secret() { if (this._type !== kKeyTypeSecret) throw unavailable('crypto asymmetric keys'); return this._key; }
-    getSymmetricKeySize() { return this._secret().length; }
-    export() { return B().from(this._secret()); }
-    exportJwk(target, handleRsaPss) {
-      if (this._type !== kKeyTypeSecret) throw unavailable('crypto asymmetric key JWK export');
-      target.k = B().from(this._key).toString('base64url');
+    const isPublic = t === kKeyEncodingPKCS1 ? !scope((s, W) => W.nc_is_rsa_private_der(s.put(d), d.length))
+      : t === kKeyEncodingSPKI;
+    if (isPublic) {
+      const p = scope((s, W) => W.nc_pk_parse_public_der(s.put(d), d.length, t));
+      if (!p) throw cryptoError('Failed to read asymmetric key');
+      clearErrors();
+      return { pk: new PKey(p), type: kKeyTypePublic };
+    }
+    return { pk: parsePrivate(d, format, t, passphrase), type: kKeyTypePrivate };
+  }
+  // A key given to Sign/Verify/SignJob/publicEncrypt...: a KeyObjectHandle (+3 ignored args) or (data, format, type, passphrase)
+  function keyArg(args, i, privateOnly) {
+    const v = args[i];
+    if (v instanceof KeyObjectHandle) return { pk: v._asym(), type: v._type };
+    if (privateOnly) return { pk: parsePrivate(v, args[i + 1], args[i + 2], args[i + 3]), type: kKeyTypePrivate };
+    return parsePublicOrPrivate(v, args[i + 1], args[i + 2], args[i + 3]);
+  }
+  function handleFor(pk, type) { const h = new KeyObjectHandle(); h._type = type; h._pk = pk; return h; }
+
+  function writePublic(pk, format, type) {
+    clearErrors();
+    const out = takeOut((s, W, lp) => W.nc_pk_write_public(pk.p, format, typeof type === 'number' ? type : kKeyEncodingSPKI, lp));
+    if (!out) throw cryptoError('Failed to encode public key');
+    return format === kKeyFormatPEM ? td.decode(out) : B().from(out);
+  }
+  function cipherKnown(name) { return scope((s, W) => { const o = s.alloc(20); return W.nc_cipher_info(s.cstr(name), o) >= 0; }); }
+  function writePrivate(pk, format, type, cipher, passphrase) {
+    clearErrors();
+    const hasPass = isBufferSource(passphrase);
+    const pw = hasPass ? viewBytes(passphrase) : null;
+    let status = 2;
+    const out = takeOut((s, W, lp) => {
+      const st = s.alloc(4);
+      const p = W.nc_pk_write_private(pk.p, format, type, typeof cipher === 'string' ? s.cstr(cipher) : 0, pw ? s.put(pw) : 0, pw ? pw.length : 0, hasPass ? 1 : 0, lp, st);
+      status = i32At(st);
+      return p;
+    });
+    if (!out) {
+      if (status === 1) { clearErrors(); throw new Error('Failed to encode private key'); }
+      throw cryptoError('Failed to encode private key');
+    }
+    return format === kKeyFormatPEM ? td.decode(out) : B().from(out);
+  }
+  function checkExportCipher(cipher, passphrase) {
+    if (typeof cipher === 'string' && !cipherKnown(cipher)) throw nodeErr('ERR_CRYPTO_UNKNOWN_CIPHER', 'Unknown cipher');
+    if (isBufferSource(passphrase) && viewBytes(passphrase).length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'passphrase is too big', RangeError);
+  }
+
+  const b64u = (bytes) => B().from(bytes).toString('base64url');
+  const fromB64 = (s) => new Uint8Array(B().from(s, 'base64'));
+  function rsaParam(pk, which) { return takeOut((s, W, lp) => W.nc_rsa_param(pk.p, which, lp)); }
+  function ecParam(pk, which) { return takeOut((s, W, lp) => W.nc_ec_jwk_param(pk.p, which, lp)); }
+  const EC_JWK_CRV = { 415: 'P-256', 714: 'secp256k1', 715: 'P-384', 716: 'P-521' };   // NID_X9_62_prime256v1, NID_secp256k1, NID_secp384r1, NID_secp521r1
+  const OKP_NAME = { 1087: 'Ed25519', 1088: 'Ed448', 1034: 'X25519', 1035: 'X448' };
+  const OKP_ID = { Ed25519: 1087, Ed448: 1088, X25519: 1034, X448: 1035 };
+
+  function exportJwkAsym(pk, isPrivate, target, handleRsaPss) {
+    const id = pk.id;
+    if (id === EVP.RSA || (id === EVP.RSA_PSS && handleRsaPss)) {
+      target.kty = 'RSA';
+      target.n = b64u(rsaParam(pk, 0)); target.e = b64u(rsaParam(pk, 1));
+      if (isPrivate) {
+        target.d = b64u(rsaParam(pk, 2)); target.p = b64u(rsaParam(pk, 3)); target.q = b64u(rsaParam(pk, 4));
+        target.dp = b64u(rsaParam(pk, 5)); target.dq = b64u(rsaParam(pk, 6)); target.qi = b64u(rsaParam(pk, 7));
+      }
       return target;
     }
-    initJwk(jwk) {
+    if (id === EVP.EC) {
+      const x = ecParam(pk, 0), y = ecParam(pk, 1);
+      if (!x || !y) throw cryptoError('Failed to get elliptic-curve point coordinates');
+      target.kty = 'EC'; target.x = b64u(x); target.y = b64u(y);
+      const nid = X.nc_ec_curve_nid(pk.p);
+      const crv = EC_JWK_CRV[nid];
+      if (!crv) throw nodeErr('ERR_CRYPTO_JWK_UNSUPPORTED_CURVE', `Unsupported JWK EC curve: ${cstrAt(X.nc_nid2sn(nid))}.`);
+      target.crv = crv;
+      if (isPrivate) target.d = b64u(ecParam(pk, 2));
+      return target;
+    }
+    if (OKP_NAME[id]) {
+      target.crv = OKP_NAME[id];
+      if (isPrivate) target.d = b64u(takeOut((s, W, lp) => W.nc_pk_raw_private(pk.p, lp)));
+      target.x = b64u(takeOut((s, W, lp) => W.nc_pk_raw_public(pk.p, lp)));
+      target.kty = 'OKP';
+      return target;
+    }
+    throw nodeErr('ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE', 'Unsupported JWK Key Type.');
+  }
+
+  class KeyObjectHandle {
+    constructor() { this._type = undefined; this._key = null; this._pk = null; }
+    // init(kKeyTypeSecret, bytes) | init(kKeyTypePublic|Private, data, format, type, passphrase)
+    init(type, data, format, ktype, passphrase) {
+      if (type === kKeyTypeSecret) { this._type = kKeyTypeSecret; this._key = copy(viewBytes(data)); return; }
+      if (type === kKeyTypePublic) { this._pk = parsePublicOrPrivate(data, format, ktype, passphrase).pk; this._type = kKeyTypePublic; return; }
+      this._pk = parsePrivate(data, format, ktype, passphrase); this._type = kKeyTypePrivate;
+    }
+    _secret() { if (this._type !== kKeyTypeSecret) throw nodeErr('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', 'Invalid key object type', TypeError); return this._key; }
+    _asym() { if (!this._pk) throw nodeErr('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', 'Invalid key object type', TypeError); return this._pk; }
+    getSymmetricKeySize() { return this._secret().length; }
+    getAsymmetricKeyType() { return ASYM_TYPE[this._asym().id]; }
+    keyDetail(target) {
+      if (this._type === kKeyTypeSecret) { target.length = this._key.length * 8; return target; }
+      const pk = this._asym(), id = pk.id;
+      if (id === EVP.RSA || id === EVP.RSA_PSS) {
+        target.modulusLength = X.nc_rsa_modulus_bits(pk.p);
+        target.publicExponent = toArrayBuffer(rsaParam(pk, 1));
+        if (id === EVP.RSA_PSS) {
+          const r = scope((s, W) => { const o = s.alloc(16); const k = W.nc_rsa_pss_params(pk.p, o); return { k, v: [i32At(o), i32At(o + 4), i32At(o + 8), i32At(o + 12)] }; });
+          if (r.k < 0) throw cryptoError('ASN1_INTEGER_get_in64 error');
+          if (r.k > 0) {
+            target.hashAlgorithm = cstrAt(X.nc_nid2ln(r.v[1]));
+            if (r.v[2]) target.mgf1HashAlgorithm = cstrAt(X.nc_nid2ln(r.v[2]));
+            target.saltLength = r.v[3];
+          }
+        }
+        return target;
+      }
+      if (id === EVP.DSA) { target.modulusLength = X.nc_dsa_bits(pk.p, 0); target.divisorLength = X.nc_dsa_bits(pk.p, 1); return target; }
+      if (id === EVP.EC) { target.namedCurve = cstrAt(X.nc_nid2sn(X.nc_ec_curve_nid(pk.p))); return target; }
+      if (id === EVP.DH) return target;
+      throw nodeErr('ERR_CRYPTO_INVALID_KEYTYPE', 'Invalid key type', RangeError);
+    }
+    // export() secret | export(format, type) public | export(format, type, cipher, passphrase) private
+    export(format, type, cipher, passphrase) {
+      if (this._type === kKeyTypeSecret) return B().from(this._key);
+      if (this._type === kKeyTypePublic) return writePublic(this._pk, format, type);
+      checkExportCipher(cipher, passphrase);
+      return writePrivate(this._pk, format, type, cipher, passphrase);
+    }
+    exportJwk(target, handleRsaPss) {
+      if (this._type === kKeyTypeSecret) { target.kty = 'oct'; target.k = b64u(this._key); return target; }
+      return exportJwkAsym(this._asym(), this._type === kKeyTypePrivate, target, !!handleRsaPss);
+    }
+    initJwk(jwk, namedCurve) {
+      wasm();
       if (!jwk || typeof jwk.kty !== 'string') throw nodeErr('ERR_CRYPTO_INVALID_JWK', 'Invalid JWK format', TypeError);
-      if (jwk.kty !== 'oct') throw unavailable('crypto asymmetric JWK keys');
-      if (typeof jwk.k !== 'string') throw nodeErr('ERR_CRYPTO_INVALID_JWK', 'Invalid JWK secret key format', TypeError);
-      this._type = kKeyTypeSecret; this._key = new Uint8Array(B().from(jwk.k, 'base64'));
-      return kKeyTypeSecret;
+      const kty = jwk.kty;
+      if (kty === 'oct') {
+        if (typeof jwk.k !== 'string') throw nodeErr('ERR_CRYPTO_INVALID_JWK', 'Invalid JWK secret key format', TypeError);
+        this._type = kKeyTypeSecret; this._key = fromB64(jwk.k); this._pk = null;
+        return kKeyTypeSecret;
+      }
+      if (kty === 'RSA') {
+        const bad = () => nodeErr('ERR_CRYPTO_INVALID_JWK', 'Invalid JWK RSA key', TypeError);
+        if (typeof jwk.n !== 'string' || typeof jwk.e !== 'string' || (jwk.d !== undefined && typeof jwk.d !== 'string')) throw bad();
+        const priv = typeof jwk.d === 'string';
+        if (priv && ['p', 'q', 'dp', 'dq', 'qi'].some((k) => typeof jwk[k] !== 'string')) throw bad();
+        const parts = ['n', 'e', 'd', 'p', 'q', 'dp', 'dq', 'qi'].map((k) => (typeof jwk[k] === 'string' ? fromB64(jwk[k]) : new Uint8Array(0)));
+        const p = scope((s, W) => {
+          const a = []; for (const x of parts) { a.push(s.put(x), x.length); }
+          return W.nc_rsa_from_jwk(priv ? 1 : 0, ...a);
+        });
+        if (!p) { clearErrors(); throw bad(); }
+        this._pk = new PKey(p); this._type = priv ? kKeyTypePrivate : kKeyTypePublic; this._key = null;
+        return this._type;
+      }
+      if (kty === 'EC') {
+        const nid = scope((s, W) => W.nc_curve_nid(s.cstr(String(namedCurve))));
+        if (!nid) throw nodeErr('ERR_CRYPTO_INVALID_CURVE', 'Invalid EC curve name', TypeError);
+        const bad = () => nodeErr('ERR_CRYPTO_INVALID_JWK', 'Invalid JWK EC key', TypeError);
+        if (typeof jwk.x !== 'string' || typeof jwk.y !== 'string' || (jwk.d !== undefined && typeof jwk.d !== 'string')) throw bad();
+        const priv = typeof jwk.d === 'string';
+        const x = fromB64(jwk.x), y = fromB64(jwk.y), d = priv ? fromB64(jwk.d) : new Uint8Array(0);
+        const p = scope((s, W) => W.nc_ec_from_jwk(nid, s.put(x), x.length, s.put(y), y.length, priv ? 1 : 0, s.put(d), d.length));
+        if (!p) { clearErrors(); throw bad(); }
+        this._pk = new PKey(p); this._type = priv ? kKeyTypePrivate : kKeyTypePublic; this._key = null;
+        return this._type;
+      }
+      throw nodeErr('ERR_CRYPTO_INVALID_JWK', `${kty} is not a supported JWK key type`, TypeError);
+    }
+    initECRaw(curve, data) {
+      wasm(); clearErrors();
+      const d = viewBytes(data);
+      const p = scope((s, W) => { const nid = W.nc_txt2nid(s.cstr(String(curve))); return nid ? W.nc_ec_from_point(nid, s.put(d), d.length) : 0; });
+      clearErrors();
+      if (!p) return false;
+      this._pk = new PKey(p); this._type = kKeyTypePublic; this._key = null;
+      return true;
+    }
+    initEDRaw(name, data, type) {
+      wasm(); clearErrors();
+      const id = OKP_ID[name], d = viewBytes(data);
+      const p = id ? scope((s, W) => W.nc_pk_new_raw(id, type === kKeyTypePrivate ? 1 : 0, s.put(d), d.length)) : 0;
+      clearErrors();
+      if (!p) return false;
+      this._pk = new PKey(p); this._type = type; this._key = null;
+      return true;
     }
     equals(other) {
-      const a = this._secret(), b = other._secret();
-      return a.length === b.length && timingEq(a, b);
+      if (this._type === kKeyTypeSecret) {
+        const a = this._key, b = other._secret();
+        return a.length === b.length && timingEq(a, b);
+      }
+      const r = X.nc_pk_eq(this._asym().p, other._asym().p);
+      clearErrors();
+      if (r === -2) throw nodeErr('ERR_CRYPTO_UNSUPPORTED_OPERATION', 'Unsupported crypto operation');
+      return r === 1;
     }
-    getAsymmetricKeyType() { throw unavailable('crypto asymmetric keys'); }
-    checkEcKeyData() { throw unavailable('crypto EC keys'); }
-    initECRaw() { throw unavailable('crypto EC keys'); }
-    initEDRaw() { throw unavailable('crypto Ed25519/Ed448/X25519/X448 keys'); }
-    keyDetail() { throw unavailable('crypto asymmetric keys'); }
+    checkEcKeyData() { return X.nc_pk_check(this._asym().p, this._type === kKeyTypePrivate ? 1 : 0) === 1; }
   }
   const secretHandle = (bytes) => { const h = new KeyObjectHandle(); h._type = kKeyTypeSecret; h._key = bytes; return h; };
 
@@ -538,6 +795,719 @@ function makeCryptoBinding(realm) {
     }
   }
   const createNativeKeyObjectClass = (cb) => cb(NativeKeyObject);
+
+  // ---- key pairs (KeyPairGenTraits) ------------------------------------------------------------
+  // The six encoding arguments every key-pair job ends with: public (format, type), private (format, type, cipher, passphrase)
+  function keyPairEncoding(args) {
+    const [pubFormat, pubType, privFormat, privType, cipher, passphrase] = args;
+    if (privFormat !== undefined && privFormat !== kKeyFormatJWK) checkExportCipher(cipher, passphrase);
+    return { pubFormat, pubType, privFormat, privType, cipher, passphrase: isBufferSource(passphrase) ? copy(viewBytes(passphrase)) : passphrase };
+  }
+  function encodePair(pk, e) {
+    const pub = e.pubFormat === undefined ? handleFor(pk, kKeyTypePublic)
+      : e.pubFormat === kKeyFormatJWK ? exportJwkAsym(pk, false, {}, false)
+        : writePublic(pk, e.pubFormat, e.pubType);
+    const priv = e.privFormat === undefined ? handleFor(pk, kKeyTypePrivate)
+      : e.privFormat === kKeyFormatJWK ? exportJwkAsym(pk, true, {}, false)
+        : writePrivate(pk, e.privFormat, typeof e.privType === 'number' ? e.privType : kKeyEncodingPKCS1, e.cipher, e.passphrase);
+    return [pub, priv];
+  }
+  class KeyPairGenJob extends CryptoJob {
+    _compute() {
+      clearErrors();
+      const p = this._gen();
+      if (!p) throw jobError('Key generation job failed');
+      return encodePair(new PKey(p), this._enc);
+    }
+  }
+  const mdKnown = (name) => mdSize(name) >= 0;
+  // new RsaKeyPairGenJob(mode, variant, bits, exponent, [hash, mgf1Hash, saltLength,] ...encoding)
+  class RsaKeyPairGenJob extends KeyPairGenJob {
+    constructor(mode, variant, bits, exponent, ...rest) {
+      super(mode); wasm();
+      const a = { pss: variant === kKeyVariantRSA_PSS, bits: bits >>> 0, exponent: exponent >>> 0, md: null, mgf1: null, salt: -1 };
+      if (a.pss) {
+        const [md, mgf1, salt] = rest.splice(0, 3);
+        if (md !== undefined) { if (!mdKnown(md)) throw nodeErr('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${md}`, TypeError); a.md = String(md); }
+        if (mgf1 !== undefined) { if (!mdKnown(mgf1)) throw nodeErr('ERR_CRYPTO_INVALID_DIGEST', `Invalid MGF1 digest: ${mgf1}`, TypeError); a.mgf1 = String(mgf1); }
+        if (salt !== undefined) { if (salt < 0) throw nodeErr('ERR_OUT_OF_RANGE', 'salt length is out of range', RangeError); a.salt = salt | 0; }
+      }
+      this._a = a; this._enc = keyPairEncoding(rest);
+    }
+    _gen() { const a = this._a; return scope((s, W) => W.nc_keygen_rsa(a.pss ? 1 : 0, a.bits, a.exponent, a.md ? s.cstr(a.md) : 0, a.mgf1 ? s.cstr(a.mgf1) : 0, a.salt)); }
+  }
+  class DsaKeyPairGenJob extends KeyPairGenJob {
+    constructor(mode, bits, divisor, ...rest) { super(mode); wasm(); this._a = { bits: bits >>> 0, q: divisor | 0 }; this._enc = keyPairEncoding(rest); }
+    _gen() { return X.nc_keygen_dsa(this._a.bits, this._a.q); }
+  }
+  class EcKeyPairGenJob extends KeyPairGenJob {
+    constructor(mode, curve, paramEncoding, ...rest) {
+      super(mode); wasm();
+      const nid = scope((s, W) => W.nc_curve_nid(s.cstr(String(curve))));
+      if (!nid) throw nodeErr('ERR_CRYPTO_INVALID_CURVE', 'Invalid EC curve name', TypeError);
+      if (paramEncoding !== 0 && paramEncoding !== 1) throw nodeErr('ERR_OUT_OF_RANGE', 'Invalid param_encoding specified', RangeError);
+      this._a = { nid, enc: paramEncoding }; this._enc = keyPairEncoding(rest);
+    }
+    _gen() { return X.nc_keygen_ec(this._a.nid, this._a.enc); }
+  }
+  class NidKeyPairGenJob extends KeyPairGenJob {
+    constructor(mode, id, ...rest) { super(mode); wasm(); this._id = id | 0; this._enc = keyPairEncoding(rest); }
+    _gen() { return X.nc_keygen_nid(this._id); }
+  }
+  // new DhKeyPairGenJob(mode, groupName, ...enc) | (mode, prime | primeLength, generator, ...enc)
+  class DhKeyPairGenJob extends KeyPairGenJob {
+    constructor(mode, first, ...rest) {
+      super(mode); wasm();
+      if (typeof first === 'string') {
+        if (!scope((s, W) => W.nc_dh_group_known(s.cstr(first)))) throw nodeErr('ERR_CRYPTO_UNKNOWN_DH_GROUP', 'Unknown DH group');
+        this._a = { group: first };
+      } else {
+        const generator = rest.shift();
+        if (typeof first === 'number') {
+          if (first < 0) throw nodeErr('ERR_OUT_OF_RANGE', 'Invalid prime size', RangeError);
+          this._a = { size: first | 0, generator: generator | 0 };
+        } else {
+          const p = viewBytes(first);
+          if (p.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'prime is too big', RangeError);
+          this._a = { prime: copy(p), generator: generator | 0 };
+        }
+      }
+      this._enc = keyPairEncoding(rest);
+    }
+    _gen() {
+      const a = this._a;
+      return scope((s, W) => W.nc_keygen_dh(a.group ? s.cstr(a.group) : 0, a.prime ? s.put(a.prime) : 0, a.prime ? a.prime.length : 0, a.size || 0, a.generator || 2));
+    }
+  }
+
+  // ---- signatures (crypto_sig.cc) -------------------------------------------------------------------
+  const RSA_PKCS1_PADDING = 1, RSA_PKCS1_OAEP_PADDING = 4, RSA_PKCS1_PSS_PADDING = 6;
+  const defaultSignPadding = (pk) => (pk.id === EVP.RSA_PSS ? RSA_PKCS1_PSS_PADDING : RSA_PKCS1_PADDING);
+  const isOneShot = (pk) => { const id = pk.id; return id === EVP.ED25519 || id === EVP.ED448; };
+  const useP1363 = (pk, enc) => { const id = pk.id; return (id === EVP.EC || id === EVP.DSA) && enc === kSigEncP1363; };
+  const kSigEncDER = 0, kSigEncP1363 = 1;
+  function toP1363(pk, der) {
+    const n = X.nc_sig_rs_bytes(pk.p);
+    if (!n) return der;
+    const r = scope((s, W) => { const o = s.alloc(2 * n); return W.nc_sig_der_to_p1363(s.put(der), der.length, n, o) ? s.read(o, 2 * n) : null; });
+    clearErrors();
+    return r || der;
+  }
+  // ConvertSignatureToDER: null when the P1363 signature has the wrong size
+  function toDER(pk, sig) {
+    const n = X.nc_sig_rs_bytes(pk.p);
+    if (!n) return sig;
+    if (sig.length !== 2 * n) return null;
+    const r = takeOut((s, W, lp) => W.nc_sig_p1363_to_der(s.put(sig), n, lp));
+    clearErrors();
+    return r;
+  }
+  // CheckThrow for kSignInit/Update/PrivateKey/PublicKey: the OpenSSL error if any, else node's text
+  function signError(fallback) {
+    const errs = takeErrors();
+    if (errs.length) {
+      const first = errs.shift();
+      const err = decorate(new Error(first.text), first.code);
+      if (errs.length) err.opensslErrorStack = errs.reverse().map((x) => x.text);
+      return err;
+    }
+    return nodeErr('ERR_CRYPTO_OPERATION_FAILED', fallback);
+  }
+  class SignBase {
+    constructor() { this._ctx = 0; }
+    init(algorithm) {
+      wasm(); clearErrors();
+      if (this._ctx) this._free();
+      const r = scope((s, W) => { const st = s.alloc(4); const p = W.nc_sign_md_new(s.cstr(String(algorithm)), st); return { p, st: i32At(st) }; });
+      if (r.st === 1) throw nodeErr('ERR_CRYPTO_INVALID_DIGEST', 'Invalid digest', TypeError);
+      if (!r.p) throw signError('EVP_SignInit_ex failed');
+      this._ctx = r.p; track(this, 'nc_md_free', r.p);
+    }
+    update(data, enc) {
+      const bytes = dataBytes(data, enc);
+      if (bytes.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'data is too long', RangeError);
+      if (!this._ctx) throw nodeErr('ERR_CRYPTO_INVALID_STATE', 'Not initialised');
+      if (!scope((s, W) => W.nc_md_update(this._ctx, s.put(bytes), bytes.length))) throw signError('EVP_SignUpdate failed');
+    }
+    _free() { if (this._ctx) { untrack(this); X.nc_md_free(this._ctx); this._ctx = 0; } }
+  }
+  class Sign extends SignBase {
+    // sign(key..., padding, saltLength, dsaEncoding)
+    sign(...args) {
+      wasm(); clearErrors();
+      const { pk } = keyArg(args, 0, true);
+      if (isOneShot(pk)) throw nodeErr('ERR_CRYPTO_UNSUPPORTED_OPERATION', 'Unsupported crypto operation');
+      const padding = args[4] === undefined ? defaultSignPadding(pk) : args[4] | 0;
+      const hasSalt = args[5] !== undefined, salt = hasSalt ? args[5] | 0 : 0;
+      const dsaEnc = args[6] | 0;
+      if (!this._ctx) throw nodeErr('ERR_CRYPTO_INVALID_STATE', 'Not initialised');
+      const ctx = this._ctx;
+      let sig;
+      try { sig = takeOut((s, W, lp) => W.nc_sign_digest(pk.p, ctx, padding, hasSalt ? 1 : 0, salt, lp)); } finally { this._free(); }
+      if (!sig) throw signError('PEM_read_bio_PrivateKey failed');
+      if (dsaEnc === kSigEncP1363) sig = toP1363(pk, sig);
+      clearErrors();
+      return B().from(sig);
+    }
+  }
+  class Verify extends SignBase {
+    // verify(key..., signature, padding, saltLength, dsaEncoding)
+    verify(...args) {
+      wasm(); clearErrors();
+      const { pk } = keyArg(args, 0, false);
+      if (isOneShot(pk)) throw nodeErr('ERR_CRYPTO_UNSUPPORTED_OPERATION', 'Unsupported crypto operation');
+      const hbuf = viewBytes(args[4]);
+      if (hbuf.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'buffer is too big', RangeError);
+      const padding = args[5] === undefined ? defaultSignPadding(pk) : args[5] | 0;
+      const hasSalt = args[6] !== undefined, salt = hasSalt ? args[6] | 0 : 0;
+      const dsaEnc = args[7] | 0;
+      let sig = hbuf;
+      if (dsaEnc === kSigEncP1363) { sig = toDER(pk, hbuf); if (!sig) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Malformed signature'); }
+      if (!this._ctx) throw nodeErr('ERR_CRYPTO_INVALID_STATE', 'Not initialised');
+      const ctx = this._ctx;
+      let r;
+      try { r = scope((s, W) => W.nc_verify_digest(pk.p, ctx, padding, hasSalt ? 1 : 0, salt, s.put(sig), sig.length)); } finally { this._free(); }
+      if (r < 0) throw signError('PEM_read_bio_PUBKEY failed');
+      clearErrors();
+      return r === 1;
+    }
+  }
+  // new SignJob(mode, signMode, key..., data, digest, saltLength, padding, dsaEncoding, signature?)
+  class SignJob extends CryptoJob {
+    constructor(mode, signMode, ...args) {
+      super(mode); wasm(); clearErrors();
+      const key = signMode === kSignJobModeVerify ? keyArg(args, 0, false) : keyArg(args, 0, true);
+      const data = viewBytes(args[4]);
+      if (data.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'data is too big', RangeError);
+      let digest = null;
+      if (typeof args[5] === 'string') { if (!mdKnown(args[5])) throw nodeErr('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${args[5]}`, TypeError); digest = args[5]; }
+      const hasSalt = typeof args[6] === 'number' && (args[6] | 0) === args[6];
+      const hasPadding = typeof args[7] === 'number' && (args[7] >>> 0) === args[7];
+      let dsaEnc = kSigEncDER;
+      if (typeof args[8] === 'number' && (args[8] >>> 0) === args[8]) {
+        dsaEnc = args[8];
+        if (dsaEnc !== kSigEncDER && dsaEnc !== kSigEncP1363) throw nodeErr('ERR_OUT_OF_RANGE', 'invalid signature encoding', RangeError);
+      }
+      let signature = null;
+      if (signMode === kSignJobModeVerify) {
+        const sig = viewBytes(args[9]);
+        if (sig.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'signature is too big', RangeError);
+        signature = useP1363(key.pk, dsaEnc) ? (toDER(key.pk, sig) || new Uint8Array(0)) : copy(sig);
+      }
+      clearErrors();
+      this._a = { signMode, pk: key.pk, data: copy(data), digest, salt: hasSalt ? args[6] : 0, hasSalt, padding: hasPadding ? args[7] : defaultSignPadding(key.pk), dsaEnc, signature };
+    }
+    _compute() {
+      const a = this._a, sync = this.mode === kCryptoJobSync;
+      clearErrors();
+      if (a.signMode === kSignJobModeSign) {
+        let status = 0;
+        const sig = takeOut((s, W, lp) => {
+          const st = s.alloc(4);
+          const p = W.nc_sign_oneshot(a.pk.p, a.digest ? s.cstr(a.digest) : 0, a.padding, a.hasSalt ? 1 : 0, a.salt, s.put(a.data), a.data.length, lp, st);
+          status = i32At(st);
+          return p;
+        });
+        if (!sig) {
+          if (sync) throw signError(status === 1 ? 'EVP_SignInit_ex failed' : 'PEM_read_bio_PrivateKey failed');
+          throw jobError('Deriving bits failed');
+        }
+        return toArrayBuffer(!isOneShot(a.pk) && useP1363(a.pk, a.dsaEnc) ? toP1363(a.pk, sig) : sig);
+      }
+      const r = scope((s, W) => W.nc_verify_oneshot(a.pk.p, a.digest ? s.cstr(a.digest) : 0, a.padding, a.hasSalt ? 1 : 0, a.salt,
+        s.put(a.signature), a.signature.length, s.put(a.data), a.data.length));
+      if (r < 0) {
+        if (sync) throw signError(r === -1 ? 'EVP_SignInit_ex failed' : 'PEM_read_bio_PrivateKey failed');
+        throw jobError('Deriving bits failed');
+      }
+      clearErrors();
+      return r === 1;
+    }
+  }
+
+  // ---- RSA public-key encryption (PublicKeyCipher) ------------------------------------------------
+  // publicEncrypt(key..., buffer, padding, oaepHash, oaepLabel) and friends; op: 0 encrypt, 1 decrypt, 2 sign, 3 verify-recover
+  function pkCipher(op, args) {
+    wasm(); clearErrors();
+    const { pk } = keyArg(args, 0, false);
+    const buf = viewBytes(args[4]);
+    if (buf.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'buffer is too long', RangeError);
+    const padding = Number(args[5]) >>> 0;
+    if (op === 1 && padding === RSA_PKCS1_PADDING) {
+      const r = X.nc_rsa_implicit_rejection(pk.p);
+      if (r < 0) throw cryptoError();
+      if (r === 0) { clearErrors(); throw nodeErr('ERR_INVALID_ARG_VALUE', 'RSA_PKCS1_PADDING is no longer supported for private decryption', TypeError); }
+    }
+    let md = null;
+    if (typeof args[6] === 'string') { if (!mdKnown(args[6])) throw nodeErr('ERR_OSSL_EVP_INVALID_DIGEST', 'Invalid digest used'); md = args[6]; }
+    const label = args[7] === undefined ? new Uint8Array(0) : viewBytes(args[7]);
+    if (label.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'oaepLabel is too big', RangeError);
+    const out = takeOut((s, W, lp) => W.nc_pk_cipher(op, pk.p, padding, md ? s.cstr(md) : 0, 0, s.put(label), label.length, s.put(buf), buf.length, lp));
+    if (!out) throw cryptoError();
+    clearErrors();
+    return B().from(out);
+  }
+
+  // ---- ECDH (crypto_ec.cc) ------------------------------------------------------------------------
+  class ECDH {
+    constructor(curve) {
+      wasm(); clearErrors();
+      const nid = scope((s, W) => W.nc_sn2nid(s.cstr(String(curve))));
+      if (!nid) throw nodeErr('ERR_CRYPTO_INVALID_CURVE', 'Invalid EC curve name', TypeError);
+      const k = X.nc_ecdh_new(nid);
+      clearErrors();
+      if (!k) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to create key using named curve');
+      this._k = k; track(this, 'nc_ecdh_free', k);
+    }
+    generateKeys() { const ok = X.nc_ecdh_generate(this._k); clearErrors(); if (!ok) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to generate key'); }
+    computeSecret(key) {
+      const d = viewBytes(key);
+      if (d.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'buffer is too big', RangeError);
+      let status = 0;
+      const out = takeOut((s, W, lp) => { const st = s.alloc(4); const p = W.nc_ecdh_compute(this._k, s.put(d), d.length, lp, st); status = i32At(st); return p; });
+      clearErrors();
+      if (status === 1) throw nodeErr('ERR_CRYPTO_INVALID_KEYPAIR', 'Invalid key pair', RangeError);
+      if (status === 2) return 'ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY';
+      if (status === 3 || !out) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to compute ECDH key');
+      return B().from(out);
+    }
+    getPublicKey(form) {
+      const out = takeOut((s, W, lp) => W.nc_ecdh_get_public(this._k, form >>> 0, lp));
+      clearErrors();
+      if (!out) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to get ECDH public key');
+      return B().from(out);
+    }
+    getPrivateKey() {
+      const out = takeOut((s, W, lp) => W.nc_ecdh_get_private(this._k, lp));
+      if (!out) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to get ECDH private key');
+      return B().from(out);
+    }
+    setPrivateKey(key) {
+      const d = viewBytes(key);
+      if (d.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'key is too big', RangeError);
+      const r = scope((s, W) => {
+        const slot = s.alloc(4); dv().setUint32(slot, this._k, true);
+        const st = W.nc_ecdh_set_private(slot, s.put(d), d.length);
+        return { st, k: dv().getUint32(slot, true) };
+      });
+      clearErrors();
+      const msg = [null, 'Failed to convert Buffer to BN', null, 'Failed to convert BN to a private key', 'Failed to generate ECDH public key', 'Failed to set generated public key'];
+      if (r.st === 2) throw nodeErr('ERR_CRYPTO_INVALID_KEYTYPE', 'Private key is not valid for specified curve.', RangeError);
+      if (r.st) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', msg[r.st]);
+      if (r.k !== this._k) { untrack(this); this._k = r.k; track(this, 'nc_ecdh_free', r.k); }
+    }
+    setPublicKey(key) {
+      const d = viewBytes(key);
+      const st = scope((s, W) => W.nc_ecdh_set_public(this._k, s.put(d), d.length));
+      if (st === 1) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to convert Buffer to EC_POINT');
+      if (st === 2) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to set EC_POINT as the public key');
+    }
+  }
+  function ECDHConvertKey(key, curve, form) {
+    wasm();
+    const d = viewBytes(key);
+    if (d.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'key is too big', RangeError);
+    if (!d.length) return '';
+    const nid = scope((s, W) => W.nc_sn2nid(s.cstr(String(curve))));
+    if (!nid) throw nodeErr('ERR_CRYPTO_INVALID_CURVE', 'Invalid EC curve name', TypeError);
+    let status = 0;
+    const out = takeOut((s, W, lp) => { const st = s.alloc(4); const p = W.nc_ecdh_convert(nid, s.put(d), d.length, form >>> 0, lp, st); status = i32At(st); return p; });
+    if (status === 1) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to get EC_GROUP');
+    if (status === 2) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to convert Buffer to EC_POINT');
+    if (!out) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to get public key length');
+    return B().from(out);
+  }
+  // new ECDHBitsJob(mode, publicKey, privateKey)
+  class ECDHBitsJob extends CryptoJob {
+    constructor(mode, pub, priv) {
+      super(mode); wasm();
+      if (!(pub instanceof KeyObjectHandle) || !(priv instanceof KeyObjectHandle) || priv._type !== kKeyTypePrivate || pub._type !== kKeyTypePublic)
+        throw nodeErr('ERR_CRYPTO_INVALID_KEYTYPE', 'Invalid key type', RangeError);
+      this._a = { pub: pub._pk, priv: priv._pk };
+    }
+    _compute() {
+      const a = this._a, id = a.priv.id;
+      clearErrors();
+      const out = takeOut((s, W, lp) => (id === EVP.X25519 || id === EVP.X448) ? W.nc_pk_derive(a.priv.p, a.pub.p, lp) : W.nc_ecdh_bits(a.priv.p, a.pub.p, lp));
+      if (!out) throw jobError('Deriving bits failed');
+      return toArrayBuffer(out);
+    }
+  }
+
+  // ---- Diffie-Hellman (crypto_dh.cc) ---------------------------------------------------------------
+  class DHBase {
+    _set(dh) { this._dh = dh; track(this, 'nc_dh_free', dh); }
+    get verifyError() {
+      const r = X.nc_dh_check(this._dh);
+      if (r < 0) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Checking DH parameters failed');
+      return r;
+    }
+    generateKeys() {
+      if (!X.nc_dh_generate(this._dh)) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Key generation failed');
+      return this.getPublicKey();
+    }
+    _get(which, err) { const o = takeOut((s, W, lp) => W.nc_dh_get(this._dh, which, lp)); if (!o) throw nodeErr('ERR_CRYPTO_INVALID_STATE', err); return B().from(o); }
+    getPrime() { return this._get(0, 'p is null'); }
+    getGenerator() { return this._get(1, 'g is null'); }
+    getPublicKey() { return this._get(2, 'No public key - did you forget to generate one?'); }
+    getPrivateKey() { return this._get(3, 'No private key - did you forget to generate one?'); }
+    computeSecret(key) {
+      const d = viewBytes(key);
+      if (d.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'secret is too big', RangeError);
+      const c = scope((s, W) => W.nc_dh_check_pub(this._dh, s.put(d), d.length));
+      if (c === 1 || c === 2) throw nodeErr('ERR_CRYPTO_INVALID_KEYTYPE', 'Unspecified validation error', RangeError);
+      if (c === 3) throw nodeErr('ERR_CRYPTO_INVALID_KEYLEN', 'Supplied key is too small', RangeError);
+      if (c === 4) throw nodeErr('ERR_CRYPTO_INVALID_KEYLEN', 'Supplied key is too large', RangeError);
+      const out = takeOut((s, W, lp) => W.nc_dh_compute(this._dh, s.put(d), d.length, lp));
+      return B().from(out || new Uint8Array(0));
+    }
+    _setKey(which, key) {
+      const d = viewBytes(key);
+      if (d.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'buf is too big', RangeError);
+      scope((s, W) => W.nc_dh_set(this._dh, which, s.put(d), d.length));
+    }
+    setPublicKey(key) { this._setKey(0, key); }
+    setPrivateKey(key) { this._setKey(1, key); }
+  }
+  const isInt32 = (v) => typeof v === 'number' && (v | 0) === v;
+  class DiffieHellman extends DHBase {
+    constructor(sizeOrKey, generator) {
+      super(); wasm(); clearErrors();
+      if (arguments.length !== 2) throw nodeErr('ERR_MISSING_ARGS', 'Constructor must have two arguments', TypeError);
+      const badGenerator = () => { X.nc_raise(1); return cryptoError('Invalid generator'); };
+      let dh;
+      if (isInt32(sizeOrKey)) {
+        if (sizeOrKey < 2) { X.nc_raise(0); throw cryptoError('Invalid prime length'); }
+        if (!isInt32(generator)) throw nodeErr('ERR_INVALID_ARG_TYPE', 'Second argument must be an int32', TypeError);
+        if (generator < 2) throw badGenerator();
+        dh = X.nc_dh_new_size(sizeOrKey, generator);
+      } else {
+        const p = viewBytes(sizeOrKey);
+        if (p.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'prime is too big', RangeError);
+        let g = null, gword = 0;
+        if (isInt32(generator)) { if (generator < 2) throw badGenerator(); gword = generator; }
+        else {
+          g = viewBytes(generator);
+          if (g.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'generator is too big', RangeError);
+          const w = Number(scope((s, W) => W.nc_bn_word(s.put(g), g.length)));
+          if (w < 2) throw badGenerator();
+        }
+        dh = scope((s, W) => W.nc_dh_new_pg(s.put(p), p.length, g ? s.put(g) : 0, g ? g.length : 0, gword));
+      }
+      clearErrors();
+      if (!dh) throw nodeErr('ERR_INVALID_ARG_VALUE', 'Invalid DH parameters', TypeError);
+      this._set(dh);
+    }
+  }
+  class DiffieHellmanGroup extends DHBase {
+    constructor(name) {
+      super(); wasm();
+      if (typeof name !== 'string') throw nodeErr('ERR_INVALID_ARG_TYPE', 'Group name must be a string', TypeError);
+      const dh = scope((s, W) => W.nc_dh_new_group(s.cstr(name)));
+      if (!dh) throw nodeErr('ERR_CRYPTO_UNKNOWN_DH_GROUP', 'Unknown DH group');
+      this._set(dh);
+    }
+  }
+  // statelessDH(ourPrivateKey, theirPublicKey)
+  function statelessDH(ours, theirs) {
+    wasm(); clearErrors();
+    const out = takeOut((s, W, lp) => W.nc_pk_derive(ours._asym().p, theirs._asym().p, lp));
+    if (!out || !out.length) throw cryptoError('diffieHellman failed');
+    return B().from(out);
+  }
+
+  // ---- WebCrypto jobs (crypto_aes.cc, crypto_rsa.cc, crypto_ec.cc) --------------------------------------
+  const kWebCryptoCipherEncrypt = 0, kWebCryptoCipherDecrypt = 1;
+  const kWebCryptoKeyFormatRaw = 0, kWebCryptoKeyFormatPKCS8 = 1, kWebCryptoKeyFormatSPKI = 2, kWebCryptoKeyFormatJWK = 3;
+  const kKeyVariantRSA_SSA_PKCS1_v1_5 = 0, kKeyVariantRSA_PSS = 1, kKeyVariantRSA_OAEP = 2;
+  const AES_VARIANTS = ['aes-128-ctr', 'aes-192-ctr', 'aes-256-ctr', 'aes-128-cbc', 'aes-192-cbc', 'aes-256-cbc',
+    'aes-128-gcm', 'aes-192-gcm', 'aes-256-gcm', 'id-aes128-wrap', 'id-aes192-wrap', 'id-aes256-wrap'];
+  // A CipherJob: new XCipherJob(mode, cipherMode, keyHandle, data, ...algorithm args)
+  class WebCipherJob extends CryptoJob {
+    constructor(mode, cipherMode, key, data) {
+      super(mode); wasm();
+      const d = viewBytes(data);
+      if (d.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'data is too large', RangeError);
+      this._key = key; this._cm = cipherMode; this._in = copy(d);
+    }
+  }
+  // one EVP pass: init with key/iv, optional GCM aad/tag, update + final (+ the GCM tag when encrypting)
+  function aesPass(name, encrypt, key, iv, input, gcm) {
+    return scope((s, W) => {
+      const x = W.nc_cipher_new(s.cstr(name), encrypt ? 1 : 0);
+      if (!x) return null;
+      try {
+        if (gcm && !W.nc_cipher_set_ivlen(x, iv.length)) return null;
+        if (!W.nc_cipher_set_keylen(x, key.length)) return null;
+        if (!W.nc_cipher_init(x, s.put(key), s.put(iv), encrypt ? 1 : 0)) return null;
+        if (gcm && !encrypt && !W.nc_cipher_set_tag(x, s.put(gcm.tag), gcm.tag.length)) return null;
+        if (gcm && gcm.aad.length && !W.nc_cipher_aad(x, s.put(gcm.aad), gcm.aad.length)) return null;
+        const block = W.nc_cipher_block(x);
+        const out = s.alloc(input.length + block + 16);
+        let n = 0;
+        if (input.length) { n = W.nc_cipher_update(x, out, s.put(input), input.length); if (n < 0) return null; }
+        const f = W.nc_cipher_final(x, out + n);
+        if (f < 0) return null;
+        n += f;
+        if (gcm && encrypt) { if (!W.nc_cipher_get_tag(x, out + n, gcm.tagLen)) return null; n += gcm.tagLen; }
+        return s.read(out, n);
+      } finally { W.nc_cipher_free(x); }
+    });
+  }
+  // new AESCipherJob(mode, cipherMode, key, data, variant, iv?, counterLength | tag | tagLength, additionalData?)
+  class AESCipherJob extends WebCipherJob {
+    constructor(mode, cipherMode, key, data, variant, iv, third, aad) {
+      super(mode, cipherMode, key, data);
+      const name = AES_VARIANTS[variant];
+      const info = cipherInfoOf(name);
+      if (!info) throw nodeErr('ERR_CRYPTO_UNKNOWN_CIPHER', 'Unknown cipher');
+      const a = { name, mode: info.mode, iv: null, length: 0, tag: null, aad: new Uint8Array(0) };
+      if (info.mode !== MODE.WRAP) {
+        a.iv = copy(viewBytes(iv));
+        if (a.iv.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'iv is too big', RangeError);
+        if (info.mode === MODE.CTR) {
+          a.length = third >>> 0;
+          if (a.iv.length !== 16 || a.length === 0 || a.length > 128) throw nodeErr('ERR_CRYPTO_INVALID_COUNTER', 'Invalid counter', TypeError);
+        } else if (info.mode === MODE.GCM) {
+          if (cipherMode === kWebCryptoCipherDecrypt) {
+            if (!isBufferSource(third)) throw nodeErr('ERR_CRYPTO_INVALID_TAG_LENGTH', 'Invalid taglength', RangeError);
+            a.tag = copy(viewBytes(third));
+          } else {
+            if (typeof third !== 'number' || (third >>> 0) !== third || third > 128) throw nodeErr('ERR_CRYPTO_INVALID_TAG_LENGTH', 'Invalid taglength', RangeError);
+            a.length = third;
+          }
+          if (isBufferSource(aad)) a.aad = copy(viewBytes(aad));
+        }
+      } else {
+        a.iv = new Uint8Array([0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6]);
+      }
+      if (a.iv.length < info.iv) throw nodeErr('ERR_CRYPTO_INVALID_IV', 'Invalid initialization vector', TypeError);
+      this._a = a;
+    }
+    _compute() {
+      const a = this._a, key = this._key._secret(), enc = this._cm === kWebCryptoCipherEncrypt, input = this._in;
+      clearErrors();
+      let out;
+      if (a.mode === MODE.CTR) out = this._ctr(key, enc, input);
+      else out = aesPass(a.name, enc, key, a.iv, input, a.mode === MODE.GCM ? { tag: a.tag, tagLen: a.length, aad: a.aad } : null);
+      if (!out) throw jobError('Cipher job failed');
+      return toArrayBuffer(out);
+    }
+    // AES_CTR_Cipher: when the counter would wrap, the second part restarts from a zeroed counter
+    _ctr(key, enc, input) {
+      const a = this._a, len = a.length;
+      const numCounters = 1n << BigInt(len);
+      const ivBig = bnBig(a.iv);
+      const current = ivBig & (numCounters - 1n);
+      const numOutput = BigInt(Math.ceil(input.length / 16));
+      if (numOutput > numCounters) return null;
+      const remaining = numCounters - current;
+      const pass = (data, counter) => { const o = aesPass(a.name, enc, key, counter, data, null); return o && o.length === data.length ? o : null; };
+      if (remaining >= numOutput) return pass(input, a.iv);
+      const part1 = Number(remaining) * 16;
+      const first = pass(input.subarray(0, part1), a.iv);
+      if (!first) return null;
+      const zeroed = ivBig & ~(numCounters - 1n);
+      const block = new Uint8Array(16);
+      let z = zeroed; for (let i = 15; i >= 0; i--) { block[i] = Number(z & 0xffn); z >>= 8n; }
+      const second = pass(input.subarray(part1), block);
+      if (!second) return null;
+      const out = new Uint8Array(input.length); out.set(first); out.set(second, part1);
+      return out;
+    }
+  }
+  // new RSACipherJob(mode, cipherMode, key, data, variant, digest, label?)
+  class RSACipherJob extends WebCipherJob {
+    constructor(mode, cipherMode, key, data, variant, digest, label) {
+      super(mode, cipherMode, key, data);
+      if (variant !== kKeyVariantRSA_OAEP) throw nodeErr('ERR_CRYPTO_INVALID_KEYTYPE', 'Invalid key type', RangeError);
+      if (!mdKnown(digest)) throw nodeErr('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${digest}`, TypeError);
+      this._a = { digest: String(digest), label: isBufferSource(label) ? copy(viewBytes(label)) : new Uint8Array(0) };
+    }
+    _compute() {
+      const a = this._a, pk = this._key._asym();
+      clearErrors();
+      const op = this._cm === kWebCryptoCipherEncrypt ? 0 : 1;
+      const out = takeOut((s, W, lp) => W.nc_pk_cipher(op, pk.p, RSA_PKCS1_OAEP_PADDING, s.cstr(a.digest), 1, s.put(a.label), a.label.length, s.put(this._in), this._in.length, lp));
+      if (!out) throw jobError('Cipher job failed');
+      return toArrayBuffer(out);
+    }
+  }
+  // A KeyExportJob: new XKeyExportJob(mode, format, keyHandle, ...)
+  class KeyExportJob extends CryptoJob {
+    constructor(mode, format, key) { super(mode); wasm(); this._format = format; this._key = key; }
+    _compute() {
+      clearErrors();
+      const r = this._export();
+      if (r === 'type') throw jobError('Invalid key type');
+      if (!r) throw jobError('Cipher job failed');
+      return toArrayBuffer(r);
+    }
+    _der(which) {
+      const k = this._key;
+      if (which === 'pkcs8') return k._type !== kKeyTypePrivate ? 'type' : takeOut((s, W, lp) => W.nc_pk_pkcs8_der(k._pk.p, lp));
+      return k._type !== kKeyTypePublic ? 'type' : takeOut((s, W, lp) => W.nc_pk_spki_der(k._pk.p, lp));
+    }
+  }
+  class ECKeyExportJob extends KeyExportJob {
+    _export() {
+      const k = this._key, pk = k._asym();
+      switch (this._format) {
+        case kWebCryptoKeyFormatRaw:
+          if (pk.id !== EVP.EC) {
+            const r = takeOut((s, W, lp) => (k._type === kKeyTypePrivate ? W.nc_pk_raw_private(pk.p, lp) : W.nc_pk_raw_public(pk.p, lp)));
+            return r || 'type';
+          }
+          if (k._type !== kKeyTypePublic) return 'type';
+          return takeOut((s, W, lp) => W.nc_ec_point(pk.p, 4, lp));   // POINT_CONVERSION_UNCOMPRESSED
+        case kWebCryptoKeyFormatPKCS8: return this._der('pkcs8');
+        case kWebCryptoKeyFormatSPKI:
+          if (k._type !== kKeyTypePublic) return 'type';
+          return pk.id !== EVP.EC ? this._der('spki') : takeOut((s, W, lp) => W.nc_ec_spki_uncompressed(pk.p, lp));
+        default: return null;
+      }
+    }
+  }
+  class RSAKeyExportJob extends KeyExportJob {
+    constructor(mode, format, key, variant) { super(mode, format, key); this._variant = variant; }
+    _export() {
+      switch (this._format) {
+        case kWebCryptoKeyFormatPKCS8: return this._der('pkcs8');
+        case kWebCryptoKeyFormatSPKI: return this._der('spki');
+        default: return null;   // raw and jwk: RSA_JWK_Export fails, as in node (lib/ exports JWK itself)
+      }
+    }
+  }
+
+  // ---- X509 (crypto_x509.cc) -------------------------------------------------------------------------
+  class X509Certificate {
+    constructor(x) { this._x = x; track(this, 'nc_x509_free', x); }
+    _text(which) { const o = takeOut((s, W, lp) => W.nc_x509_text(this._x, which, lp)); return o ? td.decode(o) : undefined; }
+    subject() { return this._text(0); }
+    issuer() { return this._text(1); }
+    subjectAltName() { return this._text(2); }
+    infoAccess() { return this._text(3); }
+    validFrom() { return this._text(4); }
+    validTo() { return this._text(5); }
+    validFromDate() { return new Date(Number(X.nc_x509_time(this._x, 0)) * 1000); }
+    validToDate() { return new Date(Number(X.nc_x509_time(this._x, 1)) * 1000); }
+    serialNumber() { return this._text(6); }
+    pem() { return this._text(7); }
+    raw() { const o = takeOut((s, W, lp) => W.nc_x509_text(this._x, 8, lp)); return o ? B().from(o) : undefined; }
+    _fp(md) { const o = takeOut((s, W, lp) => W.nc_x509_fingerprint(this._x, s.cstr(md), lp)); return o ? td.decode(o) : undefined; }
+    fingerprint() { return this._fp('sha1'); }
+    fingerprint256() { return this._fp('sha256'); }
+    fingerprint512() { return this._fp('sha512'); }
+    keyUsage() { const o = takeOut((s, W, lp) => W.nc_x509_keyusage(this._x, lp)); return o ? td.decode(o).split(String.fromCharCode(10)).filter(Boolean) : undefined; }
+    publicKey() {
+      const r = scope((s, W) => { const e = s.alloc(4); const p = W.nc_x509_pubkey(this._x, e); return { p, e: dv().getUint32(e, true) }; });
+      if (!r.p) throw cryptoErrorFromCode(r.e);
+      return handleFor(new PKey(r.p), kKeyTypePublic);
+    }
+    checkCA() { return X.nc_x509_is_ca(this._x) === 1; }
+    checkIssued(other) { return X.nc_x509_issued_by(this._x, other._x) === 1; }
+    checkPrivateKey(key) { return X.nc_x509_check_private(this._x, key._asym().p) === 1; }
+    verify(key) { return X.nc_x509_verify(this._x, key._asym().p) === 1; }
+    _match(r, name, invalid) {
+      if (r === 1) return name;
+      if (r === 0) return undefined;
+      if (r === -2) throw nodeErr('ERR_INVALID_ARG_VALUE', invalid, TypeError);
+      throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Operation failed');
+    }
+    checkHost(name, flags) {
+      const n = utf8(name);
+      const r = scope((s, W) => {
+        const pp = s.alloc(4);
+        const k = W.nc_x509_check_host(this._x, s.put(n), n.length, flags >>> 0, pp);
+        const peer = dv().getUint32(pp, true);
+        const str = peer ? cstrAt(peer) : null;
+        if (peer) W.nc_free(peer);
+        return { k, str };
+      });
+      return this._match(r.k, r.str != null ? r.str : name, 'Invalid name');
+    }
+    checkEmail(name, flags) { const n = utf8(name); return this._match(scope((s, W) => W.nc_x509_check_email(this._x, s.put(n), n.length, flags >>> 0)), name, 'Invalid name'); }
+    checkIP(ip, flags) { return this._match(scope((s, W) => W.nc_x509_check_ip(this._x, s.cstr(String(ip)), flags >>> 0)), ip, 'Invalid IP'); }
+    getIssuerCert() { return undefined; }
+    _names(which) {
+      const o = takeOut((s, W, lp) => W.nc_x509_name_entries(this._x, which, lp));
+      const result = Object.create(null);
+      if (!o) return result;
+      const d = new DataView(o.buffer, o.byteOffset, o.byteLength);
+      for (let i = 0; i < o.length;) {
+        const kl = d.getUint32(i, true); i += 4;
+        const k = td.decode(o.subarray(i, i + kl)); i += kl;
+        const vl = d.getUint32(i, true); i += 4;
+        let v;
+        if (vl !== 0xffffffff) { v = td.decode(o.subarray(i, i + vl)); i += vl; }
+        if (k in result) {
+          if (Array.isArray(result[k])) { if (v !== undefined) result[k].push(v); }
+          else result[k] = [result[k], v];
+          continue;
+        }
+        if (v !== undefined) result[k] = v;
+      }
+      return result;
+    }
+    // X509ToObject: what tls's getPeerCertificate() returns
+    toLegacy() {
+      const info = {};
+      const set = (k, v) => { if (v !== undefined) info[k] = v; };
+      set('subject', this._names(0));
+      set('issuer', this._names(1));
+      set('subjectaltname', this.subjectAltName());
+      set('infoAccess', this.infoAccess());
+      set('ca', this.checkCA());
+      const r = scope((s, W) => { const e = s.alloc(4); return W.nc_x509_pubkey(this._x, e); });
+      if (r) {
+        const pk = new PKey(r), id = pk.id;
+        if (id === EVP.RSA) {
+          set('modulus', td.decode(takeOut((s, W, lp) => W.nc_rsa_modulus_hex(pk.p, lp))));
+          set('bits', X.nc_rsa_modulus_bits(pk.p));
+          set('exponent', '0x' + BigInt.asUintN(64, BigInt(X.nc_rsa_exponent_word(pk.p))).toString(16));
+          set('pubkey', B().from(takeOut((s, W, lp) => W.nc_rsa_pubkey_der(pk.p, lp))));
+        } else if (id === EVP.EC) {
+          const bits = X.nc_ec_order_bits(pk.p);
+          if (bits > 0) set('bits', bits);
+          const pt = takeOut((s, W, lp) => W.nc_ec_point(pk.p, X.nc_ec_conv_form(pk.p), lp));
+          if (pt) set('pubkey', B().from(pt));
+          const nid = X.nc_ec_curve_nid(pk.p);
+          if (nid) {
+            set('asn1Curve', cstrAt(X.nc_nid2sn(nid)) || undefined);
+            set('nistCurve', cstrAt(X.nc_curve_nist(nid)) || undefined);
+          }
+        }
+      }
+      clearErrors();
+      set('valid_from', this.validFrom());
+      set('valid_to', this.validTo());
+      set('fingerprint', this.fingerprint());
+      set('fingerprint256', this.fingerprint256());
+      set('fingerprint512', this.fingerprint512());
+      set('ext_key_usage', this.keyUsage());
+      set('serialNumber', this.serialNumber());
+      set('raw', this.raw());
+      return info;
+    }
+  }
+  function parseX509(buf) {
+    wasm();
+    const d = viewBytes(buf);
+    const r = scope((s, W) => { const e = s.alloc(4); const p = W.nc_x509_parse(s.put(d), d.length, e); return { p, e: dv().getUint32(e, true) }; });
+    if (!r.p) throw cryptoErrorFromCode(r.e);
+    return new X509Certificate(r.p);
+  }
+
+  // ---- SPKAC (crypto.Certificate) ---------------------------------------------------------------------
+  function spkacInput(v) {
+    const d = viewBytes(v);
+    if (d.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'spkac is too large', RangeError);
+    return d;
+  }
+  function certVerifySpkac(v) { wasm(); const d = spkacInput(v); if (!d.length) return ''; return scope((s, W) => W.nc_spkac_verify(s.put(d), d.length)) === 1; }
+  function certExportPublicKey(v) { wasm(); const d = spkacInput(v); if (!d.length) return ''; const o = takeOut((s, W, lp) => W.nc_spkac_pubkey(s.put(d), d.length, lp)); return o ? B().from(o) : ''; }
+  function certExportChallenge(v) { wasm(); const d = spkacInput(v); if (!d.length) return ''; const o = takeOut((s, W, lp) => W.nc_spkac_challenge(s.put(d), d.length, lp)); return o ? B().from(o) : ''; }
+
 
   // ---- ciphers --------------------------------------------------------------------------------
   function cipherInfoOf(name) {
@@ -599,8 +1569,26 @@ function makeCryptoBinding(realm) {
       this._tagState = kAuthTagUnknown; this._pendingAuthFailed = false; this._maxMsg = INT_MAX;
       this._info = null;
     }
-    // createCipher/createDecipher (EVP_BytesToKey) were removed from node 22's public API
-    init() { throw unavailable('crypto.createCipher (password-derived keys)'); }
+    // CipherBase::Init: key and iv from the password (EVP_BytesToKey, MD5, one round)
+    init(cipherType, password, authTagLength) {
+      wasm(); clearErrors();
+      const name = String(cipherType);
+      const pass = viewBytes(password);
+      if (pass.length > INT_MAX) throw nodeErr('ERR_OUT_OF_RANGE', 'password is too large', RangeError);
+      const tagLen = typeof authTagLength === 'number' && authTagLength >= 0 ? authTagLength >>> 0 : kNoAuthTagLength;
+      const info = cipherInfoOf(name);
+      if (!info) throw nodeErr('ERR_CRYPTO_UNKNOWN_CIPHER', 'Unknown cipher');
+      const { key, iv } = scope((s2, W) => {
+        const k = s2.alloc(64), v = s2.alloc(16);
+        W.nc_bytes_to_key(s2.cstr(name), s2.put(pass), pass.length, k, v);
+        return { key: s2.read(k, info.key), iv: s2.read(v, info.iv) };
+      });
+      if (this._kind === kCipher && (info.mode === MODE.CTR || info.mode === MODE.GCM || info.mode === MODE.CCM)) {
+        const proc = realm.process || globalThis.process;
+        try { if (proc && typeof proc.emitWarning === 'function') proc.emitWarning(`Use Cipheriv for counter mode of ${name}`); } catch (_) {}
+      }
+      this._commonInit(name, info, key, iv, tagLen);
+    }
     initiv(cipherType, key, iv, authTagLength) {
       wasm(); clearErrors();
       const name = String(cipherType);
@@ -823,33 +1811,20 @@ function makeCryptoBinding(realm) {
     setFipsCrypto: (on) => { if (on) throw nodeErr('ERR_CRYPTO_FIPS_FORCED', 'Cannot set FIPS mode in a non-FIPS build.'); },
     getOpenSSLSecLevelCrypto: () => 1,
 
-    // not yet (milestone 2+): present so lib/ loads, named errors when used
-    AESCipherJob: unavailableClass('AESCipherJob', 'crypto.subtle AES'),
-    RSACipherJob: unavailableClass('RSACipherJob', 'crypto.subtle RSA-OAEP'),
-    RSAKeyExportJob: unavailableClass('RSAKeyExportJob', 'crypto.subtle RSA key export'),
-    ECKeyExportJob: unavailableClass('ECKeyExportJob', 'crypto.subtle EC key export'),
-    ECDHBitsJob: unavailableClass('ECDHBitsJob', 'crypto ECDH'),
-    ECDH: unavailableClass('ECDH', 'crypto.createECDH'),
-    ECDHConvertKey: unavailableFn('ECDHConvertKey', 'crypto.ECDH.convertKey'),
-    DiffieHellman: unavailableClass('DiffieHellman', 'crypto.createDiffieHellman'),
-    DiffieHellmanGroup: unavailableClass('DiffieHellmanGroup', 'crypto.getDiffieHellman'),
-    statelessDH: unavailableFn('statelessDH', 'crypto.diffieHellman'),
-    RsaKeyPairGenJob: unavailableClass('RsaKeyPairGenJob', 'crypto.generateKeyPair (RSA)'),
-    DsaKeyPairGenJob: unavailableClass('DsaKeyPairGenJob', 'crypto.generateKeyPair (DSA)'),
-    EcKeyPairGenJob: unavailableClass('EcKeyPairGenJob', 'crypto.generateKeyPair (EC)'),
-    NidKeyPairGenJob: unavailableClass('NidKeyPairGenJob', 'crypto.generateKeyPair (Ed/X25519, Ed/X448)'),
-    DhKeyPairGenJob: unavailableClass('DhKeyPairGenJob', 'crypto.generateKeyPair (DH)'),
-    Sign: unavailableClass('Sign', 'crypto.createSign'),
-    Verify: unavailableClass('Verify', 'crypto.createVerify'),
-    SignJob: unavailableClass('SignJob', 'crypto.sign/crypto.verify'),
-    publicEncrypt: unavailableFn('publicEncrypt', 'crypto.publicEncrypt'),
-    publicDecrypt: unavailableFn('publicDecrypt', 'crypto.publicDecrypt'),
-    privateEncrypt: unavailableFn('privateEncrypt', 'crypto.privateEncrypt'),
-    privateDecrypt: unavailableFn('privateDecrypt', 'crypto.privateDecrypt'),
-    parseX509: unavailableFn('parseX509', 'crypto.X509Certificate'),
-    certExportChallenge: unavailableFn('certExportChallenge', 'crypto.Certificate'),
-    certExportPublicKey: unavailableFn('certExportPublicKey', 'crypto.Certificate'),
-    certVerifySpkac: unavailableFn('certVerifySpkac', 'crypto.Certificate'),
+    // milestone 2: asymmetric keys, signatures, RSA ciphers, ECDH/DH, webcrypto jobs, X509, SPKAC
+    RsaKeyPairGenJob, DsaKeyPairGenJob, EcKeyPairGenJob, NidKeyPairGenJob, DhKeyPairGenJob,
+    Sign, Verify, SignJob,
+    publicEncrypt: (...a) => pkCipher(0, a),
+    privateDecrypt: (...a) => pkCipher(1, a),
+    privateEncrypt: (...a) => pkCipher(2, a),
+    publicDecrypt: (...a) => pkCipher(3, a),
+    ECDH, ECDHConvertKey, ECDHBitsJob,
+    DiffieHellman, DiffieHellmanGroup, statelessDH,
+    AESCipherJob, RSACipherJob, ECKeyExportJob, RSAKeyExportJob,
+    parseX509,
+    certVerifySpkac, certExportPublicKey, certExportChallenge,
+
+    // not yet (TLS milestone): present so lib/ loads, named errors when used
     SecureContext: unavailableClass('SecureContext', 'tls.createSecureContext'),
     getSSLCiphers: unavailableFn('getSSLCiphers', 'tls.getCiphers'),
     getBundledRootCertificates: unavailableFn('getBundledRootCertificates', 'tls.rootCertificates'),
