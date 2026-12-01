@@ -163,18 +163,24 @@ function makeHttp2Binding(realm, deps) {
       }, processTimers);
     };
   }
+  // the fallback is a microtask: after the current callback (node: the check phase follows the
+  // callback and its ticks), before the platform timers that poll sockets (node: the poll phase)
   function setImmediateNative(fn) {
     nativeQ.push(fn);
     if (nativeArmed) return;
     nativeArmed = true;
     const pending = realm.pending;
     if (pending) pending.n++;
-    const PT = globalThis.__waliosPlatformTimers || globalThis;
-    PT.setTimeout(() => {
+    queueMicrotask(() => {
       nativeArmed = false;
-      try { runNatives(); } finally { if (pending) pending.n--; }
-    }, 0);
+      try {
+        const proc = realm.process;
+        if (proc && typeof proc._tickCallback === 'function') { try { proc._tickCallback(); } catch (e) { reportUncaught(e); } }
+        runNatives();
+      } finally { if (pending) pending.n--; }
+    });
   }
+
 
   // ---- http2.wasm, on first use ----
   let X = null;
