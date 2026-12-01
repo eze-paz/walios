@@ -161,6 +161,8 @@ for d in cc c++; do
     cxxdefs="-D_LIBCPP_ENABLE_CXX17_REMOVED_UNARY_BINARY_FUNCTION -Wno-c++11-narrowing"; }
   cat > bin/wali-$d <<EOF
 #!/bin/bash
+# --shared is gcc's and clang's other spelling of -shared (newt's _snack.so, R110): one name below
+A0=(); for a in "\$@"; do [ "\$a" = --shared ] && a=-shared; A0+=("\$a"); done; set -- "\${A0[@]}"
 link=1 shared=0 out=a.out OPT=-O2 io=0
 prev=""
 for a in "\$@"; do
@@ -243,7 +245,13 @@ for a in "\$@"; do case "\$a" in
     done
     [ \${#k[@]} -gt 0 ] && A+=("-Wl,\$(IFS=,; echo "\${k[*]}")");;
   *) A+=("\$a");; esac; done
-if [ \$link = 1 ] && [ \$shared = 1 ] && [ -n "\${WALI_SIDE:-}" ]; then
+# A side-module build (a package with Python/Lua/Perl bindings) still makes its own C libraries
+# the walios way: lib*.so (brotli's libbrotlienc.so.1.2.1, R110) is the archive programs link
+# statically, as it is outside WALI_SIDE ("attempted static link of dynamic object"). The
+# modules themselves (_brotli.cpython-314-*.so, libxml2mod.so, lfs.so, Foo.so) stay side modules.
+sidemod=1
+case "\${out##*/}" in *.cpython-*|lib*mod.so*) ;; lib*.so|lib*.so.*) sidemod=0;; esac
+if [ \$link = 1 ] && [ \$shared = 1 ] && [ -n "\${WALI_SIDE:-}" ] && [ \$sidemod = 1 ]; then
   # libc, libm and the runtime's own library come from the runtime (its exports), not a copy.
   S2=(); for a in "\${A[@]}"; do case "\$a" in -lc|-lm|-ldl|-lpthread|-lrt|-llua*|-lperl) ;; *) S2+=("\$a");; esac; done
   D2=(); for a in \${WALI_OVERLAY_LIBS:-}; do case "\$a" in */liblua*.a|*/libperl.a|*/libpython*.a) ;; *) D2+=("\$a");; esac; done
@@ -384,6 +392,21 @@ if [ \$link = 1 ]; then
   # unqualified-id"): they follow -x none.
   for a in "\${A[@]}"; do case "\$a" in -x*) A+=(-x none); break;; esac; done
   A+=("\${NEEDED[@]}")
+  # --whole-archive takes every member, the -shared link's __wali_needed record too ("The file
+  # was not recognized as a valid object file": mosquitto's libmosquitto_common.a, which its
+  # libmosquitto_common.so.1 link had overwritten, R111): such an archive goes in as a copy
+  # without the record (its needs are read above all the same).
+  wa=0; WT=""; B=()
+  for a in "\${A[@]}"; do
+    case "\$a" in -Wl,*--no-whole-archive*) wa=0;; -Wl,*--whole-archive*) wa=1;; esac
+    c=""
+    if [ \$wa = 1 ]; then case "\$a" in *.a|*.so|*.so.*)
+      if [ -f "\$a" ] && $L/llvm-ar t "\$a" 2>/dev/null | grep -qx __wali_needed; then
+        [ -n "\$WT" ] || WT=\$(mktemp -d); c="\$WT/\${#B[@]}-\${a##*/}"
+        cp -f "\$a" "\$c" && $L/llvm-ar d "\$c" __wali_needed || c=""
+      fi;; esac; fi
+    B+=("\${c:-\$a}")
+  done; A=("\${B[@]}")
   if [ \${#G[@]} -gt 0 ]; then
     # With the overlay group first; if anything in it breaks the link, the same link without
     # it (and that attempt's own errors are what the caller sees). When that fails too, the

@@ -39,3 +39,6 @@ ap_cv_void_ptr_lt_long=${ap_cv_void_ptr_lt_long-no}
 # krb5: "Cannot test for constructor/destructor support when cross compiling" (R86). clang
 # for wasm runs __attribute__((constructor)) at start and destructor at exit: yes,yes.
 krb5_cv_attr_constructor_destructor=${krb5_cv_attr_constructor_destructor-yes,yes}
+# krb5: AC_RUN_IFELSE with no cross answer ("Cannot test for printf positional argument support
+# when cross compiling", R110); walios printf (musl) takes %1$s positional specs
+ac_cv_printf_positional=${ac_cv_printf_positional-yes}

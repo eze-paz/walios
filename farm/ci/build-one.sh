@@ -92,6 +92,14 @@ why() {
 }
 emit() {  # status reason kind smoke
   local row deps
+  # A failed build ships no overlay unless it holds a real (non-empty) archive or .so: its partial
+  # install (headers, .pc, an 8-byte ar) under the package's own name replaced the good overlay
+  # of the base release / earlier releases -- for the later waves' links and for e2e's libtest
+  # (R110's libx11/libxft/libxmu: "no archive", over farm-91/92's working ones).
+  if [ "$1" = fail ] && [ -f "$OUT/$pkg.overlay.tar.gz" ] &&
+     ! tar tzvf "$OUT/$pkg.overlay.tar.gz" 2>/dev/null | awk '$1 ~ /^-/ && $3 > 8 && $6 ~ /\.(a|so)$/' | grep -q .; then
+    rm -f "$OUT/$pkg.overlay.tar.gz"; echo "farm: failed build -- its overlay (no archive) withheld" >> "${log:-/dev/null}"
+  fi
   # A configure that stopped on a check it cannot do in a cross build (AC_RUN_IFELSE without a
   # cross answer, AC_CHECK_FILE: apr's /dev/zero, cgdb's /dev/ptmx, dovecot's epoll test) is built
   # once more in native mode, its test programs run through binfmt (wali-run): config.site's
@@ -112,6 +120,17 @@ emit() {  # status reason kind smoke
       echo "farm: ${c#"$bdir"/} (configure failed), its last checks:" >> "$log"
       # the last 300 lines minus the test programs' sources ("| " lines, mpc1 in R48: all of it)
       sed -n "$(( n > 300 ? n - 300 : 1 )),$(( n - 1 ))p" "$c" | grep -v '^| ' | tail -n 40 | cut -c1-300 >> "$log"
+    done
+  fi
+  # waf (samba's talloc/tdb/tevent) says only "The configuration failed (complete log in
+  # .../bin/config.log)" -- R110's "Testing pyext configuration: Could not build python
+  # extensions" had no reason: the failed checks' own commands and errors, from that file.
+  if [ "$1" = fail ] && [ -n "${log:-}" ] && [ -d "${bdir:-/nonexistent}" ] && grep -q 'The configuration failed' "$log" 2>/dev/null; then
+    find "$bdir" -path '*/bin/config.log' -type f 2>/dev/null | head -2 | while read -r c; do
+      # its failed checks: the compiler/linker errors ("err:") and waf's verdict on them, with the
+      # commands before them (R111: the last 80 lines were only the config.h it wrote after)
+      echo "farm: waf ${c#"$bdir"/}, its failed checks:" >> "$log"
+      grep -v '^\s*$' "$c" | grep -B14 -A3 -E '^err:|Test does not build|returned [1-9]|^from .*: ' | grep -v '^#define\|^/\* #undef' | tail -n 90 | cut -c1-400 >> "$log"
     done
   fi
   # libtoolize that saw no LT_INIT (nor AC_CONFIG_AUX_DIR) in a configure.ac that has both
@@ -389,10 +408,11 @@ done
 # libtool: No such file" (R85). Symlinked like the lib dirs above.
 # Apache's (rules.mk, config_vars.mk at /usr/share/apache2/build): apache-mod-fcgid "rules.mk:
 # No such file" (R85). And com_err's et/ awk scripts, which the overlay's compile_et reads from
-# /usr/share/et (krb5, R85).
+# /usr/share/et (krb5, R85); mk_cmds's ct_c.awk/ct_c.sed in /usr/share/ss (krb5's kadmin_ct.c, R111:
+# "Couldn't find mk_cmds's template files").
 # Where the runner has the directory itself (its image ships Ubuntu's apache2, without the
 # -dev build/ dir: mod_fcgid still found no rules.mk, R86), the overlay's entries go into it.
-for d in "$OVERLAY"/usr/share/build-*/ "$OVERLAY"/usr/share/apache2/ "$OVERLAY"/usr/share/et/; do
+for d in "$OVERLAY"/usr/share/build-*/ "$OVERLAY"/usr/share/apache2/ "$OVERLAY"/usr/share/et/ "$OVERLAY"/usr/share/ss/; do
   [ -d "$d" ] || continue; n=${d#"$OVERLAY"/usr/}; n=${n%/}
   if [ ! -e "/usr/$n" ]; then sudo -n ln -s "$OVERLAY/usr/$n" "/usr/$n" 2>/dev/null && echo "farm: /usr/$n -> overlay" >> "$log"
   else for c in "$d"*; do [ -e "$c" ] || continue; m=$n/${c##*/}

@@ -67,9 +67,16 @@ jobs:
           OV=$(node -e "console.log((JSON.parse(process.env.REQ).overlays||[]).join(' '))")
           mkdir -p "$RUNNER_TEMP/ov"
           for t in ${OV:-$TAG}; do
+            # a package the release itself lists as failed: its overlay (a partial install, no
+            # archive) must not replace an earlier release's working one (R110's libx11, libxft,
+            # libxmu: "no archive" over farm-91/92's). Releases before farm R112 shipped those.
+            : > "$RUNNER_TEMP/skip"
+            curl -fsSL --retry 5 --retry-delay 5 "https://github.com/${{ github.repository }}/releases/download/$t/index.json" 2>/dev/null |
+              node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{for(const p of Object.keys(JSON.parse(s).failed||{}))console.log(p+'.overlay.tar.gz')}catch{}})" > "$RUNNER_TEMP/skip" || true
+            echo "overlays of $t: skipping $(wc -l < "$RUNNER_TEMP/skip") failed packages"
             for n in "" -2 -3 -4 -5 -6 -7 -8; do
               curl -fsSL --retry 5 --retry-delay 10 -o "$RUNNER_TEMP/o.tgz" "https://github.com/${{ github.repository }}/releases/download/$t/overlays$n.tar.gz" || break
-              tar xzf "$RUNNER_TEMP/o.tgz" -C "$RUNNER_TEMP/ov"; rm -f "$RUNNER_TEMP/o.tgz"
+              tar xzf "$RUNNER_TEMP/o.tgz" -C "$RUNNER_TEMP/ov" --exclude-from="$RUNNER_TEMP/skip"; rm -f "$RUNNER_TEMP/o.tgz"
             done
           done
           source "$TC/env.sh"
