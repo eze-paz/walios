@@ -807,6 +807,19 @@ function linkSwap(of, nf) {            // a renamed /root file: the new object i
   if (ref.peers) { ref.peers.delete(of); ref.peers.add(nf); }
 }
 const fileAbs = (g) => g.br !== undefined ? opfsMount + '/' + g.br : null;
+// ...and the CONTENT: the store keeps one file per name, so a write or truncate through one name
+// is made on the other names' store files too (in this kernel; another kernel, or this one after
+// a restart, sees separate files with the same bytes up to then). A name still pending (a link
+// not copied yet, pendingFrom) needs nothing: its copy is made from the source, writes included.
+function linkDataPeers(f) {
+  const ref = f.nlinkRef; if (!ref || !ref.peers || ref.peers.size < 2) return null;
+  const out = []; for (const g of ref.peers) if (g !== f && g.br !== undefined && !g.pendingFrom && !g.unlinked) out.push(g);
+  return out.length ? out : null;
+}
+function linkMirror(f, fn) {        // fn(peer, its bridge handle id) for each other stored name
+  const peers = linkDataPeers(f); if (!peers) return;
+  for (const g of peers) { const gid = opfsHandle(g, true); if (gid) { fn(g, gid); opfsMaybeRelease(g); } }   // (no fd holds g: give its lock back)
+}
 function linkFlushFrom(f) { if (f && pendingLinks.size) for (const [pb, pl] of [...pendingLinks]) if (pl.src === f) linkMaterialize(pb); }
 function linkFlushPath(p) {           // before anything changes p: settle the links it is part of
   if (!pendingLinks.size) return;
@@ -895,6 +908,7 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
   mkdirp(p);
   const seen = new Set();
   for (const e of JSON.parse(td.decode(r.data.slice(0, r.res)))) { // slice: TextDecoder rejects SAB views
+    if (p === opfsMount && e.n === ORPHAN_DIR) continue;   // unlinked files still open (orphanPark): no name
     const child = p + '/' + e.n; seen.add(e.n);
     // The entry changed KIND since we last looked (rm -rf x && echo > x elsewhere, or the
     // reverse): drop the stale one first, or the VFS held both and the directory won --
@@ -1180,6 +1194,7 @@ function opfsMaybeRelease(f) {
     if (!f.brId || opfsFileInUse(f)) return;
     const br = initOpfs(); if (br) { try { br.call(OFS.CLOSE, f.brId, 0, 0, null); } catch {} }
     f.brId = 0;
+    if (f.orphanRel) { const rel = f.orphanRel; f.orphanRel = null; try { opfsPathOp(OFS.UNLINK, rel); } catch (_) {} }   // an unlinked file's last close (orphanPark)
   }, 250);
 }
 function fileRead(f, pos, n) {
@@ -1267,7 +1282,8 @@ function fileWrite(f, pos, bytes) {
     // Held only once this handle has taken a write: the FIRST write of an open goes at once, so a
     // file that cannot be written (locked elsewhere, the store failing) fails that write() itself
     // -- `echo x >> f` exits 1 -- and only a stream of writes is held (see write-behind above).
-    if (bytes.length < WB_MAX && f.wbOk === id) {
+    const linked = !!linkDataPeers(f);
+    if (bytes.length < WB_MAX && f.wbOk === id && !linked) {
       const b = f.wb;
       if (b && b.id === id && pos === b.pos + b.len && b.len + bytes.length <= WB_MAX) { b.parts.push(bytes.slice()); b.len += bytes.length; }
       else {
@@ -1292,6 +1308,10 @@ function fileWrite(f, pos, bytes) {
     // the mtime this kernel gave it; another tab may see OPFS's and re-read it: slower, correct.)
     f.size = Math.max(f.size, pos + done); f.mtimeMs = f.ctimeMs = Date.now(); f.ownWrite = true;
     if (done > 0 && !fileIoError) f.wbOk = id;
+    if (linked && done > 0) linkMirror(f, (g, gid) => {   // the other names of a hard link (see linkMirror)
+      for (let k = 0; k < done;) { const c = Math.min(done - k, br.max); const r = br.call(OFS.WRITE, gid, pos + k, c, bytes.subarray(k, k + c)); if (r.res <= 0) break; k += r.res; }
+      g.size = f.size; g.mtimeMs = g.ctimeMs = f.mtimeMs; g.ownWrite = true;
+    });
     return done;
   }
   if (f.pages || pos + bytes.length > SPARSE_AT) return sparseWrite(f, pos, bytes);
@@ -3112,9 +3132,11 @@ function unlinkPath(S, p) {
   // The store copy is deleted now, so its bytes move into this kernel's RAM first, where those
   // fds find them (the same file object). Read BEFORE anything changes: in the in-process
   // engine the read can re-run this syscall. (Past ORPHAN_MAX the fds get errors, as before.)
-  let orphan = null;
-  if (f.br !== undefined && !f.pendingFrom && !(f.nlinkRef && f.nlinkRef.n > 1) && f.size <= ORPHAN_MAX && opfsFileInUse(f)) {
-    const b = fileRead(f, 0, f.size); if (!fileIoError && b.length === f.size) orphan = b.slice();
+  let orphan = null, bigOrphan = false;
+  if (f.br !== undefined && !f.pendingFrom && !(f.nlinkRef && f.nlinkRef.n > 1) && opfsFileInUse(f)) {
+    const omax = +((S.env || []).find((x) => x.startsWith('WALIOS_ORPHAN_MAX=')) || '').slice(18) || ORPHAN_MAX;   // (tests lower it)
+    if (f.size > omax) bigOrphan = !!opfsHandle(f);   // too big for RAM: parked in the store instead (below); needs its open id
+    else { const b = fileRead(f, 0, f.size); if (!fileIoError && b.length === f.size) orphan = b.slice(); }
   }
   linkDrop(f);   // one name fewer (st_nlink; its last name: open fds see 0); the inode's ctime moves
   if (f.pendingFrom) {                       // a pending link alias: never stored, nothing to delete
@@ -3137,6 +3159,7 @@ function unlinkPath(S, p) {
     }
     if (heirs.length) linkFlushFrom(f);      // otherwise: copies first, then the ordinary unlink
   }
+  if (bigOrphan && orphanPark(f)) { rmEntry(p); return 0n; }
   if (f.br !== undefined) { const r = opfsPathOp(OFS.UNLINK, f.br); if (r < 0) return BigInt(r); f.brId = 0; }
   if (orphan) {                              // a RAM file from here on, same inode number
     f.pino = inoOf(f); delete f.br; f.data = orphan; f.wb = null; f.wbErr = 0; delete f.wbOk; delete f.opfsM;
@@ -3145,6 +3168,34 @@ function unlinkPath(S, p) {
   rmEntry(p); return 0n;
 }
 const ORPHAN_MAX = 256 << 20;
+// An unlinked file still open and too big to hold in RAM: its store file moves (by handle: the
+// open ids follow a rename) into ORPHAN_DIR at the mount's root, which this kernel never lists
+// (opfsLoadDir) and the app's sync keeps local-only (dropbox.js isLocalOnlyRel); the last close
+// deletes it (opfsMaybeRelease). One a dead kernel left behind is swept after a day.
+const ORPHAN_DIR = '.walios-unlinked', ORPHAN_SWEEP_MS = 86400000;
+const kernelTag = Math.random().toString(36).slice(2, 8);
+let orphanSeq = 0, orphanSwept = false;
+function orphanPark(f) {
+  opfsPathOp(OFS.MKDIR, ORPHAN_DIR);   // (exists already: fine)
+  const rel = ORPHAN_DIR + '/' + Date.now().toString(36) + '-' + kernelTag + '-' + (++orphanSeq);
+  if (opfsPathOp(OFS.RENAME, f.br, rel) < 0) return false;
+  f.pino = inoOf(f); f.br = rel; f.orphanRel = rel;
+  if (!orphanSwept) {                // off this syscall (a listing can make it wait), once per kernel
+    orphanSwept = true;
+    setTimeout(() => { try { orphanSweep(); } catch (e) { if (e instanceof NeedAsync) e.promise.then(() => { try { orphanSweep(); } catch (_) {} }); } }, 0);
+  }
+  return true;
+}
+function orphanSweep() {             // leftovers of kernels that died with the file still open
+  const br = initOpfs(); if (!br) return;
+  const pb = te.encode(ORPHAN_DIR), r = br.call(OFS.READDIR, pb.length, 0, 0, pb);
+  if (r.res <= 0) return;
+  const now = Date.now();
+  for (const e of JSON.parse(td.decode(r.data.slice(0, r.res)))) {
+    if (e.d || !(now - (e.m || now) > ORPHAN_SWEEP_MS)) continue;
+    opfsPathOp(OFS.UNLINK, ORPHAN_DIR + '/' + e.n);
+  }
+}
 function rmdirPath(S, p) {
   pyTreeTouch(p);
   if (isProcPath(p)) return err(E.ACCES);
@@ -3287,7 +3338,8 @@ function truncFile(f, n) {
   if (n < 0) return err(E.INVAL);
   if (n > MAX_FILE_SIZE) return err(E2.FBIG);
   if (f.fnode || f.dev || f.sock) return err(E.INVAL);
-  if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, n, 0, null); f.ownWrite = true; }
+  if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, n, 0, null); f.ownWrite = true;
+    linkMirror(f, (g, gid) => { initOpfs().call(OFS.TRUNC, gid, n, 0, null); g.size = n; g.mtimeMs = g.ctimeMs = Date.now(); g.ownWrite = true; }); }
   else if (f.pages) sparseTrunc(f, n);
   else if (f.data && n < f.size) f.data.fill(0, n, Math.min(f.size, f.data.length));
   f.mtimeMs = f.ctimeMs = Date.now();
@@ -4448,7 +4500,8 @@ class Process {
         if ((f.mode & 0o7777) !== (OPFS_DEFAULT_MODE & 0o7777)) opfsSaveMode(f); }   // ...and so does a 0600 asked for at create (ssh-keygen)
     } else if ((flags & O_CREAT) && (flags & O_EXCL)) return err(E.EXIST);
     if (flags & O_TRUNC) {
-      if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, 0, 0, null); f.ownWrite = true; f.mtimeMs = f.ctimeMs = Date.now(); }
+      if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, 0, 0, null); f.ownWrite = true; f.mtimeMs = f.ctimeMs = Date.now();
+        linkMirror(f, (g, gid) => { initOpfs().call(OFS.TRUNC, gid, 0, 0, null); g.size = 0; g.mtimeMs = g.ctimeMs = f.mtimeMs; g.ownWrite = true; }); }   // a hard link's other names
       else { f.data = new Uint8Array(0); f.mtimeMs = f.ctimeMs = Date.now(); }
       f.size = 0;
     }
@@ -6329,7 +6382,8 @@ class Process {
         lf.sym = target; return OK; },
       fd_filestat_set_size: (fd, size) => { const h = S.fds.get(fd); if (!h || !h.file) return BADF;
         const n = Number(size); const f = h.file;
-        if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, n, 0, null); f.size = n; f.ownWrite = true; f.mtimeMs = Date.now(); return OK; }
+        if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, n, 0, null); f.size = n; f.ownWrite = true; f.mtimeMs = Date.now();
+          linkMirror(f, (g, gid) => { initOpfs().call(OFS.TRUNC, gid, n, 0, null); g.size = n; g.mtimeMs = f.mtimeMs; g.ownWrite = true; }); return OK; }
         if (n <= f.size) { f.size = n; return OK; }
         const nd = new Uint8Array(Math.max(n, f.data ? f.data.length : 0)); if (f.data) nd.set(f.data.subarray(0, f.size)); f.data = nd; f.size = n; return OK; },
       fd_filestat_set_times: () => OK,
