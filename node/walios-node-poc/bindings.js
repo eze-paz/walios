@@ -791,12 +791,18 @@ function makeBindings(vfs, trace, realm) {
         if (!sys || !sys.rt_sigaction || !mem) return 0;
         const act = mem.alloc(32), dv = mem.dv();
         for (let i = 0; i < 32; i += 4) dv.setInt32(act + i, 0, true);
-        dv.setInt32(act, on ? 0x1000 + n : 0, true);           // handler: any non-DFL/IGN value
+        // handler: any non-DFL/IGN value; none left: SIG_DFL -- except SIGPIPE, which node keeps
+        // ignored (SIG_IGN is -2 in WALI: walios wali-worker.js isSigIgn)
+        dv.setInt32(act, on ? 0x1000 + n : (n === 13 ? -2 : 0), true);
         dv.setInt32(act + 4, 0x10000000, true);                // SA_RESTART
         const r = Number(sys.rt_sigaction(n, act, 0, 8));
         mem.reset();
         return r < 0 ? r : 0;
       };
+      // node ignores SIGPIPE at startup (PlatformInit): a write to a closed socket or pipe is an
+      // EPIPE error the stream reports, not death by signal (exit 141 -- an https client killed
+      // mid-request). posix_spawn children start with a fresh signal table, so they are unaffected.
+      try { register(13, false); } catch (_) {}
       const fire = (n) => {
         const set = wraps.get(n);
         if (!set) return;
@@ -1193,6 +1199,13 @@ function makeBindings(vfs, trace, realm) {
   // loaded on first use through realm.loadWasm. Without that hook there is no OpenSSL here
   // (process.versions.openssl is unset, so node's lib/ treats crypto as absent).
   if (realm && realm.loadWasm) table.crypto = require('./crypto-binding.js').makeCryptoBinding(realm);
+  // tls_wrap (tls-wrap.js): node's TLSWrap over libssl in the same crypto.wasm, so node's own
+  // lib/_tls_wrap.js, tls.js and https.js run on walios' real TCP sockets
+  if (table.crypto) {
+    const tw = require('./tls-wrap.js').makeTlsWrap(realm, table.crypto, { streamBaseState: STREAM_BASE_STATE,
+      kReadBytesOrError: 0, kArrayBufferOffset: 1, kBytesWritten: 2, kLastWriteWasAsync: 3, symbols: table.symbols });
+    if (tw) table.tls_wrap = tw;
+  }
 
   const seen = new Map();
   return function internalBinding(name) {

@@ -91,6 +91,9 @@ function makeTcpWrap(sys, mem, deps) {
   const asyncIds = { n: 1000 };
 
   class TCP {
+    // a StreamBase, as node's C++ handles say on their prototype: TLSWrap (tls-wrap.js) and
+    // lib/internal/tls/wrap.js accept only such a handle to sit on
+    get isStreamBase() { return true; }
     constructor() {
       this.fd = -1;
       this.reading = false;

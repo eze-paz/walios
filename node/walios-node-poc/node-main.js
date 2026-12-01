@@ -309,6 +309,12 @@ function main(rt, sys, arena, trace) {
     }
   } catch (e) { trace('env read failed: ' + ((e && e.message) || e)); }
 
+  // node's own tls/https (tls-wrap.js over libssl in crypto.wasm) wherever OpenSSL can load; the
+  // shims (tlswrap process / fetch-backed https) stay for a host without it and for WALIOS_NODE_TLS=0
+  if (process.env.WALIOS_NODE_TLS !== '0' && rt.realm && rt.realm.loadWasm && rt.realm.shims) {
+    delete rt.realm.shims.tls; delete rt.realm.shims.https;
+  }
+
   // ---- fork()'s child half --------------------------------------------------
   // node does this in internal/process/pre_execution.js, which we do not run: if the
   // parent set NODE_CHANNEL_FD, open that fd as the IPC channel so process.send() and
@@ -357,20 +363,33 @@ function main(rt, sys, arena, trace) {
   // shadowed parameters: a module-level `const process` is legal source, and
   // reporting it as a redeclaration is exactly the bug that broke commander.
   if (checkOnly) {
-    if (script === null) { errOut('node: --check requires a script' + NL); return 9; }
-    const path = absolute(script, process);
+    // No script: node checks what is on stdin (`cat x.js | node --check`).
+    const path = script === null ? '[stdin]' : absolute(script, process);
     let src;
-    try { src = R('fs').readFileSync(path, 'utf8'); }
-    catch (e) { errOut('node: cannot open ' + path + ': ' + ((e && e.code) || (e && e.message)) + NL); return 1; }
+    if (script === null) src = readAllStdin();
+    else {
+      try { src = R('fs').readFileSync(path, 'utf8'); }
+      catch (e) { errOut('node: cannot open ' + path + ': ' + ((e && e.code) || (e && e.message)) + NL); return 1; }
+    }
     if (src.charCodeAt(0) === 35 && src.charCodeAt(1) === 33) {          // shebang
       const nl = src.indexOf(NL);
       src = nl < 0 ? '' : src.slice(nl);
     }
-    try {
-      // eslint-disable-next-line no-new-func
-      new Function('exports', 'require', 'module', '__filename', '__dirname', src);
-    } catch (e) {
-      errOut(path + NL + ((e && e.message) ? 'SyntaxError: ' + e.message : String(e)) + NL);
+    // CommonJS: V8 compiles it as the module wrapper's body. ES module: parsed (never run) by
+    // node's own acorn as sourceType 'module' -- import/export are SyntaxErrors in a function body.
+    // .mjs is a module, .cjs CommonJS; anything else is CommonJS unless that fails and it parses
+    // as a module (node 22's module detection does the same).
+    const asCjs = () => { try { new Function('exports', 'require', 'module', '__filename', '__dirname', src); return null; } catch (e) { return e; } };   // eslint-disable-line no-new-func
+    const asEsm = () => {
+      try { R('internal/deps/acorn/acorn/dist/acorn').parse(src, { ecmaVersion: 'latest', sourceType: 'module', allowHashBang: true, allowAwaitOutsideFunction: true }); return null; }
+      catch (e) { return e; }
+    };
+    let err;
+    if (/\.mjs$/.test(path)) err = asEsm();
+    else if (/\.cjs$/.test(path)) err = asCjs();
+    else { err = asCjs(); if (err && !asEsm()) err = null; }
+    if (err) {
+      errOut(path + NL + ((err && err.message) ? 'SyntaxError: ' + err.message : String(err)) + NL);
       return 1;
     }
     return 0;                                     // node prints nothing on success

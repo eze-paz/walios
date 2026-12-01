@@ -23,6 +23,8 @@ function threadMain(rt, setup) {
   process.execArgv = setup.execArgv || [];
   for (const k of Object.keys(process.env)) delete process.env[k];
   Object.assign(process.env, setup.env || {});
+  // as node-main.js: node's own tls/https over libssl unless WALIOS_NODE_TLS=0
+  if (process.env.WALIOS_NODE_TLS !== '0' && realm.loadWasm && realm.shims) { delete realm.shims.tls; delete realm.shims.https; }
 
   // the thread switches (bootstrap/node.js runs them instead of the main-thread ones)
   R('internal/bootstrap/switches/is_not_main_thread');

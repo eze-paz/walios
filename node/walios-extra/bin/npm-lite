@@ -6,7 +6,7 @@
 // it wants concurrency and a lot more of the fs/promises surface. This is the install
 // path reduced to its essentials, which is what proves the pieces work:
 //
-//   registry metadata  -> https over fetch      (shim-http.js)
+//   registry metadata  -> https (node's own over libssl, or the fetch shim)
 //   integrity check    -> sha512 of the tarball (shim-crypto.js)
 //   decompress         -> DecompressionStream   (shim-zlib.js)
 //   unpack             -> tar reader below
@@ -22,23 +22,23 @@ const crypto = require('crypto');
 
 const REGISTRY = 'https://registry.npmjs.org';
 
-function getJSON(url) {
+// The body through node's stream API ('data'/'end'), so this runs on node's own https (real TLS)
+// as well as on the fetch-backed shim; res.body was the shim's alone, and an unread response also
+// kept the connection (and the process) open.
+function getBytes(url) {
   return new Promise((resolve, reject) => {
     https.get(url, (res) => {
-      if (res.statusCode !== 200) return reject(new Error(url + ' -> HTTP ' + res.statusCode));
-      try { resolve(JSON.parse(new TextDecoder().decode(res.body))); }
-      catch (e) { reject(e); }
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error(url + ' -> HTTP ' + res.statusCode)); }
+      const parts = [];
+      res.on('data', (d) => parts.push(d));
+      res.on('end', () => resolve(Buffer.concat(parts)));
+      res.on('error', reject);
     }).on('error', reject);
   });
 }
 
-function getBytes(url) {
-  return new Promise((resolve, reject) => {
-    https.get(url, (res) => {
-      if (res.statusCode !== 200) return reject(new Error(url + ' -> HTTP ' + res.statusCode));
-      resolve(res.body);
-    }).on('error', reject);
-  });
+async function getJSON(url) {
+  return JSON.parse(new TextDecoder().decode(await getBytes(url)));
 }
 
 // ---- tar --------------------------------------------------------------------

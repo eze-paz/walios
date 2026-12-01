@@ -244,6 +244,7 @@ function boot(libDir, opts = {}) {
   // loader has to be reachable from the binding table. requireBuiltin is a
   // hoisted function declaration, so this is set before any module evaluates.
   realm.requireBuiltin = requireBuiltin;
+  realm.shims = shims;   // node-main.js / thread-main.js drop the tls/https shims (real TLS) unless WALIOS_NODE_TLS=0
 
   function requireBuiltin(id) {
     if (typeof id !== 'string') throw new TypeError('require() id must be a string, got ' + typeof id);

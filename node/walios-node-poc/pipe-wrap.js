@@ -59,6 +59,9 @@ function makePipeWrap(sys, mem, deps) {
   const asyncIds = { n: 1000 };
 
   class Pipe {
+    // a StreamBase, as node's C++ handles say on their prototype: TLSWrap (tls-wrap.js) and
+    // lib/internal/tls/wrap.js accept only such a handle to sit on
+    get isStreamBase() { return true; }
     constructor(type) {
       this.type = type;
       this.fd = -1;

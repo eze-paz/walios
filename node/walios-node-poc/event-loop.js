@@ -59,7 +59,11 @@ function makeLoop(realm) {
 
   // ---- (1) the timer ---------------------------------------------------------------
   let processTimers = null, processImmediate = null;
-  let timer = null, timerRef = true, timerHeld = false;
+  // unref'd until lib/internal/timers says otherwise, as node's timer handle (uv_unref at
+  // Environment::InitializeLibuv; toggleTimerRef(true) when the first ref'd timer exists). Starting
+  // ref'd held a process open forever when its only timers were unref'd ones -- every TLS socket's
+  // 120 s handshake timeout (setUnrefTimeout): test-tls-addca & co. never exited.
+  let timer = null, timerRef = false, timerHeld = false;
   const hold = (want) => {
     if (want && !timerHeld) { pending.n++; timerHeld = true; }
     else if (!want && timerHeld) { pending.n--; timerHeld = false; }

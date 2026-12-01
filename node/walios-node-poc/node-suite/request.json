@@ -1,1 +1,1 @@
-{ "node": "v22.23.2", "shards": 40, "crypto": "node-crypto-m2-5", "sandpie": "node-crypto branch", "note": "run 4: + node DOMException, string_decoder latin1, util.types brand checks, TEST_SERIAL_ID per lane, 15 min/30 s caps" }
+{ "node": "v22.23.2", "shards": 40, "crypto": "node-crypto-tls-3", "sandpie": "node-crypto branch", "note": "run 5: real TLS default (sandpie 4db55b5f), crypto.wasm node-crypto-tls-3" }

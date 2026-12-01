@@ -53,6 +53,8 @@ function shimFactories(deps) {
   // assertCrypto() and dies with "not compiled with OpenSSL crypto support" -- a worse
   // failure than the shim it replaced. The switch belongs behind a first-use check on
   // a host that actually has tlswrap, not at boot on one that may not.
+  // node's own lib/tls.js + https.js over tls-wrap.js (libssl in crypto.wasm) replace these
+  // (node-main.js / thread-main.js) wherever crypto.wasm can load, unless WALIOS_NODE_TLS=0
   out.https = https;
   if (deps.require) out.tls = makeTls({ require: deps.require, pending, trace: deps.trace });
 

@@ -19,7 +19,7 @@ fi
 CC="$WASI_SDK/bin/clang --target=wasm32-wasip1 --sysroot=$WASI_SDK/share/wasi-sysroot"
 # wasi-libc's emulations OpenSSL's portable code reaches for (signals, getpid, clocks, mmap)
 EMU="-D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_GETPID -DNO_SYSLOG -include $HERE/wasi-compat.h"
-if [ ! -f "$W/openssl-$OSSL/libcrypto.a" ]; then
+if [ ! -f "$W/openssl-$OSSL/libcrypto.a" ] || [ ! -f "$W/openssl-$OSSL/libssl.a" ]; then
   [ -d "openssl-$OSSL" ] || curl -fsSL --retry 6 --retry-all-errors "https://github.com/openssl/openssl/releases/download/openssl-$OSSL/openssl-$OSSL.tar.gz" | tar xz
   ( cd "openssl-$OSSL"
     # Entropy: OpenSSL's unix seeding reaches getentropy() only on ELF platforms and has no /dev
@@ -29,6 +29,7 @@ if [ ! -f "$W/openssl-$OSSL/libcrypto.a" ]; then
     RU=providers/implementations/rands/seeding/rand_unix.c
     grep -q 'walios: wasi-libc getentropy' $RU || sed -i '/^static ssize_t syscall_random(void \*buf, size_t buflen)$/{n;s|^{$|{\n#  if defined(__wasi__) /* walios: wasi-libc getentropy = WASI random_get, at most 256 bytes */\n    extern int getentropy(void *, size_t);\n    if (buflen > 256)\n        buflen = 256;\n    return getentropy(buf, buflen) == 0 ? (ssize_t)buflen : -1;\n#  endif|}' $RU
     grep -q 'walios: wasi-libc getentropy' $RU || { echo "rand_unix.c: entropy patch did not apply" >&2; exit 1; }
+    # libssl too (TLS for node's own lib/tls.js): it runs over memory BIOs, so no-sock is fine.
     # linux-generic32: a portable 32-bit target, no assembly. No threads (one node thread = one
     # instance), no sockets/DSO/engines/async/secure heap: none exist in a wasi reactor.
     CC="$CC" AR="$WASI_SDK/bin/llvm-ar" RANLIB="$WASI_SDK/bin/llvm-ranlib" \
@@ -38,10 +39,10 @@ if [ ! -f "$W/openssl-$OSSL/libcrypto.a" ]; then
       || CC="$CC" AR="$WASI_SDK/bin/llvm-ar" RANLIB="$WASI_SDK/bin/llvm-ranlib" CFLAGS="-O2 $EMU" \
          ./Configure linux-generic32 no-asm no-threads no-sock no-dso no-shared no-afalgeng no-async no-engine \
            no-secure-memory no-ui-console no-tests
-    make -j"$(nproc)" build_generated libcrypto.a > "$W/openssl-make.log" 2>&1 || { tail -40 "$W/openssl-make.log"; exit 1; } )
+    make -j"$(nproc)" build_generated libcrypto.a libssl.a > "$W/openssl-make.log" 2>&1 || { tail -40 "$W/openssl-make.log"; exit 1; } )
 fi
 $CC -O2 $EMU -mexec-model=reactor -I"$W/openssl-$OSSL/include" \
-  "$HERE/ncrypto.c" "$W/openssl-$OSSL/libcrypto.a" \
+  "$HERE/ncrypto.c" "$HERE/nctls.c" "$W/openssl-$OSSL/libssl.a" "$W/openssl-$OSSL/libcrypto.a" \
   -lwasi-emulated-signal -lwasi-emulated-process-clocks -lwasi-emulated-mman -lwasi-emulated-getpid \
   -Wl,--export=malloc,--export=free,--export-dynamic,--strip-debug -o "$W/crypto.wasm"
 ls -la "$W/crypto.wasm"
