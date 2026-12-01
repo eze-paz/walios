@@ -1,0 +1,34 @@
+# zlib.wasm for walios-node: zlib 1.3.1 + brotli 1.1.0 + zstd 1.5.7 (wasi-sdk) +
+# node/walios-node-poc/zlibwasm/nzlib.c, the native half of internalBinding('zlib'). Smoke-tested
+# against this runner's Node zlib, then published as release node-zlib-<run> (zlib.wasm).
+# Trigger: push of node/walios-node-poc/zlibwasm/**.
+name: node-zlib
+on:
+  push:
+    branches: [main, node-zlib]
+    paths: ['node/walios-node-poc/zlibwasm/**', '.github/workflows/node-zlib.yml']
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: node-zlib, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: node/walios-node-poc/zlibwasm }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache@v4
+        with: { path: "${{ github.workspace }}/../nzw", key: "nzw-z1.3.1-b1.1.0-zs1.5.7-wasisdk25" }
+      - name: Build
+        run: bash node/walios-node-poc/zlibwasm/build.sh ../nzw
+      - name: Smoke
+        run: node node/walios-node-poc/zlibwasm/smoke.mjs ../nzw/zlib.wasm
+      - name: Release
+        if: success()
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          TAG=node-zlib-${{ github.run_number }}
+          gzip -9 -k ../nzw/zlib.wasm
+          gh release create "$TAG" --prerelease --target ${{ github.sha }} --title "$TAG" --notes "walios-node zlib.wasm (zlib 1.3.1, brotli 1.1.0, zstd 1.5.7, wasi-sdk 25)" ../nzw/zlib.wasm ../nzw/zlib.wasm.gz
