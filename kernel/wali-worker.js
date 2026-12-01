@@ -612,9 +612,16 @@ function nlRouteReply(req) {
   if (type === 18) {                    // RTM_GETLINK -> RTM_NEWLINK lo
     const ifi = new Uint8Array(16), v = new DataView(ifi.buffer); v.setUint16(2, 772, true); v.setInt32(4, 1, true); v.setUint32(8, 0x49, true);
     msg(16, concatU8([ifi, attr(3, str('lo')), attr(4, u32(65536)), attr(1, new Uint8Array(6)), attr(2, new Uint8Array(6))]), 2);
+    // eth0: walios does reach the network (TCP/UDP over WISP), and programs decide "online" from a
+    // non-loopback interface that is up with an address (chromium's NetworkChangeNotifier said
+    // ERR_INTERNET_DISCONNECTED with only lo). Addressed like qemu's user-mode network.
+    const e0 = new Uint8Array(16), ev = new DataView(e0.buffer); ev.setUint16(2, 1, true); ev.setInt32(4, 2, true); ev.setUint32(8, 0x11043, true);   // ARPHRD_ETHER, UP|BROADCAST|RUNNING|MULTICAST|LOWER_UP
+    msg(16, concatU8([e0, attr(3, str('eth0')), attr(4, u32(1500)), attr(16, new Uint8Array([6])), attr(1, new Uint8Array([0x52, 0x54, 0, 0x12, 0x34, 0x56])), attr(2, new Uint8Array([255, 255, 255, 255, 255, 255]))]), 2);
   } else if (type === 22) {             // RTM_GETADDR -> RTM_NEWADDR 127.0.0.1/8, ::1/128
     const ifa = (family, plen) => { const b = new Uint8Array(8); b[0] = family; b[1] = plen; b[2] = 0x80; b[3] = 254; new DataView(b.buffer).setUint32(4, 1, true); return b; };
     if (fam === 0 || fam === 2) { const ip = new Uint8Array([127, 0, 0, 1]); msg(20, concatU8([ifa(2, 8), attr(1, ip), attr(2, ip), attr(3, str('lo'))]), 2); }
+    if (fam === 0 || fam === 2) { const ip = new Uint8Array([10, 0, 2, 15]), b = ifa(2, 24); b[3] = 0; new DataView(b.buffer).setUint32(4, 2, true);   // eth0 10.0.2.15/24, scope global
+      msg(20, concatU8([b, attr(1, ip), attr(2, ip), attr(4, new Uint8Array([10, 0, 2, 255])), attr(3, str('eth0'))]), 2); }
     if (fam === 0 || fam === 10) { const ip = new Uint8Array(16); ip[15] = 1; msg(20, concatU8([ifa(10, 128), attr(1, ip)]), 2); }
   } else {                              // NLMSG_ERROR: -EOPNOTSUPP + the request's header
     const e = new Uint8Array(4 + 16); new DataView(e.buffer).setInt32(0, -95, true); e.set(req.subarray(0, 16), 4); msg(2, e, 0);

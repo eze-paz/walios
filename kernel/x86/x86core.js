@@ -74,9 +74,18 @@ class Machine {
       console_log_from_wasm: (off, len) => { try { const s = new TextDecoder().decode(new Uint8Array(memory.buffer, off, len)); (self_.opts.log || console.error)('[v86] ' + s); } catch (_) {} },
       codegen_finalize: (idx, start, sflags, ptr, len) => {
         const code = new Uint8Array(memory.buffer, ptr >>> 0, len >>> 0).slice();
+        if (self_.opts.syncJit) {   // a worker may compile synchronously: no wait for an event-loop turn
+          try {
+            const inst = new WebAssembly.Instance(new WebAssembly.Module(code), { e: self_.jitImports });
+            self_.jitCompiled = (self_.jitCompiled || 0) + 1;
+            table.set(idx + 1024, inst.exports.f);
+            self_.ex.codegen_finalize_finished(idx, start, sflags);
+          } catch (e) { (self_.opts.log || console.error)('[x86] jit compile failed: ' + e); }
+          return;
+        }
         self_.jitPending++;
         WebAssembly.instantiate(code, { e: self_.jitImports }).then((r) => {
-          self_.jitPending--;
+          self_.jitPending--; self_.jitCompiled = (self_.jitCompiled || 0) + 1;
           table.set(idx + 1024, r.instance.exports.f);
           self_.ex.codegen_finalize_finished(idx, start, sflags);
         }, (e) => { self_.jitPending--; (self_.opts.log || console.error)('[x86] jit compile failed: ' + e); });

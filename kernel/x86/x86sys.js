@@ -84,7 +84,7 @@ class Proc {
   cin(gva, n) { const p = this.alloc(n); if (!n) return p; const b = this.mem.read(gva, n, this.bu8().subarray(p, p + n)); return b ? p : -1; }
   cinStr(gva) { const s = this.mem.cstr(gva); if (!s) return -1; const p = this.alloc(s.length + 1); const u = this.bu8(); u.set(s, p); u[p + s.length] = 0; return p; }
   cout(p, gva, n) { if (n > 0) return this.mem.write(gva, this.bu8().slice(p, p + n)); return true; }
-  call(name, ...a) { return this.B.call(name, ...a); }
+  call(name, ...a) { const t = this.times; if (!t) return this.B.call(name, ...a); const t0 = monoMs(); try { return this.B.call(name, ...a); } finally { const d = monoMs() - t0; t.kcalls++; t.kms += d; const k = this.kslow || (this.kslow = new Map()); k.set(name, (k.get(name) || 0) + d); } }
   str(gva) { const s = this.mem.cstr(gva); return s ? td.decode(s) : null; }
 
   // ======== process start ========
@@ -173,9 +173,12 @@ class Proc {
     const m = this.m;
     let sliceStart = monoMs(), lastYield = sliceStart;
     this.runStart = sliceStart;
+    const T = this.times = { cpu: 0, trap: 0, idle: 0, kcalls: 0, kms: 0, yields: 0 };
     while (!this.exited) {
+      const a0 = monoMs();
       const r = m.run();
-      if (r === true) this.trap();
+      const a1 = monoMs(); T.cpu += a1 - a0;
+      if (r === true) { this.trap(); T.trap += monoMs() - a1; }
       else if (r === 'hlt') { this.log('[x86] cpu halted at ' + m.eip.toString(16)); this.fatal(SIGNUM.SIGILL); }
       const now = monoMs();
       // never switch threads while the CPU is inside a trap stub (ring 0, between the
@@ -398,7 +401,9 @@ class Proc {
     const save = this.top; this.a0();
     const p = this.alloc(fds.length * 8 + 8), dv = this.bdv();
     fds.forEach(([fd, ev], i) => { dv.setInt32(p + i * 8, fd, true); dv.setInt16(p + i * 8 + 4, ev, true); dv.setInt16(p + i * 8 + 6, 0, true); });
+    const i0 = monoMs();
     const r = this.call('SYS_poll', p, fds.length, tmo);
+    if (this.times) this.times.idle += monoMs() - i0;
     if (r > 0) {
       const dv2 = this.bdv();
       fds.forEach(([fd, ev, t], i) => { const re = dv2.getInt16(p + i * 8 + 6, true); if (re && t.state === 'wait') this.wake(t, BLOCK); });
@@ -420,11 +425,24 @@ class Proc {
     return true;
   }
   // true = a read/write on fd never waits: O_NONBLOCK, or a regular file / directory
+  // a non-blocking receive (MSG_DONTWAIT or an O_NONBLOCK socket) with nothing to read is
+  // EAGAIN; walios' recvfrom answered 0 (= EOF) for MSG_PEEK|MSG_DONTWAIT and blocked on an
+  // O_NONBLOCK socket. Chromium probes a fresh connection exactly that way.
+  recvWouldBlock(fd, flags) {
+    if (!(flags & 0x40)) { const fl = this.call('SYS_fcntl', fd, 3, 0); if (fl < 0 || !(fl & 0x800)) return false; }
+    const save = this.top;
+    const p = this.alloc(8), dv = this.bdv(); dv.setInt32(p, fd, true); dv.setInt16(p + 4, 1, true); dv.setInt16(p + 6, 0, true);
+    const r = this.call('SYS_poll', p, 1, 0); const re = this.bdv().getInt16(p + 6, true); this.top = save;
+    return r === 0 && !(re & 0x18);
+  }
   isNonblock(fd) {
     let v = this.fdNonblock.get(fd);
     if (v === undefined) {
       const fl = this.call('SYS_fcntl', fd, 3, 0); v = fl >= 0 && !!(fl & 0x800);
-      if (!v && fl >= 0) { const save = this.top; const st = this.alloc(144); if (this.call('SYS_fstat', fd, st) >= 0) { const mode = this.bdv().getUint32(st + 24, true) & 0o170000; if (mode === 0o100000 || mode === 0o040000) v = true; } this.top = save; }
+      let reg = false;
+      if (fl >= 0) { const save = this.top; const st = this.alloc(144); if (this.call('SYS_fstat', fd, st) >= 0) { const mode = this.bdv().getUint32(st + 24, true) & 0o170000; if (mode === 0o100000 || mode === 0o040000) reg = true; } this.top = save; }
+      if (reg) v = true;
+      (this.fdRegular || (this.fdRegular = new Map())).set(fd, reg);
       this.fdNonblock.set(fd, v);
     }
     return v;
@@ -847,7 +865,9 @@ def('openat2', function () { return -E.NOSYS; });
 def('close', function (fd) { this.fdNonblock.delete(fd); this.epolls.delete(fd); if (this.seals) this.seals.delete(fd); return this.call('SYS_close', fd); });
 def('close_range', function (a, b, fl) { return -E.NOSYS; });
 def('read', function (fd, buf, n) {
-  n = U(n); if (this.mayBlock(fd, 1)) return BLOCK;
+  n = U(n);
+  if (this.isNonblock(fd) && !this.fdRegular.get(fd) && this.recvWouldBlock(fd, 0x40)) return -E.AGAIN;   // (walios blocked here)
+  if (this.mayBlock(fd, 1)) return BLOCK;
   const p = this.alloc(Math.min(n, 16 << 20)); const r = this.call('SYS_read', fd, p, Math.min(n, 16 << 20));
   if (r > 0 && !this.cout(p, U(buf), r)) return -E.FAULT; return r;
 });
@@ -1104,6 +1124,7 @@ function sockArgs(p, nr, a) {
     case 'socketpair': { const o = p.alloc(8); const r = p.call('SYS_socketpair', a[0], a[1], a[2], o); if (r < 0) return r; return p.cout(o, U(a[3]), 8) ? 0 : -E.FAULT; }
     case 'bind': case 'connect': {
       const sa = p.cin(U(a[1]), U(a[2])); if (sa < 0) return -E.FAULT;
+      if (p.trace) { const d = p.bdv(), fam = d.getUint16(sa, true); p.log(`[x86]   ${nr} fd=${a[0]} fam=${fam} ` + (fam === 2 ? `${p.bu8().slice(sa + 4, sa + 8).join('.')}:${(p.bu8()[sa + 2] << 8) | p.bu8()[sa + 3]}` : fam === 1 ? td.decode(p.bu8().slice(sa + 2, sa + U(a[2]))).replace(/ .*$/s, '') : '')); }
       if (nr === 'connect' && p.mayBlock(a[0], 4)) return BLOCK;
       return p.call('SYS_' + nr, a[0], sa, a[2]);
     }
@@ -1129,6 +1150,7 @@ function sockArgs(p, nr, a) {
       return p.call('SYS_sendto', a[0], b, n, a[3], sa, a[5]);
     }
     case 'recvfrom': {
+      if (p.recvWouldBlock(a[0], a[3])) return -E.AGAIN;
       if (!(a[3] & 0x40) && p.mayBlock(a[0], 1)) return BLOCK;
       const n = Math.min(U(a[2]), 16 << 20); const b = p.alloc(n); const lp = a[5] ? p.cin(U(a[5]), 4) : 0; const len = lp ? p.bdv().getUint32(lp, true) : 0; const sa = a[4] ? p.alloc(Math.max(len, 128)) : 0;
       const r = p.call('SYS_recvfrom', a[0], b, n, a[3], sa, lp); if (r < 0) return r;
@@ -1140,6 +1162,7 @@ function sockArgs(p, nr, a) {
       const mh = p.mem.read(U(a[1]), 28); if (!mh) return -E.FAULT; const w = new DataView(mh.buffer);
       const name = w.getUint32(0, true), namelen = w.getUint32(4, true), iov = w.getUint32(8, true), iovlen = w.getUint32(12, true), ctl = w.getUint32(16, true), ctllen = w.getUint32(20, true);
       const v = iovIn(p, iov, iovlen); if (!v) return -E.FAULT;
+      if (nr === 'recvmsg' && p.recvWouldBlock(a[0], a[2])) return -E.AGAIN;
       if (nr === 'recvmsg' && !(a[2] & 0x40) && p.mayBlock(a[0], 1)) return BLOCK;
       const tot = Math.min(v.reduce((s, x) => s + x[1], 0), 16 << 20);
       const kh = p.alloc(28), kiov = p.alloc(8), kb = p.alloc(tot), kn = name ? p.alloc(Math.max(namelen, 128)) : 0, kc = ctl ? p.alloc(ctllen) : 0, d = p.bdv();
@@ -1163,12 +1186,28 @@ function sockArgs(p, nr, a) {
   }
   return -E.NOSYS;
 }
+// sendmmsg / recvmmsg: one sendmsg / recvmsg per entry (i386 mmsghdr = msghdr + u32 len)
+function mmsg(p, send, fd, vec, n, fl) {
+  let k = 0;
+  for (; k < U(n); k++) {
+    p.a0();
+    const r = sockArgs(p, send ? 'sendmsg' : 'recvmsg', [fd, U(vec) + k * 32, (k && !send) ? (fl | 0x40) : fl]);
+    if (r === BLOCK) return k ? k : BLOCK;
+    if (r < 0) return k ? k : r;
+    p.mem.w32(U(vec) + k * 32 + 28, r);
+  }
+  return k;
+}
+def('sendmmsg', function (fd, vec, n, fl) { return mmsg(this, true, fd, vec, n, fl); });
+def('recvmmsg_time64', function (fd, vec, n, fl) { return mmsg(this, false, fd, vec, n, fl); });
+SYS[337] = function (fd, vec, n, fl) { return mmsg(this, false, fd, vec, n, fl); };   // recvmmsg
 for (const n of ['socket', 'socketpair', 'bind', 'connect', 'listen', 'accept4', 'getsockopt', 'setsockopt', 'getsockname', 'getpeername', 'sendto', 'sendmsg', 'recvfrom', 'recvmsg', 'shutdown'])
   def(n, function (...a) { return sockArgs(this, n, a); });
 const SOCKCALL = [null, 'socket', 'bind', 'connect', 'listen', 'accept', 'getsockname', 'getpeername', 'socketpair', 'send', 'recv', 'sendto', 'recvfrom', 'shutdown', 'setsockopt', 'getsockopt', 'sendmsg', 'recvmsg', 'accept4', 'recvmmsg', 'sendmmsg'];
 def('socketcall', function (call, args) {
   const nm = SOCKCALL[call]; if (!nm) return -E.INVAL;
   const b = this.mem.read(U(args), 24); if (!b) return -E.FAULT; const w = new DataView(b.buffer); const a = [0, 1, 2, 3, 4, 5].map((i) => w.getInt32(i * 4, true));
+  if (nm === 'sendmmsg' || nm === 'recvmmsg') return mmsg(this, nm === 'sendmmsg', a[0], a[1], a[2], a[3]);
   if (nm === 'send') return sockArgs(this, 'sendto', [a[0], a[1], a[2], a[3], 0, 0]);
   if (nm === 'recv') return sockArgs(this, 'recvfrom', [a[0], a[1], a[2], a[3], 0, 0]);
   return sockArgs(this, nm, a);

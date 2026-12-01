@@ -109,7 +109,7 @@ self.onmessage = async (ev) => {
     const mem = Number((env.find((e) => e.startsWith('X86_MEM_MB=')) || 'X86_MEM_MB=1536').split('=')[1]) << 20;
     const mod = await loadV86();
     const t1 = performance.now();
-    const M = await new self.X86.Machine({ log: warn }).init(mod, mem);
+    const M = await new self.X86.Machine({ log: warn, syncJit: env.includes('X86_SYNC_JIT=1') }).init(mod, mem);
     M.setupCpu();
     const P = new self.X86SYS.Proc(M, B, { log: warn, trace: traceOn, stats: statsOn, verify: env.includes('X86_VERIFY=1') });
     const brk = env.find((e) => e.startsWith('X86_BREAK='));
@@ -120,6 +120,8 @@ self.onmessage = async (ev) => {
     const t3 = performance.now();
     if (statsOn) {
       warn(`x86 ${path}: v86 load ${(t1 - t0).toFixed(0)} ms, init+exec ${(t2 - t1).toFixed(0)} ms, run ${(t3 - t2).toFixed(0)} ms, syscalls ${P.nsys}, page faults ${P.mem.stats.faults} (file ${P.mem.stats.fileFaults}), guest frames ${P.mem.stats.framesHigh} (${(P.mem.stats.framesHigh * 4 / 1024).toFixed(0)} MB)`);
+      if (P.times) warn(`x86 time: cpu ${P.times.cpu.toFixed(0)} ms, traps ${P.times.trap.toFixed(0)} ms (kernel calls ${P.times.kcalls} = ${P.times.kms.toFixed(0)} ms, of which idle waits ${P.times.idle.toFixed(0)} ms), jit modules ${M.jitCompiled || 0}`);
+      if (P.kslow) warn('x86 kernel time by call: ' + [...P.kslow].sort((x, y) => y[1] - x[1]).slice(0, 8).map(([n, d]) => n + ':' + d.toFixed(0)).join(' '));
       warn('x86 top syscalls: ' + [...P.counts].sort((x, y) => y[1] - x[1]).slice(0, 15).map(([n, c]) => (self.X86SYS.NAME[n] || n) + ':' + c).join(' '));
     }
     if (P.exitSig) { B.call('SYS_exit_group', 128 + P.exitSig); }
