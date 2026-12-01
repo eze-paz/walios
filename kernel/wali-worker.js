@@ -568,9 +568,54 @@ function opfsSymlink(lp, tgt) {
   const r = br.call(OFS.SYMLINK, pb.length, 0, 0, pb);
   return r.res < 0 ? ioErrno(r.res) : 0;
 }
+// ---- write-behind for /root files (both engines) ----------------------------------------
+// A write() on /root used to be one bridge request each: on the worker engine a blocking round
+// trip to the bridge thread, ~2.4 ms for 4 KB (the in-process engine already answered at once
+// and sent it fire-and-forget, 72 us). Now small writes that continue one another are held per
+// file (f.wb) and go to the bridge as ONE request, like a page cache's writeback:
+//  - any other bridge request first sends every held write (wbWrap), so the bridge sees all
+//    requests in the order the guest made them: a read, stat, truncate, rename, fsync or close
+//    -- of this file or any other -- always finds the data in place;
+//  - a held write is sent when the next write does not continue it, at WB_MAX bytes, when the
+//    fd is closed, on fsync, and WB_IDLE_MS after the first held write (other kernels and tabs
+//    see it then, as with NFS);
+//  - the first write of each open handle goes at once (its failure is that write's); then
+//  - a send that fails is kept as f.wbErr and reported by the file's next write, fsync or
+//    close (Linux reports writeback errors the same way); write() itself checks what it can at
+//    once (the handle opens first, so EACCES/ENOENT/EBADF are immediate).
+// Shared code: only the transport under it differs (worker engine: one blocking request per
+// batch; in-process: the batch goes fire-and-forget like every write before).
+const WB_MAX = 1 << 20, WB_IDLE_MS = 20;
+const wbFiles = new Set();
+let wbFlushing = false, wbTimer = 0;
+function wbFlush(f) {                     // -> 0, or the failure (negative errno), kept in f.wbErr
+  const b = f.wb; if (!b) return 0;
+  f.wb = null; wbFiles.delete(f);
+  const br = initOpfs(); if (!br) { f.wbErr = -E.IO; return f.wbErr; }
+  const data = b.parts.length === 1 ? b.parts[0] : concatU8(b.parts);
+  const call = br.rawCall || br.call;
+  wbFlushing = true;
+  try {
+    for (let done = 0; done < data.length;) {
+      const chunk = Math.min(data.length - done, br.max);
+      const r = call(OFS.WRITE, b.id, b.pos + done, chunk, data.subarray(done, done + chunk));
+      if (r.res < 0) { f.wbErr = r.res; ffFailed(OFS.WRITE, b.id, r.res); return r.res; }
+      if (r.res === 0) { f.wbErr = -E.IO; return f.wbErr; }
+      done += r.res;
+    }
+  } finally { wbFlushing = false; }
+  return 0;
+}
+function wbFlushAll() { if (wbTimer) { clearTimeout(wbTimer); wbTimer = 0; } for (const f of [...wbFiles]) wbFlush(f); }
+function wbWrap(br) {
+  const raw = br.call; br.rawCall = raw;
+  br.call = (op, a0, a1, a2, bytes) => { if (wbFiles.size && !wbFlushing) wbFlushAll(); return raw(op, a0, a1, a2, bytes); };
+  return br;
+}
+const wbTake = (f) => { const e = f.wbErr || 0; f.wbErr = 0; return e; };   // a held write's failure, reported once
 function initOpfs() {
   if (opfsBr) return opfsBr;
-  if (opfsPort) { opfsBr = portBridge(opfsPort, 'opfs', OPFS_FF); return opfsBr; }
+  if (opfsPort) { opfsBr = wbWrap(portBridge(opfsPort, 'opfs', OPFS_FF)); return opfsBr; }
   if (!opfsSab) return null;
   const ctl = new Int32Array(opfsSab, 0, 8), bdata = new Uint8Array(opfsSab, 32);
   const call = (op, a0, a1, a2, bytes) => {
@@ -604,7 +649,7 @@ function initOpfs() {
     }
     return { res: ctl[6], aux: ctl[7], auxh: ctl[2], data: bdata };
   };
-  opfsBr = { call, max: bdata.length };
+  opfsBr = wbWrap({ call, max: bdata.length });
   return opfsBr;
 }
 // NETLINK_ROUTE, answered here (socket(AF_NETLINK, ..., NETLINK_ROUTE)): the one interface a
@@ -1140,7 +1185,22 @@ function sparseTrunc(f, n) {
 function fileWrite(f, pos, bytes) {
   if (f.br !== undefined) {
     fileIoError = 0;
+    { const late = wbTake(f); if (late < 0) { fileIoError = ioErrno(late); return 0; } }   // an earlier held write failed
     const br = initOpfs(), id = opfsHandle(f, true); if (!id) { fileIoError = opfsOpenErr || E.IO; return 0; }
+    // Held only once this handle has taken a write: the FIRST write of an open goes at once, so a
+    // file that cannot be written (locked elsewhere, the store failing) fails that write() itself
+    // -- `echo x >> f` exits 1 -- and only a stream of writes is held (see write-behind above).
+    if (bytes.length < WB_MAX && f.wbOk === id) {
+      const b = f.wb;
+      if (b && b.id === id && pos === b.pos + b.len && b.len + bytes.length <= WB_MAX) { b.parts.push(bytes.slice()); b.len += bytes.length; }
+      else {
+        if (b) { const e = wbFlush(f); if (e < 0) { f.wbErr = 0; fileIoError = ioErrno(e); return 0; } }
+        f.wb = { id, pos, len: bytes.length, parts: [bytes.slice()] }; wbFiles.add(f);
+      }
+      if (!wbTimer) wbTimer = setTimeout(() => { wbTimer = 0; wbFlushAll(); }, WB_IDLE_MS);
+      f.size = Math.max(f.size, pos + bytes.length); f.mtimeMs = f.ctimeMs = Date.now(); f.ownWrite = true;
+      return bytes.length;
+    }
     let done = 0;
     while (done < bytes.length) {
       const chunk = Math.min(bytes.length - done, br.max);
@@ -1154,6 +1214,7 @@ function fileWrite(f, pos, bytes) {
     // git rm --cached f` failed 'staged content different' once the mtime moved. A file keeps
     // the mtime this kernel gave it; another tab may see OPFS's and re-read it: slower, correct.)
     f.size = Math.max(f.size, pos + done); f.mtimeMs = f.ctimeMs = Date.now(); f.ownWrite = true;
+    if (done > 0 && !fileIoError) f.wbOk = id;
     return done;
   }
   if (f.pages || pos + bytes.length > SPARSE_AT) return sparseWrite(f, pos, bytes);
@@ -4437,6 +4498,8 @@ class Process {
         if (h.file && lockTab.has(h.file)) { const f0 = h.file, me = S.selfPid, ofd = h.off;
           lockDrop((f, l) => f === f0 && ((l.kind === 'posix' && l.owner === me) || (l.kind !== 'posix' && l.owner === ofd && !ofdLive(ofd)))); }
         if (h.file && h.file.brId) opfsMaybeRelease(h.file);   // last fd gone -> give the OPFS lock back
+        if (h.file && h.file.br !== undefined && (h.file.wb || h.file.wbErr)) {   // held writes go now; a failure is close()'s error
+          wbFlush(h.file); const late = wbTake(h.file); if (late < 0) return err(ioErrno(late)); }
         return 0n; }
       case 'lseek': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         // /dev/null, /dev/zero and /dev/random seek to 0 on Linux (ssh appends to a known_hosts
@@ -4785,6 +4848,7 @@ class Process {
         const f = h.file;
         if (!f || f.br === undefined || !f.brId) return 0n;
         const br = initOpfs(); if (!br) return err(E.IO);
+        { wbFlush(f); const held = wbTake(f); if (held < 0) return err(ioErrno(held)); }   // held writes first (write-behind)
         const r = br.call(OFS.FSYNC, f.brId, 0, 0, null);
         const late = br.takeErr ? br.takeErr(f.brId) : 0;
         if (late < 0) return err(ioErrno(late));
