@@ -58,13 +58,24 @@ static void list_add(struct list *l, const char *name)
 	if (l->n + k + 2 > l->cap) { l->cap = (l->n + k + 2) * 2; l->s = realloc(l->s, l->cap); }
 	memcpy(l->s + l->n, name, k); l->n += k; l->s[l->n++] = '\n'; l->s[l->n] = 0;
 }
-static void md_cb(const OBJ_NAME *o, void *arg) { list_add(arg, o->name); }
+static void md_cb(const OBJ_NAME *o, void *arg)
+{
+	EVP_MD *md = EVP_MD_fetch(NULL, o->name, NULL);
+	if (md) { list_add(arg, o->name); EVP_MD_free(md); }
+	ERR_clear_error();
+}
+static void cipher_cb(const OBJ_NAME *o, void *arg)
+{
+	EVP_CIPHER *c = EVP_CIPHER_fetch(NULL, o->name, NULL);
+	if (c) { list_add(arg, o->name); EVP_CIPHER_free(c); }
+	ERR_clear_error();
+}
 EXPORT(nc_list) char *nc_list(int which)  /* 0 hashes, 1 ciphers, 2 curves */
 {
 	struct list l = { 0 };
 	l.s = malloc(1); l.s[0] = 0; l.cap = 1;
 	if (which == 0) OBJ_NAME_do_all_sorted(OBJ_NAME_TYPE_MD_METH, md_cb, &l);
-	else if (which == 1) OBJ_NAME_do_all_sorted(OBJ_NAME_TYPE_CIPHER_METH, md_cb, &l);
+	else if (which == 1) OBJ_NAME_do_all_sorted(OBJ_NAME_TYPE_CIPHER_METH, cipher_cb, &l);
 	else {
 		size_t n = EC_get_builtin_curves(NULL, 0);
 		EC_builtin_curve *c = malloc(sizeof *c * (n ? n : 1));
@@ -76,6 +87,12 @@ EXPORT(nc_list) char *nc_list(int which)  /* 0 hashes, 1 ciphers, 2 curves */
 }
 
 /* ---- hashes ----------------------------------------------------------------------------- */
+/* EVP_MD_get_flags (EVP_MD_FLAG_XOF = 0x2), or 0 for an unknown digest */
+EXPORT(nc_md_flags) unsigned long nc_md_flags(const char *name)
+{
+	const EVP_MD *md = EVP_get_digestbyname(name);
+	return md ? EVP_MD_get_flags(md) : 0;
+}
 EXPORT(nc_md_size) int nc_md_size(const char *name)
 {
 	const EVP_MD *md = EVP_get_digestbyname(name);
@@ -187,6 +204,7 @@ EXPORT(nc_cipher_new) EVP_CIPHER_CTX *nc_cipher_new(const char *name, int enc)
 	const EVP_CIPHER *c = EVP_get_cipherbyname(name);
 	if (!c) return 0;
 	EVP_CIPHER_CTX *x = EVP_CIPHER_CTX_new();
+	if (x && EVP_CIPHER_get_mode(c) == EVP_CIPH_WRAP_MODE) EVP_CIPHER_CTX_set_flags(x, EVP_CIPHER_CTX_FLAG_WRAP_ALLOW);   /* id-aes*-wrap, as node */
 	if (!x || EVP_CipherInit_ex(x, c, NULL, NULL, NULL, enc) != 1) { EVP_CIPHER_CTX_free(x); return 0; }
 	return x;
 }
@@ -243,6 +261,18 @@ EXPORT(nc_prime_check) int nc_prime_check(const void *cand, int len, int checks)
 	(void)checks;
 	BN_free(p); BN_CTX_free(ctx);
 	return r;
+}
+
+/* OpenSSL's own "bignum too long" on the error queue, for a candidate the JS side measured as too
+ * big for BN_bin2bn (> INT_MAX/(4*BN_BITS2) words): node throws it at job construction */
+EXPORT(nc_raise_bn_too_long) void nc_raise_bn_too_long(void) { ERR_raise(ERR_LIB_BN, BN_R_BIGNUM_TOO_LONG); }
+
+/* EVP_BytesToKey with MD5, count 1: crypto.createCipher(name, password)'s key and iv */
+EXPORT(nc_bytes_to_key) int nc_bytes_to_key(const char *cipher, const void *pass, int plen, unsigned char *key, unsigned char *iv)
+{
+	const EVP_CIPHER *c = EVP_get_cipherbyname(cipher);
+	if (!c) return 0;
+	return EVP_BytesToKey(c, EVP_md5(), NULL, pass, plen, 1, key, iv) > 0;
 }
 
 /* ---- constant-time compare -------------------------------------------------------------- */
