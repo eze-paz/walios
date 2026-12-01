@@ -1241,7 +1241,7 @@ function takeSpare(modKey) {
   return list && list.length ? list.shift() : null;
 }
 function prepareSpare(modKey, plan) {
-  if (!plan || NODE_STUB_RE.test(modKey)) return;
+  if (!plan || jsProcWorker(modKey)) return;
   const mod = modCache.get(modKey);
   if (!mod) return;
   const lim = plan.memory ? (modSharedMem.get(modKey) || { initial: 256, maximum: LOWMEM ? 2048 : 16384 }) : null;
@@ -1295,6 +1295,12 @@ const modSharedMem = new Map(); // key -> {initial, maximum} for a shared env.me
 // env.memory, purely so _workerPlan() can derive names/sigs/memory the way it does
 // for any guest; the node worker never instantiates it. See walios-node-poc/.
 const NODE_STUB_RE = /node-stub\.wasm/;
+// walios x86 user mode: a process whose userspace is a stock i386 Linux ELF, run by
+// x86-proc-worker.js (v86's CPU core + a JS mini-kernel, kernel/x86/). x86-stub.wasm only
+// declares the syscall imports and the shared bounce memory, like node-stub.wasm.
+const X86_STUB_RE = /x86-stub\.wasm/;
+const X86_WORKER_URL = 'x86-proc-worker.js?v=x86u1';
+const jsProcWorker = (k) => (NODE_STUB_RE.test(k) ? NODE_WORKER_URL : X86_STUB_RE.test(k) ? X86_WORKER_URL : null);
 const NODE_WORKER_URL = '/walios-node-poc/node-proc-worker.js';
 const modSigs = new Map();      // key -> Map('module.name' -> {params, results, retI64}) for the process-worker proxy
 
@@ -6059,7 +6065,7 @@ class Process {
   async _bootProcWorker(mod, plan, bulk, spare, st) {
     this._bulk = bulk;
     const ctl = spare ? spare.ctl : new SharedArrayBuffer(KCTL.BYTES);
-    const w = spare ? spare.w : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork6');
+    const w = spare ? spare.w : new Worker(jsProcWorker(this.modKey) || 'wali-proc-worker.js?v=tfork6');
     this.procWorker = w;
     const ready = spare ? spare.ready : new Promise((res) => { this._procReady = res; });
     // The spare may not have seen its own 'ready' yet, and installing this process's
@@ -7226,6 +7232,16 @@ async function resolveExec(p, argv, cwd, selfKey, depth) {
     const vp = p.startsWith('/') ? norm(p, '/') : norm(p, cwd);
     opfsFault(vp); const xf = files.get(vp);
     if (xf && xf.sym === undefined && !((xf.mode ?? 0o100755) & 0o111)) return { eacces: true };
+  }
+  if (!resolveModuleKey(p, selfKey) && manifest.x86run && (depth || 0) < 4) {
+    // binfmt_misc for x86: a Linux i386 ELF executable runs through x86 user mode
+    const vp = p.startsWith('/') ? norm(p, '/') : norm(p, cwd);
+    opfsFault(vp); const xf = files.get(vp);
+    if (xf && xf.sym === undefined && xf.size >= 52 && (xf.data !== undefined || xf.br !== undefined)) {
+      const h = xf.br !== undefined ? fileRead(xf, 0, 20) : xf.data.subarray(0, 20);
+      if (h[0] === 0x7f && h[1] === 0x45 && h[2] === 0x4c && h[3] === 0x46 && h[4] === 1 && h[18] === 3)
+        return resolveExec('x86run', ['x86run', '--argv0', (argv && argv[0]) || vp, vp, ...(argv || []).slice(1)], cwd, selfKey, (depth || 0) + 1);
+    }
   }
   if (!resolveModuleKey(p, selfKey) && (depth || 0) < 4) {
     const sc = scriptExecRewrite(p, argv, cwd, given);
