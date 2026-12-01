@@ -18,7 +18,7 @@ if [ -z "${WASI_SDK:-}" ]; then
 fi
 CC="$WASI_SDK/bin/clang --target=wasm32-wasip1 --sysroot=$WASI_SDK/share/wasi-sysroot"
 # wasi-libc's emulations OpenSSL's portable code reaches for (signals, getpid, clocks, mmap)
-EMU="-D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_GETPID"
+EMU="-D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_GETPID -DNO_SYSLOG"
 if [ ! -f "$W/openssl-$OSSL/libcrypto.a" ]; then
   [ -d "openssl-$OSSL" ] || curl -fsSL --retry 6 --retry-all-errors "https://github.com/openssl/openssl/releases/download/openssl-$OSSL/openssl-$OSSL.tar.gz" | tar xz
   ( cd "openssl-$OSSL"
