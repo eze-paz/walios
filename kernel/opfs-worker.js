@@ -403,9 +403,16 @@ function setCloud(provider, lazy, ls) {
   lsHost = !!ls;
   if (self.SandpieCloud) { try { self.SandpieCloud.configure(cloudCfg); } catch {} }
   // Listings were made with the old config -- except an older host's pushed index, which is
-  // current already (it pushes every change, see 'cloud-index').
-  if (lsHost || pushedIdx === undefined) dropIndex();
+  // current already (it pushes every change, see 'cloud-index'). Only a DIFFERENT folder or account
+  // drops them: the host posts this config at the start of every walios run (and with each token
+  // refresh), and dropping on each one threw away a running sweep's tree listing whenever any chat
+  // ran a command (measured: the same tree listed 5 times in one cold grep -r).
+  const a0 = (provider && provider.auth) || {};
+  const key = JSON.stringify([provider && provider.id, provider && provider.workingRoot, a0.pathRoot, a0.teamRoot, a0.homeNs, !!a0.token, cloudLazy, lsHost]);
+  if ((lsHost || pushedIdx === undefined) && key !== cloudKey) dropIndex();
+  cloudKey = key;
 }
+let cloudKey = null;
 // ---- cloud-only files: listed live, one folder at a time ----
 // There is no cloud index. The host answers "what is in this cloud folder" (askHost 'cloud-ls',
 // sandpie-worker.js _cloudLs: one list_folder call through the app worker's cloud client). A folder's answer is
@@ -545,7 +552,10 @@ function noteWalk(C, lo) {
   // two unrelated commands in a row must not merge into one walk of their common ancestor
   // (often the whole workspace -- measured: it listed and read ahead every project).
   // Per channel (C.walk: { root, n, t }): one kernel's command, never two kernels' listings merged.
-  if (!C) return;
+  // The workspace root never starts or joins a walk: the kernel lists it while resolving any /root/...
+  // path, and a walk rooted there covers everything but may not be listed in one go (seedTree), so it
+  // stayed stuck at the root and the project folder below was never listed whole (live grep -r 757.8 s).
+  if (!C || !lo) return;
   const w = C.walk;
   if (w && now - w.t < SWEEP_IDLE_MS && under(lo, w.root)) { w.n++; w.t = now; }
   else C.walk = { root: lo, n: 1, t: now };
@@ -594,8 +604,11 @@ const CF_CACHE = '.sandpie-cloudcache';   // where the host keeps Dropbox-folder
 const cfRevs = new Map();
 // The guest touched rel (any open): a read-ahead over its tree/folder is still wanted.
 function raTouch(C, lo) {
-  const s = C.ra;
-  if (s && under(lo, s.scope)) s.t = Date.now();
+  const s = C.ra, now = Date.now();
+  if (s && under(lo, s.scope)) s.t = now;
+  // ...and so is the tree listing over it: a sweep reading files already read ahead lists no folders,
+  // and its tree expired mid-walk (measured: 55 recursive listings in one cold grep -r).
+  for (const t of trees) if (under(lo, t.root) && now - t.used <= SWEEP_IDLE_MS) t.used = now;
 }
 // A cloud-only file was just downloaded for the guest: is this a sweep? Then read ahead.
 function readAhead(C, rel) {
