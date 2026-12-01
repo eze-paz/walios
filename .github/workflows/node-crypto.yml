@@ -1,0 +1,33 @@
+# crypto.wasm for walios-node: OpenSSL 3.0 (wasi-sdk) + node/walios-node-poc/crypto/ncrypto.c, the
+# OpenSSL half of internalBinding('crypto'). Smoke-tested against this runner's Node crypto, then
+# published as release node-crypto-<run> (crypto.wasm). Trigger: push of node/walios-node-poc/crypto/**.
+name: node-crypto
+on:
+  push:
+    branches: [main, node-crypto]
+    paths: ['node/walios-node-poc/crypto/**', '.github/workflows/node-crypto.yml']
+permissions: { contents: write }
+concurrency: { group: node-crypto, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: node/walios-node-poc/crypto }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache@v4
+        with: { path: "${{ github.workspace }}/../ncw", key: "ncw-ossl3.0.16-wasisdk25-${{ hashFiles('node/walios-node-poc/crypto/build.sh') }}" }
+      - name: Build
+        run: bash node/walios-node-poc/crypto/build.sh ../ncw
+      - name: Smoke
+        run: node node/walios-node-poc/crypto/smoke.mjs ../ncw/crypto.wasm
+      - name: Release
+        if: always()
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          [ -f ../ncw/crypto.wasm ] || exit 0
+          TAG=node-crypto-${{ github.run_number }}
+          gzip -9 -k ../ncw/crypto.wasm
+          gh release create "$TAG" --prerelease --target ${{ github.sha }} --title "$TAG" --notes "walios-node crypto.wasm (OpenSSL 3.0.16, wasi-sdk 25)" ../ncw/crypto.wasm ../ncw/crypto.wasm.gz
