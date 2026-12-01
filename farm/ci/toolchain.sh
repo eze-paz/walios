@@ -21,7 +21,10 @@ XTAG=${3:-toolchain-2026-10-31}
 #  - _start ends in exit(): stdio is flushed when main returns (piped output was lost)
 #  - syscall() answers ENOSYS without printing "Invalid syscall var call" to stdout
 #  - -D__WALI_ASYNCIFY_FORK gives musl's real fork() (farm/ci/asyncify-fork.txt)
-S32TAG=${WALI_SYSROOT32_TAG:-toolchain-2026-11-04-s}
+#  - pthread_getattr_np reports the main thread's real stack, the linker's shadow stack
+#    [__stack_low, __stack_high) (toolchain-2026-12-01-sb, workflow sysroot32-stack on branch
+#    stack-bounds): musl probed pages below the auxv, unrelated memory on wasm
+S32TAG=${WALI_SYSROOT32_TAG:-toolchain-2026-12-01-sb}
 ABI=${WALI_ABI:-ilp32}
 TGT=--target=wasm32-unknown-linux-muslwali
 [ "$ABI" = ilp32 ] && TGT="$TGT -Xclang -triple -Xclang wasm32-unknown-linux-musl -fno-pic"
