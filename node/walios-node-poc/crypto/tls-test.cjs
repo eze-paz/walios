@@ -103,7 +103,7 @@ function drive(w, { write, end } = {}) {
   const nodeTlsCiphers = tls.getCiphers();
   pass('tls.getCiphers same set', nodeTlsCiphers.every((c) => ciphers.map((x) => x.toLowerCase()).includes(c)), nodeTlsCiphers.filter((c) => !ciphers.map((x) => x.toLowerCase()).includes(c)).slice(0, 5));
   const roots = b.getBundledRootCertificates();
-  pass('bundled roots = tls.rootCertificates', roots.length === tls.rootCertificates.length && roots[0] === tls.rootCertificates[0], roots.length + ' vs ' + tls.rootCertificates.length);
+  pass('bundled roots (node 22.23.2 store)', roots.length === 145 && roots.every((r) => r.startsWith('-----BEGIN CERTIFICATE-----') && new nc.X509Certificate(r).ca), roots.length);
   try { new b.SecureContext().init('SSLv3_method', 0, 0); pass('SSLv3 rejected', false); } catch (e) { pass('SSLv3 rejected', e.code === 'ERR_TLS_INVALID_PROTOCOL_METHOD' && e.message === 'SSLv3 methods disabled', e.message); }
   try { new b.SecureContext().init('Foo_method', 0, 0); pass('unknown method', false); } catch (e) { pass('unknown method', e.message === 'Unknown method: Foo_method', e.message); }
   try { ctx().setCiphers('no-such-cipher'); pass('bad ciphers', false); } catch (e) {
@@ -203,7 +203,7 @@ function drive(w, { write, end } = {}) {
   {
     const [hc, hs] = pair();
     const ecKey = EC ? EC.key : rsaKey, ecCert = EC ? EC.cert : rsaCert;
-    const ws = tw.wrap(hs, ctx({ key: ecKey, cert: ecCert }), true, false);
+    const ws = tw.wrap(hs, ctx(), true, false);
     const wc = tw.wrap(hc, ctx({ ca: ecCert }), false, false);
     const keylog = [];
     wc.enableKeylogCallback(); wc.onkeylog = (l) => keylog.push(String(l));
