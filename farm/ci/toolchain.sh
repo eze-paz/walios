@@ -55,11 +55,13 @@ fi
 # GOROOT -- the patched toolchain's Linux tools (bin, pkg/tool/linux_amd64) and the
 # linux/wasm std (pkg/linux_wasm) it built. Recipes' build() runs GOOS=linux GOARCH=wasm.
 if [ ! -x goroot/bin/go ]; then
-  # Newest go-walios tag via the releases atom feed: api.github.com is rate-limited to
-  # 60/hr per IP and runner IPs are shared (R108's canary died here on a 403). The atom
-  # feed is a plain CDN page with no such limit. sort -uV: newest tag wins.
-  GT=$(curl -sSfL --retry 5 --retry-delay 10 https://github.com/eze-paz/walios/releases.atom |
-       grep -o 'go-walios-[0-9]*' | sort -uV | tail -1 | grep -o '[0-9]*$')
+  # Newest go-walios tag from the repo's tags (git protocol): api.github.com is rate-limited
+  # to 60/hr per IP and runner IPs are shared (R108's canary died here on a 403), and the
+  # releases atom feed used before lists only the 10 newest releases -- other workflows'
+  # releases pushed go-walios out of it, grep found nothing and pipefail ended this script
+  # silently on every cache miss (2026-12-01). sort -uV: newest tag wins; no tag is a warning.
+  GT=$(git ls-remote --tags --refs https://github.com/eze-paz/walios 'go-walios-*' 2>/dev/null |
+       grep -o 'go-walios-[0-9]*$' | sort -uV | tail -1 | grep -o '[0-9]*$' || true)
   if [ -n "$GT" ]; then
     fetch $REL/go-walios-$GT/go-walios-goroot-linux-amd64.tar.gz goroot.tgz
     mkdir goroot && tar xzf goroot.tgz -C goroot && rm goroot.tgz
