@@ -152,15 +152,6 @@ jobs:
             cat "out/$p.json"
             echo "::endgroup::"
           done
-      # One annotation per chunk with each package's status: readable without a token while the
-      # run is going, so a poller can compare against an earlier index before the run ends.
-      - name: Statuses (annotation)
-        if: always()
-        run: |
-          node -e '
-            const fs = require("fs"), rows = [];
-            for (const f of fs.existsSync("out") ? fs.readdirSync("out") : []) if (f.endsWith(".json")) { try { const j = JSON.parse(fs.readFileSync("out/" + f, "utf8")); rows.push(j.pkg + ":" + j.status); } catch {} }
-            console.log(`::notice title=farm wave ${process.argv[1]}::${rows.sort().join(" ")}`);' "${{ inputs.wave }}"
       - name: Artifact name
         id: n
         run: echo "id=w${{ inputs.wave }}-$(echo '${{ matrix.chunk }}' | md5sum | cut -c1-10)" >> "$GITHUB_OUTPUT"
@@ -168,3 +159,20 @@ jobs:
         with: { name: 'res-${{ steps.n.outputs.id }}', path: 'out/*', if-no-files-found: ignore, retention-days: 7 }
       - uses: actions/upload-artifact@v4
         with: { name: 'ov-${{ steps.n.outputs.id }}', path: 'out/*.overlay.tar.gz', if-no-files-found: ignore, retention-days: 7 }
+
+  # One annotation per WAVE with every package's status: readable without a token while the run
+  # is going (a poller compares it with an earlier index), and one per wave keeps a poller inside
+  # the API's anonymous rate limit (a chunk each would be hundreds of calls).
+  statuses:
+    needs: build
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { pattern: 'res-w${{ inputs.wave }}-*', path: res, merge-multiple: true }
+      - run: |
+          node -e '
+            const fs = require("fs"), rows = [];
+            for (const f of fs.existsSync("res") ? fs.readdirSync("res") : []) if (f.endsWith(".json")) { try { const j = JSON.parse(fs.readFileSync("res/" + f, "utf8")); if (j.pkg) rows.push(j.pkg + ":" + j.status); } catch {} }
+            console.log(`::notice title=farm wave ${process.argv[1]}::${rows.sort().join(" ")}`);' "${{ inputs.wave }}"
