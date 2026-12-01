@@ -28,9 +28,13 @@ git -C "$M" checkout -q -f 243ec00c3ffb910375db487d7eb24ea76d1e2c9f
 git -C "$M" clean -qfdx
 # walios' libc changes, as WALI's sysroot has them (eze-paz/walios musl-patches): real
 # setjmp/longjmp over wasm-EH (src/setjmp/wasm32/rt.c), fork()/vfork() as macros over the
-# vfork protocol (__wali_fork.c), execve/_Exit returning to the fork site, SSIZE_MAX.
+# vfork protocol (__wali_fork.c), execve/_Exit returning to the fork site, SSIZE_MAX,
+# pthread_getattr_np's main-thread stack = the linker's shadow stack (src/thread/wasm32).
+# Inside a walios checkout (runtimes/sysroot32 here) its own musl-patches are used, so a branch
+# builds its own libc changes; elsewhere (sandpie's copy of this recipe) main's are cloned.
 P=$W/walios-patches
-if [ ! -d "$P/musl-patches" ]; then
+if [ -d "$HERE/../../musl-patches/src" ]; then P=$(cd "$HERE/../.." && pwd)
+elif [ ! -d "$P/musl-patches" ]; then
   git clone -q --depth 1 --filter=blob:none --sparse https://github.com/eze-paz/walios.git "$P"
   git -C "$P" sparse-checkout set musl-patches
 fi

@@ -1,0 +1,65 @@
+# Branch-only (stack-bounds): the ILP32 sysroot (runtimes/sysroot32/build.sh, this checkout's
+# musl-patches) with pthread_getattr_np reporting the main thread's real stack -- wasm-ld's
+# shadow stack [__stack_low, __stack_high) -- published as prerelease toolchain-2026-12-01-sb =
+# toolchain-2026-11-04-s's assets with only wali32-sysroot.tar.gz replaced. Then the farm
+# toolchain is set up on it (WALI_SYSROOT32_TAG) and runtimes/sysroot32/stackprobe.c is built
+# with it, run on the runner (host/host.js) and attached to the release for the walios rig.
+name: sysroot32-stack
+on:
+  push:
+    branches: [stack-bounds]
+    paths: ['runtimes/sysroot32/**', 'musl-patches/**', '.github/workflows/sysroot32-stack.yml']
+permissions:
+  contents: write
+concurrency:
+  group: sysroot32-stack
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      W: /home/runner/w32
+      OLD: toolchain-2026-11-04-s
+      NEW: toolchain-2026-12-01-sb
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL && df -h / | tail -1
+      - name: Host tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq cmake ninja-build python3 perl make >/dev/null
+      - name: LLVM 22.1.3 + WALI's 64-bit sysroot (for libclang_rt.builtins.a)
+        run: |
+          mkdir -p ../wr && cd ../wr
+          curl -fsSL --retry 6 --retry-all-errors -o llvm.tar.xz https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.3/LLVM-22.1.3-Linux-X64.tar.xz
+          tar xJf llvm.tar.xz && rm llvm.tar.xz
+          mkdir -p sysroot && curl -fsSL --retry 6 --retry-all-errors https://github.com/eze-paz/walios/releases/download/pkgs-2026-10-31/wali-sysroot.tar.gz | tar xz -C sysroot
+      - name: Build the ILP32 sysroot
+        run: LLVM=$GITHUB_WORKSPACE/../wr/LLVM-22.1.3-Linux-X64 OLD_SYSROOT=$GITHUB_WORKSPACE/../wr/sysroot bash runtimes/sysroot32/build.sh "$W"
+      - name: libc.a's pthread_getattr_np uses the linker's stack bounds
+        run: |
+          NM=$GITHUB_WORKSPACE/../wr/LLVM-22.1.3-Linux-X64/bin/llvm-nm
+          $NM -A "$W/sysroot/lib/libc.a" 2>/dev/null | grep -E 'pthread_getattr_np' | head
+          $NM -A "$W/sysroot/lib/libc.a" 2>/dev/null | grep -E 'pthread_getattr_np.*: +U __stack_(low|high)' | wc -l | grep -q 2
+          ! grep -a -c 'Invalid syscall var call' "$W/sysroot/lib/libc.a"
+          grep -q "__WALI_ASYNCIFY_FORK" "$W/sysroot/include/unistd.h"
+          ls -la "$W/wali32-sysroot.tar.gz"
+      - name: Publish ${{ env.NEW }} (old assets + this sysroot)
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          mkdir -p ../rel && cd ../rel
+          gh release download "$OLD" -R "$GITHUB_REPOSITORY" -D .
+          cp -f "$W/wali32-sysroot.tar.gz" ./wali32-sysroot.tar.gz
+          gh release delete "$NEW" -R "$GITHUB_REPOSITORY" -y 2>/dev/null || true
+          gh release create "$NEW" -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+            --title "$NEW" --notes "toolchain-2026-11-04-s with the ILP32 sysroot's pthread_getattr_np reporting the main thread's real stack (wasm-ld __stack_low/__stack_high; musl's auxv probe measured unrelated memory on wasm). Branch stack-bounds." ./*
+      - name: Farm toolchain on the new sysroot + stackprobe
+        run: |
+          WALI_SYSROOT32_TAG=$NEW bash farm/ci/toolchain.sh "$RUNNER_TEMP/tc"
+          source "$RUNNER_TEMP/tc/env.sh"
+          $CC -O2 -pthread runtimes/sysroot32/stackprobe.c -o stackprobe.wasm
+          ls -la stackprobe.wasm
+          WALI_HOST_ENV=1 timeout 60 node host/host.js stackprobe.wasm || echo "host.js run exited $?"
+      - name: Attach stackprobe.wasm
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release upload "$NEW" -R "$GITHUB_REPOSITORY" --clobber stackprobe.wasm
