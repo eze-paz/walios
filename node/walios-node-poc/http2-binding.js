@@ -162,22 +162,32 @@ function makeHttp2Binding(realm, deps) {
       }, processTimers);
     };
   }
-  // the fallback is a microtask: after the current callback (node: the check phase follows the
-  // callback and its ticks), before the platform timers that poll sockets (node: the poll phase)
+  // the fallback is a platform task (a MessageChannel message: after the current callback, its
+  // ticks and microtasks -- node's check phase -- and ahead of the timers that poll sockets)
+  let nativeChannel = null;
+  function nativeTask() {
+    nativeArmed = false;
+    const pending = realm.pending;
+    try {
+      drainTicks();
+      asNative(runNatives);
+    } finally { if (pending) pending.n--; }
+  }
   function setImmediateNative(fn) {
     nativeQ.push(fn);
     if (nativeArmed) return;
     nativeArmed = true;
     const pending = realm.pending;
     if (pending) pending.n++;
-    queueMicrotask(() => {
-      nativeArmed = false;
-      try {
-        drainTicks();
-        asNative(runNatives);
-      } finally { if (pending) pending.n--; }
-    });
+    if (nativeChannel === null && typeof MessageChannel === 'function') {
+      nativeChannel = new MessageChannel();
+      nativeChannel.port1.onmessage = nativeTask;
+      if (nativeChannel.port1.unref) nativeChannel.port1.unref();
+    }
+    if (nativeChannel) nativeChannel.port2.postMessage(0);
+    else (globalThis.__waliosPlatformTimers || globalThis).setTimeout(nativeTask, 0);
   }
+
 
 
   // ---- http2.wasm, on first use ----
@@ -612,7 +622,10 @@ function makeHttp2Binding(realm, deps) {
       const desc = Object.getOwnPropertyDescriptor(stream, 'onread');
       let shadow = desc && 'value' in desc ? desc.value : (desc && desc.get ? desc.get.call(stream) : undefined);
       const self = this;
-      const fromJS = typeof stream.getProviderType === 'function' && stream.getProviderType() === 27;   // JSSTREAM
+      // reads from a JSStream come from JS (nested); from tls-wrap.js they arrive inside its
+      // ClearOut cycle, where draining ticks would re-enter it -- both stay nested here
+      const pt = typeof stream.getProviderType === 'function' ? stream.getProviderType() : 0;
+      const fromJS = pt === 27 || pt === 39;   // JSSTREAM, TLSWRAP
       const h2Onread = function onHttp2UnderlyingRead(buf) {
         if (!fromJS && !outerScope) return asNative(() => h2Onread.call(this, buf));
         const n = SBS[kReadBytesOrError];
@@ -709,7 +722,7 @@ function makeHttp2Binding(realm, deps) {
     // ---- writing ----
     maybeScheduleWrite() {
       D('sched', this._type);
-      if (!this._s) return;
+      if (!this._s || this._destroyed) return;   // SendPendingData would do nothing
       if (X.nghttp2_session_want_write(this._ng)) {
         this._flags |= S_WRITE_SCHEDULED;
         setImmediateNative(() => {
@@ -792,7 +805,8 @@ function makeHttp2Binding(realm, deps) {
     _writeUnderlying(bufs, total) {
       const stream = this._stream;
       const self = this;
-      const native = !(typeof stream.getProviderType === 'function' && stream.getProviderType() === 27);
+      const ptw = typeof stream.getProviderType === 'function' ? stream.getProviderType() : 0;
+      const native = ptw !== 27 && ptw !== 39;   // not JSSTREAM / TLSWRAP (see _attach)
       const req = { handle: stream, oncomplete(status) { if (native) asNative(() => self.onStreamAfterWrite(status)); else self.onStreamAfterWrite(status); } };
       let err;
       try {
