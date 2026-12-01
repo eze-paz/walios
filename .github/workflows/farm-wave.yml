@@ -152,6 +152,15 @@ jobs:
             cat "out/$p.json"
             echo "::endgroup::"
           done
+      # One annotation per chunk with each package's status: readable without a token while the
+      # run is going, so a poller can compare against an earlier index before the run ends.
+      - name: Statuses (annotation)
+        if: always()
+        run: |
+          node -e '
+            const fs = require("fs"), rows = [];
+            for (const f of fs.existsSync("out") ? fs.readdirSync("out") : []) if (f.endsWith(".json")) { try { const j = JSON.parse(fs.readFileSync("out/" + f, "utf8")); rows.push(j.pkg + ":" + j.status); } catch {} }
+            console.log(`::notice title=farm wave ${process.argv[1]}::${rows.sort().join(" ")}`);' "${{ inputs.wave }}"
       - name: Artifact name
         id: n
         run: echo "id=w${{ inputs.wave }}-$(echo '${{ matrix.chunk }}' | md5sum | cut -c1-10)" >> "$GITHUB_OUTPUT"
