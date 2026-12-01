@@ -125,6 +125,7 @@ class Machine {
     const P = this.phys, dv = new DataView(P.buffer, P.byteOffset, P.byteLength);
     // GDT: 0 null, 1 code0, 2 data0, 3 code3, 4 data3, 6..8 TLS
     const desc = (i, base, limit, access, flags) => {
+      this.refresh(); const P = this.phys, dv = new DataView(P.buffer, P.byteOffset, P.byteLength);
       const o = P_GDT + i * 8;
       dv.setUint16(o, limit & 0xFFFF, true); dv.setUint16(o + 2, base & 0xFFFF, true); P[o + 4] = (base >>> 16) & 0xFF;
       P[o + 5] = access; P[o + 6] = ((limit >>> 16) & 0xF) | (flags << 4); P[o + 7] = (base >>> 24) & 0xFF;
@@ -154,7 +155,7 @@ class Machine {
       if (!ERRCODE_VECS.has(v)) { P[k++] = 0x6A; P[k++] = 0; }
       P[k++] = 0x68; dv.setUint32(k, v, true); k += 4;        // push imm32 v
       P[k] = 0xE9; dv.setInt32(k + 1, tail - (k + 5), true); k += 5;   // jmp rel32
-      gate(v, va, v === 0x80 ? 3 : 0);
+      gate(v, va, (v === 0x80 || v === 3 || v === 4) ? 3 : 0);   // int3/into may be raised from user mode
       off += 16;
     }
     // page directory: the top 4MB -> page table P_PT0, which maps K_BASE.. to our low frames
@@ -203,7 +204,7 @@ class Machine {
     this.desc(entry, base >>> 0, limit, 0xF2, flags);
   }
   loadGs(sel) {
-    const P = this.phys, i = sel >> 3, o = P_GDT + i * 8;
+    this.refresh(); const P = this.phys, i = sel >> 3, o = P_GDT + i * 8;
     const base = (P[o + 2] | (P[o + 3] << 8) | (P[o + 4] << 16) | (P[o + 7] << 24)) >>> 0;
     let limit = (P[o] | (P[o + 1] << 8) | ((P[o + 6] & 0xF) << 16)) >>> 0;
     if (P[o + 6] & 0x80) limit = ((limit << 12) | 0xFFF) >>> 0;
@@ -231,6 +232,7 @@ class Machine {
   // run until a trap (returns true) or the time slice ends (false)
   run() {
     this.ex.main_loop();
+    if (this.memory.buffer !== this._buf) this.refresh();
     if (this.trapPending) { this.refresh(); this.trapPending = false; this.i32[G.in_hlt >> 2] = 0; return true; }
     if (this.i32[G.in_hlt >> 2] & 0xFF) { this.refresh(); this.i32[G.in_hlt >> 2] = 0; return 'hlt'; }
     return false;
@@ -355,6 +357,19 @@ class Mem {
     const vp = va >>> 12;
     if (this.frameOf[vp]) { this.setPte(vp, this.frameOf[vp], x.prot); this.flush(); return true; }   // (prot was raised since)
     this.stats.faults++;
+    if (x.file && (x.flags & 1) && !(x.flags & 0x20) && x.file.pages) {
+      // MAP_SHARED: every mapping of the file shares one frame per file page (shm, memfd)
+      const idx = (x.foff + (((vp << 12) >>> 0) - x.s)) / PAGE;
+      let f = x.file.pages.get(idx);
+      if (!f) {
+        f = this.allocFrame();   // the page cache's own reference
+        const data = x.file.read(idx * PAGE, PAGE);
+        if (data && data.length) this.m.phys.set(data, f << 12);
+        x.file.pages.set(idx, f);
+      }
+      this.refcnt[f]++; this.frameOf[vp] = f; this.setPte(vp, f, x.prot);
+      return true;
+    }
     if (x.file && !(x.flags & 0x20)) {
       // file-backed: fault around (up to 16 pages within the vma), one read
       let n = 1; const lim = Math.min(16, (x.e >>> 12) - vp);
@@ -368,6 +383,12 @@ class Mem {
         if (data && a < data.length) this.m.phys.set(data.subarray(a, Math.min(a + PAGE, data.length)), f << 12);
         this.setPte(vp + i, f, x.prot);
       }
+      // debug breakpoints (X86_BREAK=path-suffix+hexoff): an int3 in the page as it arrives
+      if (this.breaks) for (const b of this.breaks) {
+        if (!x.file.path || !x.file.path.endsWith(b.file)) continue;
+        const va = x.s + (b.off - x.foff); if (va < (vp << 12) >>> 0 || va >= ((vp + n) << 12) >>> 0 || va >= x.e) continue;
+        const pa = (this.frameOf[va >>> 12] << 12) | (va & 0xFFF); b.orig = this.m.phys[pa]; b.va = va; this.m.phys[pa] = 0xCC;
+      }
     } else {
       const f = this.allocFrame(); this.frameOf[vp] = f; this.setPte(vp, f, x.prot);
     }
@@ -377,7 +398,7 @@ class Mem {
   phys(va, write) {
     const vp = va >>> 12;
     let f = this.frameOf[vp];
-    if (!f || (write && !(this.findVma(va) || {}).prot & PROT_WRITE)) { if (!this.fault(va, write)) return -1; f = this.frameOf[vp]; }
+    if (!f || (write && !((this.findVma(va) || {}).prot & PROT_WRITE))) { if (!this.fault(va, write)) return -1; f = this.frameOf[vp]; }
     return (f << 12) | (va & 0xFFF);
   }
   // copy guest bytes out (to a Uint8Array)
@@ -448,7 +469,7 @@ function loadElfImage(mem, file, baseHint) {
   for (const p of loads) {
     const prot = ((p.flags & 4) ? PROT_READ : 0) | ((p.flags & 2) ? PROT_WRITE : 0) | ((p.flags & 1) ? PROT_EXEC : 0);
     const s = trunc(p.va + bias), fend = p.va + bias + p.filesz, mend = roundUp(p.va + bias + p.memsz);
-    const fileEndPage = roundUp(fend);
+    const fileEndPage = p.filesz ? roundUp(fend) : s;   // (a filesz-0 segment is all bss, from its first page)
     if (p.filesz) mem.map(s, fileEndPage - s, prot, 0x2, file, p.off - ((p.va + bias) - s), 'elf');
     if (mend > fileEndPage) mem.map(fileEndPage, mend - fileEndPage, prot, 0x22, null, 0, 'bss');
     // zero the tail of the last file page past filesz (it holds the next section's file bytes)

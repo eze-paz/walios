@@ -111,7 +111,9 @@ self.onmessage = async (ev) => {
     const t1 = performance.now();
     const M = await new self.X86.Machine({ log: warn }).init(mod, mem);
     M.setupCpu();
-    const P = new self.X86SYS.Proc(M, B, { log: warn, trace: traceOn, stats: statsOn });
+    const P = new self.X86SYS.Proc(M, B, { log: warn, trace: traceOn, stats: statsOn, verify: env.includes('X86_VERIFY=1') });
+    const brk = env.find((e) => e.startsWith('X86_BREAK='));
+    if (brk) P.mem.breaks = brk.slice(10).split(',').map((x) => { const i = x.lastIndexOf('+'); return { file: x.slice(0, i), off: parseInt(x.slice(i + 1), 16) }; });
     P.exec(path, gargv, env);
     const t2 = performance.now();
     code = await P.run();

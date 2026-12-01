@@ -91,6 +91,10 @@ class Proc {
   // path: the walios path; argv/envp: arrays of strings
   exec(path, argv, envp) {
     const t0 = monoMs();
+    this.exePath = path;
+    { // POSIX shared memory lives in /dev/shm (chromium creates its shared regions there)
+      this.a0(); const p = this.alloc(16), b = te.encode('/dev/shm'); this.bu8().set(b, p); this.bu8()[p + b.length] = 0;
+      this.call('SYS_mkdirat', -100, p, 0o1777); }
     const exeF = this.openFile(path); if (typeof exeF === 'number') throw new Error(path + ': cannot open (errno ' + -exeF + ')');
     const exe = X.loadElfImage(this.mem, exeF, 0x56555000);
     let interp = null;
@@ -124,15 +128,29 @@ class Proc {
     return this.fileOfFd(fd, true, path);
   }
   fileOfFd(fd, own, path) {
+    // one parked fd per file (dev, ino, size, mtime): ld.so maps every library 4-5 times
+    this.a0(); const st = this.alloc(144);
+    if (this.call('SYS_fstat', fd, st) < 0) return -E.BADF;
+    const d = this.bdv();
+    const key = d.getBigUint64(st, true) + ':' + d.getBigUint64(st + 8, true) + ':' + d.getBigInt64(st + 48, true) + ':' + d.getBigInt64(st + 88, true) + ':' + d.getBigInt64(st + 96, true);
+    const size = Number(d.getBigInt64(st + 48, true));
+    if (!this.fileCache) this.fileCache = new Map();
+    const hit = this.fileCache.get(key);
+    if (hit) { if (own) this.call('SYS_close', fd); return hit; }
     let hi = this.call('SYS_fcntl', fd, 1030 /*F_DUPFD_CLOEXEC*/, 900);
     if (hi < 0) hi = fd; else if (own) this.call('SYS_close', fd);
-    this.a0(); const st = this.alloc(144);
-    this.call('SYS_fstat', hi, st);
-    const size = Number(this.bdv().getBigInt64(st + 48, true));
-    const self = this; let refs = 0;
-    return {
-      fd: hi, size, path,
-      retain() { refs++; },
+    if (!path) {
+      const lp = this.alloc(32), b = te.encode('/proc/self/fd/' + hi); this.bu8().set(b, lp); this.bu8()[lp + b.length] = 0;
+      const out = this.alloc(512); const n = this.call('SYS_readlinkat', -100, lp, out, 511);
+      path = n > 0 ? td.decode(this.bu8().slice(out, out + n)) : 'fd' + fd;
+    }
+    const self = this;
+    if (!this.pageCache) this.pageCache = new Map();
+    const idKey = d.getBigUint64(st, true) + ':' + d.getBigUint64(st + 8, true);
+    if (!this.pageCache.has(idKey)) this.pageCache.set(idKey, new Map());
+    const f = {
+      fd: hi, size, path, pages: this.pageCache.get(idKey),
+      retain() {},
       read(off, len) {
         len = Math.max(0, Math.min(len, size - off));
         const out = new Uint8Array(len); let k = 0;
@@ -146,6 +164,8 @@ class Proc {
         return out.subarray(0, k);
       },
     };
+    this.fileCache.set(key, f);
+    return f;
   }
 
   // ======== run loop ========
@@ -158,7 +178,9 @@ class Proc {
       if (r === true) this.trap();
       else if (r === 'hlt') { this.log('[x86] cpu halted at ' + m.eip.toString(16)); this.fatal(SIGNUM.SIGILL); }
       const now = monoMs();
-      if (this.threads.length > 1 && now - sliceStart >= this.slice) { this.preempt(); sliceStart = monoMs(); }
+      // never switch threads while the CPU is inside a trap stub (ring 0, between the
+      // interrupt and its `out`): that state is half kernel and the trap frame is shared
+      if (this.threads.length > 1 && now - sliceStart >= this.slice && m.u8[X.G.cpl] === 3) { this.preempt(); sliceStart = monoMs(); }
       if (now - lastYield >= 20 || (m.jitPending && now - lastYield >= 4)) { await this.yieldLoop(); lastYield = monoMs(); }
     }
     return this.exitCode;
@@ -179,11 +201,27 @@ class Proc {
       this.dumpRegs();
       this.fatal(SIGNUM.SIGSEGV); return;
     }
+    if (f.vec === 3 && mem.breaks) {
+      const b = mem.breaks.find((x) => x.va === ((f.eip - 1) >>> 0));
+      if (b) {
+        b.hits = (b.hits || 0) + 1;
+        const esp = m.reg(ESP) >>> 0, args = [1, 2, 3, 4].map((k) => (mem.r32(esp + 4 * k) >>> 0));
+        if (b.hits <= 40) this.log(`[x86] break ${b.file}+${b.off.toString(16)} #${b.hits} tid=${this.cur.tid} ret=${this.where(mem.r32(esp) >>> 0)} args=${args.map((a) => a.toString(16)).join(',')} a0 in ${this.where(args[0])}`);
+        if (b.orig !== 0x55) { this.log('[x86] breakpoint needs a push ebp at the target'); this.fatal(5); return; }
+        m.setReg(ESP, esp - 4); mem.w32(esp - 4, m.reg(EBP)); m.eip = (f.eip) >>> 0;   // emulate the replaced push ebp
+        return;
+      }
+    }
     const code = mem.read(f.eip, 16) || new Uint8Array(0);
     const names = { 0: 'SIGFPE (#DE divide error)', 6: 'SIGILL (#UD invalid opcode)', 13: 'SIGSEGV (#GP)', 7: 'SIGFPE (#NM)', 16: 'SIGFPE (#MF)', 19: 'SIGFPE (#XM SIMD)', 3: 'SIGTRAP (int3)' };
     this.log(`[x86] ${names[f.vec] || 'exception ' + f.vec} err=${f.err} at eip=0x${f.eip.toString(16)} bytes=${[...code].map((x) => x.toString(16).padStart(2, '0')).join(' ')}`);
     this.dumpRegs();
     this.fatal(f.vec === 0 || f.vec === 16 || f.vec === 19 ? SIGNUM.SIGFPE : f.vec === 6 ? SIGNUM.SIGILL : f.vec === 3 ? SIGNUM.SIGTRAP : SIGNUM.SIGSEGV);
+  }
+  where(va) {
+    const x = this.mem.findVma(va >>> 0); if (!x) return '?';
+    if (x.file) return (x.file.path || 'file') + '+0x' + (x.foff + (va - x.s)).toString(16);
+    return x.name + '+0x' + (va - x.s).toString(16);
   }
   dumpRegs() {
     const m = this.m, r = ['eax', 'ecx', 'edx', 'ebx', 'esp', 'ebp', 'esi', 'edi'].map((n, i) => n + '=' + (m.reg(i) >>> 0).toString(16));
@@ -191,11 +229,56 @@ class Proc {
     // a short backtrace via ebp
     let bp = m.reg(EBP) >>> 0; const bt = [];
     for (let i = 0; i < 12 && bp; i++) { const ret = this.mem.r32(bp + 4), nb = this.mem.r32(bp); if (ret === undefined || nb === undefined) break; bt.push((ret >>> 0).toString(16)); if ((nb >>> 0) <= bp) break; bp = nb >>> 0; }
-    if (bt.length) this.log('[x86]   bt: ' + bt.join(' '));
+    if (bt.length) this.log('[x86]   bt: ' + bt.map((h) => this.where(parseInt(h, 16))).join(' '));
+    this.log('[x86]   eip in ' + this.where(m.eip) + ' esp in ' + this.where(m.reg(ESP)));
+    { const x = this.mem.findVma(m.eip); const g = this.mem.read(m.eip, 16);
+      if (x && x.file && g) { const f = x.file.read(x.foff + (m.eip - x.s), 16); const hex = (b) => [...b].map((c) => c.toString(16).padStart(2, '0')).join(' ');
+        this.log('[x86]   code guest ' + hex(g) + (hex(g) === hex(f) ? ' (= file)' : ' != file ' + hex(f))); } }
   }
   trapReturn() {}   // (the machine is already in user state: see trap())
+  // debug: every present page of a read-only file mapping must equal the file
+  verifyFilePages() {
+    const mem = this.mem; let bad = 0, checked = 0;
+    for (const x of mem.vmas) {
+      if (!x.file || (x.prot & PROT_WRITE)) continue;
+      for (let va = x.s; va < x.e; va += PAGE) {
+        const f = mem.frameOf[va >>> 12]; if (!f) continue;
+        const want = x.file.read(x.foff + (va - x.s), PAGE); const got = this.m.phys.subarray(f << 12, (f << 12) + PAGE);
+        checked++;
+        for (let i = 0; i < PAGE; i++) { const w = i < want.length ? want[i] : 0; if (got[i] !== w) { bad++; if (bad <= 12) this.log(`[x86] verify: ${x.file.path}+0x${(x.foff + (va - x.s) + i).toString(16)} va=0x${(va + i).toString(16)} guest=${got[i].toString(16)} file=${w.toString(16)} prot=${x.prot}`); break; } }
+      }
+    }
+    this.log(`[x86] verify: ${checked} read-only file pages, ${bad} differ`);
+    // frame ownership: each frame mapped by at most one page, never while free; PTEs agree
+    const owner = new Map(); let alias = 0, freeMapped = 0, pteBad = 0;
+    const free = new Set(mem.freeFrames);
+    for (let vp = 0; vp < (1 << 20); vp++) {
+      const f = mem.frameOf[vp]; if (!f) continue;
+      if (owner.has(f)) { alias++; if (alias <= 8) this.log(`[x86] verify: frame ${f.toString(16)} mapped at ${(owner.get(f) << 12 >>> 0).toString(16)} AND ${(vp << 12 >>> 0).toString(16)} (${this.where(vp << 12 >>> 0)})`); }
+      else owner.set(f, vp);
+      if (free.has(f)) { freeMapped++; if (freeMapped <= 8) this.log(`[x86] verify: frame ${f.toString(16)} at ${(vp << 12 >>> 0).toString(16)} is on the free list`); }
+      const pt = this.m.ptOf[vp >>> 10];
+      const e = pt ? this.m.phys32[(pt >> 2) + (vp & 1023)] : 0;
+      if ((e & 1) && (e >>> 12) !== f) { pteBad++; if (pteBad <= 8) this.log(`[x86] verify: PTE of ${(vp << 12 >>> 0).toString(16)} -> ${(e >>> 12).toString(16)}, frameOf says ${f.toString(16)}`); }
+    }
+    for (const pt of this.m.ptOf) if (pt && owner.has(pt >>> 12)) this.log(`[x86] verify: page-table frame ${(pt >>> 12).toString(16)} is also mapped as data`);
+    // glibc's link maps (ld.so 2.41 i386: _r_debug at +0x367cc; link_map offsets from _dl_addr)
+    const ld = mem.vmas.find((x) => x.file && /ld-linux\.so\.2$/.test(x.file.path) && x.foff === 0);
+    if (ld) {
+      const r32 = (a) => (mem.r32(a) >>> 0);
+      let l = r32(ld.s + 0x367cc + 4), n = 0;
+      while (l && n++ < 80) {
+        const nameP = r32(l + 4); const nm = nameP ? (this.str(nameP) || '?') : '';
+        const symDyn = r32(l + 0x38), dptr = symDyn ? r32(symDyn + 4) : 0;
+        this.log(`[x86] map ${l.toString(16)} '${nm}' l_addr=${r32(l).toString(16)} symtab_dyn=${symDyn.toString(16)} d_ptr=${dptr.toString(16)} nbuckets=${r32(l + 0x188)} buckets=${r32(l + 0x198).toString(16)} chain0=${r32(l + 0x19c).toString(16)} flags=${(r32(l + 0x1a4) >>> 16 & 0xff).toString(16)}`);
+        l = r32(l + 12);
+      }
+    }
+    this.log(`[x86] verify: ${owner.size} mapped frames, ${alias} aliased, ${freeMapped} free-but-mapped, ${pteBad} PTE mismatches`);
+  }
   fatal(sig) {
     this.log(`[x86] killed by signal ${sig}`);
+    if (this.opts.verify) this.verifyFilePages();
     this.exitSig = sig;
     this.exitAll(128 + sig, sig);
   }
@@ -332,9 +415,14 @@ class Proc {
     this.park({ fds: [[fd, ev]], deadline, retry: true });
     return true;
   }
+  // true = a read/write on fd never waits: O_NONBLOCK, or a regular file / directory
   isNonblock(fd) {
     let v = this.fdNonblock.get(fd);
-    if (v === undefined) { const fl = this.call('SYS_fcntl', fd, 3, 0); v = fl >= 0 && !!(fl & 0x800); this.fdNonblock.set(fd, v); }
+    if (v === undefined) {
+      const fl = this.call('SYS_fcntl', fd, 3, 0); v = fl >= 0 && !!(fl & 0x800);
+      if (!v && fl >= 0) { const save = this.top; const st = this.alloc(144); if (this.call('SYS_fstat', fd, st) >= 0) { const mode = this.bdv().getUint32(st + 24, true) & 0o170000; if (mode === 0o100000 || mode === 0o040000) v = true; } this.top = save; }
+      this.fdNonblock.set(fd, v);
+    }
     return v;
   }
   newThread(tid) { const t = new Thread(tid); this.threads.push(t); return t; }
@@ -719,6 +807,25 @@ function futex(p, uaddr, op, val, tmo, uaddr2, val3, t64) {
       if (c) n += p.futexWake(U(uaddr2), U(tmo));
       return n;
     }
+    case 6: case 8: {   // LOCK_PI, TRYLOCK_PI: the word holds the owner's tid (| FUTEX_WAITERS)
+      const cur = p.mem.r32(uaddr); if (cur === undefined) return -E.FAULT;
+      const tid = p.cur.tid;
+      if ((cur & 0x3FFFFFFF) === 0) { p.mem.w32(uaddr, tid | (cur & 0x80000000)); return 0; }
+      if ((cur & 0x3FFFFFFF) === tid) return -35;   // EDEADLK
+      if (cmd === 8) return -E.AGAIN;
+      p.mem.w32(uaddr, cur | 0x80000000);
+      let deadline; if (tmo) { const ms = tsToMs(p, U(tmo), t64); if (ms === null) return -E.FAULT; deadline = ms - nowEpochMs() + monoMs(); }
+      return p.park({ futex: uaddr, pi: true, deadline });
+    }
+    case 7: {   // UNLOCK_PI: hand the lock to the first waiter
+      const cur = p.mem.r32(uaddr); if (cur === undefined) return -E.FAULT;
+      if ((cur & 0x3FFFFFFF) !== p.cur.tid) return -E.PERM;
+      const ws = p.threads.filter((t) => t.state === 'wait' && t.wait.futex === uaddr && t.wait.pi);
+      if (!ws.length) { p.mem.w32(uaddr, 0); return 0; }
+      p.mem.w32(uaddr, ws[0].tid | (ws.length > 1 ? 0x80000000 : 0));
+      p.wake(ws[0], 0);
+      return 0;
+    }
     default: p.log('[x86] futex op ' + op + ' unsupported'); return -E.NOSYS;
   }
 }
@@ -846,8 +953,17 @@ def('getdents64', function (fd, buf, n) { n = Math.min(U(n), 1 << 20); const p =
 def('access', function (path, mode) { const p = this.cinStr(path); if (p < 0) return -E.FAULT; return this.call('SYS_faccessat', -100, p, mode, 0); });
 def('faccessat', atCall('SYS_faccessat'));
 def('faccessat2', atCall('SYS_faccessat2'));
-def('readlink', function (path, buf, n) { const p = this.cinStr(path); if (p < 0) return -E.FAULT; const o = this.alloc(U(n)); const r = this.call('SYS_readlinkat', -100, p, o, U(n)); if (r > 0 && !this.cout(o, U(buf), r)) return -E.FAULT; return r; });
-def('readlinkat', function (dfd, path, buf, n) { const p = this.cinStr(path); if (p < 0) return -E.FAULT; const o = this.alloc(U(n)); const r = this.call('SYS_readlinkat', dfd, p, o, U(n)); if (r > 0 && !this.cout(o, U(buf), r)) return -E.FAULT; return r; });
+// /proc/self/exe is the ELF, not walios' x86-stub (chromium finds icudtl.dat & co next to it)
+function procExe(p, pathVa, buf, n) {
+  const s = p.str(pathVa); if (s === null) return null;
+  if (s !== '/proc/self/exe' && s !== '/proc/' + p.pid + '/exe' && s !== '/proc/thread-self/exe') return null;
+  const b = te.encode(p.exePath || ''); const k = Math.min(b.length, U(n));
+  return p.mem.write(U(buf), b.subarray(0, k)) ? k : -E.FAULT;
+}
+def('readlink', function (path, buf, n) {
+  { const r = procExe(this, U(path), buf, n); if (r !== null) return r; } const p = this.cinStr(path); if (p < 0) return -E.FAULT; const o = this.alloc(U(n)); const r = this.call('SYS_readlinkat', -100, p, o, U(n)); if (r > 0 && !this.cout(o, U(buf), r)) return -E.FAULT; return r; });
+def('readlinkat', function (dfd, path, buf, n) {
+  { const r = procExe(this, U(path), buf, n); if (r !== null) return r; } const p = this.cinStr(path); if (p < 0) return -E.FAULT; const o = this.alloc(U(n)); const r = this.call('SYS_readlinkat', dfd, p, o, U(n)); if (r > 0 && !this.cout(o, U(buf), r)) return -E.FAULT; return r; });
 def('getcwd', function (buf, n) { const o = this.alloc(U(n)); const r = this.call('SYS_getcwd', o, U(n)); if (r < 0) return r; const s = this.bu8().indexOf(0, o) - o + 1; return this.cout(o, U(buf), s) ? s : -E.FAULT; });
 def('chdir', pathCall('SYS_chdir'));
 def('fchdir', function (fd) { return this.call('SYS_fchdir', fd); });

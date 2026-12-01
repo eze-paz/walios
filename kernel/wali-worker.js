@@ -4932,7 +4932,10 @@ class Process {
         // on it forever (every `git push` hung after the ref negotiation).
         const lo = (x) => Number(BigInt.asUintN(32, BigInt(x || 0)));
         if (a[1] === 2) { h.cloexec = !!(lo(a[2]) & 1); return 0n; }     // F_SETFD (FD_CLOEXEC)
-        if (a[1] === 3) return BigInt(2 | (h.nonblock ? 0x800 : 0));
+        // F_GETFL: the real access mode (an O_RDONLY fd said O_RDWR -- chromium CHECKs that its
+        // read-only shared-memory fd really is read-only), plus O_APPEND / O_NONBLOCK
+        if (a[1] === 3) { const acc = h.acc !== undefined ? (h.acc & 3) : (h.end === 'r' ? 0 : h.end === 'w' ? 1 : 2);
+          return BigInt(acc | (h.append ? 0x400 : 0) | (h.nonblock ? 0x800 : 0)); }
         if (a[1] === 4) { h.nonblock = !!(lo(a[2]) & 0x800); return 0n; }
         if (a[1] === 5 || a[1] === 6 || a[1] === 7 || a[1] === 36 || a[1] === 37 || a[1] === 38) return lockTry(S, 'fcntl', [a[0], a[1], a[2]]);
         return 0n; }
