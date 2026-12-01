@@ -174,18 +174,22 @@ let inoSeq = 1000; const dirInos = new Map();
 // every kernel, tab and boot. A per-kernel counter gave the same file 1024 in one tab and 1010
 // in another, and git's index (which stores st_ino) then saw every file as changed in each
 // fresh kernel and re-read them all. 52 bits from two FNV-1a passes, offset past the counter.
-// (Deviation: a rename changes the number; Linux keeps it. Cross-kernel stability won.)
+// A rename keeps the number, as on Linux: the entry carries the old one (f.pino for a file,
+// opfsDirIno for a directory) and the bridge records it for the new name (IN_KEY in
+// opfs-worker.js), so other kernels and the next boot see the same number.
 function pathIno(s) {
   let h1 = 0x811c9dc5, h2 = 0x01000193 ^ 0x5bd1e995;
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2 ^ c, 0x01000193) ^ (h2 >>> 13); }
   return 2 ** 40 + (h1 >>> 0) * 2 ** 12 + ((h2 >>> 0) & 0xfff);
 }
+const opfsDirIno = new Map();   // /root directory path -> the number a rename carried over
 function inoOf(x) {
   if (typeof x === 'string') {
-    if (inOpfs(x)) return pathIno('d:' + opfsRel(x));
+    if (inOpfs(x)) { const v = opfsDirIno.get(x); return v !== undefined ? v : pathIno('d:' + opfsRel(x)); }
     let n = dirInos.get(x); if (!n) dirInos.set(x, n = ++inoSeq); return n;
   }
   if (x.linkIno) return x.linkIno;   // a link() copy on the mount reports its source's inode (OP.LINK)
+  if (x.pino) return x.pino;         // renamed on the mount: the number it had before
   if (x.br !== undefined) return pathIno('f:' + x.br);
   if (!x.ino) x.ino = ++inoSeq; return x.ino;
 }
@@ -420,7 +424,7 @@ function protectedDelete(S, p) {
   }
   return true;
 }
-const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20 };
+const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20, SETOWNER: 21 };
 // ---- bridges without SharedArrayBuffer (in-process engine) ----
 // The OPFS and WISP workers answer over a MessagePort here (sandpie-worker.js wires
 // one when the page has no SAB; the 'opfs-port' / 'wisp-port' messages). The VFS and
@@ -526,7 +530,7 @@ function ffFailed(op, a0, r) {
   post('[host] ' + what + ' ' + (where || 'the workspace') + ' FAILED (' + (ERRNO_NAME[r] || ('errno ' + (-r))) + '): the data was NOT saved\n', 2);
 }
 const OPFS_FF = { [OFS.WRITE]: (a0, a1, a2) => a2, [OFS.TRUNC]: 0, [OFS.CLOSE]: 0, [OFS.UNLINK]: 0, [OFS.MKDIR]: 0,
-                  [OFS.RMDIR]: 0, [OFS.RENAME]: 0, [OFS.RELEASE]: 0, [OFS.SETMODE]: 0, [OFS.UNLOCK]: 0 };
+                  [OFS.RMDIR]: 0, [OFS.RENAME]: 0, [OFS.RELEASE]: 0, [OFS.SETMODE]: 0, [OFS.UNLOCK]: 0, [OFS.SETOWNER]: 0 };
 // ---- modes for OPFS-backed files ------------------------------------------
 // OPFS has no modes. The bridge (opfs-worker.js) keeps a sidecar of the ones the
 // guest set explicitly and hands them back with each listing; anything without a
@@ -545,6 +549,13 @@ function opfsSaveMode(f) {
   if (!f || f.br === undefined || f.br === '') return;
   const br = initOpfs(); if (!br) return;
   try { const pb = te.encode(f.br); br.call(OFS.SETMODE, pb.length, f.sym !== undefined ? 0o120777 : (f.mode & 0o7777), 0, pb); } catch (_) {}
+}
+// Persist the owner of a /root entry (path p): the bridge keeps non-root owners (OW_KEY in
+// opfs-worker.js) and lists them back as `o`. Best-effort, like opfsSaveMode.
+function opfsSaveOwner(p, uid, gid) {
+  if (!inOpfs(p) || p === opfsMount) return;
+  const br = initOpfs(); if (!br) return;
+  try { const pb = te.encode(opfsRel(p)); br.call(OFS.SETOWNER, pb.length, uid >>> 0, gid >>> 0, pb); } catch (_) {}
 }
 // A symlink on the OPFS mount: OPFS has no symlinks, so the bridge stores a small file holding
 // the target and marks it S_IFLNK in its mode sidecar (it lists back with `l` = target). It
@@ -771,6 +782,8 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
     // `cat x` said "Is a directory" about a file. Anything still open stays (see opfsDropTree).
     if (e.d) {
       if (e.p !== undefined) dirModes.set(child, e.p & 0o7777);
+      if (e.i !== undefined) opfsDirIno.set(child, e.i); else opfsDirIno.delete(child);
+      if (e.o) dirOwners.set(child, { uid: e.o[0], gid: e.o[1] }); else dirOwners.delete(child);
       const f = files.get(child);
       if (f && opfsGone(f)) files.delete(child);
       if (!files.has(child)) mkdirp(child);
@@ -782,11 +795,13 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
       if (!f) {
         dirs.get(p).add(e.n);
         if (e.l !== undefined && e.p !== undefined && (e.p & 0o170000) === 0o120000) {   // a symlink (see opfsSymlink)
-          files.set(child, { br: opfsRel(child), size: te.encode(e.l).length, mtimeMs: e.m, data: null, mode: 0o120777, sym: e.l });
+          files.set(child, { br: opfsRel(child), size: te.encode(e.l).length, mtimeMs: e.m, data: null, mode: 0o120777, sym: e.l,
+                             ...(e.o ? { uid: e.o[0], gid: e.o[1] } : {}) });
           continue;
         }
         files.set(child, { br: opfsRel(child), size: e.s, mtimeMs: e.m, opfsM: e.m, data: null,
-                           mode: e.p !== undefined ? (0o100000 | (e.p & 0o7777)) : opfsGuessMode(opfsRel(child)) });
+                           mode: e.p !== undefined ? (0o100000 | (e.p & 0o7777)) : opfsGuessMode(opfsRel(child)),
+                           ...(e.i !== undefined ? { pino: e.i } : {}), ...(e.o ? { uid: e.o[0], gid: e.o[1] } : {}) });
       } else if (f.br !== undefined && !f.brId && e.s !== undefined) {
         // A file's stat must not change without a write: git's rm/checkout compare stat data
         // without re-reading content. So this kernel's own write keeps the mtime it gave the file
@@ -1234,11 +1249,13 @@ const modCache = new Map();   // key -> WebAssembly.Module
 // --import-memory relinks was none of them: every process started cold.
 // Fork children take spares too: the parent's memory is copied over the child's before it
 // rewinds, and a spare's instance has never run, so it is the same as a cold one.
-// Up to two per module, because a fork+exec takes two in a row, faster than one warms.
+// Up to four per module: a fork+exec takes two in a row, and with two the exec's spare was
+// still warming (2026-12-01, busybox sh -c : on the worker engine: the exec waited ~11 ms for
+// it every time; with four it waits 0, and the command got 8-25% faster in paired runs).
 // A module with a big initial memory (clang) gets none: an idle spare would pin it.
 const LOWMEM = /iP(hone|od|ad)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); // iOS: jetsam kills the tab on big wasm footprints
 const STATELESS = LOWMEM;   // iPhone stateless mode (2026-11-29, user-approved): every command boots cold - no VM or python snapshots are saved, restored or built, so an OOM can never poison the next boot
-const SPARE_POOL = (lim) => (LOWMEM ? 0 : (!lim || lim.initial <= 160 ? 2 : 1));   // 160 pages = 10MB; iOS: no spare pool
+const SPARE_POOL = (lim) => (LOWMEM ? 0 : (!lim || lim.initial <= 160 ? 4 : 1));   // 160 pages = 10MB; iOS: no spare pool
 const SPARE_MAX_PAGES = 512;
 const spares = new Map();          // modKey -> [{ w, ctl, bulk, memory, ready, settle }]
 function takeSpare(modKey) {
@@ -2997,8 +3014,8 @@ function rmdirPath(S, p) {
 // NAME_MAX (255), then a walk of the components: EACCES where a directory denies search (x)
 // to a non-root caller, ENOTDIR where a non-directory is used as one, ELOOP after 40
 // symlinks (Linux's MAXSYMLINKS; follow() below gave up silently after 8). The walk only
-// ANSWERS errors it is sure of: a missing name, /proc, /dev, the OPFS workspace (not listed
-// yet) and FUSE mounts (the daemon or fuseWalk checks there) are left to the syscall.
+// ANSWERS errors it is sure of: a missing name, /proc, /dev and FUSE mounts (the daemon or
+// fuseWalk checks there) are left to the syscall. The OPFS workspace is listed as it walks.
 const PATH_MAX = 4096, NAME_MAX = 255, MAXSYMLINKS = 40;
 const E2 = { FAULT: 14, BUSY: 16, MLINK: 31, NAMETOOLONG: 36, LOOP: 40, TXTBSY: 26, FBIG: 27, ROFS: 30 };
 // A directory's owner and permission bits (RAM and OPFS directories keep them in side maps).
@@ -3046,29 +3063,33 @@ function nodeSetMode(n, bits) {
   n.mode = (n.mode & ~0o7777) | (bits & 0o7777); nodeTouchC(n);
 }
 function nodeSetOwner(n, uid, gid) {
-  if (n.dir !== undefined) { if (uid === 0 && gid === 0) dirOwners.delete(n.dir); else dirOwners.set(n.dir, { uid, gid }); }
-  else { n.f.uid = uid; n.f.gid = gid; }
+  if (n.dir !== undefined) { if (uid === 0 && gid === 0) dirOwners.delete(n.dir); else dirOwners.set(n.dir, { uid, gid }); opfsSaveOwner(n.dir, uid, gid); }
+  else { n.f.uid = uid; n.f.gid = gid; if (n.f.br !== undefined) opfsSaveOwner(opfsMount + '/' + n.f.br, uid, gid); }
   n.uid = uid; n.gid = gid; nodeTouchC(n);
 }
 const inGroup = (S, g) => g === S.cred.egid || (S.cred.groups || []).includes(g);
 // Linux may_create / may_delete for a non-root caller: write and search on the directory;
 // with its sticky bit only the owner of the entry or of the directory may remove or replace
-// it. -> errno or 0. (Root: always allowed. OPFS directories keep no owners: allowed.)
+// it. -> errno or 0. (Root: always allowed. /root directories too: their owners are kept
+// by the bridge, see opfsSaveOwner; the workspace root itself is root's 0755.)
 function mayCreateIn(S, par) {
-  if (S.cred.euid === 0 || !dirs.has(par) || inOpfs(par)) return 0;
+  if (S.cred.euid === 0 || !dirs.has(par)) return 0;
   return credMay(S, dirAttr(par), 3) ? 0 : E.ACCES;
 }
 function mayDeleteIn(S, par, n) {
   const e = mayCreateIn(S, par); if (e) return e;
-  if (S.cred.euid === 0 || !dirs.has(par) || inOpfs(par)) return 0;
+  if (S.cred.euid === 0 || !dirs.has(par)) return 0;
   const d = dirAttr(par);
   if ((d.mode & 0o1000) && n && n.uid !== S.cred.euid && d.uid !== S.cred.euid) return E.PERM;
   return 0;
 }
 // Owner of a new inode in par: the caller's euid, and the directory's group when it is
 // setgid (BSD group semantics; a new subdirectory inherits the setgid bit too).
+// A FIFO, device node or socket: an in-memory node wherever it lives (OPFS stores only bytes),
+// so on /root too it is renamed and linked as the same node, never copied into the store.
+const isSpecialNode = (f) => !!(f && (f.fnode || f.dev !== undefined || f.sock));
 function newOwner(S, par) {
-  const d = dirs.has(par) && !inOpfs(par) ? dirAttr(par) : null;
+  const d = dirs.has(par) ? dirAttr(par) : null;
   return (d && (d.mode & 0o2000)) ? { uid: S.cred.euid, gid: d.gid, sgid: true } : { uid: S.cred.euid, gid: S.cred.egid, sgid: false };
 }
 // The largest file ext4 holds with 4 KiB blocks (16 TiB - 4 KiB): EFBIG past it, as there.
@@ -3205,7 +3226,11 @@ function pathCheck(S, dirfd, raw, follow) {
     const c = q.shift(), last = q.length === 0;
     if (c === '.') continue;
     if (c === '..') { cur = cur.slice(0, cur.lastIndexOf('/')) || '/'; continue; }
-    if (cur === '/proc' || cur.startsWith('/proc/') || cur === '/dev' || cur.startsWith('/dev/') || inOpfs(cur)) return 0;
+    if (cur === '/proc' || cur.startsWith('/proc/') || cur === '/dev' || cur.startsWith('/dev/')) return 0;
+    // /root: list the directory first (cached; the syscall itself faults the same path), then
+    // walk it like RAM -- ENOTDIR through a file, ELOOP, EACCES without search permission
+    // were all answered ENOENT or not at all there.
+    if (inOpfs(cur)) opfsFault(cur);
     if (!dirs.has(cur)) return 0;
     if (S.cred.euid !== 0 && !credMay(S, dirAttr(cur), 1)) return E.ACCES;
     const nxt = cur === '/' ? '/' + c : cur + '/' + c;
@@ -4230,7 +4255,7 @@ class Process {
       // gave it rw-rw-rw-. The new file is the caller's: setgid parent -> the parent's group.)
       addFile(path2, new Uint8Array(0), 0o100000 | ((mode ?? 0o666) & ~this.umask & 0o7777));
       f = files.get(path2);
-      { const ow = newOwner(this, parentOf(path2)); f.uid = ow.uid; f.gid = ow.gid; }
+      { const ow = newOwner(this, parentOf(path2)); f.uid = ow.uid; f.gid = ow.gid; if (ow.uid || ow.gid) opfsSaveOwner(path2, ow.uid, ow.gid); }
       // In the in-process engine the bridge create below restarts this syscall (NeedAsync);
       // the replay must not find the entry added just above, or O_CREAT|O_EXCL (mutool's
       // output, mkstemp) fails EEXIST on its own file: take it back before the restart.
@@ -4550,7 +4575,7 @@ class Process {
         // the new directory: the caller's (setgid parent: the parent's group, and setgid too);
         // mkdir's mode keeps permission and sticky bits only, as Linux
         const ow = newOwner(S, parentOf(p));
-        mkdirp(p); if (ow.uid !== 0 || ow.gid !== 0) dirOwners.set(p, { uid: ow.uid, gid: ow.gid });
+        mkdirp(p); if (ow.uid !== 0 || ow.gid !== 0) { dirOwners.set(p, { uid: ow.uid, gid: ow.gid }); opfsSaveOwner(p, ow.uid, ow.gid); }
         { const want = ((name === 'mkdir' ? a[1] : a[2]) & 0o1777 & ~S.umask) | (ow.sgid ? 0o2000 : 0); if (want !== 0o755) dirSetMode(p, want); else dirModes.set(p, want); }
         // opfsLoaded is a MAP (path -> when we last listed it), not a Set. This said
         // .add(p), which threw TypeError -- and the dispatcher turns ANY handler exception
@@ -4589,7 +4614,7 @@ class Process {
           if (na.dir !== undefined && nb.dir === undefined) return err(E.NOTDIR);
           if (na.dir === undefined && nb.dir !== undefined) return err(E.ISDIR); }
         else { const pe = mayCreateIn(S, parentOf(pb)); if (pe) return err(pe); }
-        if (na.dir !== undefined && parentOf(pa) !== parentOf(pb) && S.cred.euid !== 0 && !inOpfs(pa) && !credMay(S, na, 2)) return err(E.ACCES);
+        if (na.dir !== undefined && parentOf(pa) !== parentOf(pb) && S.cred.euid !== 0 && !credMay(S, na, 2)) return err(E.ACCES);
         if (!isAppPath(pb) && protectedDelete(S, pa)) return err(E.PERM);   // moving out of the workspace == deleting it
         // the new name keeps the old file's identity: mode (+x!), owner, times, symlink target
         const keepAttrs = (nf, of) => { nf.mode = of.mode; if (of.uid !== undefined) nf.uid = of.uid; if (of.gid !== undefined) nf.gid = of.gid; nf.mtimeMs = of.mtimeMs;
@@ -4607,6 +4632,13 @@ class Process {
             if (r < 0) return BigInt(r);
             for (const k of [...opfsLoaded.keys()]) if (k === pa || k.startsWith(pa + '/') || k === pb || k.startsWith(pb + '/')) opfsLoaded.delete(k);
           }
+          if (opa) {
+            const carry = [];
+            for (const k of dirs.keys()) if (k === pa || k.startsWith(pa + '/')) carry.push([pb + k.slice(pa.length), inoOf(k)]);
+            for (const [k, v] of files) if (k.startsWith(pa + '/') && v.br !== undefined) v.pino = inoOf(v);
+            for (const k of [...opfsDirIno.keys()]) if (k === pa || k.startsWith(pa + '/') || k === pb || k.startsWith(pb + '/')) opfsDirIno.delete(k);
+            for (const [k, v] of carry) opfsDirIno.set(k, v);
+          }
           rmEntry(pb);
           const paParent = pa.slice(0, pa.lastIndexOf('/')) || '/';
           const pd = dirs.get(paParent); if (pd) { pd.delete(pa.slice(pa.lastIndexOf('/') + 1)); dirTouch(paParent); }
@@ -4620,15 +4652,16 @@ class Process {
           return 0n; }
         const f = files.get(pa); if (!f) return err(E.NOENT);
         if (f.br !== undefined && inOpfs(pb)) {          // OPFS -> OPFS: rename in the store
+          const ino = inoOf(f);
           const r = opfsPathOp(OFS.RENAME, f.br, opfsRel(pb)); if (r < 0) return BigInt(r);
           rmEntry(pb); rmEntry(pa);
           addFile(pb, new Uint8Array(0)); const nf = files.get(pb);
-          nf.br = opfsRel(pb); nf.brId = 0; nf.data = null; nf.size = f.size; keepAttrs(nf, f);
+          nf.br = opfsRel(pb); nf.brId = 0; nf.data = null; nf.size = f.size; keepAttrs(nf, f); nf.pino = ino;
           if ((nf.mode & 0o7777) !== (OPFS_DEFAULT_MODE & 0o7777)) opfsSaveMode(nf); return 0n; }
         if (f.br !== undefined) {                        // OPFS -> RAM: pull bytes out, drop the store copy
           const bytes = fileRead(f, 0, f.size); const r = opfsPathOp(OFS.UNLINK, f.br); if (r < 0) return BigInt(r);
           rmEntry(pb); rmEntry(pa); addFile(pb, bytes.slice()); keepAttrs(files.get(pb), f); return 0n; }
-        if (inOpfs(pb)) {                                // RAM -> OPFS: persist into the store
+        if (inOpfs(pb) && !isSpecialNode(f)) {           // RAM -> OPFS: persist into the store
           const bytes = f.data ? f.data.subarray(0, f.size) : new Uint8Array(0);
           rmEntry(pb); rmEntry(pa);
           addFile(pb, new Uint8Array(0)); const nf = files.get(pb);
@@ -4638,6 +4671,8 @@ class Process {
           fileWrite(nf, 0, bytes); keepAttrs(nf, f);
           if ((nf.mode & 0o7777) !== (OPFS_DEFAULT_MODE & 0o7777)) opfsSaveMode(nf); return 0n; }
         // RAM -> RAM: the same inode under its new name (hard links, inode number, pipe node...)
+        // (a special node renamed over a /root file: that file leaves the store too)
+        if (nb && nb.f && nb.f.br !== undefined) { const r = opfsPathOp(OFS.UNLINK, nb.f.br); if (r < 0) return BigInt(r); }
         dropTarget(); rmEntry(pb); rmEntry(pa);
         { const par = parentOf(pb); mkdirp(par); dirs.get(par).add(baseOf(pb)); dirTouch(par); }
         files.set(pb, f); f.ctimeMs = Date.now(); return 0n; }
@@ -4687,7 +4722,7 @@ class Process {
         if (inOpfs(lp) && lp !== opfsMount) { const e = opfsSymlink(lp, tgt); if (e) return err(e); }
         addFile(lp, new Uint8Array(0), 0o120777); const lf = files.get(lp);
         if (inOpfs(lp)) { lf.br = opfsRel(lp); lf.data = null; lf.size = te.encode(tgt).length; }
-        lf.sym = tgt; { const ow = newOwner(S, parentOf(lp)); lf.uid = ow.uid; lf.gid = ow.gid; } return 0n; }
+        lf.sym = tgt; { const ow = newOwner(S, parentOf(lp)); lf.uid = ow.uid; lf.gid = ow.gid; if (ow.uid || ow.gid) opfsSaveOwner(lp, ow.uid, ow.gid); } return 0n; }
       case 'link': case 'linkat': { const oi = name === 'link' ? 0 : 1, ni = name === 'link' ? 1 : 3;
         // link() does not follow a final symlink (the link itself gets a new name); linkat
         // follows only with AT_SYMLINK_FOLLOW. Linux's order: the source must exist, the new
@@ -4700,7 +4735,7 @@ class Process {
         opfsFault(pb);
         { const par = parentOf(pb); opfsFault(par); if (!dirs.has(par)) return err(files.has(par) ? E.NOTDIR : E.NOENT); }
         if (files.has(pb) || dirs.has(pb)) return err(E.EXIST);
-        if ((dirs.has(pa) ? inOpfs(pa) : f.br !== undefined) !== inOpfs(pb)) return err(E.XDEV); // RAM <-> the mount: two filesystems
+        if ((dirs.has(pa) ? inOpfs(pa) : (f.br !== undefined || (isSpecialNode(f) && inOpfs(pa)))) !== inOpfs(pb)) return err(E.XDEV); // RAM <-> the mount: two filesystems
         { const pe = mayCreateIn(S, parentOf(pb)); if (pe) return err(pe); }
         if (!f) return err(E.PERM);                                  // no links to directories
         f.ctimeMs = Date.now();                                      // the inode changed (its link count)
@@ -6252,10 +6287,13 @@ class Process {
       const src = new Uint8Array(opts.forkFrom.memory.buffer);
       const need = src.length - this.memory.buffer.byteLength;
       if (need > 0) { this.memory.grow(Math.ceil(need / PAGE)); this.membuf = null; this.refresh(); }
+      // (32 bits at a time: byte by byte this scan was ~4 ms of a ~15 ms fork of busybox sh)
       let hw = src.length;
+      const w32 = new Int32Array(src.buffer, 0, src.length >>> 2);
       for (let a = Math.floor((src.length - 1) / PAGE) * PAGE; a >= 0; a -= PAGE) {
         let nz = false; const end = Math.min(a + PAGE, src.length);
-        for (let b = a; b < end; b++) if (src[b]) { nz = true; break; }
+        for (let b = a >>> 2, e = end >>> 2; b < e; b++) if (w32[b]) { nz = true; break; }
+        if (!nz) for (let b = (end >>> 2) << 2; b < end; b++) if (src[b]) { nz = true; break; }   // (a ragged tail)
         if (nz) break;
         hw = a;
       }
