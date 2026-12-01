@@ -1,13 +1,13 @@
-# Milestone-2 work loop for walios-node's crypto: build crypto.wasm from node/walios-node-poc/crypto
+# TLS milestone work loop for walios-node's crypto: build crypto.wasm from node/walios-node-poc/crypto
 # (OpenSSL 3.0.16, wasi-sdk 25), run the smoke test and m2-test.cjs (crypto-binding.js over this
-# crypto.wasm, compared with the runner's Node 22 crypto), publish node-crypto-m2-<run>.
-name: node-crypto-m2
+# crypto.wasm, compared with the runner's Node 22 crypto), publish node-crypto-tls-<run>.
+name: node-crypto-tls
 on:
   push:
-    branches: [node-crypto-m2]
-    paths: ['node/walios-node-poc/crypto/**', '.github/workflows/node-crypto-m2.yml']
+    branches: [node-crypto-tls]
+    paths: ['node/walios-node-poc/crypto/**', '.github/workflows/node-crypto-tls.yml']
 permissions: { contents: write }
-concurrency: { group: node-crypto-m2, cancel-in-progress: true }
+concurrency: { group: node-crypto-tls, cancel-in-progress: true }
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: actions/cache@v4
-        with: { path: "${{ github.workspace }}/../ncw", key: "ncw-m2-ossl3.0.16-wasisdk25-${{ hashFiles('node/walios-node-poc/crypto/build.sh', 'node/walios-node-poc/crypto/wasi-compat.h') }}" }
+        with: { path: "${{ github.workspace }}/../ncw", key: "ncw-tls-ossl3.0.16-wasisdk25-${{ hashFiles('node/walios-node-poc/crypto/build.sh', 'node/walios-node-poc/crypto/wasi-compat.h') }}" }
       - name: Build
         run: |
           bash node/walios-node-poc/crypto/build.sh ../ncw > ../build.log 2>&1 || true
@@ -38,4 +38,4 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           [ -f ../ncw/crypto.wasm ] || exit 0
-          gh release create "node-crypto-m2-${{ github.run_number }}" --prerelease --target ${{ github.sha }} --title "node-crypto-m2-${{ github.run_number }}" --notes "milestone-2 work build" ../ncw/crypto.wasm
+          gh release create "node-crypto-tls-${{ github.run_number }}" --prerelease --target ${{ github.sha }} --title "node-crypto-tls-${{ github.run_number }}" --notes "TLS milestone work build" ../ncw/crypto.wasm

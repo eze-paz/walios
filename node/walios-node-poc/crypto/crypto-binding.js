@@ -71,7 +71,8 @@ function makeCryptoBinding(realm) {
     };
     const imports = {};
     for (const i of WebAssembly.Module.imports(mod)) {
-      (imports[i.module] = imports[i.module] || {})[i.name] = i.kind === 'function' ? (wasi[i.name] || (() => 8)) : undefined;
+      const fn = i.module === 'walios' && i.name === 'tls_cb' ? tlsCallback : (wasi[i.name] || (() => 8));
+      (imports[i.module] = imports[i.module] || {})[i.name] = i.kind === 'function' ? fn : undefined;
     }
     const inst = new WebAssembly.Instance(mod, imports);
     X = inst.exports;
@@ -1515,6 +1516,240 @@ function makeCryptoBinding(realm) {
     return new X509Certificate(r.p);
   }
 
+  // ---- TLS: SecureContext (src/crypto/crypto_context.cc) + the root store --------------------------
+  // tls-wrap.js (internalBinding('tls_wrap')) drives libssl through the same wasm; tls_cb is how
+  // OpenSSL's callbacks reach it (TLSWrap ids) or a SecureContext (the ticket-key callback).
+  const tlsTargets = new Map();         // id -> WeakRef(TLSWrap | SecureContext)
+  let tlsNextId = 1;
+  let tlsDispatch = null;               // set by tls-wrap.js
+  function tlsCallback(id, kind, a, b, c, d, e) {
+    const ref = tlsTargets.get(id), obj = ref && ref.deref();
+    if (!obj) return kind === 3 ? 1 : 0;
+    if (kind === 12) return obj._ticketCallback(a, b);
+    return tlsDispatch ? tlsDispatch(obj, kind, a, b, c, d, e) : 0;
+  }
+  // LoadBIO: a string (utf8) or an ArrayBufferView; anything else is "no BIO"
+  function bioBytes(v) {
+    if (typeof v === 'string') return utf8(v);
+    if (ArrayBuffer.isView(v)) return viewBytes(v);
+    return null;
+  }
+  function withBytes(bytes, fn) { return scope((s, W) => fn(s.put(bytes), bytes.length, s, W)); }
+  class SecureContext {
+    constructor() {
+      this._sc = 0; this._id = tlsNextId++;
+      tlsTargets.set(this._id, new WeakRef(this));
+    }
+    _ctx() { if (!this._sc || !X.nc_sc_live(this._sc)) throw nodeErr('ERR_CRYPTO_INVALID_STATE', 'SecureContext is closed'); return this._sc; }
+    init(secureProtocol, minVersion, maxVersion) {
+      wasm(); clearErrors();
+      const r = scope((s, W) => {
+        const st = s.alloc(4);
+        const p = W.nc_sc_new(typeof secureProtocol === 'string' ? s.cstr(secureProtocol) : 0, minVersion | 0, maxVersion | 0, this._id, st);
+        return { p, st: i32At(st) };
+      });
+      if (r.st === 1) throw nodeErr('ERR_TLS_INVALID_PROTOCOL_METHOD', 'SSLv2 methods disabled', TypeError);
+      if (r.st === 2) throw nodeErr('ERR_TLS_INVALID_PROTOCOL_METHOD', 'SSLv3 methods disabled', TypeError);
+      if (r.st === 3) throw nodeErr('ERR_TLS_INVALID_PROTOCOL_METHOD', `Unknown method: ${secureProtocol}`, TypeError);
+      if (r.st === 4) throw cryptoError('SSL_CTX_new');
+      if (r.st === 5) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Error generating ticket keys');
+      if (this._sc) { untrack(this); X.nc_sc_free(this._sc); }
+      this._sc = r.p;
+      track(this, 'nc_sc_free', r.p);
+    }
+    setKey(key, passphrase) {
+      const d = bioBytes(key);
+      if (!d) return;
+      clearErrors();
+      const pass = typeof passphrase === 'string' ? utf8(passphrase) : null;
+      const r = scope((s, W) => {
+        const step = s.alloc(4);
+        const ok = W.nc_sc_set_key(this._ctx(), s.put(d), d.length, pass ? s.put(pass) : 0, pass ? pass.length : 0, pass ? 1 : 0, step);
+        return { ok, step: i32At(step) };
+      });
+      if (!r.ok) throw cryptoError(r.step === 1 ? 'PEM_read_bio_PrivateKey' : 'SSL_CTX_use_PrivateKey');
+    }
+    setCert(cert) {
+      const d = bioBytes(cert);
+      if (!d) return;
+      const ok = withBytes(d, (p, n, s, W) => W.nc_sc_set_cert(this._ctx(), p, n));
+      if (!ok) { const e = cryptoError('SSL_CTX_use_certificate_chain'); clearErrors(); throw e; }
+      clearErrors();
+    }
+    addCACert(cert) { const d = bioBytes(cert); if (d) withBytes(d, (p, n, s, W) => W.nc_sc_add_ca(this._ctx(), p, n)); }
+    setAllowPartialTrustChain() { X.nc_sc_partial_chain(this._ctx()); }
+    addCRL(crl) {
+      const d = bioBytes(crl);
+      if (!d) return;
+      if (!withBytes(d, (p, n, s, W) => W.nc_sc_add_crl(this._ctx(), p, n))) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to parse CRL');
+    }
+    addRootCerts() { X.nc_sc_add_root_certs(this._ctx()); }
+    setCipherSuites(ciphers) {
+      clearErrors();
+      if (!scope((s, W) => W.nc_sc_set_ciphersuites(this._ctx(), s.cstr(ciphers)))) { const e = cryptoError('Failed to set ciphers'); clearErrors(); throw e; }
+    }
+    setCiphers(ciphers) {
+      clearErrors();
+      if (!scope((s, W) => W.nc_sc_set_ciphers(this._ctx(), s.cstr(ciphers)))) { const e = cryptoError('Failed to set ciphers'); clearErrors(); throw e; }
+      clearErrors();
+    }
+    setSigalgs(sigalgs) {
+      clearErrors();
+      if (!scope((s, W) => W.nc_sc_set_sigalgs(this._ctx(), s.cstr(sigalgs)))) { const e = cryptoError(); clearErrors(); throw e; }
+    }
+    setECDHCurve(curve) {
+      const c = String(curve);
+      if (c !== 'auto' && !scope((s, W) => W.nc_sc_set_curves(this._ctx(), s.cstr(c)))) {
+        clearErrors();
+        throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Failed to set ECDH curve');
+      }
+    }
+    setDHParam(dh) {
+      let r;
+      if (dh === true) r = X.nc_sc_set_dh(this._ctx(), 1, 0, 0);
+      else {
+        const d = bioBytes(dh);
+        if (!d) return undefined;
+        r = withBytes(d, (p, n, s, W) => W.nc_sc_set_dh(this._ctx(), 0, p, n));
+      }
+      if (r === -1) throw nodeErr('ERR_INVALID_ARG_VALUE', 'DH parameter is less than 1024 bits', TypeError);
+      if (r === -2) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Error setting temp DH parameter');
+      if (r === 2) return 'DH parameter is less than 2048 bits';
+      return undefined;
+    }
+    setMinProto(v) { X.nc_sc_set_min_proto(this._ctx(), v | 0); }
+    setMaxProto(v) { X.nc_sc_set_max_proto(this._ctx(), v | 0); }
+    getMinProto() { return X.nc_sc_get_min_proto(this._ctx()) >>> 0; }
+    getMaxProto() { return X.nc_sc_get_max_proto(this._ctx()) >>> 0; }
+    setOptions(v) { X.nc_sc_set_options(this._ctx(), BigInt.asIntN(64, BigInt(Math.trunc(Number(v) || 0)))); }
+    setSessionIdContext(sid) {
+      const d = utf8(sid);
+      const r = scope((s, W) => {
+        const mp = s.alloc(4), ml = s.alloc(4);
+        dv().setUint32(mp, 0, true);
+        const ok = W.nc_sc_set_sid_ctx(this._ctx(), s.put(d), d.length, mp, ml);
+        let msg = null;
+        const p = dv().getUint32(mp, true);
+        if (!ok && p) { msg = td.decode(u8().slice(p, p + dv().getUint32(ml, true))); W.nc_free(p); }
+        return { ok, msg };
+      });
+      if (!r.ok) throw new TypeError(r.msg || 'SSL_CTX_set_session_id_context error');
+    }
+    setSessionTimeout(t) { X.nc_sc_set_timeout(this._ctx(), t | 0); }
+    close() { if (this._sc) X.nc_sc_reset(this._sc); }
+    loadPKCS12(pfx, pass) {
+      if (arguments.length < 1) throw nodeErr('ERR_MISSING_ARGS', 'PFX certificate argument is mandatory', TypeError);
+      const d = bioBytes(pfx);
+      if (!d) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Unable to load PFX certificate');
+      let pw = null;
+      if (arguments.length >= 2) {
+        if (!ArrayBuffer.isView(pass)) throw nodeErr('ERR_INVALID_ARG_TYPE', 'Pass phrase must be a buffer', TypeError);
+        pw = viewBytes(pass);
+      }
+      const r = scope((s, W) => {
+        const rp = s.alloc(4);
+        dv().setUint32(rp, 0, true);
+        const pb = pw ? s.put(concat([pw, new Uint8Array(1)])) : 0;
+        const st = W.nc_sc_load_pkcs12(this._ctx(), s.put(d), d.length, pb, rp);
+        return { st, reason: cstrAt(dv().getUint32(rp, true)) };
+      });
+      if (r.st === 1) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Unable to load private key from PFX data');
+      if (r.st === 2) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'Unable to load certificate from PFX data');
+      if (r.st === 3) throw nodeErr('ERR_CRYPTO_UNSUPPORTED_OPERATION', 'Unsupported PKCS12 PFX data');
+      if (r.st === 4) throw new Error(r.reason || 'Unknown error');
+    }
+    setTicketKeys(keys) {
+      const k = viewBytes(keys);
+      if (k.length !== 48) throw new RangeError('ticket keys must be 48 bytes');
+      u8().set(k, X.nc_sc_ticket_keys(this._ctx()));
+      return true;
+    }
+    getTicketKeys() { const p = X.nc_sc_ticket_keys(this._ctx()); return ownBuf(u8().slice(p, p + 48)); }
+    enableTicketKeyCallback() { X.nc_sc_enable_ticket_cb(this._ctx()); }
+    // TicketKeyCallback: io = [i32 r][i32 hmac_len][hmac 64][aes 16][name 16][iv 16]
+    _ticketCallback(io, enc) {
+      const name = ownBuf(u8().slice(io + 88, io + 104)), iv = ownBuf(u8().slice(io + 104, io + 120));
+      let ret;
+      try { ret = typeof this.ticketKeyCallback === 'function' ? this.ticketKeyCallback(name, iv, !!enc) : undefined; }
+      catch (e) { reportUncaught(e); return 0; }
+      if (!Array.isArray(ret)) return 0;
+      const r = ret[0];
+      if (typeof r !== 'number' || (r | 0) !== r) return 0;
+      dv().setInt32(io, r, true);
+      if (r < 0) return 1;
+      const hmac = ret[1], aes = ret[2];
+      if (!ArrayBuffer.isView(hmac) || !ArrayBuffer.isView(aes) || aes.byteLength !== 16) return 0;
+      if (enc) {
+        const n = ret[3], v = ret[4];
+        if (!ArrayBuffer.isView(n) || !ArrayBuffer.isView(v) || n.byteLength !== 16 || v.byteLength !== 16) return 0;
+        u8().set(viewBytes(n), io + 88); u8().set(viewBytes(v), io + 104);
+      }
+      const h = viewBytes(hmac).subarray(0, 64);
+      dv().setInt32(io + 4, h.length, true);
+      u8().set(h, io + 8); u8().set(viewBytes(aes), io + 72);
+      return 1;
+    }
+    _der(issuer) {
+      const x = X.nc_sc_cert(this._ctx(), issuer ? 1 : 0);
+      if (!x) return null;
+      const o = takeOut((s, W, lp) => W.nc_x509_text(x, 8, lp));
+      X.nc_x509_free(x);
+      return o ? ownBuf(o) : null;
+    }
+    getCertificate() { return this._der(false); }
+    getIssuer() { return this._der(true); }
+    get _external() { return this._sc; }
+  }
+  Object.assign(SecureContext, { kTicketKeyReturnIndex: 0, kTicketKeyHMACIndex: 1, kTicketKeyAESIndex: 2, kTicketKeyNameIndex: 3, kTicketKeyIVIndex: 4 });
+  function reportUncaught(e) {
+    const proc = realm.process || globalThis.process;
+    if (proc && typeof proc.nextTick === 'function') proc.nextTick(() => { throw e; });
+    else queueMicrotask(() => { throw e; });
+  }
+  const pemList = (o) => {
+    if (!o) return [];
+    const s = td.decode(o), out = [];
+    const END = '-----END CERTIFICATE-----';
+    for (let i = 0; ;) { const j = s.indexOf(END, i); if (j < 0) break; out.push(s.slice(s.indexOf('-----BEGIN', i), j + END.length) + String.fromCharCode(10)); i = j + END.length; }
+    return out;
+  };
+  function getBundledRootCertificates() {
+    wasm();
+    const n = X.nc_root_cert_count(), out = [];
+    for (let i = 0; i < n; i++) out.push(cstrAt(X.nc_root_cert(i)));
+    return out;
+  }
+  function resetRootCertStore(certs) {
+    wasm();
+    if (!Array.isArray(certs)) throw new TypeError('certs must be an array');
+    const parts = [];
+    for (const c of certs) {
+      const b = typeof c === 'string' ? utf8(c) : ArrayBuffer.isView(c) ? viewBytes(c) : null;
+      if (!b) continue;
+      const h = new Uint8Array(4); new DataView(h.buffer).setUint32(0, b.length, true);
+      parts.push(h, b);
+    }
+    const all = concat(parts);
+    const r = all.length ? withBytes(all, (p, n, s, W) => W.nc_reset_root_store(p, n)) : X.nc_reset_root_store(0, 0);
+    if (r < 0) throw nodeErr('ERR_CRYPTO_OPERATION_FAILED', 'No valid certificates found in the provided array');
+  }
+  function getUserRootCertificates() { wasm(); return pemList(takeOut((s, W, lp) => W.nc_user_roots_pem(lp))); }
+  function getSSLCiphers() {
+    wasm();
+    const o = takeOut((s, W, lp) => W.nc_ssl_ciphers(lp));
+    if (!o) throw cryptoError('SSL_CTX_new');
+    return td.decode(o).split(String.fromCharCode(10)).filter(Boolean);
+  }
+  // what tls-wrap.js needs from this binding (one wasm instance, one error model)
+  const tlsInternals = {
+    wasm, u8, dv, scope, takeOut, cstrAt, td, utf8, viewBytes, ownBuf, concat, i32At,
+    clearErrors, cryptoError, decorate, nodeErr, reportUncaught,
+    targets: tlsTargets, newId: () => tlsNextId++,
+    setDispatch: (fn) => { tlsDispatch = fn; },
+    SecureContext, X509Certificate, track, untrack,
+    x509From: (p) => new X509Certificate(p),
+  };
+
   // ---- SPKAC (crypto.Certificate) ---------------------------------------------------------------------
   function spkacInput(v) {
     const d = viewBytes(v);
@@ -1843,15 +2078,15 @@ function makeCryptoBinding(realm) {
     parseX509,
     certVerifySpkac, certExportPublicKey, certExportChallenge,
 
-    // not yet (TLS milestone): present so lib/ loads, named errors when used
-    SecureContext: unavailableClass('SecureContext', 'tls.createSecureContext'),
-    getSSLCiphers: unavailableFn('getSSLCiphers', 'tls.getCiphers'),
-    getBundledRootCertificates: unavailableFn('getBundledRootCertificates', 'tls.rootCertificates'),
-    getExtraCACertificates: unavailableFn('getExtraCACertificates', 'tls extra CA certificates'),
-    getSystemCACertificates: unavailableFn('getSystemCACertificates', 'tls system CA certificates'),
-    getUserRootCertificates: unavailableFn('getUserRootCertificates', 'tls user root certificates'),
-    resetRootCertStore: unavailableFn('resetRootCertStore', 'tls root certificate store'),
+    // TLS (milestone 3): SecureContext + root stores; TLSWrap is tls-wrap.js
+    SecureContext, getSSLCiphers,
+    getBundledRootCertificates,
+    getExtraCACertificates: () => [],
+    getSystemCACertificates: () => [],
+    getUserRootCertificates, resetRootCertStore,
     startLoadingCertificatesOffThread: () => {},
+    // tls-wrap.js reaches the same wasm through this (not a node binding member)
+    [Symbol.for('walios.crypto.tls')]: tlsInternals,
   };
 }
 
