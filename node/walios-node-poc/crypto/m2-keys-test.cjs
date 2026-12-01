@@ -244,13 +244,17 @@ t('X509', () => {
     pass(`${name} verify self`, mine.verify(mine.publicKey()) === true);
     const key = privHandle(fx[name === 'rsaCert' ? 'rsaKey' : 'ecKey']);
     pass(`${name} checkPrivateKey`, mine.checkPrivateKey(key) === true);
+    // node's toLegacyObject() post-processes infoAccess (lib/internal/crypto/x509.js); the binding hands over the string
     const lm = mine.toLegacy(), ln = node.toLegacyObject();
+    delete ln.infoAccess; const lmInfo = lm.infoAccess; delete lm.infoAccess;
+    pass(`${name} toLegacy.infoAccess string`, lmInfo === node.infoAccess, JSON.stringify(lmInfo));
     for (const k of Object.keys(ln)) {
       const a = lm[k], w = ln[k];
       const same = Buffer.isBuffer(w) ? Buffer.compare(a, w) === 0 : JSON.stringify(a) === JSON.stringify(w);
       pass(`${name} toLegacy.${k}`, same, JSON.stringify(a) + ' vs ' + JSON.stringify(w));
     }
-    pass(`${name} toLegacy keys`, Object.keys(lm).sort().join() === Object.keys(ln).sort().join(), Object.keys(lm).sort().join() + ' vs ' + Object.keys(ln).sort().join());
+    const defined = (o) => Object.keys(o).filter((k) => o[k] !== undefined).sort().join();
+    pass(`${name} toLegacy keys`, defined(lm) === defined(ln), defined(lm) + ' vs ' + defined(ln));
   }
   try { b.parseX509(Buffer.from('not a cert')); pass('parseX509 bad', false); } catch (e) { pass('parseX509 bad', !!e.code, e.code + ' ' + e.message); }
 });
