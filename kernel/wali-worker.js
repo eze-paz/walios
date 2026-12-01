@@ -580,7 +580,7 @@ function ffFailed(op, a0, r) {
   post('[host] ' + what + ' ' + (where || 'the workspace') + ' FAILED (' + (ERRNO_NAME[r] || ('errno ' + (-r))) + '): the data was NOT saved\n', 2);
 }
 const OPFS_FF = { [OFS.WRITE]: (a0, a1, a2) => a2, [OFS.TRUNC]: 0, [OFS.CLOSE]: 0, [OFS.UNLINK]: 0, [OFS.MKDIR]: 0,
-                  [OFS.RMDIR]: 0, [OFS.RENAME]: 0, [OFS.RELEASE]: 0, [OFS.SETMODE]: 0, [OFS.UNLOCK]: 0, [OFS.SETOWNER]: 0 };
+                  [OFS.RENAME]: 0, [OFS.RELEASE]: 0, [OFS.SETMODE]: 0, [OFS.UNLOCK]: 0, [OFS.SETOWNER]: 0 };
 // ---- modes for OPFS-backed files ------------------------------------------
 // OPFS has no modes. The bridge (opfs-worker.js) keeps a sidecar of the ones the
 // guest set explicitly and hands them back with each listing; anything without a
@@ -3205,6 +3205,10 @@ function rmdirPath(S, p) {
   if (p === '/' || (mountOf(p) || {}).path === p) return err(E2.BUSY);   // a mount point
   if (protectedDelete(S, p)) return err(E.PERM);
   if (dirs.get(p).size) return err(E.NOTEMPTY);
+  // (Answered, not fire-and-forget, in the in-process engine too: a store directory still holding
+  // an entry refused it ENOTEMPTY after the kernel had dropped it, and a later create of the same
+  // name met the leftover -- the rare symlink EEXIST of loaded pjdfstest runs. Nothing changes
+  // here before the answer, so a re-run is safe.)
   if (inOpfs(p) && p !== opfsMount) { const r = opfsPathOp(OFS.RMDIR, opfsRel(p)); if (r < 0 && r !== -E.NOENT) return BigInt(r); }
   rmEntry(p); return 0n;
 }
