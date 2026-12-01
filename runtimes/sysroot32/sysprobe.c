@@ -30,7 +30,7 @@ int main(void) {
   int tfd = syscall(SYS_timerfd_create, CLOCK_MONOTONIC, 0); check("timerfd_create", tfd >= 0, tfd);
   struct { long long s, ns; } its[2] = {{0, 0}, {0, 1000000}};   // (ILP32 timespec: 64-bit time_t, long ns + pad)
   r = syscall(SYS_timerfd_settime, tfd, 0, &its, 0); check("timerfd_settime", NOT_ENOSYS(r), r);
-  r = syscall(SYS_membarrier, 0, 0, 0); check("membarrier(QUERY)", r >= 0, r);
+  r = syscall(SYS_membarrier, 0, 0); check("membarrier(QUERY)", r >= 0, r);
   r = syscall(SYS_epoll_create, 4); check("epoll_create", r >= 0, r);
   struct tms tm; r = syscall(SYS_times, &tm); check("times", NOT_ENOSYS(r), r);
   int mfd = syscall(SYS_memfd_create, "probe", 1 /*MFD_CLOEXEC*/); check("memfd_create", mfd >= 0, mfd);

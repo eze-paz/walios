@@ -28,7 +28,7 @@ T = {
     'fremovexattr': 'ip', 'fsetxattr': 'ippii', 'futimesat': 'ipp', 'getitimer': 'ip', 'getpgrp': '',
     'getresgid': 'ppp', 'getresuid': 'ppp', 'getxattr': 'pppi', 'lchown': 'pii', 'lgetxattr': 'pppi',
     'listxattr': 'ppi', 'llistxattr': 'ppi', 'lremovexattr': 'pp', 'lsetxattr': 'pppii',
-    'membarrier': 'iii', 'mknod': 'pii', 'mknodat': 'ipii', 'mount': 'pppip', 'pause': '',
+    'membarrier': 'ii', 'mknod': 'pii', 'mknodat': 'ipii', 'mount': 'pppip', 'pause': '',
     'preadv': 'ipiWW', 'preadv2': 'ipiWWi', 'pwritev': 'ipiWW', 'pwritev2': 'ipiWWi',
     'readahead': 'iLi', 'removexattr': 'pp', 'renameat': 'ipip', 'sendfile': 'iipi',
     'setxattr': 'pppii', 'shmat': 'ipi', 'shmctl': 'iip', 'shmdt': 'p', 'shmget': 'iii',
