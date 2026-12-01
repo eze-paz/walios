@@ -1080,7 +1080,7 @@ function writeAllowed(C, op, a0, a1) {
   switch (op) {
     case OP.OPEN: return !(a1 & 1) || ok(S(C, one()));
     case OP.WRITE: case OP.TRUNC: { const e = handles.get(a0); return !e || ok(e.rel); }
-    case OP.UNLINK: case OP.RMDIR: case OP.MKDIR: case OP.SETMODE: case OP.SETMTIME: return ok(S(C, one()));
+    case OP.UNLINK: case OP.RMDIR: case OP.MKDIR: case OP.SETMODE: case OP.SETMTIME: case OP.SETOWNER: return ok(S(C, one()));
     case OP.RENAME: case OP.RENAMEDIR: { const [o, n] = two(); return ok(S(C, o)) && ok(S(C, n)); }
     case OP.SYMLINK: return ok(S(C, two()[0]));
     case OP.LINK: return ok(S(C, two()[1]));
