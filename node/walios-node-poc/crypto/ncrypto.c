@@ -24,6 +24,14 @@
 
 #define EXPORT(name) __attribute__((export_name(#name)))
 
+/* ---- init ------------------------------------------------------------------------------- */
+/* Runs from _initialize (reactor constructors). No openssl.cnf: a wasm reactor has no files, and
+ * OpenSSL's default init would fopen one (wasi-libc then looks for preopened directories). */
+__attribute__((constructor)) static void nc_init(void)
+{
+	OPENSSL_init_crypto(OPENSSL_INIT_NO_LOAD_CONFIG | OPENSSL_INIT_ADD_ALL_CIPHERS | OPENSSL_INIT_ADD_ALL_DIGESTS, NULL);
+}
+
 /* ---- memory + errors ------------------------------------------------------------------- */
 EXPORT(nc_alloc) void *nc_alloc(size_t n) { return malloc(n ? n : 1); }
 EXPORT(nc_free) void nc_free(void *p) { free(p); }

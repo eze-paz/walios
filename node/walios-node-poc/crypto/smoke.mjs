@@ -15,11 +15,12 @@ const wasi = {
   fd_write(fd, iovs, n, nw) { let t = 0; for (let i = 0; i < n; i++) { const p = dv().getUint32(iovs + i * 8, true), l = dv().getUint32(iovs + i * 8 + 4, true); process.stderr.write(u8().slice(p, p + l)); t += l; } dv().setUint32(nw, t, true); return 0; },
   environ_get() { return 0; }, environ_sizes_get(c, s) { dv().setUint32(c, 0, true); dv().setUint32(s, 0, true); return 0; },
   proc_exit(c) { throw new Error('proc_exit ' + c); },
+  fd_prestat_get() { return 8; },   // EBADF: no preopened directories (no files at all)
 };
 const imports = {};
 for (const i of WebAssembly.Module.imports(mod)) {
   imports[i.module] = imports[i.module] || {};
-  imports[i.module][i.name] = wasi[i.name] || ((...a) => { console.log('UNANSWERED import', i.module + '.' + i.name, a); return 52; });
+  imports[i.module][i.name] = wasi[i.name] || ((...a) => { console.log('UNANSWERED import', i.module + '.' + i.name, a); return 8; });
 }
 console.log('imports:', WebAssembly.Module.imports(mod).map((i) => i.module + '.' + i.name).join(' '));
 const inst = new WebAssembly.Instance(mod, imports);
