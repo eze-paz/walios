@@ -23,6 +23,23 @@ function makeMessaging(realm, { symbols, Serializer, Deserializer }) {
   const INTERNAL = Symbol('internal');
   const S = Symbol('state');
   const DOMExceptionCtor = globalThis.DOMException;
+  // node's own DOMException (internal/per_context/domexception): `new DOMException(msg, { name,
+  // cause })` as WebIDL has it now -- the platform's takes (msg, name) only, so node's
+  // lazyDOMException made errors named '[object Object]' (webcrypto's DataError/OperationError).
+  let nodeDOMException;
+  const getDOMException = () => {
+    if (nodeDOMException !== undefined) return nodeDOMException || DOMExceptionCtor;
+    nodeDOMException = null;
+    try {
+      const src = realm.libSource && realm.libSource('internal/per_context/domexception');
+      if (src && realm.primordials) {
+        const exp = {};
+        new Function('exports', 'primordials', 'privateSymbols', 'perIsolateSymbols', src)(exp, realm.primordials, symbols, symbols);
+        nodeDOMException = exp.DOMException || null;
+      }
+    } catch (_) { nodeDOMException = null; }
+    return nodeDOMException || DOMExceptionCtor;
+  };
   let emitMessage = null;
   const getEmit = () => emitMessage || (emitMessage = realm.requireBuiltin('internal/per_context/messageport').emitMessage);
   const later = (fn) => { if (realm.loop) realm.loop.complete(fn); else queueMicrotask(fn); };
@@ -257,10 +274,10 @@ function makeMessaging(realm, { symbols, Serializer, Deserializer }) {
 
   return {
     MessagePort, MessageChannel, broadcastChannel,
-    DOMException: DOMExceptionCtor,
+    get DOMException() { return getDOMException(); },
     exposeLazyDOMExceptionProperty: (target) => {
       if (!Object.prototype.hasOwnProperty.call(target, 'DOMException')) {
-        Object.defineProperty(target, 'DOMException', { value: DOMExceptionCtor, writable: true, configurable: true, enumerable: false });
+        Object.defineProperty(target, 'DOMException', { value: getDOMException(), writable: true, configurable: true, enumerable: false });
       }
     },
     drainMessagePort: (p) => { if (p instanceof MessagePort) deliver(p, Infinity); },

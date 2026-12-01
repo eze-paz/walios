@@ -51,6 +51,11 @@ function boot(libDir, opts = {}) {
   const primordials = {};
   // eslint-disable-next-line no-new-func
   new Function('exports', 'primordials', primSrc)({}, primordials);
+  // node's other per-context scripts (internal/per_context/domexception) run later, on first use,
+  // over the same primordials (messaging.js: node's own DOMException, not the platform's)
+  realm.primordials = primordials;
+  realm.libSource = (id) => opts.sources ? opts.sources[id]
+    : (() => { try { return hostFs.readFileSync(hostPath.join(libDir, id + '.js'), 'utf8'); } catch (_) { return undefined; } })();
 
   // ---- a minimal process object (Phase 1 replaces this with the real bootstrap)
   const listeners = new Map();

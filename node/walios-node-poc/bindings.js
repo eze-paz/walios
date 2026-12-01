@@ -345,20 +345,30 @@ function makeBindings(vfs, trace, realm) {
   // the native half of node's event loop (event-loop.js); only for a real process (pending)
   const LOOP = realm.pending ? (realm.loop || (realm.loop = require('./event-loop.js').makeLoop(realm))) : null;
 
+  // util.types as node's C++ has them: by the engine's internal brand, not the prototype chain
+  // (an object made with Object.create(Date.prototype) is not a Date; a Date from another realm
+  // is). A built-in method or getter that only works on the real thing is the brand check.
+  const brand = (fn, v) => { if (v === null || (typeof v !== 'object' && typeof v !== 'function')) return false; try { fn.call(v); return true; } catch (_) { return false; } };
+  const getter = (proto, k) => Object.getOwnPropertyDescriptor(proto, k).get;
+  const reSource = getter(RegExp.prototype, 'source'), abLen = getter(ArrayBuffer.prototype, 'byteLength');
+  const sabLen = typeof SharedArrayBuffer === 'function' ? getter(SharedArrayBuffer.prototype, 'byteLength') : null;
+  const dvLen = getter(DataView.prototype, 'byteLength');
+  const taTag = getter(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag);
+  const taName = (v) => (v !== null && typeof v === 'object' ? taTag.call(v) : undefined);
   const table = {
     fs: fsBinding,
     constants: CONST,
     types: {
-      isDate: (v) => v instanceof Date, isRegExp: (v) => v instanceof RegExp,
-      isMap: (v) => v instanceof Map, isSet: (v) => v instanceof Set,
+      isDate: (v) => brand(Date.prototype.getTime, v), isRegExp: (v) => v !== RegExp.prototype && brand(reSource, v),
+      isMap: (v) => brand(Map.prototype.has, v), isSet: (v) => brand(Set.prototype.has, v),
       isNativeError: (v) => v instanceof Error, isPromise: (v) => v instanceof Promise,
-      isArrayBuffer: (v) => v instanceof ArrayBuffer,
-      isTypedArray: (v) => ArrayBuffer.isView(v) && !(v instanceof DataView),
-      isUint8Array: (v) => v instanceof Uint8Array, isDataView: (v) => v instanceof DataView,
+      isArrayBuffer: (v) => brand(abLen, v),
+      isTypedArray: (v) => taName(v) !== undefined,
+      isUint8Array: (v) => taName(v) === 'Uint8Array', isDataView: (v) => brand(dvLen, v),
       isExternal: () => false,
-      isAnyArrayBuffer: (v) => v instanceof ArrayBuffer || (typeof SharedArrayBuffer !== 'undefined' && v instanceof SharedArrayBuffer),
-      isSharedArrayBuffer: (v) => typeof SharedArrayBuffer !== 'undefined' && v instanceof SharedArrayBuffer,
-      isBigInt64Array: (v) => v instanceof BigInt64Array, isFloat64Array: (v) => v instanceof Float64Array,
+      isAnyArrayBuffer: (v) => brand(abLen, v) || (sabLen !== null && brand(sabLen, v)),
+      isSharedArrayBuffer: (v) => sabLen !== null && brand(sabLen, v),
+      isBigInt64Array: (v) => taName(v) === 'BigInt64Array', isFloat64Array: (v) => taName(v) === 'Float64Array',
       isProxy: () => false, isModuleNamespaceObject: () => false, isBoxedPrimitive: (v) => v !== null && typeof v === 'object' && /^\[object (Number|String|Boolean|BigInt|Symbol)\]$/.test(Object.prototype.toString.call(v)) && (() => { try { v.valueOf(); return Object(v.valueOf()) !== v; } catch (_) { return false; } })(),
       isArgumentsObject: (v) => Object.prototype.toString.call(v) === '[object Arguments]',
       // by the engine's own brand (Object.prototype.toString / the constructor's name), not
@@ -374,7 +384,7 @@ function makeBindings(vfs, trace, realm) {
       isBooleanObject: (v) => typeof v === 'object' && v !== null && Object.prototype.toString.call(v) === '[object Boolean]',
       isSymbolObject: (v) => typeof v === 'object' && v !== null && Object.prototype.toString.call(v) === '[object Symbol]',
       isBigIntObject: (v) => typeof v === 'object' && v !== null && Object.prototype.toString.call(v) === '[object BigInt]',
-      isWeakMap: (v) => v instanceof WeakMap, isWeakSet: (v) => v instanceof WeakSet,
+      isWeakMap: (v) => brand(WeakMap.prototype.has, v), isWeakSet: (v) => brand(WeakSet.prototype.has, v),
       isCryptoKey: () => false, isKeyObject: () => false,
     },
     uv: Object.assign(
@@ -699,7 +709,10 @@ function makeBindings(vfs, trace, realm) {
     // StringDecoder, and a stub failed with ERR_INVALID_ARG_TYPE. The encoding index
     // lives in the handle buffer at kEncodingField; state is kept per handle.
     string_decoder: (() => {
-      const ENC = ['ascii', 'utf8', 'base64', 'ucs2', 'binary', 'hex', 'utf16le', 'base64url'];
+      // node's own names, in node's enum order (string_decoder.cc: ASCII, UTF8, BASE64, UCS2,
+      // LATIN1, HEX, BUFFER, BASE64URL): lib/ builds encodingsMap from this array, so 'latin1' was
+      // missing (it decoded as ascii, 0xbf -> '?') and 'utf16le' sat where 'buffer' belongs
+      const ENC = ['ascii', 'utf8', 'base64', 'utf16le', 'latin1', 'hex', 'buffer', 'base64url'];
       const state = new WeakMap();
       const mk = (enc) => {
         if (enc === 'utf8') { const d = new TextDecoder('utf-8'); return { write: (b) => d.decode(b, { stream: true }), end: () => d.decode(new Uint8Array(0)) }; }
