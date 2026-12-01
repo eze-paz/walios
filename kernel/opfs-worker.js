@@ -409,7 +409,9 @@ function setCloud(provider, lazy, ls) {
   // ran a command (measured: the same tree listed 5 times in one cold grep -r).
   const a0 = (provider && provider.auth) || {};
   const key = JSON.stringify([provider && provider.id, provider && provider.workingRoot, a0.pathRoot, a0.teamRoot, a0.homeNs, !!a0.token, cloudLazy, lsHost]);
-  if ((lsHost || pushedIdx === undefined) && key !== cloudKey) dropIndex();
+  // (Kept dropping on every post: listings kept across runs went stale against the guest's own
+  // writes -- a file one command wrote was ENOENT to the next in a Dropbox folder, 2026-12-01.)
+  if (lsHost || pushedIdx === undefined) dropIndex();
   cloudKey = key;
 }
 let cloudKey = null;
@@ -818,13 +820,21 @@ const SHARED = 'sandpie/shared-installed';
 const isShared = (rel) => { const r = String(rel).replace(/^\/+/, '').toLowerCase(); return r === SHARED || r.startsWith(SHARED + '/'); };
 let sharedDirs = null;                        // dir (lower) -> Map(name lower -> {n, d} | {n, s, m})
 let sharedFiles = null;                       // file (lower) -> true
+// Apps (lower id) whose list holds a file of unknown size: an app never opened on that page is
+// known by its main file and manifest alone (sharing.js install), which listed as 0 bytes dated
+// 1970 -- an empty file, to a model. Listing such an app's folder asks the host to have the page
+// list that app first (sharedListApp); asked once per app per bridge.
+let sharedUnknown = new Set();
+const sharedAsked = new Set();
 function setShared(files) {
   if (!Array.isArray(files)) { sharedDirs = sharedFiles = null; return; }
   const dirs = new Map([[SHARED, new Map()]]), fl = new Map();
+  sharedUnknown = new Set();
   for (const f of files) {
     const p = String((f && f.path) || '').replace(/^\/+/, '');
     if (!isShared(p) || p.toLowerCase() === SHARED) continue;
     const segs = p.split('/');
+    if (f.size == null && segs[2]) sharedUnknown.add(segs[2].toLowerCase());
     for (let i = 3; i <= segs.length; i++) {            // sandpie/shared-installed/<app>/...
       const parent = segs.slice(0, i - 1).join('/').toLowerCase(), name = segs[i - 1];
       if (!dirs.has(parent)) dirs.set(parent, new Map());
@@ -863,6 +873,14 @@ function askHost(C, kind, data, ms) {
     hostWaits.set(id, (payload) => { clearTimeout(t); hostWaits.delete(id); resolve(payload); });
     post(C, Object.assign({ t: 'host-req', id, kind }, data));
   });
+}
+async function sharedListApp(C, rel) {
+  const app = String(rel).replace(/^\/+/, '').split('/')[2];
+  if (!app || !sharedUnknown.has(app.toLowerCase()) || sharedAsked.has(app.toLowerCase())) return;
+  sharedAsked.add(app.toLowerCase());
+  C.phase = 'listing a shared app (team hub)'; C.phaseRel = rel;
+  const p = await askHost(C, 'shared-list', { app }, 20000);   // an older host: no answer, the list stays
+  if (p && Array.isArray(p.files)) setShared(p.files);
 }
 async function sharedHydrate(C, rel) {
   if (!sharedFiles.has(String(rel).replace(/^\/+/, '').toLowerCase())) return false;   // not on the hub: ENOENT
@@ -1339,6 +1357,7 @@ async function handle(C, op) {
       case OP.READDIR: {                     // in: path — out: JSON [{n, d?} | {n, s, m}]
         const rel = S(C, td.decode(data.slice(0, a0)));
         if (sharedDirs && isShared(rel)) {   // the team hub's list, alone (see setShared)
+          await sharedListApp(C, rel);
           const kids = sharedDirs.get(rel.replace(/^\/+/, '').toLowerCase());
           if (!kids) throw Object.assign(new Error('no such dir'), { name: 'NotFoundError' });
           const sout = [...kids.values()].map((e) => Object.assign({}, e));
@@ -1539,17 +1558,28 @@ async function handle(C, op) {
           // POSIX: unlink() on a directory is EISDIR -- never a silent directory delete
           // (removeEntry would happily remove an EMPTY directory). Probe the type first;
           // a missing file falls through to the NotFoundError -> ENOENT path below.
-          {
-            const { d: ud, name: un } = await parentOf(rel);
-            try { await ud.getFileHandle(un); }
+          // The parent folder may not exist locally at all: a cloud-only file in a folder nothing
+          // was downloaded from yet -- e.g. the first op of a fresh Dropbox-folder kernel, whose
+          // cache folder (C.scope) is only made by its first write or download. parentOf()'s
+          // NotFoundError then means "no local copy", not ENOENT: the cloud listing decides
+          // (before, `rm` of a file `ls` had just listed failed ENOENT and the file stayed).
+          let pd = null;
+          try { pd = await parentOf(rel); }
+          catch (e) { if (!(e && (e.name === 'NotFoundError' || e.name === 'TypeMismatchError'))) throw e; }
+          if (pd) {
+            try { await pd.d.getFileHandle(pd.name); }
             catch (e) { if (e && e.name === 'TypeMismatchError') return finish(C, EISDIR, 0); }
           }
           let hadLocal = false;
-          try { const { d, name } = await parentOf(rel); await d.removeEntry(name, { recursive: false }); hadLocal = true; }
-          catch (e) { if (!(e && e.name === 'NotFoundError')) throw e; }
+          if (pd) {
+            try { await pd.d.removeEntry(pd.name, { recursive: false }); hadLocal = true; }
+            catch (e) { if (!(e && e.name === 'NotFoundError')) throw e; }
+          }
+          const ce = hadLocal || isTomb(rel) ? null : await cloudEntry(C, rel);   // a cloud-only path is still "known"
+          if (ce && ce.kind === 'folder') return finish(C, EISDIR, 0);
           tombs.add(String(rel).replace(/^\/+/, '').toLowerCase());
           markGone(rel);
-          const known = hadLocal || !!(await cloudEntry(C, rel));   // a cloud-only path is still "known"
+          const known = hadLocal || !!ce;
           reportRemoved(C, rel);
           await loadModes(C); dropModes(rel);
           return finish(C, known ? 0 : ENOENT, 0);
