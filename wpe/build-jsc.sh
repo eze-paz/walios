@@ -14,7 +14,7 @@ export WALI_OVERLAY=$W/overlay
 # WebKit source: Source/ only (no LayoutTests), shallow, at a WPE release tag
 if [ ! -d "$W/WebKit/Source/JavaScriptCore" ]; then
   git clone -q --depth 1 --filter=blob:none --sparse --branch "$WK_TAG" https://github.com/WebKit/WebKit "$W/WebKit"
-  git -C "$W/WebKit" sparse-checkout set Source
+  git -C "$W/WebKit" sparse-checkout set Source Tools/Scripts
 fi
 cd "$W/WebKit"
 for p in "$HERE"/patches/*.patch; do
