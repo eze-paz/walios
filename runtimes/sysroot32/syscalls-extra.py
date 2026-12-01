@@ -24,7 +24,7 @@ import sys, re
 T = {
     # already implemented by the kernel, missing from the dispatcher
     'close_range': 'iii', 'copy_file_range': 'ipipii', 'epoll_create': 'i', 'epoll_wait': 'ipii',
-    'fadvise64': 'iLLi', 'fallocate': 'iiLL', 'fgetxattr': 'ippi', 'flistxattr': 'ipi',
+    'fallocate': 'iiLL', 'fgetxattr': 'ippi', 'flistxattr': 'ipi',
     'fremovexattr': 'ip', 'fsetxattr': 'ippii', 'futimesat': 'ipp', 'getitimer': 'ip', 'getpgrp': '',
     'getresgid': 'ppp', 'getresuid': 'ppp', 'getxattr': 'pppi', 'lchown': 'pii', 'lgetxattr': 'pppi',
     'listxattr': 'ppi', 'llistxattr': 'ppi', 'lremovexattr': 'pp', 'lsetxattr': 'pppii',
@@ -49,10 +49,17 @@ arch, var = m + '/arch/wasm32/syscall_arch.h', m + '/arch/wasm32/syscall_var.h'
 a = open(arch).read(); v = open(var).read()
 have = set(re.findall(r'CASE_SYSCALL \((\w+),', v))
 nrs = open(m + '/arch/wasm32/bits/syscall.h.in').read()
+# a case label is a NUMBER: musl's internal syscall.h aliases names (SYS_fadvise -> SYS_fadvise64),
+# so an entry whose number is already dispatched under another name would be a duplicate case
+num = {k: int(n) for k, n in re.findall(r'#define __NR_(\w+)\s+(\d+)', nrs)}
+for x, y in re.findall(r'#define SYS_(\w+) SYS_(\w+)', open(m + '/src/internal/syscall.h').read()):
+    if y in num and x not in num: num[x] = num[y]
+used = {num[h] for h in have if h in num}
 defs, c1, c2 = [], [], []
 for name, sig in T.items():
     if not re.search(r'#define __NR_%s\s' % name, nrs): sys.exit('no __NR_' + name)
-    if name in have: sys.exit('already dispatched: ' + name)
+    if name in have or num[name] in used: sys.exit('already dispatched (same number): ' + name)
+    used.add(num[name])
     a = re.sub(r'^WALI_SYSCALL_DEF \(%s,[^\n]*\n' % name, '', a, flags=re.M)
     defs.append('WALI_SYSCALL_DEF (%s, %s);' % (name, ','.join(CT[c] for c in sig)))
     c1.append('\t\tCASE_SYSCALL (%s, %s);' % (name, ','.join('(%s)va_arg(ap, %s)' % (CT[c], VA[c]) for c in sig)))
