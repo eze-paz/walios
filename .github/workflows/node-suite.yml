@@ -19,7 +19,7 @@ env:
 jobs:
   shard:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -49,7 +49,7 @@ jobs:
           npm i -g playwright@1.63.0 >/dev/null && npx -y playwright@1.63.0 install --with-deps chromium >/dev/null
       - name: Run
         run: |
-          SH=run-full.sh timeout 2700 node --preserve-symlinks --preserve-symlinks-main node/walios-node-poc/node-suite/drive-nt.mjs "$PWD/node" 2400 > nt-${{ matrix.shard }}.txt 2>&1 || true
+          SH=run-full.sh timeout 960 node --preserve-symlinks --preserve-symlinks-main node/walios-node-poc/node-suite/drive-nt.mjs "$PWD/node" 900 > nt-${{ matrix.shard }}.txt 2>&1 || true
           echo "results: $(grep -c '^NT|' nt-${{ matrix.shard }}.txt)"
           grep -E '^NT-(HUNG|TIMEOUT|FATAL|END)' nt-${{ matrix.shard }}.txt | head -3 || true
           grep -E '^NT\|' nt-${{ matrix.shard }}.txt | cut -d'|' -f3 | sort | uniq -c || true

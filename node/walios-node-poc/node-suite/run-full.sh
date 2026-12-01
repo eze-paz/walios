@@ -3,7 +3,7 @@
 # test -- pass (exit 0), skip (exit 0 and node's "1..0 # Skipped" line: the test decided it cannot
 # run here, e.g. no inspector), timeout (exit 124), fail -- and the skip reason.
 #   NT|<file>|<status>|<exit code>|<seconds>|<flags>|<first error line or skip reason>
-J=${J:-4}; T=${T:-60}
+J=${J:-4}; T=${T:-30}
 mkdir -p /nt && cd /nt && tar xzf /nt.tar.gz || { echo "NT-FATAL untar"; exit 1; }
 echo "NT-START $(wc -l < list.txt) $(date +%s)"
 one() {
