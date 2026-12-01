@@ -444,6 +444,15 @@ const hi32 = (v) => (typeof v === 'number' && v >= 2147483648) ? Math.floor(v / 
 const auxBig = (r) => r.auxh ? (r.aux >>> 0) + r.auxh * 4294967296 : r.aux;
 class NeedAsync extends Error { constructor(promise) { super('need-async'); this.promise = promise; } }
 const bridgeCache = new Map();          // key -> { res, aux, data }, consumed by the retry that finds it
+// Is a re-run waiting to use an answer? An answer no re-run took within REPLAY_MS (the syscall
+// went another way) is dropped here: left in, it would hold opfsLoadDir's refresh off for ever.
+const REPLAY_MS = 2000;
+function replayPending() {
+  if (!bridgeCache.size) return false;
+  const now = Date.now(); let live = false;
+  for (const [k, v] of bridgeCache) { if (now - (v.at || 0) > REPLAY_MS) bridgeCache.delete(k); else live = true; }
+  return live;
+}
 let bridgeSeq = 0;
 const EMPTY_U8 = new Uint8Array(0);
 let opfsPort = null, wispPort = null;
@@ -509,7 +518,7 @@ function portBridge(port, name, fireAndForget, probes) {
       if (probes) for (const pk of probed.keys()) if (pk.startsWith(name + '|') && pk.split('|')[2] === String(a0 | 0)) probed.delete(pk);
       return hit;
     }
-    throw new NeedAsync(send(op, a0, a1, a2, bytes).then((m) => { bridgeCache.set(key, unpack(m)); }));
+    throw new NeedAsync(send(op, a0, a1, a2, bytes).then((m) => { bridgeCache.set(key, { ...unpack(m), at: Date.now() }); }));
   };
   // No SAB window: a read asks for the whole range in one call (a retry must find the
   // one answer it is waiting for, not the first of several chunks). `port` tells the
@@ -736,9 +745,27 @@ function linkMaterialize(pb) {        // make the pending alias pb a real store 
       try { const r2 = br.call(OFS.SETMTIME, nb.length, Math.floor(ms / 1000) | 0, ms % 1000, nb); if (r2.res >= 0) fa.opfsM = ms; } catch (_) {}
     }
   }
+  if (ok && (fa.uid || fa.gid)) opfsSaveOwner(pb, fa.uid | 0, fa.gid | 0);   // OP.LINK copies the mode, not the owner
   clearTimeout(pl.timer); pendingLinks.delete(pb); delete fa.pendingFrom;
-  if (!ok) rmEntry(pb);
+  if (!ok) { rmEntry(pb); if (fa.nlinkRef) linkDrop(fa); }
 }
+// The names of a /root hard link are separate store files (copies, above) and separate file
+// objects here, but ONE inode to the guest: nlinkRef.peers holds every name's object, and
+// mode, owner and ctime changes go to all of them (pjdfstest link/00: chmod/chown through one
+// name, lstat through another). A RAM link is the same object under both names: no peers.
+const linkPeers = (f) => (f.nlinkRef && f.nlinkRef.peers) ? [...f.nlinkRef.peers] : [f];
+function linkCtime(f) { const t = Date.now(); for (const g of linkPeers(f)) g.ctimeMs = t; f.ctimeMs = t; }
+function linkDrop(f) {                 // f's name is gone: one link fewer for the others, ctime moves
+  const ref = f.nlinkRef;
+  if (ref && ref.n > 1) { ref.n--; if (ref.peers) ref.peers.delete(f); } else f.unlinked = true;
+  linkCtime(f);
+}
+function linkSwap(of, nf) {            // a renamed /root file: the new object is the same inode
+  const ref = of.nlinkRef; if (!ref) return;
+  nf.nlinkRef = ref; if (of.linkIno) nf.linkIno = of.linkIno;
+  if (ref.peers) { ref.peers.delete(of); ref.peers.add(nf); }
+}
+const fileAbs = (g) => g.br !== undefined ? opfsMount + '/' + g.br : null;
 function linkFlushFrom(f) { if (f && pendingLinks.size) for (const [pb, pl] of [...pendingLinks]) if (pl.src === f) linkMaterialize(pb); }
 function linkFlushPath(p) {           // before anything changes p: settle the links it is part of
   if (!pendingLinks.size) return;
@@ -776,7 +803,13 @@ const opfsListFailed = new Map(), OPFS_FAIL_MS = 2000;
 function opfsLoadDir(p, refresh = true, force = false) {   // merge one directory's OPFS listing
   const now = Date.now(), at = opfsLoaded.get(p);
   const ft = opfsListFailed.get(p); if (ft !== undefined && now - ft < OPFS_FAIL_MS) return;
-  if (!force && at !== undefined && at >= opfsEpoch && (!refresh || now - at < OPFS_LIST_TTL)) return; opfsLoaded.set(p, now);
+  // A re-run of a syscall (in-process engine: NeedAsync, see bridgeCache) must make the bridge
+  // calls its first run made, so the answers waiting in bridgeCache are the ones it uses. A
+  // re-listing because the TTL ran out in between broke that: symlink() sent OP.SYMLINK, the
+  // re-run listed the directory first, found the link its own first run had made, and said
+  // EEXIST (pjdfstest unlink/11, rename/14, now and then). So while answers wait, a listing
+  // that is merely old is used as it is.
+  if (!force && at !== undefined && at >= opfsEpoch && (!refresh || now - at < OPFS_LIST_TTL || replayPending())) return; opfsLoaded.set(p, now);
   const br = initOpfs(); if (!br) return;
   const pb = te.encode(opfsRel(p));
   let r;
@@ -3030,9 +3063,16 @@ function unlinkPath(S, p) {
   if (!files.has(p)) return err(E.ISDIR);
   if (protectedDelete(S, p)) return err(E.PERM);
   const f = files.get(p);
-  if (f.nlinkRef && f.nlinkRef.n > 1) f.nlinkRef.n--;   // one name fewer (st_nlink)
-  else f.unlinked = true;                                // its last name: open fds see st_nlink 0
-  f.ctimeMs = Date.now();                                // the inode changed (its link count)
+  // Its last name goes while a process has it open: POSIX keeps the file until the last close,
+  // and the open fds still read and write it (pjdfstest unlink/14; a temp file unlinked at once).
+  // The store copy is deleted now, so its bytes move into this kernel's RAM first, where those
+  // fds find them (the same file object). Read BEFORE anything changes: in the in-process
+  // engine the read can re-run this syscall. (Past ORPHAN_MAX the fds get errors, as before.)
+  let orphan = null;
+  if (f.br !== undefined && !f.pendingFrom && !(f.nlinkRef && f.nlinkRef.n > 1) && f.size <= ORPHAN_MAX && opfsFileInUse(f)) {
+    const b = fileRead(f, 0, f.size); if (!fileIoError && b.length === f.size) orphan = b.slice();
+  }
+  linkDrop(f);   // one name fewer (st_nlink; its last name: open fds see 0); the inode's ctime moves
   if (f.pendingFrom) {                       // a pending link alias: never stored, nothing to delete
     const pl = pendingLinks.get(p); if (pl) { clearTimeout(pl.timer); pendingLinks.delete(p); }
     rmEntry(p); return 0n;
@@ -3054,8 +3094,13 @@ function unlinkPath(S, p) {
     if (heirs.length) linkFlushFrom(f);      // otherwise: copies first, then the ordinary unlink
   }
   if (f.br !== undefined) { const r = opfsPathOp(OFS.UNLINK, f.br); if (r < 0) return BigInt(r); f.brId = 0; }
+  if (orphan) {                              // a RAM file from here on, same inode number
+    f.pino = inoOf(f); delete f.br; f.data = orphan; f.wb = null; f.wbErr = 0; delete f.wbOk; delete f.opfsM;
+    if (f.brRel) { clearTimeout(f.brRel); f.brRel = 0; }
+  }
   rmEntry(p); return 0n;
 }
+const ORPHAN_MAX = 256 << 20;
 function rmdirPath(S, p) {
   pyTreeTouch(p);
   if (isProcPath(p)) return err(E.ACCES);
@@ -3117,15 +3162,15 @@ function nodeAt(p) {
   const f = files.get(p);
   return f ? { f, uid: f.uid ?? 0, gid: f.gid ?? 0, mode: f.mode } : null;
 }
-function nodeTouchC(n) { if (n.dir !== undefined) dirTouchC(n.dir); else n.f.ctimeMs = Date.now(); }
+function nodeTouchC(n) { if (n.dir !== undefined) dirTouchC(n.dir); else linkCtime(n.f); }
 function nodeSetMode(n, bits) {
   if (n.dir !== undefined) dirSetMode(n.dir, bits);
-  else { n.f.mode = (n.f.mode & ~0o7777) | (bits & 0o7777); opfsSaveMode(n.f); }
+  else for (const g of linkPeers(n.f)) { g.mode = (g.mode & ~0o7777) | (bits & 0o7777); opfsSaveMode(g); }
   n.mode = (n.mode & ~0o7777) | (bits & 0o7777); nodeTouchC(n);
 }
 function nodeSetOwner(n, uid, gid) {
   if (n.dir !== undefined) { if (uid === 0 && gid === 0) dirOwners.delete(n.dir); else dirOwners.set(n.dir, { uid, gid }); opfsSaveOwner(n.dir, uid, gid); }
-  else { n.f.uid = uid; n.f.gid = gid; if (n.f.br !== undefined) opfsSaveOwner(opfsMount + '/' + n.f.br, uid, gid); }
+  else for (const g of linkPeers(n.f)) { g.uid = uid; g.gid = gid; if (g.br !== undefined) opfsSaveOwner(fileAbs(g), uid, gid); }
   n.uid = uid; n.gid = gid; nodeTouchC(n);
 }
 const inGroup = (S, g) => g === S.cred.egid || (S.cred.groups || []).includes(g);
@@ -3172,7 +3217,7 @@ function ownerChange(S, n, u, g) {
     let m = n.f.mode;
     if (m & 0o4000) m &= ~0o4000;
     if ((m & 0o2010) === 0o2010) m &= ~0o2000;
-    if (m !== n.f.mode) { n.f.mode = m; opfsSaveMode(n.f); }
+    if (m !== n.f.mode) for (const g of linkPeers(n.f)) { g.mode = m; opfsSaveMode(g); }
   }
   return 0n;
 }
@@ -3192,7 +3237,7 @@ function relatimeDir(p) {
 }
 function killPriv(f) {
   let m = f.mode; if (m & 0o4000) m &= ~0o4000; if ((m & 0o2010) === 0o2010) m &= ~0o2000;
-  if (m !== f.mode) { f.mode = m; f.ctimeMs = Date.now(); opfsSaveMode(f); }
+  if (m !== f.mode) { for (const g of linkPeers(f)) { g.mode = m; opfsSaveMode(g); } linkCtime(f); }
 }
 function truncFile(f, n) {
   if (n < 0) return err(E.INVAL);
@@ -4682,7 +4727,7 @@ class Process {
         // the new name keeps the old file's identity: mode (+x!), owner, times, symlink target
         const keepAttrs = (nf, of) => { nf.mode = of.mode; if (of.uid !== undefined) nf.uid = of.uid; if (of.gid !== undefined) nf.gid = of.gid; nf.mtimeMs = of.mtimeMs;
           nf.atimeMs = of.atimeMs; nf.timesX = of.timesX; nf.ctimeMs = Date.now(); if (of.sym !== undefined) nf.sym = of.sym; };
-        const dropTarget = () => { if (nb && nb.f) { if (nb.f.nlinkRef && nb.f.nlinkRef.n > 1) nb.f.nlinkRef.n--; else nb.f.unlinked = true; nb.f.ctimeMs = Date.now(); } };
+        const dropTarget = () => { if (nb && nb.f) linkDrop(nb.f); };   // the replaced file: one link fewer (rename/23)
         if (dirs.has(pa)) {                              // directory rename: re-key the whole subtree
           if (dirs.has(pb) && dirs.get(pb).size) return err(E.NOTEMPTY);
           const opa = inOpfs(pa), opb = inOpfs(pb);
@@ -4717,16 +4762,16 @@ class Process {
         if (f.br !== undefined && inOpfs(pb)) {          // OPFS -> OPFS: rename in the store
           const ino = inoOf(f);
           const r = opfsPathOp(OFS.RENAME, f.br, opfsRel(pb)); if (r < 0) return BigInt(r);
-          rmEntry(pb); rmEntry(pa);
+          dropTarget(); rmEntry(pb); rmEntry(pa);
           addFile(pb, new Uint8Array(0)); const nf = files.get(pb);
-          nf.br = opfsRel(pb); nf.brId = 0; nf.data = null; nf.size = f.size; keepAttrs(nf, f); nf.pino = ino;
+          nf.br = opfsRel(pb); nf.brId = 0; nf.data = null; nf.size = f.size; keepAttrs(nf, f); nf.pino = ino; linkSwap(f, nf); linkCtime(nf);
           if ((nf.mode & 0o7777) !== (OPFS_DEFAULT_MODE & 0o7777)) opfsSaveMode(nf); return 0n; }
         if (f.br !== undefined) {                        // OPFS -> RAM: pull bytes out, drop the store copy
           const bytes = fileRead(f, 0, f.size); const r = opfsPathOp(OFS.UNLINK, f.br); if (r < 0) return BigInt(r);
-          rmEntry(pb); rmEntry(pa); addFile(pb, bytes.slice()); keepAttrs(files.get(pb), f); return 0n; }
+          dropTarget(); rmEntry(pb); rmEntry(pa); addFile(pb, bytes.slice()); keepAttrs(files.get(pb), f); return 0n; }
         if (inOpfs(pb) && !isSpecialNode(f)) {           // RAM -> OPFS: persist into the store
           const bytes = f.data ? f.data.subarray(0, f.size) : new Uint8Array(0);
-          rmEntry(pb); rmEntry(pa);
+          dropTarget(); rmEntry(pb); rmEntry(pa);
           addFile(pb, new Uint8Array(0)); const nf = files.get(pb);
           nf.br = opfsRel(pb); nf.data = null; nf.size = 0;
           if (!opfsHandle(nf, true)) return err(E.ACCES);
@@ -4801,7 +4846,7 @@ class Process {
         if ((dirs.has(pa) ? inOpfs(pa) : (f.br !== undefined || (isSpecialNode(f) && inOpfs(pa)))) !== inOpfs(pb)) return err(E.XDEV); // RAM <-> the mount: two filesystems
         { const pe = mayCreateIn(S, parentOf(pb)); if (pe) return err(pe); }
         if (!f) return err(E.PERM);                                  // no links to directories
-        f.ctimeMs = Date.now();                                      // the inode changed (its link count)
+        linkCtime(f);                                                // the inode changed (its link count)
         if (f.br !== undefined) {
           // On the mount: OPFS has no hard links, so the bridge makes a COPY under the new
           // name, mode and mtime included (opfs-worker OP.LINK). git's clone --local and its pack
@@ -4812,14 +4857,16 @@ class Process {
           opfsFault(parent); if (!dirs.has(parent)) return err(E.NOENT);
           if (!initOpfs()) return err(E.IO);
           if (f.pendingFrom) linkMaterialize(pa);   // a link of a link: the first one becomes real
-          dirs.get(parent).add(pb.slice(pb.lastIndexOf('/') + 1));
+          dirs.get(parent).add(pb.slice(pb.lastIndexOf('/') + 1)); dirTouch(parent);   // a new entry: the directory's mtime/ctime move
           // Same inode as the source, in this kernel: git's clone --local checks a fresh link by
           // comparing st_ino/mode/size/uid with the source ("hardlink different from source").
           // A pending alias (pendingLinks above): the copy -- or a rename -- comes later.
           // st_nlink: both names count each other in this kernel (find -links, git's t5605)
           const ref = f.nlinkRef || (f.nlinkRef = { n: 1 }); ref.n++;
-          files.set(pb, { br: opfsRel(pb), size: f.size, mtimeMs: f.mtimeMs, opfsM: undefined, data: null, mode: f.mode,
-                          linkIno: inoOf(f), pendingFrom: f, nlinkRef: ref, ...(f.uid !== undefined ? { uid: f.uid, gid: f.gid } : {}) });
+          if (!ref.peers) ref.peers = new Set([f]);
+          const lf = { br: opfsRel(pb), size: f.size, mtimeMs: f.mtimeMs, opfsM: undefined, data: null, mode: f.mode, ctimeMs: f.ctimeMs, atimeMs: f.atimeMs,
+                       linkIno: inoOf(f), pendingFrom: f, nlinkRef: ref, ...(f.uid !== undefined ? { uid: f.uid, gid: f.gid } : {}) };
+          ref.peers.add(lf); files.set(pb, lf);
           pendingLinks.set(pb, { src: f, timer: linkTimer(pb) });
           return 0n;
         }
