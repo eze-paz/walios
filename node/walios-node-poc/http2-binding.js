@@ -126,16 +126,55 @@ const SIZEOF_SESSION = 1000, SIZEOF_STREAM = 400, SIZEOF_PING = 80, SIZEOF_SETTI
 const PROVIDER_HTTP2SESSION = 23, PROVIDER_HTTP2STREAM = 24, PROVIDER_HTTP2PING = 25, PROVIDER_HTTP2SETTINGS = 26;
 
 function makeHttp2Binding(realm, deps) {
+  const D = (typeof process !== 'undefined' && process.env && process.env.H2DBG && process.stderr) ? (...a) => process.stderr.write('[h2] ' + a.join(' ') + String.fromCharCode(10)) : () => {};
   const SBS = deps.streamBaseState;
   const kReadBytesOrError = deps.kReadBytesOrError, kArrayBufferOffset = deps.kArrayBufferOffset;
   const kBytesWritten = deps.kBytesWritten, kLastWriteWasAsync = deps.kLastWriteWasAsync;
   const B = () => realm.Buffer || globalThis.Buffer;
   const hrtime = () => Math.round(performance.now() * 1e6);   // uv_hrtime, ns (origin: time origin)
   const setImmediateFn = (fn) => {
-    const si = globalThis.setImmediate;
+    const si = realm.setImmediate || globalThis.setImmediate;   // node's own (the realm's), not the host's
     if (typeof si === 'function') si(fn); else setTimeout(fn, 0);
   };
   let asyncIds = 1 << 20;
+  // env->SetImmediate: node's NATIVE immediates, which its check phase runs before the JS ones
+  // (CheckImmediate: RunAndClearNativeImmediates, then processImmediate). The session's writes go
+  // here, so a request made in this tick is on the wire before a setImmediate() queued after it
+  // runs. Hooked into node's own processImmediate (timers binding) when the wiring passes it; a
+  // platform task runs them when no JS immediate is due.
+  const nativeQ = [];
+  let nativeArmed = false;
+  function runNatives() {
+    if (!nativeQ.length) return;
+    const q = nativeQ.splice(0);
+    for (const fn of q) {
+      try { fn(); } catch (e) { reportUncaught(e); }
+    }
+    const proc = realm.process;
+    if (proc && typeof proc._tickCallback === 'function') { try { proc._tickCallback(); } catch (e) { reportUncaught(e); } }
+  }
+  const timersB = deps.timers;
+  if (timersB && typeof timersB.setupTimers === 'function') {
+    const origSetup = timersB.setupTimers;
+    timersB.setupTimers = function setupTimers(processImmediate, processTimers) {
+      return origSetup.call(this, function processImmediateWithNative() {
+        runNatives();
+        return processImmediate.apply(this, arguments);
+      }, processTimers);
+    };
+  }
+  function setImmediateNative(fn) {
+    nativeQ.push(fn);
+    if (nativeArmed) return;
+    nativeArmed = true;
+    const pending = realm.pending;
+    if (pending) pending.n++;
+    const PT = globalThis.__waliosPlatformTimers || globalThis;
+    PT.setTimeout(() => {
+      nativeArmed = false;
+      try { runNatives(); } finally { if (pending) pending.n--; }
+    }, 0);
+  }
 
   // ---- http2.wasm, on first use ----
   let X = null;
@@ -567,6 +606,7 @@ function makeHttp2Binding(realm, deps) {
     }
 
     onStreamRead(nread, bytes) {
+      D('read', this._type, nread);
       withScope(this, () => {
         if (nread <= 0) {
           if (nread < 0) this._passReadError(nread);
@@ -627,10 +667,11 @@ function makeHttp2Binding(realm, deps) {
 
     // ---- writing ----
     maybeScheduleWrite() {
+      D('sched', this._type);
       if (!this._s) return;
       if (X.nghttp2_session_want_write(this._ng)) {
         this._flags |= S_WRITE_SCHEDULED;
-        setImmediateFn(() => {
+        setImmediateNative(() => {
           if (!this._s || !(this._flags & S_WRITE_SCHEDULED)) return;
           this.sendPendingData();
         });
@@ -670,6 +711,7 @@ function makeHttp2Binding(realm, deps) {
       }
     }
     sendPendingData() {
+      D('send', this._type, this._flags);
       if (this._destroyed) return 0;
       this._flags &= ~S_WRITE_SCHEDULED;
       if (this._flags & S_SENDING) return 1;
@@ -687,13 +729,10 @@ function makeHttp2Binding(realm, deps) {
       if (count === 0) { this.clearOutgoing(0); return 0; }
       let total = 0;
       for (const w of this._outgoing) total += w.buf.length;
-      const all = new Uint8Array(total);
-      let off = 0;
-      for (const w of this._outgoing) { all.set(w.buf, off); off += w.buf.length; }
       this._stats.data_sent += total;
       this._chunksSent++;
       this._flags |= S_WRITE_IN_PROGRESS;
-      const res = this._writeUnderlying(all);
+      const res = this._writeUnderlying(this._outgoing.map((w) => w.buf), total);
       if (!res.async) {
         this._flags &= ~S_WRITE_IN_PROGRESS;
         this.clearOutgoing(res.err);
@@ -707,13 +746,27 @@ function makeHttp2Binding(realm, deps) {
       return 0;
     }
     // StreamBase::Write on the socket's handle
-    _writeUnderlying(bytes) {
+    // (one uv_buf_t per frame piece, as node writes them: a JSStream peer sees each as a chunk;
+    // tcp_wrap/pipe_wrap here take one buffer)
+    _writeUnderlying(bufs, total) {
       const stream = this._stream;
       const self = this;
       const req = { handle: stream, oncomplete(status) { self.onStreamAfterWrite(status); } };
       let err;
-      try { err = stream.writeBuffer(req, B().from(bytes.buffer, bytes.byteOffset, bytes.length)); }
-      catch (e) { err = UV_EPIPE; }
+      try {
+        const pt = typeof stream.getProviderType === 'function' ? stream.getProviderType() : 0;
+        if (bufs.length > 1 && typeof stream.writev === 'function' && pt !== 34 && pt !== 25) {
+          err = stream.writev(req, bufs.map((b) => B().from(b.buffer, b.byteOffset, b.length)), true);
+        } else {
+          let all = bufs[0];
+          if (bufs.length > 1) {
+            all = new Uint8Array(total);
+            let off = 0;
+            for (const b of bufs) { all.set(b, off); off += b.length; }
+          }
+          err = stream.writeBuffer(req, B().from(all.buffer, all.byteOffset, all.length));
+        }
+      } catch (e) { err = UV_EPIPE; }
       err = err | 0;
       const async = err === 0 && SBS[kLastWriteWasAsync] === 1;
       return { async, err };
@@ -736,6 +789,7 @@ function makeHttp2Binding(realm, deps) {
     }
     maybeNotifyGracefulCloseComplete() {
       if (!this._gracefulClose || !this._s) return;
+      D('graceful?', this._type, X.nghttp2_session_want_write(this._ng), X.nghttp2_session_want_read(this._ng));
       if (X.nghttp2_session_want_write(this._ng) === 0 && X.nghttp2_session_want_read(this._ng) === 0) {
         makeCallback(this, this.ongracefulclosecomplete, []);
       }
@@ -743,6 +797,7 @@ function makeHttp2Binding(realm, deps) {
 
     // ---- close ----
     close(code, socketClosed) {
+      D('close', this._type, code, socketClosed);
       if (this._flags & S_CLOSING) return;
       this._flags |= S_CLOSING;
       if (this._stream) {
@@ -764,7 +819,7 @@ function makeHttp2Binding(realm, deps) {
       while ((ping = this.popPing())) {
         const p = ping;
         p.detach();
-        setImmediateFn(() => p.done(false));
+        setImmediateNative(() => p.done(false));
       }
       this._stats.end_time = hrtime();
       this.emitStatistics();
@@ -1283,7 +1338,7 @@ function makeHttp2Binding(realm, deps) {
       this._flags |= T_DESTROYED;
       const strong = session.removeStream(this._id);
       if (strong) {
-        setImmediateFn(() => {
+        setImmediateNative(() => {
           while (this._queue.length) {
             const head = this._queue.shift();
             if (head.req) reqDone(head.req, UV_ECANCELED, this);
@@ -1524,4 +1579,154 @@ function makeHttp2Binding(realm, deps) {
   return binding;
 }
 
-module.exports = { makeHttp2Binding };
+// ---- internalBinding('stream_pipe').StreamPipe + internalBinding('fs').FileHandle ----------------
+// What http2's respondWithFD/respondWithFile pipe a file through (core.js startFilePipe): node's
+// src/stream_pipe.cc and the StreamBase half of src/node_file.cc's FileHandle. The file is read
+// with the realm's own fs (deps.fsRead(fd, buf, position) -> bytes read), one chunk per platform
+// task, as uv_fs_read completes on a later loop turn.
+//   makeStreamPipeBinding(realm, { streamBaseState, kReadBytesOrError, kArrayBufferOffset, kLastWriteWasAsync })
+//   makeFileHandle(realm, { streamBaseState, kReadBytesOrError, kArrayBufferOffset, fsRead, fsClose })
+const kChunk = 64 * 1024;
+function makeFileHandle(realm, deps) {
+  const SBS = deps.streamBaseState;
+  const PT = () => globalThis.__waliosPlatformTimers || globalThis;
+  let asyncIds = 1 << 22;
+  class FileHandle {
+    constructor(fd, offset, length) {
+      this._fd = fd | 0;
+      this._pos = offset === undefined || offset < 0 ? -1 : Number(offset);
+      this._left = length === undefined || length < 0 ? -1 : Number(length);
+      this._reading = false;
+      this._closed = false;
+      this._asyncId = ++asyncIds;
+      this.onread = null;
+    }
+    get fd() { return this._fd; }
+    get isStreamBase() { return true; }
+    getAsyncId() { return this._asyncId; }
+    getProviderType() { return 9; }   // FILEHANDLE
+    useUserBuffer() {}
+    readStart() {
+      if (this._closed) return -9;
+      if (this._reading) return 0;
+      this._reading = true;
+      this._schedule();
+      return 0;
+    }
+    readStop() { this._reading = false; return 0; }
+    _schedule() {
+      if (this._timer) return;
+      const pending = realm.pending;
+      if (pending) pending.n++;
+      this._timer = PT().setTimeout(() => {
+        this._timer = null;
+        try { this._readOne(); } finally { if (pending) pending.n--; }
+      }, 0);
+    }
+    _emit(n, ab) {
+      SBS[deps.kReadBytesOrError] = n;
+      SBS[deps.kArrayBufferOffset] = 0;
+      if (typeof this.onread === 'function') this.onread(ab);
+    }
+    _readOne() {
+      if (!this._reading || this._closed) return;
+      const want = this._left < 0 ? kChunk : Math.min(kChunk, this._left);
+      if (want === 0) { this._reading = false; this._emit(-4095); return; }
+      const buf = new Uint8Array(want);
+      let n;
+      try { n = deps.fsRead(this._fd, buf, this._pos); } catch (e) { n = typeof e.errno === 'number' ? (e.errno < 0 ? e.errno : -e.errno) : -5; }
+      if (n < 0) { this._reading = false; this._emit(n); return; }
+      if (n === 0) { this._reading = false; this._emit(-4095); return; }
+      if (this._pos >= 0) this._pos += n;
+      if (this._left > 0) this._left -= n;
+      const ab = n === want ? buf.buffer : buf.slice(0, n).buffer;
+      this._emit(n, ab);
+      if (this._reading) this._schedule();
+    }
+    releaseFD() { this._closed = true; this._reading = false; return this._fd; }
+    close() {
+      if (this._closed) return Promise.resolve();
+      this._closed = true; this._reading = false;
+      try { if (deps.fsClose) deps.fsClose(this._fd); } catch (e) { return Promise.reject(e); }
+      return Promise.resolve();
+    }
+  }
+  return FileHandle;
+}
+
+function makeStreamPipeBinding(realm, deps) {
+  const SBS = deps.streamBaseState;
+  const setImm = (fn) => { const si = realm.setImmediate || globalThis.setImmediate; si(fn); };
+  class StreamPipe {
+    constructor(source, sink) {
+      this.source = source;
+      this.sink = sink;
+      this._pending = 0;
+      this._eof = false;
+      this._closed = false;
+      this._reading = false;
+      this.onunpipe = null;
+      // ReadableListener: take the source's reads
+      const self = this;
+      this._prevOnread = source.onread;
+      source.onread = function onPipeSourceRead(ab) {
+        const n = SBS[deps.kReadBytesOrError];
+        if (n < 0) return self._onEnd(n, ab);
+        if (n === 0) return undefined;
+        const off = SBS[deps.kArrayBufferOffset] || 0;
+        return self._write(new Uint8Array(ab, off, n));
+      };
+    }
+    start() {
+      this._reading = true;
+      return this.source.readStart();
+    }
+    unpipe() { this._unpipe(); }
+    isClosed() { return this._closed; }
+    pendingWrites() { return this._pending; }
+    _write(bytes) {
+      if (this._closed) return;
+      const self = this;
+      const req = { handle: this.sink, oncomplete(status) { self._afterWrite(status); } };
+      this._pending++;
+      const err = this.sink.writeBuffer(req, bytes) | 0;
+      const async = err === 0 && SBS[deps.kLastWriteWasAsync] === 1;
+      if (!async) { this._afterWrite(err); return; }
+      // backpressure: one write in flight
+      if (this._reading) { this._reading = false; this.source.readStop(); }
+    }
+    _afterWrite(status) {
+      this._pending--;
+      if (this._closed) return;
+      if (status < 0) { this._unpipe(); return; }
+      if (this._eof) {
+        if (this._pending === 0) { this._shutdown(); this._unpipe(); }
+        return;
+      }
+      if (!this._reading) { this._reading = true; this.source.readStart(); }
+    }
+    _onEnd(nread, ab) {
+      this._eof = true;
+      this._reading = false;
+      try { this.source.readStop(); } catch (_) {}
+      const prev = this._prevOnread;
+      if (typeof prev === 'function') { SBS[deps.kReadBytesOrError] = nread; prev.call(this.source, ab); }
+      if (this._pending === 0) { this._shutdown(); this._unpipe(); }
+    }
+    _shutdown() {
+      const sink = this.sink;
+      const req = { handle: sink, oncomplete() {} };
+      try { sink.shutdown(req); } catch (_) {}
+    }
+    _unpipe() {
+      if (this._closed) return;
+      this._closed = true;
+      try { this.source.readStop(); } catch (_) {}
+      this.source.onread = this._prevOnread;
+      setImm(() => { if (typeof this.onunpipe === 'function') this.onunpipe(); });
+    }
+  }
+  return { StreamPipe };
+}
+
+module.exports = { makeHttp2Binding, makeStreamPipeBinding, makeFileHandle };
