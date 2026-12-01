@@ -47,7 +47,7 @@ jobs:
           W=/mnt/w; V=78.3; mkdir -p $W/icudata && cd $W/icudata
           R=https://github.com/unicode-org/icu/releases/download/release-$V
           curl -fsSL --retry 5 -O $R/icu4c-$V-data-bin-l.zip -O $R/SHASUM512.txt
-          grep " icu4c-$V-data-bin-l.zip\$" SHASUM512.txt | sha512sum -c -
+          grep -E " \*?icu4c-$V-data-bin-l.zip\$" SHASUM512.txt | sha512sum -c -
           unzip -o -q icu4c-$V-data-bin-l.zip && D=$(find . -name 'icudt*l.dat' | head -1) && ls -l $D
           N=$(basename $D .dat); N=${N%l}_dat
           cp $D icudt.dat
