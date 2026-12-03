@@ -9,3 +9,6 @@ garcon
 exo
 xfwm4
 xfce4-panel
+xfdesktop
+thunar
+xfce4-appfinder

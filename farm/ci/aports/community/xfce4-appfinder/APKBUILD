@@ -1,0 +1,29 @@
+# walios farm override of Alpine's community/xfce4-appfinder: static. glib's code generators come
+# from glib's source (farm/ci/glib-tools.sh).
+pkgname=xfce4-appfinder
+pkgver=4.20.0
+pkgrel=0
+pkgdesc="Xfce application finder (also the panel's Run dialog)"
+url="https://xfce.org/"
+arch="all"
+license="GPL-2.0-or-later"
+options="!check"
+makedepends="garcon-dev gtk+3.0-dev libxfce4ui-dev libxfce4util-dev xfconf-dev"
+_glibver=2.90.2
+source="https://archive.xfce.org/src/xfce/xfce4-appfinder/${pkgver%.*}/xfce4-appfinder-$pkgver.tar.bz2
+	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
+
+build() {
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
+	./configure --build=$CBUILD --host=$CHOST --prefix=/usr --sysconfdir=/etc --libexecdir=/usr/lib --localstatedir=/var --enable-static --disable-shared --disable-nls
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+}
+
+sha512sums="
+eae593d075cfe091680fc0093236e95172fddab88a251765e1c6574688a5456fb03f3547eede1d2c6766f8b05b18f0bcbeae607e61d97ac92a927dbe2283790f  xfce4-appfinder-4.20.0.tar.bz2
+a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
+"
