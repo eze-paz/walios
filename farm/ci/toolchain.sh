@@ -59,7 +59,9 @@ if [ ! -x goroot/bin/go ]; then
   # 60/hr per IP and runner IPs are shared (R108's canary died here on a 403). The atom
   # feed is a plain CDN page with no such limit. sort -uV: newest tag wins.
   GT=$(curl -sSfL --retry 5 --retry-delay 10 https://github.com/eze-paz/walios/releases.atom |
-       grep -o 'go-walios-[0-9]*' | sort -uV | tail -1 | grep -o '[0-9]*$')
+       grep -o 'go-walios-[0-9]*' | sort -uV | tail -1 | grep -o '[0-9]*$' || true)
+  # The feed lists only the newest releases; the farm publishes so many that go-walios falls off it.
+  [ -n "$GT" ] || GT=${GO_WALIOS_FALLBACK:-15}
   if [ -n "$GT" ]; then
     fetch $REL/go-walios-$GT/go-walios-goroot-linux-amd64.tar.gz goroot.tgz
     mkdir goroot && tar xzf goroot.tgz -C goroot && rm goroot.tgz
