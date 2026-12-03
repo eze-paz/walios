@@ -51,16 +51,35 @@ git reset -q --hard && git clean -qfdx
 # ---- configure + build ----
 # uname -m on the runner says x86_64, which makes configure think the host JIT is possible:
 # --disable-jit settles it. Probe programs run through binfmt (wali-run).
-CC="$CC" AR="$AR" CFLAGS="-O2" UOPFLAGS="-O2" \
-  ./configure --disable-jit --disable-fork --disable-metal --disable-bmi2 \
+# Guest fork: -D__WALI_ASYNCIFY_FORK links musl's real fork() (runtimes/sysroot32), and the
+# asyncify pass below lets the kernel's SYS_fork unwind, copy and rewind blink.wasm, as for
+# perl and the shells (farm/ci/asyncify-fork.txt). The libc default, a vfork-protocol macro,
+# cannot work here: Blink's Fork() returns into the emulator loop before the child execs.
+CC="$CC" AR="$AR" CFLAGS="-O2 -D__WALI_ASYNCIFY_FORK" UOPFLAGS="-O2 -D__WALI_ASYNCIFY_FORK" \
+  ./configure --disable-jit --disable-metal --disable-bmi2 \
   > ../configure.log 2>&1 || { tail -n 80 ../configure.log; cat config.log 2>/dev/null | tail -n 120; exit 1; }
 cp config.log ../blink-config.log 2>/dev/null || true
 # Probes that fail only because the build host (node host.js) lacks them, not walios:
 # threads (walios has pthreads in libc; host.js has no thread support).
 sed -i 's|^#define DISABLE_THREADS|// #define DISABLE_THREADS|' config.h
 grep -q '^// #define DISABLE_THREADS' config.h || { echo "config.h: threads toggle not found" >&2; exit 1; }
+# fork: the probe forks under host.js, which has no fork; walios has it (asyncify, below).
+sed -i 's|^// *#define HAVE_FORK$|#define HAVE_FORK|' config.h
+grep -q '^#define HAVE_FORK$' config.h || { echo "config.h: HAVE_FORK not set" >&2; grep -n FORK config.h >&2; exit 1; }
 grep -E "yes$|no$" ../configure.log | sed 's/^/configure: /' || true
 make -j"$(nproc)" o//blink/blink > ../build.log 2>&1 || { tail -n 80 ../build.log; exit 1; }
-"$WALI_LLVM/llvm-strip" --strip-debug -o ../blink.wasm o//blink/blink
+# Asyncify only the fork path. Direct callers of SYS_fork (musl fork, Fork, SysFork/SysVfork/
+# SysClone, OpSyscall) are found by the analysis; the dispatcher reaches OpSyscall through the
+# opcode table (an indirect call, ignored for speed), so it is listed and its callers up to
+# main are added by propagation. Every other instruction handler stays uninstrumented.
+for f in JitlessDispatch OpSyscall Fork; do
+  "$WALI_TC/binaryen/bin/wasm-opt" o//blink/blink --print 2>/dev/null | grep -q "^ *(func \$$f " || echo "warning: $f not found by name (inlined?)" >&2
+done
+"$WALI_TC/binaryen/bin/wasm-opt" --asyncify --pass-arg=asyncify-imports@wali.SYS_fork \
+  --pass-arg=asyncify-ignore-indirect --pass-arg=asyncify-propagate-addlist \
+  --pass-arg=asyncify-addlist@JitlessDispatch,ExecuteInstruction,Actor,Blink \
+  -O2 o//blink/blink -o o//blink/blink.async
+echo "blink asyncify: $(stat -c %s o//blink/blink) -> $(stat -c %s o//blink/blink.async) bytes"
+"$WALI_LLVM/llvm-strip" --strip-debug -o ../blink.wasm o//blink/blink.async
 cd ..
 ls -l blink.wasm

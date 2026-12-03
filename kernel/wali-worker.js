@@ -7883,7 +7883,10 @@ function x86ExecRewrite(p, argv, cwd) {
   if (!((f.mode ?? 0o100755) & 0o111)) return { eacces: true };
   if (!blinkAvailable()) return { noexec: true, why: `${vp0}: x86-64 program, but the x86-64 emulator is not installed (${BLINK_PATH})` };
   const gp = vp0.startsWith(X86_ROOT + '/') ? vp0.slice(X86_ROOT.length) : vp0;
-  const a0 = argv && argv.length ? String(argv[0]) : gp;
+  // argv[0] as given, but a path into the root is the guest's path too (the shell passes the
+  // full path, and python3 derives sys.prefix from it).
+  let a0 = argv && argv.length ? String(argv[0]) : gp;
+  if (a0.startsWith(X86_ROOT + '/')) a0 = a0.slice(X86_ROOT.length);
   return { path: manifest['blink'] ? 'blink' : BLINK_PATH, argv: ['blink', '-0', gp, a0, ...argv.slice(1)] };
 }
 
