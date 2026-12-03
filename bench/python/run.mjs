@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs bench.py on one engine and writes results-<engine>.json next to this file.
 //
-//   node bench/python/run.mjs <native|walios|pyodide|webvm> [reps]
+//   node bench/python/run.mjs <native|walios|pyodide|tablinux|v86|c2w|webvm> [reps]
 //
 // Every browser engine runs in headless Chromium, served from a local server, with the
 // same bench.py. The timings are measured INSIDE Python (time.perf_counter around each
@@ -13,6 +13,9 @@
 //   pyodide  Pyodide from jsDelivr (PYODIDE_VERSION)
 //   tablinux TabLinux, this project's own RISC-V JIT VM (its live page, TABLINUX_URL)
 //   v86      copy's open-source x86 emulator (wasm JIT), Alpine image built with python3 (V86_DIR)
+//   c2w      container2wasm (Apache-2.0): QEMU x86_64 compiled to wasm with its TCG wasm JIT,
+//            running a python:alpine image with bench.py baked in as its command
+//            (C2W_DIR = c2w --to-js output + its examples/emscripten-simple page)
 //   webvm    CheerpX from Leaning Technologies' CDN with WebVM's public Debian disk
 //            (CHEERPX_VERSION, WEBVM_DISK); its python3 is Debian buster's 3.7
 import http from 'node:http';
@@ -118,6 +121,25 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(vf)] || 'application/octet-stream' });
     return fs.createReadStream(vf).pipe(res);
   }
+  if (engine === 'c2w' && process.env.C2W_DIR && !p.startsWith('/walios/')) {
+    const cd = path.resolve(process.env.C2W_DIR);
+    if (p === '/__bench.html') {
+      // its example page, with the guest console captured (xterm-pty's slave is what the
+      // emscripten TTY writes to) and xterm-pty pinned to the version QEMU was built with
+      let html = fs.readFileSync(path.join(cd, 'index.html'), 'utf8');
+      const sub = (a, b) => { if (!html.includes(a)) throw new Error('c2w page changed: ' + a); html = html.replace(a, b); };
+      sub("https://unpkg.com/xterm-pty/index.js", "https://unpkg.com/xterm-pty@0.10.1/index.js");
+      sub("Module.pty = slave;", `Module.pty = slave;
+      window.__out = ''; window.__t0 = performance.now(); { const w = slave.write.bind(slave), dec = new TextDecoder();
+        slave.write = (d) => { window.__out += typeof d === 'string' ? d : dec.decode(Uint8Array.from(d));
+          if (!window.__first && /BENCH \\w+ /.test(window.__out)) window.__first = performance.now(); return w(d); }; }`);
+      res.writeHead(200, { 'Content-Type': 'text/html', ...COI }); return res.end(html);
+    }
+    const cf = path.join(cd, p);
+    if (!cf.startsWith(cd) || !fs.existsSync(cf) || fs.statSync(cf).isDirectory()) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(cf)] || 'application/octet-stream', ...COI });
+    return fs.createReadStream(cf).pipe(res);
+  }
   if (!p.startsWith('/walios/')) { res.writeHead(404); return res.end(); }
   let f = path.join(ROOT, p.slice('/walios/'.length));
   if (p.endsWith('/')) f = path.join(f, 'index.html');
@@ -132,6 +154,9 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage();
 page.on('pageerror', (e) => console.log('pageerror: ' + e.message));
+page.on('crash', () => console.log('[page crash] renderer died at ' + new Date().toISOString()));
+page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[console ${m.type()}] ` + m.text().slice(0, 300)); });
+page.on('worker', (w) => { console.log('[worker] ' + w.url()); w.on('close', () => console.log('[worker closed] ' + w.url())); });
 let result;
 // A VM driven over its serial console (the page keeps window.__buf / __send / __last):
 // wait for a quiet prompt, turn echo off, send bench.py as a heredoc, run it.
@@ -185,6 +210,12 @@ window.__send = (s) => { const b = new TextEncoder().encode(s); w.postMessage({ 
     // (its mkpydisk.py: Alpine riscv64 CPython on a 256 MiB ext4), so seed the VM's
     // persistent disk with that image (TABLINUX_DISK, gzipped) instead of the default one;
     // it is mounted at /mnt/disk. A fresh browser profile has no disk yet, so it seeds.
+    // TABLINUX_WORKER: a vm-worker.js from a TabLinux checkout, to test an engine change
+    // before it is on the live site.
+    if (process.env.TABLINUX_WORKER) {
+      const w = fs.readFileSync(process.env.TABLINUX_WORKER, 'utf8');
+      await page.route(base + 'vm-worker.js', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: w }));
+    }
     if (process.env.TABLINUX_DISK) {
       const disk = fs.readFileSync(process.env.TABLINUX_DISK);
       await page.route(/\/kernels\/disk-ext4\.img\.gz/, (route) => route.fulfill({ status: 200, contentType: 'application/gzip', body: disk }));
@@ -198,6 +229,17 @@ window.__send = (s) => { const b = new TextEncoder().encode(s); w.postMessage({ 
     // build/, bios/ and images/). Root auto-logs in on ttyS0, which is what we drive.
     await page.goto(`${origin}/v86/__bench.html`);
     result = await serialBench('# ', 'python3', `v86 ${process.env.V86_VERSION || ''} (x86 JIT, Alpine i386)`.replace('  ', ' '));
+  } else if (engine === 'c2w') {
+    // The image's command is `python3 /bench.py N; echo __END__`, then the guest powers off.
+    await page.goto(`${origin}/__bench.html`);
+    const trace = setInterval(async () => { try { const t = await page.evaluate(() => (window.__out || '').slice(-300));
+      console.log('[console tail] ' + JSON.stringify(t)); } catch (e) { console.log('[console tail] page gone: ' + e.message.split(String.fromCharCode(10))[0]); } }, 60000);
+    try { await page.waitForFunction(() => /__END__/.test(window.__out || ''), null, { timeout: TIMEOUT, polling: 1000 }); }
+    finally { clearInterval(trace); }
+    const { out, t0, first } = await page.evaluate(() => ({ out: window.__out, t0: window.__t0, first: window.__first }));
+    if (!/BENCH_DONE/.test(out)) console.log(out.slice(-2000));
+    result = { ...parse(out.replace(/\r/g, '')), startup_s: first ? +((first - t0) / 1000).toFixed(1) : null,
+      version: `container2wasm ${process.env.C2W_VERSION || ''} (QEMU x86_64 TCG wasm JIT, python:alpine)`.replace('  ', ' ') };
   } else if (engine === 'walios') {
     const screen = () => page.evaluate(() => { const b = term.buffer.active, o = [];
       for (let i = 0; i < b.length; i++) o.push(b.getLine(i).translateToString(true)); return o.join('\n'); });

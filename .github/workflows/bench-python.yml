@@ -1,7 +1,10 @@
 name: bench-python
 
-# The same pure-Python CPU benchmark (bench/python/bench.py) on native CPython, walios and
-# Pyodide, one after another on ONE runner so they share hardware. WebVM (CheerpX) is
+# The same pure-Python CPU benchmark (bench/python/bench.py) on native CPython, walios,
+# Pyodide, TabLinux, v86 and container2wasm, one after another on ONE runner so they share
+# hardware. Playwright 1.65 (Chromium 159): Chromium 131 (Playwright 1.49) gives every wasm
+# instance that imports a table its own copy of that table, which made JIT VMs that
+# instantiate one module per compiled block (TabLinux) run out of JS heap in about 90 s. WebVM (CheerpX) is
 # opt-in: check CheerpX's licence before publishing its numbers.
 # Results: the job summary, and the bench-python-results artifact.
 on:
@@ -29,7 +32,7 @@ jobs:
           python-version: '3.14'
       - name: Playwright + Chromium
         run: |
-          npm i --no-save --no-package-lock playwright@1.49.1
+          npm i --no-save --no-package-lock playwright@1.65.1
           npx playwright install --with-deps chromium
       - name: Runner hardware
         run: |
@@ -65,6 +68,20 @@ jobs:
       - name: v86
         continue-on-error: true
         run: V86_DIR=v86 V86_VERSION=0.5.494 BENCH_TIMEOUT_S=3000 node bench/python/run.mjs v86 5
+      - name: container2wasm image (QEMU x86_64, python:alpine with bench.py as its command)
+        continue-on-error: true
+        run: |
+          C2W=v0.8.5
+          curl -sSL https://github.com/container2wasm/container2wasm/releases/download/$C2W/container2wasm-$C2W-linux-amd64.tar.gz | tar xz -C /usr/local/bin
+          git clone -q --depth 1 --branch $C2W https://github.com/container2wasm/container2wasm c2w-src
+          docker build -q -t pybench -f bench/python/c2w.Dockerfile bench/python
+          mkdir -p c2w-out
+          c2w --to-js --build-arg VM_MEMORY_SIZE_MB=512 --build-arg INIT_DEBUG=false --build-arg LINUX_LOGLEVEL=0 pybench c2w-out/
+          cp -R c2w-src/examples/emscripten-simple/htdocs/* c2w-out/
+          ls -la c2w-out
+      - name: c2w
+        continue-on-error: true
+        run: C2W_DIR=c2w-out C2W_VERSION=0.8.5 BENCH_TIMEOUT_S=3000 node bench/python/run.mjs c2w 5
       - name: webvm
         if: ${{ inputs.webvm }}
         run: BENCH_TIMEOUT_S=3000 node bench/python/run.mjs webvm 5
