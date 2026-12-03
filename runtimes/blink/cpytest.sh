@@ -14,5 +14,6 @@ s=$(date +%s)
 timeout -k 10 3000 "$J" /usr/bin/python3 -m test -j4 --timeout 1200 $T > blink.log 2>&1
 echo "== blink-jit rc=$? $(( $(date +%s) - s ))s $(grep -E '^Result:|^Total tests' blink.log | tr '\n' ' ')"
 for f in native blink; do echo "-- $f: failed/env-changed/skipped"; sed -n '/tests\? failed:/,/^$/p;/skipped:/,/^$/p' $f.log | head -n 30 | sed 's/^/   /'; done
+echo "-- blink.log head"; head -n 30 blink.log | sed 's/^/   /'
 echo "-- first failures under blink"; grep -E '^(FAIL|ERROR):|^AssertionError|Error: ' blink.log | head -n 60 | sed 's/^/   /'
 true
