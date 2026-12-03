@@ -638,14 +638,24 @@ function makeBindings(vfs, trace, realm) {
   const dvLen = getter(DataView.prototype, 'byteLength');
   const taTag = getter(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag);
   const taName = (v) => (v !== null && typeof v === 'object' ? taTag.call(v) : undefined);
+  let httpParserBinding = null;
   const table = {
     fs: fsBinding,
     fs_dir: fsDirBinding,
     // node_constants.cc gives every constants object a null prototype (test-fs-constants checks)
+    // and defines each constant ReadOnly|DontDelete (NODE_DEFINE_CONSTANT; test-zlib-const checks)
     constants: (() => {
       const nullProto = (o) => { if (!o || typeof o !== 'object' || Array.isArray(o)) return o;
-        const r = Object.create(null); for (const k of Object.keys(o)) r[k] = nullProto(o[k]); return r; };
-      return nullProto(Object.assign({}, CONST, { zlib: require('./zlib-binding.js').constants }));
+        const r = Object.create(null);
+        for (const k of Object.keys(o)) {
+          const v = o[k];
+          if (v !== null && typeof v === 'object') r[k] = nullProto(v);
+          else Object.defineProperty(r, k, { value: v, enumerable: true, writable: false, configurable: false });
+        }
+        return r; };
+      // crypto.defaultCipherList is lib/crypto.js's own accessor (the C++ has defaultCoreCipherList only)
+      const { defaultCipherList, ...crypto } = CONST.crypto;
+      return nullProto(Object.assign({}, CONST, { crypto, zlib: require('./zlib-binding.js').constants }));
     })(),
     types: {
       isDate: (v) => brand(Date.prototype.getTime, v), isRegExp: (v) => v !== RegExp.prototype && brand(reSource, v),
@@ -1421,12 +1431,23 @@ function makeBindings(vfs, trace, realm) {
       return makeDnsWrap(realm.sys, realm.mem, {
         readFileSync: (p2, e) => realm.readFileSync(p2, e),
         pending: realm.pending,
+        // a lookup completes as a libuv callback: on a later loop turn, after the ticks and
+        // microtasks of the code that started it (net/http attach their listeners in those)
+        defer: (f) => (realm.loop ? realm.loop.complete(f) : queueMicrotask(f)),
         servers: ['1.1.1.1', '8.8.8.8'],
       });
     })(),
 
-    // HTTP/1.1 in JS in place of llhttp, driven through node's callback-slot protocol.
-    http_parser: makeHttpParser({ getBuffer: () => realm.Buffer }),
+    // node_http_parser.cc over llhttp.wasm (llhttp-binding.js), made on first use (it fetches the
+    // wasm); the JS parser where llhttp.wasm cannot load
+    get http_parser() {
+      if (httpParserBinding) return httpParserBinding;
+      const deps = { getBuffer: () => realm.Buffer, streamBaseState: STREAM_BASE_STATE };
+      if (realm && typeof realm.loadWasm === 'function') {
+        try { realm.loadWasm('llhttp.wasm'); httpParserBinding = require('./llhttp-binding.js').makeLlhttpBinding(realm, deps); } catch (_) {}
+      }
+      return httpParserBinding || (httpParserBinding = makeHttpParser(deps));
+    },
     // child_process. Only the SYNC half: spawnSync/execSync/execFileSync. The async
     // path needs process_wrap on the event loop and is not built yet, so
     // child_process.spawn() still fails -- deliberately, rather than half-working.

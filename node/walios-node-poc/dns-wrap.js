@@ -64,6 +64,13 @@ function parseAnswers(b) {
 
 function makeDnsWrap(sys, mem, deps) {
   const { readFileSync, pending, servers } = deps;
+  // run f as the request's completion: through the loop where the binding has one (deps.defer,
+  // which holds the loop itself), else a microtask holding pending
+  const later = (f) => {
+    if (deps.defer) { deps.defer(f); return; }
+    if (pending) pending.n++;
+    queueMicrotask(() => { if (pending) pending.n--; f(); });
+  };
   const cache = new Map();
 
   const call = (n, ...a) => { try { return Number(sys[n](...a)); } catch (_) { return -EAGAIN; } };
@@ -133,9 +140,7 @@ function makeDnsWrap(sys, mem, deps) {
   // node calls getaddrinfo(req, hostname, family, hints, verbatim) and expects the
   // result on req.oncomplete(err, addresses).
   function getaddrinfo(req, hostname, family) {
-    if (pending) pending.n++;
-    queueMicrotask(() => {
-      if (pending) pending.n--;
+    later(() => {
       let ip = null;
       try { ip = resolve(hostname); } catch (_) { ip = null; }
       if (req && req.oncomplete) {
@@ -162,7 +167,7 @@ function makeDnsWrap(sys, mem, deps) {
     GetNameInfoReqWrap: function GetNameInfoReqWrap() {},
     QueryReqWrap: function QueryReqWrap() {},
     getaddrinfo,
-    getnameinfo: (req) => { queueMicrotask(() => req && req.oncomplete && req.oncomplete(0, '', '')); return 0; },
+    getnameinfo: (req) => { later(() => req && req.oncomplete && req.oncomplete(0, '', '')); return 0; },
     isIP: (s) => (/^\d+\.\d+\.\d+\.\d+$/.test(s) ? 4 : (String(s).includes(':') ? 6 : 0)),
     isIPv4: (s) => /^\d+\.\d+\.\d+\.\d+$/.test(s),
     isIPv6: (s) => String(s).includes(':'),

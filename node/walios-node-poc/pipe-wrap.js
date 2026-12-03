@@ -14,6 +14,15 @@ const BUF = 64 * 1024;
 function makePipeWrap(sys, mem, deps) {
   const { streamBaseState, kReadBytesOrError, kArrayBufferOffset, kBytesWritten,
     kLastWriteWasAsync, pending, uvErrno } = deps;
+  // a JS callback that throws goes to the uncaught path and the pump carries on, as MakeCallback
+  // (see tcp-wrap's callJs)
+  const callJs = (fn, self, arg1, arg2) => {
+    try { return fn.call(self, arg1, arg2); }
+    catch (e) {
+      if ((e && e.__waliosProcExit) || !pending || typeof pending.onError !== 'function') throw e;
+      pending.onError(e);
+    }
+  };
   // Buffer comes from the guest's own lib/, which is not loaded when this is built.
   const Buffer = new Proxy({}, { get: (_t, k) => deps.getBuffer()[k] });
   const T = deps.trace || (() => {});
@@ -36,21 +45,37 @@ function makePipeWrap(sys, mem, deps) {
   // platform timer id, so readStop()/close() never actually stopped a pump.
   const PT = () => (globalThis.__waliosPlatformTimers || globalThis);
   const counted = new Map();
+  // ms 0: a MessageChannel turn, not a clamped timer (see tcp-wrap: a stream under backpressure
+  // stops and restarts its pump constantly)
+  const fastQ = new Map();
+  let fastPort = null, fastNext = 1;
+  const fastRun = () => { const q = [...fastQ.values()]; fastQ.clear(); for (const f of q) f(); };
+  const setZero = (f) => {
+    if (!fastPort && typeof MessageChannel === 'function') {
+      const mc = new MessageChannel(); mc.port1.onmessage = fastRun; fastPort = mc.port2;
+    }
+    if (!fastPort) return PT().setTimeout(f, 0);
+    const id = 'z' + fastNext++;
+    if (!fastQ.size) fastPort.postMessage(0);
+    fastQ.set(id, f);
+    return id;
+  };
   const later = (fn, ms, h) => {
     const c = !!pending && !(h && h._refed === false);
     if (c) pending.n++;
-    const id = PT().setTimeout(() => {
+    const run = () => {
       counted.delete(id);
       if (pending && pending.holders) pending.holders.delete(id);
       try { fn(); } finally { if (c) pending.n--; }
-    }, ms);
+    };
+    const id = ms === 0 ? setZero(run) : PT().setTimeout(run, ms);
     counted.set(id, c);
     if (c && pending) (pending.holders || (pending.holders = new Map())).set(id, 'pipe fd=' + (h ? (h.fd !== undefined ? h.fd : h.pid) : '?'));
     return id;
   };
   const cancel = (t) => {
     if (!t) return;
-    PT().clearTimeout(t);
+    if (typeof t === 'string') fastQ.delete(t); else PT().clearTimeout(t);
     if (counted.get(t) && pending && pending.n > 0) pending.n--;
     counted.delete(t);
     if (pending && pending.holders) pending.holders.delete(t);
@@ -149,20 +174,21 @@ function makePipeWrap(sys, mem, deps) {
             mem.reset();
             streamBaseState[kReadBytesOrError] = n;
             streamBaseState[kArrayBufferOffset] = 0;
-            if (this.onread) this.onread(Buffer.from(bytes));
+            if (this.onread) callJs(this.onread, this, Buffer.from(bytes));
+            if (!this._pumping || this._closed) return;  // that read stopped reading (see tcp-wrap)
             continue;                                   // drain what is queued
           }
           mem.reset();
           if (n === 0) {                                // EOF: the child closed its end
             streamBaseState[kReadBytesOrError] = uvErrno.UV_EOF;
             this._pumping = false;
-            if (this.onread) this.onread(Buffer.alloc(0));
+            if (this.onread) callJs(this.onread, this, Buffer.alloc(0));
             return;
           }
           if (-n === EAGAIN || -n === EINTR) break;      // nothing right now
           streamBaseState[kReadBytesOrError] = n;
           this._pumping = false;
-          if (this.onread) this.onread(Buffer.alloc(0));
+          if (this.onread) callJs(this.onread, this, Buffer.alloc(0));
           return;
         }
         this._pump = later(tick, 1, this);
@@ -204,16 +230,13 @@ function makePipeWrap(sys, mem, deps) {
     }
 
     close(cb) {
-      if (this._closed) { if (cb) queueMicrotask(cb); return; }
+      if (this._closed) { if (cb) later(() => callJs(cb, this), 0, null); return; }
       this._closed = true;
       this.readStop();
       if (this.fd >= 0) { call('close', this.fd); this.fd = -1; }
       // a bound (listening) pipe's socket file goes with it, as libuv's uv__pipe_close unlinks it
       if (this._path) { try { call('unlink', mem.cstr(this._path)); } catch (_) {} mem.reset(); this._path = null; }
-      if (cb) {
-        if (pending) pending.n++;
-        queueMicrotask(() => { if (pending) pending.n--; cb(); });
-      }
+      if (cb) later(() => callJs(cb, this), 0, null);   // a later loop turn, as uv_close (see tcp-wrap)
     }
 
     // ---- Unix domain sockets (net.createServer().listen(path), net.connect(path)): uv_pipe_bind /

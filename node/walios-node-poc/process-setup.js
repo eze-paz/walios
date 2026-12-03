@@ -183,7 +183,8 @@ function setupProcess(rt) {
     // exit_group's unwind (process.exit() inside a callback) is not an exception: let it go
     if (e && e.__waliosProcExit) throw e;
     let handled = false;
-    try { handled = process._fatalException(e); } catch (e2) { e = e2; handled = false; }
+    // (an 'uncaughtException' listener that calls process.exit() unwinds through here too)
+    try { handled = process._fatalException(e); } catch (e2) { if (e2 && e2.__waliosProcExit) throw e2; e = e2; handled = false; }
     if (handled) return;
     realm.rawStderr(formatFatal(e) + '\n\nNode.js ' + process.version + '\n');
     process.reallyExit(typeof process.exitCode === 'number' && process.exitCode !== 0 ? process.exitCode : 1);

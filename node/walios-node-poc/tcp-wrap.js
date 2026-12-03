@@ -68,24 +68,53 @@ function makeTcpWrap(sys, mem, deps) {
   // platform timer id, so readStop()/close() never actually stopped a pump.
   const PT = () => (globalThis.__waliosPlatformTimers || globalThis);
   const counted = new Map();
+  // ms 0 (a pump (re)started by readStart, a close callback): a MessageChannel turn, not a
+  // timer -- browsers clamp nested 0 ms timers to 4 ms, and an http server under flood control
+  // stops and restarts reading once per pipelined request (10k requests: 40 s of clamping)
+  const fastQ = new Map();
+  let fastPort = null, fastNext = 1;
+  const fastRun = () => { const q = [...fastQ.values()]; fastQ.clear(); for (const f of q) f(); };
+  const setZero = (f) => {
+    if (!fastPort && typeof MessageChannel === 'function') {
+      const mc = new MessageChannel(); mc.port1.onmessage = fastRun; fastPort = mc.port2;
+    }
+    if (!fastPort) return PT().setTimeout(f, 0);
+    const id = 'z' + fastNext++;
+    if (!fastQ.size) fastPort.postMessage(0);
+    fastQ.set(id, f);
+    return id;
+  };
   const later = (fn, ms, h) => {
     const c = !!pending && !(h && h._refed === false);
     if (c) pending.n++;
-    const id = PT().setTimeout(() => {
+    const run = () => {
       counted.delete(id);
       if (pending && pending.holders) pending.holders.delete(id);
       try { fn(); } finally { if (c) pending.n--; }
-    }, ms);
+    };
+    const id = ms === 0 ? setZero(run) : PT().setTimeout(run, ms);
     counted.set(id, c);
     if (c && pending) (pending.holders || (pending.holders = new Map())).set(id, 'tcp fd=' + (h ? (h.fd !== undefined ? h.fd : h.pid) : '?'));
     return id;
   };
   const cancel = (t) => {
     if (!t) return;
-    PT().clearTimeout(t);
+    if (typeof t === 'string') fastQ.delete(t); else PT().clearTimeout(t);
     if (counted.get(t) && pending && pending.n > 0) pending.n--;
     counted.delete(t);
     if (pending && pending.holders) pending.holders.delete(t);
+  };
+  // A JS callback (onread, onconnection) that throws: as MakeCallback in node, the exception goes
+  // to the uncaught path ('uncaughtException' or the fatal exit) and the handle carries on --
+  // libuv keeps polling it. Unwinding out of the pump instead killed it: a socket whose 'data'
+  // listener threw never saw its EOF (test-http-catch-uncaughtexception). process.exit()'s
+  // unwind still ends everything.
+  const callJs = (fn, self, arg1, arg2) => {
+    try { return fn.call(self, arg1, arg2); }
+    catch (e) {
+      if ((e && e.__waliosProcExit) || !pending || typeof pending.onError !== 'function') throw e;
+      pending.onError(e);
+    }
   };
   // AsyncWrap/HandleWrap surface node's net/child_process code calls on every handle
   const asyncIds = { n: 1000 };
@@ -209,20 +238,24 @@ function makeTcpWrap(sys, mem, deps) {
             const ab = Buffer.from(bytes);
             streamBaseState[kReadBytesOrError] = n;
             streamBaseState[kArrayBufferOffset] = 0;
-            if (this.onread) this.onread(ab);
-            continue;                                   // drain what is queued
+            if (this.onread) callJs(this.onread, this, ab);
+            // drain what is queued -- unless that read stopped reading (readStop from a
+            // 'pause': the http server's flood control pauses its parser and stops the
+            // socket, and one more read would reach a paused parser) or closed the handle
+            if (!this._pumping || this._closed) return;
+            continue;
           }
           mem.reset();
           if (n === 0) {                                // orderly EOF
             streamBaseState[kReadBytesOrError] = uvErrno.UV_EOF;
             this._pumping = false;
-            if (this.onread) this.onread(Buffer.alloc(0));
+            if (this.onread) callJs(this.onread, this, Buffer.alloc(0));
             return;
           }
           if (-n === EAGAIN || -n === EINTR) break;      // nothing right now
           streamBaseState[kReadBytesOrError] = n;        // real error
           this._pumping = false;
-          if (this.onread) this.onread(Buffer.alloc(0));
+          if (this.onread) callJs(this.onread, this, Buffer.alloc(0));
           return;
         }
         this._pump = later(tick, 1, this);                    // poll; see header
@@ -258,7 +291,7 @@ function makeTcpWrap(sys, mem, deps) {
           const client = new TCP();
           client.fd = cfd;
           client._setNonBlock(true);
-          if (this.onconnection) this.onconnection(0, client);
+          if (this.onconnection) callJs(this.onconnection, this, 0, client);
         }
         this._pump = later(tick, 5, this);
       };
@@ -303,7 +336,10 @@ function makeTcpWrap(sys, mem, deps) {
         if (this.fd >= 0) call('close', this.fd);
         this.fd = -1;
       }
-      if (cb) queueMicrotask(cb);
+      // uv_close's callback runs on a later loop turn: after the nextTicks of the code that
+      // closed it -- net's destroy() emits 'error' on a tick and 'close' from this callback, so
+      // a microtask here put 'close' first (http then saw "socket hang up" before the error)
+      if (cb) later(() => callJs(cb, this), 0, null);
       return 0;
     }
     setNoDelay() { return 0; }
