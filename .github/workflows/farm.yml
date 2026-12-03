@@ -73,7 +73,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Alpine aports (GitHub mirror)
-        run: git clone -q --depth 1 https://github.com/alpinelinux/aports.git ../aports && git -C ../aports log -1 --format='aports %h %cs'
+        run: rm -rf ../aports && git clone -q --depth 1 https://github.com/alpinelinux/aports.git ../aports   # (a persistent runner keeps ../ between runs) && git -C ../aports log -1 --format='aports %h %cs'
       # farm/ci/aports/<repo>/<pkg>/ replaces Alpine's recipe of the same name (xorg-server:
       # Xvfb only, no GL/DRM/udev). The plan and the build jobs then see only ours.
       - name: Farm recipe overrides

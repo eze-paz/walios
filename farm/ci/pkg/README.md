@@ -12,3 +12,5 @@ Programs (wasm files) are packed 0755. The `exe` smoke test still gates the pack
 
 XFCE: `xfce4-panel` (panel + its 11 built-in plugins' data, default panel layout, and garcon's
 applications menu in `root/`), `xfwm4` (window manager + its themes and defaults).
+`dbus` (dbus-daemon, dbus-uuidgen, dbus-send + the bus configs) and `xfconf` (xfconfd, xfconf-query and
+its D-Bus service file, so the session bus starts xfconfd on demand): the XFCE session's plumbing.
