@@ -51,6 +51,9 @@ int main(void) {
       }
       char n[16]; snprintf(n, sizeof n, "cmppd%d", p); pd(n, i, j, c);
     }
+    pd("cmpsd1", i, j, _mm_cmplt_sd(a, b)); pd("cmpsd3", i, j, _mm_cmpunord_sd(a, b));
+    ps("cmpps2", i, j, _mm_cmple_ps(x, y)); ps("cmpps4", i, j, _mm_cmpneq_ps(x, y));
+    ps("cmpss0", i, j, _mm_cmpeq_ss(x, y)); ps("cmpss7", i, j, _mm_cmpord_ss(x, y));
     printf("comisd %d %d %d %d %d %d\n", i, j, _mm_comieq_sd(a, b), _mm_comilt_sd(a, b), _mm_ucomile_sd(a, b), _mm_ucomineq_sd(a, b));
     ps("addps", i, j, _mm_add_ps(x, y)); ps("mulps", i, j, _mm_mul_ps(x, y)); ps("divps", i, j, _mm_div_ps(x, y));
     ps("minps", i, j, _mm_min_ps(x, y)); ps("maxps", i, j, _mm_max_ps(x, y)); ps("sqrtps", i, j, _mm_sqrt_ps(x));
