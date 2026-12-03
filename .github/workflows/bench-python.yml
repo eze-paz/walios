@@ -1,0 +1,48 @@
+name: bench-python
+
+# The same pure-Python CPU benchmark (bench/python/bench.py) on native CPython, walios,
+# Pyodide and WebVM (CheerpX), one after another on ONE runner so they share hardware.
+# Results: the job summary, and the bench-python-results artifact.
+on:
+  workflow_dispatch:
+  push:
+    branches: [bench-python]
+    paths: ['bench/python/**', '.github/workflows/bench-python.yml']
+
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Playwright + Chromium
+        run: |
+          npm i --no-save --no-package-lock playwright@1.49.1
+          npx playwright install --with-deps chromium
+      - name: Runner hardware
+        run: |
+          nproc
+          lscpu | grep -E 'Model name|^CPU\(s\)' || true
+          free -h
+      - name: native
+        run: PYTHON=python node bench/python/run.mjs native 5
+      - name: walios
+        run: node bench/python/run.mjs walios 5
+      - name: pyodide
+        run: node bench/python/run.mjs pyodide 5
+      - name: webvm
+        run: BENCH_TIMEOUT_S=3000 node bench/python/run.mjs webvm 5
+      - name: summary
+        if: always()
+        run: node bench/python/summary.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-python-results
+          path: bench/python/results*
