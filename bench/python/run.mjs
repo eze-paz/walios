@@ -34,8 +34,9 @@ const TIMEOUT =+(process.env.BENCH_TIMEOUT_S || 1200) * 1000;
 
 function parse(text) {
   const rows = {};
-  for (const m of text.matchAll(/^BENCH (\w+) ([\d.]+) ([\d.]+)\s*$/gm)) rows[m[1]] = { median_ms: +m[2], min_ms: +m[3] };
-  const done = text.match(/^BENCH_DONE (\S+)/m);
+  // A serial console may print a result right after the shell prompt ("localhost:~# BENCH ...").
+  for (const m of text.matchAll(/^(?:.*?# )?BENCH (\w+) ([\d.]+) ([\d.]+)\s*$/gm)) rows[m[1]] = { median_ms: +m[2], min_ms: +m[3] };
+  const done = text.match(/^(?:.*?# )?BENCH_DONE (\S+)/m);
   return { rows, python: done ? done[1] : null };
 }
 function save(res) {
