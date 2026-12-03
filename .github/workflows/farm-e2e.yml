@@ -54,7 +54,7 @@ jobs:
         id: tc
         with: { path: '${{ env.TC }}', key: '${{ steps.key.outputs.tc }}' }
       - if: steps.tc.outputs.cache-hit != 'true'
-        run: sudo apt-get install -y -qq libbsd-dev >/dev/null && bash farm/ci/toolchain.sh "$TC"
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libbsd-dev && bash -x farm/ci/toolchain.sh "$TC"
       - name: Link
         run: |
           TAG=$(node -e "console.log(JSON.parse(process.env.REQ).tag)")
