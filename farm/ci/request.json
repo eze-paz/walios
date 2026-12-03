@@ -1,1 +1,1 @@
-{"pkgs": "gtk+3.0 libxfce4ui libwnck3 libxfce4windowing garcon exo xfwm4 xfce4-panel", "max": 8, "chunk": 1, "publish": true, "base": "farm-2026-12-03-142", "note": "XFCE phase 3 (3): libffi bridge fpcast-aware (GTK smoke trapped: BigInt from fpcast'd table entries)"}
+{"pkgs": "gtk+3.0 libxfce4ui libwnck3 libxfce4windowing garcon exo xfwm4 xfce4-panel", "max": 8, "chunk": 1, "publish": true, "base": "farm-2026-12-03-142", "note": "XFCE phase 3 (4): fpcast-aware libffi bridge + libxfce4ui/libwnck GResource forced into static links"}
