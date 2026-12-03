@@ -40,10 +40,13 @@ jobs:
           lscpu | grep -E 'Model name|^CPU\(s\)' || true
           free -h
       - name: native
+        continue-on-error: true
         run: PYTHON=python node bench/python/run.mjs native 5
       - name: walios
+        continue-on-error: true
         run: node bench/python/run.mjs walios 5
       - name: pyodide
+        continue-on-error: true
         run: node bench/python/run.mjs pyodide 5
       - name: TabLinux python disk
         run: |
