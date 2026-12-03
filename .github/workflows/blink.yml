@@ -45,6 +45,8 @@ jobs:
         continue-on-error: true
         run: bash runtimes/blink/smoke.sh "$RUNNER_TEMP/out/blink.wasm" "$PWD/host/host.js" "$RUNNER_TEMP/out/blink-native" 2>&1 | tee "$RUNNER_TEMP/out/smoke.log"
       - name: CoolProp under native Blink modes (which mode breaks it)
+        # ~22 min: only when the commit message asks for it with [cpdiag]
+        if: contains(github.event.head_commit.message, '[cpdiag]')
         continue-on-error: true
         run: bash runtimes/blink/cpdiag.sh "$RUNNER_TEMP/out/blink-native-jit" "$RUNNER_TEMP/out/blink-native" 2>&1 | tee "$RUNNER_TEMP/out/cpdiag.log"
       - name: x86-64 test root for walios (hello binaries + their glibc)
@@ -69,4 +71,4 @@ jobs:
           cd "$RUNNER_TEMP/out"
           gh release create "$tag" -R "${{ github.repository }}" --prerelease --title "$tag" \
             --notes "blink.wasm from ${{ github.sha }} (runtimes/blink)" \
-            blink.wasm smoke.log configure.log cpdiag.log x86root.tar.gz pyroot.tar.gz
+            blink.wasm smoke.log configure.log x86root.tar.gz pyroot.tar.gz $( [ -f cpdiag.log ] && echo cpdiag.log )

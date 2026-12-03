@@ -22,8 +22,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 R=$(realpath -m "${1:-$HOME/blink-wali-build}")
 mkdir -p "$R" && cd "$R"
 
-BLINK_REPO=https://github.com/jart/blink.git
-BLINK_REF=f006a4fc6f9b8de9272504fdff0dbbe5ce5dc580   # master ("Fix unspecified behavior")
+# Our fork (github.com/eze-paz/blink, branch walios = upstream jart/blink + walios fixes).
+# BLINK_REF may be overridden with a branch name or commit to try unpinned work.
+BLINK_REPO=https://github.com/eze-paz/blink.git
+BLINK_REF=${BLINK_REF:-ebf993da1ce5a4a3aa556e6b5d7210c0d18422a6}   # walios: x87 fdiv/fsubrp, cvt indefinite
 WALIOS_REF=main
 
 # ---- toolchain ----
@@ -45,10 +47,6 @@ if [ ! -d blink ]; then
 fi
 cd blink
 git reset -q --hard && git clean -qfdx
-for p in "$HERE"/patches/*.patch; do
-  [ -f "$p" ] || continue
-  git apply "$p" || { echo "patch did not apply: $p" >&2; exit 1; }
-done
 
 # ---- configure + build ----
 # uname -m on the runner says x86_64, which makes configure think the host JIT is possible:
