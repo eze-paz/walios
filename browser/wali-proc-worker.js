@@ -539,7 +539,26 @@ self.onmessage = async (ev) => {
       try { relinkForThread(m.dl); }
       catch (e) { self.postMessage({ t: 'ready', ok: false, error: 'side modules for this thread: ' + errText(e) }); return; }
     }
-    self.postMessage({ t: 'ready', ok: true, memory });
+    let globals = null;
+    try { globals = {};
+      for (const g of WebAssembly.Module.exports(m.mod)) if (g.kind === 'global') { try { globals[g.name] = inst.exports[g.name].value; } catch (_) {} }
+    } catch (_) {}
+    self.postMessage({ t: 'ready', ok: true, memory, globals });
+    return;
+  }
+
+  if (m.t === 'reincarnate') {
+    // Second (or later) life of this worker: same module, same instance. The kernel
+    // restores linear memory from the pristine snapshot; here we rebind the control
+    // block and reset globals, the dlopen table and fork/asyncify state. Equivalent to a
+    // fresh init without the WebAssembly.instantiate -- the largest single cost of a
+    // worker-engine process spawn.
+    ctl = m.ctl; names = m.names; sigs = m.sigs; bulk = m.bulk;
+    bulkOp = names.indexOf('@.dlbytes');
+    i32 = new Int32Array(ctl); i64 = new BigInt64Array(ctl); f64 = new Float64Array(ctl);
+    dlHandles.length = 0; asyncifyBuf = 0; forkState = 'none'; forkRet = 0n;
+    for (const n in m.globals) { try { inst.exports[n].value = m.globals[n]; } catch (_) {} }
+    self.postMessage({ t: 'ready', ok: true, memory: inst.exports.memory });
     return;
   }
 
@@ -725,7 +744,7 @@ function finish(code) {
   Atomics.store(i32, 3, code | 0);
   Atomics.store(i32, 0, ST_DONE);
   Atomics.notify(i32, 0);
-  self.postMessage({ t: 'exit', code });
+  self.postMessage({ t: 'exit', code, dl: dlHandles.length > 0 });
 }
 
 // WebKit's e.stack is only the frames ("instantiate@[native code]") -- the message is not in
