@@ -37,5 +37,10 @@ glib_tools() {
 	# the runner's glib-compile-resources/-schemas (apt-tools.sh) under the env names configure reads
 	command -v glib-compile-resources >/dev/null && export GLIB_COMPILE_RESOURCES=$(command -v glib-compile-resources)
 	command -v glib-compile-schemas >/dev/null && export GLIB_COMPILE_SCHEMAS=$(command -v glib-compile-schemas)
+	# A dependency's .pc (at-spi2's) carries -DG_LOG_DOMAIN=atspi in its Cflags: every target that
+	# does not set its own log domain fails with "use of undeclared identifier 'atspi'" (gtk R99/R100).
+	local f; for f in $(grep -l 'G_LOG_DOMAIN' "${WALI_OVERLAY:-${OVERLAY:-/nonexistent}}"/usr/lib/pkgconfig/*.pc "${WALI_OVERLAY:-${OVERLAY:-/nonexistent}}"/usr/share/pkgconfig/*.pc 2>/dev/null); do
+		sed -i 's/ *-DG_LOG_DOMAIN=[^ ]*//g' "$f" && echo "glib-tools: G_LOG_DOMAIN dropped from $f" >&2
+	done
 	return 0
 }

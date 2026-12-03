@@ -1,6 +1,11 @@
 # walios farm override of Alpine's community/xfce4-panel: static, no GObject introspection, no vala,
 # no gtk-doc (none exist for wasm32-wali). glib's code generators come from glib's source
-# (farm/ci/glib-tools.sh). Plugins are GModule .so files on Linux; static build first, to see what the panel does without them.
+# (farm/ci/glib-tools.sh).
+# Plugins: on Linux each bundled plugin is a GModule .so the panel g_module_open()s. A wasm
+# program here is static, so the 11 bundled plugins are linked INTO xfce4-panel: each is compiled
+# with its xfce_panel_module_init renamed to xfce_panel_module_init_<module>, and
+# walios-builtin-plugins.patch gives panel-module.c a table it uses when there is no .so
+# (internal mode, nothing to open or close).
 pkgname=xfce4-panel
 pkgver=4.20.8
 pkgrel=0
@@ -11,12 +16,24 @@ license="GPL-2.0-or-later"
 options="!check"
 makedepends="exo-dev garcon-dev gtk+3.0-dev libxfce4ui-dev libxfce4util-dev libxfce4windowing-dev libwnck3-dev xfconf-dev"
 _glibver=2.90.2
+_plugins="actions applicationsmenu clock directorymenu launcher pager separator showdesktop systray tasklist windowmenu"
 source="https://archive.xfce.org/src/xfce/xfce4-panel/${pkgver%.*}/xfce4-panel-$pkgver.tar.bz2
-	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
+	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz
+	walios-builtin-plugins.patch"
 
 build() {
 	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
 	./configure 		--build=$CBUILD 		--host=$CHOST 		--prefix=/usr 		--sysconfdir=/etc 		--libexecdir=/usr/lib 		--localstatedir=/var 		--enable-static 		--disable-shared 		--disable-nls 		--disable-introspection --disable-vala --disable-wayland --disable-gtk-layer-shell --disable-dbusmenu-gtk3 --disable-gtk-doc
+	make -C libxfce4panel && make -C common || return 1
+	local p libs=""
+	for p in $_plugins; do
+		make -C plugins/$p CFLAGS="$CFLAGS -Dxfce_panel_module_init=xfce_panel_module_init_$p" || return 1
+		libs="$libs $(find "$PWD/plugins/$p" -name "lib$p.a" | head -1)"
+	done
+	echo "panel: built-in plugin archives:$libs" >&2
+	local pc="${PKG_CONFIG:-pkg-config}" deps="" m
+	for m in garcon-1 garcon-gtk3-1 exo-2 libwnck-3.0 libxfce4windowing-0 libxfce4windowing-x11-0 libxfce4ui-2 gtk+-3.0; do $pc --exists $m && deps="$deps $m"; done
+	make -C panel CFLAGS="$CFLAGS -DWALIOS_BUILTIN_PLUGINS" 		LIBS="$libs $($pc --static --libs $deps | sed 's#-l/#/#g')" || return 1
 	make
 }
 
@@ -27,4 +44,5 @@ package() {
 sha512sums="
 00091b216251ca77b0777a672f5a4eca7009d19ee117212cd607d268ac66bc1b789bda606420a0b5213cab485a9eee1984a69f0e9bbd71c358b0683c6ceb4e8a  xfce4-panel-4.20.8.tar.bz2
 a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
+0c01c7293cfe49c65a9fd90ec41dbcc468e5864438d5c143d6394276040f87e6b08dcc96cc9510d6aa75c70d2ed652f0f43d1473c8bade4b7a9b538508682be3  walios-builtin-plugins.patch
 "
