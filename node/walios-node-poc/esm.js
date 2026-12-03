@@ -151,7 +151,7 @@ function makeEsm(deps) {
     const src = 'const m = globalThis.__waliosRequireBuiltin(' + JSON.stringify(id) + ');\n'
       + 'export default m;\n'
       + names.map((k) => 'export const ' + k + ' = m[' + JSON.stringify(k) + '];').join('\n') + '\n';
-    const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+    const url = (globalThis.__waliosPlatformURL || URL).createObjectURL(new Blob([src], { type: 'text/javascript' }));
     urls.push(url);
     byPath.set(key, url);
     return url;
@@ -170,7 +170,7 @@ function makeEsm(deps) {
     const src = 'const m = globalThis.__waliosRequireCjs(' + JSON.stringify(path) + ');\n'
       + 'export default m;\n'
       + names.map((k) => 'export const ' + k + ' = m[' + JSON.stringify(k) + '];').join('\n') + '\n';
-    const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+    const url = (globalThis.__waliosPlatformURL || URL).createObjectURL(new Blob([src], { type: 'text/javascript' }));
     urls.push(url);
     byPath.set(key, url);
     return url;
@@ -215,7 +215,7 @@ function makeEsm(deps) {
       }
       // Keep the original path discoverable for stack traces.
       out += '\n//# sourceURL=' + path + '\n';
-      const url = URL.createObjectURL(new Blob([out], { type: 'text/javascript' }));
+      const url = (globalThis.__waliosPlatformURL || URL).createObjectURL(new Blob([out], { type: 'text/javascript' }));
       urls.push(url);
       byPath.set(path, url);
       T('compiled ' + path + ' (' + specs.length + ' imports)');
