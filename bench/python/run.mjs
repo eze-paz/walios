@@ -11,6 +11,7 @@
 //   native   the runner's own CPython (reference)
 //   walios   this repo's site (index.html + browser/), OS images from the package CDN
 //   pyodide  Pyodide from jsDelivr (PYODIDE_VERSION)
+//   tablinux TabLinux, this project's own RISC-V JIT VM (its live page, TABLINUX_URL)
 //   webvm    CheerpX from Leaning Technologies' CDN with WebVM's public Debian disk
 //            (CHEERPX_VERSION, WEBVM_DISK); its python3 is Debian buster's 3.7
 import http from 'node:http';
@@ -27,7 +28,8 @@ const SRC = fs.readFileSync(path.join(HERE, 'bench.py'), 'utf8');
 const PYODIDE_VERSION = process.env.PYODIDE_VERSION || '314.0.8';
 const CHEERPX_VERSION = process.env.CHEERPX_VERSION || '1.4.0';
 const WEBVM_DISK = process.env.WEBVM_DISK || 'wss://disks.webvm.io/debian_buster_large_permis_fixed_01-06-2026.ext2';
-const TIMEOUT = +(process.env.BENCH_TIMEOUT_S || 1200) * 1000;
+const TABLINUX_URL = process.env.TABLINUX_URL || 'https://eze-paz.github.io/TabLinux/web/';
+const TIMEOUT =+(process.env.BENCH_TIMEOUT_S || 1200) * 1000;
 
 function parse(text) {
   const rows = {};
@@ -118,6 +120,47 @@ try {
     if (!/BENCH_DONE/.test(out)) console.log(out.slice(-2000));
     result = { ...parse(out), startup_s: first ? +((first - t0) / 1000).toFixed(1) : null,
       version: engine === 'pyodide' ? `Pyodide ${PYODIDE_VERSION}` : `CheerpX ${CHEERPX_VERSION}, WebVM Debian disk` };
+  } else if (engine === 'tablinux') {
+    // TabLinux's VM worker only runs on its own origin, so serve a tiny driver page there
+    // (Playwright answers the request; nothing is added to that site) that starts
+    // ./vm-worker.js exactly as TabLinux's own web/bench.html does, and talk to the serial
+    // console: bench.py goes in as a heredoc, the BENCH lines come back out.
+    const base = TABLINUX_URL.replace(/\/?$/, '/');
+    await page.route(base + '__bench.html', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: `<!doctype html><meta charset="utf-8">
+<script type="module">
+window.__buf = ''; window.__last = performance.now(); window.__t0 = performance.now();
+const w = new Worker('./vm-worker.js', { type: 'module' }), dec = new TextDecoder();
+w.onmessage = (e) => { const m = e.data; if (!m.console) return; window.__buf += dec.decode(m.console); window.__last = performance.now();
+  if (!window.__first && /BENCH \\w+ /.test(window.__buf)) window.__first = performance.now(); };
+w.onerror = (e) => { window.__buf += '\\n[worker error] ' + (e.message || '') + '\\n'; };
+window.__send = (s) => { const b = new TextEncoder().encode(s); w.postMessage({ input: b }, [b.buffer]); };
+</script>` }));
+    // The live image has no python3. TabLinux's own Python benchmark uses kernels/disk-python.img
+    // (its mkpydisk.py: Alpine riscv64 CPython on a 256 MiB ext4), so seed the VM's
+    // persistent disk with that image (TABLINUX_DISK, gzipped) instead of the default one;
+    // it is mounted at /mnt/disk. A fresh browser profile has no disk yet, so it seeds.
+    if (process.env.TABLINUX_DISK) {
+      const disk = fs.readFileSync(process.env.TABLINUX_DISK);
+      await page.route(/\/kernels\/disk-ext4\.img\.gz/, (route) => route.fulfill({ status: 200, contentType: 'application/gzip', body: disk }));
+    }
+    await page.goto(base + '__bench.html');
+    const waitFor = (re, timeout) => page.waitForFunction((src) => new RegExp(src, 'm').test(window.__buf), re.source, { timeout, polling: 250 });
+    await page.waitForFunction(() => window.__buf.includes('~ # ') && performance.now() - window.__last > 1200, null, { timeout: 180000, polling: 200 });
+    await page.evaluate(() => window.__send('stty -echo 2>/dev/null; echo __READY__\n'));
+    await waitFor(/^__READY__/, 30000);
+    const payload = "cat > /tmp/b.py <<'PYEOF'\n" + SRC.replace(/\n?$/, '\n') + "PYEOF\necho __WROTE__\n";
+    for (let i = 0; i < payload.length; i += 256) {     // the tty takes it a line buffer at a time
+      await page.evaluate((s) => window.__send(s), payload.slice(i, i + 256));
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    await waitFor(/__WROTE__/, 60000);     // after stty -echo only the output carries the marker
+    const PY = process.env.TABLINUX_PY || 'LD_LIBRARY_PATH=/mnt/disk/usr/lib PYTHONHOME=/mnt/disk/usr /mnt/disk/usr/bin/python3';
+    await page.evaluate((c) => window.__send(c), `ls -la /mnt/disk/usr/bin/python3* 2>&1 | head -3; ${PY} /tmp/b.py ${reps} 2>&1; echo __END__\n`);
+    await waitFor(/__END__/, TIMEOUT);
+    const { out, t0, first } = await page.evaluate(() => ({ out: window.__buf, t0: window.__t0, first: window.__first }));
+    if (!/BENCH_DONE/.test(out)) console.log(out.slice(-2000));
+    result = { ...parse(out.replace(/\r/g, '')), startup_s: first ? +((first - t0) / 1000).toFixed(1) : null,
+      version: 'TabLinux (RISC-V JIT, Alpine riscv64)' };
   } else if (engine === 'walios') {
     const screen = () => page.evaluate(() => { const b = term.buffer.active, o = [];
       for (let i = 0; i < b.length; i++) o.push(b.getLine(i).translateToString(true)); return o.join('\n'); });
@@ -141,7 +184,7 @@ try {
   } else { console.log('unknown engine ' + engine); process.exit(2); }
 } catch (e) {
   console.log('FAIL: ' + e.message.split('\n')[0]);
-  console.log((await page.evaluate(() => window.__out || '').catch(() => '')).slice(-2000));
+  console.log((await page.evaluate(() => window.__out || window.__buf || '').catch(() => '')).slice(-1500));
   result = { rows: {}, python: null };
 }
 await browser.close();

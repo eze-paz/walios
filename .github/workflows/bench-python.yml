@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main]
+    branches: [main, 'bench-*']
     paths: ['bench/python/**', '.github/workflows/bench-python.yml']
 
 jobs:
@@ -42,6 +42,15 @@ jobs:
         run: node bench/python/run.mjs walios 5
       - name: pyodide
         run: node bench/python/run.mjs pyodide 5
+      - name: TabLinux python disk
+        run: |
+          sudo apt-get install -y e2fsprogs >/dev/null
+          git clone --depth 1 https://github.com/eze-paz/TabLinux tablinux
+          python3 tablinux/kernels/mkpydisk.py
+          gzip -c tablinux/kernels/disk-python.img > disk-python.img.gz
+          ls -la disk-python.img.gz
+      - name: tablinux
+        run: TABLINUX_DISK=disk-python.img.gz BENCH_TIMEOUT_S=3000 node bench/python/run.mjs tablinux 5
       - name: webvm
         if: ${{ inputs.webvm }}
         run: BENCH_TIMEOUT_S=3000 node bench/python/run.mjs webvm 5
