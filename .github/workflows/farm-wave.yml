@@ -28,14 +28,21 @@ jobs:
         chunk: ${{ fromJSON(inputs.chunks) }}
     steps:
       - uses: actions/checkout@v4
-      # A persistent runner keeps $TC between jobs: drop it when the toolchain key changed
+      # A persistent runner keeps $TC between jobs: drop it when the toolchain key changed, seed it
+      # from the machine's shared copy (/opt/wali-tc, installed once) by a local copy -- not a
+      # symlink: libc-envpatch.sh rewrites libc.a, and 4 runners share the machine.
       - if: inputs.runner != ''
-        run: if [ -f "$TC/.key" ] && [ "$(cat "$TC/.key")" != "$TC_KEY" ]; then rm -rf "$TC"; fi
+        id: own
+        run: |
+          if [ -f "$TC/.key" ] && [ "$(cat "$TC/.key")" != "$TC_KEY" ]; then rm -rf "$TC"; fi
+          if [ ! -f "$TC/.key" ] && [ -f /opt/wali-tc/.key ] && [ "$(cat /opt/wali-tc/.key)" = "$TC_KEY" ]; then
+            rm -rf "$TC"; cp -a /opt/wali-tc "$TC"; echo "toolchain seeded from /opt/wali-tc"; fi
+          [ -f "$TC/.key" ] && echo "have=true" >> "$GITHUB_OUTPUT" || true
       - uses: actions/cache/restore@v4
         if: inputs.runner == ''
         id: tc
         with: { path: '${{ env.TC }}', key: '${{ env.TC_KEY }}' }
-      - if: steps.tc.outputs.cache-hit != 'true'
+      - if: steps.tc.outputs.cache-hit != 'true' && steps.own.outputs.have != 'true'
         run: bash farm/ci/toolchain.sh "$TC" && echo "$TC_KEY" > "$TC/.key"
       # walios' env reader (NUL-separated, so values may contain newlines: bash's exported
       # functions BASH_FUNC_x%%, which bats needs; autoconf's as_nl) -- the sysroot release

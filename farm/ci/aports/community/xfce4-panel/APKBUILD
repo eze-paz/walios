@@ -31,9 +31,10 @@ build() {
 		libs="$libs $(find "$PWD/plugins/$p" -name "lib$p.a" | head -1)"
 	done
 	echo "panel: built-in plugin archives:$libs" >&2
+	for p in $libs; do echo "panel: $(basename $p): $(${NM:-llvm-nm} "$p" 2>&1 | grep -E "module_init|module_preinit" | paste -sd' ')" >&2; done
 	local pc="${PKG_CONFIG:-pkg-config}" deps="" m
 	for m in garcon-1 garcon-gtk3-1 exo-2 libwnck-3.0 libxfce4windowing-0 libxfce4windowing-x11-0 libxfce4ui-2 gtk+-3.0; do $pc --exists $m && deps="$deps $m"; done
-	make -C panel V=1 		LIBS="$libs $($pc --static --libs $deps | sed 's#-l/#/#g')" || return 1
+	make -C panel V=1 		LIBS="-Wl,--whole-archive $libs -Wl,--no-whole-archive $($pc --static --libs $deps | sed 's#-l/#/#g')" || return 1
 	make
 }
 
