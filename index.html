@@ -1,9 +1,10 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>walios — Linux userland as native WebAssembly</title>
-<meta name="description" content="A real Linux userland (busybox, CPython 3.14 + numpy, clang 22, git, ssh) compiled to WebAssembly, run by a JavaScript syscall kernel in your browser tab. No emulator, no server.">
+<meta name="description" content="A real Linux userland (busybox, CPython 3.14 + numpy, node 22, clang 22, git, ssh, X11 and ~1,300 Alpine packages) compiled to WebAssembly, run by a JavaScript syscall kernel in your browser tab. No emulator, no server.">
+<base href="browser/">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="browser/xterm.css">
+<link rel="stylesheet" href="xterm.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
@@ -155,16 +156,23 @@
 
 <!-- Shared with sandpie's run_python: same CPython, same package bundles, same env.
      Source of truth is the sandpie repo (modules/walios-backend.js). -->
-<script src="browser/walios-backend.js?v=19"></script>
-<script src="browser/xterm.js"></script>
-<script src="browser/xterm-addon-fit.js"></script>
+<script>
+// Site build: OS images and bundles come from the public package release (GitHub Releases
+// behind a Cloudflare Worker), never from this static host or from sandpie's server.
+self.WALIOS_SW = new URL('../coi-sw.js', document.baseURI).href;
+self.WALIOS_PKG_BASE = "https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-03/";
+self.WALIOS_NODE_BASE = new URL('walios-node-poc/', document.baseURI).pathname;
+</script>
+<script src="walios-backend.js?v=vfs43-sig"></script>
+<script src="xterm.js"></script>
+<script src="xterm-addon-fit.js"></script>
 <!-- Cross-origin isolation shim. The worker-per-process engine needs SharedArrayBuffer,
      which browsers only expose on a cross-origin-isolated page. A static host (GitHub
      Pages) sends no COOP/COEP headers, so register a service worker that adds them and
      reload once. ?noisolation skips this. -->
 <script>
 if (!crossOriginIsolated && 'serviceWorker' in navigator && !/[?&]noisolation\b/.test(location.search)) {
-  navigator.serviceWorker.register('coi-sw.js').then((r) => {
+  navigator.serviceWorker.register(self.WALIOS_SW || 'coi-sw.js').then((r) => {
     if (sessionStorage.getItem('coi-reloaded')) return;           // one reload only
     sessionStorage.setItem('coi-reloaded', '1');
     if (r.active && !navigator.serviceWorker.controller) location.reload();
@@ -181,6 +189,8 @@ if (typeof SharedArrayBuffer !== 'function') {
     : 'walios: this page needs cross-origin isolation (SharedArrayBuffer). Serve it with COOP/COEP headers (python3 coi.py) or let coi-sw.js add them.';
   throw new Error('walios: no SharedArrayBuffer (not cross-origin isolated)');
 }
+</script>
+<script>
 const term = new Terminal({ cursorBlink: true, fontSize: 14, fontFamily: '"IBM Plex Mono", Menlo, Consolas, monospace',
   theme: { background: '#080b0e', foreground: '#b9c6cf', cursor: '#34e5a0',
            green: '#34e5a0', brightGreen: '#8bf7ab', cyan: '#56c7ff', brightBlack: '#4a5560' }, scrollback: 5000 });
@@ -198,7 +208,7 @@ const MANIFEST = WB.manifest(BB);
 // FULL origin OPFS root, so the shell can see/edit this app's files (Pyodide
 // /files, conversations, ...). No subdir sandbox — `rm` here really deletes them.
 const opfsSab = new SharedArrayBuffer(32 + (1 << 20));
-const opfsWorker = new Worker('browser/opfs-worker.js?v=' + WB.WORKER_V);
+const opfsWorker = new Worker('opfs-worker.js?v=' + WB.WORKER_V);
 // Everything the shell writes into OPFS has to enter the app's sync ledger, or the
 // next dropbox.js cleanup deletes it as an orphan -- that is what wiped a `git clone`
 // down to its bare directory tree. The worker reports paths (it has no localStorage);
@@ -232,8 +242,8 @@ const RELAY_URL = (() => {
   try { if (q !== null) { if (q) localStorage.setItem('walios-wisp', q); else localStorage.removeItem('walios-wisp'); } } catch (_) {}
   try { return q || localStorage.getItem('walios-wisp') || ''; } catch (_) { return q || ''; }
 })();
-const wispSab = RELAY_URL ? new SharedArrayBuffer(32 + 65536) : null;
-if (wispSab) { const wispWorker = new Worker('browser/wisp-worker.js'); wispWorker.postMessage({ t: 'sab', sab: wispSab, url: RELAY_URL }); }
+const wispSab = RELAY_URL ? new SharedArrayBuffer(32 + 65536 + 4104) : null;
+if (wispSab) { const wispWorker = new Worker('wisp-worker.js'); wispWorker.postMessage({ t: 'sab', sab: wispSab, url: RELAY_URL }); }
 
 // ---- live header gauges. UPTIME ticks page-side; MEM/SPEED/PROCS come from the
 // worker's periodic {t:'stats'} (total wasm memory, syscall counter, live procs). ----
@@ -265,7 +275,7 @@ setInterval(() => { if (!bootAt) return; const t = Math.floor((performance.now()
 
 function boot() {
   running = true; bootAt = performance.now();
-  worker = new Worker('browser/wali-worker.js?v=' + WB.WORKER_V);
+  worker = new Worker('wali-worker.js?v=' + WB.WORKER_V);
   worker.postMessage({ t: 'opfs-sab', sab: opfsSab });
   if (wispSab) worker.postMessage({ t: 'wisp-sab', sab: wispSab });
   // The SAME guest->host channel the walios() tool uses (walios-backend.js). It pulls
@@ -277,7 +287,7 @@ function boot() {
   // The shared package index (repo + pkgcache + catalog, WB.pkgIndex): backs the frame
   // channel's 'pkg' op so `apk add` works in this shell too, and seeds `apk` + its TSV
   // into the guest below. The manifest merge further down stays as it was.
-  const pkgIdx = WB.pkgIndex('browser/', MANIFEST);
+  const pkgIdx = WB.pkgIndex('./', MANIFEST);
   const chan = WB.hostChannel({
     worker,
     onScreen: (t) => term.write(buildWatch ? consumeBuildSentinels(t) : t),
@@ -287,7 +297,7 @@ function boot() {
     const m = ev.data;
     if (m.t === 'tar-mounted') { chan.mounted(m); return; }
     if (m.t === 'hostcall') { chan.hostcall(m); return; }     // a /dev/hostcall request (apk add, soffice, ...)
-    if (m.t === 'out') { if (m.fd === 2 && /^\[host\]/.test(m.s)) { console.debug(m.s.trim()); return; }
+    if (m.t === 'out') { if (m.fd === 2 && /^\s*\[host\]/.test(m.s)) { console.debug(m.s.trim()); return; }
       if (m.fd === 1) { chan.feed(m.s); return; }
       term.write(buildWatch ? consumeBuildSentinels(m.s) : m.s); }
     else if (m.t === 'stats') { onStats(m); }
@@ -305,8 +315,8 @@ function boot() {
   // already available; they are on PATH at boot through the shared index.
   window.__cachedPkgs = new Set();
   const markCached = pkgIdx.then((idx) => { for (const [n, e] of Object.entries(idx.pk)) if (e.src === 'pkgcache') window.__cachedPkgs.add(n); }).catch(() => {});
-  Promise.all([seed('browser/xzminidec.c', '/usr/lib/xzminidec.c'), markCached])
-    .then(() => WB.runMessage({ kind: 'terminal', base: 'browser/', busybox: BB, pkgs: pkgIdx, manifest: MANIFEST,
+  Promise.all([seed('xzminidec.c', '/usr/lib/xzminidec.c'), markCached])
+    .then(() => WB.runMessage({ kind: 'terminal', base: './', fallback: false, busybox: BB, pkgs: pkgIdx, manifest: MANIFEST,
       blobs, argv: ['busybox', 'ash', '-i'], pty: true, cols: term.cols, rows: term.rows }))
     .then((msg) => {
       // The CA bundle is security-critical and fetched best-effort: if /walios/cacert.pem
@@ -467,12 +477,13 @@ function consumeBuildSentinels(s) {
   else if (mf) { s = s.replace(failRe, ''); finish(false); }
   return s;
 }
+// After a successful in-tab build, read /bin/<name> from the VFS and upload it to the
+// server package cache so it persists (this user's reloads + every other user get it
+// prebuilt). Uses the worker's dumpfile handler to read the binary bytes.
 // Static host: there is no server package cache, so a package built in-tab lives in
 // this tab only (the OPFS disk keeps your files, not /bin).
 function uploadBuiltPkg(name) {
-  term.write(`
-[90m[cache] ${name} is available in this session (static host: no shared package cache).[0m
-`);
+  term.write(`\r\n\x1b[90m[cache] ${name} is available in this session (static host: no shared package cache).\x1b[0m\r\n`);
 }
 function addPkg(p, row, b) {
   if (worker) worker.postMessage({ t: 'add-pkg', name: p.name, url: p.wasm,
@@ -483,7 +494,7 @@ function addPkg(p, row, b) {
 function openPkgs() {
   pkgpanel.classList.add('open'); pkgsearch.focus();
   if (CAT) return;
-  fetch('browser/aports-catalog.json').then(r => r.json()).then(c => { CAT = c;
+  fetch('aports-catalog.json').then(r => r.json()).then(c => { CAT = c;
     document.querySelector('#pkghead .sub').textContent = `${c.filter(p => p.tier === 'wasm').length} runnable of ${c.length}`;
     renderPkgs(''); }).catch(e => { pkglist.innerHTML = '<div style="padding:14px;color:#f9b">catalog unavailable: ' + e + '</div>'; });
 }
