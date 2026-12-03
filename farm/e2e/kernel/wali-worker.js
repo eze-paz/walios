@@ -2035,6 +2035,22 @@ const KSTART = Date.now();                    // kernel boot (uptime, process st
 const isProcPath = (p) => p === '/proc' || p.startsWith('/proc/');
 const PROC_PID_FILES = ['cmdline', 'comm', 'environ', 'mountinfo', 'mounts', 'stat', 'statm', 'status'];
 const PROC_FILES = ['cpuinfo', 'loadavg', 'meminfo', 'mounts', 'stat', 'uptime', 'version'];
+// /proc/sys: the read-only tunables programs read (the host name, the kernel's identity -- the
+// same as uname(2) -- and the inotify limits); a directory is any prefix of these paths.
+const PROC_SYS = {
+  'kernel/hostname': () => 'wali', 'kernel/domainname': () => '(none)', 'kernel/ostype': () => 'Linux',
+  'kernel/osrelease': () => '6.1.0-wali', 'kernel/version': () => '#1 WALI-browser', 'kernel/pid_max': () => '4194304',
+  'kernel/random/uuid': () => crypto.randomUUID(), 'kernel/random/boot_id': () => PROC_BOOT_ID,
+  'fs/inotify/max_user_watches': () => '8192', 'fs/inotify/max_user_instances': () => '128',
+  'fs/inotify/max_queued_events': () => '16384', 'fs/file-max': () => '1048576', 'vm/overcommit_memory': () => '0',
+};
+const PROC_BOOT_ID = crypto.randomUUID();
+function procSysNode(p, rel) {
+  if (Object.prototype.hasOwnProperty.call(PROC_SYS, rel)) return { kind: 'file', path: p, text: PROC_SYS[rel]() + '\n', uid: 0 };
+  const pre = rel ? rel + '/' : '', names = new Map();
+  for (const k of Object.keys(PROC_SYS)) if (k.startsWith(pre)) { const r = k.slice(pre.length), i = r.indexOf('/'); names.set(i < 0 ? r : r.slice(0, i), i < 0 ? 'file' : 'dir'); }
+  return names.size ? { kind: 'dir', path: p, names, uid: 0 } : null;
+}
 const procComm = (P) => P.comm || String((P.argv && P.argv[0]) || '?').split('/').pop().slice(0, 15);   // comm: prctl(PR_SET_NAME)
 // The CPU count is what sched_getaffinity reports (1), so nproc, os.cpu_count() and
 // /proc/cpuinfo agree. Raising it would make `make -j$(nproc)` start one clang per core.
@@ -2091,8 +2107,10 @@ function procNode(S, p, follow = true) {
     const names = new Map([['self', 'link'], ['thread-self', 'link']]);
     for (const pid of [...procs.keys()].sort((a, b) => a - b)) names.set(String(pid), 'dir');
     for (const f of PROC_FILES) names.set(f, 'file');
+    names.set('sys', 'dir');
     return { kind: 'dir', path: '/proc', names, uid: 0 };
   }
+  if (segs[1] === 'sys') return procSysNode('/' + segs.join('/'), segs.slice(2).join('/'));
   if (!/^\d+$/.test(segs[1])) {
     if (segs.length === 2 && PROC_FILES.includes(segs[1])) return { kind: 'file', path: p, text: procGlobalText(segs[1]), uid: 0 };
     return null;
@@ -3200,6 +3218,172 @@ function credMay(S, o, want) {
 // the last component as written ("a/b/." -> "."), before normalizing drops it
 const lastComp = (raw) => { const q = raw.split('/').filter(Boolean); return q.length ? q[q.length - 1] : ''; };
 const parentOf = (p) => p.slice(0, p.lastIndexOf('/')) || '/';
+
+// ---- inotify(7) ----
+// An inotify fd is a tfd (like eventfd/timerfd), so read readiness, poll/epoll/select and their
+// waiters work unchanged: tfd.count is the number of queued events and tfd.ino the instance.
+// Watches are keyed by PATH (Linux keys them by inode: a rename moves the watches under it, and
+// that is done here by re-keying them). The filesystem syscalls report their events through
+// inoPre/inoPost around Process.sysCore, which costs nothing while no watch exists (inoLive 0).
+const IN = { ACCESS: 0x1, MODIFY: 0x2, ATTRIB: 0x4, CLOSE_WRITE: 0x8, CLOSE_NOWRITE: 0x10, OPEN: 0x20, MOVED_FROM: 0x40,
+  MOVED_TO: 0x80, CREATE: 0x100, DELETE: 0x200, DELETE_SELF: 0x400, MOVE_SELF: 0x800, Q_OVERFLOW: 0x4000, IGNORED: 0x8000,
+  ONLYDIR: 0x01000000, DONT_FOLLOW: 0x02000000, EXCL_UNLINK: 0x04000000, MASK_CREATE: 0x10000000, MASK_ADD: 0x20000000,
+  ISDIR: 0x40000000, ONESHOT: 0x80000000 };
+const IN_ALL = 0xfff, IN_QMAX = 16384;
+const inoWatches = new Map();       // path -> Set of watch { ino, wd, mask, path }
+let inoLive = 0, inoCookie = 0;
+const inoTE = new TextEncoder();
+const inoExists = (p) => { try { opfsFault(p); } catch (_) {} return files.has(p) || dirs.has(p); };
+function inoQueue(ino, wd, mask, cookie, name) {
+  const q = ino.q, last = q[q.length - 1];
+  // Linux merges an event identical to the last one still queued (a write loop is ONE modify)
+  if (last && last.wd === wd && last.mask === mask && last.cookie === cookie && last.name === name) return;
+  if (q.length >= IN_QMAX) { if (!(last && last.mask === IN.Q_OVERFLOW)) q.push({ wd: -1, mask: IN.Q_OVERFLOW, cookie: 0, name: '' }); }
+  else q.push({ wd, mask, cookie, name });
+  const t = ino.t; t.count = q.length;
+  const w = t.waiters; t.waiters = []; for (const f of w) f('t');
+}
+function inoDropWatch(w, ignored) {
+  const set = inoWatches.get(w.path);
+  if (set) { set.delete(w); if (!set.size) inoWatches.delete(w.path); }
+  if (w.ino.wds.get(w.wd) === w) { w.ino.wds.delete(w.wd); inoLive--; }
+  if (ignored) inoQueue(w.ino, w.wd, IN.IGNORED, 0, '');
+}
+function inoFire(path, mask, cookie, name) {        // to the watches ON path
+  const set = inoWatches.get(path); if (!set) return;
+  for (const w of [...set]) {
+    if (!(w.mask & mask & IN_ALL)) continue;
+    inoQueue(w.ino, w.wd, mask, cookie, name);
+    if (w.mask & IN.ONESHOT) inoDropWatch(w, true);
+  }
+}
+// An event on object p: to its directory's watches with its name, and (all but the
+// directory-entry events) to its own watches with none.
+function inoEvent(p, mask, isDir, cookie = 0) {
+  const d = isDir ? IN.ISDIR : 0;
+  if (p !== '/') inoFire(parentOf(p), mask | d, cookie, p.slice(p.lastIndexOf('/') + 1));
+  if (!(mask & (IN.CREATE | IN.DELETE | IN.MOVED_FROM | IN.MOVED_TO))) inoFire(p, mask | d, cookie, '');
+}
+function inoGone(p) {                                // p's inode is gone: DELETE_SELF, then IGNORED
+  const set = inoWatches.get(p); if (!set) return;
+  for (const w of [...set]) { if (w.mask & IN.DELETE_SELF) inoQueue(w.ino, w.wd, IN.DELETE_SELF, 0, ''); inoDropWatch(w, true); }
+}
+function inoMoved(p, p2) {                           // watches on p and below follow it to p2
+  const pre = p + '/';
+  for (const [k, set] of [...inoWatches]) {
+    if (k !== p && !k.startsWith(pre)) continue;
+    const nk = p2 + k.slice(p.length);
+    inoWatches.delete(k);
+    let ns = inoWatches.get(nk); if (!ns) inoWatches.set(nk, ns = new Set());
+    for (const w of set) { w.path = nk; ns.add(w); }
+  }
+}
+function inoRead(S, t, buf, n) {
+  const q = t.ino.q;
+  if (!q.length) return err(E.AGAIN);
+  const out = []; let len = 0;
+  while (q.length) {
+    const e = q[0], nb = e.name ? inoTE.encode(e.name) : null;
+    const nl = nb ? ((nb.length + 1 + 15) & ~15) : 0, sz = 16 + nl;   // name NUL-padded (struct inotify_event)
+    if (len + sz > n) break;
+    const b = new Uint8Array(sz), dv = new DataView(b.buffer);
+    dv.setInt32(0, e.wd, true); dv.setUint32(4, e.mask >>> 0, true); dv.setUint32(8, e.cookie >>> 0, true); dv.setUint32(12, nl, true);
+    if (nb) b.set(nb, 16);
+    out.push(b); len += sz; q.shift();
+  }
+  if (!len) return err(E.INVAL);                     // the next event does not fit the buffer
+  const all = new Uint8Array(len); let o = 0; for (const b of out) { all.set(b, o); o += b.length; }
+  S.wbytes(buf, all); t.count = q.length;
+  return BigInt(len);
+}
+// the inotify fd's watches go with its last descriptor (any process's: fork/dup share the tfd)
+function inoClose(S, fd, t) {
+  for (const P of procs.values()) for (const [k, x] of P.fds) if (x.tfd === t && !(P === S && k === fd)) return;
+  for (const w of [...t.ino.wds.values()]) inoDropWatch(w, false);
+}
+const INO_SYS = new Set(['open', 'openat', 'creat', 'write', 'writev', 'pwrite64', 'pwrite', 'pwritev', 'pwritev2', 'ftruncate',
+  'truncate', 'truncate64', 'fallocate', 'unlink', 'unlinkat', 'rmdir', 'mkdir', 'mkdirat', 'mknod', 'mknodat', 'symlink', 'symlinkat',
+  'link', 'linkat', 'rename', 'renameat', 'renameat2', 'chmod', 'fchmodat', 'fchmod', 'chown', 'lchown', 'fchownat', 'fchown',
+  'utimensat', 'utimes', 'futimesat', 'close']);
+// What a syscall is about to do, resolved BEFORE it runs (whether its target exists yet).
+function inoPre(S, name, a) {
+  const P = (dirfd, ptr) => S.atPath(dirfd, S.cstr(ptr));
+  const fdPath = (fd) => { const h = S.fds.get(fd); return h && (h.file || h.dir) && h.path ? h.path : null; };
+  switch (name) {
+    case 'open': case 'openat': case 'creat': {
+      const fl = name === 'creat' ? 0x241 : (name === 'open' ? a[1] : a[2]) | 0;
+      if (!(fl & 0x240)) return null;                // neither O_CREAT nor O_TRUNC
+      let p = name === 'openat' ? P(a[0], a[1]) : P(-100, a[0]);
+      if (!(fl & 0x20000)) p = S.follow(p);           // O_NOFOLLOW
+      return { k: 'open', p, existed: inoExists(p), trunc: !!(fl & 0x200) };
+    }
+    case 'write': case 'writev': case 'pwrite64': case 'pwrite': case 'pwritev': case 'pwritev2': {
+      const p = fdPath(a[0]); return p ? { k: 'wr', p } : null;
+    }
+    case 'ftruncate': case 'fallocate': { const p = fdPath(a[0]); return p ? { k: 'mod', p } : null; }
+    case 'close': { const h = S.fds.get(a[0]); return h && h.file && h.path && h.acc !== 0 ? { k: 'closew', p: h.path } : null; }
+    case 'truncate': case 'truncate64': return { k: 'mod', p: S.follow(P(-100, a[0])) };
+    case 'unlink': return { k: 'del', p: P(-100, a[0]), dir: false };
+    case 'rmdir': return { k: 'del', p: P(-100, a[0]), dir: true };
+    case 'unlinkat': return { k: 'del', p: P(a[0], a[1]), dir: !!((a[2] | 0) & 0x200) };
+    case 'mkdir': return { k: 'new', p: P(-100, a[0]), dir: true };
+    case 'mkdirat': return { k: 'new', p: P(a[0], a[1]), dir: true };
+    case 'mknod': return { k: 'new', p: P(-100, a[0]), dir: false };
+    case 'mknodat': return { k: 'new', p: P(a[0], a[1]), dir: false };
+    case 'symlink': return { k: 'new', p: P(-100, a[1]), dir: false };
+    case 'symlinkat': return { k: 'new', p: P(a[1], a[2]), dir: false };
+    case 'link': return { k: 'link', src: S.follow(P(-100, a[0])), p: P(-100, a[1]) };
+    case 'linkat': { let src = P(a[0], a[1]); if ((a[4] | 0) & 0x400) src = S.follow(src); return { k: 'link', src, p: P(a[2], a[3]) }; }
+    case 'rename': case 'renameat': case 'renameat2': {
+      const p = name === 'rename' ? P(-100, a[0]) : P(a[0], a[1]), p2 = name === 'rename' ? P(-100, a[1]) : P(a[2], a[3]);
+      return { k: 'mv', p, p2, dir: dirs.has(p), existed2: inoExists(p2), dir2: dirs.has(p2), xchg: name === 'renameat2' && !!((a[4] | 0) & 2) };
+    }
+    case 'chmod': case 'chown': return { k: 'attr', p: S.follow(P(-100, a[0])) };
+    case 'lchown': return { k: 'attr', p: P(-100, a[0]) };
+    case 'fchmodat': return { k: 'attr', p: S.follow(P(a[0], a[1])) };
+    case 'fchownat': { const p = P(a[0], a[1]); return { k: 'attr', p: (a[4] | 0) & 0x100 ? p : S.follow(p) }; }
+    case 'fchmod': case 'fchown': { const p = fdPath(a[0]); return p ? { k: 'attr', p } : null; }
+    case 'utimensat': {
+      if (!a[1]) { const p = fdPath(a[0]); return p ? { k: 'attr', p } : null; }
+      const p = P(a[0], a[1]); return { k: 'attr', p: (a[3] | 0) & 0x100 ? p : S.follow(p) };
+    }
+    case 'utimes': return { k: 'attr', p: S.follow(P(-100, a[0])) };
+    case 'futimesat': { const p = a[1] ? S.follow(P(a[0], a[1])) : fdPath(a[0]); return p ? { k: 'attr', p } : null; }
+  }
+  return null;
+}
+function inoPost(d, r) {
+  switch (d.k) {
+    case 'open': if (!d.existed) inoEvent(d.p, IN.CREATE, false); else if (d.trunc) inoEvent(d.p, IN.MODIFY, false); break;
+    case 'wr': if (r > 0n) inoEvent(d.p, IN.MODIFY, false); break;
+    case 'mod': inoEvent(d.p, IN.MODIFY, false); break;
+    case 'closew': inoEvent(d.p, IN.CLOSE_WRITE, false); break;
+    case 'attr': inoEvent(d.p, IN.ATTRIB, dirs.has(d.p)); break;
+    case 'new': inoEvent(d.p, IN.CREATE, d.dir); break;
+    case 'link': inoEvent(d.src, IN.ATTRIB, false); inoEvent(d.p, IN.CREATE, false); break;
+    case 'del':
+      if (!d.dir) inoEvent(d.p, IN.ATTRIB, false);   // its link count dropped
+      inoEvent(d.p, IN.DELETE, d.dir);
+      inoGone(d.p);
+      break;
+    case 'mv': {
+      const c = (++inoCookie) >>> 0;
+      if (d.xchg) {
+        inoEvent(d.p, IN.MOVED_FROM, d.dir, c); inoEvent(d.p2, IN.MOVED_TO, d.dir, c);
+        const c2 = (++inoCookie) >>> 0;
+        inoEvent(d.p2, IN.MOVED_FROM, d.dir2, c2); inoEvent(d.p, IN.MOVED_TO, d.dir2, c2);
+        const tmp = '\u0000ino-xchg'; inoMoved(d.p, tmp); inoMoved(d.p2, d.p); inoMoved(tmp, d.p2);
+        break;
+      }
+      if (d.existed2 && d.p !== d.p2) inoGone(d.p2);  // the replaced target's inode
+      inoEvent(d.p, IN.MOVED_FROM, d.dir, c);
+      inoEvent(d.p2, IN.MOVED_TO, d.dir, c);
+      inoFire(d.p, IN.MOVE_SELF, 0, '');
+      inoMoved(d.p, d.p2);
+      break;
+    }
+  }
+}
 const baseOf = (p) => p.slice(p.lastIndexOf('/') + 1);
 function nodeAt(p) {
   if (dirs.has(p)) return { dir: p, ...dirAttr(p) };
@@ -4580,7 +4764,15 @@ class Process {
   // parent back the cwd, umask and signal state it had before fork().
   unVfork(_ctx) { /* nothing to put back: the child branch only ever touched its own view (see _win) */ }
 
+  // inotify: a filesystem syscall's events, when anything is watched (see inoPre)
   sys(name, a) {
+    if (!inoLive || !INO_SYS.has(name)) return this.sysCore(name, a);
+    let d = null; try { d = inoPre(this, name, a); } catch (_) { d = null; }
+    const r = this.sysCore(name, a);
+    if (d && typeof r === 'bigint' && r >= 0n) { try { inoPost(d, r); } catch (_) {} }
+    return r;
+  }
+  sysCore(name, a) {
     const S = this;
     if (PATH_ARGS[name]) { const pe = sysPathCheck(S, name, a); if (pe) return err(pe); }
     // FUSE: a syscall on a FUSE mount or file is answered with a promise (fuseRoute)
@@ -4598,6 +4790,7 @@ class Process {
         if (h.devnull) return 0n;
         if (h.devzero) { const n = a[2] | 0; S.wbytes(a[1], new Uint8Array(n)); return BigInt(n); }   // endless NULs
         if (h.devrandom) { const n = a[2] | 0; let done = 0; while (done < n) { const k = Math.min(n - done, 65536); const b = new Uint8Array(k); crypto.getRandomValues(b); S.wbytes(a[1] + done, b); done += k; } return BigInt(n); }
+        if (h.tfd && h.tfd.ino) return inoRead(S, h.tfd, a[1], a[2] >>> 0);   // inotify: struct inotify_event records
         if (h.tfd) { const t = h.tfd; // timerfd: 8-byte expiration count (a blocking read waits in sysAsync)
           if (!t.count) return err(E.AGAIN);
           if (a[2] < 8) return err(E.INVAL);
@@ -4691,7 +4884,7 @@ class Process {
         if (h.fusedev || h.fuse) { S.fds.delete(a[0]); S.dirState.delete(a[0]); fuseFdDrop(h); return 0n; }
         if (h.fifo) { fifoDrop(h); if (h.alsoW) fifoDrop({ fifo: h.fifo, end: 'w' }); S.fds.delete(a[0]); return 0n; }
         if (h.spair) { if (--h.spair.wr.writers <= 0) wakePipe(h.spair.wr); h.spair.rd.readers--; S.fds.delete(a[0]); return 0n; }
-        if (h.tfd) { if (h.tfd.to) clearTimeout(h.tfd.to); const w = h.tfd.waiters; h.tfd.waiters = []; for (const f of w) f('t'); S.fds.delete(a[0]); return 0n; }
+        if (h.tfd) { if (h.tfd.ino) inoClose(S, a[0], h.tfd); if (h.tfd.to) clearTimeout(h.tfd.to); const w = h.tfd.waiters; h.tfd.waiters = []; for (const f of w) f('t'); S.fds.delete(a[0]); return 0n; }
         // a dup'd/forked socket fd shares ONE wisp stream â€” only an unshared close may
         // tear it down, or a child's close_range kills the parent's live connection.
         // Closing a local listener frees the port, or the next bind of it would get a
@@ -4793,6 +4986,8 @@ class Process {
           if (n.kind !== 'redirect') return err(E.INVAL);
           opfsFault(n.path); const rl = files.get(n.path);   // /proc/self/cwd/x: x itself may be a symlink
           if (rl && rl.sym !== undefined) return put(rl.sym); }
+        // EINVAL is for an EXISTING non-symlink; a path that is not there is ENOENT (readlink(2))
+        if (!lf && !dirs.has(p) && !isProcPath(p) && !p.startsWith('/dev/')) return err(E.NOENT);
         return err(E.INVAL); }
       case 'unlink': return unlinkPath(S, S.atPath(-100, S.cstr(a[0])));
       case 'rmdir': { const r = S.cstr(a[0]), lc = lastComp(r); if (lc === '.') return err(E.INVAL); if (lc === '..') return err(E.NOTEMPTY);
@@ -5396,6 +5591,28 @@ class Process {
         S.fds.set(g, { tfd: { count: Number(a[0]) >>> 0, deadline: 0, intervalMs: 0, to: null, waiters: [], efd: true, sem: !!(fl & 1) },
                        nonblock: !!(fl & 0x800), cloexec: !!(fl & 0x80000) });
         return BigInt(g); }
+      // inotify(7): an instance is a tfd whose count is its queued events (see inoQueue)
+      case 'inotify_init': case 'inotify_init1': { const fl = name === 'inotify_init1' ? (a[0] | 0) : 0;
+        if (fl & ~(0x800 | 0x80000)) return err(E.INVAL);
+        const g = S.allocFd(), t = { count: 0, deadline: 0, intervalMs: 0, to: null, waiters: [] };
+        t.ino = { t, q: [], wds: new Map(), next: 1 };
+        S.fds.set(g, { tfd: t, nonblock: !!(fl & 0x800), cloexec: !!(fl & 0x80000) });
+        return BigInt(g); }
+      case 'inotify_add_watch': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF); if (!h.tfd || !h.tfd.ino) return err(E.INVAL);
+        const ino = h.tfd.ino, mask = a[2] >>> 0;
+        if (!(mask & IN_ALL)) return err(E.INVAL);
+        let p = S.atPath(-100, S.cstr(a[1])); if (!(mask & IN.DONT_FOLLOW)) p = S.follow(p);
+        if (!inoExists(p)) return err(E.NOENT);
+        if ((mask & IN.ONLYDIR) && !dirs.has(p)) return err(E.NOTDIR);
+        for (const w of ino.wds.values()) if (w.path === p) {
+          if (mask & IN.MASK_CREATE) return err(E.EXIST);
+          w.mask = (mask & IN.MASK_ADD) ? (w.mask | mask) : mask; return BigInt(w.wd); }
+        const w = { ino, wd: ino.next++, mask, path: p };
+        ino.wds.set(w.wd, w); let set = inoWatches.get(p); if (!set) inoWatches.set(p, set = new Set()); set.add(w); inoLive++;
+        return BigInt(w.wd); }
+      case 'inotify_rm_watch': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF); if (!h.tfd || !h.tfd.ino) return err(E.INVAL);
+        const w = h.tfd.ino.wds.get(a[1] | 0); if (!w) return err(E.INVAL);
+        inoDropWatch(w, true); return 0n; }
       case 'timerfd_create': { const g = S.allocFd();
         S.fds.set(g, { tfd: { count: 0, deadline: 0, intervalMs: 0, to: null, waiters: [] }, nonblock: !!(a[1] & 0x800) });
         return BigInt(g); }
@@ -5937,6 +6154,7 @@ class Process {
         if (h && h.tfd && !h.nonblock) { while (!h.tfd.count) {
             const w = await S.sigRace(res => h.tfd.waiters.push(res));
             if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } }
+          if (h.tfd.ino) return (back(), S).sys(name, a);
           S.refresh(); if (a[2] < 8) return err(E.INVAL);
           S.i64(a[1], BigInt(h.tfd.sem ? 1 : h.tfd.count)); h.tfd.count = h.tfd.sem ? h.tfd.count - 1 : 0; return 8n; }
         if (udpLocalOnly(h) && !h.nonblock && !h.sock.nonblock) { while (!h.sock.lq.pkts.length) { const w = await S.sigRace(res => h.sock.lq.readWaiters.push(() => res('ev')));

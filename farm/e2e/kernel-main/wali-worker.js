@@ -3460,6 +3460,21 @@ function postSignal(P, sig) {
   if ((!h || !h.ptr) && SIG_DFL_IGNORE.has(sig)) return;       // default-ignore
   P.sig.pending.add(sig);
   const w = P.sig.waiters; P.sig.waiters = []; for (const f of w) f('sig');
+  // A signal whose action is to kill (SIGKILL, or a default-terminate one with no handler)
+  // is otherwise only acted on at the target's next syscall. A process spinning in pure
+  // computation (node's `for(;;){}`, a JS-heavy test) never makes one, so `timeout`'s
+  // SIGTERM -- even kill -9 -- never landed. On Linux it does: end it from outside.
+  // The grace lets a process that is in or near a syscall die through the normal path.
+  const fatal = sig === SIG.KILL || (!(h && isSigHandler(h.ptr)) && !SIG_STOPPERS.has(sig));
+  if (fatal && !P._inproc) setTimeout(() => {
+    if (procs.get(P.pid) !== P || !P._main || !P.sig.pending.has(sig)) return;
+    if (sig !== SIG.KILL && ((P.sig.mask >> BigInt(sig - 1)) & 1n)) return;   // blocked stays pending
+    const h2 = P.sig.handlers.get(sig);
+    if (sig !== SIG.KILL && h2 && (isSigHandler(h2.ptr) || isSigIgn(h2.ptr))) return;   // handled/ignored meanwhile
+    if (P.inChild && P.inChild()) return;
+    P.sig.pending.delete(sig);
+    P.groupExit(SIGEXIT + sig);
+  }, 200);
 }
 function signalPgrp(pgid, sig) { let n = 0; for (const P of procs.values()) if (P.pgid === pgid) { postSignal(P, sig); n++; } return n; }
 // a child just STOPPED (job control): the parent must learn about it â€” SIGCHLD plus a
@@ -6760,7 +6775,7 @@ class Process {
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
     const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork6');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
-    w._tid = tid;
+    w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
     (this._threads = this._threads || []).push(w);
     const st = { exit: null };
@@ -6770,7 +6785,8 @@ class Process {
         else if (m.t === 'warn') post('[host] ' + m.s + '\n', 2);
         else if (m.t === 'dl-state') this.dlState = m;
         else if (m.t === 'trap') post(`[host] thread ${tid} of pid ${this.pid}: ${m.error}\n`, 2);
-        else if (m.t === 'node-thread') this.nodeThreadRoute(m, tid); };
+        else if (m.t === 'node-thread') this.nodeThreadRoute(m, tid)
+        else if (m.t === 'exit') { w._gotExit = true; if (w._exitSeen) w._exitSeen(); } };
     });
     w.onerror = (ev) => { post(`[host] thread ${tid} of pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
@@ -6784,8 +6800,20 @@ class Process {
       w._ph = 'run'; w.postMessage({ t: 'run', mode: 'thread', entry, tid, startArg: Number(startArg) });
       return this._serve(w, ctl, plan, this._bulk, st, false, tid);
     }).catch((e) => post(`[host] thread ${tid} of pid ${this.pid}: ${(e && e.stack) || e}\n`, 2))
-      .finally(() => { try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1);
-        if (this._nodeThreads) this._nodeThreads.delete(tid); });
+      .finally(() => {
+        const end = () => {
+          // Its own {kind:'exit'} to the parent can still be lost (not dispatched here before
+          // the worker ended); the parent's Worker would wait for 'exit' forever. Report it.
+          if (isNode && !w._exitRouted && w._parentTid !== undefined) { w._exitRouted = true;
+            this.nodeThreadRoute({ to: w._parentTid, data: { kind: 'exit', code: Atomics.load(new Int32Array(ctl), 3) | 0 } }, tid); }
+          try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1);
+          if (this._nodeThreads && this._nodeThreads.get(tid) === w) this._nodeThreads.delete(tid); };
+        // A node thread reports its end to its parent in a message ({kind:'exit'}) posted just
+        // before it sets DONE; terminate() drops messages not yet dispatched here, and then the
+        // parent's Worker never saw 'exit' (one of ten workers hung, test-worker-console-
+        // listeners). Its {t:'exit'} is its very last message: end the worker once that arrived.
+        if (isNode && !w._gotExit) { const t = setTimeout(end, 1000); w._exitSeen = () => { clearTimeout(t); end(); }; }
+        else end(); });
     return tid;
   }
 
@@ -6796,7 +6824,24 @@ class Process {
     const to = m.to | 0;
     const target = (to === 0 || to === this.pid) ? this._nodeMain : (this._nodeThreads && this._nodeThreads.get(to));
     if (!target) return;
+    // who started a thread, and whether its end was reported (see threadSpawn's finally)
+    if (m.data && m.data.kind === 'setup' && target !== this._nodeMain) target._parentTid = fromTid === this.pid ? 0 : fromTid;
+    if (m.data && m.data.kind === 'exit') { const src = this._nodeThreads && this._nodeThreads.get(fromTid); if (src) src._exitRouted = true; }
     try { target.postMessage({ t: 'node-thread', from: (fromTid === this.pid ? 0 : fromTid), data: m.data }); } catch (e) { post(`[host] node-thread message from ${fromTid} to ${to}: ${e}\n`, 2); }
+    // worker.terminate() is a request the thread handles on its own loop -- one spinning in
+    // JS (a microtask or timer storm, `for(;;)`) never gets to it. Node stops it regardless
+    // (V8 TerminateExecution). Here: if it is still running shortly after, end its worker
+    // and tell the thread that asked, as the thread itself would have (exit code 1).
+    if (m.data && m.data.kind === 'terminate' && target !== this._nodeMain) {
+      const back = fromTid === this.pid ? 0 : fromTid;
+      setTimeout(() => {
+        if (!this._nodeThreads || this._nodeThreads.get(to) !== target) return;   // it ended on its own
+        this._nodeThreads.delete(to); target._exitRouted = true;
+        try { target.terminate(); } catch (_) {}
+        if (target._ctl) { const c = new Int32Array(target._ctl); Atomics.store(c, 0, KCTL.DONE); Atomics.notify(c, 0); }
+        this.nodeThreadRoute({ to: back, data: { kind: 'exit', code: 1 } }, to);
+      }, 100);
+    }
   }
 
   // exit_group from any thread: the whole process ends with that code -- every thread
@@ -6900,6 +6945,13 @@ class Process {
           Atomics.store(i32, 3, st.exit | 0);
           Atomics.store(i32, 0, KCTL.DIE);
           Atomics.notify(i32, 0);
+          // DIE asks the guest to unwind; a JS guest (node) turns it into an exception that
+          // its own code can catch and swallow, then makes its next syscall as if alive --
+          // `timeout`'s SIGTERM, even kill -9, then never ended it. An exit does not need the
+          // process's cooperation on Linux: if it is not gone shortly, end it from here.
+          if (isMain) { const code = e.code; setTimeout(() => {
+            if (!exited && procs.get(this.pid) === this && Atomics.load(i32, 0) !== KCTL.DONE) this.groupExit(code);
+          }, 300); }
           return;
         }
         post(`[host] pid ${this.pid} syscall ${names[idx]}: ${e.stack || e}\n`, 2); ret = -1n;
@@ -7122,7 +7174,10 @@ class Process {
                           260: 'could not get its environment filename', 261: 'out of memory building its environment' };
       post(`[host] pid ${this.pid} died before main: ${WALI_FAIL[code] || 'wali startup code ' + code}\n`, 2);
     }
-    w.terminate();
+    // A node THREAD posts its exit report to its parent just before DONE; terminate() here
+    // dropped it whenever it was not dispatched yet, and the parent's Worker never fired
+    // 'exit'. threadSpawn ends that worker once its last message ({t:'exit'}) has arrived.
+    if (isMain || !NODE_STUB_RE.test(this.modKey)) w.terminate();
     return { code: exitByte(code) };
   }
 
