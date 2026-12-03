@@ -13,6 +13,11 @@ function makeHostCall(ctl) {
   const i32 = new Int32Array(ctl);
   const i64 = new BigInt64Array(ctl);
   return function hostCall(idx, args) {
+    // After the end of the process (DONE: it reported its exit) nothing serves this block any
+    // more; a syscall from code still unwinding would wait forever -- and a worker blocked in
+    // Atomics.wait never flushes what it posted, so its exit report to a parent thread was
+    // lost with it. Unwind instead.
+    if (Atomics.load(i32, 0) === ST_DONE) throw new ProcExit(Atomics.load(i32, 3) & 0xff);
     const n = Math.min(args.length, MAXARGS);
     for (let k = 0; k < n; k++) {
       const a = args[k];
@@ -25,7 +30,7 @@ function makeHostCall(ctl) {
     for (;;) {
       const st = Atomics.load(i32, 0);
       if (st === ST_REPLY) break;
-      if (st === ST_DIE) throw new ProcExit(Atomics.load(i32, 3) & 0xff);
+      if (st === ST_DIE || st === ST_DONE) throw new ProcExit(Atomics.load(i32, 3) & 0xff);
       Atomics.wait(i32, 0, st);
     }
     const ret = i64[RET >> 3];

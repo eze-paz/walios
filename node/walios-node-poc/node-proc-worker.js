@@ -268,7 +268,11 @@ function finishProcess(code) {
   Atomics.store(i32, 0, ST_DONE);
   Atomics.notify(i32, 0);
   self.postMessage({ t: 'exit', code });
-  try { self.close(); } catch (_) {}
+  // Not self.close() right here: Chrome drops what this worker posted but had not yet flushed
+  // -- the {kind:'exit'} to the parent thread and the {t:'exit'} above went missing, so a
+  // Worker's 'exit' never fired (test-worker-console-listeners: one of ten hung). The kernel
+  // terminates this worker when {t:'exit'} arrives; the close is only the fallback.
+  { const PT = globalThis.__waliosPlatformTimers || globalThis; PT.setTimeout(() => { try { self.close(); } catch (_) {} }, 2000); }
 }
 Object.defineProperty(globalThis, '__waliosOnProcExit', { value: (code) => finishProcess(code), writable: true, configurable: true, enumerable: false });
 self.addEventListener('error', (ev) => {

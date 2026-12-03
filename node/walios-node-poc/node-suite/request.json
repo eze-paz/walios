@@ -1,1 +1,1 @@
-{"node": "v22.23.2", "shards": 40, "crypto": "node-crypto-tls-3", "sandpie": "uncommitted ship worktree 2026-12-03", "note": "run 8: kernel ends fatal signals without guest cooperation; no 120s stuck watchdog; timeout -k 5"}
+{"node": "v22.23.2", "shards": 40, "crypto": "node-crypto-tls-3", "sandpie": "uncommitted ship worktree 2026-12-03", "note": "run 9: kernel 770a6ab: forced worker.terminate, node thread exit report not dropped; finished process syscalls unwind"}
