@@ -596,6 +596,19 @@ pyd=$(cd "$pkgdir" && find . -type d \( -name site-packages -o -name dist-packag
 # takes walios numpy's C headers from there (the runner's Python prefix is no overlay dir,
 # so pandas compiled against x86-64 numpy's, where npy_int64 is a long -- 4 bytes here).
 pyov=; [ -n "$pyd" ] && [ -n "$PYPKG" ] && case "$pyd" in usr/*) ;; *) pyov=$pyd;; esac
+# GObject programs (farm/ci/fpcast-all.txt): EVERY installed program gets fpcast-emu, not only a
+# main exe whose --version trapped. GObject calls class_init/instance_init and GList/GCompare
+# callbacks through casts to another signature; a wasm call_indirect traps on them, but usually
+# only once the program does real work (gio monitor trapped in g_list_insert_sorted, --version
+# ran fine). max-func-params 32: GTK has a 17-parameter function. Before asyncify (gtk3-hello's order).
+if grep -qx "$pkg" "$HERE/fpcast-all.txt" 2>/dev/null; then
+  for f in $(find "$pkgdir/usr/bin" "$pkgdir/bin" "$pkgdir/usr/sbin" "$pkgdir/sbin" "$pkgdir/usr/lib" "$pkgdir/usr/libexec" -type f 2>/dev/null); do
+    [ "$(head -c4 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "0061736d" ] || continue
+    node -e "const m=new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));process.exit(WebAssembly.Module.exports(m).some(e=>e.name==='_start')?0:1)" "$f" 2>/dev/null || continue
+    "${TC:?}/binaryen/bin/wasm-opt" --fpcast-emu --pass-arg=max-func-params@32 -O2 "$f" -o "$f.fpc" >> "$log" 2>&1 \
+      && mv "$f.fpc" "$f" && echo "farm: fpcast-emu ${f#$pkgdir/}" >> "$log" || { rm -f "$f.fpc"; echo "farm: fpcast-emu FAILED ${f#$pkgdir/}" >> "$log"; }
+  done
+fi
 # Real fork: EVERY program the package installs is asyncified, not just the one the index
 # names -- openssh's ssh-agent daemonizes and sshd-session forks its session child, while
 # the index's program is scp. (A wasm program = magic bytes + a _start export.)

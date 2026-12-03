@@ -1,0 +1,3 @@
+glib
+libxfce4util
+xfconf
