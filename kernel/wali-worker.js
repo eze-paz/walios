@@ -1415,7 +1415,7 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('wali-proc-worker.js?v=tfork6');
+      const w = new Worker('wali-proc-worker.js?v=tfork7');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
@@ -6609,13 +6609,15 @@ class Process {
   // runInWorker so the OOM retry path can boot a fresh worker without duplicating it.
   async _bootProcWorker(mod, plan, bulk, spare, st, recw) {
     this._bulk = bulk;
-    const ctl = (spare || recw) ? (spare ? spare.ctl : recw.ctl) : new SharedArrayBuffer(KCTL.BYTES);
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork6');
+    const ctl = spare ? spare.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block (offerRecycled keeps none)
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork7');
     this.procWorker = w;
-    const ready = new Promise((res) => { this._procReady = res; });
-    // The spare may not have seen its own 'ready' yet, and installing this process's
-    // onmessage below replaces the handler that was waiting for it -- so route it here.
-    if (spare) this._procReady = spare.settle;
+    // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
+    // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
+    // Everything else (cold boot, reincarnation) gets a fresh promise.
+    let ready;
+    if (spare) { ready = spare.ready; this._procReady = spare.settle; }
+    else ready = new Promise((res) => { this._procReady = res; });
     if (recw) w.postMessage({ t: 'reincarnate', ctl, names: plan.names, sigs: plan.sigv, bulk, globals: pristineGlobals.get(this.modKey) || {} });
     this._ctl = ctl;
     w.onmessage = (ev) => {
@@ -6829,7 +6831,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork6');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork7');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
