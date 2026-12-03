@@ -12,7 +12,7 @@ one() {
   t0=$(date +%s)
   # TEST_SERIAL_ID: each lane its own test/.tmp.<lane> (node's tools/test.py does the same for
   # parallel jobs); with one shared .tmp.0, a test that refreshed it deleted another lane's files
-  TEST_SERIAL_ID=$2 timeout $T node $flags "$f" > $o 2>&1 < /dev/null
+  TEST_SERIAL_ID=$2 timeout -k 5 $T node $flags "$f" > $o 2>&1 < /dev/null
   rc=$?
   if [ $rc -eq 0 ] && grep -q '^1\.\.0 # Skipped' $o; then
     st=skip; why=$(grep -m1 '^1\.\.0 # Skipped' $o | cut -c1-200 | tr '|' '/')

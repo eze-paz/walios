@@ -234,7 +234,7 @@ self.onmessage = async (ev) => {
       const PT = globalThis.__waliosPlatformTimers || globalThis;
       try {
         await runToCompletion(runNode.rt || { pending }, {
-          quietMs: 120, stuckMs: 120000,
+          quietMs: 120, stuckMs: Infinity,   // node runs until its loop is empty; a stuck one is ended by a signal (timeout/kill), as on Linux
           onWarn: (s) => self.postMessage({ t: 'warn', s }),
           sleep: (ms) => new Promise((r) => PT.setTimeout(r, ms)),
           isDead: () => finished || Atomics.load(i32, 0) === ST_DIE,
