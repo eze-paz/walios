@@ -5895,6 +5895,12 @@ class Process {
         if (h.sock.unix) return unixBind(S, h, a[1], a[2] >>> 0);
         if (h.sock.nl) return 0n;   // netlink: any port id is fine, nothing else is on the bus
         S.refresh(); h.sock.bindAddr = readSockaddr(S, a[1]);
+        // inet_bind: an IPv4 address must be one of ours (lo's 127/8), multicast or broadcast;
+        // anything else is EADDRNOTAVAIL (node's localAddress: '1.2.3.4' must fail to connect)
+        { const bip = h.sock.bindAddr.ip;
+          if (typeof bip === 'string' && /^\d+\.\d+\.\d+\.\d+$/.test(bip) && !isLocalBindIp(bip)) {
+            const o1 = +bip.split('.')[0];
+            if (!(o1 >= 224 && o1 <= 239) && bip !== '255.255.255.255') { h.sock.bindAddr = undefined; return err(E.ADDRNOTAVAIL); } } }
         if (h.sock.udp && isLocalBindIp(h.sock.bindAddr.ip)) return udpBindLocal(h, h.sock.bindAddr.port) ? 0n : err(E.ADDRINUSE);
         if (!h.sock.bindAddr.port && isLocalBindIp(h.sock.bindAddr.ip)) {      // port 0: an ephemeral one
           const ep = allocEphemeralPort(); if (!ep) return err(E.ADDRINUSE);
@@ -5930,9 +5936,10 @@ class Process {
           if (!c) return err(E.AGAIN);
           S.refresh();
           if (h.sock.unix) { if (a[1]) writeSun(S, a[1], a[2], null); }   // the connecting end is unnamed
-          else if (a[1]) { const n = writeSockaddr(S, a[1], { ip: '127.0.0.1', port: h.sock.local.port }); if (a[2]) S.i32(a[2], n); }
+          else if (a[1]) { const n = writeSockaddr(S, a[1], c.from || { ip: '127.0.0.1', port: 0 }); if (a[2]) S.i32(a[2], n); }   // the peer's address
           const g = S.allocFd();
           S.fds.set(g, { spair: c.srv, peer: c.cred, unixName: h.sock.unix ? h.sock.local.path : undefined, nonblock: !!(a[3] & 0x800), cloexec: !!(a[3] & 0x80000) });
+          if (c.from) { const ng = S.fds.get(g); ng.inetName = c.to; ng.inetPeer = c.from; }
           return BigInt(g); }
         const br = initWisp();
         const r = br.call(br.OP.ACCEPT, h.sock.id, 1, 0);   // never park here: sysAsync loops on EAGAIN
@@ -5956,8 +5963,19 @@ class Process {
             if (autostartKick(autostartFor(dst.port))) { S.autoWait = true; return err(E.AGAIN); }   // its server is starting: sysAsync waits
             return err(E.CONNREFUSED); }          // nothing listening: the honest answer
           const f1 = mkPipe(), f2 = mkPipe();
-          L.backlog.push({ srv: { rd: f1, wr: f2 }, cred: L.cred });   // peer cred for SO_PEERCRED (ssh-agent getpeereid)
+          // The two ends' AF_INET names, as Linux gives them: the connecting end is its bound
+          // address (bind(127.0.0.2) before connect, node's localAddress) or 127.0.0.1, on its
+          // bound or an ephemeral port; the accepted end is the address connected to. Without
+          // them both ends answered getsockname/getpeername as unnamed AF_UNIX (0.0.0.0).
+          let from = null, to = null;
+          if (!String(dst.ip).includes(':')) {
+            const b = h.sock.bindAddr;
+            from = { ip: b && b.ip && b.ip !== '0.0.0.0' ? b.ip : '127.0.0.1', port: (b && b.port) || h.sock.boundPort || allocEphemeralPort() };
+            to = { ip: dst.ip, port: dst.port };
+          }
+          L.backlog.push({ srv: { rd: f1, wr: f2 }, cred: L.cred, from, to });   // peer cred for SO_PEERCRED (ssh-agent getpeereid)
           h.spair = { rd: f2, wr: f1 };
+          if (from) { h.inetName = from; h.inetPeer = to; }
           h.sock.connectedLocal = true;
           return 0n; }
         const br = initWisp(); const spec = te.encode(`${dst.ip}|${dst.port}${h.sock.tls ? '|T' : ''}`);
@@ -6076,6 +6094,8 @@ class Process {
         return BigInt(total); }
       case 'getsockname': case 'getpeername': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         S.refresh();
+        if (h.spair && h.inetName) {   // a loopback TCP connection (see connect): its AF_INET names
+          const n = writeSockaddr(S, a[1], name === 'getsockname' ? h.inetName : h.inetPeer); if (a[2]) S.i32(a[2], n); return 0n; }
         if (h.spair) { // AF_UNIX pair is unnamed â€” python's socket(fileno=) sniffs the family here (EBADF broke asyncio's self-pipe)
           // ...except the ends of a NAMED unix socket: the accepted end's own name is the
           // listener's path, the connecting end's peer is the path it connected to
