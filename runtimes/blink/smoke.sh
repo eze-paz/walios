@@ -49,7 +49,7 @@ ls cp | head -n 5 | sed 's/^/   cp: /'
 # (not `env ...`: that would be an execve inside the guest; host.js passes WALIENV_* to the guest)
 export PYTHONPATH="$W/cp" WALIENV_PYTHONPATH="$W/cp"
 N=   # (native blink -m already measured: 643 s, then a NaN error -- see the fp probe)
-run "python3 + CoolProp PropsSI" 2400 /usr/bin/python3 -c \
+[ -n "${SMOKE_COOLPROP:-}" ] && run "python3 + CoolProp PropsSI" 2400 /usr/bin/python3 -c \
   'from CoolProp.CoolProp import PropsSI; print("rho water 300K 1atm =", PropsSI("D","T",300,"P",101325,"Water"))'
 
 echo "failures: $fails"

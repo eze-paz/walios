@@ -40,9 +40,13 @@ jobs:
           cd "$RUNNER_TEMP/out/blink" && git clean -qfdx
           ./configure --disable-jit --disable-fork --disable-metal --disable-bmi2 >/dev/null 2>&1
           make -j"$(nproc)" o//blink/blink >/dev/null 2>&1 && cp o//blink/blink "$RUNNER_TEMP/out/blink-native"
+          git clean -qfdx && ./configure >/dev/null 2>&1 && make -j"$(nproc)" o//blink/blink >/dev/null 2>&1 && cp o//blink/blink "$RUNNER_TEMP/out/blink-native-jit"
       - name: x86-64 programs under blink.wasm (on the runner, through host.js)
         continue-on-error: true
         run: bash runtimes/blink/smoke.sh "$RUNNER_TEMP/out/blink.wasm" "$PWD/host/host.js" "$RUNNER_TEMP/out/blink-native" 2>&1 | tee "$RUNNER_TEMP/out/smoke.log"
+      - name: CoolProp under native Blink modes (which mode breaks it)
+        continue-on-error: true
+        run: bash runtimes/blink/cpdiag.sh "$RUNNER_TEMP/out/blink-native-jit" "$RUNNER_TEMP/out/blink-native" 2>&1 | tee "$RUNNER_TEMP/out/cpdiag.log"
       - name: x86-64 test root for walios (hello binaries + their glibc)
         run: |
           set -e; R="$RUNNER_TEMP/x86root"; mkdir -p "$R/bin"
@@ -53,6 +57,8 @@ jobs:
             ldd "$b" | grep -o '/[^ ]*' | while read -r l; do mkdir -p "$R$(dirname "$l")"; cp -L "$l" "$R$l"; done
           done
           tar czf "$RUNNER_TEMP/out/x86root.tar.gz" -C "$R" .; tar tzf "$RUNNER_TEMP/out/x86root.tar.gz"
+      - name: x86-64 python3 + CoolProp root for walios
+        run: bash runtimes/blink/mkpyroot.sh "$RUNNER_TEMP/out/pyroot.tar.gz"
       - name: Logs on failure
         if: failure()
         run: for f in "$RUNNER_TEMP"/out/*.log; do [ -f "$f" ] && { echo "== $f"; tail -n 80 "$f"; }; done; true
@@ -63,4 +69,4 @@ jobs:
           cd "$RUNNER_TEMP/out"
           gh release create "$tag" -R "${{ github.repository }}" --prerelease --title "$tag" \
             --notes "blink.wasm from ${{ github.sha }} (runtimes/blink)" \
-            blink.wasm smoke.log configure.log x86root.tar.gz
+            blink.wasm smoke.log configure.log cpdiag.log x86root.tar.gz pyroot.tar.gz
