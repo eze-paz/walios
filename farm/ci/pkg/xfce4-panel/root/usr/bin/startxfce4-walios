@@ -7,6 +7,9 @@ export G_RESOURCE_OVERLAYS="${G_RESOURCE_OVERLAYS:+$G_RESOURCE_OVERLAYS:}/org/xf
 export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-XFCE}" XDG_SESSION_DESKTOP="${XDG_SESSION_DESKTOP:-xfce}" XDG_MENU_PREFIX="${XDG_MENU_PREFIX:-xfce-}"
 export FONTCONFIG_FILE="${FONTCONFIG_FILE:-/etc/fonts/fonts.conf}" DISPLAY="${DISPLAY:-:0}"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/share}" XDG_CONFIG_DIRS="${XDG_CONFIG_DIRS:-/etc/xdg}"
+# GSettings: each farm package compiles its schemas into /usr/share/walios-schemas/<pkg>
+s=$(ls -d /usr/share/walios-schemas/*/ 2>/dev/null | tr '\n' :)
+[ -n "$s" ] && export GSETTINGS_SCHEMA_DIR="${GSETTINGS_SCHEMA_DIR:+$GSETTINGS_SCHEMA_DIR:}${s%:}"
 mkdir -p /var/lib/dbus "$XDG_RUNTIME_DIR" "${HOME:-/root}/.config"; chmod 700 "$XDG_RUNTIME_DIR"
 dbus-uuidgen --ensure=/etc/machine-id
 # First run: the panel layout from /etc/xdg (the panel's own first-run path spawns its migrate

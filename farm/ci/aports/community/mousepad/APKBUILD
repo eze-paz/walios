@@ -1,0 +1,43 @@
+# walios farm override of Alpine's community/mousepad: static, no plugins (they are GModules),
+# no polkit/gspell. libmousepad is a static library linked into mousepad: its GResource member is
+# kept live with --export-if-defined (see community/vte3). GSettings schemas: walios_schemas.
+# gtksourceview's language specs and styles ship in this package (gtksourceview4 is a library).
+pkgname=mousepad
+pkgver=0.6.5
+pkgrel=0
+pkgdesc="Simple text editor for Xfce"
+url="https://docs.xfce.org/apps/mousepad/start"
+arch="all"
+license="GPL-2.0-or-later"
+options="!check"
+makedepends="gtk+3.0-dev gtksourceview4-dev meson"
+_glibver=2.90.2
+source="https://archive.xfce.org/src/apps/mousepad/${pkgver%.*}/mousepad-$pkgver.tar.xz
+	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
+
+prepare() {
+	default_prepare
+	# the GResource object lives in static libmousepad: keep it in the mousepad executable
+	sed -i "s/^  link_with: \[\$/  link_args: ['-Wl,--undefined=mousepad_resources_get_resource', '-Wl,--export-if-defined=mousepad_resources_get_resource'], link_with: [/" mousepad/meson.build
+	grep -n "link_args" mousepad/meson.build >&2
+}
+
+build() {
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
+	abuild-meson -Dgtksourceview4=enabled -Dpolkit=disabled -Dgspell-plugin=disabled -Dshortcuts-plugin=disabled 		-Dtest-plugin=disabled -Dkeyfile-settings=false . output
+	meson compile -C output
+	grep -ho '[a-z_]*_get_resource' output/mousepad/*resources*.h >&2 || true
+}
+
+package() {
+	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && walios_schemas "$pkgdir" "$pkgname" || return 1
+	local o="${WALI_OVERLAY:-${OVERLAY:-/nonexistent}}"
+	if [ -d "$o/usr/share/gtksourceview-4" ]; then cp -r "$o/usr/share/gtksourceview-4" "$pkgdir/usr/share/"
+	else echo "mousepad: no gtksourceview-4 data in $o" >&2; fi
+}
+
+sha512sums="
+cd71e40c6b33707bf9955b792f5af8b72698efdf44014177380465522b0a0e3078e4a16d3b70dff22acbdacb57745469ca4302c7f2ec752f76a8ce35a0d7ee06  mousepad-0.6.5.tar.xz
+a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
+"

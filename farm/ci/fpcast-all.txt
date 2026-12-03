@@ -15,3 +15,7 @@ xfce4-appfinder
 vte3
 xfce4-terminal
 xfce4-settings
+mousepad
+ristretto
+xfce4-taskmanager
+atril

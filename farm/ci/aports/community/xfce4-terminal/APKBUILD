@@ -13,6 +13,15 @@ _glibver=2.90.2
 source="https://archive.xfce.org/src/apps/xfce4-terminal/${pkgver%.*}/xfce4-terminal-$pkgver.tar.xz
 	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
 
+prepare() {
+	default_prepare
+	# 1.2.0 frees two layer-shell idle sources in finalize() outside its HAVE_GTK_LAYER_SHELL guard:
+	# keep the two ids in the struct for any build
+	sed -i '/^  guint monitor_removed_idle_id;$/{n;/^#endif$/d;}' terminal/terminal-window-dropdown.c
+	sed -i '/^  gboolean move_to_active;$/a #endif' terminal/terminal-window-dropdown.c
+	grep -n -B3 -A3 'monitor_removed_idle_id;' terminal/terminal-window-dropdown.c | head -12 >&2
+}
+
 build() {
 	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
 	abuild-meson -Dx11=enabled -Dwayland=disabled -Dgtk-layer-shell=disabled . output

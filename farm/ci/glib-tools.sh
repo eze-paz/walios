@@ -44,3 +44,35 @@ glib_tools() {
 	done
 	return 0
 }
+
+# GSettings schemas for a farm package: compiled into the package's own dir
+# /usr/share/walios-schemas/<name> (one gschemas.compiled per package, so packages mounted at / do
+# not overwrite each other's), together with the overlay's schemas (GTK's file/color chooser).
+# startxfce4-walios puts every such dir in GSETTINGS_SCHEMA_DIR. Call from package():
+#   walios_schemas "$pkgdir" "$pkgname"
+walios_schemas() {
+	local d="$1" n="$2" t c; c=$(command -v glib-compile-schemas) || { echo "walios_schemas: no glib-compile-schemas" >&2; return 1; }
+	t=$(mktemp -d)
+	cp "${WALI_OVERLAY:-${OVERLAY:-/nonexistent}}"/usr/share/glib-2.0/schemas/*.gschema.xml "$t"/ 2>/dev/null
+	cp "$d"/usr/share/glib-2.0/schemas/*.gschema.xml "$t"/ || return 1
+	mkdir -p "$d/usr/share/walios-schemas/$n" && "$c" --targetdir="$d/usr/share/walios-schemas/$n" "$t" || return 1
+	echo "walios_schemas: $(ls "$t" | tr '\n' ' ')" >&2; rm -rf "$t"
+}
+
+# wasm32: size_t is `unsigned long`, the farm glib's gsize `unsigned int` (same ABI, different C++
+# types). Writes a glibconfig.h with gsize/gssize as long into <dir>, to force-include in C++ only
+# (CXXFLAGS="... -include <dir>/glibconfig.h"); see community/vte3.
+#   glib_cxx_config <dir>
+glib_cxx_config() {
+	local gcfg="$(pkg-config --variable=libdir glib-2.0)/glib-2.0/include/glibconfig.h"
+	[ -f "$gcfg" ] || gcfg="${PKG_CONFIG_SYSROOT_DIR:-}$gcfg"
+	mkdir -p "$1"
+	{ echo '#if __has_include(<glib/gmacros.h>)'; echo '#define __GLIB_H_INSIDE__ 1'
+	  sed -e 's/^typedef signed int gssize;/typedef signed long gssize;/' \
+	      -e 's/^typedef unsigned int gsize;/typedef unsigned long gsize;/' \
+	      -e 's/^#define G_GSIZE_MODIFIER ""/#define G_GSIZE_MODIFIER "l"/' \
+	      -e 's/^#define G_GSSIZE_MODIFIER ""/#define G_GSSIZE_MODIFIER "l"/' \
+	      -e 's/^#define G_GSIZE_FORMAT "u"/#define G_GSIZE_FORMAT "lu"/' \
+	      -e 's/^#define G_GSSIZE_FORMAT "i"/#define G_GSSIZE_FORMAT "li"/' "$gcfg"
+	  echo '#undef __GLIB_H_INSIDE__'; echo '#endif'; } > "$1/glibconfig.h"
+}

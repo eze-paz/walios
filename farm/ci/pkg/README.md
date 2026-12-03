@@ -21,3 +21,6 @@ panel config leaves out the dock web browser launcher (no browser in walios).
 `exo` (exo-open: the 4.20 helper launchers run `exo-open --launch TerminalEmulator` etc.).
 `xfce4-panel/root/usr/share/desktop-directories`: garcon's menu .directory files (garcon ships only as a
 library); without them the settings manager and the Applications menu have no sections.
+Apps: `mousepad` (also ships gtksourceview-4's language specs/styles), `ristretto`, `xfce4-taskmanager`,
+`atril` (PDF only). GSettings schemas are compiled per package into /usr/share/walios-schemas/<pkg>
+(glib-tools.sh walios_schemas); startxfce4-walios lists them in GSETTINGS_SCHEMA_DIR.
