@@ -1,0 +1,30 @@
+# walios farm override of Alpine's community/libwnck3: static, no GObject introspection, no
+# gtk-doc, no LTO. glib-mkenums from glib's source (farm/ci/glib-tools.sh).
+pkgname=libwnck3
+pkgver=43.3
+pkgrel=0
+pkgdesc="Window Navigator Construction Kit (GTK3)"
+url="https://wiki.gnome.org/Projects/LibWnck"
+arch="all"
+license="LGPL-2.0-or-later"
+options="!check"
+makedepends="cairo-dev glib-dev gtk+3.0-dev libx11-dev libxres-dev pango-dev startup-notification-dev meson"
+_glibver=2.90.2
+source="https://download.gnome.org/sources/libwnck/${pkgver%.*}/libwnck-$pkgver.tar.xz
+	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
+builddir="$srcdir/libwnck-$pkgver"
+
+build() {
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
+	abuild-meson -Dintrospection=disabled -Dgtk_doc=false -Dstartup_notification=enabled . output
+	meson compile -C output
+}
+
+package() {
+	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+}
+
+sha512sums="
+51304ab6ad543d10e8542257b24964dbce454eb1bedfa26fc926797b01373b9effad8097fe0f18216439d0339525377abb9e3c88b58cc2e7ed04832cb40a27ed  libwnck-43.3.tar.xz
+a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
+"

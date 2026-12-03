@@ -24,7 +24,7 @@ XTAG=${3:-toolchain-2026-10-31}
 #  - pthread_getattr_np reports the main thread's real stack, the linker's shadow stack
 #    [__stack_low, __stack_high) (toolchain-2026-12-01-sb, workflow sysroot32-stack on branch
 #    stack-bounds): musl probed pages below the auxv, unrelated memory on wasm
-S32TAG=${WALI_SYSROOT32_TAG:-toolchain-2026-12-01-sb}
+S32TAG=${WALI_SYSROOT32_TAG:-toolchain-2026-12-01-sc}
 ABI=${WALI_ABI:-ilp32}
 TGT=--target=wasm32-unknown-linux-muslwali
 [ "$ABI" = ilp32 ] && TGT="$TGT -Xclang -triple -Xclang wasm32-unknown-linux-musl -fno-pic"

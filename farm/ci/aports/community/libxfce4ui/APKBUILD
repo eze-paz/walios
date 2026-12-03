@@ -1,0 +1,30 @@
+# walios farm override of Alpine's community/libxfce4ui: static, no GObject introspection, no vala,
+# no gtk-doc (none exist for wasm32-wali). glib's code generators come from glib's source
+# (farm/ci/glib-tools.sh). Its programs (xfce4-about) get fpcast-emu (fpcast-all.txt).
+pkgname=libxfce4ui
+pkgver=4.20.1
+pkgrel=0
+pkgdesc="Widgets library for Xfce"
+url="https://xfce.org/"
+arch="all"
+license="GPL-2.0-or-later"
+options="!check"
+makedepends="gtk+3.0-dev libepoxy-dev libxfce4util-dev xfconf-dev startup-notification-dev libsm-dev libice-dev"
+_glibver=2.90.2
+source="https://archive.xfce.org/src/xfce/libxfce4ui/${pkgver%.*}/libxfce4ui-$pkgver.tar.bz2
+	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
+
+build() {
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
+	./configure 		--build=$CBUILD 		--host=$CHOST 		--prefix=/usr 		--sysconfdir=/etc 		--libexecdir=/usr/lib 		--localstatedir=/var 		--enable-static 		--disable-shared 		--disable-nls 		--disable-introspection --disable-gtk-doc --disable-vala --disable-glibtop --enable-epoxy --enable-startup-notification
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+}
+
+sha512sums="
+f530e14302a4e11cc04111d5488ad4b8727bc016bfdef5fd29e1098209fd5e886dde3102bd0feab7c49daff964a4fa208b67dd83be806171f832f09e27ba40a7  libxfce4ui-4.20.1.tar.bz2
+a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
+"

@@ -1,3 +1,11 @@
 glib
 libxfce4util
 xfconf
+gtk+3.0
+libxfce4ui
+libwnck3
+libxfce4windowing
+garcon
+exo
+xfwm4
+xfce4-panel
