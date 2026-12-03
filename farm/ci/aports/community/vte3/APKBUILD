@@ -36,9 +36,9 @@ build() {
 	local gcfg="$(pkg-config --variable=libdir glib-2.0)/glib-2.0/include/glibconfig.h"
 	[ -f "$gcfg" ] || gcfg="${PKG_CONFIG_SYSROOT_DIR:-}$gcfg"
 	mkdir -p "$srcdir/glibcfg"
-	{ echo '#if __has_include(<glib/gmacros.h>)'
+	{ echo '#if __has_include(<glib/gmacros.h>)'; echo '#define __GLIB_H_INSIDE__ 1'
 	  sed -e 's/^typedef signed int gssize;/typedef signed long gssize;/' 	      -e 's/^typedef unsigned int gsize;/typedef unsigned long gsize;/' 	      -e 's/^#define G_GSIZE_MODIFIER ""/#define G_GSIZE_MODIFIER "l"/' 	      -e 's/^#define G_GSSIZE_MODIFIER ""/#define G_GSSIZE_MODIFIER "l"/' 	      -e 's/^#define G_GSIZE_FORMAT "u"/#define G_GSIZE_FORMAT "lu"/' 	      -e 's/^#define G_GSSIZE_FORMAT "i"/#define G_GSSIZE_FORMAT "li"/' "$gcfg"
-	  echo '#endif'; } > "$srcdir/glibcfg/glibconfig.h" || return 1
+	  echo '#undef __GLIB_H_INSIDE__'; echo '#endif'; } > "$srcdir/glibcfg/glibconfig.h" || return 1
 	grep -n "gsize;" "$srcdir/glibcfg/glibconfig.h" >&2
 	export CXXFLAGS="$CXXFLAGS -I$srcdir/fast_float-$_ffver/include -DFE_INVALID=0 -include $srcdir/glibcfg/glibconfig.h"
 	abuild-meson -Dgtk3=true -Dgtk4=false -Dgir=false -Dvapi=false -Ddocs=false -Dglade=false 		-Dgnutls=false -Dicu=false -D_systemd=false -Dterminfo=false -Dsysprof=disabled 		-Dapp=false -D_b_symbolic_functions=false --wrap-mode=nodownload . output
