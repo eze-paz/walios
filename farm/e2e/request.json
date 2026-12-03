@@ -5,7 +5,7 @@
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
     "shards": 12,
-    "note": "A/B 10: served kernel (walios main, fork speedups fc9caf1) vs fix/restore-sigforce 044a306 (re-apply f8c537c + 06f756f, silently reverted by abb60dd: fatal signals end busy processes, node thread terminate/exit report)",
+    "note": "A/B 11: served kernel (walios main 044a306) vs storage/phase1 b417c6e (opfs-worker only: every op walks through the directory-handle cache, open reuses hydrate lookup; the farm does not mount /root, so expected 0 differences)",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",
