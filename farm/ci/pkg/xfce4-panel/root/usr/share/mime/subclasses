@@ -2,3 +2,14 @@ image/svg+xml application/xml
 application/x-desktop text/plain
 application/x-shellscript text/plain
 application/xml text/plain
+text/x-python3 text/plain
+text/x-csrc text/plain
+text/x-chdr text/plain
+text/x-c++src text/plain
+application/javascript text/plain
+application/json text/plain
+text/html text/plain
+text/css text/plain
+text/markdown text/plain
+text/x-log text/plain
+text/csv text/plain

@@ -601,11 +601,12 @@ pyov=; [ -n "$pyd" ] && [ -n "$PYPKG" ] && case "$pyd" in usr/*) ;; *) pyov=$pyd
 # callbacks through casts to another signature; a wasm call_indirect traps on them, but usually
 # only once the program does real work (gio monitor trapped in g_list_insert_sorted, --version
 # ran fine). max-func-params 32: GTK has a 17-parameter function. Before asyncify (gtk3-hello's order).
+# -g keeps the name section (wasm-opt drops it otherwise): traps in these GUI programs name functions.
 if grep -qx "$pkg" "$HERE/fpcast-all.txt" 2>/dev/null; then
   for f in $(find "$pkgdir/usr/bin" "$pkgdir/bin" "$pkgdir/usr/sbin" "$pkgdir/sbin" "$pkgdir/usr/lib" "$pkgdir/usr/libexec" -type f 2>/dev/null); do
     [ "$(head -c4 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "0061736d" ] || continue
     node -e "const m=new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));process.exit(WebAssembly.Module.exports(m).some(e=>e.name==='_start')?0:1)" "$f" 2>/dev/null || continue
-    "${TC:?}/binaryen/bin/wasm-opt" --fpcast-emu --pass-arg=max-func-params@32 -O2 "$f" -o "$f.fpc" >> "$log" 2>&1 \
+    "${TC:?}/binaryen/bin/wasm-opt" --fpcast-emu --pass-arg=max-func-params@32 -O2 -g "$f" -o "$f.fpc" >> "$log" 2>&1 \
       && mv "$f.fpc" "$f" && echo "farm: fpcast-emu ${f#$pkgdir/}" >> "$log" || { rm -f "$f.fpc"; echo "farm: fpcast-emu FAILED ${f#$pkgdir/}" >> "$log"; }
   done
 fi
