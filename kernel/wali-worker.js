@@ -6149,7 +6149,12 @@ class Process {
         const end = Date.now() + S.sleepMs(name, a);
         while (Date.now() < end) {
           const w = await S.sigRace(res => setTimeout(() => res('t'), Math.min(end - Date.now(), 3600000)));
-          if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(false); if (v !== null) return v; }
+          if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(false);
+            if (v !== null) {   // EINTR: a relative sleep reports the unslept time in *rem (POSIX)
+              const rem = name === 'nanosleep' ? a[1] : (a[1] & 1) ? 0 : a[3];
+              if (rem) { S.refresh(); S.wrTs(rem, Math.max(0, end - Date.now())); }
+              return v;
+            } }
         }
         return 0n;
       }
