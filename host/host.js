@@ -1743,7 +1743,10 @@ class Process {
             return r;
           };
         }
-      } else wali[name] = () => 0n;
+      } else if (name === '__wasm_thread_spawn') wali[name] = () => -11;   // no threads in the farm host:
+        // pthread_create fails with EAGAIN (an i32 import: the generic 0n stub below trapped every GTK
+        // program, "Cannot convert a BigInt value to a number", which starts a GLib thread at init)
+      else wali[name] = () => 0n;
     }
     return { wali, ...extra };
   }
