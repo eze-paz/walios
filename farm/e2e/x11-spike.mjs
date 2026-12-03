@@ -61,6 +61,13 @@ for (const pkg of DATA) {
   console.log(`data ${pkg} ${r.ver} (${r.kind})`);
 }
 
+// --pkgs a,b: whole farm packages (index kind 'pkg': <pkg>.pkg.tar.gz, programs + etc/ + share/) mounted at /
+for (const pkg of (arg('pkgs', '') || '').split(',').filter(Boolean)) {
+  const r = find(pkg); if (!r || r.kind !== 'pkg') { console.log(`missing pkg ${pkg}${r ? ' (kind ' + r.kind + ')' : ''}`); continue; }
+  const f = await fetchTo(r.href); const name = '/f/' + path.basename(f); files[name] = f; tars.push([name, '/']);
+  console.log(`pkg ${pkg} ${r.ver} (${(fs.statSync(f).size / 1e6).toFixed(1)} MB) bins: ${(r.bins || []).join(' ')}`);
+}
+
 files['/f/x11-probe.py'] = path.join(HERE, 'x11-probe.py');
 // --data-tars a.tar.gz,b.tar.gz: local tarballs mounted at / (e.g. a script library not yet packaged)
 for (const t of (arg('data-tars', '') || '').split(',').filter(Boolean)) { const name = '/f/data-' + path.basename(t); files[name] = path.resolve(t); tars.push([name, '/']); console.log('data tar ' + t); }

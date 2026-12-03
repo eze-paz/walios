@@ -1,0 +1,5 @@
+# tar --exclude patterns: what walios cannot use
+# (root/etc/xdg/menus/xfce-applications.menu: garcon 4.20.0's data/xfce/xfce-applications.menu --
+#  garcon is a library with no program, so the menu its applications menu plugin reads ships here)
+usr/share/gtk-doc
+usr/lib/xfce4/panel/migrate

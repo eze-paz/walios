@@ -9,3 +9,6 @@ installs as `<pkg>.pkg.tar.gz`, index kind `pkg` with a `bins` list; `apk add` m
 - `root/`    files copied over the install before packing (walios glue, e.g. a wrapper).
 
 Programs (wasm files) are packed 0755. The `exe` smoke test still gates the package.
+
+XFCE: `xfce4-panel` (panel + its 11 built-in plugins' data, default panel layout, and garcon's
+applications menu in `root/`), `xfwm4` (window manager + its themes and defaults).
