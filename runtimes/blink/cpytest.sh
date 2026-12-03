@@ -14,6 +14,16 @@ s=$(date +%s)
 timeout -k 10 3000 "$J" -m /usr/bin/python3 -m test -j4 --timeout 1200 $T > blink.log 2>&1
 echo "== blink-jit rc=$? $(( $(date +%s) - s ))s $(grep -E '^Result:|^Total tests' blink.log | tr '\n' ' ')"
 for f in native blink; do echo "-- $f: failed/env-changed/skipped"; sed -n '/tests\? failed:/,/^$/p;/skipped:/,/^$/p' $f.log | head -n 30 | sed 's/^/   /'; done
-echo "-- blink.log head"; head -n 30 blink.log | sed 's/^/   /'
-echo "-- first failures under blink"; grep -E '^(FAIL|ERROR):|^AssertionError|Error: ' blink.log | head -n 60 | sed 's/^/   /'
+[ -n "${CPYTEST_OUT:-}" ] && grep -v 'unsupported futex' blink.log > "$CPYTEST_OUT/cpytest-blink.log"
+echo "-- fresh process: isnan(float('NAN'))"
+"$J" -m /usr/bin/python3 -c 'import math; print(math.isnan(float("NAN")), float("nan"))' 2>&1 | tail -n 2 | sed 's/^/   /'
+# re-run each failed module alone, verbose and single-process, for the tracebacks
+F=$(sed -n '/tests\? failed:/,/^$/p' blink.log | grep -v failed: | tr -s ' \n' ' ')
+for t in $F; do
+  echo "-- $t alone under blink -m (verbose)"
+  timeout -k 10 900 "$J" -m /usr/bin/python3 -m test -v "$t" > "re-$t.log" 2>&1
+  grep -v 'unsupported futex' "re-$t.log" | sed -n '/^\(FAIL\|ERROR\):/,/^-\{20,\}$/p;/^Failed example:/,/^Got:/{p;n;p}' | head -n 80 | sed 's/^/   /'
+  grep -E '^(Ran|OK|FAILED)' "re-$t.log" | sed 's/^/   /'
+  [ -n "${CPYTEST_OUT:-}" ] && cp "re-$t.log" "$CPYTEST_OUT/cpytest-$t.log"
+done
 true

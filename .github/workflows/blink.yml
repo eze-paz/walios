@@ -50,7 +50,7 @@ jobs:
       - name: CPython test parity (native vs native Blink JIT)
         continue-on-error: true
         timeout-minutes: 60
-        run: sudo apt-get install -y -qq libpython3.12-testsuite >/dev/null; bash runtimes/blink/cpytest.sh "$RUNNER_TEMP/out/blink-native-jit" 2>&1 | tee "$RUNNER_TEMP/out/cpytest.log"
+        run: sudo apt-get install -y -qq libpython3.12-testsuite >/dev/null; CPYTEST_OUT="$RUNNER_TEMP/out" bash runtimes/blink/cpytest.sh "$RUNNER_TEMP/out/blink-native-jit" 2>&1 | tee "$RUNNER_TEMP/out/cpytest.log"
       - name: CoolProp under native Blink modes (which mode breaks it)
         # ~22 min: only when the commit message asks for it with [cpdiag]
         if: contains(github.event.head_commit.message, '[cpdiag]')
@@ -78,4 +78,4 @@ jobs:
           cd "$RUNNER_TEMP/out"
           gh release create "$tag" -R "${{ github.repository }}" --prerelease --title "$tag" \
             --notes "blink.wasm from ${{ github.sha }} (runtimes/blink)" \
-            blink.wasm smoke.log probes.log configure.log x86root.tar.gz pyroot.tar.gz $( [ -f cpdiag.log ] && echo cpdiag.log ) $( [ -f cpytest.log ] && echo cpytest.log )
+            blink.wasm smoke.log probes.log configure.log x86root.tar.gz pyroot.tar.gz $( [ -f cpdiag.log ] && echo cpdiag.log ) $( [ -f cpytest.log ] && echo cpytest.log ) $(ls cpytest-*.log 2>/dev/null)
