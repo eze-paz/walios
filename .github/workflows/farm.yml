@@ -23,6 +23,8 @@ permissions:
 
 # A newer request replaces a run still in progress (the token that triggers runs cannot
 # cancel them through the API).
+# plan + publish of branch farm/xfce run on the Mac mini VM runners (label macmini); there the
+# toolchain/apt caches are skipped (arm64 builds must not land under the hosted runners' keys)
 concurrency:
   # per branch: a run asked for on another branch (a parallel session's) must not cancel this one
   group: farm-${{ github.ref }}
@@ -34,7 +36,7 @@ env:
 
 jobs:
   plan:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ startsWith(github.ref_name, 'farm/xfce') && 'macmini' || 'ubuntu-24.04' }}
     outputs:
       base: ${{ steps.in.outputs.base }}
       runner: ${{ steps.in.outputs.runner }}
@@ -107,20 +109,22 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: aliases, path: 'aliases.json', retention-days: 7 }
       - name: Toolchain (cached for every build job)
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@v4
         id: tc
         with: { path: '${{ env.TC }}', key: '${{ env.TC_KEY }}' }
-      - if: steps.tc.outputs.cache-hit != 'true'
+      - if: runner.environment == 'github-hosted' && steps.tc.outputs.cache-hit != 'true'
         run: sudo apt-get install -y -qq libbsd-dev >/dev/null && bash farm/ci/toolchain.sh "$TC"
       # The build tools' debs, downloaded once here; every build job installs them offline
       # (farm/ci/apt-tools.sh). On a failed download nothing is cached and the jobs use the mirror.
       - name: Build-tool debs (cached for every build job)
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@v4
         id: apt
         # restore-keys: an earlier run's debs when the mirror stalls for this one (R61: the plan job's
         # download and then every build job's mirror install hung, 33 min each; 2 runs lost)
         with: { path: '~/aptc', key: "apt-${{ hashFiles('farm/ci/apt-tools.sh') }}-${{ github.run_id }}", restore-keys: "apt-${{ hashFiles('farm/ci/apt-tools.sh') }}-" }
-      - if: steps.apt.outputs.cache-hit != 'true'
+      - if: runner.environment == 'github-hosted' && steps.apt.outputs.cache-hit != 'true'
         run: |
           . farm/ci/apt-tools.sh
           if ls ~/aptc/archives/*.deb >/dev/null 2>&1 && [ -d ~/aptc/lists ] && [ -d ~/aptc/libtool ]; then
@@ -336,7 +340,7 @@ jobs:
   publish:
     needs: [plan, wave0, wave1, wave2, wave3, wave4, wave5, wave6, wave7, wave8, wave9, wave10, wave11, wave12, wave13, wave14, wave15, wave16, wave17, wave18, wave19, wave20, wave21, wave22, wave23, wave24, wave25, wave26, wave27]
     if: always() && needs.plan.result == 'success'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ startsWith(github.ref_name, 'farm/xfce') && 'macmini' || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
