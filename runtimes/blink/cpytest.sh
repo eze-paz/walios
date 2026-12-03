@@ -4,7 +4,7 @@
 # natively and fails under Blink is an emulation bug.
 #   cpytest.sh <blink-native-jit>
 set -uo pipefail
-J=$(realpath "$1")
+J=$(realpath "$1"); HERE=$(cd "$(dirname "$0")" && pwd)
 T="test_math test_float test_cmath test_complex test_fractions test_statistics test_struct test_long
    test_int test_strtod test_random test_bisect test_json test_re test_bytes test_unicode test_format
    test_time test_datetime test_decimal test_hashlib test_zlib test_array test_itertools"
@@ -27,8 +27,15 @@ for t in $F; do
   [ -n "${CPYTEST_OUT:-}" ] && cp "re-$t.log" "$CPYTEST_OUT/cpytest-$t.log"
   # same module without the JIT (blink.wasm has none): a pass here means a JIT bug
   timeout -k 10 1800 "$J" -jm /usr/bin/python3 -m test "$t" > "nojit-$t.log" 2>&1
+  grep -E '^(FAIL|ERROR):' "nojit-$t.log" | sed 's/^/   no-JIT /'
   echo "   no-JIT (-jm): rc=$? $(grep -E '^Result:|^Total tests' "nojit-$t.log" | tr '\n' ' ')"
 done
+python3 "$HERE/fint.py" > fint.native 2>&1
+"$J" -m /usr/bin/python3 "$HERE/fint.py" > fint.jit 2>&1
+"$J" -jm /usr/bin/python3 "$HERE/fint.py" > fint.nojit 2>&1
+echo "-- float->int probe: jit differing=$(diff fint.native fint.jit | grep -c '^<') nojit differing=$(diff fint.native fint.nojit | grep -c '^<')"
+diff fint.native fint.jit | head -n 12 | cut -c1-200 | sed 's/^/   jit /'
+diff fint.native fint.nojit | head -n 12 | cut -c1-200 | sed 's/^/   nojit /'
 echo "-- fresh process, no JIT: isnan(float('NAN'))"
 "$J" -jm /usr/bin/python3 -c 'import math, random; print(math.isnan(float("NAN")), random.SG_MAGICCONST)' 2>&1 | tail -n 2 | sed 's/^/   /'
 echo "-- fresh process, JIT: isnan, SG_MAGICCONST"
