@@ -76,24 +76,46 @@ function waliFfiImports(exp, jspi) {
       ...sec(7, [1, 1, 0x66, 0, 0])]);                    // export f = function 0
     return new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { f } }).exports.f;
   };
+  // binaryen --fpcast-emu (farm/ci/fpcast-all.txt: every GObject program) gives every table
+  // entry ONE type: N i64 params -> i64 (N = max-func-params, 16 or 32), values converted as
+  // binaryen's toABI/fromABI do (i32 zero-extended, floats reinterpreted). Calls into such a
+  // table, and closures put in it, use that type: else GTK's generic marshaller hands
+  // BigInts back where C expects an int ("Cannot convert a BigInt value to a number").
+  const cv = new DataView(new ArrayBuffer(8));
+  const fpN = (f, expect) => (f.length !== expect && (f.length === 16 || f.length === 32) ? f.length : 0);
+  const toAbi = (c, v) => (c === 'i' ? BigInt(v >>> 0) : c === 'j' ? BigInt.asIntN(64, BigInt(v))
+    : c === 'f' ? (cv.setFloat32(0, v, true), BigInt(cv.getUint32(0, true))) : (cv.setFloat64(0, v, true), cv.getBigInt64(0, true)));
+  const fromAbi = (c, v) => (c === 'i' ? Number(BigInt.asIntN(32, v)) : c === 'j' ? BigInt.asIntN(64, v)
+    : c === 'f' ? (cv.setUint32(0, Number(BigInt.asUintN(32, v)), true), cv.getFloat32(0, true)) : (cv.setBigInt64(0, v, true), cv.getFloat64(0, true)));
+  const abiArgs = (sig, vals, N) => { const a = vals.map((v, i) => toAbi(sig[i + 1], v)); while (a.length < N) a.push(0n); return a; };
+  // f(vals) where f is a table entry of C signature sig (fpcast-aware); r = raw result
+  const invoke = (f, sig, vals) => { const N = fpN(f, sig.length - 1);
+    if (!N) return f(...vals);
+    const r = f(...abiArgs(sig, vals, N)); return sig[0] === 'v' ? undefined : fromAbi(sig[0], r); };
+  const invokeP = async (f, sig, vals) => { const N = fpN(f, sig.length - 1), p = WebAssembly.promising(f);
+    if (!N) return p(...vals);
+    const r = await p(...abiArgs(sig, vals, N)); return sig[0] === 'v' ? undefined : fromAbi(sig[0], r); };
   const call = jspi
     ? new WebAssembly.Suspending(async (fn, sigP, slots, ret) => {
-      const sig = sigOf(sigP), r = await WebAssembly.promising(tbl().get(fn))(...args(sig, slots));
+      const sig = sigOf(sigP), r = await invokeP(tbl().get(fn), sig, args(sig, slots));
       if (sig[0] !== 'v') wr(dv(), sig[0], ret, r);
     })
     : (fn, sigP, slots, ret) => {
-      const sig = sigOf(sigP), r = tbl().get(fn)(...args(sig, slots));
+      const sig = sigOf(sigP), r = invoke(tbl().get(fn), sig, args(sig, slots));
       if (sig[0] !== 'v') wr(dv(), sig[0], ret, r);
     };
   const closure = (idx, sigP, clo, bufFn, enterFn) => {
     const sig = sigOf(sigP), n = sig.length - 1, T = tbl();
+    const N = fpN(T.get(bufFn), 2);   // the guest is fpcast-emu'd: the closure takes the uniform type too
     // slots come from the guest's malloc (bufFn), so a closure may re-enter itself
-    const fill = (a) => { const b = T.get(bufFn)(0, 8 * (n + 1)), d = dv(); a.forEach((v, i) => wr(d, sig[i + 1], b + 8 * (i + 1), v)); return b; };
-    const done = (b) => { const r = sig[0] === 'v' ? undefined : rd(dv(), sig[0], b); T.get(bufFn)(b, 0); return r; };
+    const fill = (a) => { if (N) a = a.map((v, i) => fromAbi(sig[i + 1], v));
+      const b = invoke(T.get(bufFn), 'iii', [0, 8 * (n + 1)]), d = dv(); a.forEach((v, i) => wr(d, sig[i + 1], b + 8 * (i + 1), v)); return b; };
+    const done = (b) => { const r = sig[0] === 'v' ? undefined : rd(dv(), sig[0], b); invoke(T.get(bufFn), 'iii', [b, 0]);
+      return N ? (sig[0] === 'v' ? 0n : toAbi(sig[0], r)) : r; };
     const h = jspi
-      ? new WebAssembly.Suspending(async (...a) => { const b = fill(a); await WebAssembly.promising(T.get(enterFn))(clo, b); return done(b); })
-      : (...a) => { const b = fill(a); T.get(enterFn)(clo, b); return done(b); };
-    T.set(idx, wasmFn(sig, h));
+      ? new WebAssembly.Suspending(async (...a) => { const b = fill(a); await invokeP(T.get(enterFn), 'vii', [clo, b]); return done(b); })
+      : (...a) => { const b = fill(a); invoke(T.get(enterFn), 'vii', [clo, b]); return done(b); };
+    T.set(idx, wasmFn(N ? 'j' + 'j'.repeat(N) : sig, h));
     return 0;
   };
   return {
