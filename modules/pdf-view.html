@@ -1,0 +1,89 @@
+<!doctype html>
+<!-- A PDF viewer on pdf.js, for the desktop app: Electron's built-in PDF viewer draws
+     nothing inside a cross-origin-isolated page (sandpie is one), so there PDFs open
+     here instead — from the side panel (file-viewer.js) and when an HTML page embeds
+     one (sw.js sends the frame here). ?src= is a same-origin URL of the PDF bytes. -->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PDF</title>
+<style>
+  html,body{margin:0;height:100%;background:#525659;font:13px system-ui,Segoe UI,sans-serif;color:#eee}
+  #bar{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;padding:6px 10px;background:#323639;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+  #bar button,#bar a{background:none;border:0;color:#eee;font:15px system-ui;cursor:pointer;padding:2px 8px;border-radius:4px;text-decoration:none}
+  #bar button:hover,#bar a:hover{background:#4a4e51}
+  #name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #pages{padding:10px 0}
+  canvas{display:block;margin:0 auto 10px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+  #msg{padding:2em;text-align:center}
+</style></head>
+<body>
+<div id="bar"><span id="name"></span><span id="count"></span>
+  <button id="out" title="Zoom out">−</button><span id="zoom">fit</span><button id="in" title="Zoom in">+</button>
+  <a id="dl" title="Download">⬇</a></div>
+<div id="pages"><div id="msg">Loading…</div></div>
+<script src="/modules/pdf.min.js"></script>
+<script>
+(async () => {
+  const q = new URLSearchParams(location.search);
+  const src = q.get('src') || '';
+  const name = q.get('name') || decodeURIComponent(src.split(/[?#]/)[0].split('/').pop() || 'document.pdf');
+  const $ = (id) => document.getElementById(id);
+  $('name').textContent = name; $('name').title = name; document.title = name;
+  // same origin only (a blob: of this origin, or this origin's own paths)
+  let url; try { url = new URL(src, location.href); } catch (_) { url = null; }
+  const sameOrigin = url && (url.origin === location.origin || (url.protocol === 'blob:' && src.startsWith('blob:' + location.origin + '/')));
+  if (!sameOrigin) { $('msg').textContent = 'This PDF cannot be shown here.'; return; }
+  $('dl').href = src; $('dl').download = name;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = '/modules/pdf.worker.min.js';
+  let doc;
+  try {
+    const r = await fetch(src);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    // Fonts through the browser (pdf.js's default): a PDF's standard fonts (Helvetica, Times…,
+    // not embedded) then draw with system fonts. disableFontFace would need pdf.js's
+    // standard-font data files, which are not bundled — such text came out blank.
+    doc = await pdfjsLib.getDocument({ data: new Uint8Array(await r.arrayBuffer()) }).promise;
+  } catch (e) { $('msg').textContent = 'Could not open this PDF (' + (e && e.message || e) + ').'; return; }
+  $('count').textContent = doc.numPages + (doc.numPages === 1 ? ' page' : ' pages');
+  let zoom = 0;            // 0 = fit width, else a scale
+  let gen = 0;
+  async function render() {
+    const my = ++gen;
+    const box = $('pages');
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const avail = Math.max(100, document.documentElement.clientWidth - 24);
+    box.innerHTML = '';
+    const canvases = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const page = await doc.getPage(i);
+      if (my !== gen) return;
+      const base = page.getViewport({ scale: 1 });
+      const scale = zoom || Math.max(0.2, avail / base.width);
+      const vp = page.getViewport({ scale: scale * dpr });
+      const c = document.createElement('canvas');
+      c.width = vp.width; c.height = vp.height;
+      c.style.width = Math.round(vp.width / dpr) + 'px'; c.style.height = Math.round(vp.height / dpr) + 'px';
+      box.appendChild(c);
+      canvases.push([page, c, vp]);
+    }
+    $('zoom').textContent = zoom ? Math.round(zoom * 100) + '%' : 'fit';
+    // draw the visible pages first, the rest as they scroll in
+    const io = new IntersectionObserver((ents) => {
+      for (const e of ents) {
+        if (!e.isIntersecting || e.target._drawn) continue;
+        e.target._drawn = true; io.unobserve(e.target);
+        const [page, c, vp] = canvases.find((x) => x[1] === e.target);
+        page.render({ canvasContext: c.getContext('2d'), viewport: vp });
+      }
+    }, { rootMargin: '600px' });
+    for (const [, c] of canvases) io.observe(c);
+  }
+  const fitScale = async () => { const p = await doc.getPage(1); return Math.max(0.2, (document.documentElement.clientWidth - 24) / p.getViewport({ scale: 1 }).width); };
+  $('in').onclick = async () => { zoom = Math.min(5, (zoom || await fitScale()) * 1.25); render(); };
+  $('out').onclick = async () => { zoom = Math.max(0.2, (zoom || await fitScale()) / 1.25); render(); };
+  $('zoom').onclick = () => { zoom = 0; render(); };
+  let rt = null, lastW = document.documentElement.clientWidth;
+  window.addEventListener('resize', () => { if (zoom || document.documentElement.clientWidth === lastW) return; lastW = document.documentElement.clientWidth; clearTimeout(rt); rt = setTimeout(render, 200); });
+  render();
+})();
+</script>
+</body></html>

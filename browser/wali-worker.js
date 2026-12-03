@@ -465,13 +465,16 @@ const modCache = new Map();   // key -> WebAssembly.Module
 // is module-keyed and already past `init`: worker created, module instantiated, sitting on
 // its 'ready'. Taking one turns process start into a postMessage.
 //
-// ONLY for modules that DEFINE their own memory (busybox and the WALI binaries -- the shell
-// and its forks, i.e. most of the process count). A module that IMPORTS memory (clang) has
-// that memory created per-process by makeImports, and fork additionally needs the parent's
-// memory copied into it before the guest runs, so those keep the cold path. Never used for
-// a fork child for the same reason.
+// ANY module, INCLUDING fork children: a fork child needs its parent's memory copied in
+// before the guest runs, and the copy works just as well into a spare's fresh memory as
+// into a cold worker's (both start pristine; the copy code grows and overwrites both).
+// Node-stub processes are excluded: their worker never instantiates a module, so a warm
+// spare is meaningless there.
 const spares = new Map();          // modKey -> { w, ctl, bulk, ready } | 'pending'
-const SPARE_OK = (plan, opts) => !plan.memory && !(opts && opts.forkFrom);
+const SPARE_DEPTH = 2;             // keep this many warm spares per module
+const SPAWN_TRACE = !!globalThis.__WALI_SPAWN_TRACE;   // headless benchmarks: per-spawn attach timing
+const PROF = !!globalThis.__WALI_PROF;                 // headless: per-process attach/restore/syscall profile
+const SPARE_OK = (plan, opts, modKey) => !plan.memory && !NODE_STUB_RE.test(modKey || "") && !(opts && opts.forkFrom);
 function takeSpare(modKey) {
   const sp = spares.get(modKey);
   if (!sp || sp === 'pending') return null;
@@ -493,12 +496,73 @@ function prepareSpare(modKey, plan) {
     const ready = new Promise((res) => { settle = res; });
     const sp = { w, ctl, bulk, ready, settle: (m) => settle(m) };
     // The worker is silent after 'ready' until it is told to run, so buffering one message is enough.
-    w.onmessage = (ev) => { if (ev.data && ev.data.t === 'ready') settle(ev.data); };
+    w.onmessage = (ev) => { if (ev.data && ev.data.t === 'ready') { settle(ev.data); try { if (spares.size < SPARE_DEPTH) prepareSpare(modKey, plan); } catch (_) {} } };
     w.onerror = () => { settle({ ok: false, error: 'spare worker failed' }); spares.delete(modKey); };
+    // A module that IMPORTS its memory (busybox and the wasi-threads builds) gets a fresh
+    // shared memory here, with the limits its import declares -- the same ones
+    // getSharedMemory() uses. The spare's memory is its OWN; the running process's
+    // plan.memory belongs to the live instance and is never reused for a spare.
     w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: null });
     spares.set(modKey, sp);
   } catch (_) { spares.delete(modKey); }
 }
+// WORKER REINCARNATION: a process worker whose guest exited cleanly is not terminated --
+// it is parked in this pool and handed to the NEXT process of the same module. The kernel
+// restores its linear memory from the pristine snapshot and the worker resets its globals
+// (both captured at the first 'ready'), so the next process starts without a new
+// WebAssembly.instantiate -- the single largest cost of the worker engine's per-process
+// spawn. Excluded: dlopen users (side-module table edits are not in memory), hosts of
+// live threads, node-stub processes, trapped runs.
+const recycled = new Map();       // modKey -> w[]
+const RECYCLE_MAX = 4;
+const pristineSnap = new Map();   // modKey -> Uint8Array of memory at first 'ready'
+const pristineGlobals = new Map();// modKey -> { name: value }
+function takeRecycled(modKey) {
+  const q = recycled.get(modKey);
+  const w = q && q.pop();
+  if (w) recycleBytes -= w.__waliMemBytes || 0;
+  return w || null;
+}
+const RECYCLE_MAX_BYTES = 512 << 20;   // total pinned memory across the pool
+let recycleBytes = 0;
+function offerRecycled(modKey, w) {
+  if (NODE_STUB_RE.test(modKey)) { w.terminate(); return; }
+  let bytes = 0; try { bytes = w.__waliMemBytes || 0; } catch (_) {}
+  // A grown memory never shrinks: only pool workers whose last life stayed near the
+  // pristine image, and never pin more than RECYCLE_MAX_BYTES across the pool.
+  const snap = pristineSnap.get(modKey);
+  if (bytes > (snap ? snap.length : 0) + (128 << 20)) { w.terminate(); return; }
+  while (recycleBytes + bytes > RECYCLE_MAX_BYTES) {
+    let q0 = null, b0 = -1;
+    for (const [k, qq] of recycled) { if (qq.length && qq[qq.length - 1].__waliMemBytes > b0) { q0 = qq; b0 = qq[qq.length - 1].__waliMemBytes; } }
+    if (!q0) { break; }
+    const old = q0.pop();
+    recycleBytes -= old.__waliMemBytes || 0;
+    try { old.terminate(); } catch (_) {}
+    if (!q0.length) recycled.delete(q0 === recycled.get(modKey) ? modKey : [...recycled.entries()].find(([, v]) => v === q0)[0]);
+  }
+  w.__waliMemBytes = bytes;
+  let q = recycled.get(modKey);
+  if (!q) { q = []; recycled.set(modKey, q); }
+  if (q.length >= RECYCLE_MAX) { const old = q.shift(); recycleBytes -= old.__waliMemBytes || 0; try { old.terminate(); } catch (_) {} }
+  q.push(w); recycleBytes += bytes;
+}
+// Yield to the event loop without the macOS/Windows setTimeout(0) timer floor
+// (12-16ms on Windows node, ~4ms nested in browsers): the kernel's serve loop hits a
+// waitAsync race in which the state has already changed and the await must merely
+// reschedule, not wait a timer tick. setImmediate (node) and MessageChannel (browser)
+// both reschedule in microseconds.
+const yieldNow = (typeof setImmediate === 'function') ? () => new Promise((res) => setImmediate(res))
+  : (typeof MessageChannel === 'function') ? (() => {
+      // One channel, a QUEUE of waiters resolved by each message. A single `port1.onmessage = res`
+      // slot is a lost-wakeup race when two serve loops yield concurrently (shell + fork child):
+      // the second call overwrites the first's resolver and that process hangs forever.
+      const ch = new MessageChannel(); const waiters = [];
+      ch.port1.onmessage = () => { const ws = waiters.splice(0); for (const r of ws) r(); };
+      ch.port1.start();
+      return () => new Promise((res) => { waiters.push(res); ch.port2.postMessage(0); });
+    })()
+  : () => new Promise((res) => setTimeout(res, 0));
 const modSharedMem = new Map(); // key -> {initial, maximum} for a shared env.memory import (wasi-threads)
 // walios-node: a process whose USERSPACE is JavaScript on the page's own V8 rather
 // than a wasm guest. Everything else is identical -- same control block, same
@@ -2847,7 +2911,10 @@ class Process {
     // instance) but cannot read the VFS, and a parked thread cannot be handed a new
     // SharedArrayBuffer -- so one growable buffer is installed up front and every .so
     // travels through it. Growable SAB is Chrome 111+; fall back to a fixed 32MB.
-    const spare = SPARE_OK(plan, opts) ? takeSpare(this.modKey) : null;
+    const __tSpawn = (SPAWN_TRACE || PROF) ? performance.now() : 0;
+    if (PROF) this._prof = { sysN: 0, sysMs: 0, top: new Map(), restoreMs: 0, forkCopyMs: 0, attachMs: 0 };
+    const recw = takeRecycled(this.modKey);
+    const spare = recw ? null : (SPARE_OK(plan, opts, this.modKey) ? takeSpare(this.modKey) : null);
     let bulk;
     if (spare) { bulk = spare.bulk; }
     else {
@@ -2856,29 +2923,44 @@ class Process {
     }
     this._bulk = bulk;
     const ctl = spare ? spare.ctl : new SharedArrayBuffer(KCTL.BYTES);
-    const w = spare ? spare.w : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js');
+    const w = recw || (spare ? spare.w : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js'));
     this.procWorker = w;
     const st = { exit: null };
-    const ready = spare ? spare.ready : new Promise((res) => { this._procReady = res; });
+    const ready = (spare && !recw) ? spare.ready : new Promise((res) => { this._procReady = res; });
     // The spare may not have seen its own 'ready' yet, and installing this process's
     // onmessage below replaces the handler that was waiting for it -- so route it here.
-    if (spare) this._procReady = spare.settle;
+    if (spare && !recw) this._procReady = spare.settle;
     w.onmessage = (ev) => {
       const m = ev.data;
       if (m.t === 'ready') { this._procReady(m); return; }
       if (m.t === 'warn') { post('[host] ' + m.s + '\n', 2); return; }
-      if (m.t === 'trap') { post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
-      if (m.t === 'exit') { st.exit = m.code; }
+      if (m.t === 'trap') { st.trap = true; post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
+      if (m.t === 'exit') { st.exit = m.code; st.dl = m.dl; }
     };
     w.onerror = (ev) => { post(`[host] process worker for pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           if (st.exit === null) st.exit = 139; Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
-    if (!spare) w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory });
+    if (recw) w.postMessage({ t: 'reincarnate', ctl, names: plan.names, sigs: plan.sigv, bulk, globals: pristineGlobals.get(this.modKey) || {} });
+    else if (!spare) w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory });
     const r = await ready;
     // Start the NEXT one warming while this process runs -- a build is the same few modules
     // over and over, so the guess is nearly always right.
-    if (SPARE_OK(plan, opts)) { try { prepareSpare(this.modKey, plan); } catch (_) {} }
+    if (SPARE_OK(plan, opts, this.modKey)) { try { prepareSpare(this.modKey, plan); } catch (_) {} }
     if (!r.ok) { post(`[host] pid ${this.pid} failed to start: ${r.error}\n`, 2); w.terminate(); this.retire(); return 127; }
+    if (PROF) this._prof.attachMs = performance.now() - __tSpawn;
     this.memory = r.memory; this.membuf = null; this.refresh();
+    if (plan.memory) this.sharedMem = this.memory;  // spare-hit: getSharedMemory() must return the LIVE memory
+    if (r.globals && !pristineGlobals.has(this.modKey)) pristineGlobals.set(this.modKey, r.globals);
+    if (!pristineSnap.has(this.modKey)) {
+      pristineSnap.set(this.modKey, new Uint8Array(this.memory.buffer).slice());
+    } else if (!opts || !opts.forkFrom) {
+      // Reincarnated worker: wipe the previous life's memory back to the pristine image.
+      const u8 = new Uint8Array(this.memory.buffer), snap = pristineSnap.get(this.modKey);
+      const _rt0 = PROF ? performance.now() : 0;
+      u8.set(snap); if (u8.length > snap.length) u8.fill(0, snap.length);
+      this.membuf = null; this.refresh();
+      if (PROF) this._prof.restoreMs = performance.now() - _rt0;
+    }
+    if (SPAWN_TRACE) post(`[host] spawn pid ${this.pid} mod=${this.modKey} ${recw ? 'RECYCLE-HIT' : spare ? 'SPARE-HIT' : 'cold'} attach=${(performance.now() - __tSpawn).toFixed(1)}ms\n`, 2);
 
     if (opts && opts.forkFrom) {
       // Copy the parent's linear memory -- this IS its stack, which is what makes fork
@@ -2895,13 +2977,20 @@ class Process {
         if (nz) break;
         hw = a;
       }
-      new Uint8Array(this.memory.buffer).set(src.subarray(0, hw));
+      const dst8 = new Uint8Array(this.memory.buffer);
+      if (recw) dst8.fill(0);   // a reincarnated worker carries its previous life in memory
+      if (PROF) { const _t0 = performance.now(); dst8.set(src.subarray(0, hw)); this._prof.forkCopyMs = performance.now() - _t0; } else dst8.set(src.subarray(0, hw));
       if (opts.onForkReady) opts.onForkReady();
       w.postMessage({ t: 'rewind', asyncifyBuf: opts.asyncifyBuf, sp: opts.sp, tls: opts.tls });
     } else {
       w.postMessage({ t: 'run' });
     }
     const res = await this._serve(w, ctl, plan, bulk, st, true, this.pid);
+    if (PROF && this._prof) { const top = [...this._prof.top.entries()].sort((a, b) => b[1].ms - a[1].ms).slice(0, 4)
+      .map(([k, v]) => k.replace('wali.SYS_', '') + ':' + v.n + 'x' + v.ms.toFixed(1)).join(' ');
+      post('[prof] pid ' + this.pid + ' life=' + (performance.now() - __tSpawn).toFixed(1) + ' attach=' + this._prof.attachMs.toFixed(1)
+        + ' restore=' + this._prof.restoreMs.toFixed(1) + ' forkCopy=' + this._prof.forkCopyMs.toFixed(1)
+        + ' sysN=' + this._prof.sysN + ' sysMs=' + this._prof.sysMs.toFixed(1) + ' | ' + top + '\n', 2); }
     for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
     if (res.replaced !== undefined) return res.replaced;   // execve: the new image owns this pid; it retires itself
     this.retire();
@@ -3073,7 +3162,7 @@ class Process {
           if (st2 === KCTL.DIE) throw new ExitError(Atomics.load(i32, 3) & 0xff, true);
           if (st2 === KCTL.REQ) { await serveReq(); continue; }
           const q2 = Atomics.waitAsync(i32, 0, st2);
-          if (q2.async) await q2.value; else await new Promise((res) => setTimeout(res, 0));
+          if (q2.async) await q2.value; else await yieldNow();
         }
       };
     }
@@ -3223,9 +3312,15 @@ class Process {
         // and leave the parent's wait4 with nothing to reap.
         return { replaced: (code === null ? 127 : code) & 0xff };
       }
-      if (state === KCTL.REQ) { await Promise.race([serveReq(), gone]); if (exited) break; continue; }
+      if (state === KCTL.REQ) {
+        const _pt0 = PROF ? performance.now() : 0; const _pn = PROF ? names[Atomics.load(i32, 1)] : '';
+        await Promise.race([serveReq(), gone]);
+        if (PROF && isMain && this._prof) { const _pd = performance.now() - _pt0; this._prof.sysN++; this._prof.sysMs += _pd;
+          const e = this._prof.top.get(_pn) || { n: 0, ms: 0 }; e.n++; e.ms += _pd; this._prof.top.set(_pn, e); }
+        if (exited) break; continue;
+      }
       const q = Atomics.waitAsync(i32, 0, state);
-      if (q.async) await Promise.race([q.value, gone]); else await new Promise((res) => setTimeout(res, 0));
+      if (q.async) await Promise.race([q.value, gone]); else await yieldNow();
       if (exited) break;
     }
     const code = st.exit !== null ? st.exit : (Atomics.load(i32, 3) | 0);
@@ -3238,7 +3333,9 @@ class Process {
                           260: 'could not get its environment filename', 261: 'out of memory building its environment' };
       post(`[host] pid ${this.pid} died before main: ${WALI_FAIL[code] || 'wali startup code ' + code}\n`, 2);
     }
-    w.terminate();
+    try { w.__waliMemBytes = w === this.procWorker && this.memory ? this.memory.buffer.byteLength : 0; } catch (_) {}
+    if (!st.trap && !st.dl && !(this._threads && this._threads.length) && code < 256) offerRecycled(this.modKey, w);
+    else w.terminate();
     return { code: code & 0xff };
   }
 

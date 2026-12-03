@@ -302,7 +302,24 @@ self.onmessage = async (ev) => {
                          error: 'module memory is not shared; the kernel cannot map it' });
       return;
     }
-    self.postMessage({ t: 'ready', ok: true, memory });
+    const gexp = WebAssembly.Module.exports(m.mod).filter((e) => e.kind === 'global');
+    const globals = {};
+    for (const g of gexp) { try { globals[g.name] = inst.exports[g.name].value; } catch (_) {} }
+    self.postMessage({ t: 'ready', ok: true, memory, globals });
+    return;
+  }
+
+  if (m.t === 'reincarnate') {
+    // Second (or later) life of this worker: same module, same instance, state reset by
+    // the kernel (linear memory restored from the pristine snapshot) and here (globals,
+    // dlopen table, asyncify/fork state). Equivalent to a fresh init without the
+    // WebAssembly.instantiate, which is the bulk of a worker-engine process spawn.
+    ctl = m.ctl; names = m.names; sigs = m.sigs; bulk = m.bulk;
+    bulkOp = names.indexOf('@.dlbytes');
+    i32 = new Int32Array(ctl); i64 = new BigInt64Array(ctl);
+    dlHandles.length = 0; asyncifyBuf = 0; forkState = 'none'; forkRet = 0n;
+    for (const n in m.globals) { try { inst.exports[n].value = m.globals[n]; } catch (_) {} }
+    self.postMessage({ t: 'ready', ok: true, memory: inst.exports.memory });
     return;
   }
 
@@ -380,5 +397,5 @@ function finish(code) {
   Atomics.store(i32, 3, code | 0);
   Atomics.store(i32, 0, ST_DONE);
   Atomics.notify(i32, 0);
-  self.postMessage({ t: 'exit', code });
+  self.postMessage({ t: 'exit', code, dl: dlHandles.length > 0 });
 }
