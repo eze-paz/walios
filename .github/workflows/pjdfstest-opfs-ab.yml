@@ -37,7 +37,9 @@ jobs:
         run: node tests/walios/e2e-pjdfstest-opfs.mjs coi opfs | tail -60
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: pjd-${{ matrix.side }}, path: pjd-*.json }
+        with:
+          name: pjd-${{ matrix.side }}
+          path: pjd-*.json
   compare:
     needs: pjd
     if: always()
