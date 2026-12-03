@@ -9,6 +9,7 @@ on:
   push:
     branches: [main]
     paths: ['farm/e2e/request.json']
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -120,7 +121,7 @@ jobs:
           get "$(T perl)" dl/rt perl.wasm perllib.tar.gz
           get "$(T lua)" dl/rt lua.wasm
           cp browser/rootfs.tar.gz browser/pylib.tar.gz dl/rt/
-          cp farm/e2e/kernel/*.js dl/kernel/
+          cp browser/wali-worker.js browser/wali-proc-worker.js browser/opfs-worker.js dl/kernel/
           ls -la dl/rt dl/kernel; ls dl/farm | wc -l
       - uses: actions/download-artifact@v4
         continue-on-error: true

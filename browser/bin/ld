@@ -10,15 +10,22 @@
 # whose wasi-libc has no cwd, so relative paths resolve against "/".
 here=$(pwd)
 abs() { case "$1" in /*|'') printf %s "$1" ;; *) printf %s "$here/$1" ;; esac; }
-n=$#; i=0; want=0
+n=$#; i=0; want=0; out=; rel=0
 while [ $i -lt $n ]; do
   a=$1; shift; i=$((i+1))
-  if [ $want = 1 ]; then set -- "$@" "$(abs "$a")"; want=0; continue; fi
+  if [ $want = 1 ]; then set -- "$@" "$(abs "$a")"; [ "$want_o" = 1 ] && out=$(abs "$a"); want=0; want_o=0; continue; fi
   case "$a" in
-    -o|-L|-l|--sysroot) set -- "$@" "$a"; want=1 ;;
+    -o) set -- "$@" "$a"; want=1; want_o=1 ;;
+    -r|--relocatable) set -- "$@" "$a"; rel=1 ;;
+    -L|-l|--sysroot) set -- "$@" "$a"; want=1 ;;
     -L?*) set -- "$@" "-L$(abs "${a#-L}")" ;;
     -*)   set -- "$@" "$a" ;;
     *)    if [ -e "$a" ]; then set -- "$@" "$(abs "$a")"; else set -- "$@" "$a"; fi ;;
   esac
 done
-exec wasm-ld "$@"
+# A linked program is executable (ld creates it 0777 & ~umask); wasm-ld is a WASI program,
+# WASI has no chmod, and its output landed 0644 -- which exec now refuses (EACCES), as Linux
+# does. A relocatable (-r) object stays non-executable. (bin/cc does the same for its links.)
+wasm-ld "$@" || exit $?
+[ $rel = 1 ] || { [ -n "$out" ] || out="$here/a.out"; [ -f "$out" ] && chmod +x "$out"; }
+exit 0

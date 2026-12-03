@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="aurora">
+<head>
+  <!-- Import map: resolves the bare specifier 'onnxruntime-web/wasm' imported by
+       @mintplex-labs/piper-tts-web (loaded dynamically by modules/tts.js). -->
+  <script type="importmap">
+  {
+    "imports": {
+      "onnxruntime-web": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/esm/ort.min.js",
+      "onnxruntime-web/wasm": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/esm/ort.wasm.min.js"
+    }
+  }
+  </script>
+<meta name="theme-color" content="#0b0c0b">
+<script>
+if("serviceWorker"in navigator){
+  window.addEventListener("load",function(){
+    navigator.serviceWorker.register("/sw.js",{scope:"/"})
+      .catch(function(e){console.warn("SW registration failed:",e)});
+    // A page loaded while the worker was still installing misses its claim();
+    // ask for it so /files/ works without a reload.
+    navigator.serviceWorker.ready.then(function(reg){
+      if(!navigator.serviceWorker.controller&&reg.active)reg.active.postMessage({type:"claim"});
+    });
+  });
+}
+// A bookmarked /files/ URL that bounced through here (sw.js handleBookmark):
+// fetch the file once the cloud is up, then go back to it. The cookie stays until
+// the moment we leave, so a detour (Dropbox reconnect, reload) doesn't lose it.
+// Retries while the sync provider / team listing are still loading; the "tried"
+// cookie makes a file that still can't be served show "Not found" instead of
+// bouncing again.
+(function(){
+  var q=null;try{q=new URLSearchParams(location.search).get("sp_open")}catch(e){}
+  var m=document.cookie.match(/(?:^|; )sandpie_return=([^;]*)/),p=q||(m?decodeURIComponent(m[1]):"");
+  // Any /files/ file qualifies (not only .html): the desktop handoff opens
+  // EVERY viewer file in the browser through this bootstrap.
+  if(p.indexOf("/files/")!==0)return;
+  var sec=location.protocol==="https:"?";secure":"",
+      k=function(n,v,a){document.cookie=n+"="+encodeURIComponent(v)+";path=/;max-age="+a+";samesite=lax"+sec};
+  // The desktop external-browser handoff uses sp_open. Save it before SSO or
+  // Dropbox can navigate away; the existing return flow consumes it unchanged.
+  if(q)k("sandpie_return",p,600);
+  // A team app has its own bounded sync host after a reconnect. Do not run
+  // the former package prefetch or grant a 12-hour stale-content exemption.
+  if(p.indexOf("/files/sandpie/shared-installed/")===0){
+    var m=/^\/files\/sandpie\/shared-installed\/([^/]+)/.exec(p);
+    k("sandpie_return","",0);
+    if(!m){k("sandpie_return_tried",p,60);location.replace(p);return}
+    location.replace("/app-sync.html?pkg="+encodeURIComponent(m[1])+"&entry="+encodeURIComponent(p));
+    return;
+  }
+  var rel=decodeURIComponent(p.replace(/[?#].*$/,"").slice(7)),t0=Date.now(),bar=null,tries=0;
+  console.info(q?"[open] returning to":"[bookmark] returning to",p);
+  (async function go(){
+    var ok=false,why="";
+    try{var o=window.Sandpie&&Sandpie.opfs;
+      if(q&&!window._sandpieAppReady)why="app still starting";else if(!(o&&o.hydrate))why="app not loaded yet";
+      else ok=!!(await o.exists(rel)||await o.hydrate(rel)),why=ok?"":"file not fetched yet";
+    }catch(e){why=String(e&&e.message||e)}
+    if(!ok&&Date.now()-t0<120000){
+      if(++tries%10===1)console.info("[bookmark] waiting:",why);
+      if(!bar&&document.body){bar=document.createElement("div");bar.textContent="Opening "+rel.split("/").pop()+"…";
+        bar.style.cssText="position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;padding:8px 16px;border-radius:8px;background:#1f6feb;color:#fff;font:14px system-ui;box-shadow:0 2px 8px rgba(0,0,0,.3)";
+        document.body.appendChild(bar)}
+      return setTimeout(go,1000);
+    }
+    console.info("[bookmark]",ok?"ready, going back":"gave up ("+why+"), going back anyway");
+    // A first-ever /app visit may have hydrated before the new worker takes
+    // control. Without this wait, the artifact navigation hits the network 404.
+    if(ok&&"serviceWorker"in navigator)try{
+      var reg=await navigator.serviceWorker.ready;
+      if(!navigator.serviceWorker.controller&&reg.active){
+        reg.active.postMessage({type:"claim"});
+        await new Promise(function(resolve){
+          if(navigator.serviceWorker.controller)return resolve();
+          navigator.serviceWorker.addEventListener("controllerchange",resolve,{once:true});
+          setTimeout(resolve,10000)
+        });
+      }
+    }catch(e){}
+    k("sandpie_return","",0);if(!ok)k("sandpie_return_tried",p,60);
+    location.replace(p);
+  })();
+})();
+</script>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>sandpie</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700;900&family=Outfit:wght@300;400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=block" rel="stylesheet">
+<link rel="stylesheet" href="sandpie.css?v=373-noshadow">
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+<!-- KaTeX: LaTeX math rendering. conversations.js renderMd extracts $…$ / $$…$$ /
+     \(…\) / \[…\] from message text and swaps in KaTeX HTML. Loaded blocking (like
+     marked/dompurify) so katex is available for the first render. -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script src="modules/core.js?v=32-noshadow"></script>
+  <script src="modules/crash-report.js?v=2"></script>
+  <script src="modules/config.js?v=4"></script>
+  <script src="modules/languages.js?v=43-noshadow"></script>
+  <link rel="stylesheet" href="modules/apps-modal.css?v=14">
+  <script src="modules/apps-modal.js?v=17"></script>
+  <script src="modules/pins.js?v=24"></script>
+  <script src="modules/projects.js?v=16"></script>
+  <script src="modules/settings.js?v=4"></script>
+  <script src="modules/panels.js?v=3"></script>
+  <script src="modules/plugins.js?v=12"></script>
+  <script src="modules/msgraph.js?v=12"></script>
+  <script src="modules/whatsapp.js?v=6"></script>
+  <script src="modules/gasn2cloud-card.js?v=4"></script>
+  <script src="modules/desktop.js?v=27-noshadow2"></script>
+  <script src="modules/folders.js?v=57-noshadow"></script>
+  <script src="modules/routine-schedule.js?v=1"></script>
+  <script src="modules/ask-normalize.js?v=1"></script>
+  <script src="modules/routines.js?v=7"></script>
+  <script src="modules/desktop-app.js?v=7-noshadow"></script>
+  <script src="modules/account.js?v=12"></script>
+  <script src="modules/sidebar-search.js?v=3"></script>
+<script src="modules/search-modal.js?v=8-noidx"></script>
+  <script src="modules/themes.js?v=22"></script>
+  <script src="modules/background.js?v=15"></script>
+  <script type="module" src="modules/providers.js?v=64-provider-loading"></script>
+  <script src="modules/console.js?v=4"></script>
+  <!-- The sync provider (core.js: SyncProvider contract). Its token + ledger helpers load first; its
+       worker-side client (modules/cloud-dropbox-worker.js) is importScripts'd by the workers on demand. -->
+  <script src="modules/dbx-token.js?v=3"></script>
+  <script src="modules/dbx-syncstate.js?v=1"></script>
+  <script src="modules/dropbox.js?v=148-noshadow"></script>
+  <script src="modules/images.js?v=19-iso"></script>
+  <script src="modules/notifications.js?v=4"></script>
+  <script src="modules/keepalive.js?v=9"></script>
+  <link rel="stylesheet" href="modules/android-update.css?v=2">
+  <script src="modules/android-update.js?v=6"></script>
+  <script src="modules/speech-to-text.js?v=45"></script>
+  <script src="modules/tts.js?v=23-iso"></script>
+  <script src="modules/wake-engine.js?v=7"></script>
+  <script src="modules/wake-word.js?v=11"></script>
+  <script src="modules/tools.js?v=170-noshadow2"></script>
+  <script src="modules/vm.js?v=13"></script>
+  <script src="modules/walios-monitor.js?v=5"></script>
+  <script src="modules/walios-x11.js?v=2"></script>
+  <script src="modules/walios-display.js?v=2"></script>
+  <script src="modules/screenshot.js?v=13"></script>
+  <script src="modules/page-driver.js?v=3"></script>
+  <script src="modules/opfs.js?v=86-noshadow2"></script>
+  <script src="modules/files-modal.js?v=8-noidx"></script>
+  <script src="modules/html-editor.js?v=21"></script>
+  <script src="modules/file-viewer.js?v=71-noshadow"></script>
+  <script src="modules/system-prompt.js?v=37"></script>
+  <script src="modules/auto-title.js?v=17"></script>
+  <script src="modules/memory.js?v=74-noidx"></script>
+  <script src="modules/secrets-scan.js?v=11"></script>
+  <script src="modules/secrets.js?v=14-noidx"></script>
+  <script src="modules/memory-doctor.js?v=18-noidx"></script>
+  <script src="modules/use-grader.js?v=3"></script>
+  <script src="modules/memory-telemetry.js?v=1"></script>
+  <script src="modules/memory-reflect.js?v=5"></script>
+  <script src="modules/libreoffice.js?v=42-lean-tools"></script>
+  <script type="module" src="modules/mobile.js?v=5"></script>
+  <script src="modules/augmentations.js?v=24"></script>
+  <script type="module" src="modules/conversations.js?v=854-noshadow2"></script>
+</head>
+<body>
+<!-- Device-switch splash: first paint so a sync-on-reload never janks the chat.
+     Removed instantly by the inline script below when no sync provider is connected;
+     the provider keeps it visible + wires progress only when the cursor delta
+     confirms another device made changes. -->
+<div id="deviceSyncSplash">
+  <div class="splash-grid"></div>
+  <div class="splash-glow"></div>
+  <div class="splash-content">
+    <div class="splash-icon-ring">
+      <div class="ring-outer"></div>
+      <div class="ring-inner"></div>
+      <span class="ring-emoji"><svg class="ring-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" shape-rendering="geometricPrecision" text-rendering="geometricPrecision" fill="currentColor" stroke="currentColor">
+        <ellipse rx="50" ry="50" transform="matrix(0.112215 0 0 0.112215 27.110750 9.013440)" fill="currentColor" stroke="currentColor" stroke-width="0"></ellipse>
+          <ellipse rx="50" ry="50" transform="matrix(0.112215 0 0 0.112215 12.889250 30.986560)" fill="currentColor" stroke="currentColor" stroke-width="0"></ellipse>
+          <line x1="-25" y1="0" x2="25" y2="0" transform="matrix(-0.261472 0.406229 0.840873 0.541233 19.481456 20.866512)" fill="currentColor" stroke="currentColor"></line>
+          <line x1="-25" y1="0" x2="25" y2="0" transform="matrix(-0.261472 0.406229 0.840873 0.541233 22.500000 20.866512)" fill="currentColor" stroke="currentColor"></line>
+          <line x1="-25" y1="0" x2="25" y2="0" transform="matrix(-0.261472 0.406229 0.840873 0.541233 16.481456 20.866512)" fill="currentColor" stroke="currentColor"></line>
+              </svg></span>
+    </div>
+    <div class="splash-brand"><span class="bracket">[</span>sandpie<span class="bracket">]</span></div>
+    <div class="splash-tagline">Synchronizing</div>
+    <div class="splash-progress">
+      <div class="splash-progress-track"><div id="spProgFill" class="splash-progress-fill"></div></div>
+      <div id="spProgLabel" class="splash-progress-label"><span></span><span></span></div>
+    </div>
+  </div>
+</div>
+<script>
+  // Synchronous pre-paint decision. The cursor delta itself is async (a cloud
+  // call), so we can't know it here — but two cheap signals cover the common
+  // cases (read from the provider-neutral keys every sync provider mirrors:
+  // core.js SYNC_GATE_KEYS):
+  //   1. No sync provider connected   →’ never splash.
+  //   2. Last sync < 60s ago          →’ this is a casual refresh; a delta that
+  //      small is vanishingly unlikely, drop the splash and let sync run in
+  //      the background.
+  // A stale timestamp (device switch, first load) keeps the splash — the first
+  // sync's cursor check then decides: delta →’ stay + progress, none →’ removed
+  // instantly (see _hideSyncSplash(/*instant*/true)).
+  var RECENT_SYNC_MS = 300000;   // 5 min: treat a casual refresh as no device-switch and skip the splash
+  // A pre-reload flush (Sandpie.reload) pushes our work and reads the cursor right
+  // before this load. It is not a full sync, so it does NOT touch the last-sync
+  // timestamp — it records its own, and a very short window is enough because the
+  // reload follows it immediately.
+  var RECENT_FLUSH_MS = 30000;
+  var lastSync = parseInt(localStorage.getItem('sandpie-sync-last-ts') || localStorage.getItem('dbxfull-last-sync-ts') || '0', 10);
+  var lastFlush = parseInt(localStorage.getItem('sandpie-sync-flush-ts') || localStorage.getItem('dbxfull-flush-ts') || '0', 10);
+  // 'sandpie-sync-connected' = the connected provider's id; the second read covers the
+  // first load after a provider started mirroring it (legacy per-provider key).
+  var hasTokens = !!(localStorage.getItem('sandpie-sync-connected') || localStorage.getItem('dbxfull-tokens'));
+  var age = lastSync ? (Date.now() - lastSync) : Infinity;
+  var flushAge = lastFlush ? (Date.now() - lastFlush) : Infinity;
+  // Report this gate's inputs: the sync provider logs the cursor gate separately, and when
+  // the splash appears "even though it just synced" it is one of these.
+  if (localStorage.getItem('sandpie-splash-log') === '1') console.log('[splash] pre-paint gate — sync provider connected: ' + hasTokens
+    + ' | last successful sync: ' + (lastSync ? (Math.round(age / 1000) + 's ago ('
+        + new Date(lastSync).toLocaleTimeString() + ')') : 'never (no timestamp stored)')
+    + ' | pre-reload flush: ' + (lastFlush ? (Math.round(flushAge / 1000) + 's ago') : 'never')
+    + ' | thresholds: ' + (RECENT_SYNC_MS / 1000) + 's sync / ' + (RECENT_FLUSH_MS / 1000) + 's flush');
+  if (!hasTokens || age < RECENT_SYNC_MS || flushAge < RECENT_FLUSH_MS) {
+    if (localStorage.getItem('sandpie-splash-log') === '1') console.log('[splash] pre-paint: REMOVED ('
+      + (!hasTokens ? 'no sync provider connected' : (age < RECENT_SYNC_MS ? 'synced recently' : 'flushed just before this reload')) + ')');
+    var sp = document.getElementById('deviceSyncSplash');
+    if (sp) sp.parentNode.removeChild(sp);
+  } else {
+    if (localStorage.getItem('sandpie-splash-log') === '1') console.log('[splash] pre-paint: KEPT — the cursor delta will decide (watch for the next [splash] lines)');
+  }
+</script>
+<header class="mobile-header">
+  <a class="brand" href="https://sandpie.app/landing" target="_blank" rel="noopener" title="sandpie.app"><span class="bracket">[</span><span class="name">sandpie</span><span class="bracket">]</span></a>
+  <span style="display:flex; align-items:center; gap:0.4rem; margin-left:auto;">
+<!-- Reconciled mobile header: Search / Files / Apps / Settings and the
+      theme toggle moved into the drawer (same .au-* anatomy as the desktop
+      sidebar). The header keeps brand + New chat + hamburger only. -->
+    <button class="files-open-btn new-chat-chip" id="newChatBtn" onclick="newConversation()" title="New chat">
+      <span class="material-symbols-outlined">edit_square</span><span class="chip-lbl">New chat</span>
+    </button>
+    <button class="sidebar-collapse-btn" onclick="isMobileViewport() ? toggleSidebar() : toggleSidebarCollapse()" title="Toggle sidebar" aria-label="Toggle sidebar"><span class="material-symbols-outlined">menu</span><span class="sp-badge" hidden></span></button>
+  </span>
+</header>
+<div class="backdrop" onclick="toggleSidebar()"></div>
+<div class="sidebar-rail" id="sidebarRail">
+  <a class="rail-mark" href="https://sandpie.app/landing" target="_blank" rel="noopener" title="sandpie.app" aria-hidden="true">[s]</a>
+  <button class="rail-btn" onclick="isMobileViewport() ? toggleSidebar() : toggleSidebarCollapse()" title="Toggle chat list">
+    <span class="material-symbols-outlined">menu</span>
+    <span class="sp-badge" hidden></span>
+  </button>
+  <!-- Aurora only (CSS .au-only): Search in the collapsed rail opens the panel and focuses the box. -->
+  <button class="rail-btn au-only" id="railSearchBtn" title="Search chats">
+    <span class="material-symbols-outlined">search</span>
+  </button>
+  <button class="rail-btn" id="railNewChatBtn" onclick="newConversation()" title="New chat">
+    <span class="material-symbols-outlined">edit_square</span>
+  </button>
+  <button class="rail-btn" onclick="SandpieFilesModal.open()" title="Files">
+    <span class="material-symbols-outlined">folder</span>
+  </button>
+  <button class="rail-btn" id="railAppsBtn" onclick="SandpieAppsModal.open()" title="Apps">
+    <span class="material-symbols-outlined">apps</span>
+  </button>
+  <button class="rail-btn theme-mode-btn" onclick="toggleThemeMode()" title="Toggle dark / light">
+    <span class="material-symbols-outlined">dark_mode</span>
+  </button>
+  <div id="railIdentity" class="rail-id-btn" onclick="SandpieSettings.open()" title="Settings"><svg class="sb-avatar-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" shape-rendering="geometricPrecision" text-rendering="geometricPrecision" fill="currentColor" stroke="currentColor"><g transform="translate(-39.070862 -142.138739)"><ellipse rx="50" ry="50" transform="matrix(.112215 0 0 0.112215 66.181612 150.285667)" fill="currentColor" stroke="currentColor" stroke-width="0"></ellipse><ellipse rx="50" ry="50" transform="matrix(.112215 0 0 0.112215 51.960112 172.258787)" fill="currentColor" stroke="currentColor" stroke-width="0"></ellipse><line x1="-25" y1="0" x2="25" y2="0" transform="matrix(-.261472 0.406229 0.840873 0.541233 58.552318 162.138739)" fill="currentColor" stroke="currentColor"></line><line x1="-25" y1="0" x2="25" y2="0" transform="matrix(-.261472 0.406229 0.840873 0.541233 61.570862 162.138739)" fill="currentColor" stroke="currentColor"></line><line x1="-25" y1="0" x2="25" y2="0" transform="matrix(-.261472 0.406229 0.840873 0.541233 55.552318 162.138739)" fill="currentColor" stroke="currentColor"></line></g></svg></div>
+</div>
+<aside>
+  <!-- Aurora only (CSS .au-only, desktop): the panel's own header and nav. The
+       other themes and the mobile drawer never show these. Search filters the
+       chat list by title on this device (no server). -->
+  <div class="au-top au-only">
+    <a class="au-mark" href="https://sandpie.app/landing" target="_blank" rel="noopener" title="sandpie.app" data-no-i18n><i>[</i>sandpie<i>]</i></a>
+    <button type="button" class="au-hide" onclick="toggleSidebarCollapse()" title="Hide sidebar" aria-label="Hide sidebar"><span class="material-symbols-outlined">dock_to_right</span></button>
+  </div>
+  <nav class="au-nav au-only" aria-label="Main">
+    <button type="button" class="au-row au-search" onclick="SandpieSearchModal.open()" title="Search chats (Ctrl+K)"><span class="material-symbols-outlined">search</span><span class="au-lbl">Search</span><kbd>Ctrl K</kbd></button>
+    <button type="button" class="au-row" onclick="newConversation()" title="New chat (Ctrl+M)"><span class="material-symbols-outlined">edit_square</span><span class="au-lbl">New chat</span><kbd>Ctrl M</kbd></button>
+    <button type="button" class="au-row" onclick="SandpieFilesModal.open()" title="Files"><span class="material-symbols-outlined">folder</span><span class="au-lbl">Files</span></button>
+    <button type="button" class="au-row" onclick="SandpieAppsModal.open()" title="Apps"><span class="material-symbols-outlined">apps</span><span class="au-lbl">Apps</span></button>
+  </nav>
+  <div class="sidebar-header">
+    <span class="sp-panel-title">Chats</span>
+    <span class="sp-panel-count" id="convCount"></span>
+    <span class="sort-toggle" id="convSortToggle" role="group" aria-label="Sort chats">
+      <button id="sortTimeBtn" class="sort-btn" title="Sort by time" aria-label="Sort by time">
+        <span class="material-symbols-outlined">schedule</span>
+      </button>
+      <button id="sortProjBtn" class="sort-btn" title="Sort by project" aria-label="Sort by project">
+        <span class="material-symbols-outlined">work</span>
+      </button>
+    </span>
+  </div>
+  <div id="convSection">
+    <ul class="fs-list conv-list" id="convList"></ul>
+  </div>
+
+  <!-- Files moved to a modal: header folder button opens SandpieFilesModal (modules/files-modal.js). -->
+
+  <div class="au-foot au-only">
+    <button type="button" class="au-row au-me" onclick="SandpieSettings.open()" title="Settings"><svg class="sb-avatar-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" shape-rendering="geometricPrecision" text-rendering="geometricPrecision" fill="currentColor" stroke="currentColor"><g transform="translate(-39.070862 -142.138739)"><ellipse rx="50" ry="50" transform="matrix(.112215 0 0 0.112215 66.181612 150.285667)" fill="currentColor" stroke="currentColor" stroke-width="0"></ellipse><ellipse rx="50" ry="50" transform="matrix(.112215 0 0 0.112215 51.960112 172.258787)" fill="currentColor" stroke="currentColor" stroke-width="0"></ellipse><line x1="-25" y1="0" x2="25" y2="0" transform="matrix(-.261472 0.406229 0.840873 0.541233 58.552318 162.138739)" fill="currentColor" stroke="currentColor"></line><line x1="-25" y1="0" x2="25" y2="0" transform="matrix(-.261472 0.406229 0.840873 0.541233 61.570862 162.138739)" fill="currentColor" stroke="currentColor"></line><line x1="-25" y1="0" x2="25" y2="0" transform="matrix(-.261472 0.406229 0.840873 0.541233 55.552318 162.138739)" fill="currentColor" stroke="currentColor"></line></g></svg><span class="au-lbl">Settings</span></button>
+    <button type="button" class="au-row theme-mode-btn au-foot-theme" onclick="toggleThemeMode()" title="Toggle dark / light"><span class="material-symbols-outlined">dark_mode</span><span class="au-lbl">Dark</span></button>
+  </div>
+</aside>
+<div class="sidebar-resize-handle" id="sidebarResizeHandle"></div>
+<main>
+
+  <div id="messagesWrap">
+    <div id="messages">
+      <div class="pane-titlebar">
+        <span class="pt-title"></span>
+        <button class="artifact-icon-btn" title="Start a new chat">✕</button>
+      </div>
+      <!-- Home anchor. The pinned-app grid now renders inside the Apps launcher
+           modal (apps-modal.js); this stays as the (empty) welcome slot that the
+           home-leave / _placeHome plumbing in conversations.js still targets. -->
+      <div id="homeCenter">
+      </div>
+      <!-- Command output panel — MUST stay inside #messages, immediately above the
+           composer. It used to be a <main> child (back when the composer was one
+           too); now that the composer lives in the pane, a <main> child renders
+           BELOW it. Different flex container, so no CSS order can fix it. -->
+      <div id="commandOutput" class="cmd-output" style="display:none;">
+        <div class="cmd-header">
+          <span class="cmd-prompt">>>></span>
+          <button class="cmd-close" type="button" onclick="SandpieCommandView.hide()">x</button>
+        </div>
+        <pre class="cmd-body"></pre>
+      </div>
+      <div class="msg-timer-slot" id="msgTimerMain"><div class="msg-timer"></div></div>
+      <form class="composer" onsubmit="event.preventDefault(); handleSubmit('main')">
+        <input type="file" id="imageInput" class="attach-input" multiple style="display:none" >
+        <div id="imagePreview" class="image-preview" style="display:none"></div>
+        <div class="input-wrap">
+          <textarea id="input" placeholder="Ask sandpie…" rows="1" autocomplete="off"></textarea>
+          <div class="input-bar">
+            <button type="button" id="attachBtn" class="attach-btn" onclick="$('imageInput').click()" title="Attach file">+</button>
+            <div id="modelPicker" class="model-picker"></div>
+            <button type="button" id="sendBtn" class="send-btn" onclick="handleButtonClick('main')" title="Send"><span class="ic-play"></span></button>
+          </div>
+        </div>
+      </form>
+    </div>
+    <div id="sideResizer"></div>
+    <div id="messagesSide">
+      <div class="pane-titlebar">
+        <span class="pt-title"></span>
+        <button class="artifact-icon-btn" title="Close side panel">✕</button>
+      </div>
+      <div id="artifactPanelHeader">
+        <span id="artifactPanelTitle"></span>
+        <span style="display:flex;gap:4px;align-items:center;">
+          <a id="artifactOpenLink" class="artifact-icon-btn" target="_blank" title="Open in new tab">→—</a>
+          <button id="artifactPanelClose" class="artifact-icon-btn" title="Close panel" onclick="closeArtifactPanel()">✕</button>
+        </span>
+      </div>
+      <iframe id="artifactPanelFrame" src="about:blank"></iframe>
+      <div class="msg-timer-slot" id="msgTimerSide"><div class="msg-timer"></div></div>
+      <form class="composer composer-side" onsubmit="event.preventDefault(); handleSubmit('side')">
+        <input type="file" id="imageInputSide" class="attach-input" multiple style="display:none" >
+        <div id="imagePreviewSide" class="image-preview" style="display:none"></div>
+        <div class="input-wrap">
+          <textarea id="inputSide" placeholder="Ask sandpie…" rows="1" autocomplete="off"></textarea>
+          <div class="input-bar">
+            <button type="button" id="attachBtnSide" class="attach-btn" onclick="$('imageInputSide').click()" title="Attach file">+</button>
+            <div id="modelPickerSide" class="model-picker"></div>
+            <button type="button" id="sendBtnSide" class="send-btn" onclick="handleButtonClick('side')" title="Send"><span class="ic-play"></span></button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+</main>
+
+<!-- Settings modal — a top-level overlay (direct child of <body>). MUST stay
+     outside <aside>: a theme can give the sidebar a backdrop-filter, which
+     would otherwise become the containing block for this position:fixed modal
+     and trap it inside the sidebar. -->
+<div id="settingsModal" class="modal" style="display:none;">
+  <div class="modal-backdrop" onclick="SandpieSettings.close()"></div>
+  <div class="modal-content" style="max-width:680px; width:90%; max-height:80vh; display:flex; flex-direction:column; padding:0; overflow:hidden;">
+    <div style="display:flex; align-items:center; justify-content:space-between; padding:0.85rem 1.05rem; border-bottom:1px solid var(--sp-border);">
+      <h3 style="margin:0; font-size:1rem;">Settings</h3>
+      <button class="ghost" onclick="SandpieSettings.close()" title="Close (Esc)" style="font-size:1rem; line-height:1; padding:0.15rem 0.5rem;">✕</button>
+    </div>
+    <div style="display:flex; min-height:240px; flex:1; overflow:hidden;">
+      <nav id="settingsNav" style="flex:0 0 150px; border-right:1px solid var(--sp-border); padding:0.6rem; display:flex; flex-direction:column; gap:0.25rem; overflow-y:auto;"></nav>
+      <div id="settingsPanels" style="flex:1; padding:1rem 1.1rem; overflow-y:auto;"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Unified search — a direct body child so backdrop-filtered sidebars cannot
+     trap this fixed overlay. All sources run together; chat title/content hits
+     merge by conversation id in modules/search-modal.js. -->
+<div id="searchModal" class="modal" style="display:none;">
+  <div class="modal-backdrop" onclick="SandpieSearchModal.close()"></div>
+  <div class="modal-content search-modal-content" role="dialog" aria-modal="true" aria-label="Search everywhere">
+    <div class="sm-srow">
+      <svg class="sm-mag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input type="text" id="searchInput" placeholder="Search chats, files, settings, memories…" aria-label="Search everywhere" aria-controls="searchResults" aria-autocomplete="list" autocomplete="off" spellcheck="false">
+      <button class="ghost" onclick="SandpieSearchModal.close()" title="Close (Esc)" aria-label="Close search" style="font-size:1rem; line-height:1; padding:0.15rem 0.5rem;">✕</button>
+    </div>
+    <div class="sm-empty" id="searchEmpty">Search everything at once.</div>
+    <div class="sm-results" id="searchResults" role="listbox" aria-label="Search results" hidden>
+      <section class="sm-section" id="smSectionchats" aria-labelledby="smHeadingchats"><div class="sm-group" id="smHeadingchats"><span>Chats</span><span class="sm-group-state"></span></div><div class="sm-rows" role="group" aria-label="Chats results"></div><button type="button" class="sm-more" data-source="chats" aria-expanded="false" hidden></button></section>
+      <section class="sm-section" id="smSectionfiles" aria-labelledby="smHeadingfiles"><div class="sm-group" id="smHeadingfiles"><span>Files</span><span class="sm-group-state"></span></div><div class="sm-rows" role="group" aria-label="Files results"></div><button type="button" class="sm-more" data-source="files" aria-expanded="false" hidden></button></section>
+      <section class="sm-section" id="smSectionmemories" aria-labelledby="smHeadingmemories"><div class="sm-group" id="smHeadingmemories"><span>Memories</span><span class="sm-group-state"></span></div><div class="sm-rows" role="group" aria-label="Memories results"></div><button type="button" class="sm-more" data-source="memories" aria-expanded="false" hidden></button></section>
+      <section class="sm-section" id="smSectionsettings" aria-labelledby="smHeadingsettings"><div class="sm-group" id="smHeadingsettings"><span>Settings</span><span class="sm-group-state"></span></div><div class="sm-rows" role="group" aria-label="Settings results"></div><button type="button" class="sm-more" data-source="settings" aria-expanded="false" hidden></button></section>
+    </div>
+    <span class="sm-sr-only" id="searchAnnounce" aria-live="polite"></span>
+  </div>
+</div>
+  <script type="module" src="modules/context.js?v=31-noidx"></script>
+  <script src="modules/sharing.js?v=120-shallow"></script>
+  <script src="modules/ocr.js?v=2"></script>
+  <script src="modules/diagram.js?v=5"></script>
+  <script src="modules/fonts.js?v=12"></script>
+  <script src="modules/scrollbar.js?v=11"></script>
+  <script type="module" src="modules/artifacts.js?v=44-iso"></script>
+  </body>
+</html>
+
+
