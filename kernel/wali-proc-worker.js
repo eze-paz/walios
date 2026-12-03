@@ -1,4 +1,5 @@
 // One walios process, running on its own thread.
+Error.stackTraceLimit = 40;   // traps: enough frames to see past libc (free -> get_meta -> a_crash)
 //
 // This is the guest half of the worker-per-process model. The kernel (wali-worker.js)
 // keeps every syscall implementation, the VFS, the process table and the ptys; this file
@@ -761,7 +762,7 @@ function drive(thread) {
     }
   } catch (e) {
     if (e instanceof ProcExit) code = e.code;
-    else { code = 139; self.postMessage({ t: 'trap', error: errText(e).slice(0, 400) }); }
+    else { code = 139; self.postMessage({ t: 'trap', error: errText(e).slice(0, 4000) }); }
   }
   finish(code);
 }

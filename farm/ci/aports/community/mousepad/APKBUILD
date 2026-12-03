@@ -18,7 +18,7 @@ source="https://archive.xfce.org/src/apps/mousepad/${pkgver%.*}/mousepad-$pkgver
 prepare() {
 	default_prepare
 	# the GResource object lives in static libmousepad: keep it in the mousepad executable
-	sed -i "s/^  link_with: \[\$/  link_args: ['-Wl,--undefined=mousepad_resources_get_resource', '-Wl,--export-if-defined=mousepad_resources_get_resource'], link_with: [/" mousepad/meson.build
+	sed -i "s/^  link_with: \[\$/  link_args: ['-Wl,--undefined=mousepad_get_resource', '-Wl,--export-if-defined=mousepad_get_resource'], link_with: [/" mousepad/meson.build
 	grep -n "link_args" mousepad/meson.build >&2
 }
 
