@@ -29,7 +29,7 @@ const OUT = path.resolve(arg('out', 'x11-root.png')), ENGINE = arg('engine', 'co
 
 const getJson = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' HTTP ' + r.status); return r.json(); };
 const idxs = [];
-for (const u of [arg('index'), arg('base')].filter(Boolean)) idxs.push({ url: u, idx: await getJson(u) });
+for (const u of [...(arg('index') || '').split(','), arg('base')].filter(Boolean)) idxs.push({ url: u, idx: await getJson(u) });
 // pkg -> { url of its file, kind, smoke }
 const find = (pkg) => { for (const { url, idx } of idxs) { const r = idx.packages[pkg]; if (r && r.file && r.status !== 'fail') return { ...r, href: new URL(r.file, url).href }; } return null; };
 const loc = (href) => path.join(CACHE, href.replace(/^https?:\/\//, '').replace(/[\/\\:?]/g, '__'));
