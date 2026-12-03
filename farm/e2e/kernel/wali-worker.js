@@ -3460,6 +3460,21 @@ function postSignal(P, sig) {
   if ((!h || !h.ptr) && SIG_DFL_IGNORE.has(sig)) return;       // default-ignore
   P.sig.pending.add(sig);
   const w = P.sig.waiters; P.sig.waiters = []; for (const f of w) f('sig');
+  // A signal whose action is to kill (SIGKILL, or a default-terminate one with no handler)
+  // is otherwise only acted on at the target's next syscall. A process spinning in pure
+  // computation (node's `for(;;){}`, a JS-heavy test) never makes one, so `timeout`'s
+  // SIGTERM -- even kill -9 -- never landed. On Linux it does: end it from outside.
+  // The grace lets a process that is in or near a syscall die through the normal path.
+  const fatal = sig === SIG.KILL || (!(h && isSigHandler(h.ptr)) && !SIG_STOPPERS.has(sig));
+  if (fatal && !P._inproc) setTimeout(() => {
+    if (procs.get(P.pid) !== P || !P._main || !P.sig.pending.has(sig)) return;
+    if (sig !== SIG.KILL && ((P.sig.mask >> BigInt(sig - 1)) & 1n)) return;   // blocked stays pending
+    const h2 = P.sig.handlers.get(sig);
+    if (sig !== SIG.KILL && h2 && (isSigHandler(h2.ptr) || isSigIgn(h2.ptr))) return;   // handled/ignored meanwhile
+    if (P.inChild && P.inChild()) return;
+    P.sig.pending.delete(sig);
+    P.groupExit(SIGEXIT + sig);
+  }, 200);
 }
 function signalPgrp(pgid, sig) { let n = 0; for (const P of procs.values()) if (P.pgid === pgid) { postSignal(P, sig); n++; } return n; }
 // a child just STOPPED (job control): the parent must learn about it â€” SIGCHLD plus a
@@ -6900,6 +6915,13 @@ class Process {
           Atomics.store(i32, 3, st.exit | 0);
           Atomics.store(i32, 0, KCTL.DIE);
           Atomics.notify(i32, 0);
+          // DIE asks the guest to unwind; a JS guest (node) turns it into an exception that
+          // its own code can catch and swallow, then makes its next syscall as if alive --
+          // `timeout`'s SIGTERM, even kill -9, then never ended it. An exit does not need the
+          // process's cooperation on Linux: if it is not gone shortly, end it from here.
+          if (isMain) { const code = e.code; setTimeout(() => {
+            if (!exited && procs.get(this.pid) === this && Atomics.load(i32, 0) !== KCTL.DONE) this.groupExit(code);
+          }, 300); }
           return;
         }
         post(`[host] pid ${this.pid} syscall ${names[idx]}: ${e.stack || e}\n`, 2); ret = -1n;
