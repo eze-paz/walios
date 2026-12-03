@@ -13,6 +13,15 @@ timeout -k 5 900 node "$H" "$B" ./sse > sse.wasm 2>&1; echo "== sse: blink.wasm 
 echo "   differing ops (blink.wasm):"; diff sse.native sse.wasm | grep '^<' | awk '{print $2}' | sort | uniq -c | sort -rn | head -40 | sed 's/^/   /'
 diff sse.native sse.wasm | grep '^[<>]' | head -n 40 | sed 's/^/   | /'
 
+gcc -O1 -static -o static "$HERE/static.c"
+for mode in native "blink-jit" "blink-jit -m" "blink.wasm"; do
+  echo "== static probe: $mode"
+  case "$mode" in
+    native) ./static ;; "blink-jit") "$J" ./static ;; "blink-jit -m") "$J" -m ./static ;;
+    blink.wasm) timeout -k 5 300 node "$H" "$B" ./static ;;
+  esac 2>&1 | grep -v -E '^[0-9a-f]{12}-|^.\[' | head -n 14 | sed 's/^/   /'
+done
+
 python3 -m pip install -q --break-system-packages --target cp CoolProp 2>&1 | tail -n 1
 export PYTHONPATH="$W/cp"
 python3 "$HERE/cpsteps.py" > cp.native 2>&1
