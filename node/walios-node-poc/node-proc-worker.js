@@ -272,7 +272,10 @@ function finishProcess(code) {
   // -- the {kind:'exit'} to the parent thread and the {t:'exit'} above went missing, so a
   // Worker's 'exit' never fired (test-worker-console-listeners: one of ten hung). The kernel
   // terminates this worker when {t:'exit'} arrives; the close is only the fallback.
-  { const PT = globalThis.__waliosPlatformTimers || globalThis; PT.setTimeout(() => { try { self.close(); } catch (_) {} }, 2000); }
+  // A main process closes at once, as before: lingering, its node loop (sockets, timers) kept
+  // running after the exit and stalled the next processes' network (desktop e2e).
+  if (threadMode) { const PT = globalThis.__waliosPlatformTimers || globalThis; PT.setTimeout(() => { try { self.close(); } catch (_) {} }, 2000); }
+  else { try { self.close(); } catch (_) {} }
 }
 Object.defineProperty(globalThis, '__waliosOnProcExit', { value: (code) => finishProcess(code), writable: true, configurable: true, enumerable: false });
 self.addEventListener('error', (ev) => {

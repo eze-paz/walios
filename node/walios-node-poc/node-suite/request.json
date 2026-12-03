@@ -1,1 +1,1 @@
-{"node": "v22.23.2", "shards": 40, "crypto": "node-crypto-tls-3", "sandpie": "uncommitted ship worktree 2026-12-03", "note": "run 9: kernel 770a6ab: forced worker.terminate, node thread exit report not dropped; finished process syscalls unwind"}
+{"node": "v22.23.2", "shards": 40, "crypto": "node-crypto-tls-3", "sandpie": "uncommitted ship worktree 2026-12-03", "note": "run 10: deployed state (kernel 06f756f, sandpie 7486fd83): main process closes its worker at once"}
