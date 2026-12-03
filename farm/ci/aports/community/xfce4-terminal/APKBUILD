@@ -18,7 +18,7 @@ prepare() {
 	# 1.2.0 frees two layer-shell idle sources in finalize() outside its HAVE_GTK_LAYER_SHELL guard:
 	# keep the two ids in the struct for any build
 	sed -i '/^  guint monitor_removed_idle_id;$/{n;/^#endif$/d;}' terminal/terminal-window-dropdown.c
-	sed -i '/^  gboolean move_to_active;$/a #endif' terminal/terminal-window-dropdown.c
+	sed -i '/^  GdkMonitor \*monitor;$/{n;s/^  gboolean move_to_active;$/&\n#endif/;}' terminal/terminal-window-dropdown.c
 	grep -n -B3 -A3 'monitor_removed_idle_id;' terminal/terminal-window-dropdown.c | head -12 >&2
 }
 
