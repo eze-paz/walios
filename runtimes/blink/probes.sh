@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Phase 1 correctness probes. sse.c bit-exact SSE/SSE3/SSSE3 results and CoolProp step by step,
+# natively vs native Blink (JIT) vs blink.wasm (sse only). Prints a count of differing lines
+# per operation and the first differing lines.
+#   probes.sh <blink.wasm> <host.js> <blink-native-jit>
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd); B=$(realpath "$1"); H=$(realpath "$2"); J=$(realpath "$3")
+W=$(mktemp -d); cd "$W"
+gcc -O1 -msse3 -mssse3 -o sse "$HERE/sse.c" -lm
+./sse > sse.native
+"$J" ./sse > sse.jit 2>&1; echo "== sse: native lines=$(wc -l < sse.native) blink-jit differing=$(diff sse.native sse.jit | grep -c '^<')"
+timeout -k 5 900 node "$H" "$B" ./sse > sse.wasm 2>&1; echo "== sse: blink.wasm differing=$(diff sse.native sse.wasm | grep -c '^<')"
+echo "   differing ops (blink.wasm):"; diff sse.native sse.wasm | grep '^<' | awk '{print $2}' | sort | uniq -c | sort -rn | head -40 | sed 's/^/   /'
+diff sse.native sse.wasm | grep '^[<>]' | head -n 40 | sed 's/^/   | /'
+
+python3 -m pip install -q --break-system-packages --target cp CoolProp 2>&1 | tail -n 1
+export PYTHONPATH="$W/cp"
+python3 "$HERE/cpsteps.py" > cp.native 2>&1
+s=$(date +%s); timeout -k 5 1200 "$J" /usr/bin/python3 "$HERE/cpsteps.py" > cp.jit 2>&1; echo "== CoolProp steps under blink-jit: $(( $(date +%s) - s ))s"
+diff cp.native cp.jit | sed 's/^/   | /'
+echo "   (native:)"; sed 's/^/   . /' cp.native
+true
