@@ -5004,6 +5004,8 @@ class Process {
         // An open RAM file: stat THE FILE, not its path -- renamed or unlinked since, the path
         // names something else or nothing (an unlinked file reports st_nlink 0).
         if (h.file && !h.dir && h.file.br === undefined && !isProcPath(h.path || '')) { S.putStat(a[1], fileStatObj(h.file)); return 0n; }
+        // no path: an anonymous inode (eventfd, epoll, timerfd, inotify, signalfd) -- Linux says mode 0600, no type
+        if (typeof h.path !== 'string') { S.putStat(a[1], { size: 0, mode: 0o600 }); return 0n; }
         return S.statPath(h.path, a[1]); }
       case 'stat': case 'lstat': { const p = S.atPath(-100, S.cstr(a[0])); let m;
         if (p === '/dev/ptmx') { S.putStat(a[1], ptyStatObj(0, true)); return 0n; }

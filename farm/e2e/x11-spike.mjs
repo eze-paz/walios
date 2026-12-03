@@ -42,7 +42,7 @@ async function fetchTo(href) {
 }
 
 // Programs: name on PATH -> package. Data: tars mounted at /.
-const PROGS = { Xvfb: 'xorg-server', xkbcomp: 'xkbcomp', xdpyinfo: 'xdpyinfo', xwd: 'xwd', xeyes: 'xeyes', xclock: 'xclock', xterm: 'xterm', xauth: 'xauth', wish: 'tk', tclsh: 'tcl', jwm: 'jwm', xprop: 'xprop', xwininfo: 'xwininfo', xsetroot: 'xsetroot' };
+const PROGS = { Xvfb: 'xorg-server', xkbcomp: 'xkbcomp', xdpyinfo: 'xdpyinfo', xwd: 'xwd', xeyes: 'xeyes', xclock: 'xclock', xterm: 'xterm', xauth: 'xauth', wish: 'tk', tclsh: 'tcl', jwm: 'jwm', xprop: 'xprop', xwininfo: 'xwininfo', xsetroot: 'xsetroot', xdo: 'xdo' };
 const DATA = ['xkeyboard-config', 'font-misc-misc', 'font-cursor-misc', 'font-dejavu'];
 const manifest = {}, tars = [], files = {};
 // --local Xvfb=/path/xorg-server.wasm,xwd=/path/xwd.wasm: a build artifact instead of an index's file
