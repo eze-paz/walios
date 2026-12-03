@@ -2091,6 +2091,32 @@ const zombies = new Map();
 const KSTART = Date.now();                    // kernel boot (uptime, process start times)
 const isProcPath = (p) => p === '/proc' || p.startsWith('/proc/');
 const PROC_PID_FILES = ['cmdline', 'comm', 'environ', 'mountinfo', 'mounts', 'stat', 'statm', 'status'];
+// Fork's memory copy, page-sparse. A busybox shell's memory is mostly zero: the reserved stack
+// area below its data (~8 MB, only its top used), the data, then a heap chunk that can sit
+// several MB higher. Copying [0, high-water) moved 10-35 MB per fork to carry ~0.6 MB of
+// state (2026-12-03, OPFS rig: 70-83% of a spawn loop's time). Now: copy the source pages
+// that hold anything, and clear the destination pages that still hold something (a
+// reincarnated worker's previous life) where the source is zero. Same result as
+// fill(0) + set(src[0..hw)), byte for byte.
+function forkCopyPages(dst8, src8, hw) {
+  const s32 = new Int32Array(src8.buffer, src8.byteOffset, src8.length >>> 2);
+  const d32 = new Int32Array(dst8.buffer, dst8.byteOffset, dst8.length >>> 2);
+  const W = PAGE >>> 2;
+  // 8 words per step, OR-accumulated: 1.7x the plain loop's speed on all-zero pages (node 24).
+  const pageNZ = (a32, w0) => { const e = Math.min(w0 + W, a32.length);
+    let i = w0; for (const e8 = e - 7; i < e8; i += 8) if (a32[i] | a32[i + 1] | a32[i + 2] | a32[i + 3] | a32[i + 4] | a32[i + 5] | a32[i + 6] | a32[i + 7]) return true;
+    for (; i < e; i++) if (a32[i]) return true; return false; };
+  let dhw = dst8.length;                         // the destination's own high-water (top-down, cheap)
+  for (let a = Math.floor((dst8.length - 1) / PAGE) * PAGE; a >= 0; a -= PAGE) { if (pageNZ(d32, a >>> 2)) break; dhw = a; }
+  const end = Math.max(hw, dhw);
+  let run = -1;
+  for (let a = 0; a < end; a += PAGE) {
+    if (a < hw && pageNZ(s32, a >>> 2)) { if (run < 0) run = a; continue; }
+    if (run >= 0) { dst8.set(src8.subarray(run, a), run); run = -1; }
+    if (a < dhw && pageNZ(d32, a >>> 2)) dst8.fill(0, a, Math.min(a + PAGE, dst8.length));
+  }
+  if (run >= 0) dst8.set(src8.subarray(run, hw), run);
+}
 const PROC_FILES = ['cpuinfo', 'loadavg', 'meminfo', 'mounts', 'stat', 'uptime', 'version'];
 const procComm = (P) => P.comm || String((P.argv && P.argv[0]) || '?').split('/').pop().slice(0, 15);   // comm: prctl(PR_SET_NAME)
 // The CPU count is what sched_getaffinity reports (1), so nproc, os.cpu_count() and
@@ -6757,8 +6783,7 @@ class Process {
         hw = a;
       }
       const dst8 = new Uint8Array(this.memory.buffer);
-      if (recw) dst8.fill(0);   // a reincarnated worker carries its previous life in memory
-      dst8.set(src.subarray(0, hw));
+      forkCopyPages(dst8, src, hw);
       if (opts.onForkReady) opts.onForkReady();
       w.postMessage({ t: 'rewind', asyncifyBuf: opts.asyncifyBuf, sp: opts.sp, tls: opts.tls, thread: opts.thread || null });
     } else if (pick) {
