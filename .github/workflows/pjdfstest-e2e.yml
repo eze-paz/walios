@@ -23,6 +23,10 @@ jobs:
         with: { node-version: 22 }
       - name: Install Playwright + Chromium
         run: npm i playwright && npx playwright install --with-deps chromium
+      - name: Fetch the served rootfs (out-of-band artifact, not in git)
+        run: |
+          curl -fsSL -o browser/rootfs.tar.gz "https://sandpie.app/walios/rootfs.tar.gz?v=$GITHUB_RUN_ID"
+          ls -la browser/rootfs.tar.gz
       - name: Fast probe (chflags chmod) - the known wedge region
         run: node tests/walios/e2e-pjdfstest.mjs coi ram
         env: { PJD_SUITES: 'chflags chmod', PJD_OUT: pjd-fast.json }
