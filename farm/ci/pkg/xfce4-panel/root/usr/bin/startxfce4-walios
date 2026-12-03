@@ -1,0 +1,22 @@
+#!/bin/sh
+# walios XFCE session on $DISPLAY: session bus (xfconfd starts on demand), xfwm4, xfce4-panel.
+# G_RESOURCE_OVERLAYS: the static libxfce4ui's GResource is linked in but not registered at
+# run time (open; its dialog .ui ships in /usr/share/walios-res until that is fixed).
+export G_RESOURCE_OVERLAYS="${G_RESOURCE_OVERLAYS:+$G_RESOURCE_OVERLAYS:}/org/xfce/libxfce4ui=/usr/share/walios-res/libxfce4ui"
+export FONTCONFIG_FILE="${FONTCONFIG_FILE:-/etc/fonts/fonts.conf}" DISPLAY="${DISPLAY:-:0}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/share}" XDG_CONFIG_DIRS="${XDG_CONFIG_DIRS:-/etc/xdg}"
+mkdir -p /var/lib/dbus "$XDG_RUNTIME_DIR" "${HOME:-/root}/.config"; chmod 700 "$XDG_RUNTIME_DIR"
+dbus-uuidgen --ensure=/etc/machine-id
+# First run: the panel layout from /etc/xdg (the panel's own first-run path spawns its migrate
+# helper, which is not shipped)
+c="${HOME:-/root}/.config/xfce4/xfconf/xfce-perchannel-xml"
+[ -f "$c/xfce4-panel.xml" ] || { mkdir -p "$c" && cp /etc/xdg/xfce4/panel/default.xml "$c/xfce4-panel.xml"; }
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
+	a="$XDG_RUNTIME_DIR/dbus-addr"; rm -f "$a"
+	dbus-daemon --session --nofork --print-address=1 --address="unix:path=$XDG_RUNTIME_DIR/bus" >"$a" 2>/tmp/xfce-dbus.log &
+	i=0; until [ -s "$a" ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
+	export DBUS_SESSION_BUS_ADDRESS="$(head -1 "$a")"
+fi
+xfwm4 --compositor=off >/tmp/xfwm4.log 2>&1 &
+sleep 2
+exec xfce4-panel --disable-wm-check >/tmp/xfce4-panel.log 2>&1

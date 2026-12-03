@@ -24,7 +24,7 @@ package() {
 	make DESTDIR="$pkgdir" install
 	# static: the GResource object (UI files, registered by a constructor) has no other reference, so
 	# a program linking the .a drops it ("resource ... does not exist"): pull it in from the .pc
-	sed -i 's|^Libs: \(.*\)|Libs: \1 -Wl,--undefined=libxfce4ui_get_resource|' "$pkgdir"/usr/lib/pkgconfig/libxfce4ui-2.pc
+	sed -i 's|^Libs: \(.*\)|Libs: \1 -Wl,--undefined=libxfce4ui_get_resource -Wl,--export-if-defined=libxfce4ui_get_resource|' "$pkgdir"/usr/lib/pkgconfig/libxfce4ui-2.pc
 	grep -q libxfce4ui_get_resource "$pkgdir"/usr/lib/pkgconfig/libxfce4ui-2.pc
 }
 

@@ -24,7 +24,7 @@ package() {
 	DESTDIR="$pkgdir" meson install --no-rebuild -C output
 	# static: the GResource object (UI files, registered by a constructor) has no other reference, so
 	# a program linking the .a drops it ("resource ... does not exist"): pull it in from the .pc
-	sed -i 's|^Libs: \(.*\)|Libs: \1 -Wl,--undefined=libwnck_get_resource|' "$pkgdir"/usr/lib/pkgconfig/libwnck-3.0.pc
+	sed -i 's|^Libs: \(.*\)|Libs: \1 -Wl,--undefined=libwnck_get_resource -Wl,--export-if-defined=libwnck_get_resource|' "$pkgdir"/usr/lib/pkgconfig/libwnck-3.0.pc
 	grep -q libwnck_get_resource "$pkgdir"/usr/lib/pkgconfig/libwnck-3.0.pc
 }
 

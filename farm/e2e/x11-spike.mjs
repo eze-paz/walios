@@ -61,9 +61,9 @@ for (const pkg of DATA) {
   console.log(`data ${pkg} ${r.ver} (${r.kind})`);
 }
 
-// --pkgs a,b: whole farm packages (index kind 'pkg': <pkg>.pkg.tar.gz, programs + etc/ + share/) mounted at /
+// --pkgs a,b: whole farm packages (kind 'pkg': programs + etc/ + share/) or data ('mod') mounted at /
 for (const pkg of (arg('pkgs', '') || '').split(',').filter(Boolean)) {
-  const r = find(pkg); if (!r || r.kind !== 'pkg') { console.log(`missing pkg ${pkg}${r ? ' (kind ' + r.kind + ')' : ''}`); continue; }
+  const r = find(pkg); if (!r || (r.kind !== 'pkg' && r.kind !== 'mod')) { console.log(`missing pkg ${pkg}${r ? ' (kind ' + r.kind + ')' : ''}`); continue; }
   const f = await fetchTo(r.href); const name = '/f/' + path.basename(f); files[name] = f; tars.push([name, '/']);
   console.log(`pkg ${pkg} ${r.ver} (${(fs.statSync(f).size / 1e6).toFixed(1)} MB) bins: ${(r.bins || []).join(' ')}`);
 }
