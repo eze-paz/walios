@@ -1,0 +1,78 @@
+name: bench-python
+
+# The same pure-Python CPU benchmark (bench/python/bench.py) on native CPython, walios and
+# Pyodide, one after another on ONE runner so they share hardware. WebVM (CheerpX) is
+# opt-in: check CheerpX's licence before publishing its numbers.
+# Results: the job summary, and the bench-python-results artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      webvm:
+        description: 'Also run WebVM (CheerpX); its json workload alone takes minutes'
+        type: boolean
+        default: false
+  push:
+    branches: [main, 'bench-*']
+    paths: ['bench/python/**', '.github/workflows/bench-python.yml']
+
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Playwright + Chromium
+        run: |
+          npm i --no-save --no-package-lock playwright@1.49.1
+          npx playwright install --with-deps chromium
+      - name: Runner hardware
+        run: |
+          nproc
+          lscpu | grep -E 'Model name|^CPU\(s\)' || true
+          free -h
+      - name: native
+        run: PYTHON=python node bench/python/run.mjs native 5
+      - name: walios
+        run: node bench/python/run.mjs walios 5
+      - name: pyodide
+        run: node bench/python/run.mjs pyodide 5
+      - name: TabLinux python disk
+        run: |
+          sudo apt-get install -y e2fsprogs >/dev/null
+          git clone --depth 1 https://github.com/eze-paz/TabLinux tablinux
+          python3 tablinux/kernels/mkpydisk.py
+          gzip -c tablinux/kernels/disk-python.img > disk-python.img.gz
+          ls -la disk-python.img.gz
+      - name: tablinux
+        continue-on-error: true
+        run: TABLINUX_DISK=disk-python.img.gz BENCH_TIMEOUT_S=1200 node bench/python/run.mjs tablinux 5
+      - name: v86 image (v86's own Alpine recipe, python3 added)
+        continue-on-error: true
+        run: |
+          git clone --depth 1 https://github.com/copy/v86 v86
+          sed -i 's/^ENV ADDPKGS=.*/ENV ADDPKGS=python3/' v86/tools/docker/alpine/Dockerfile
+          pip install zstandard
+          bash v86/tools/docker/alpine/build.sh
+          npm pack v86@0.5.494 --silent && tar xzf v86-0.5.494.tgz
+          mkdir -p v86/build && cp package/build/libv86.js package/build/v86.wasm v86/build/
+          ls v86/images
+      - name: v86
+        continue-on-error: true
+        run: V86_DIR=v86 V86_VERSION=0.5.494 BENCH_TIMEOUT_S=3000 node bench/python/run.mjs v86 5
+      - name: webvm
+        if: ${{ inputs.webvm }}
+        run: BENCH_TIMEOUT_S=3000 node bench/python/run.mjs webvm 5
+      - name: summary
+        if: always()
+        run: node bench/python/summary.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-python-results
+          path: bench/python/results*

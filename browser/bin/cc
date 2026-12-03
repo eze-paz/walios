@@ -4,7 +4,11 @@
 # WASI has no processes -- so this asks it for the plan (-###) and runs each step here as
 # its own walios process: cc1, then wasm-ld (the same module, dispatching on argv[0]).
 # Both the terminal and the run_walios tool get this file from the shared boot, so a C
-# build behaves the same in both. `clang` itself is the raw driver; use it for -E/-S/-c.
+# build behaves the same in both. This file is also `gcc` and `clang`; the raw driver is
+# `clang-22` (the manifest name: exec resolves a program by basename, so a wrapper called
+# `clang` was never reached and `clang k.c` failed with "no such file"). LLVM's multi-tool
+# dispatch reads `clang-22` as clang, and the driver names itself in its plan, so the
+# cc1 steps it asks for run as `clang-22` too and never come back here.
 #
 # Defaults (unless you pass your own --target): the WALI musl sysroot, the wasm features
 # the kernel expects (shared memory, exceptions, sjlj), -O2, and libc + compiler-rt on a
@@ -34,6 +38,7 @@
 # -- and our LLD is not GNU ld, so the search fell through and configure aborted with "no
 # acceptable ld found in $PATH" while /usr/bin/ld sat there working. A real toolchain driver
 # reports where its tools live; now so does this one.
+case "$1" in -cc1|-cc1as) exec clang-22 "$@" ;; esac   # a frontend invocation: nothing to plan
 for _a in "$@"; do
   case "$_a" in
     -print-prog-name=*)
@@ -60,7 +65,7 @@ ccout=; wantflag=
 NL='
 '
 # assigns $_abs -- NOT an echo, so callers need no subshell
-abs() { case "$1" in /*|'') _abs=$1 ;; *) _abs=$here/$1 ;; esac; }
+abs() { case "$1" in /*|''|-) _abs=$1 ;; *) _abs=$here/$1 ;; esac; }   # `-` is stdin/stdout, not a file
 n=$#; i=0; want=0
 while [ $i -lt $n ]; do
   a=$1; shift; i=$((i+1))
@@ -113,7 +118,7 @@ if [ $hastarget = 0 ]; then
     -nostdlibinc -isystem /sysroot/include -I/opt/wali/include -L/opt/wali/lib -D_GNU_SOURCE \
     -include sys/cdefs.h \
     -O2 -mllvm -wasm-enable-sjlj -fwasm-exceptions -matomics -mbulk-memory -mexception-handling \
-    -L/sysroot/lib -nodefaultlibs -Wl,--shared-memory,--export-memory,--max-memory=2147483648,-z,stack-size=8388608 \
+    -L/sysroot/lib -nodefaultlibs -Wl,--shared-memory,--export-memory,--export-table,--max-memory=2147483648,-z,stack-size=8388608 \
     "$@"
   [ $linking = 1 ] && set -- "$@" -lc /sysroot/lib/libclang_rt.builtins.a
   set -- "$@" -w
@@ -143,7 +148,7 @@ if [ -f "$fn.key" ] && [ -f "$fn.sh" ]; then
 fi
 if [ -z "$ran" ]; then
   plan=/tmp/ccplan.$$
-  clang -### "$@" 2>"$plan"; rc=$?
+  clang-22 -### "$@" 2>"$plan"; rc=$?
   if [ $rc -ne 0 ]; then
     # the driver itself refused (bad flag, missing input): show its complaint, minus the banner
     while IFS= read -r line; do
@@ -173,7 +178,7 @@ if [ -z "$ran" ]; then
       case "$rest" in *'"-o" "'*) ;; *) out=$out$rest; break ;; esac
       pre=${rest%%'"-o" "'*}; post=${rest#*'"-o" "'}
       case "$post" in
-        /*) out=$out$pre'"-o" "' ;;
+        /*|'-"'*) out=$out$pre'"-o" "' ;;   # absolute, or `-` (stdout: `cc -E` used to write a file named -)
         *)  out=$out$pre'"-o" "'$here/ ;;
       esac
       rest=$post
@@ -182,7 +187,7 @@ if [ -z "$ran" ]; then
     steps=$((steps+1))
   done < "$plan"
   rm -f "$plan"
-  if [ $steps = 0 ]; then rm -f "$fn.sh.tmp"; exec clang "$@"; fi   # nothing to spawn (--version, -print-*): the driver did the work
+  if [ $steps = 0 ]; then rm -f "$fn.sh.tmp"; exec clang-22 "$@"; fi   # nothing to spawn (--version, -print-*): the driver did the work
   # .key last: a reader that sees a valid key is guaranteed a complete .sh
   mv "$fn.sh.tmp" "$fn.sh" 2>/dev/null && printf '%s\n' "$key" > "$fn.key" 2>/dev/null
   . "$fn.sh"

@@ -1,0 +1,11 @@
+#!/bin/sh
+# rustc -- the Rust compiler is rustc-wasm (rustc-threads.wasm, 126MB, fetched the first time
+# it runs). This answers `rustc --version` / `rustc -V` without loading it: tools PROBE for
+# rustc that way -- pip runs `rustc --version` (0.5s timeout) for its user-agent whenever
+# rustc is on PATH, so every new conversation's first `pip` started a 126MB download only to
+# kill it. Everything else, -vV included, is the real compiler.
+# Keep the string in step with rustc-threads.wasm (grep -a it for "nightly (").
+case "$*" in
+  --version|-V) echo "rustc 1.99.0-nightly (c4af71034 2026-07-06)"; exit 0 ;;
+esac
+exec rustc-wasm "$@"

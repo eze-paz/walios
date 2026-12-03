@@ -1,46 +1,101 @@
 # walios
 
-**A Linux userland that runs as native WebAssembly in your browser tab.** busybox,
-CPython 3.14 with numpy/pandas/matplotlib, clang 22, make, git, jq, lua, QuickJS and
-OpenSSH are ordinary Linux builds compiled for the
-[WALI](https://github.com/arjunr2/WALI) ABI (`wasm32-unknown-linux-muslwali`); a
-JavaScript kernel in a Web Worker answers their Linux syscalls. There is no CPU
-emulator and no server doing the work: every command is a wasm module, every
-syscall a JS function.
+**A Linux userland that runs as native WebAssembly in your browser tab.** busybox, bash,
+CPython 3.14 with numpy/pandas/matplotlib, node 22, clang 22, git, OpenSSH 10, Go programs,
+X11 apps and ~1,300 Alpine packages are ordinary Linux programs compiled for the
+[WALI](https://github.com/arjunr2/WALI) ABI (`wasm32-unknown-linux-muslwali`). A
+JavaScript kernel in a Web Worker answers their Linux syscalls. There is no CPU emulator
+and no server doing the work: every command is a wasm module, every syscall a JS function.
 
-> **Try it live:** <https://eze-paz.github.io/walios/> — a shell with a persistent
-> home directory (OPFS), Python with C extensions, an in-tab C compiler. The page
-> itself is static; outbound networking (`wget`, `git clone`, `ssh`) needs a
-> WISP relay of your own, see [Networking](#networking-wisp).
+> **Try it live:** <https://eze-paz.github.io/walios/>. You get a shell with a persistent
+> home directory (OPFS), Python with C extensions, node with npm, an in-tab C compiler and
+> `apk add` for the package index. The page is static. Outbound networking (`git clone`,
+> `pip`, `npm`, `ssh`) needs a WISP relay of your own, see [Networking](#networking-wisp).
 
 ```
-walios:/root$ uname -a
-Linux wali 6.1.0-wali #1 WALI-browser wasm32
+walios:/root$ uname -sm
+Linux wasm32
 walios:/root$ python3 -c "import numpy as np; print(np.__version__, np.arange(10).sum())"
-2.5.2 45
+2.5.5 45
+walios:/root$ node -e "console.log(process.version, require('crypto').createHash('sha256').update('x').digest('hex').slice(0,8))"
+v22.23.2 2d711642
+walios:/root$ apk add bash && bash -c 'echo $BASH_VERSION'
+5.3.9(1)-release
 walios:/root$ printf '#include <stdio.h>\nint main(){puts("hello from wasm clang");}' > h.c && cc h.c -o h && ./h
 hello from wasm clang
-walios:/root$ seq 1 100000 | wc -l
-100000
 ```
 
-Measured on the public page in Chromium, cold cache, laptop CPU: prompt in **0.7 s**,
-first `python3` in 5.8 s (9 MB interpreter fetch, 0.14 s instantiate), numpy import
-3.8 s (15 MB bundle mounted on the import miss), first `cc` 3.1 s (75 MB clang
-fetch, 0.5 s instantiate); after that each command starts in tens of milliseconds.
+One cold run on the public page in headless Chromium on a busy laptop, so treat these as
+rough (`scripts/site-smoke.mjs --url`):
+prompt in **5.1 s** including the one-time isolation reload, python3 + numpy import 11.4 s,
+node 5.5 s, `apk add bash` 4.0 s, first `cc` compile and run 15.3 s. Most of that is the
+first download. After it, each command starts in tens of milliseconds.
 
 ---
 
-## Why
+## Why walios exists
 
-Pyodide, v86 and CheerpX each give you one of: real packages, a real OS, or native
-speed. Compiling the userland itself to wasm against a thin Linux syscall interface
-gives all three: the programs are the upstream programs (no per-package porting),
-the OS semantics are Linux (fork, pipes, ptys, signals, permissions), and the code
-runs at wasm speed because nothing is being emulated. A measured comparison from
-this project's history: the same CPython workload runs **~76x faster** here than on
-the RISC-V emulator it replaced ([TabLinux](https://github.com/eze-paz/TabLinux)),
-and at parity with Pyodide once warm.
+We were building AI agents that work in a sandbox inside the user's browser tab, with
+nothing running on a server.
+
+- **Pyodide was the obvious start.** It is fast because Python runs as wasm, with no
+  emulated CPU underneath. Full VMs in the browser (x86 emulators, binary translators)
+  can run anything, but at a fraction of that speed.
+- **Pyodide stops at Python.** An agent needs a shell, processes, git, a compiler, node
+  and whatever command-line tool the task calls for. Pyodide offers Python and a
+  curated set of packages.
+
+walios is the combination: **Linux compiled to wasm, at Pyodide-class speed.** Each
+program is compiled to wasm the way Pyodide compiles CPython, so it runs without an
+emulator. A small kernel gives those programs real Linux processes, files and sockets,
+and a build farm compiles Alpine's package catalog for it.
+
+On the same GitHub runner, the same pure-Python benchmark
+([`bench/python`](bench/python/bench.py)) totals:
+
+| | total (ms, lower is better) | Python | what else runs |
+|---|---:|---|---|
+| native CPython | 275.7 | 3.14.10 | — |
+| Pyodide 314.0.8 | 417.5 | 3.14.2 | Python packages |
+| **walios** | **563.3** | 3.14.7 | a Linux userland: shell, processes, node, clang, ~1,300 Alpine packages |
+| v86 0.5.494 (x86 emulator, Alpine i386) | 12,036.5 | 3.12.16 | any x86 Linux |
+
+Median of 5 runs after a warm-up, timed inside Python, all from one run
+([47110861365](https://github.com/eze-paz/walios/actions/runs/47110861365)). The runner's
+speed changes between runs, so compare engines within a run only. The workloads are nbody,
+float, spectral_norm, fannkuch, json, regex and dispatch. Per-workload numbers are in the
+[benchmark workflow](.github/workflows/bench-python.yml)'s job summary. Rerun it from the
+Actions tab.
+
+## What runs
+
+| | status |
+|---|---|
+| **Alpine packages** | A build farm on GitHub Actions cross-compiles Alpine's aports catalog. Of 1,660 packages, 1,422 are in the index and **1,305 pass their end-to-end test in both kernel engines**. Highlights: bash, coreutils, util-linux, sqlite, Lua 5.4, Tcl/Tk, apache2, lighttpd, gnupg, tesseract, poppler, glib/cairo/pango/harfbuzz. `apk add <name>` installs one, and the **＋ packages** panel lists them. |
+| **Python** | CPython 3.14 with numpy, pandas, matplotlib, lxml, Pillow and python-docx. C extensions load as wasm side modules through `dlopen`. `pip install` works for pure-Python wheels. |
+| **node** | node v22: node's own `lib/*.js` runs on the browser's V8 over walios syscalls, with crypto, zlib and TLS compiled to wasm. **2,324 of node v22's 3,856 `test/parallel` tests pass.** `npm-lite` installs packages from the npm registry. |
+| **C/C++** | clang 22 and wasm-ld in the tab (one 75 MB module). `./configure && make` works for autotools packages, and `build-pkg <aport>` builds an Alpine APKBUILD in the tab. |
+| **Go** | A `GOOS=linux GOARCH=wasm` port that targets WALI (`farm/go-walios/`): goroutines, files, DNS/TCP and Go's own TLS. rclone and other Go programs are in the package index. |
+| **X11** | Xvfb, jwm/twm, xterm, xeyes, Tk and a GTK 3 demo are in the index. This page has no display pane yet; `xshot` writes the display to a PNG. |
+| **Rust** | `rustc` (a 126 MB module) starts in the tab, but compiling aborts because the sysroot has no Rust standard library for the target yet. This is the area that most needs help. |
+
+## How it compares
+
+| | how it runs Linux programs | what runs | processes | open source |
+|---|---|---|---|---|
+| **walios** | each program compiled to wasm; a JS kernel implements the Linux syscalls | upstream C/C++/Go/Python/node programs, ~1,300 Alpine packages | real `fork`/`exec`, pipes, ptys, signals | yes, MIT |
+| [v86](https://github.com/copy/v86) | x86 CPU emulator with a JIT to wasm; boots a real kernel | any x86 OS image | yes, inside the guest OS | yes, BSD-2 |
+| [WebVM / CheerpX](https://webvm.io) | x86 binary translation to wasm, Linux syscalls emulated | unmodified Debian i386 binaries | yes | the WebVM page is; the CheerpX engine is proprietary |
+| [container2wasm](https://github.com/ktock/container2wasm) | a container image plus a CPU emulator (Bochs/TinyEMU), all compiled to wasm | any container image | yes, inside the guest | yes, Apache-2.0 |
+| [WebContainers](https://webcontainers.io) | a Node.js-compatible runtime in the browser | node and npm projects | node's child processes | no, commercial licence |
+| [Pyodide](https://pyodide.org) | CPython and packages compiled with Emscripten | Python and its scientific stack | no | yes, MPL-2.0 |
+| [Linux on wasm](https://lore.kernel.org/lkml/618f3602-03aa-46a8-b2d4-3c9798c4cd2b@icemanor.se/) (2025) | the Linux kernel itself ported as a wasm architecture | BusyBox; experimental | yes | yes, GPL |
+
+The trade-off: emulators run any binary without recompiling it, but every instruction pays
+for emulation. walios needs a recompile (the farm does that at scale), and then each program
+runs at wasm speed with no guest OS underneath. walios started as a RISC-V emulator in the
+tab ([TabLinux](https://github.com/eze-paz/TabLinux)). Compiling the programs to wasm
+instead is what made it fast enough for agents.
 
 ## Architecture
 
@@ -53,60 +108,68 @@ and at parity with Pyodide once warm.
         |   SharedArrayBuffer control block per process
         +-- wali-proc-worker.js   process 1 (e.g. ash)      \ one Web Worker
         +-- wali-proc-worker.js   process 2 (e.g. python3)  | per Linux process;
-        +-- wali-proc-worker.js   process 3 (e.g. wasm-ld)  / blocking syscalls
+        +-- node-proc-worker.js   process 3 (node)          / blocking syscalls
                                                               park in Atomics.wait
  opfs-worker.js   /root on the Origin Private File System (persistent)
  wisp-worker.js   TCP/UDP/ICMP/DNS over one WebSocket to a WISP relay
 ```
 
-- **ABI.** Guests import `wali.SYS_<name>` with x86-64 syscall numbers and struct
-  layouts (`long` is 64-bit, pointers 32-bit: the `muslwali` triple). The kernel
-  marshals x86-64 structs, so unmodified musl programs work.
-- **Processes.** Every process has its own worker and instance. The kernel never
-  blocks: a blocking syscall sets a flag in the shared control block and the
-  process worker waits on it while the kernel serves everyone else. `fork()` is an
-  Asyncify unwind of the caller, a copy of its linear memory into a fresh instance,
-  and a rewind of both (`musl-patches/asyncify-fork.md`); `vfork`+`execve` is the
-  cheap path and what busybox uses. CPython gets `ENOSYS` from `fork` on purpose.
-- **Without SharedArrayBuffer** (a page that is not cross-origin isolated, e.g. an
-  Android WebView) the kernel has a second engine that runs processes in-kernel and
-  suspends them at blocking syscalls with JSPI. The public page instead installs a
-  tiny service worker (`browser/coi-sw.js`) that adds COOP/COEP so the worker engine
-  runs on GitHub Pages.
-- **Python C extensions.** `python_cxx.wasm` exports a complete libc + libc++ and
-  loads numpy, pandas, lxml, Pillow, matplotlib and friends as PIC wasm side modules
-  through `dlopen`. Package bundles are tarballs mounted lazily on the first import
-  miss (a `sitecustomize` hook asks the host over `/dev/hostcall`).
-- **Toolchain in the tab.** `cc` is a driver script around one 75 MB `clang.wasm`
-  (LLVM 22, dispatching on `argv[0]` for clang, wasm-ld, llvm-ar, ...) with the WALI
-  musl sysroot and OpenSSL headers/libs mounted at `/sysroot`. Autotools packages
-  build with a plain `./configure && make` (`/etc/config.site` presets the build
-  triple); `build-pkg <aport>` fetches an Alpine APKBUILD and builds it.
-- **Networking (WISP).** Sockets go to a sibling worker that multiplexes streams over
-  one WebSocket to a relay. Three TLS tiers: the relay terminates TLS for busybox
-  `wget` (`/bin/openssl` shim), while `curl`, `git`, `ssh` and Python link OpenSSL
-  3.0 in-guest. Loopback TCP (`nc -l`, a local sshd) never touches the relay.
-- **Persistence.** `/root` is the origin's OPFS; everything else is an in-memory VFS
-  seeded from `rootfs.tar.gz` and the lazy bundles.
+- **ABI.** Guests import `wali.SYS_<name>` with x86-64 syscall numbers and struct layouts.
+  The farm's packages are ILP32 (`long` and pointers 32-bit), and the kernel marshals both
+  layouts, so unmodified musl programs work.
+- **Processes.** Every process has its own worker and instance. The kernel never blocks.
+  A blocking syscall sets a flag in the shared control block, and the process worker waits
+  on it while the kernel serves everyone else. `fork()` is an Asyncify unwind of the caller,
+  a copy of its linear memory into a fresh instance, and a rewind of both
+  (`musl-patches/asyncify-fork.md`). `vfork`+`execve` is the cheap path, and it is what
+  busybox uses.
+- **node** is not a wasm guest. `node-stub.wasm` declares the syscall imports, and the
+  kernel starts `node-proc-worker.js` in its place, where node's real JavaScript library
+  runs over the same syscalls as every other process.
+- **Without SharedArrayBuffer** (a page that is not cross-origin isolated, e.g. an Android
+  WebView), the kernel has a second engine. It runs processes in-kernel and suspends them at
+  blocking syscalls with JSPI. The public page instead installs a tiny service worker
+  (`coi-sw.js`) that adds COOP/COEP, so the worker engine runs on GitHub Pages.
+- **Python C extensions.** `python_cxx.wasm` exports a complete libc + libc++ and loads
+  numpy, pandas, lxml, Pillow, matplotlib and friends as PIC wasm side modules through
+  `dlopen`. Package bundles are tarballs mounted lazily on the first import miss.
+- **Toolchain in the tab.** `cc` is a driver script around one `clang.wasm` (LLVM 22,
+  dispatching on `argv[0]` for clang, wasm-ld, llvm-ar, ...), with the WALI musl sysroot
+  and OpenSSL mounted at `/sysroot`.
+- **Networking (WISP).** Sockets go to a sibling worker that multiplexes streams over one
+  WebSocket to a relay. Three TLS tiers: the relay terminates TLS for busybox `wget`, while
+  curl, git, ssh, Python and node run TLS in the guest. Loopback TCP (`nc -l`, a local
+  sshd, a node HTTP server) never touches the relay.
+- **Persistence.** `/root` is the origin's OPFS. Everything else is an in-memory VFS seeded
+  from `rootfs.tar.gz` and the lazy bundles.
+
+## Hosting
+
+The page itself is a few hundred kB of HTML and JS on GitHub Pages. Everything heavy comes
+from the package CDN: GitHub Releases on this repository behind a Cloudflare Worker that
+adds CORS.
+
+- **OS images** (`busybox`, `python_cxx`, `clang`, the Python bundles, ...) come from release
+  [`pkgs-2026-12-03`](https://github.com/eze-paz/walios/releases/tag/pkgs-2026-12-03).
+- **Farm packages** come from `farm-*` releases.
+- **Fixed URLs.** A release tag is never changed, so every file is cached as immutable.
 
 ## Repository layout
 
 | path | what |
 |---|---|
-| `browser/wali-worker.js` | the kernel: syscalls, VFS, process table, ptys, dlopen, mounts |
-| `browser/wali-proc-worker.js` | per-process worker: instantiates the guest, proxies syscalls over the SAB |
-| `browser/opfs-worker.js`, `browser/wisp-worker.js` | OPFS and network bridges |
-| `browser/walios-backend.js` | boot manifest: programs, bundles, env, the guest-host call channel |
-| `index.html`, `browser/terminal.html`, `browser/selftest.html` | the terminal (root page of the site), the same page served from inside `browser/`, a scripted self-test |
-| `browser/bin/` | in-guest scripts: `cc`, `ld`, `ar`, `nm`, `build-pkg`, `wfetch`, `wextract`, `pkg-config`, `npm-lite` |
-| `browser/src/` | `tlswrap.c`, `openssl-shim.c` (relay-terminated TLS helpers) |
-| `browser/*.wasm`, `browser/*.tar.gz`, `browser/pkgcache/`, `browser/pkgs/` | prebuilt programs and bundles the page serves (see NOTICE for licenses) |
+| `kernel/` | the kernel and terminal as production serves them: `wali-worker.js` (syscalls, VFS, process table, ptys, dlopen, mounts), `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`, `bin/` |
+| `index.html`, `browser/` | the public site, generated from `kernel/` by `scripts/build-site.mjs` |
+| `scripts/build-site.mjs`, `scripts/site-smoke.mjs` | rebuild the site from the production sources; headless smoke test of it |
+| `bench/python/` | the Python CPU benchmark and its runners for native, walios, Pyodide, v86, TabLinux and WebVM |
 | `relay/` | the WISP relay (`node relay/wisp-standalone.mjs`) |
-| `farm/` | cross-compile recipes: busybox, OpenSSL, OpenSSH, git, jq, oniguruma, tlswrap, the Alpine aports farm |
+| `farm/ci/` | the package farm: Alpine aports to WALI on GitHub Actions, one release per run |
+| `farm/go-walios/` | the Go port (patch on Go 1.27, syscall table generated from the WALI spec) |
+| `runtimes/` | build scripts for busybox, CPython, perl, lua, libffi and the ILP32 sysroot |
 | `musl-patches/` | the Asyncify `fork`, `execve`, `_Exit` and setjmp changes against wali-musl |
 | `host/` | a Node.js host for the same binaries (used by the native test suite) |
 | `tests/` | C regression tests run under the Node host: fs, pipes, pty, signals, epoll, shm, creds, ... |
-| `.github/workflows/build-wasm-clang.yml` | builds `clang.wasm` from LLVM source on a CI runner |
+| `.github/workflows/` | the farm, the clang build, the FUSE and pjdfstest suites |
 
 ## Run it locally
 
@@ -117,65 +180,83 @@ cd walios/browser && python3 coi.py 8765      # static server with COOP/COEP hea
 ```
 
 Any static server works if it sends `Cross-Origin-Opener-Policy: same-origin` and
-`Cross-Origin-Embedder-Policy: require-corp`; without them the page registers
-`coi-sw.js` (one copy at the root for `index.html`, one in `browser/`) and reloads once.
+`Cross-Origin-Embedder-Policy: require-corp`. Without them, the page registers `coi-sw.js`
+and reloads once. The OS images still come from the package CDN.
 
 ### Networking (WISP)
 
 The page has no network until you point it at a relay. Run one:
 
 ```
-cd relay && WISP_ENABLED=1 WISP_ALLOW_HOSTS='github.com,*.githubusercontent.com,pypi.org,files.pythonhosted.org' node wisp-standalone.mjs 6970
+cd relay && WISP_ENABLED=1 WISP_ALLOW_HOSTS='github.com,*.githubusercontent.com,pypi.org,files.pythonhosted.org,registry.npmjs.org' node wisp-standalone.mjs 6970
 ```
 
-then open `terminal.html?wisp=ws://127.0.0.1:6970/wisp` once (the URL is remembered
-in localStorage; an empty `?wisp=` clears it). The relay is deliberately allow-listed
-by host and port and can require a token (`WISP_TOKEN`); do not expose an open relay.
-Public third-party WISP relays will not do: the TLS-terminating connection type and
-the DNS/ICMP frames walios uses are extensions of this relay.
+Then open `terminal.html?wisp=ws://127.0.0.1:6970/wisp` once. The URL is remembered in
+localStorage, and an empty `?wisp=` clears it.
 
-### Self-test
+- **Allow-list.** The relay only reaches the hosts and ports you allow, and it can require
+  a token (`WISP_TOKEN`). Do not expose an open relay.
+- **No third-party relays.** Public WISP relays will not work: the TLS-terminating
+  connection type and the DNS/ICMP frames walios uses are extensions of this relay.
 
-`browser/selftest.html` runs scripted assertions against a fresh kernel (VFS, OPFS
-persistence across workers, permissions and symlinks as uid 1000, signals, pipes)
-and reports `pass=N fail=M` in the page title, so it is drivable from any browser
-automation.
+### Tests
+
+- `node scripts/site-smoke.mjs` boots the site headless and runs the commands at the top
+  of this file. Pass `--url https://eze-paz.github.io/walios/` to test the live page.
+- `browser/selftest.html` runs scripted assertions against a fresh kernel (VFS, OPFS
+  persistence, permissions as uid 1000, signals, pipes). It reports `pass=N fail=M` in the
+  page title.
 
 ## Building the binaries
 
-Nothing under `browser/` is hand-written wasm; it is all upstream source compiled
-with the WALI toolchain. `farm/` holds the recipes (`build-busybox-wali.sh`,
-`build-openssl-wali.sh`, `build-git-wali.sh`, `build-jq-wali.sh`,
-`build-oniguruma-wali.sh`, `build-tlswrap-wali.sh`, `farm.sh` for Alpine aports) and
-`musl-patches/` the libc changes; `.github/workflows/build-wasm-clang.yml` produces
-`clang.wasm` on a runner with swap because the final link needs more RAM than a
-laptop has. The CPython main with libc++ and the dlopen side-module builds use a
-crossenv wrapper around the same clang; the two rules that make side modules work
-are in the kernel's loader comments: a `.so` may only import symbols the main
-exports (loud link errors instead of silent stubs), and the main's export list is
-regenerated after every relink.
+Nothing in the package releases is hand-written wasm. It is all upstream source compiled
+with the WALI toolchain.
 
-Rule for package work, learned the hard way: when a package fails here, it is the
-OS or toolchain breaking the Linux contract, so fix the loader, the sysroot or the
-kernel, never the package source.
+- **The farm** (`farm/ci/`, `.github/workflows/farm.yml`) builds Alpine aports in parallel
+  shards and publishes each run as a `farm-*` release with an `index.json`.
+- **Runtimes** (`runtimes/`) are busybox, CPython, perl, lua and libffi.
+- **clang.wasm** comes from `.github/workflows/build-wasm-clang.yml`, which runs on a
+  runner with swap because the final link needs more RAM than a laptop has.
+
+Rule for package work, learned the hard way: when a package fails here, the OS or the
+toolchain is breaking the Linux contract. Fix the loader, the sysroot or the kernel, never
+the package source.
+
+## Help wanted
+
+The fastest way in is a package that fails. The farm's `failed` list in each
+`farm-*/index.json` has a reason per package.
+
+- **Rust:** ship a Rust standard library for the WALI target so `rustc hello.rs` works in
+  the tab, then cargo and Rust crates in the farm.
+- **Go:** carry the Go port forward and get more Go programs passing.
+- **node:** 1,532 of node's `test/parallel` tests still fail. The worst modules are fs,
+  worker, vm, cluster and http.
+- **Browsers:** Safari and Firefox are untested.
+- **Shared libraries (pending):** the farm links every program statically, so each GTK
+  program carries its own copy of GTK, GLib, cairo and pango (`gtk3-hello` is 14.6 MB).
+  Linux installs `libgtk-3.so` once and every program maps the same copy. The walios
+  equivalent: build those libraries as shared wasm modules, link programs against them,
+  have the kernel load a program's needed modules before `main` (today a side module is
+  only loaded by `dlopen`, as Python loads tkinter), apply fpcast-emu consistently across
+  the program and its modules, and keep relinking them for each new thread. The kernel's
+  compiled-module cache then compiles each library once for every process. Until then the
+  XFCE port (branch `farm/xfce`) uses static programs.
 
 ## Known limits
 
-- Threads: `pthread_create` returns `EAGAIN` in the shipped Python (the worker-per-
-  thread engine exists for WASI-threads binaries such as rustc but is not wired to
-  WALI's thread spawn yet).
-- `rustc` works but its 126 MB module is above GitHub's file cap, so it is not on
-  the public page.
-- Autotools builds need release tarballs with a pre-generated `configure`
-  (no autoconf/automake/perl in the guest yet).
-- Safari and Firefox are untested; Chrome and Edge on desktop and Android are what
-  this is developed against.
+- **Threads.** The shipped CPython has none: `threading.Thread().start()` raises. C
+  programs that need pthreads (GTK) run on the worker engine only.
+- **Autotools.** Builds need release tarballs with a pre-generated `configure`.
+- **Browsers.** Chrome and Edge, on desktop and Android, are what this is developed
+  against.
 
 ## Credits
 
-The ABI and the musl port are the [WALI project](https://github.com/arjunr2/WALI)
-(Arjun Ramesh et al., CMU, MIT license); `clang.wasm` starts from the
-[YoWASP](https://yowasp.org/) LLVM build. Everything on top, the browser kernel and
-process model, the OPFS and WISP bridges, the dlopen loader and Python bundles, the
-in-tab toolchain, the farm and the tests, is this repository, MIT licensed.
-Bundled programs keep their own licenses, listed in [NOTICE](NOTICE).
+The ABI and the musl port are the [WALI project](https://github.com/arjunr2/WALI) (Arjun
+Ramesh et al., CMU, MIT license). `clang.wasm` starts from the [YoWASP](https://yowasp.org/)
+LLVM build, and node's JavaScript library is [Node.js](https://nodejs.org)'s own (MIT).
+Everything on top is this repository, MIT licensed: the browser kernel and process model,
+the OPFS and WISP bridges, the dlopen loader and Python bundles, the node host, the in-tab
+toolchain, the farm, the Go port and the tests. Bundled programs keep their own licenses,
+listed in [NOTICE](NOTICE).

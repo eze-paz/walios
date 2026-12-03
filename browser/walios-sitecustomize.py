@@ -29,23 +29,75 @@ import os
 import sys
 
 
+def _bytecode_cache():
+    """Cache compiled bytecode the way a VM does -- but never inside the workspace.
+
+    The environment sets PYTHONDONTWRITEBYTECODE=1, so every import used to recompile its
+    module from source on EVERY python3 start (openpyxl, docx, pypdf took seconds each).
+    /root is the user's workspace and syncs to their cloud, which is presumably why writing
+    was off: a __pycache__ next to their scripts would be uploaded. So: writing is back on,
+    and a module whose source lives under /root has its .pyc redirected to
+    /tmp/.pycache/root/... (the kernel's RAM, kept for the conversation's kernel). Everything
+    else (the bundles in /py and /site-packages, also RAM) caches next to its source as usual.
+    The bundles ship checked-hash .pyc, so their first import in a kernel compiles nothing.
+    """
+    try:
+        import _frozen_importlib_external as _be
+    except ImportError:
+        return
+    orig = _be.cache_from_source
+    if getattr(orig, "_walios", False):
+        return
+
+    def cache_from_source(path, debug_override=None, *, optimization=None):
+        p = os.fspath(path)
+        if p == "/root" or p.startswith("/root/"):
+            prev = sys.pycache_prefix
+            sys.pycache_prefix = "/tmp/.pycache"
+            try:
+                return orig(path, debug_override, optimization=optimization)
+            finally:
+                sys.pycache_prefix = prev
+        return orig(path, debug_override, optimization=optimization)
+
+    cache_from_source._walios = True
+    _be.cache_from_source = cache_from_source   # SourceLoader looks it up here at every import
+    sys.dont_write_bytecode = False
+
+
+try:
+    _bytecode_cache()
+except Exception:
+    pass
+
+# The app's own Python modules (`import soffice`: Office -> PDF through the page's
+# LibreOffice) live in /usr/lib/sandpie, seeded by the host. Only the old warm interpreter
+# (run_python, removed 2026-11-08) put that folder on the path; every python3 needs it now.
+if os.path.isdir("/usr/lib/sandpie") and "/usr/lib/sandpie" not in sys.path:
+    sys.path.append("/usr/lib/sandpie")
+
+
 def _install():
     if os.environ.get("SANDPIE_HOST_RPC") != "1":
         return                                  # no host is listening for frames
     raw = os.environ.get("SANDPIE_LAZY_PKGS")
-    if not raw:
+    if not raw or raw.strip() in ("{}", "null"):
         return
 
-    import base64
-    import json
-    import time
+    # This file runs on EVERY python3 start, so it does nothing here but register the
+    # finder. Importing json at this point (and through it re, enum, functools,
+    # collections) cost ~680ms per start in walios: `site` took 701ms, 24.5ms without.
+    # Everything below waits for the finder's first real miss.
+    _lazy = [None]
 
-    try:
-        lazy = json.loads(raw)
-    except Exception:
-        return
-    if not lazy:
-        return
+    def _bundles():
+        if _lazy[0] is None:
+            import json
+            try:
+                _lazy[0] = json.loads(raw) or {}
+            except Exception:
+                _lazy[0] = {}
+        return _lazy[0]
 
     seq = [0]
 
@@ -53,18 +105,28 @@ def _install():
     # channel (frame on fd 1, reply on fd 0) `python3 -c "import matplotlib" | head`
     # sent the bundle request INTO THE PIPE and waited for a reply that went to the
     # shell -- a hang until the timeout. Fall back to stdio only on a kernel without it.
-    _dev = [None]
-    try:
-        _dev[0] = os.open("/dev/hostcall", os.O_RDWR)
-    except OSError:
-        pass
+    # Opened on the first call, not at startup.
+    _dev = [None, False]
+
+    def _channel():
+        if not _dev[1]:
+            _dev[1] = True
+            try:
+                _dev[0] = os.open("/dev/hostcall", os.O_RDWR)
+            except OSError:
+                pass
 
     def _send(obj):
+        import base64
+        import json
         os.write(1 if _dev[0] is None else _dev[0], b"\x02" + base64.b64encode(json.dumps(obj).encode("utf-8")) + b"\x03\n")
 
     def _read_reply(cid, timeout=600.0):
         """Same reader as soffice.py: an empty read is EOF-already-seen, not the end of
         the conversation — the host's chunk lands later, so sleep and read again."""
+        import base64
+        import json
+        import time
         buf = b""
         deadline = time.time() + timeout
         while time.time() < deadline:
@@ -90,6 +152,7 @@ def _install():
         return {"ok_call": False, "error": "no reply from the host within %ds" % int(timeout)}
 
     def _hostcall(op, **args):
+        _channel()
         seq[0] += 1
         cid = seq[0]
         _send({"t": "call", "id": cid, "op": op, "args": args})
@@ -106,6 +169,7 @@ def _install():
         @staticmethod
         def _resolve(fullname):
             import importlib
+            import importlib.util  # noqa: F401  (find_spec lives here)
 
             importlib.invalidate_caches()
             try:
@@ -114,9 +178,19 @@ def _install():
                 return None
 
         def find_spec(self, fullname, path=None, target=None):
-            top = fullname.split(".")[0]
-            bundle = lazy.get(top)
-            if not bundle or top in self._tried:
+            # Only a missing TOP-LEVEL package: a submodule miss under one that is there
+            # (numpy's optional numpy._distributor_init_local) belongs to that package, and
+            # mounting the bundle then unpacked the old numpy over an `apk add`ed one mid-import.
+            if "." in fullname:
+                return None
+            top = fullname
+            # Cheap pre-check on the raw JSON before parsing it: ordinary misses
+            # (site's own `import usercustomize`, optional imports in the stdlib) must
+            # not pay for importing json.
+            if top in self._tried or ('"' + top + '"') not in raw:
+                return None
+            bundle = _bundles().get(top)
+            if not bundle:
                 return None
             self._tried.add(top)     # set BEFORE retrying: find_spec re-enters meta_path
             url = bundle[0]
@@ -129,8 +203,6 @@ def _install():
                 return None
             self._mounted.add(url)
             return self._resolve(fullname)
-
-    import importlib.util  # noqa: F401  (find_spec lives here)
 
     sys.meta_path.append(_MountOnMiss())
 

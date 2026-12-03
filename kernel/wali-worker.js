@@ -3460,6 +3460,21 @@ function postSignal(P, sig) {
   if ((!h || !h.ptr) && SIG_DFL_IGNORE.has(sig)) return;       // default-ignore
   P.sig.pending.add(sig);
   const w = P.sig.waiters; P.sig.waiters = []; for (const f of w) f('sig');
+  // A signal whose action is to kill (SIGKILL, or a default-terminate one with no handler)
+  // is otherwise only acted on at the target's next syscall. A process spinning in pure
+  // computation (node's `for(;;){}`, a JS-heavy test) never makes one, so `timeout`'s
+  // SIGTERM -- even kill -9 -- never landed. On Linux it does: end it from outside.
+  // The grace lets a process that is in or near a syscall die through the normal path.
+  const fatal = sig === SIG.KILL || (!(h && isSigHandler(h.ptr)) && !SIG_STOPPERS.has(sig));
+  if (fatal && !P._inproc) setTimeout(() => {
+    if (procs.get(P.pid) !== P || !P._main || !P.sig.pending.has(sig)) return;
+    if (sig !== SIG.KILL && ((P.sig.mask >> BigInt(sig - 1)) & 1n)) return;   // blocked stays pending
+    const h2 = P.sig.handlers.get(sig);
+    if (sig !== SIG.KILL && h2 && (isSigHandler(h2.ptr) || isSigIgn(h2.ptr))) return;   // handled/ignored meanwhile
+    if (P.inChild && P.inChild()) return;
+    P.sig.pending.delete(sig);
+    P.groupExit(SIGEXIT + sig);
+  }, 200);
 }
 function signalPgrp(pgid, sig) { let n = 0; for (const P of procs.values()) if (P.pgid === pgid) { postSignal(P, sig); n++; } return n; }
 // a child just STOPPED (job control): the parent must learn about it â€” SIGCHLD plus a
@@ -3636,6 +3651,14 @@ function buildIcmpReply(pg) { const data = pg.data || new Uint8Array(0);
   const ick = inetChecksum(ip.subarray(0, 20)); ip[10] = (ick >> 8) & 255; ip[11] = ick & 255;
   ip.set(icmp, 20); return ip; }
 
+// A death by signal is recorded as SIGEXIT + sig, not as the shell's 128 + sig: wait4 must say
+// WIFSIGNALED with the signal (node's child.signalCode, Python's -sig returncode, a shell's own
+// 128+sig all derive from that). Codes 0..255 stay ordinary exits; where a code leaves the kernel
+// as a number for people (the run's exit code) exitCodeOf() gives the familiar 128 + sig.
+const SIGEXIT = 0x1000;
+// an exit status as a byte, as Linux keeps it -- but a death by signal keeps its SIGEXIT mark
+const exitByte = (code) => (code >= SIGEXIT ? code : code & 0xff);
+const exitCodeOf = (code) => (code >= SIGEXIT ? 128 + ((code - SIGEXIT) & 0x7f) : code);
 class ExitError extends Error { constructor(code, group) { super('exit'); this.code = code; this.group = !!group; } }   // group: exit_group/proc_exit -- the whole process, not just the calling thread
 // In-process engine, execve: the calling image is unwound by this rejection and `task`
 // is the new image running under the same pid (its exit code is the caller's).
@@ -3812,8 +3835,8 @@ class Process {
         if (!this.inChild()) { this.stopped = sig; this.stopReported = false; notifyStopped(this); }
         continue;
       }
-      if (this.inChild()) return this.parkChild({ exited: 128 + sig });
-      throw new ExitError(128 + sig);
+      if (this.inChild()) return this.parkChild({ exited: SIGEXIT + sig });
+      throw new ExitError(SIGEXIT + sig);
     }
     if (!ran) break; }
     return null;
@@ -3876,8 +3899,8 @@ class Process {
         }
         continue;
       }
-      if (this.inChild()) return this.parkChild({ exited: 128 + sig });
-      throw new ExitError(128 + sig);
+      if (this.inChild()) return this.parkChild({ exited: SIGEXIT + sig });
+      throw new ExitError(SIGEXIT + sig);
     }
     if (!ran) break; }
     return null;
@@ -6110,7 +6133,7 @@ class Process {
       let pid = -1;
       if (want > 0) { if (S.reaped.has(want)) pid = want; }
       else if (S.reaped.size) pid = S.reaped.keys().next().value;
-      if (pid >= 0) { const code = S.reaped.get(pid); S.reaped.delete(pid); zombies.delete(pid); if (a[1]) S.i32(a[1], (code & 0xff) << 8);
+      if (pid >= 0) { const code = S.reaped.get(pid); S.reaped.delete(pid); zombies.delete(pid); if (a[1]) S.i32(a[1], code >= SIGEXIT ? ((code - SIGEXIT) & 0x7f) : (code & 0xff) << 8);
         if (a[3]) { S.refresh(); S.u8.fill(0, a[3], a[3] + 18 * S.L); } // rusage, as getrusage
         return BigInt(pid); }
       if (a[2] & 2) { // WUNTRACED: report a stopped child once
@@ -6752,7 +6775,7 @@ class Process {
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
     const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork6');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
-    w._tid = tid;
+    w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
     (this._threads = this._threads || []).push(w);
     const st = { exit: null };
@@ -6762,7 +6785,8 @@ class Process {
         else if (m.t === 'warn') post('[host] ' + m.s + '\n', 2);
         else if (m.t === 'dl-state') this.dlState = m;
         else if (m.t === 'trap') post(`[host] thread ${tid} of pid ${this.pid}: ${m.error}\n`, 2);
-        else if (m.t === 'node-thread') this.nodeThreadRoute(m, tid); };
+        else if (m.t === 'node-thread') this.nodeThreadRoute(m, tid)
+        else if (m.t === 'exit') { w._gotExit = true; if (w._exitSeen) w._exitSeen(); } };
     });
     w.onerror = (ev) => { post(`[host] thread ${tid} of pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
@@ -6776,8 +6800,20 @@ class Process {
       w._ph = 'run'; w.postMessage({ t: 'run', mode: 'thread', entry, tid, startArg: Number(startArg) });
       return this._serve(w, ctl, plan, this._bulk, st, false, tid);
     }).catch((e) => post(`[host] thread ${tid} of pid ${this.pid}: ${(e && e.stack) || e}\n`, 2))
-      .finally(() => { try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1);
-        if (this._nodeThreads) this._nodeThreads.delete(tid); });
+      .finally(() => {
+        const end = () => {
+          // Its own {kind:'exit'} to the parent can still be lost (not dispatched here before
+          // the worker ended); the parent's Worker would wait for 'exit' forever. Report it.
+          if (isNode && !w._exitRouted && w._parentTid !== undefined) { w._exitRouted = true;
+            this.nodeThreadRoute({ to: w._parentTid, data: { kind: 'exit', code: Atomics.load(new Int32Array(ctl), 3) | 0 } }, tid); }
+          try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1);
+          if (this._nodeThreads && this._nodeThreads.get(tid) === w) this._nodeThreads.delete(tid); };
+        // A node thread reports its end to its parent in a message ({kind:'exit'}) posted just
+        // before it sets DONE; terminate() drops messages not yet dispatched here, and then the
+        // parent's Worker never saw 'exit' (one of ten workers hung, test-worker-console-
+        // listeners). Its {t:'exit'} is its very last message: end the worker once that arrived.
+        if (isNode && !w._gotExit) { const t = setTimeout(end, 1000); w._exitSeen = () => { clearTimeout(t); end(); }; }
+        else end(); });
     return tid;
   }
 
@@ -6788,7 +6824,24 @@ class Process {
     const to = m.to | 0;
     const target = (to === 0 || to === this.pid) ? this._nodeMain : (this._nodeThreads && this._nodeThreads.get(to));
     if (!target) return;
+    // who started a thread, and whether its end was reported (see threadSpawn's finally)
+    if (m.data && m.data.kind === 'setup' && target !== this._nodeMain) target._parentTid = fromTid === this.pid ? 0 : fromTid;
+    if (m.data && m.data.kind === 'exit') { const src = this._nodeThreads && this._nodeThreads.get(fromTid); if (src) src._exitRouted = true; }
     try { target.postMessage({ t: 'node-thread', from: (fromTid === this.pid ? 0 : fromTid), data: m.data }); } catch (e) { post(`[host] node-thread message from ${fromTid} to ${to}: ${e}\n`, 2); }
+    // worker.terminate() is a request the thread handles on its own loop -- one spinning in
+    // JS (a microtask or timer storm, `for(;;)`) never gets to it. Node stops it regardless
+    // (V8 TerminateExecution). Here: if it is still running shortly after, end its worker
+    // and tell the thread that asked, as the thread itself would have (exit code 1).
+    if (m.data && m.data.kind === 'terminate' && target !== this._nodeMain) {
+      const back = fromTid === this.pid ? 0 : fromTid;
+      setTimeout(() => {
+        if (!this._nodeThreads || this._nodeThreads.get(to) !== target) return;   // it ended on its own
+        this._nodeThreads.delete(to); target._exitRouted = true;
+        try { target.terminate(); } catch (_) {}
+        if (target._ctl) { const c = new Int32Array(target._ctl); Atomics.store(c, 0, KCTL.DONE); Atomics.notify(c, 0); }
+        this.nodeThreadRoute({ to: back, data: { kind: 'exit', code: 1 } }, to);
+      }, 100);
+    }
   }
 
   // exit_group from any thread: the whole process ends with that code -- every thread
@@ -6798,14 +6851,14 @@ class Process {
       // No worker to terminate: the guest unwinds at its next syscall boundary (a parked
       // one right away, through the race in its Suspending import). Pure computation
       // cannot be stopped from here, as in the worker model's SIGSTOP note above.
-      this._dead = code & 0xff;
+      this._dead = exitByte(code);
       if (this._goneRes) this._goneRes();
       return;
     }
     const m = this._main; if (!m) return;
     for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
     try { m.w.terminate(); } catch (_) {}
-    m.st.exit = code & 0xff;
+    m.st.exit = exitByte(code);
     Atomics.store(m.i32, 0, KCTL.DONE); Atomics.notify(m.i32, 0);
     if (this._goneRes) this._goneRes();
   }
@@ -6888,10 +6941,17 @@ class Process {
           // From a THREAD, exit_group (os._exit, exit(), a fatal error) used to end only
           // that thread's worker while the main thread kept running.
           if (!isMain && e.group) this.groupExit(e.code);
-          st.exit = e.code & 0xff;
+          st.exit = exitByte(e.code);
           Atomics.store(i32, 3, st.exit | 0);
           Atomics.store(i32, 0, KCTL.DIE);
           Atomics.notify(i32, 0);
+          // DIE asks the guest to unwind; a JS guest (node) turns it into an exception that
+          // its own code can catch and swallow, then makes its next syscall as if alive --
+          // `timeout`'s SIGTERM, even kill -9, then never ended it. An exit does not need the
+          // process's cooperation on Linux: if it is not gone shortly, end it from here.
+          if (isMain) { const code = e.code; setTimeout(() => {
+            if (!exited && procs.get(this.pid) === this && Atomics.load(i32, 0) !== KCTL.DONE) this.groupExit(code);
+          }, 300); }
           return;
         }
         post(`[host] pid ${this.pid} syscall ${names[idx]}: ${e.stack || e}\n`, 2); ret = -1n;
@@ -6917,7 +6977,7 @@ class Process {
           // wali-proc-worker.js). Raise it as the exit it is, so the process dies the
           // ordinary way -- reaped, parent woken -- rather than looking like a handler
           // that came back to a guest which is in fact already unwinding.
-          if (st2 === KCTL.DIE) throw new ExitError(Atomics.load(i32, 3) & 0xff, true);
+          if (st2 === KCTL.DIE) throw new ExitError(exitByte(Atomics.load(i32, 3)), true);
           if (st2 === KCTL.REQ) { await serveReq(); continue; }
           const q2 = Atomics.waitAsync(i32, 0, st2);
           if (q2.async) await q2.value; else await new Promise((res) => setTimeout(res, 0));
@@ -7085,7 +7145,7 @@ class Process {
         // NOT retire(): the new image owns this pid now, and retire() does
         // procs.delete(this.pid) -- which would delete the process that just replaced us
         // and leave the parent's wait4 with nothing to reap.
-        return { replaced: (code === null ? 127 : code) & 0xff };
+        return { replaced: exitByte(code === null ? 127 : code) };
       }
       if (state === KCTL.REQ) { await Promise.race([serveReq(), gone]); if (exited) break; justServed = true; continue; }
       // Poll before parking. A guest busy with syscalls sends its next request a few
@@ -7109,13 +7169,16 @@ class Process {
     // from a real main() status (init_env.h: WALI_STARTUP_FAIL 257 .. WALI_ENV_MALLOC_FAIL 261).
     // Masking to a byte threw that distinction away: ENV_READ_FAIL 259 became a baffling silent
     // "exit 3". Say what actually happened.
-    if (code > 255) {
+    if (code > 255 && code < SIGEXIT) {
       const WALI_FAIL = { 257: 'startup failed', 258: 'cleanup failed', 259: 'could not read its environment file',
                           260: 'could not get its environment filename', 261: 'out of memory building its environment' };
       post(`[host] pid ${this.pid} died before main: ${WALI_FAIL[code] || 'wali startup code ' + code}\n`, 2);
     }
-    w.terminate();
-    return { code: code & 0xff };
+    // A node THREAD posts its exit report to its parent just before DONE; terminate() here
+    // dropped it whenever it was not dispatched yet, and the parent's Worker never fired
+    // 'exit'. threadSpawn ends that worker once its last message ({t:'exit'}) has arrived.
+    if (isMain || !NODE_STUB_RE.test(this.modKey)) w.terminate();
+    return { code: exitByte(code) };
   }
 
   // Run this process on whichever engine the page allows (see INPROC).
@@ -7375,8 +7438,8 @@ class Process {
       return { code: this._dead !== undefined ? this._dead : (r === 0 ? 0 : 1) };
     } catch (e0) {
       const e = unwrapJS(e0);
-      if (e instanceof ReplacedError) { const c = await e.task; return { replaced: (c === null ? 127 : c) & 0xff }; }
-      if (e instanceof ExitError) return { code: e.code & 0xff };
+      if (e instanceof ReplacedError) { const c = await e.task; return { replaced: exitByte(c === null ? 127 : c) }; }
+      if (e instanceof ExitError) return { code: exitByte(e.code) };
       post(`[host] trap in pid ${this.pid} (restored python): ${(e && e.stack) || e}\n`, 2);
       return { code: 139 };
     }
@@ -7390,8 +7453,8 @@ class Process {
       try { await start(); }
       catch (e0) {
         const e = unwrapJS(e0);
-        if (e instanceof ReplacedError) { const code = await e.task; return { replaced: (code === null ? 127 : code) & 0xff }; }
-        if (e instanceof ExitError) return { code: e.code & 0xff };
+        if (e instanceof ReplacedError) { const code = await e.task; return { replaced: exitByte(code === null ? 127 : code) }; }
+        if (e instanceof ExitError) return { code: exitByte(e.code) };
         if (typeof WebAssembly.Exception !== 'undefined' && e instanceof WebAssembly.Exception) { post(`[host] trap in pid ${this.pid}: WebAssembly.Exception (wasm-tag)\n`, 2); return { code: 139 }; }
         post(`[host] trap in pid ${this.pid}: ${(e && e.stack) || e}\n`, 2);
         return { code: 139 };
@@ -7776,7 +7839,10 @@ function spawnFdTable(parentFds, spec) {
     if (parentFd < 0) { out.delete(childFd); continue; }
     const h = parentFds.get(parentFd);
     if (!h) { const e = new Error('EBADF'); e.badf = true; throw e; }
-    out.set(childFd, h);
+    // a COPY without FD_CLOEXEC, as dup2 makes: node's child pipes are O_CLOEXEC, and the
+    // child keeping the flag lost its stdout at its own next exec (`sh -c ls` printed nothing)
+    h.shared = true;
+    out.set(childFd, { ...h, cloexec: false });
   }
   for (const h of out.values()) retainFd(h);
   return out;
@@ -8490,7 +8556,7 @@ self.onmessage = async (ev) => {
     if (opfsBr) { try { opfsBr.call(OFS.RELEASE, 0, 0, 0, null); } catch {}
       for (const f of files.values()) { if (f.brRel) { clearTimeout(f.brRel); f.brRel = 0; } if (f.brId) f.brId = 0; } }
     straceFlush();
-    self.postMessage({ t: 'exit', code, ms: performance.now() - t0, syscalls: syscallTotal, procs: procCount });
+    self.postMessage({ t: 'exit', code: exitCodeOf(code), ms: performance.now() - t0, syscalls: syscallTotal, procs: procCount });
   } catch (e) {
     post('[host] fatal: ' + (e.stack || e) + '\n', 2);
     self.postMessage({ t: 'exit', code: 127, ms: 0, syscalls: syscallTotal, procs: procCount });

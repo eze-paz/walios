@@ -30,11 +30,15 @@ done
 # With no -o, llvm-strip rewrites the input in place, so that is the file to check.
 [ -n "$out" ] || out=$last
 
+# The output keeps the input's mode, as GNU and LLVM strip do (the chmod LLVM attempts is the
+# very call WASI lacks): a stripped program stays executable -- exec refuses one without x.
+mode=$(stat -c %a "$last" 2>/dev/null)
 err=$(mktemp 2>/dev/null || echo /tmp/.strip.$$)
 llvm-strip "$@" 2>"$err"; rc=$?
 if [ $rc -ne 0 ] && [ -s "$out" ] \
    && grep -q "Function not implemented" "$err" \
    && [ "$(grep -vc "Function not implemented" "$err")" = "0" ]; then
-  rm -f "$err"; exit 0
+  rc=0
 fi
+if [ $rc -eq 0 ]; then rm -f "$err"; [ -n "$mode" ] && [ -f "$out" ] && chmod "$mode" "$out"; exit 0; fi
 cat "$err" >&2; rm -f "$err"; exit $rc
