@@ -119,9 +119,14 @@ jobs:
         if: inputs.base != ''
         run: |
           mkdir -p ov
-          for n in "" -2 -3 -4 -5 -6 -7 -8; do
-            curl -fsSL --retry 5 --retry-delay 10 -o "$RUNNER_TEMP/o.tgz" "https://github.com/${{ github.repository }}/releases/download/${{ inputs.base }}/overlays$n.tar.gz" || break
-            tar xzf "$RUNNER_TEMP/o.tgz" -C ov; rm -f "$RUNNER_TEMP/o.tgz"
+          # base may list several releases ("A B C"): a release's overlays hold only that run's
+          # packages, so a chain of canaries needs every link; later releases win
+          for b in ${{ inputs.base }}; do
+            for n in "" -2 -3 -4 -5 -6 -7 -8; do
+              curl -fsSL --retry 5 --retry-delay 10 -o "$RUNNER_TEMP/o.tgz" "https://github.com/${{ github.repository }}/releases/download/$b/overlays$n.tar.gz" || break
+              tar xzf "$RUNNER_TEMP/o.tgz" -C ov; rm -f "$RUNNER_TEMP/o.tgz"
+            done
+            echo "base $b: $(ls ov | wc -l) overlays so far"
           done
           ls ov | wc -l
       - name: Overlays from earlier waves

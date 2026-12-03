@@ -1,1 +1,1 @@
-{"pkgs": "libxfce4ui libwnck3 libxfce4windowing garcon exo xfwm4 xfce4-panel", "max": 7, "chunk": 1, "publish": true, "base": "farm-2026-12-03-142", "note": "XFCE phase 3 (5): built-in panel plugins unconditional; GResource forced in; fpcast-aware ffi"}
+{"pkgs": "libxfce4ui libwnck3 libxfce4windowing garcon exo xfwm4 xfce4-panel", "max": 7, "chunk": 1, "publish": true, "base": "farm-2026-12-02-138 farm-2026-12-03-140 farm-2026-12-03-142", "note": "XFCE phase 3 (6): base chain 138+140+142 (-145 had no glib: base was -142 only)"}
