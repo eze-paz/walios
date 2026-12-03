@@ -33,6 +33,37 @@ first download. After it, each command starts in tens of milliseconds.
 
 ---
 
+## Why walios exists
+
+We were building AI agents that work in a sandbox inside the user's browser tab, with
+nothing running on a server.
+
+- **Pyodide was the obvious start.** It is fast because Python runs as wasm, with no
+  emulated CPU underneath. Full VMs in the browser (x86 emulators, binary translators)
+  can run anything, but at a fraction of that speed.
+- **Pyodide stops at Python.** An agent needs a shell, processes, git, a compiler, node
+  and whatever command-line tool the task calls for. Pyodide offers Python and a
+  curated set of packages.
+
+walios is the combination: **Linux compiled to wasm, at Pyodide-class speed.** Each
+program is compiled to wasm the way Pyodide compiles CPython, so it runs without an
+emulator. A small kernel gives those programs real Linux processes, files and sockets,
+and a build farm compiles Alpine's package catalog for it.
+
+On the same GitHub runner, the same pure-Python benchmark
+([`bench/python`](bench/python/bench.py)) totals:
+
+| | total (ms, lower is better) | Python | what else runs |
+|---|---:|---|---|
+| native CPython | 186.9 | 3.14.10 | — |
+| Pyodide 314.0.8 | 289.7 | 3.14.2 | Python packages |
+| **walios** | **406.0** | 3.14.7 | a Linux userland: shell, processes, node, clang, ~1,300 Alpine packages |
+
+Median of 5 runs after a warm-up, timed inside Python. The workloads are nbody, float,
+spectral_norm, fannkuch, json, regex and dispatch. Per-workload numbers are in the
+[benchmark workflow](.github/workflows/bench-python.yml)'s job summary. Rerun it from the
+Actions tab.
+
 ## What runs
 
 | | status |
@@ -59,9 +90,9 @@ first download. After it, each command starts in tens of milliseconds.
 
 The trade-off: emulators run any binary without recompiling it, but every instruction pays
 for emulation. walios needs a recompile (the farm does that at scale), and then each program
-runs at wasm speed with no guest OS underneath. The same CPython workload runs **~76x
-faster** here than on the RISC-V emulator this project replaced
-([TabLinux](https://github.com/eze-paz/TabLinux)), and at parity with Pyodide once warm.
+runs at wasm speed with no guest OS underneath. walios started as a RISC-V emulator in the
+tab ([TabLinux](https://github.com/eze-paz/TabLinux)). Compiling the programs to wasm
+instead is what made it fast enough for agents.
 
 ## Architecture
 
@@ -127,6 +158,7 @@ adds CORS.
 | `kernel/` | the kernel and terminal as production serves them: `wali-worker.js` (syscalls, VFS, process table, ptys, dlopen, mounts), `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`, `bin/` |
 | `index.html`, `browser/` | the public site, generated from `kernel/` by `scripts/build-site.mjs` |
 | `scripts/build-site.mjs`, `scripts/site-smoke.mjs` | rebuild the site from the production sources; headless smoke test of it |
+| `bench/python/` | the Python CPU benchmark and its runners for native, walios, Pyodide and WebVM |
 | `relay/` | the WISP relay (`node relay/wisp-standalone.mjs`) |
 | `farm/ci/` | the package farm: Alpine aports to WALI on GitHub Actions, one release per run |
 | `farm/go-walios/` | the Go port (patch on Go 1.27, syscall table generated from the WALI spec) |

@@ -1,12 +1,18 @@
 name: bench-python
 
-# The same pure-Python CPU benchmark (bench/python/bench.py) on native CPython, walios,
-# Pyodide and WebVM (CheerpX), one after another on ONE runner so they share hardware.
+# The same pure-Python CPU benchmark (bench/python/bench.py) on native CPython, walios and
+# Pyodide, one after another on ONE runner so they share hardware. WebVM (CheerpX) is
+# opt-in: check CheerpX's licence before publishing its numbers.
 # Results: the job summary, and the bench-python-results artifact.
 on:
   workflow_dispatch:
+    inputs:
+      webvm:
+        description: 'Also run WebVM (CheerpX); its json workload alone takes minutes'
+        type: boolean
+        default: false
   push:
-    branches: [bench-python]
+    branches: [main]
     paths: ['bench/python/**', '.github/workflows/bench-python.yml']
 
 jobs:
@@ -37,6 +43,7 @@ jobs:
       - name: pyodide
         run: node bench/python/run.mjs pyodide 5
       - name: webvm
+        if: ${{ inputs.webvm }}
         run: BENCH_TIMEOUT_S=3000 node bench/python/run.mjs webvm 5
       - name: summary
         if: always()
