@@ -1,0 +1,33 @@
+# llhttp.wasm for walios-node: the llhttp node v22.23.2 vendors (wasi-sdk) + node/walios-node-poc/llhttpwasm/llglue.c,
+# the C half of internalBinding('http_parser'). Smoke-tested through llhttp-binding.js, then published as
+# release node-llhttp-<run> (llhttp.wasm). Trigger: push of node/walios-node-poc/llhttpwasm/** or the binding.
+name: node-llhttp
+on:
+  push:
+    branches: [main, node-llhttp]
+    paths: ['node/walios-node-poc/llhttpwasm/**', 'node/walios-node-poc/llhttp-binding.js', '.github/workflows/node-llhttp.yml']
+permissions: { contents: write }
+concurrency: { group: node-llhttp, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: "node/walios-node-poc/llhttpwasm\nnode/walios-node-poc/llhttp-binding.js" , sparse-checkout-cone-mode: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache@v4
+        with: { path: "${{ github.workspace }}/../llw", key: "llw-v22.23.2-wasisdk25-${{ hashFiles('node/walios-node-poc/llhttpwasm/build.sh') }}" }
+      - name: Build
+        run: bash node/walios-node-poc/llhttpwasm/build.sh ../llw
+      - name: Smoke
+        run: node node/walios-node-poc/llhttpwasm/smoke.mjs ../llw/llhttp.wasm
+      - name: Release
+        if: always()
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          [ -f ../llw/llhttp.wasm ] || exit 0
+          TAG=node-llhttp-${{ github.run_number }}
+          gzip -9 -k ../llw/llhttp.wasm
+          gh release create "$TAG" --prerelease --target ${{ github.sha }} --title "$TAG" --notes "walios-node llhttp.wasm (node v22.23.2 deps/llhttp, wasi-sdk 25)" ../llw/llhttp.wasm ../llw/llhttp.wasm.gz
