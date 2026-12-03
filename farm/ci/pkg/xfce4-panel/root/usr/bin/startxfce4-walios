@@ -22,5 +22,10 @@ fi
 command -v xfsettingsd >/dev/null && { xfsettingsd >/tmp/xfsettingsd.log 2>&1 & }   # XSETTINGS: fonts, theme, icons
 xfwm4 --compositor=off >/tmp/xfwm4.log 2>&1 &
 sleep 2
+# Thunar's daemon owns org.xfce.FileManager before xfdesktop asks for it (as XFCE's autostart
+# does). Left to D-Bus activation, two thunar --daemon start at once (FileManager and
+# FileManager1), one fails to register, and the session bus died in ~1 of 4 runs (walios bug,
+# open: dbus-daemon's babysitter children run in the in-worker fork path).
+command -v thunar >/dev/null && { thunar --daemon >/tmp/thunar-daemon.log 2>&1 & sleep 3; }
 command -v xfdesktop >/dev/null && { xfdesktop >/tmp/xfdesktop.log 2>&1 & }
 exec xfce4-panel --disable-wm-check >/tmp/xfce4-panel.log 2>&1
