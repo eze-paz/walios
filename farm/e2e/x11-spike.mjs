@@ -205,7 +205,7 @@ function xwdPixels(b) {   // -> { w, h, px: RGB bytes }
   const sh = (mask) => { let s = 0; while (mask && !(mask & 1)) { mask >>>= 1; s++; } return s; };
   const px = Buffer.alloc(w * h * 3), data = hsize + ncolors * 12;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const o = data + y * bpl + x * (bpp / 8), p = bpp === 32 ? (byteOrder ? b.readUInt32BE(o) : b.readUInt32LE(o)) : b[o], d = (y * w + x) * 3;
+    const o = data + y * bpl + x * (bpp / 8), p = bpp === 32 ? (byteOrder ? b.readUInt32BE(o) : b.readUInt32LE(o)) : bpp === 24 ? (byteOrder ? b.readUIntBE(o, 3) : b.readUIntLE(o, 3)) : b[o], d = (y * w + x) * 3;
     px[d] = (p & rm) >>> sh(rm); px[d + 1] = (p & gm) >>> sh(gm); px[d + 2] = (p & bm) >>> sh(bm);
   }
   return { w, h, px };
@@ -224,7 +224,10 @@ function xwdToPng(b) {
     raw[y * (w * 3 + 1)] = 0;
     for (let x = 0; x < w; x++) {
       const o = data + y * bpl + x * (bpp / 8);
-      let px = bpp === 32 ? (byteOrder ? b.readUInt32BE(o) : b.readUInt32LE(o)) : bpp === 16 ? (byteOrder ? b.readUInt16BE(o) : b.readUInt16LE(o)) : b[o];
+      // 24 bpp: xwd -root writes packed 3-byte pixels as soon as a depth-32 (ARGB) window exists (its
+      // multi-visual path); reading one byte there kept only blue (GTK/XFCE looked R=G=0)
+      let px = bpp === 32 ? (byteOrder ? b.readUInt32BE(o) : b.readUInt32LE(o)) : bpp === 24 ? (byteOrder ? b.readUIntBE(o, 3) : b.readUIntLE(o, 3))
+        : bpp === 16 ? (byteOrder ? b.readUInt16BE(o) : b.readUInt16LE(o)) : b[o];
       const d = y * (w * 3 + 1) + 1 + x * 3;
       raw[d] = (px & rm) >>> rs; raw[d + 1] = (px & gm) >>> gs; raw[d + 2] = (px & bm) >>> bs;
     }
