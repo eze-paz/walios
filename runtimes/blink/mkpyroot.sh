@@ -7,7 +7,7 @@ set -euo pipefail
 OUT=$(realpath -m "$1"); R=$(mktemp -d)
 PY=$(readlink -f /usr/bin/python3); V=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
 mkdir -p "$R/usr/bin" && cp "$PY" "$R/usr/bin/" && ln -s "$(basename "$PY")" "$R/usr/bin/python3"
-copylibs() { ldd "$1" 2>/dev/null | grep -o '/[^ ]*' | while read -r l; do [ -e "$R$l" ] || { mkdir -p "$R$(dirname "$l")"; cp -L "$l" "$R$l"; }; done; }
+copylibs() { { ldd "$1" 2>/dev/null || true; } | { grep -o '/[^ ]*' || true; } | while read -r l; do [ -e "$R$l" ] || { mkdir -p "$R$(dirname "$l")"; cp -L "$l" "$R$l"; }; done; }
 copylibs "$PY"
 mkdir -p "$R/usr/lib"
 tar -C /usr/lib -cf - --exclude="python$V/test" --exclude="python$V/idlelib" --exclude="python$V/tkinter" \
