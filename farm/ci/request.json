@@ -1,1 +1,1 @@
-{"pkgs": "xfce4-panel", "max": 1, "chunk": 1, "publish": true, "base": "farm-2026-12-02-138 farm-2026-12-03-140 farm-2026-12-03-142 farm-2026-12-03-147", "note": "xfce4-panel on the Mac mini, base chain incl. -142 (GTK); plugin symbols logged + --whole-archive", "runner": "macmini"}
+{"pkgs": "xfce4-panel", "max": 1, "chunk": 1, "publish": true, "base": "farm-2026-12-02-138 farm-2026-12-03-140 farm-2026-12-03-142 farm-2026-12-03-147", "note": "xfce4-panel on the Mac mini: link list via response file (make: Argument list too long hid the real link)", "runner": "macmini"}
