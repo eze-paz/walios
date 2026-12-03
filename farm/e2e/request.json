@@ -5,7 +5,7 @@
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
     "shards": 12,
-    "note": "A/B 6: walios main 0ca4eb6 vs inotify 32276cf (inotify, /proc/sys, readlink ENOENT)",
+    "note": "A/B 7: walios main 7265f30 vs main+inotify 7a2187a (inotify, /proc/sys, readlink ENOENT, loopback AF_INET names, bind EADDRNOTAVAIL)",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",
