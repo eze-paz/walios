@@ -138,8 +138,7 @@ async function serialBench(prompt, py, version) {
   const waitFor = (re, timeout) => page.waitForFunction((src) => new RegExp(src, 'm').test(window.__buf), re.source, { timeout, polling: 250 });
   // Progress for the CI log: the console's tail once a minute, so a stall shows where it is.
   const trace = setInterval(async () => { try { const t = await page.evaluate(() => window.__buf.slice(-400));
-    console.log('[console tail] ' + JSON.stringify(t)); } catch (e) { console.log('[console tail] page gone: ' + e.message.split('
-')[0]); } }, 60000);
+    console.log('[console tail] ' + JSON.stringify(t)); } catch (e) { console.log('[console tail] page gone: ' + e.message.split(String.fromCharCode(10))[0]); } }, 60000);
   try { return await serialRun(waitFor, prompt, py, version); } finally { clearInterval(trace); }
 }
 async function serialRun(waitFor, prompt, py, version) {
