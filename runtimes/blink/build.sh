@@ -57,6 +57,10 @@ CC="$CC" AR="$AR" CFLAGS="-O2" UOPFLAGS="-O2" \
   ./configure --disable-jit --disable-fork --disable-metal --disable-bmi2 \
   > ../configure.log 2>&1 || { tail -n 80 ../configure.log; cat config.log 2>/dev/null | tail -n 120; exit 1; }
 cp config.log ../blink-config.log 2>/dev/null || true
+# Probes that fail only because the build host (node host.js) lacks them, not walios:
+# threads (walios has pthreads in libc; host.js has no thread support).
+sed -i 's|^#define DISABLE_THREADS|// #define DISABLE_THREADS|' config.h
+grep -q '^// #define DISABLE_THREADS' config.h || { echo "config.h: threads toggle not found" >&2; exit 1; }
 grep -E "yes$|no$" ../configure.log | sed 's/^/configure: /' || true
 make -j"$(nproc)" o//blink/blink > ../build.log 2>&1 || { tail -n 80 ../build.log; exit 1; }
 "$WALI_LLVM/llvm-strip" --strip-debug -o ../blink.wasm o//blink/blink

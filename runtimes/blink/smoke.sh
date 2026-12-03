@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Run real x86-64 Linux programs under blink.wasm on a Linux runner, through host/host.js
 # (node), and print each result with its wall time next to the native run.
-#   smoke.sh <blink.wasm> <host.js>
+#   smoke.sh <blink.wasm> <host.js> [native-blink]
+# native-blink (optional): Blink built natively with the same configure flags, run with -m
+# (page tables, no linear memory: the mode blink.wasm is in). A case that fails there too is
+# a Blink bug, not a wasm-port bug.
 # Every case runs even if an earlier one fails; the exit code is the number of failures.
 set -uo pipefail
-B=$(realpath "$1"); H=$(realpath "$2")
+HERE=$(cd "$(dirname "$0")" && pwd); B=$(realpath "$1"); H=$(realpath "$2"); N=${3:+$(realpath "$3")}
 W=$(mktemp -d); cd "$W"
 fails=0
 run() {  # run <name> <timeout s> <cmd...>   (cmd is run natively, then under blink)
@@ -14,13 +17,15 @@ run() {  # run <name> <timeout s> <cmd...>   (cmd is run natively, then under bl
   printf '== %s\n   native  rc=%s %6.2fs  %s\n' "$name" "$rc" "$(echo "$t1 - $t0" | bc)" "$(echo "$out" | tail -n 1 | cut -c1-100)"
   t0=$(date +%s.%N); out=$(timeout -k 5 "$t" node "$H" "$B" "$@" 2>&1); rc=$?; t1=$(date +%s.%N)
   printf '   blink   rc=%s %6.2fs  %s\n' "$rc" "$(echo "$t1 - $t0" | bc)" "$(echo "$out" | tail -n 1 | cut -c1-200)"
-  [ "$rc" = 0 ] || { fails=$((fails + 1)); echo "$out" | tail -n 25 | sed 's/^/   | /'; }
+  [ "$rc" = 0 ] || { fails=$((fails + 1)); echo "$out" | grep -v -E '^[0-9a-f]{12}-|^.\[' | head -n 40 | sed 's/^/   | /'; }
+  if [ -n "$N" ]; then
+    t0=$(date +%s.%N); out=$(timeout -k 5 "$t" "$N" -m "$@" 2>&1); rc=$?; t1=$(date +%s.%N)
+    printf '   nat-m   rc=%s %6.2fs  %s
+' "$rc" "$(echo "$t1 - $t0" | bc)" "$(echo "$out" | tail -n 1 | cut -c1-200)"
+  fi
 }
 
-cat > hello.c <<'EOF'
-#include <stdio.h>
-int main(int c, char **v) { long s = 0; for (long i = 0; i < 10000000; i++) s += i ^ (i >> 3); printf("hello x86-64 %ld\n", s); return 0; }
-EOF
+cp "$HERE/hello.c" hello.c
 gcc -O2 -static -o hello-static hello.c
 gcc -O2 -o hello-dyn hello.c
 file hello-static hello-dyn | sed 's/^/   /'
