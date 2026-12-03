@@ -25,9 +25,10 @@ walios:/root$ printf '#include <stdio.h>\nint main(){puts("hello from wasm clang
 hello from wasm clang
 ```
 
-Measured on the public page in headless Chromium, cold cache: prompt in **1.6 s**, python3 +
-numpy import 6.0 s, node 2.9 s, `apk add bash` 2.0 s, first `cc` compile and run 7.5 s.
-After that, each command starts in tens of milliseconds.
+Measured on the public page in headless Chromium, cold cache (`scripts/site-smoke.mjs --url`):
+prompt in **5.1 s** including the one-time isolation reload, python3 + numpy import 11.4 s,
+node 5.5 s, `apk add bash` 4.0 s, first `cc` compile and run 15.3 s. Most of that is the
+first download. After it, each command starts in tens of milliseconds.
 
 ---
 
