@@ -10,11 +10,10 @@
    /* plugin information from the desktop file */
    gchar *display_name;
    gchar *comment;
-@@ -100,6 +103,26 @@
+@@ -100,6 +103,22 @@
  
  
  
-+#ifdef WALIOS_BUILTIN_PLUGINS
 +/* walios: the bundled plugins are linked into xfce4-panel (wasm programs are static, there is
 + * no .so for g_module_open). Each plugin was compiled with its xfce_panel_module_init renamed
 + * to xfce_panel_module_init_<module> (see the farm recipe). */
@@ -28,16 +27,13 @@
 +  WALIOS_PLUGINS (WALIOS_CASE)
 +  return NULL;
 +}
-+#else
-+static PluginInitFunc walios_builtin_plugin (const gchar *module_name) { return NULL; }
-+#endif
 +
 +
 +
  G_DEFINE_FINAL_TYPE (PanelModule, panel_module, G_TYPE_TYPE_MODULE)
  
  
-@@ -181,6 +204,13 @@
+@@ -181,6 +200,13 @@
    panel_return_val_if_fail (module->plugin_type == G_TYPE_NONE, FALSE);
    panel_return_val_if_fail (module->construct_func == NULL, FALSE);
  
@@ -51,7 +47,7 @@
    /* open the module */
    module->library = g_module_open (module->filename, G_MODULE_BIND_LOCAL);
    if (G_UNLIKELY (module->library == NULL))
-@@ -254,6 +284,14 @@
+@@ -254,6 +280,14 @@
    panel_return_if_fail (PANEL_IS_MODULE (module));
    panel_return_if_fail (G_IS_TYPE_MODULE (module));
    panel_return_if_fail (module->mode == PANEL_MODULE_RUN_MODE_INTERNAL);
@@ -66,7 +62,7 @@
    panel_return_if_fail (module->library != NULL);
    panel_return_if_fail (module->plugin_type != G_TYPE_NONE
                          || module->construct_func != NULL);
-@@ -340,17 +378,18 @@
+@@ -340,17 +374,18 @@
    if (G_LIKELY (module_name != NULL))
      {
        path = g_module_build_path (libdir, module_name);
@@ -87,7 +83,7 @@
                && ((WINDOWING_IS_X11 ()
                     && (forced_mode == PANEL_MODULE_RUN_MODE_EXTERNAL
                         || !xfce_rc_read_bool_entry (rc, "X-XFCE-Internal", FALSE)))
-@@ -580,7 +619,7 @@
+@@ -580,7 +615,7 @@
  {
    panel_return_val_if_fail (PANEL_IS_MODULE (module), FALSE);
  
