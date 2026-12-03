@@ -42,7 +42,7 @@ async function fetchTo(href) {
 }
 
 // Programs: name on PATH -> package. Data: tars mounted at /.
-const PROGS = { Xvfb: 'xorg-server', xkbcomp: 'xkbcomp', xdpyinfo: 'xdpyinfo', xwd: 'xwd', xeyes: 'xeyes', xclock: 'xclock', xterm: 'xterm', xauth: 'xauth', wish: 'tk', tclsh: 'tcl', jwm: 'jwm' };
+const PROGS = { Xvfb: 'xorg-server', xkbcomp: 'xkbcomp', xdpyinfo: 'xdpyinfo', xwd: 'xwd', xeyes: 'xeyes', xclock: 'xclock', xterm: 'xterm', xauth: 'xauth', wish: 'tk', tclsh: 'tcl', jwm: 'jwm', xprop: 'xprop', xwininfo: 'xwininfo', xsetroot: 'xsetroot' };
 const DATA = ['xkeyboard-config', 'font-misc-misc', 'font-cursor-misc', 'font-dejavu'];
 const manifest = {}, tars = [], files = {};
 // --local Xvfb=/path/xorg-server.wasm,xwd=/path/xwd.wasm: a build artifact instead of an index's file
@@ -119,7 +119,7 @@ const msg = {
   lazyTars: { '/rt/python_cxx.wasm': [['/rt/pylib.tar.gz', '/py']] },
   blobUrls: Object.assign({ '/tmp/x11-probe.py': '/f/x11-probe.py' }, DISPLAY_JS ? { '/tmp/x11-keyprobe.py': '/f/x11-keyprobe.py' } : {}),
   env: { HOME: '/root', PATH: '/bin:/usr/bin', TERM: 'dumb', LC_ALL: 'C.UTF-8', PYTHONHOME: '/py', PYTHONPATH: '/py/Lib', PYTHONDONTWRITEBYTECODE: '1' }, cwd: '/',
-  argv: ['busybox', 'sh', '-c', SCRIPT], appletLinks: LINKS,
+  argv: ['busybox', 'sh', '-c', SCRIPT], appletLinks: LINKS, strace: !!process.env.X11_STRACE,
 };
 
 const require = createRequire(import.meta.url);
@@ -137,6 +137,7 @@ const r = await runP;
 await browser.close(); server.close();
 console.log(`run: code ${r.code}${r.timeout ? ' TIMEOUT' : ''} in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 const out = r.out || '';
+if (process.env.X11_FULLOUT) fs.writeFileSync(process.env.X11_FULLOUT, out.replace(/__XWD\n[A-Za-z0-9+/=]*\n__END/, '__XWD'));
 const m = /__XWD\n([A-Za-z0-9+/=]*)\n__END/.exec(out);
 console.log(out.replace(/__XWD\n[A-Za-z0-9+/=]*\n__END/, `__XWD <${m ? m[1].length : 0} base64 chars>`).slice(0, 12000));
 if (disp) {

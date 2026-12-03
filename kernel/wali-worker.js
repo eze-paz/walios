@@ -4194,6 +4194,7 @@ class Process {
     if (h.pty !== undefined) { const p = ptys.get(h.pty); return h.master ? p.toMaster.length > 0 : (p.toSlave.length > 0 || !!p.slaveEof); }
     if (h.tfd) { this.pollTfd(h.tfd); return h.tfd.count > 0; }
     if (h.fusedev) return h.fusedev.q.length > 0 || h.fusedev.ended;
+    if (h.ep) return this.epollPeek(h.ep);                // epoll fd: readable when epoll_wait would report
     if (h.sock && h.sock.icmp) { const pg = h.sock.ping;
       if (pg && pg.status === null) { const pk = initWisp().call(initWisp().OP.PINGPOLL, pg.id, 0, 0);
         if (pk.res === 0) pg.status = 0; else if (pk.res !== -11) pg.status = pk.res; }
@@ -4201,17 +4202,53 @@ class Process {
     if (h.sock && h.sock.id) { const pk = initWisp().call(initWisp().OP.POLL, h.sock.id, 0, 0); return pk.res !== 0; }
     return true;
   }
+  // An fd whose readiness never changes here: regular and /proc files, directories.
+  fdStatic(h) { return !!h && !(h.std === 0 || h.fifo || h.spair || h.sock || h.pty !== undefined || h.tfd || h.fusedev || h.ep); }
+  // The events one epoll item reports now; `commit` records what EPOLLET/EPOLLONESHOT consumed.
+  epollItem(fd, it, commit) {
+    let re = 0;
+    if (!this.fds.has(fd)) re |= 0x10;                                   // EPOLLHUP for a closed fd
+    else { if ((it.events & 1) && this.selectReady(fd, false)) re |= 1;  // EPOLLIN
+           if (it.events & 4) re |= 4; }                                 // EPOLLOUT: always writable here
+    // EPOLLET: a static fd and EPOLLOUT (always writable) are reported once, not on every wait.
+    // Level reporting spun libmount's monitor (glib's GUnixMountMonitor): it drains
+    // /proc/self/mountinfo with `while (epoll_wait(fd, ev, 1, 0) > 0)`, so thunar and xfdesktop's
+    // icons never started. Fifos/sockets/ptys keep level reporting (an ET reader drains to EAGAIN).
+    if (it.events & 0x80000000) {
+      const edge = this.fdStatic(this.fds.get(fd)) ? re : (re & 4), fresh = edge & ~(it.etSeen || 0);
+      if (commit) it.etSeen = edge;
+      if (edge && !fresh) re &= ~edge;
+    }
+    if (it.events & 0x40000000) { if (it.fired) re = 0; else if (re && commit) it.fired = true; } // EPOLLONESHOT: off until EPOLL_CTL_MOD
+    return re;
+  }
   epollEval(ep, evp, maxev) { // write ready epoll_events (x86_64 PACKED layout: events u32 @0, data u64 @4, stride 12)
     this.refresh(); let n = 0;
     for (const [fd, it] of ep) {
       if (n >= maxev) break;
-      let re = 0;
-      if (!this.fds.has(fd)) re |= 0x10;                                   // EPOLLHUP for a closed fd
-      else { if ((it.events & 1) && this.selectReady(fd, false)) re |= 1;  // EPOLLIN
-             if (it.events & 4) re |= 4; }                                 // EPOLLOUT: always writable here
+      const re = this.epollItem(fd, it, true);
       if (re) { this.i32(evp + n * 12, re); this.i64(evp + n * 12 + 4, it.data); n++; }
     }
     return n;
+  }
+  // poll()/select() on an epoll fd: readable when epoll_wait would report something. It was
+  // "always ready": glib polls libmount's monitor fd (mountinfo + an inotify fd) at default
+  // priority, so the main loop spun and starved GTK's redraws (thunar mapped a window and never
+  // painted it). `wait` (poll's wait lists) gets the waiters of nested fds that are not ready.
+  epollPeek(ep, wait) {
+    let ready = false;
+    for (const [fd, it] of ep) {
+      if (this.epollItem(fd, it, false)) { ready = true; continue; }
+      const h = wait && (it.events & 1) && this.fds.get(fd); if (!h) continue;
+      if (h.std === 0) wait.stdin = true;
+      else if (h.fifo) wait.fifos.push(h.fifo);
+      else if (h.spair) wait.fifos.push(h.spair.rd);
+      else if (h.tfd) wait.ptys.push(h.tfd.waiters);
+      else if (h.pty !== undefined) { const p = ptys.get(h.pty); if (p) wait.ptys.push(h.master ? p.masterWaiters : p.slaveWaiters); }
+      else if (h.fusedev) wait.fifos.push(h.fusedev);
+      else if (h.sock || h.ep) wait.sock = true;                       // ticker
+    }
+    return ready;
   }
   selectParse(name, a) { // shared select/pselect6 decode: fd lists + timeout ms (-1 = infinite)
     this.refresh();
@@ -6425,6 +6462,8 @@ class Process {
         else if (h && h.pty !== undefined) { const p = ptys.get(h.pty); const q = h.master ? p.toMaster : p.toSlave; const rdy = q.length || (!h.master && p.slaveEof); if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitPtys.push(h.master ? p.masterWaiters : p.slaveWaiters); }
         else if (h && h.tfd) { S.pollTfd(h.tfd); if ((ev & 1) && h.tfd.count > 0) re |= 1; if (!h.tfd.count) waitPtys.push(h.tfd.waiters); }
         else if (h && h.fusedev) { const c = h.fusedev, rdy = c.q.length || c.ended; if ((ev & 1) && rdy) re |= 1; if (c.ended) re |= 8; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(c); }   // POLLERR once unmounted (libfuse's fuse_kern_unmount asks)
+        else if (h && h.ep) { const w = { fifos: waitFifos, ptys: waitPtys, stdin: false, sock: false };   // epoll fd: see epollPeek
+          if ((ev & 1) && S.epollPeek(h.ep, w)) re |= 1; if (ev & 4) re |= 4; if (w.stdin) waitStdin = true; if (w.sock) waitSock = true; }
         else if (fd < 0) re = 0; else if (!h) re = 0x20; else re = ev & 5;
         S.dv.setInt16(a[0] + i * 8 + 6, re, true); if (re) ready++;
       }
