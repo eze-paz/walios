@@ -12,6 +12,7 @@
 //   walios   this repo's site (index.html + browser/), OS images from the package CDN
 //   pyodide  Pyodide from jsDelivr (PYODIDE_VERSION)
 //   tablinux TabLinux, this project's own RISC-V JIT VM (its live page, TABLINUX_URL)
+//   v86      copy's open-source x86 emulator (wasm JIT), Alpine image built with python3 (V86_DIR)
 //   webvm    CheerpX from Leaning Technologies' CDN with WebVM's public Debian disk
 //            (CHEERPX_VERSION, WEBVM_DISK); its python3 is Debian buster's 3.7
 import http from 'node:http';
@@ -92,11 +93,30 @@ try {
 } catch (e) { window.__out += 'ERROR ' + (e && e.stack || e) + '\\n'; }
 window.__done = true;
 </script>`,
+  '/v86/__bench.html': `<!doctype html><meta charset="utf-8"><title>v86 bench</title>
+<script src="/v86/build/libv86.js"></script>
+<script>
+window.__buf = ''; window.__last = performance.now(); window.__t0 = performance.now();
+const emu = new V86({ wasm_path: '/v86/build/v86.wasm', memory_size: 512 * 1024 * 1024, vga_memory_size: 8 * 1024 * 1024,
+  bios: { url: '/v86/bios/seabios.bin' }, vga_bios: { url: '/v86/bios/vgabios.bin' },
+  filesystem: { baseurl: '/v86/images/alpine-rootfs-flat', basefs: '/v86/images/alpine-fs.json' },
+  autostart: true, bzimage_initrd_from_filesystem: true,
+  cmdline: 'rw root=host9p rootfstype=9p rootflags=trans=virtio,cache=loose modules=virtio_pci tsc=reliable console=ttyS0' });
+emu.add_listener('serial0-output-byte', (b) => { window.__buf += String.fromCharCode(b); window.__last = performance.now();
+  if (!window.__first && /BENCH \w+ /.test(window.__buf.slice(-300))) window.__first = performance.now(); });
+window.__send = (s) => emu.serial0_send(s);
+</script>`,
 };
 const server = http.createServer((req, res) => {
   const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (PAGES[p]) { res.writeHead(200, { 'Content-Type': 'text/html', ...(p.includes('webvm') ? COI : {}) }); return res.end(PAGES[p]); }
   if (p === '/bench/bench.py') { res.writeHead(200, { 'Content-Type': 'text/plain', 'Cross-Origin-Resource-Policy': 'same-origin' }); return res.end(SRC); }
+  if (p.startsWith('/v86/') && process.env.V86_DIR) {          // the v86 checkout: build/, bios/, images/
+    const vd = path.resolve(process.env.V86_DIR), vf = path.join(vd, p.slice('/v86/'.length));
+    if (!vf.startsWith(vd) || !fs.existsSync(vf) || fs.statSync(vf).isDirectory()) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(vf)] || 'application/octet-stream' });
+    return fs.createReadStream(vf).pipe(res);
+  }
   if (!p.startsWith('/walios/')) { res.writeHead(404); return res.end(); }
   let f = path.join(ROOT, p.slice('/walios/'.length));
   if (p.endsWith('/')) f = path.join(f, 'index.html');
@@ -112,6 +132,32 @@ const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage();
 page.on('pageerror', (e) => console.log('pageerror: ' + e.message));
 let result;
+// A VM driven over its serial console (the page keeps window.__buf / __send / __last):
+// wait for a quiet prompt, turn echo off, send bench.py as a heredoc, run it.
+async function serialBench(prompt, py, version) {
+  const waitFor = (re, timeout) => page.waitForFunction((src) => new RegExp(src, 'm').test(window.__buf), re.source, { timeout, polling: 250 });
+  // Progress for the CI log: the console's tail once a minute, so a stall shows where it is.
+  const trace = setInterval(async () => { try { const t = await page.evaluate(() => window.__buf.slice(-400));
+    console.log('[console tail] ' + JSON.stringify(t)); } catch (e) { console.log('[console tail] page gone: ' + e.message.split('
+')[0]); } }, 60000);
+  try { return await serialRun(waitFor, prompt, py, version); } finally { clearInterval(trace); }
+}
+async function serialRun(waitFor, prompt, py, version) {
+  await page.waitForFunction((p) => window.__buf.includes(p) && performance.now() - window.__last > 1500, prompt, { timeout: 300000, polling: 200 });
+  await page.evaluate(() => window.__send('stty -echo 2>/dev/null; echo __READY__\n'));
+  await waitFor(/^__READY__/, 60000);
+  const payload = "cat > /tmp/b.py <<'PYEOF'\n" + SRC.replace(/\n?$/, '\n') + "PYEOF\necho __WROTE__\n";
+  for (let i = 0; i < payload.length; i += 256) {     // the tty takes it a line buffer at a time
+    await page.evaluate((s) => window.__send(s), payload.slice(i, i + 256));
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  await waitFor(/__WROTE__/, 120000);     // after stty -echo only the output carries the marker
+  await page.evaluate((c) => window.__send(c), `${py} /tmp/b.py ${reps} 2>&1; echo __END__\n`);
+  await waitFor(/__END__/, TIMEOUT);
+  const { out, t0, first } = await page.evaluate(() => ({ out: window.__buf, t0: window.__t0, first: window.__first }));
+  if (!/BENCH_DONE/.test(out)) console.log(out.slice(-2000));
+  return { ...parse(out.replace(/\r/g, '')), startup_s: first ? +((first - t0) / 1000).toFixed(1) : null, version };
+}
 try {
   if (engine === 'pyodide' || engine === 'webvm') {
     await page.goto(`${origin}/bench/${engine}.html`);
@@ -144,23 +190,14 @@ window.__send = (s) => { const b = new TextEncoder().encode(s); w.postMessage({ 
       await page.route(/\/kernels\/disk-ext4\.img\.gz/, (route) => route.fulfill({ status: 200, contentType: 'application/gzip', body: disk }));
     }
     await page.goto(base + '__bench.html');
-    const waitFor = (re, timeout) => page.waitForFunction((src) => new RegExp(src, 'm').test(window.__buf), re.source, { timeout, polling: 250 });
-    await page.waitForFunction(() => window.__buf.includes('~ # ') && performance.now() - window.__last > 1200, null, { timeout: 180000, polling: 200 });
-    await page.evaluate(() => window.__send('stty -echo 2>/dev/null; echo __READY__\n'));
-    await waitFor(/^__READY__/, 30000);
-    const payload = "cat > /tmp/b.py <<'PYEOF'\n" + SRC.replace(/\n?$/, '\n') + "PYEOF\necho __WROTE__\n";
-    for (let i = 0; i < payload.length; i += 256) {     // the tty takes it a line buffer at a time
-      await page.evaluate((s) => window.__send(s), payload.slice(i, i + 256));
-      await new Promise((r) => setTimeout(r, 40));
-    }
-    await waitFor(/__WROTE__/, 60000);     // after stty -echo only the output carries the marker
-    const PY = process.env.TABLINUX_PY || 'LD_LIBRARY_PATH=/mnt/disk/usr/lib PYTHONHOME=/mnt/disk/usr /mnt/disk/usr/bin/python3';
-    await page.evaluate((c) => window.__send(c), `ls -la /mnt/disk/usr/bin/python3* 2>&1 | head -3; ${PY} /tmp/b.py ${reps} 2>&1; echo __END__\n`);
-    await waitFor(/__END__/, TIMEOUT);
-    const { out, t0, first } = await page.evaluate(() => ({ out: window.__buf, t0: window.__t0, first: window.__first }));
-    if (!/BENCH_DONE/.test(out)) console.log(out.slice(-2000));
-    result = { ...parse(out.replace(/\r/g, '')), startup_s: first ? +((first - t0) / 1000).toFixed(1) : null,
-      version: 'TabLinux (RISC-V JIT, Alpine riscv64)' };
+    result = await serialBench('~ # ', process.env.TABLINUX_PY || 'LD_LIBRARY_PATH=/mnt/disk/usr/lib PYTHONHOME=/mnt/disk/usr /mnt/disk/usr/bin/python3',
+      'TabLinux (RISC-V JIT, Alpine riscv64)');
+  } else if (engine === 'v86') {
+    // v86 (x86 emulator with a wasm JIT) booting the Alpine 9p image built by v86's own
+    // tools/docker/alpine recipe with python3 added (V86_DIR = a v86 checkout holding
+    // build/, bios/ and images/). Root auto-logs in on ttyS0, which is what we drive.
+    await page.goto(`${origin}/v86/__bench.html`);
+    result = await serialBench('# ', 'python3', `v86 ${process.env.V86_VERSION || ''} (x86 JIT, Alpine i386)`.replace('  ', ' '));
   } else if (engine === 'walios') {
     const screen = () => page.evaluate(() => { const b = term.buffer.active, o = [];
       for (let i = 0; i < b.length; i++) o.push(b.getLine(i).translateToString(true)); return o.join('\n'); });

@@ -50,7 +50,21 @@ jobs:
           gzip -c tablinux/kernels/disk-python.img > disk-python.img.gz
           ls -la disk-python.img.gz
       - name: tablinux
-        run: TABLINUX_DISK=disk-python.img.gz BENCH_TIMEOUT_S=3000 node bench/python/run.mjs tablinux 5
+        continue-on-error: true
+        run: TABLINUX_DISK=disk-python.img.gz BENCH_TIMEOUT_S=1200 node bench/python/run.mjs tablinux 5
+      - name: v86 image (v86's own Alpine recipe, python3 added)
+        continue-on-error: true
+        run: |
+          git clone --depth 1 https://github.com/copy/v86 v86
+          sed -i 's/^ENV ADDPKGS=.*/ENV ADDPKGS=python3/' v86/tools/docker/alpine/Dockerfile
+          pip install zstandard
+          bash v86/tools/docker/alpine/build.sh
+          npm pack v86@0.5.494 --silent && tar xzf v86-0.5.494.tgz
+          mkdir -p v86/build && cp package/build/libv86.js package/build/v86.wasm v86/build/
+          ls v86/images
+      - name: v86
+        continue-on-error: true
+        run: V86_DIR=v86 V86_VERSION=0.5.494 BENCH_TIMEOUT_S=3000 node bench/python/run.mjs v86 5
       - name: webvm
         if: ${{ inputs.webvm }}
         run: BENCH_TIMEOUT_S=3000 node bench/python/run.mjs webvm 5

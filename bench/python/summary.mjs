@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ORDER = ['native', 'walios', 'pyodide', 'tablinux', 'webvm'];
+const ORDER = ['native', 'walios', 'pyodide', 'tablinux', 'v86', 'webvm'];
 const res = ORDER.map((e) => { try { return JSON.parse(fs.readFileSync(path.join(HERE, `results-${e}.json`), 'utf8')); } catch (_) { return null; } })
   .filter(Boolean);
 const names = [...new Set(res.flatMap((r) => Object.keys(r.rows)))];
