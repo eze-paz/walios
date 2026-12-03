@@ -16,7 +16,7 @@ const ERRNO = {
 };
 
 // struct stat, x86-64 layout -- matches wali-worker.js putStat() exactly.
-const ST = { DEV: 0, INO: 8, NLINK: 16, MODE: 24, UID: 28, GID: 32, RDEV: 40, SIZE: 48, BLKSIZE: 56, BLOCKS: 64, MTIME: 88, SIZEOF: 144 };
+const ST = { DEV: 0, INO: 8, NLINK: 16, MODE: 24, UID: 28, GID: 32, RDEV: 40, SIZE: 48, BLKSIZE: 56, BLOCKS: 64, ATIME: 72, MTIME: 88, CTIME: 104, SIZEOF: 144 };
 
 class KernelVfs {
   // `sys` is the syscall bag from node-proc-worker (sys.open, sys.read, ...).
@@ -142,12 +142,22 @@ class KernelVfs {
     }
     const dv = this.mem.dv();
     const mode = dv.getUint32(sbuf + ST.MODE, true);
+    // the whole struct stat (x86_64 layout), times as the kernel's sec + nsec pairs -- dev,
+    // nlink, uid/gid, rdev, blocks, atime and ctime were dropped, and node's Stats faked them
+    const i64 = (o) => Number(dv.getBigInt64(sbuf + o, true));
+    const t = (o) => [i64(o), i64(o + 8)];
     const out = {
       mode,
+      dev: Number(dv.getBigUint64(sbuf + ST.DEV, true)),
+      nlink: Number(dv.getBigUint64(sbuf + ST.NLINK, true)),
+      uid: dv.getUint32(sbuf + ST.UID, true), gid: dv.getUint32(sbuf + ST.GID, true),
+      rdev: Number(dv.getBigUint64(sbuf + ST.RDEV, true)),
       size: Number(dv.getBigUint64(sbuf + ST.SIZE, true)),
+      blksize: i64(ST.BLKSIZE), blocks: i64(ST.BLOCKS),
       ino: Number(dv.getBigUint64(sbuf + ST.INO, true)),
-      mtime: Number(dv.getBigInt64(sbuf + ST.MTIME, true)) * 1000
-             + Math.floor(Number(dv.getBigInt64(sbuf + ST.MTIME + 8, true)) / 1e6),
+      atimeTs: t(ST.ATIME), mtimeTs: t(ST.MTIME), ctimeTs: t(ST.CTIME),
+      mtime: i64(ST.MTIME) * 1000 + Math.floor(i64(ST.MTIME + 8) / 1e6),
+      atime: i64(ST.ATIME) * 1000 + Math.floor(i64(ST.ATIME + 8) / 1e6),
       isDir: (mode & 0o170000) === 0o040000,
     };
     this.mem.reset();

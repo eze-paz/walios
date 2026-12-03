@@ -66,6 +66,16 @@ function makeStdio(R, process) {
 function makeConsole(R, stdout, stderr) {
   // node's real Console -- format(), inspect(), %s/%d, console.table, the lot.
   const mod = R('internal/console/constructor');
+  // THE global console is node's own (internal/console/global), with its streams bound lazily
+  // as initializeGlobalConsole binds them: a second Console here left that one unbound, and
+  // code reaching it by require (util.log) died on its undefined _stdout.
+  try {
+    if (mod.kBindStreamsLazy) {
+      const g = R('internal/console/global');
+      g[mod.kBindStreamsLazy]({ get stdout() { return stdout; }, get stderr() { return stderr; } });
+      return g;
+    }
+  } catch (_) { /* fall back to a console of our own */ }
   const Console = mod.Console || mod;
   return new Console({ stdout, stderr, colorMode: false });
 }
@@ -275,6 +285,14 @@ function main(rt, sys, arena, trace) {
   const cli = (rt.realm && rt.realm.cli) || require('./cli-options.js').parseCli(args);
   if (cli.error) { errOut('node: ' + cli.error + '\n'); return 9; }
   process.execArgv = cli.execArgv;
+  // --expose-externalize-string (a V8 flag): its three globals. Whether a string is external is
+  // V8's storage detail with no observable effect here; one-byte means every unit is < 256.
+  if (cli.execArgv.some((a) => /^--expose[-_]externalize[-_]string$/.test(a))) {
+    const def = (k, v) => Object.defineProperty(globalThis, k, { configurable: true, enumerable: false, writable: true, value: v });
+    def('createExternalizableString', (s) => String(s).split('').join(''));
+    def('externalizeString', (s) => s);
+    def('isOneByteString', (s) => { s = String(s); for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 255) return false; return true; });
+  }
   // --expose-gc / --expose_gc (V8 flags): node's global gc(). A page cannot force a collection, so
   // it is a no-op that keeps the call working (leak tests that only call gc() run; ones that wait
   // for a FinalizationRegistry callback depend on the engine's own schedule).

@@ -32,6 +32,7 @@ const SYSCALLS = [
   ['symlink', 2], ['link', 2], ['chmod', 2], ['fchmod', 2], ['chown', 3], ['fchown', 3], ['lchown', 3],
   ['utimensat', 4], ['truncate', 2], ['fdatasync', 1], ['pread64', 4], ['pwrite64', 4], ['readv', 3], ['statfs', 2],
   ['rt_sigaction', 4],
+  ['inotify_init1', 1], ['inotify_add_watch', 3], ['inotify_rm_watch', 2],
 ];
 // (name, params, result) for the non-SYS wali imports
 const WALI_MISC = [

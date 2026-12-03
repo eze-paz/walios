@@ -1,1 +1,1 @@
-{"node": "v22.23.2", "shards": 40, "crypto": "node-crypto-tls-3", "sandpie": "uncommitted ship worktree 2026-12-03", "note": "run 10: deployed state (kernel 06f756f, sandpie 7486fd83): main process closes its worker at once"}
+{"node": "v22.23.2", "shards": 40, "crypto": "node-crypto-tls-3", "sandpie": "walios-node-fs 590d71e1", "note": "run 11: fs (inotify fs.watch, watchFile, cpSync, real Stats, console/global; kernel inotify 32276cf)"}

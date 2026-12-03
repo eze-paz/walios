@@ -90,6 +90,8 @@ const SYSCALL_NAMES = [
   'fdatasync', 'pread64', 'pwrite64', 'readv', 'statfs',
   // signal handlers (process.on('SIGTERM')): registered with the kernel like any guest's
   'rt_sigaction',
+  // fs.watch: inotify, as libuv's uv_fs_event uses it
+  'inotify_init1', 'inotify_add_watch', 'inotify_rm_watch',
   // misc
   'getrandom', 'exit_group', 'exit',
 ];

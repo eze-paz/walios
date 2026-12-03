@@ -9,6 +9,7 @@ const NativeURL = globalThis.URL;
 // and for the rest of the glue: esm.js makes blob: module URLs with the page's createObjectURL
 if (!globalThis.__waliosPlatformURL) Object.defineProperty(globalThis, '__waliosPlatformURL', { value: NativeURL });
 const CONST = require('./constants.json');
+const UVMSG = require('./uv-errmsg.json');
 const { makeBufferBinding } = require('./buffer-binding.js');
 const { makeTcpWrap } = require('./tcp-wrap.js');
 const { makeDnsWrap } = require('./dns-wrap.js');
@@ -55,24 +56,47 @@ function makeBindings(vfs, trace, realm) {
     const A = bigint ? BigInt64Array : Float64Array;
     const a = new A(18);
     const v = (x) => (bigint ? BigInt(Math.trunc(x)) : x);
-    const ms = st.mtime, s = Math.floor(ms / 1000), ns = (ms % 1000) * 1e6;
-    a[0] = v(2049); a[1] = v(st.mode); a[2] = v(1); a[3] = v(0); a[4] = v(0);
-    a[5] = v(0); a[6] = v(4096); a[7] = v(st.ino); a[8] = v(st.size);
-    a[9] = v(Math.ceil(st.size / 512));
-    for (const i of [10, 12, 14, 16]) { a[i] = v(s); a[i + 1] = v(ns); }
+    // a time in ms as (sec, nsec) with nsec in [0, 1e9): before 1970 the second is the floor
+    const ts = (ms) => { const s = Math.floor(ms / 1000); return [s, Math.round((ms - s * 1000) * 1e6)]; };
+    const m = st.mtimeTs || ts(st.mtime), at = st.atimeTs || m, c = st.ctimeTs || m;
+    const has = st.nlink !== undefined;
+    a[0] = v(has ? st.dev : 2049); a[1] = v(st.mode); a[2] = v(has ? st.nlink : 1); a[3] = v(has ? st.uid : 0); a[4] = v(has ? st.gid : 0);
+    a[5] = v(has ? st.rdev : 0); a[6] = v(has ? st.blksize : 4096); a[7] = v(st.ino); a[8] = v(st.size);
+    a[9] = v(has ? st.blocks : Math.ceil(st.size / 512));
+    // libuv without statx: birthtime is the ctime (uv__to_stat)
+    [at, m, c, c].forEach((p, k) => { a[10 + 2 * k] = v(p[0]); a[11 + 2 * k] = v(p[1]); });
     return a;
   }
-  const uvErr = (e, sys, path) => {
-    const err = new Error(e.code + ': ' + sys + " '" + (path || '') + "'");
-    err.errno = e.errno; err.code = e.code; err.syscall = sys;
-    if (path) err.path = path;
+  // node's UVException (src/api/exceptions.cc): "<code>: <uv_strerror>, <syscall> '<path>' -> '<dest>'"
+  // -- the description is libuv's (uv.h UV_ERRNO_MAP, uv-errmsg.json); it was left out, so every
+  // fs error read "ENOENT: stat '/x'" and tests matching node's text failed.
+  const uvErr = (e, sys, path, dest) => {
+    const desc = UVMSG[e.code] || e.code;
+    let msg = e.code + ': ' + desc + ', ' + sys;
+    if (path !== undefined && path !== null && path !== '') msg += " '" + path + "'";
+    if (dest !== undefined && dest !== null && dest !== '') msg += " -> '" + dest + "'";
+    const err = new Error(msg);
+    const en = typeof e.errno === 'number' ? e.errno : CONST.os.errno[e.code]; err.errno = typeof en === 'number' ? -Math.abs(en) : en; err.code = e.code; err.syscall = sys;
+    if (path) err.path = String(path);
+    if (dest) err.dest = String(dest);
     return err;
   };
   const wrap = (sys) => (fn) => (...a) => {
     try { return fn(...a); }
     catch (e) { if (e instanceof VfsError) throw uvErr(e, e.syscall || sys, e.path); throw e; }
   };
+  // an operation that reports itself and its argument whatever step inside failed (uv_fs_realpath)
+  const wrapSelf = (sys) => (fn) => (...a) => {
+    try { return fn(...a); }
+    catch (e) { if (e instanceof VfsError) throw uvErr(e, sys, a[0]); throw e; }
+  };
+  // two-path operations report THEMSELVES with both paths, whatever step inside failed
+  const wrap2 = (sys) => (fn) => (...a) => {
+    try { return fn(...a); }
+    catch (e) { if (e instanceof VfsError) throw uvErr(e, sys, a[0], a[1]); throw e; }
+  };
   const td = new TextDecoder(), te = new TextEncoder();
+  const asU8 = (b) => (b instanceof Uint8Array ? b : new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
   // uv_guess_handle(fd): a terminal is TTY; a FIFO or socket (the kernel reports both as
   // S_IFIFO) is PIPE; anything else a FILE. It said FILE for pipes, so a piped stdin was
   // read like a file and `echo hi | node -e "process.stdin.pipe(process.stdout)"` got nothing.
@@ -88,10 +112,12 @@ function makeBindings(vfs, trace, realm) {
   const fsBinding = {
     open: wrap('open')((path, flags, mode) => vfs.open(path, flags, mode)),
     close: wrap('close')((fd) => { vfs.close(fd); }),
-    read: wrap('read')((fd, buf, off, len, pos) => vfs.read(fd, buf, off, len, pos)),
-    writeBuffer: wrap('write')((fd, buf, off, len, pos) => vfs.write(fd, buf.subarray(off, off + (len == null ? buf.length - off : len)), pos)),
-    writeString: wrap('write')((fd, str, pos) => vfs.write(fd, te.encode(str), pos)),
-    writeBuffers: wrap('write')((fd, bufs, pos) => { let n = 0; for (const b of bufs) n += vfs.write(fd, b, pos == null ? null : pos + n); return n; }),
+    read: wrap('read')((fd, buf, off, len, pos) => vfs.read(fd, asU8(buf), off, len, pos)),
+    // any ArrayBufferView (a DataView too) is its bytes
+    writeBuffer: wrap('write')((fd, buf, off, len, pos) => { const u = asU8(buf); return vfs.write(fd, u.subarray(off, off + (len == null ? u.length - off : len)), pos); }),
+    // writeString(fd, string, pos, encoding): the string in ITS encoding (latin1, hex, ...)
+    writeString: wrap('write')((fd, str, pos, enc) => vfs.write(fd, enc && !/^utf-?8$/i.test(enc) && realm.Buffer ? realm.Buffer.from(String(str), enc) : te.encode(str), pos)),
+    writeBuffers: wrap('write')((fd, bufs, pos) => { let n = 0; for (const b of bufs) n += vfs.write(fd, asU8(b), pos == null ? null : pos + n); return n; }),
     fstat: wrap('fstat')((fd, bigint) => statArray(vfs.statFd(fd), bigint)),
     // stat/lstat(path, bigint, req, throwIfNoEntry): with throwIfNoEntry === false a
     // missing path is `undefined`, not an exception (statSync(p, {throwIfNoEntry:false}))
@@ -103,19 +129,35 @@ function makeBindings(vfs, trace, realm) {
       try { return statArray(vfs.lstatPath ? vfs.lstatPath(path) : vfs.statPath(path), bigint); }
       catch (e) { if (throwIfNoEntry === false && e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')) return undefined; throw e; }
     }),
-    readFileUtf8: wrap('open')((path) => {
-      const st = vfs.statPath(path);
-      const fd = vfs.open(path, 0, 0);
-      const b = new Uint8Array(st.size);
-      vfs.read(fd, b, 0, st.size, 0);
-      vfs.close(fd);
-      return td.decode(b);
+    // node_file.cc ReadFileUtf8(pathOrFd, flags): an int is an fd used as is (read from its
+    // CURRENT position, not closed); a path is opened with the caller's flags. Reads until EOF
+    // rather than trusting a stat size (pipes, /proc, a file growing while read).
+    readFileUtf8: wrap('open')((path, flags) => {
+      const isFd = typeof path === 'number' && (path | 0) === path;
+      const fd = isFd ? path : vfs.open(path, flags === undefined ? 0 : flags, 0o666);
+      try {
+        const parts = []; let total = 0;
+        for (;;) {
+          const b = new Uint8Array(65536);
+          let n;
+          try { n = vfs.read(fd, b, 0, b.length, null); }
+          catch (e) { if (e instanceof VfsError) { e.syscall = 'read'; e.path = undefined; } throw e; }
+          if (!(n > 0)) break;
+          parts.push(n === b.length ? b : b.subarray(0, n)); total += n;
+        }
+        const all = new Uint8Array(total); let o = 0;
+        for (const p of parts) { all.set(p, o); o += p.length; }
+        return td.decode(all);
+      } finally { if (!isFd) vfs.close(fd); }
     }),
     // mkdir(path, mode, recursive): recursive creates each missing component, tolerates
     // existing DIRECTORIES (not files), and returns the first one it created -- as node's
     // C++ MKDirpSync does. The non-recursive form is plain mkdir(2), mode included.
     mkdir: wrap('mkdir')((path, mode, recursive) => {
       if (!recursive) { vfs.mkdir(path, mode); return undefined; }
+      // a relative path inside a cwd that was removed: ENOENT (mkdir(2) of it fails there), the
+      // absolute walk below would have re-created the removed directory
+      if (!String(path).startsWith('/')) { try { vfs.statPath('.'); } catch (e) { if (e instanceof VfsError) throw new VfsError('ENOENT', 'mkdir', path); throw e; } }
       const p = vfs._norm(path);
       let cur = '', first;
       for (const part of p.split('/').filter(Boolean)) {
@@ -123,7 +165,8 @@ function makeBindings(vfs, trace, realm) {
         try { vfs.mkdir(cur, mode); if (first === undefined) first = cur; }
         catch (e) {
           if (!(e instanceof VfsError) || e.code !== 'EEXIST') throw e;
-          if (!vfs.statPath(cur).isDir) throw new VfsError('ENOTDIR', 'mkdir', cur);
+          // the LAST component existing as a non-directory is EEXIST; one on the way is ENOTDIR
+          if (!vfs.statPath(cur).isDir) throw new VfsError(cur === p.replace(/\/+$/, '') ? 'EEXIST' : 'ENOTDIR', 'mkdir', path);
         }
       }
       return first;
@@ -137,26 +180,38 @@ function makeBindings(vfs, trace, realm) {
       let names = vfs.readdir(path);
       // encoding 'buffer': the names as Buffers (fs.rmSync's recursive walk asks for them)
       const asBuf = enc === 'buffer' && realm.Buffer;
-      if (!withTypes) return asBuf ? names.map((n) => realm.Buffer.from(n)) : names;
+      // any other encoding (hex, latin1, base64...): the name bytes in it (StringBytes::Encode)
+      const other = !asBuf && enc && !/^utf-?8$/i.test(enc) && realm.Buffer;
+      const out = (ns) => asBuf ? ns.map((n) => realm.Buffer.from(n)) : other ? ns.map((n) => realm.Buffer.from(n).toString(enc)) : ns;
+      if (!withTypes) return out(names);
       if (asBuf) names = names.slice();
       const base = vfs._norm(path).replace(/\/$/, '');
       const types = names.map((n) => {
         try {
           const m = (vfs.lstatPath ? vfs.lstatPath(base + '/' + n) : vfs.statPath(base + '/' + n)).mode & 0o170000;
           return m === 0o040000 ? 2 : m === 0o120000 ? 3 : m === 0o010000 ? 4 : m === 0o140000 ? 5 : m === 0o020000 ? 6 : m === 0o060000 ? 7 : 1;
-        } catch (_) { return 0; }
+        } catch (_) { return -1; }
       });
-      return [asBuf ? names.map((n) => realm.Buffer.from(n)) : names, types];
+      // an entry removed between the listing and its lstat is left out: getdents gives every
+      // entry its type, and node lstat()s an UNKNOWN one -- which then threw ENOENT
+      const keep = types.map((t) => t !== -1);
+      if (keep.includes(false)) { names = names.filter((_, i) => keep[i]); return [out(names), types.filter((t) => t !== -1)]; }
+      return [out(names), types];
     }),
     // access(2) with its mode (F_OK/R_OK/W_OK/X_OK) -- it was existence only
     access: wrap('access')((path, mode) => {
       if (vfs.access) vfs.access(path, mode | 0); else vfs.statPath(path);
     }),
     // realpath(3): symlinks resolved component by component (it only normalized)
-    realpath: wrap('realpath')((path) => {
+    realpath: wrapSelf('realpath')((path) => {
       let parts = vfs._norm(path).split('/').filter(Boolean), out = '', hops = 0;
       while (parts.length) {
-        const cur = out + '/' + parts.shift();
+        const comp = parts.shift();
+        // a link target brings its own '.' and '..' (../r/cycles/root.js): resolve them here,
+        // against what is resolved so far -- they were appended as names
+        if (comp === '.') continue;
+        if (comp === '..') { out = out.slice(0, out.lastIndexOf('/')); continue; }
+        const cur = out + '/' + comp;
         let st;
         try { st = vfs.lstatPath ? vfs.lstatPath(cur) : vfs.statPath(cur); } catch (e) { throw e; }
         if ((st.mode & 0o170000) === 0o120000 && vfs.readlink) {
@@ -170,57 +225,119 @@ function makeBindings(vfs, trace, realm) {
       }
       return out || '/';
     }),
-    // fs.cpSync's native half (node_file.cc CpSyncCheckPaths / CpSyncOverrideFile /
-    // CpSyncCopyDir), with node's own error classes.
-    cpSyncCheckPaths: wrap('cp')((src, dest, dereference, recursive) => {
-      const E = realm.requireBuiltin('internal/errors').codes;
-      const st = (p) => { try { return dereference ? vfs.statPath(p) : (vfs.lstatPath || vfs.statPath).call(vfs, p); } catch (e) { if (e && e.code === 'ENOENT') return null; throw e; } };
-      const s = st(src);
-      if (!s) throw new VfsError('ENOENT', 'cp', src);
-      const d = st(dest);
-      const ctx = (message) => ({ message, path: dest, syscall: 'cp', errno: 22, code: 'EINVAL' });
-      if (d && s.ino === d.ino && s.ino) throw new E.ERR_FS_CP_EINVAL(ctx('src and dest cannot be the same ' + dest));
-      if (s.isDir && d && !d.isDir) throw new E.ERR_FS_CP_DIR_TO_NON_DIR({ message: `cannot overwrite non-directory ${dest} with directory ${src}`, path: dest, syscall: 'cp', errno: 21, code: 'EISDIR' });
-      if (!s.isDir && d && d.isDir) throw new E.ERR_FS_CP_NON_DIR_TO_DIR({ message: `cannot overwrite directory ${dest} with non-directory ${src}`, path: dest, syscall: 'cp', errno: 20, code: 'ENOTDIR' });
-      if (s.isDir && !recursive) throw new E.ERR_FS_EISDIR({ message: `Recursive option is required to copy a directory: ${src}`, path: src, syscall: 'cp', errno: 21, code: 'EISDIR' });
-      const a = vfs._norm(src), b = vfs._norm(dest);
-      if (s.isDir && (b + '/').startsWith(a + '/') && a !== b) throw new E.ERR_FS_CP_EINVAL(ctx(`cannot copy ${src} to a subdirectory of self ${dest}`));
-    }),
-    cpSyncOverrideFile: wrap('cp')((src, dest, mode, preserveTimestamps) => {
-      try { vfs.unlink(dest); } catch (_) {}
-      fsBinding.copyFile(src, dest, mode);
-      if (preserveTimestamps) { const s = vfs.statPath(src); vfs.utimes(dest, s.mtime / 1000, s.mtime / 1000, 'path'); }
-    }),
-    cpSyncCopyDir: wrap('cp')((src, dest, force, dereference, errorOnExist, verbatimSymlinks, preserveTimestamps) => {
-      const E = realm.requireBuiltin('internal/errors').codes;
-      const lst = (p) => (dereference ? vfs.statPath(p) : (vfs.lstatPath || vfs.statPath).call(vfs, p));
-      const exists = (p) => { try { (vfs.lstatPath || vfs.statPath).call(vfs, p); return true; } catch (_) { return false; } };
-      const walk = (s, d) => {
-        if (!exists(d)) vfs.mkdir(d, lst(s).mode & 0o7777);
-        for (const name of vfs.readdir(s)) {
-          const sp = s.replace(/\/$/, '') + '/' + name, dp = d.replace(/\/$/, '') + '/' + name;
-          const st = lst(sp), kind = st.mode & 0o170000;
-          if (kind === 0o040000) { walk(sp, dp); continue; }
-          if (kind === 0o120000) {
-            let t = vfs.readlink(sp);
-            if (!verbatimSymlinks && !t.startsWith('/')) t = vfs._norm(s.replace(/\/$/, '') + '/' + t);
-            if (exists(dp)) { if (!force) continue; vfs.unlink(dp); }
-            vfs.symlink(t, dp);
-            continue;
-          }
-          if (exists(dp)) {
-            if (force) { try { vfs.unlink(dp); } catch (_) {} }
-            else if (errorOnExist) throw new E.ERR_FS_CP_EEXIST({ message: `${dp} already exists`, path: dp, syscall: 'cp', errno: 17, code: 'EEXIST' });
-            else continue;
-          }
-          fsBinding.copyFile(sp, dp, 0);
-          if (preserveTimestamps) vfs.utimes(dp, st.mtime / 1000, st.mtime / 1000, 'path');
-        }
+    // fs.cpSync's native half: node_file.cc CpSyncCheckPaths / CpSyncOverrideFile / CpSyncCopyDir,
+    // step for step (std::filesystem's status/symlink_status/equivalent included, and C++'s
+    // own quirks: CheckPaths stats the SOURCE without following when dereference is set). The
+    // C++ ERR_FS_CP_* errors are plain Errors with a code; the rest are UV exceptions.
+    ...(() => {
+      const cErr = (code, msg) => { const e = new Error(msg); e.code = code; return e; };
+      const uvx = (code, sys, path, dest) => uvErr({ code, errno: CONST.os.errno[code] }, sys, path, dest);
+      const KIND = { 0o040000: 'dir', 0o120000: 'link', 0o140000: 'sock', 0o010000: 'fifo', 0o100000: 'file', 0o020000: 'chr', 0o060000: 'blk' };
+      // { type } | { type: 'none' } (not found) | { err }
+      const status = (q, follow) => {
+        let st;
+        try { st = follow ? vfs.statPath(q) : (vfs.lstatPath || vfs.statPath).call(vfs, q); }
+        catch (e) { if (!(e instanceof VfsError)) throw e; return e.code === 'ENOENT' || e.code === 'ENOTDIR' ? { type: 'none', err: e } : { err: e }; }
+        return { type: KIND[st.mode & 0o170000] || 'unknown', st };
       };
-      walk(vfs._norm(src), vfs._norm(dest));
-    }),
-    symlink: wrap('symlink')((target, path) => { vfs.symlink(target, path); }),
-    link: wrap('link')((from, to) => { vfs.link(from, to); }),
+      const parentPath = (q) => { const i = q.lastIndexOf('/'); return i < 0 ? '' : i === 0 ? '/' : q.slice(0, i); };
+      const equivalent = (a, b) => {
+        const x = status(a, true), y = status(b, true);
+        if (!x.st || !y.st) return null;                         // error_code set
+        return x.st.ino === y.st.ino && (x.st.dev === undefined || x.st.dev === y.st.dev);
+      };
+      const exists = (q) => !!status(q, true).st;
+      const isLink = (q) => status(q, false).type === 'link';
+      const isDir = (q) => status(q, true).type === 'dir';
+      const mkdirs = (q) => { const a = vfs._norm(q); let cur = ''; for (const part of a.split('/').filter(Boolean)) { cur += '/' + part; try { vfs.mkdir(cur, 0o777); } catch (e) { if (!(e instanceof VfsError) || e.code !== 'EEXIST') throw e; } } };
+      const absParts = (q) => vfs._norm(q).split('/').filter(Boolean);
+      const insideDir = (a, b) => { const x = absParts(a), y = absParts(b); return x.length <= y.length && x.every((c, i) => c === y[i]); };
+      const copyUtimes = (from, to) => {
+        const st = vfs.statPath(from); const t = st.mtime / 1000;
+        vfs.utimes(to, (st.atime !== undefined ? st.atime : st.mtime) / 1000, t, 'path');
+      };
+      return {
+        cpSyncCheckPaths: (src, dest, dereference, recursive) => {
+          src = String(src); dest = String(dest);
+          const ss = status(src, !dereference);
+          if (ss.err && ss.type !== 'none' || ss.type === 'none') throw uvErr(ss.err, dereference ? 'stat' : 'lstat', src);
+          const ds = status(dest, !!dereference);
+          const destErr = !!ds.err;
+          const srcIsDir = ss.type === 'dir' || (dereference && ss.type === 'link');
+          let srcStr = src;
+          if (!destErr) {
+            if (equivalent(src, dest)) throw cErr('ERR_FS_CP_EINVAL', `src and dest cannot be the same ${dest}`);
+            const destIsDir = ds.type === 'dir';
+            if (srcIsDir && !destIsDir) throw cErr('ERR_FS_CP_DIR_TO_NON_DIR', `Cannot overwrite non-directory ${dest} with directory ${src}`);
+            if (!srcIsDir && destIsDir) throw cErr('ERR_FS_CP_NON_DIR_TO_DIR', `Cannot overwrite directory ${dest} with non-directory ${src}`);
+          }
+          if (!srcStr.endsWith('/')) srcStr += '/';
+          if (srcIsDir && dest.startsWith(srcStr)) throw cErr('ERR_FS_CP_EINVAL', `Cannot copy ${srcStr} to a subdirectory of self ${dest}`);
+          let dp = parentPath(dest);
+          while (parentPath(src) !== dp && dp !== '' && parentPath(dp) !== dp) {
+            const eq = equivalent(src, parentPath(dest));
+            if (eq) throw cErr('ERR_FS_CP_EINVAL', `Cannot copy ${srcStr} to a subdirectory of self ${dest}`);
+            if (eq === null) break;
+            dp = parentPath(dp);
+          }
+          if (srcIsDir && !recursive) throw cErr('ERR_FS_EISDIR', `Recursive option not enabled, cannot copy a directory: ${srcStr}`);
+          if (ss.type === 'sock') throw cErr('ERR_FS_CP_SOCKET', `Cannot copy a socket file: ${dest}`);
+          if (ss.type === 'fifo') throw cErr('ERR_FS_CP_FIFO_PIPE', `Cannot copy a FIFO pipe: ${dest}`);
+          if (ss.type === 'unknown') throw cErr('ERR_FS_CP_UNKNOWN', `Cannot copy an unknown file type: ${dest}`);
+          if (destErr || ds.type === 'none' || !exists(parentPath(dest))) { try { mkdirs(parentPath(dest)); } catch (_) {} }
+        },
+        cpSyncOverrideFile: (src, dest, mode, preserveTimestamps) => {
+          src = String(src); dest = String(dest);
+          try { vfs.unlink(dest); } catch (e) { if (e instanceof VfsError) throw uvErr(e, 'unlink', dest); throw e; }
+          try { fsBinding.copyFile(src, dest, mode | 0); }
+          catch (e) { if (e && e.code && e.syscall) throw uvx(e.code, 'cp', (mode | 0) ? src : dest, (mode | 0) ? dest : undefined); throw e; }
+          if (preserveTimestamps) copyUtimes(src, dest);
+        },
+        cpSyncCopyDir: (src, dest, force, dereference, errorOnExist, verbatimSymlinks, preserveTimestamps) => {
+          src = String(src); dest = String(dest);
+          try { mkdirs(dest); } catch (e) { if (e instanceof VfsError) throw uvErr(e, 'cp', dest); throw e; }
+          const walk = (s, d) => {
+            for (const name of vfs.readdir(s)) {
+              const sp = s.replace(/\/$/, '') + '/' + name, dp = d.replace(/\/$/, '') + '/' + name;
+              const ent = status(sp, false);
+              if (ent.type === 'link') {
+                if (verbatimSymlinks) {
+                  try { vfs.symlink(vfs.readlink(sp), dp); } catch (e) { if (e instanceof VfsError) throw uvErr(e, 'cp', d); throw e; }
+                  continue;
+                }
+                const target = vfs.readlink(sp);
+                if (exists(dp)) {
+                  if (isLink(dp)) {
+                    const cur = vfs.readlink(dp);
+                    if (!dereference && isDir(target) && insideDir(target, cur)) throw cErr('ERR_FS_CP_EINVAL', `Cannot copy ${target} to a subdirectory of self ${cur}`);
+                    if (isDir(dp) && insideDir(cur, target)) throw cErr('ERR_FS_CP_SYMLINK_TO_SUBDIRECTORY', `cannot overwrite ${cur} with ${target}`);
+                    vfs.unlink(dp);
+                  } else if (status(dp, true).type === 'file') {
+                    if (!dereference || (!force && errorOnExist)) throw uvx('EEXIST', 'cp', dp);
+                  }
+                }
+                const abs = vfs._norm(target.startsWith('/') ? target : s.replace(/\/$/, '') + '/' + target);
+                try { vfs.symlink(abs, dp); } catch (e) { if (e instanceof VfsError) throw uvErr(e, 'cp', d); throw e; }
+              } else if (ent.type === 'dir') {
+                try { vfs.mkdir(dp, 0o777); } catch (e) { if (!(e instanceof VfsError) || e.code !== 'EEXIST') throw e; }
+                walk(sp, dp);
+              } else if (ent.type === 'file') {
+                if (exists(dp)) {
+                  if (force) { try { vfs.unlink(dp); } catch (_) {} }
+                  else if (errorOnExist) throw cErr('ERR_FS_CP_EEXIST', `[ERR_FS_CP_EEXIST]: Target already exists: cp returned EEXIST (${dp} already exists)`);
+                  else continue;
+                }
+                try { fsBinding.copyFile(sp, dp, 0); } catch (e) { if (e && e.code && e.syscall) throw uvx(e.code, 'cp', d); throw e; }
+                if (preserveTimestamps) copyUtimes(sp, dp);
+              }
+            }
+          };
+          walk(src, dest);
+        },
+      };
+    })(),
+    symlink: wrap2('symlink')((target, path) => { vfs.symlink(target, path); }),
+    link: wrap2('link')((from, to) => { vfs.link(from, to); }),
     readlink: wrap('readlink')((path, encoding) => {
       const s = vfs.readlink(path);
       return encoding === 'buffer' && realm.Buffer ? realm.Buffer.from(s) : s;
@@ -268,7 +385,7 @@ function makeBindings(vfs, trace, realm) {
     fdatasync: wrap('fdatasync')((fd) => { vfs.fsyncFd(fd, true); }),
     fsync: wrap('fsync')((fd) => { vfs.fsyncFd(fd, false); }),
     // copyfile: COPYFILE_EXCL (1) honoured, the source's mode kept, as uv_fs_copyfile does
-    copyFile: wrap('copyfile')((src, dest, mode) => {
+    copyFile: wrap2('copyfile')((src, dest, mode) => {
       const st = vfs.statPath(src);
       if (st.isDir) throw new VfsError('EISDIR', 'copyfile', src);
       const rfd = vfs.open(src, 0, 0);
@@ -278,10 +395,19 @@ function makeBindings(vfs, trace, realm) {
       try { vfs.write(wfd, buf, null); } finally { vfs.close(wfd); }
       return 0;
     }),
-    mkdtemp: wrap('mkdtemp')((prefix) => {
-      const p = String(prefix).replace(/X{6}$/, '') + Math.random().toString(36).slice(2, 8);
-      vfs.mkdir(p);
-      return p;
+    // mkdtemp(prefix, encoding): prefix + 6 random characters (uv_fs_mkdtemp's XXXXXX); a Buffer
+    // or Uint8Array prefix is bytes (String() of one read "47,110,..."), and 'buffer' answers bytes
+    mkdtemp: wrap('mkdtemp')((prefix, encoding) => {
+      const pre = (prefix instanceof Uint8Array) ? td.decode(prefix) : String(prefix);
+      const ALNUM = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+      for (let tries = 0; ; tries++) {
+        let p = pre; for (let i = 0; i < 6; i++) p += ALNUM[Math.floor(Math.random() * ALNUM.length)];
+        try { vfs.mkdir(p, 0o700); }
+        catch (e) { if (e instanceof VfsError && e.code === 'EEXIST' && tries < 100) continue;
+          // uv_fs_mkdtemp reports itself and its TEMPLATE, prefix + 'XXXXXX'
+          if (e instanceof VfsError) throw uvErr(e, 'mkdtemp', pre + 'XXXXXX'); throw e; }
+        return encoding === 'buffer' && realm.Buffer ? realm.Buffer.from(p) : p;
+      }
     }),
     statfs: wrap('statfs')((p, bigint) => {
       const v = vfs.statfs ? vfs.statfs(p) : [0x858458f6, 4096, 1 << 20, 1 << 19, 1 << 19, 1 << 16, 1 << 15];
@@ -290,15 +416,30 @@ function makeBindings(vfs, trace, realm) {
     // Pass the caller's flags THROUGH. Force-ORing O_TRUNC here truncated on every
     // append: fs.appendFileSync('/x','!') returned '!' instead of '<old>!'.
     // stringToFlags() already sets O_CREAT|O_TRUNC for 'w', O_CREAT|O_APPEND for 'a'.
+    // node_file.cc WriteFileUtf8(pathOrFd, data, flags, mode): an int is an fd written at its
+    // current position and left open (fs.writeFileSync(fd, ...) / appendFileSync(fd, ...)).
     writeFileUtf8: wrap('open')((path, data, flags, mode) => {
-      const fd = vfs.open(path, flags, mode);
-      const n = vfs.write(fd, te.encode(String(data)), null);
-      vfs.close(fd);
-      return n;
+      const isFd = typeof path === 'number' && (path | 0) === path;
+      const fd = isFd ? path : vfs.open(path, flags, mode);
+      try {
+        const bytes = te.encode(String(data));
+        let off = 0;
+        while (off < bytes.length) {
+          let n;
+          try { n = vfs.write(fd, off ? bytes.subarray(off) : bytes, null); }
+          catch (e) { if (e instanceof VfsError) { e.syscall = 'write'; e.path = undefined; } throw e; }
+          if (!(n > 0)) break;
+          off += n;
+        }
+        return undefined;
+      } finally { if (!isFd) vfs.close(fd); }
     }),
-    rename: wrap('rename')((from, to) => vfs.rename(from, to)),
+    rename: wrap2('rename')((from, to) => vfs.rename(from, to)),
     // Scratch array the sync stat family fills when it does not return one.
     statValues: new Float64Array(36),
+    bigintStatValues: new BigInt64Array(36), statFsValues: new Float64Array(7), bigintStatFsValues: new BigInt64Array(7),
+    // a stat array's field count: the PREVIOUS stats of a StatWatcher change start at it
+    kFsStatsFieldsNumber: 18,
     // Async request handle. Phase 1 replaces this with a real kernel completion;
     // here it just defers so the callback shape is exercised.
     FSReqCallback: class FSReqCallback {
@@ -335,7 +476,7 @@ function makeBindings(vfs, trace, realm) {
         const req = a.pop();
         let err = null, res;
         try { res = fn.apply(this, a); } catch (e) { err = e; }
-        const deliver = () => { if (typeof req.oncomplete === 'function') { if (err) req.oncomplete(err); else req.oncomplete(null, res); } };
+        const deliver = () => { if (typeof req.oncomplete === 'function') { if (err) req.oncomplete(err); else if (res === undefined) req.oncomplete(null); else req.oncomplete(null, res); } };
         if (realm.loop) realm.loop.complete(deliver);
         else queueMicrotask(deliver);
         return undefined;
@@ -344,6 +485,103 @@ function makeBindings(vfs, trace, realm) {
     };
   }
   fsBinding.kUsePromises = K_USE_PROMISES;
+
+  // StatWatcher (node_stat_watcher.cc over libuv's uv_fs_poll): fs.watchFile/unwatchFile. libuv
+  // itself POLLS here -- stat every `interval` ms -- so this is the same mechanism, not a stand-in:
+  //   - the first successful stat is only remembered (no callback);
+  //   - a failing stat is reported once per change of error (status <0, zeroed current stats);
+  //   - afterwards a callback whenever ctime/mtime/birthtime/size/mode/uid/gid/ino/dev differ;
+  //   onchange(status, [current 18 fields, previous 18 fields]) -- lib/internal/fs/watchers.js
+  // splits them with getStatsFromBinding(stats) / (stats, 18).
+  {
+    const PT = () => globalThis.__waliosPlatformTimers || globalThis;
+    const SAME = [0, 1, 4, 5, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17];   // dev mode uid gid ino size, a/m/c/birth times
+    fsBinding.StatWatcher = class StatWatcher {
+      constructor(bigint) { this._bigint = !!bigint; this.onchange = null; this._ref = true; this._held = false;
+        this._timer = null; this._busy = 0; this._prev = null; this._path = null; this._closed = false; }
+      _hold() {
+        const want = this._ref && this._timer !== null && !this._closed;
+        if (want && !this._held) { this._held = true; if (realm.pending) realm.pending.n++; }
+        else if (!want && this._held) { this._held = false; if (realm.pending) realm.pending.n--; }
+      }
+      _poll() {
+        let cur = null, status = 0;
+        try { cur = statArray(vfs.statPath(this._path), this._bigint); }
+        catch (e) { status = (e instanceof VfsError) ? -Math.abs(e.errno || 2) : -2; }
+        const A = this._bigint ? BigInt64Array : Float64Array;
+        const zero = new A(18);
+        let fire = null;
+        if (status) {
+          if (this._busy !== status) fire = [status, zero, this._prev || zero];
+          this._busy = status;
+        } else {
+          if (this._busy !== 0 && (this._busy < 0 || SAME.some((i) => cur[i] !== this._prev[i]))) fire = [0, cur, this._prev || zero];
+          this._prev = cur; this._busy = 1;
+        }
+        if (fire && typeof this.onchange === 'function') {
+          const both = new A(36); both.set(fire[1], 0); both.set(fire[2], 18);
+          const f = () => { if (!this._closed && typeof this.onchange === 'function') this.onchange(fire[0], both); };
+          if (realm.loop) realm.loop.complete(f); else queueMicrotask(f);
+        }
+      }
+      start(path, interval) {
+        if (this._timer !== null || this._closed) return 0;
+        this._path = String(path);
+        const ms = Math.max(1, Number(interval) || 1);
+        const tick = () => { if (this._closed || this._timer === null) return; this._poll(); this._timer = PT().setTimeout(tick, ms); };
+        this._timer = PT().setTimeout(tick, 0);
+        this._hold();
+        return 0;
+      }
+      close(cb) {
+        if (this._timer !== null) { PT().clearTimeout(this._timer); this._timer = null; }
+        this._closed = true; this._hold();
+        if (typeof cb === 'function') { if (realm.loop) realm.loop.complete(cb); else queueMicrotask(cb); }
+      }
+      ref() { this._ref = true; this._hold(); }
+      unref() { this._ref = false; this._hold(); }
+      hasRef() { return this._ref && !this._closed; }
+      getAsyncId() { return this._asyncId || (this._asyncId = 5000 + Math.floor(Math.random() * 1e6)); }
+    };
+  }
+
+  // node 22 validates the fd of these in C++ (util.cc GetValidatedFd), before any request is
+  // queued -- lib/fs.js no longer does, so a bad fd went straight through ("Missing expected
+  // exception (TypeError)" across fs tests). Same checks, same messages, thrown synchronously.
+  const cxxErr = (Ctor, code, msg) => { const e = new Ctor(msg); e.code = code; return e; };
+  const specificType = (v) => {
+    if (typeof v === 'function') return 'function';
+    if (typeof v === 'string') { let x = v.length > 28 ? v.slice(0, 25) + '...' : v; return x.indexOf("'") < 0 ? "type string ('" + x + "')" : 'type string (' + JSON.stringify(x) + ')'; }
+    if (v !== null && typeof v === 'object') { let n = ''; try { n = v.constructor && v.constructor.name || 'Object'; } catch (_) { n = 'Object'; } return 'an instance of ' + n; }
+    if (typeof v === 'symbol') return String(v);
+    if (typeof v === 'number') return Number.isNaN(v) ? 'type number (NaN)' : !Number.isFinite(v) ? 'type number (Infinity)' : 'type number (' + String(v) + ')';
+    if (typeof v === 'bigint' || typeof v === 'boolean') return 'type ' + typeof v + ' (' + String(v) + ')';
+    return String(v);
+  };
+  const getValidatedFd = (fd) => {
+    if (typeof fd !== 'number') throw cxxErr(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "fd" argument must be of type number. Received ' + specificType(fd));
+    const out = fd < 0 || fd > 2147483647;
+    if (out || !Number.isSafeInteger(fd)) {
+      if (out && Number.isFinite(fd)) throw cxxErr(RangeError, 'ERR_OUT_OF_RANGE', 'The value of "fd" is out of range. It must be >= 0 && <= 2147483647. Received ' + String(fd));
+      throw cxxErr(RangeError, 'ERR_OUT_OF_RANGE', 'The value of "fd" is out of range. It must be an integer. Received ' + String(fd));
+    }
+  };
+  // util.cc GetValidFileMode: access(path, mode) and copyFile(src, dest, mode) check mode in C++
+  const getValidFileMode = (v, isCopy) => {
+    if (typeof v === 'number') { if (!Number.isFinite(v)) throw cxxErr(RangeError, 'ERR_OUT_OF_RANGE', 'mode is out of range'); }
+    else if (v !== null && v !== undefined) throw cxxErr(TypeError, 'ERR_INVALID_ARG_TYPE', 'mode must be int32 or null/undefined');
+    if (v === null || v === undefined) return 0;
+    const m = v | 0;
+    if (m < 0 || m > 7) throw cxxErr(RangeError, 'ERR_OUT_OF_RANGE', 'mode is out of range: >= 0 && <= 7');
+    return m;
+  };
+  { const acc = fsBinding.access; if (typeof acc === 'function') fsBinding.access = function (path, mode, ...rest) { return acc.call(this, path, getValidFileMode(mode, false), ...rest); }; }
+  { const cf = fsBinding.copyFile; if (typeof cf === 'function') fsBinding.copyFile = function (src, dest, mode, ...rest) { return cf.call(this, src, dest, getValidFileMode(mode, true), ...rest); }; }
+  for (const name of ['close', 'fstat', 'ftruncate', 'fdatasync', 'fsync', 'writeBuffer', 'writeBuffers', 'writeString',
+                      'read', 'readBuffers', 'fchmod', 'fchown', 'futimes']) {
+    const fn = fsBinding[name]; if (typeof fn !== 'function') continue;
+    fsBinding[name] = function (fd, ...rest) { getValidatedFd(fd); return fn.call(this, fd, ...rest); };
+  }
 
   // fs_dir (node's src/node_dir.cc): fs.opendir / Dir and everything built on it (fs.cp, recursive
   // readdir through Dir). A handle reads the directory once (entries with their types, as readdir
@@ -354,7 +592,7 @@ function makeBindings(vfs, trace, realm) {
       if (!(req instanceof FSReq)) return fn();
       let err = null, res;
       try { res = fn(); } catch (e) { err = e; }
-      const deliver = () => { if (typeof req.oncomplete === 'function') { if (err) req.oncomplete(err); else req.oncomplete(null, res); } };
+      const deliver = () => { if (typeof req.oncomplete === 'function') { if (err) req.oncomplete(err); else if (res === undefined) req.oncomplete(null); else req.oncomplete(null, res); } };
       if (realm.loop) realm.loop.complete(deliver); else queueMicrotask(deliver);
       return undefined;
     };
@@ -403,7 +641,12 @@ function makeBindings(vfs, trace, realm) {
   const table = {
     fs: fsBinding,
     fs_dir: fsDirBinding,
-    constants: Object.assign({}, CONST, { zlib: require('./zlib-binding.js').constants }),
+    // node_constants.cc gives every constants object a null prototype (test-fs-constants checks)
+    constants: (() => {
+      const nullProto = (o) => { if (!o || typeof o !== 'object' || Array.isArray(o)) return o;
+        const r = Object.create(null); for (const k of Object.keys(o)) r[k] = nullProto(o[k]); return r; };
+      return nullProto(Object.assign({}, CONST, { zlib: require('./zlib-binding.js').constants }));
+    })(),
     types: {
       isDate: (v) => brand(Date.prototype.getTime, v), isRegExp: (v) => v !== RegExp.prototype && brand(reSource, v),
       isMap: (v) => brand(Map.prototype.has, v), isSet: (v) => brand(Set.prototype.has, v),
@@ -436,7 +679,7 @@ function makeBindings(vfs, trace, realm) {
     uv: Object.assign(
       {
         errname: (n) => { for (const [k, v] of errnoEntries) if (Math.abs(v) === Math.abs(n)) return k; return 'UNKNOWN'; },
-        getErrorMap: () => new Map(errnoEntries.map(([k, v]) => [-Math.abs(v), [k, k]])),
+        getErrorMap: () => new Map(errnoEntries.map(([k, v]) => [-Math.abs(v), [k, UVMSG[k] || k]])),
         UV_EOF: -4095,
       },
       Object.fromEntries(errnoEntries.map(([k, v]) => ['UV_' + k, -Math.abs(v)])),
@@ -1298,6 +1541,8 @@ function makeBindings(vfs, trace, realm) {
   table.messaging = require('./messaging.js').makeMessaging(realm, { symbols: table.symbols, Serializer: table.serdes.Serializer, Deserializer: table.serdes.Deserializer });
   // worker_threads (worker-binding.js): threads of this process over the messaging link
   table.worker = require('./worker-binding.js').makeWorkerBinding(realm, table.messaging);
+  // fs.watch (fs-event-wrap.js): FSEvent handles over the kernel's inotify
+  table.fs_event_wrap = require('./fs-event-wrap.js').makeFsEventWrap(realm, vfs);
   // crypto (crypto-binding.js): node's internalBinding('crypto') over OpenSSL 3 in crypto.wasm,
   // loaded on first use through realm.loadWasm. Without that hook there is no OpenSSL here
   // (process.versions.openssl is unset, so node's lib/ treats crypto as absent).
