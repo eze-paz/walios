@@ -28,7 +28,8 @@ prepare() {
 
 build() {
 	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
-	export CXXFLAGS="$CXXFLAGS -I$srcdir/fast_float-$_ffver/include"
+	# wasm has no FP exception flags: fenv.h defines FE_ALL_EXCEPT 0 and no FE_INVALID (color-parser.cc)
+	export CXXFLAGS="$CXXFLAGS -I$srcdir/fast_float-$_ffver/include -DFE_INVALID=0"
 	abuild-meson -Dgtk3=true -Dgtk4=false -Dgir=false -Dvapi=false -Ddocs=false -Dglade=false 		-Dgnutls=false -Dicu=false -D_systemd=false -Dterminfo=false -Dsysprof=disabled 		-Dapp=false -D_b_symbolic_functions=false --wrap-mode=nodownload . output
 	meson compile -C output
 }
