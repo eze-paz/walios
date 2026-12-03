@@ -6629,7 +6629,7 @@ class Process {
       if (m.t === 'warn') { post('[host] ' + m.s + '\n', 2); return; }
       if (m.t === 'trap') { st.trap = true; post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
       if (m.t === 'node-thread') { this.nodeThreadRoute(m, this.pid); return; }
-      if (m.t === 'exit') { st.exit = m.code; st.dl = m.dl; }
+      if (m.t === 'exit') { st.exit = m.code; st.dl = m.dl; st.exitSelf = true; }   // the guest itself said it is done: its worker is idle
     };
     if (NODE_STUB_RE.test(this.modKey)) this._nodeMain = w;
     w.onerror = (ev) => { if (this._restoreAck) { this._restoreAck({ t: 'restore-failed', error: 'worker failed: ' + (ev.message || ev) }); return; }   // (before the guest ran: start cold)
@@ -7196,7 +7196,11 @@ class Process {
       post(`[host] pid ${this.pid} died before main: ${WALI_FAIL[code] || 'wali startup code ' + code}\n`, 2);
     }
     try { w.__waliMemBytes = this.memory ? this.memory.buffer.byteLength : 0; } catch (_) {}
-    if (!st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256) offerRecycled(this.modKey, w, this.memory);
+    // Only a worker whose guest posted its own 'exit' is idle and reusable. One ended from
+    // outside -- groupExit (killall at a tool deadline, the OOM killer, a thread's exit_group)
+    // -- is already terminated, or may still sit in Atomics.wait: reused, the next process of
+    // this module never got 'ready' and hung until its own deadline.
+    if (st.exitSelf && !st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256) offerRecycled(this.modKey, w, this.memory);
     else { try { w.terminate(); } catch (_) {} }
     return { code: exitByte(code) };
   }
