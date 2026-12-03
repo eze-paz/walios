@@ -55,12 +55,15 @@ On the same GitHub runner, the same pure-Python benchmark
 
 | | total (ms, lower is better) | Python | what else runs |
 |---|---:|---|---|
-| native CPython | 186.9 | 3.14.10 | — |
-| Pyodide 314.0.8 | 289.7 | 3.14.2 | Python packages |
-| **walios** | **406.0** | 3.14.7 | a Linux userland: shell, processes, node, clang, ~1,300 Alpine packages |
+| native CPython | 275.7 | 3.14.10 | — |
+| Pyodide 314.0.8 | 417.5 | 3.14.2 | Python packages |
+| **walios** | **563.3** | 3.14.7 | a Linux userland: shell, processes, node, clang, ~1,300 Alpine packages |
+| v86 0.5.494 (x86 emulator, Alpine i386) | 12,036.5 | 3.12.16 | any x86 Linux |
 
-Median of 5 runs after a warm-up, timed inside Python. The workloads are nbody, float,
-spectral_norm, fannkuch, json, regex and dispatch. Per-workload numbers are in the
+Median of 5 runs after a warm-up, timed inside Python, all from one run
+([47110861365](https://github.com/eze-paz/walios/actions/runs/47110861365)). The runner's
+speed changes between runs, so compare engines within a run only. The workloads are nbody,
+float, spectral_norm, fannkuch, json, regex and dispatch. Per-workload numbers are in the
 [benchmark workflow](.github/workflows/bench-python.yml)'s job summary. Rerun it from the
 Actions tab.
 
@@ -158,7 +161,7 @@ adds CORS.
 | `kernel/` | the kernel and terminal as production serves them: `wali-worker.js` (syscalls, VFS, process table, ptys, dlopen, mounts), `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`, `bin/` |
 | `index.html`, `browser/` | the public site, generated from `kernel/` by `scripts/build-site.mjs` |
 | `scripts/build-site.mjs`, `scripts/site-smoke.mjs` | rebuild the site from the production sources; headless smoke test of it |
-| `bench/python/` | the Python CPU benchmark and its runners for native, walios, Pyodide and WebVM |
+| `bench/python/` | the Python CPU benchmark and its runners for native, walios, Pyodide, v86, TabLinux and WebVM |
 | `relay/` | the WISP relay (`node relay/wisp-standalone.mjs`) |
 | `farm/ci/` | the package farm: Alpine aports to WALI on GitHub Actions, one release per run |
 | `farm/go-walios/` | the Go port (patch on Go 1.27, syscall table generated from the WALI spec) |
