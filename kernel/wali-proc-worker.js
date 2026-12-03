@@ -184,7 +184,12 @@ function hostCall(idx, args) {
       const saved = []; for (let k = 0; k < MAXARGS; k++) saved.push(i64[(ARGS >> 3) + k]);
       try {
         const table = inst.exports.__indirect_function_table;
-        if (table) table.get(sPtr)(sNo);
+        // (a binary run through binaryen's fpcast-emu -- GObject programs -- has every table
+        //  entry take i64s: called with a Number it threw "Cannot convert ... to a BigInt" and
+        //  the handler never ran; xfconfd ignored SIGTERM)
+        if (table) { const h = table.get(sPtr);
+          try { h(sNo); } catch (e) { if (!(e instanceof TypeError) || !/BigInt/.test(e.message)) throw e;
+            h(BigInt(sNo), ...new Array(Math.max(0, h.length - 1)).fill(0n)); } }
         else if (!warned.has('notable')) { warned.add('notable'); warn('signal ' + sNo + ' handler requested but this binary has no __indirect_function_table export (link with -Wl,--export-table)'); }
       } finally {
         for (let k = 0; k < MAXARGS; k++) i64[(ARGS >> 3) + k] = saved[k];
