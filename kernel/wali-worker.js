@@ -1455,6 +1455,7 @@ function takeRecycled(modKey) {
   if (!e) return null;
   if (!q.length) recycled.delete(modKey);
   recycleBytes -= e.memBytes || 0;
+  if (!e.clean) { clearDeadStack(e.memory, modKey); e.clean = true; }
   return e;
 }
 function offerRecycled(modKey, w, memory) {
@@ -1473,8 +1474,12 @@ function offerRecycled(modKey, w, memory) {
   let q = recycled.get(modKey);
   if (!q) { q = []; recycled.set(modKey, q); }
   while (q.length >= RECYCLE_MAX) { const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} }
-  q.push({ w, memory, memBytes: bytes });
+  const e = { w, memory, memBytes: bytes, clean: false };
+  q.push(e);
   recycleBytes += bytes;
+  // off the exit path: clear the last life's stack below the initial stack pointer, which
+  // neither the fork copy nor the reset rewrite (stack-first layouts; see deadBelow)
+  setTimeout(() => { if (!e.clean) { clearDeadStack(memory, modKey); e.clean = true; } }, 0);
 }
 function dropSpareAny() {                 // free ONE pinned spare (worker + its memory)
   for (const [k, q] of recycled) { const e = q.shift();
@@ -2119,6 +2124,23 @@ function layoutOf(modKey) {
   } catch (_) { info = null; }
   modLayout.set(modKey, info);
   return info;
+}
+// Hygiene for that skip: a recycled worker's memory below the initial stack pointer still
+// holds its previous process's stack. Zero it (non-zero pages only) before the worker is
+// reused, so a new process never sees another one's data (a fresh Linux process sees zeros).
+function clearDeadStack(memory, modKey) {
+  const L = layoutOf(modKey);
+  if (!L || L.spTop < 0 || !memory) return;
+  try {
+    const hi = Math.min(Math.floor(L.spTop / PAGE) * PAGE, memory.buffer.byteLength);
+    const u8 = new Uint8Array(memory.buffer, 0, hi), d32 = new Int32Array(memory.buffer, 0, hi >>> 2), W = PAGE >>> 2;
+    for (let a = 0; a < hi; a += PAGE) {
+      let i = a >>> 2, nz = false; const e = Math.min(i + W, d32.length);
+      for (const e8 = e - 7; i < e8; i += 8) if (d32[i] | d32[i + 1] | d32[i + 2] | d32[i + 3] | d32[i + 4] | d32[i + 5] | d32[i + 6] | d32[i + 7]) { nz = true; break; }
+      if (!nz) for (; i < e; i++) if (d32[i]) { nz = true; break; }
+      if (nz) u8.fill(0, a, Math.min(a + PAGE, hi));
+    }
+  } catch (_) {}
 }
 const deadBelow = (modKey, sp) => {
   const L = layoutOf(modKey);
