@@ -48,10 +48,14 @@ jobs:
         continue-on-error: true
         run: bash runtimes/blink/probes.sh "$RUNNER_TEMP/out/blink.wasm" "$PWD/host/host.js" "$RUNNER_TEMP/out/blink-native-jit" 2>&1 | tee "$RUNNER_TEMP/out/probes.log"
       - name: pip install CoolProp offline under every Blink mode
+        # only when the commit message asks for it with [pipprobe]
+        if: contains(github.event.head_commit.message, '[pipprobe]')
         continue-on-error: true
         timeout-minutes: 75
         run: PIPPROBE_OUT="$RUNNER_TEMP/out" bash runtimes/blink/pipprobe.sh "$RUNNER_TEMP/out/blink.wasm" "$PWD/host/host.js" "$RUNNER_TEMP/out/blink-native" "$RUNNER_TEMP/out/blink-native-jit" 2>&1 | tee "$RUNNER_TEMP/out/pipprobe.log"
       - name: CPython test parity (native vs native Blink JIT)
+        # ~26 min: only when the commit message asks for it with [cpytest]
+        if: contains(github.event.head_commit.message, '[cpytest]')
         continue-on-error: true
         timeout-minutes: 60
         run: sudo apt-get install -y -qq libpython3.12-testsuite >/dev/null; CPYTEST_OUT="$RUNNER_TEMP/out" bash runtimes/blink/cpytest.sh "$RUNNER_TEMP/out/blink-native-jit" 2>&1 | tee "$RUNNER_TEMP/out/cpytest.log"
