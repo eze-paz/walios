@@ -1,0 +1,13 @@
+# glob file
+image/png:*.png
+image/jpeg:*.jpg
+image/jpeg:*.jpeg
+image/gif:*.gif
+image/x-icon:*.ico
+image/bmp:*.bmp
+image/svg+xml:*.svg
+application/xml:*.xml
+application/x-gtk-builder:*.ui
+application/x-desktop:*.desktop
+text/plain:*.txt
+application/x-shellscript:*.sh
