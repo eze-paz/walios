@@ -41,10 +41,11 @@ function sub(s, from, to, what) {
 // ---- kernel files, verbatim (wali-worker.js gets one rewrite) ----
 for (const f of ['wali-proc-worker.js', 'opfs-worker.js', 'wisp-worker.js', 'xterm.js', 'xterm.css', 'xterm-addon-fit.js', 'selftest.html'])
   fs.copyFileSync(path.join(K, f), path.join(B, f));
-write(path.join(B, 'wali-worker.js'), sub(read(path.join(K, 'wali-worker.js')),
-  "const NODE_WORKER_URL = '/walios-node-poc/node-proc-worker.js';",
-  "const NODE_WORKER_URL = new URL('walios-node-poc/node-proc-worker.js', self.location.href).href;   // site build: next to this worker",
-  'wali-worker NODE_WORKER_URL'));
+// kernel/ may already carry the site form (abb60dd synced it back from browser/): keep it then.
+const SITE_NODE_URL = "const NODE_WORKER_URL = new URL('walios-node-poc/node-proc-worker.js', self.location.href).href;   // site build: next to this worker";
+const kw = read(path.join(K, 'wali-worker.js'));
+write(path.join(B, 'wali-worker.js'), kw.includes(SITE_NODE_URL) ? kw : sub(kw,
+  "const NODE_WORKER_URL = '/walios-node-poc/node-proc-worker.js';", SITE_NODE_URL, 'wali-worker NODE_WORKER_URL'));
 fs.rmSync(path.join(B, 'bin'), { recursive: true, force: true });
 fs.cpSync(path.join(K, 'bin'), path.join(B, 'bin'), { recursive: true });
 fs.copyFileSync(path.join(X, 'bin', 'npm-lite'), path.join(B, 'bin', 'npm-lite'));
