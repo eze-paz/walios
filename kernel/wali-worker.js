@@ -4532,8 +4532,11 @@ class Process {
     if (dirs.has(path2)) { const g = this.allocFd(); this.fds.set(g, { path: path2, dir: true, cloexec: ce }); return BigInt(g); }
     if (flags & O_DIRECTORY) {   // POSIX: a MISSING dir is ENOENT, not ENOTDIR (git index-pack scans objects/XX and treats ENOTDIR as fatal)
       if (files.has(path2)) return err(E.NOTDIR);                                   // path exists as a file
-      const _par = path2.slice(0, path2.lastIndexOf('/')) || '/';
-      return err(dirs.has(_par) ? E.NOENT : E.NOTDIR);                              // missing under a real dir -> ENOENT; parent not a dir -> ENOTDIR
+      // nearest ancestor that exists: a file -> ENOTDIR, else ENOENT (as Linux: a missing parent is
+      // ENOENT too -- dbus-daemon gave up on "/etc/dbus-1/session.d: Not a directory")
+      let _par = path2;
+      do { _par = _par.slice(0, _par.lastIndexOf('/')) || '/'; } while (_par !== '/' && !dirs.has(_par) && !files.has(_par));
+      return err(files.has(_par) ? E.NOTDIR : E.NOENT);
     }
     path2 = this.follow(path2);
     let f = files.get(path2);
