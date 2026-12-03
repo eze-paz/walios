@@ -23,7 +23,15 @@ int main(void) {
     printf("cvt %lld %llu %d %.9g\n", (long long)vd[i], (unsigned long long)fabs(vd[i]), (int)(vd[i] / 1e10), (float)vd[i]);
     printf("strtod %.17g\n", strtod("22063999.99999775365", 0) * vd[i]);
   }
+  for (unsigned i = 0; i < N; i++) {  /* x87 transcendentals (glibc runs f2xm1/fyl2x/fsin/fpatan...) */
+    long double x = vd[i], a = fabsl(x) + 0.25L;
+    printf("ldx %La %La %La %La %La %La\n", sinl(x), cosl(x), tanl(x), atanl(x), atan2l(x, 3.0L), exp2l(x / 1e3L));
+    printf("ldy %La %La %La %La %La %La\n", log2l(a), log10l(a), expm1l(x / 1e3L), log1pl(a), powl(a, 1.375L), cbrtl(x));
+    printf("ldz %La %La %La %La %lld %La\n", fmodl(x, 0.7L), remainderl(x, 0.7L), tgammal(a / 1e2L + 1), sinhl(x / 1e3L), llrintl(x * 3.7L), ldexpl(x, -16400));
+  }
   int modes[] = {FE_TONEAREST, FE_UPWARD, FE_DOWNWARD, FE_TOWARDZERO};
+  for (int m = 0; m < 4; m++) { fesetround(modes[m]); long double t = vd[1]; printf("ldround %d %La %La %lld\n", m, t / 3, t * 1.1L, llrintl(t * 3.3L)); }
+  fesetround(FE_TONEAREST);
   for (int m = 0; m < 4; m++) { fesetround(modes[m]); printf("round %d %.17g %.17g %ld\n", m, vd[1] / 3, rint(vd[1]), lrint(vd[1])); }
   fesetround(FE_TONEAREST);
   return 0;

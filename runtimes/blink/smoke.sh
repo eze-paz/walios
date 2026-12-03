@@ -38,6 +38,7 @@ run "dynamic hello (ld.so + libc.so.6)" 300 ./hello-dyn
 ./fp > fp.native
 timeout -k 5 600 node "$H" "$B" ./fp > fp.blink 2>&1; echo "== fp probe: blink.wasm rc=$? lines=$(wc -l < fp.native) differing=$(diff fp.native fp.blink | grep -c '^<')"
 diff fp.native fp.blink | head -n 40 | sed 's/^/   | /'
+echo "   by kind: $(diff fp.native fp.blink | grep '^<' | awk '{print $2}' | sed 's/(.*//' | sort | uniq -c | tr -s ' ' | tr '\n' ',')"
 if [ -n "$N" ]; then "$N" -m ./fp > fp.natm 2>&1; echo "== fp probe: native blink -m differing=$(diff fp.native fp.natm | grep -c '^<')"; fi
 run "/bin/echo" 300 /bin/echo hi from x86-64
 run "sha256sum" 300 /usr/bin/sha256sum hello.c
