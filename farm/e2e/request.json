@@ -5,7 +5,7 @@
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
     "shards": 12,
-    "note": "A/B 7: walios main 7265f30 vs main+inotify 7a2187a (inotify, /proc/sys, readlink ENOENT, loopback AF_INET names, bind EADDRNOTAVAIL)",
+    "note": "A/B 8: served kernel (/opt/walios 04d0e22) vs walios fix/reinc-hang 5cb5b38 (worker reincarnation + yieldNow, hang fixes)",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",

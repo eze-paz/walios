@@ -1433,53 +1433,7 @@ let wasmMemPressure = false;              // set while a start is retrying after
 // the OOM-kill convention (128+9), and the stderr line names the real cause.
 const oomNote = (s) => /out of memory|cannot allocate wasm memory/i.test(s || '')
   ? ' -- OUT OF MEMORY (exit 137, wasm budget exhausted), NOT "command not found" (127)' : '';
-// WORKER REINCARNATION: a process worker whose guest exited cleanly is not terminated --
-// it is parked here and handed to the NEXT process of the same module: kernel restores its
-// linear memory from the pristine snapshot (captured at first 'ready'), worker resets
-// globals/dlopen/fork state ('reincarnate'). No WebAssembly.instantiate -- the largest
-// single cost of a worker-engine spawn. Excluded: dlopen users (side-module table edits
-// are not in memory), hosts of live threads, trapped runs, startup failures.
-// MEMORY-BOUNDED (the CI pjdfstest OOM, 2026-12-03): a grown wasm memory never shrinks, so
-// a pooled worker pins everything its last life grew to. A worker whose last life grew
-// past pristine+128MB is terminated outright, and the pool pins at most 512MB total;
-// dropSpareAny frees recycled workers too when a start hits the wasm budget.
-const recycled = new Map();        // modKey -> [{ w, ctl, memory }]
-const RECYCLE_MAX = 4;
-const RECYCLE_MAX_BYTES = 512 << 20;
-let recycleBytes = 0;
-const pristineSnap = new Map();    // modKey -> Uint8Array of memory at first 'ready'
-const pristineGlobals = new Map(); // modKey -> { name: value }
-function takeRecycled(modKey) {
-  const q = recycled.get(modKey);
-  const e = q && q.shift();
-  if (!e) return null;
-  if (!q.length) recycled.delete(modKey);
-  recycleBytes -= e.memBytes || 0;
-  return e;
-}
-function offerRecycled(modKey, w, memory) {
-  let bytes = 0; try { bytes = memory ? memory.buffer.byteLength : 0; } catch (_) {}
-  const snap = pristineSnap.get(modKey);
-  if (bytes > (snap ? snap.length : 0) + (128 << 20)) { try { w.terminate(); } catch (_) {} return; }
-  while (recycleBytes + bytes > RECYCLE_MAX_BYTES) {
-    let q0 = null;
-    for (const qq of recycled.values()) { if (qq.length && (!q0 || qq[0].memBytes > q0[0].memBytes)) q0 = qq; }
-    if (!q0) break;
-    const old = q0.shift();
-    recycleBytes -= old.memBytes || 0;
-    try { old.w.terminate(); } catch (_) {}
-    if (!q0.length) for (const [k, qq] of recycled) if (qq === q0) { recycled.delete(k); break; }
-  }
-  let q = recycled.get(modKey);
-  if (!q) { q = []; recycled.set(modKey, q); }
-  while (q.length >= RECYCLE_MAX) { const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} }
-  q.push({ w, memory, memBytes: bytes });
-  recycleBytes += bytes;
-}
 function dropSpareAny() {                 // free ONE pinned spare (worker + its memory)
-  for (const [k, q] of recycled) { const e = q.shift();
-    if (!q.length) recycled.delete(k);
-    if (e) { recycleBytes -= e.memBytes || 0; try { e.w.terminate(); } catch (_) {} return true; } }
   for (const [k, list] of spares) { const sp = list.shift();
     if (!list.length) spares.delete(k);
     if (sp) { try { sp.w.terminate(); } catch (_) {} return true; } }
@@ -1501,7 +1455,7 @@ const modSharedMem = new Map(); // key -> {initial, maximum} for a shared env.me
 // env.memory, purely so _workerPlan() can derive names/sigs/memory the way it does
 // for any guest; the node worker never instantiates it. See walios-node-poc/.
 const NODE_STUB_RE = /node-stub\.wasm/;
-const NODE_WORKER_URL = new URL('walios-node-poc/node-proc-worker.js', self.location.href).href;   // site build: next to this worker
+const NODE_WORKER_URL = '/walios-node-poc/node-proc-worker.js';
 const modSigs = new Map();      // key -> Map('module.name' -> {params, results, retI64}) for the process-worker proxy
 
 // A wasm binary's ABI from its `wali.abi` custom section ("ilp32": walios ILP32, 32-bit long;
@@ -1736,17 +1690,6 @@ const turnQ = [];
 const turnCh = typeof MessageChannel === 'function' ? new MessageChannel() : null;
 if (turnCh) turnCh.port1.onmessage = () => { const r = turnQ.shift(); if (r) r(); };
 const nextTurn = () => new Promise((res) => { if (!turnCh) return setTimeout(res, 0); turnQ.push(res); turnCh.port2.postMessage(0); });
-// Yield to the event loop without the setTimeout(0) timer floor: the serve loops hit a
-// waitAsync race in which the state already changed and the await must merely reschedule.
-// setImmediate (node) and MessageChannel (browsers) reschedule in microseconds; a lost
-// wakeup is impossible with a waiter QUEUE (a single onmessage slot loses the first
-// resolver when two serve loops yield concurrently: shell + fork child).
-const yieldNow = (typeof setImmediate === 'function') ? () => new Promise((res) => setImmediate(res))
-  : (() => { const ch = new MessageChannel(); const waiters = [];
-      ch.port1.onmessage = () => { const ws = waiters.splice(0); for (const r of ws) r(); };
-      ch.port1.start();
-      return () => new Promise((res) => { waiters.push(res); ch.port2.postMessage(0); });
-    })();
 const INPROC_ASYNC_PAGES = 16;  // 1MB Asyncify unwind buffer, as in wali-proc-worker.js
 // stdin: the page posts {t:'stdin'} chunks; a blocked read waits in sysAsync
 let stdinChunks = [], stdinEOF = false, stdinWaiters = [];
@@ -3517,6 +3460,21 @@ function postSignal(P, sig) {
   if ((!h || !h.ptr) && SIG_DFL_IGNORE.has(sig)) return;       // default-ignore
   P.sig.pending.add(sig);
   const w = P.sig.waiters; P.sig.waiters = []; for (const f of w) f('sig');
+  // A signal whose action is to kill (SIGKILL, or a default-terminate one with no handler)
+  // is otherwise only acted on at the target's next syscall. A process spinning in pure
+  // computation (node's `for(;;){}`, a JS-heavy test) never makes one, so `timeout`'s
+  // SIGTERM -- even kill -9 -- never landed. On Linux it does: end it from outside.
+  // The grace lets a process that is in or near a syscall die through the normal path.
+  const fatal = sig === SIG.KILL || (!(h && isSigHandler(h.ptr)) && !SIG_STOPPERS.has(sig));
+  if (fatal && !P._inproc) setTimeout(() => {
+    if (procs.get(P.pid) !== P || !P._main || !P.sig.pending.has(sig)) return;
+    if (sig !== SIG.KILL && ((P.sig.mask >> BigInt(sig - 1)) & 1n)) return;   // blocked stays pending
+    const h2 = P.sig.handlers.get(sig);
+    if (sig !== SIG.KILL && h2 && (isSigHandler(h2.ptr) || isSigIgn(h2.ptr))) return;   // handled/ignored meanwhile
+    if (P.inChild && P.inChild()) return;
+    P.sig.pending.delete(sig);
+    P.groupExit(SIGEXIT + sig);
+  }, 200);
 }
 function signalPgrp(pgid, sig) { let n = 0; for (const P of procs.values()) if (P.pgid === pgid) { postSignal(P, sig); n++; } return n; }
 // a child just STOPPED (job control): the parent must learn about it â€” SIGCHLD plus a
@@ -6607,16 +6565,15 @@ class Process {
 
   // [oom-lab] Proc-worker creation + init handshake, factored out verbatim from
   // runInWorker so the OOM retry path can boot a fresh worker without duplicating it.
-  async _bootProcWorker(mod, plan, bulk, spare, st, recw) {
+  async _bootProcWorker(mod, plan, bulk, spare, st) {
     this._bulk = bulk;
-    const ctl = (spare || recw) ? (spare ? spare.ctl : recw.ctl) : new SharedArrayBuffer(KCTL.BYTES);
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork6');
+    const ctl = spare ? spare.ctl : new SharedArrayBuffer(KCTL.BYTES);
+    const w = spare ? spare.w : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork6');
     this.procWorker = w;
-    const ready = new Promise((res) => { this._procReady = res; });
+    const ready = spare ? spare.ready : new Promise((res) => { this._procReady = res; });
     // The spare may not have seen its own 'ready' yet, and installing this process's
     // onmessage below replaces the handler that was waiting for it -- so route it here.
     if (spare) this._procReady = spare.settle;
-    if (recw) w.postMessage({ t: 'reincarnate', ctl, names: plan.names, sigs: plan.sigv, bulk, globals: pristineGlobals.get(this.modKey) || {} });
     this._ctl = ctl;
     w.onmessage = (ev) => {
       const m = ev.data;
@@ -6625,17 +6582,17 @@ class Process {
       if (m.t === 'dl-state') { this.dlState = m; return; }   // its side modules, for the threads it starts (threadSpawn)
       if (m.t === 'restored' || m.t === 'restore-failed') { if (this._restoreAck) this._restoreAck(m); return; }
       if (m.t === 'warn') { post('[host] ' + m.s + '\n', 2); return; }
-      if (m.t === 'trap') { st.trap = true; post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
+      if (m.t === 'trap') { post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
       if (m.t === 'node-thread') { this.nodeThreadRoute(m, this.pid); return; }
-      if (m.t === 'exit') { st.exit = m.code; st.dl = m.dl; }
+      if (m.t === 'exit') { st.exit = m.code; }
     };
     if (NODE_STUB_RE.test(this.modKey)) this._nodeMain = w;
     w.onerror = (ev) => { if (this._restoreAck) { this._restoreAck({ t: 'restore-failed', error: 'worker failed: ' + (ev.message || ev) }); return; }   // (before the guest ran: start cold)
                           post(`[host] process worker for pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           if (st.exit === null) st.exit = 139; Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
-    if (!spare && !recw) w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory });
+    if (!spare) w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory });
     const r = await ready;
-    return { w, ctl, st, r, recw };
+    return { w, ctl, st, r };
   }
 
   async runInWorker(opts) {
@@ -6647,9 +6604,7 @@ class Process {
     // Take a spare BEFORE building the plan: for a module that imports its memory,
     // makeImports hands out this.sharedMem, which has to be the memory the spare's
     // instance was built on.
-    const recw = this.sharedMem ? null : takeRecycled(this.modKey);
-    if (recw && recw.memory) this.sharedMem = recw.memory;
-    const spare = (recw || this.sharedMem) ? null : takeSpare(this.modKey);
+    const spare = this.sharedMem ? null : takeSpare(this.modKey);
     if (spare && spare.memory) this.sharedMem = spare.memory;
     let plan;
     try { plan = this._workerPlan(mod); }
@@ -6686,7 +6641,7 @@ class Process {
     }
     this._bulk = bulk;
     const st = { exit: null };
-    const boot0 = await this._bootProcWorker(mod, plan, bulk, spare, st, recw);
+    const boot0 = await this._bootProcWorker(mod, plan, bulk, spare, st);
     let w = boot0.w, r = boot0.r, ctl = boot0.ctl;
     // [oom-lab] An instantiate OOM is TRANSIENT: the tab's wasm budget is exhausted
     // right now, not this binary broken. Free one pinned spare memory, wait for a
@@ -6698,7 +6653,7 @@ class Process {
         dropSpareAny();
         await waitForMemRoom(400 * attempt);
         post(`[host] pid ${this.pid} start OOM, retry ${attempt}/3 (procs=${procs.size})\n`, 2);
-        const b = await this._bootProcWorker(mod, plan, bulk, null, st, null);
+        const b = await this._bootProcWorker(mod, plan, bulk, null, st);
         w = b.w; r = b.r; ctl = b.ctl;
       }
       // [oom-kill] Still exhausted and nothing freed a memory on its own (iPhone: long-lived
@@ -6714,7 +6669,7 @@ class Process {
           try { victim.groupExit(137); } catch (_) {}
           await waitForMemRoom(600);
           try { w.terminate(); } catch (_) {}
-          const b = await this._bootProcWorker(mod, plan, bulk, null, st, null);
+          const b = await this._bootProcWorker(mod, plan, bulk, null, st);
           w = b.w; r = b.r; ctl = b.ctl;
         }
       }
@@ -6726,15 +6681,6 @@ class Process {
     try { if (!wasmMemPressure) prepareSpare(this.modKey, plan); } catch (_) {}
     if (!r.ok) { const oom = oomNote(r.error); post(`[host] pid ${this.pid} failed to start: ${r.error}${oom}\n`, 2); w.terminate(); this.retire(); return oom ? 137 : 127; }
     this.memory = r.memory; this.membuf = null; this.refresh();
-    if (r.globals && !pristineGlobals.has(this.modKey)) pristineGlobals.set(this.modKey, r.globals);
-    if (!pristineSnap.has(this.modKey)) {
-      try { pristineSnap.set(this.modKey, new Uint8Array(this.memory.buffer).slice()); } catch (_) {}
-    } else if (recw && !(opts && opts.forkFrom)) {
-      // Reincarnated worker: wipe the previous life's memory back to the pristine image.
-      try { const u8 = new Uint8Array(this.memory.buffer), snap = pristineSnap.get(this.modKey);
-        u8.set(snap); if (u8.length > snap.length) u8.fill(0, snap.length);
-        this.membuf = null; this.refresh(); } catch (_) {}
-    }
 
     if (opts && opts.forkFrom) {
       // Copy the parent's linear memory -- this IS its stack, which is what makes fork
@@ -6754,9 +6700,7 @@ class Process {
         if (nz) break;
         hw = a;
       }
-      const dst8 = new Uint8Array(this.memory.buffer);
-      if (recw) dst8.fill(0);   // a reincarnated worker carries its previous life in memory
-      dst8.set(src.subarray(0, hw));
+      new Uint8Array(this.memory.buffer).set(src.subarray(0, hw));
       if (opts.onForkReady) opts.onForkReady();
       w.postMessage({ t: 'rewind', asyncifyBuf: opts.asyncifyBuf, sp: opts.sp, tls: opts.tls, thread: opts.thread || null });
     } else if (pick) {
@@ -6831,7 +6775,7 @@ class Process {
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
     const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork6');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
-    w._tid = tid;
+    w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
     (this._threads = this._threads || []).push(w);
     const st = { exit: null };
@@ -6841,7 +6785,8 @@ class Process {
         else if (m.t === 'warn') post('[host] ' + m.s + '\n', 2);
         else if (m.t === 'dl-state') this.dlState = m;
         else if (m.t === 'trap') post(`[host] thread ${tid} of pid ${this.pid}: ${m.error}\n`, 2);
-        else if (m.t === 'node-thread') this.nodeThreadRoute(m, tid); };
+        else if (m.t === 'node-thread') this.nodeThreadRoute(m, tid)
+        else if (m.t === 'exit') { w._gotExit = true; if (w._exitSeen) w._exitSeen(); } };
     });
     w.onerror = (ev) => { post(`[host] thread ${tid} of pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
@@ -6855,8 +6800,20 @@ class Process {
       w._ph = 'run'; w.postMessage({ t: 'run', mode: 'thread', entry, tid, startArg: Number(startArg) });
       return this._serve(w, ctl, plan, this._bulk, st, false, tid);
     }).catch((e) => post(`[host] thread ${tid} of pid ${this.pid}: ${(e && e.stack) || e}\n`, 2))
-      .finally(() => { try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1);
-        if (this._nodeThreads) this._nodeThreads.delete(tid); });
+      .finally(() => {
+        const end = () => {
+          // Its own {kind:'exit'} to the parent can still be lost (not dispatched here before
+          // the worker ended); the parent's Worker would wait for 'exit' forever. Report it.
+          if (isNode && !w._exitRouted && w._parentTid !== undefined) { w._exitRouted = true;
+            this.nodeThreadRoute({ to: w._parentTid, data: { kind: 'exit', code: Atomics.load(new Int32Array(ctl), 3) | 0 } }, tid); }
+          try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1);
+          if (this._nodeThreads && this._nodeThreads.get(tid) === w) this._nodeThreads.delete(tid); };
+        // A node thread reports its end to its parent in a message ({kind:'exit'}) posted just
+        // before it sets DONE; terminate() drops messages not yet dispatched here, and then the
+        // parent's Worker never saw 'exit' (one of ten workers hung, test-worker-console-
+        // listeners). Its {t:'exit'} is its very last message: end the worker once that arrived.
+        if (isNode && !w._gotExit) { const t = setTimeout(end, 1000); w._exitSeen = () => { clearTimeout(t); end(); }; }
+        else end(); });
     return tid;
   }
 
@@ -6867,7 +6824,24 @@ class Process {
     const to = m.to | 0;
     const target = (to === 0 || to === this.pid) ? this._nodeMain : (this._nodeThreads && this._nodeThreads.get(to));
     if (!target) return;
+    // who started a thread, and whether its end was reported (see threadSpawn's finally)
+    if (m.data && m.data.kind === 'setup' && target !== this._nodeMain) target._parentTid = fromTid === this.pid ? 0 : fromTid;
+    if (m.data && m.data.kind === 'exit') { const src = this._nodeThreads && this._nodeThreads.get(fromTid); if (src) src._exitRouted = true; }
     try { target.postMessage({ t: 'node-thread', from: (fromTid === this.pid ? 0 : fromTid), data: m.data }); } catch (e) { post(`[host] node-thread message from ${fromTid} to ${to}: ${e}\n`, 2); }
+    // worker.terminate() is a request the thread handles on its own loop -- one spinning in
+    // JS (a microtask or timer storm, `for(;;)`) never gets to it. Node stops it regardless
+    // (V8 TerminateExecution). Here: if it is still running shortly after, end its worker
+    // and tell the thread that asked, as the thread itself would have (exit code 1).
+    if (m.data && m.data.kind === 'terminate' && target !== this._nodeMain) {
+      const back = fromTid === this.pid ? 0 : fromTid;
+      setTimeout(() => {
+        if (!this._nodeThreads || this._nodeThreads.get(to) !== target) return;   // it ended on its own
+        this._nodeThreads.delete(to); target._exitRouted = true;
+        try { target.terminate(); } catch (_) {}
+        if (target._ctl) { const c = new Int32Array(target._ctl); Atomics.store(c, 0, KCTL.DONE); Atomics.notify(c, 0); }
+        this.nodeThreadRoute({ to: back, data: { kind: 'exit', code: 1 } }, to);
+      }, 100);
+    }
   }
 
   // exit_group from any thread: the whole process ends with that code -- every thread
@@ -6971,6 +6945,13 @@ class Process {
           Atomics.store(i32, 3, st.exit | 0);
           Atomics.store(i32, 0, KCTL.DIE);
           Atomics.notify(i32, 0);
+          // DIE asks the guest to unwind; a JS guest (node) turns it into an exception that
+          // its own code can catch and swallow, then makes its next syscall as if alive --
+          // `timeout`'s SIGTERM, even kill -9, then never ended it. An exit does not need the
+          // process's cooperation on Linux: if it is not gone shortly, end it from here.
+          if (isMain) { const code = e.code; setTimeout(() => {
+            if (!exited && procs.get(this.pid) === this && Atomics.load(i32, 0) !== KCTL.DONE) this.groupExit(code);
+          }, 300); }
           return;
         }
         post(`[host] pid ${this.pid} syscall ${names[idx]}: ${e.stack || e}\n`, 2); ret = -1n;
@@ -6999,7 +6980,7 @@ class Process {
           if (st2 === KCTL.DIE) throw new ExitError(exitByte(Atomics.load(i32, 3)), true);
           if (st2 === KCTL.REQ) { await serveReq(); continue; }
           const q2 = Atomics.waitAsync(i32, 0, st2);
-          if (q2.async) await q2.value; else await yieldNow();
+          if (q2.async) await q2.value; else await new Promise((res) => setTimeout(res, 0));
         }
       };
     }
@@ -7180,7 +7161,7 @@ class Process {
         if (s2 === KCTL.REQ || s2 === KCTL.DONE || s2 === KCTL.FORKED) continue;
       }
       const q = Atomics.waitAsync(i32, 0, state);
-      if (q.async) await Promise.race([q.value, gone]); else await yieldNow();
+      if (q.async) await Promise.race([q.value, gone]); else await new Promise((res) => setTimeout(res, 0));
       if (exited) break;
     }
     const code = st.exit !== null ? st.exit : (Atomics.load(i32, 3) | 0);
@@ -7193,9 +7174,10 @@ class Process {
                           260: 'could not get its environment filename', 261: 'out of memory building its environment' };
       post(`[host] pid ${this.pid} died before main: ${WALI_FAIL[code] || 'wali startup code ' + code}\n`, 2);
     }
-    try { w.__waliMemBytes = this.memory ? this.memory.buffer.byteLength : 0; } catch (_) {}
-    if (!st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256) offerRecycled(this.modKey, w, this.memory);
-    else { try { w.terminate(); } catch (_) {} }
+    // A node THREAD posts its exit report to its parent just before DONE; terminate() here
+    // dropped it whenever it was not dispatched yet, and the parent's Worker never fired
+    // 'exit'. threadSpawn ends that worker once its last message ({t:'exit'}) has arrived.
+    if (isMain || !NODE_STUB_RE.test(this.modKey)) w.terminate();
     return { code: exitByte(code) };
   }
 
