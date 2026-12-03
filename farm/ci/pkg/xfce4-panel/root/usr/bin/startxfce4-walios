@@ -4,6 +4,7 @@
 # G_RESOURCE_OVERLAYS: kept as a fallback for libxfce4ui's dialog .ui (/usr/share/walios-res); the
 # farm's static libxfce4ui registers its own GResource since 8d659aa.
 export G_RESOURCE_OVERLAYS="${G_RESOURCE_OVERLAYS:+$G_RESOURCE_OVERLAYS:}/org/xfce/libxfce4ui=/usr/share/walios-res/libxfce4ui"
+export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-XFCE}" XDG_SESSION_DESKTOP="${XDG_SESSION_DESKTOP:-xfce}" XDG_MENU_PREFIX="${XDG_MENU_PREFIX:-xfce-}"
 export FONTCONFIG_FILE="${FONTCONFIG_FILE:-/etc/fonts/fonts.conf}" DISPLAY="${DISPLAY:-:0}"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/share}" XDG_CONFIG_DIRS="${XDG_CONFIG_DIRS:-/etc/xdg}"
 mkdir -p /var/lib/dbus "$XDG_RUNTIME_DIR" "${HOME:-/root}/.config"; chmod 700 "$XDG_RUNTIME_DIR"
@@ -18,6 +19,7 @@ if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
 	i=0; until [ -s "$a" ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
 	export DBUS_SESSION_BUS_ADDRESS="$(head -1 "$a")"
 fi
+command -v xfsettingsd >/dev/null && { xfsettingsd >/tmp/xfsettingsd.log 2>&1 & }   # XSETTINGS: fonts, theme, icons
 xfwm4 --compositor=off >/tmp/xfwm4.log 2>&1 &
 sleep 2
 command -v xfdesktop >/dev/null && { xfdesktop >/tmp/xfdesktop.log 2>&1 & }

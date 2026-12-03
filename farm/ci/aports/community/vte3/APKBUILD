@@ -29,7 +29,18 @@ prepare() {
 build() {
 	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
 	# wasm has no FP exception flags: fenv.h defines FE_ALL_EXCEPT 0 and no FE_INVALID (color-parser.cc)
-	export CXXFLAGS="$CXXFLAGS -I$srcdir/fast_float-$_ffver/include -DFE_INVALID=0"
+	# wasm32: size_t is `unsigned long` but the farm's glib says gsize = `unsigned int` (same 32
+	# bits, same C ABI, different C++ types): vte mixes them (g_convert out-params, std::min). Its
+	# C++ files get a copy of glibconfig.h with gsize/gssize as long, force-included ahead of the
+	# real one (same include guard); __has_include keeps meson's bare compile checks working.
+	local gcfg="$(pkg-config --variable=libdir glib-2.0)/glib-2.0/include/glibconfig.h"
+	[ -f "$gcfg" ] || gcfg="${PKG_CONFIG_SYSROOT_DIR:-}$gcfg"
+	mkdir -p "$srcdir/glibcfg"
+	{ echo '#if __has_include(<glib/gmacros.h>)'
+	  sed -e 's/^typedef signed int gssize;/typedef signed long gssize;/' 	      -e 's/^typedef unsigned int gsize;/typedef unsigned long gsize;/' 	      -e 's/^#define G_GSIZE_MODIFIER ""/#define G_GSIZE_MODIFIER "l"/' 	      -e 's/^#define G_GSSIZE_MODIFIER ""/#define G_GSSIZE_MODIFIER "l"/' 	      -e 's/^#define G_GSIZE_FORMAT "u"/#define G_GSIZE_FORMAT "lu"/' 	      -e 's/^#define G_GSSIZE_FORMAT "i"/#define G_GSSIZE_FORMAT "li"/' "$gcfg"
+	  echo '#endif'; } > "$srcdir/glibcfg/glibconfig.h" || return 1
+	grep -n "gsize;" "$srcdir/glibcfg/glibconfig.h" >&2
+	export CXXFLAGS="$CXXFLAGS -I$srcdir/fast_float-$_ffver/include -DFE_INVALID=0 -include $srcdir/glibcfg/glibconfig.h"
 	abuild-meson -Dgtk3=true -Dgtk4=false -Dgir=false -Dvapi=false -Ddocs=false -Dglade=false 		-Dgnutls=false -Dicu=false -D_systemd=false -Dterminfo=false -Dsysprof=disabled 		-Dapp=false -D_b_symbolic_functions=false --wrap-mode=nodownload . output
 	meson compile -C output
 }

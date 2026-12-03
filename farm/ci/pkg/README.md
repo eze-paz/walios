@@ -18,3 +18,6 @@ its D-Bus service file, so the session bus starts xfconfd on demand): the XFCE s
 `xfce4-panel/root/usr/share/applications`: the dock launchers (terminal = xterm, file manager = thunar);
 in XFCE 4.20 these helpers come from xfce4-settings, which walios does not build yet. The seeded
 panel config leaves out the dock web browser launcher (no browser in walios).
+`exo` (exo-open: the 4.20 helper launchers run `exo-open --launch TerminalEmulator` etc.).
+`xfce4-panel/root/usr/share/desktop-directories`: garcon's menu .directory files (garcon ships only as a
+library); without them the settings manager and the Applications menu have no sections.
