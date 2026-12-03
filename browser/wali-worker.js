@@ -474,7 +474,7 @@ const spares = new Map();          // modKey -> { w, ctl, bulk, ready } | 'pendi
 const SPARE_DEPTH = 2;             // keep this many warm spares per module
 const SPAWN_TRACE = !!globalThis.__WALI_SPAWN_TRACE;   // headless benchmarks: per-spawn attach timing
 const PROF = !!globalThis.__WALI_PROF;                 // headless: per-process attach/restore/syscall profile
-const SPARE_OK = (plan, opts, modKey) => !NODE_STUB_RE.test(modKey || '');
+const SPARE_OK = (plan, opts, modKey) => !plan.memory && !NODE_STUB_RE.test(modKey || "") && !(opts && opts.forkFrom);
 function takeSpare(modKey) {
   const sp = spares.get(modKey);
   if (!sp || sp === 'pending') return null;
@@ -482,7 +482,7 @@ function takeSpare(modKey) {
   return sp;
 }
 function prepareSpare(modKey, plan) {
-  if (spares.has(modKey) || !plan) return;
+  if (spares.has(modKey) || !plan || plan.memory) return;
   spares.set(modKey, 'pending');
   try {
     const mod = modCache.get(modKey);
@@ -502,12 +502,7 @@ function prepareSpare(modKey, plan) {
     // shared memory here, with the limits its import declares -- the same ones
     // getSharedMemory() uses. The spare's memory is its OWN; the running process's
     // plan.memory belongs to the live instance and is never reused for a spare.
-    let memory = null;
-    if (plan.memory) {
-      const lim = modSharedMem.get(modKey) || { initial: 256, maximum: 16384 };
-      memory = new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true });
-    }
-    w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory });
+    w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: null });
     spares.set(modKey, sp);
   } catch (_) { spares.delete(modKey); }
 }
@@ -525,14 +520,32 @@ const pristineGlobals = new Map();// modKey -> { name: value }
 function takeRecycled(modKey) {
   const q = recycled.get(modKey);
   const w = q && q.pop();
+  if (w) recycleBytes -= w.__waliMemBytes || 0;
   return w || null;
 }
+const RECYCLE_MAX_BYTES = 512 << 20;   // total pinned memory across the pool
+let recycleBytes = 0;
 function offerRecycled(modKey, w) {
   if (NODE_STUB_RE.test(modKey)) { w.terminate(); return; }
+  let bytes = 0; try { bytes = w.__waliMemBytes || 0; } catch (_) {}
+  // A grown memory never shrinks: only pool workers whose last life stayed near the
+  // pristine image, and never pin more than RECYCLE_MAX_BYTES across the pool.
+  const snap = pristineSnap.get(modKey);
+  if (bytes > (snap ? snap.length : 0) + (128 << 20)) { w.terminate(); return; }
+  while (recycleBytes + bytes > RECYCLE_MAX_BYTES) {
+    let q0 = null, b0 = -1;
+    for (const [k, qq] of recycled) { if (qq.length && qq[qq.length - 1].__waliMemBytes > b0) { q0 = qq; b0 = qq[qq.length - 1].__waliMemBytes; } }
+    if (!q0) { break; }
+    const old = q0.pop();
+    recycleBytes -= old.__waliMemBytes || 0;
+    try { old.terminate(); } catch (_) {}
+    if (!q0.length) recycled.delete(q0 === recycled.get(modKey) ? modKey : [...recycled.entries()].find(([, v]) => v === q0)[0]);
+  }
+  w.__waliMemBytes = bytes;
   let q = recycled.get(modKey);
   if (!q) { q = []; recycled.set(modKey, q); }
-  if (q.length >= RECYCLE_MAX) { w.terminate(); return; }
-  q.push(w);
+  if (q.length >= RECYCLE_MAX) { const old = q.shift(); recycleBytes -= old.__waliMemBytes || 0; try { old.terminate(); } catch (_) {} }
+  q.push(w); recycleBytes += bytes;
 }
 // Yield to the event loop without the macOS/Windows setTimeout(0) timer floor
 // (12-16ms on Windows node, ~4ms nested in browsers): the kernel's serve loop hits a
@@ -540,7 +553,15 @@ function offerRecycled(modKey, w) {
 // reschedule, not wait a timer tick. setImmediate (node) and MessageChannel (browser)
 // both reschedule in microseconds.
 const yieldNow = (typeof setImmediate === 'function') ? () => new Promise((res) => setImmediate(res))
-  : (typeof MessageChannel === 'function') ? (() => { const ch = new MessageChannel(); return () => new Promise((res) => { ch.port1.onmessage = res; ch.port2.postMessage(0); }); })()
+  : (typeof MessageChannel === 'function') ? (() => {
+      // One channel, a QUEUE of waiters resolved by each message. A single `port1.onmessage = res`
+      // slot is a lost-wakeup race when two serve loops yield concurrently (shell + fork child):
+      // the second call overwrites the first's resolver and that process hangs forever.
+      const ch = new MessageChannel(); const waiters = [];
+      ch.port1.onmessage = () => { const ws = waiters.splice(0); for (const r of ws) r(); };
+      ch.port1.start();
+      return () => new Promise((res) => { waiters.push(res); ch.port2.postMessage(0); });
+    })()
   : () => new Promise((res) => setTimeout(res, 0));
 const modSharedMem = new Map(); // key -> {initial, maximum} for a shared env.memory import (wasi-threads)
 // walios-node: a process whose USERSPACE is JavaScript on the page's own V8 rather
@@ -3312,6 +3333,7 @@ class Process {
                           260: 'could not get its environment filename', 261: 'out of memory building its environment' };
       post(`[host] pid ${this.pid} died before main: ${WALI_FAIL[code] || 'wali startup code ' + code}\n`, 2);
     }
+    try { w.__waliMemBytes = w === this.procWorker && this.memory ? this.memory.buffer.byteLength : 0; } catch (_) {}
     if (!st.trap && !st.dl && !(this._threads && this._threads.length) && code < 256) offerRecycled(this.modKey, w);
     else w.terminate();
     return { code: code & 0xff };
