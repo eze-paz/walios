@@ -832,6 +832,15 @@ function inoCloseFd(h) {                      // the instance's last fd closed: 
   const ino = h.ino; if (--ino.refs > 0) return;
   for (const wd of [...ino.wds.keys()]) inoUnwatch(ino, wd, 'close');
 }
+// CLOSE_WRITE/CLOSE_NOWRITE when the LAST fd of an open file goes (dup'd copies share h.off, as
+// they share the file offset): a shell's `echo x > f` closes its first fd before writing through
+// the dup on fd 1 -- reported then, the close came before the MODIFY. Also from dup2 over an fd
+// and from a process exiting with files open (releaseFds), as on Linux.
+function inoClosed(fdMap, h, fd) {
+  if (!inoLive || !h || !(h.file || h.dir) || !h.path) return;
+  if (h.off) for (const [g, x] of fdMap) if (g !== fd && x && x.off === h.off) return;
+  inoEmit(h.path, h.file && h.acc ? IN.CLOSE_WRITE : IN.CLOSE_NOWRITE, { dir: !!h.dir });
+}
 function inoRead(S, h, buf, len) {            // whole events only; EINVAL if the first does not fit
   const ino = h.ino, out = []; let n = 0;
   while (ino.q.length) {
@@ -851,7 +860,7 @@ function inoRead(S, h, buf, len) {            // whole events only; EINVAL if th
 // Process.sys while any watch is live: work out what the call will change, run it, queue events.
 const INO_SYS = new Set(['open', 'openat', 'creat', 'close', 'write', 'pwrite64', 'pwrite', 'writev', 'pwritev', 'pwritev2', 'ftruncate', 'truncate', 'truncate64',
   'fallocate', 'sendfile', 'copy_file_range', 'unlink', 'unlinkat', 'rmdir', 'mkdir', 'mkdirat', 'mknod', 'mknodat', 'rename', 'renameat', 'renameat2',
-  'link', 'linkat', 'symlink', 'symlinkat', 'chmod', 'fchmod', 'fchmodat', 'fchmodat2', 'chown', 'lchown', 'fchown', 'fchownat', 'utimensat', 'utimes', 'futimesat']);
+  'link', 'linkat', 'symlink', 'symlinkat', 'chmod', 'fchmod', 'fchmodat', 'fchmodat2', 'chown', 'lchown', 'fchown', 'fchownat', 'utimensat', 'utimes', 'futimesat', 'dup2', 'dup3']);
 function inoSys(S, name, a) {
   if (S._inoDepth || !INO_SYS.has(name)) return S.sys0(name, a);
   const P = (dirfd, ptr) => { try { return S.atPath(dirfd, S.cstr(ptr)); } catch { return null; } };
@@ -863,7 +872,8 @@ function inoSys(S, name, a) {
       const p = name === 'openat' ? P(a[0], a[1]) : P(-100, a[0]), fl = name === 'creat' ? 0o1101 : (name === 'open' ? a[1] : a[2]) | 0;
       const was = exists(p);
       ev.push(['@open', p, was, fl]); break; }
-    case 'close': { const h = S.fds.get(a[0]); if (h && (h.file || h.dir) && h.path) ev.push([h.path, h.file && h.acc ? IN.CLOSE_WRITE : IN.CLOSE_NOWRITE, { dir: !!h.dir }]); break; }
+    case 'close': { const h = S.fds.get(a[0]); if (h && (h.file || h.dir) && h.path) ev.push(['@close', h, a[0] | 0]); break; }
+    case 'dup2': case 'dup3': { const h = S.fds.get(a[1] | 0); if (h && (a[0] | 0) !== (a[1] | 0) && (h.file || h.dir) && h.path) ev.push(['@close', h, a[1] | 0]); break; }
     case 'write': case 'pwrite64': case 'pwrite': case 'writev': case 'pwritev': case 'pwritev2': case 'ftruncate': case 'fallocate': case 'sendfile': {
       const p = fdPath(a[0]); if (p) ev.push([p, IN.MODIFY]); break; }
     case 'copy_file_range': { const p = fdPath(a[2]); if (p) ev.push([p, IN.MODIFY]); break; }
@@ -899,6 +909,7 @@ function inoSys(S, name, a) {
       else if (!dirs.has(rp) && (fl & 0o1000) && (fl & 3)) inoEmit(rp, IN.MODIFY);
       inoEmit(rp, IN.OPEN, { dir: dirs.has(rp) }); continue; }
     if (e[0] === '@gone') { inoSelfGone(e[1]); continue; }
+    if (e[0] === '@close') { inoClosed(S.fds, e[1], e[2]); continue; }
     if (e[0] === '@rename') { const [, p, q, d, c, over] = e;
       if (over) inoSelfGone(q);
       inoEmit(p, IN.MOVED_FROM, { dir: d, cookie: c }); inoEmit(q, IN.MOVED_TO, { dir: d, cookie: c });
@@ -2170,13 +2181,14 @@ function listenerSweepSoon() {
     for (const [path, L] of [...unixListeners]) if (!held.has(L)) unixListeners.delete(path);
   }, 0);
 }
-function releaseFds(fdMap) { for (const h of fdMap.values()) {
+function releaseFds(fdMap) { const inoSeen = new Set(); for (const h of fdMap.values()) {
   if (h && h.sock && h.sock.listener) listenerSweepSoon();
   if (h && h.fifo) { fifoDrop(h); if (h.alsoW) fifoDrop({ fifo: h.fifo, end: 'w' }); }
   else if (h && h.spair) { if (--h.spair.wr.writers <= 0) wakePipe(h.spair.wr); h.spair.rd.readers--; }
   else if (h && h.file && h.file.brId) opfsMaybeRelease(h.file);
   else if (h && (h.fusedev || h.fuse)) fuseFdDrop(h);
-  else if (h && h.ino) inoCloseFd(h); } }   // a process that exits with files open
+  else if (h && h.ino) inoCloseFd(h);
+  if (h && h.file && h.path && inoLive && !inoSeen.has(h.off || h)) { inoSeen.add(h.off || h); inoEmit(h.path, h.acc ? IN.CLOSE_WRITE : IN.CLOSE_NOWRITE); } } }   // a process that exits with files open
 function wakeWaiters(S) { if (S.waitWaiters.length) { const w = S.waitWaiters; S.waitWaiters = []; for (const f of w) f(); } }
 // execve: drop close-on-exec fds from the image's table (POSIX). Pipe ends must
 // release their refcount or the reader never sees EOF (writers stays high).
@@ -5325,6 +5337,7 @@ class Process {
           if (old && old.fifo) { fifoDrop(old); if (old.alsoW) fifoDrop({ fifo: old.fifo, end: 'w' }); }
           else if (old && old.spair) { if (--old.spair.wr.writers <= 0) wakePipe(old.spair.wr); old.spair.rd.readers--; }
           else if (old && (old.fusedev || old.fuse)) fuseFdDrop(old);
+          else if (old && old.ino) inoCloseFd(old);
           S.fds.set(a[1], { ...h, cloexec: name === 'dup3' && !!(a[2] & 0o2000000) }); S.bumpFifo(h); } return BigInt(a[1]); }
       case 'pipe': case 'pipe2': {
         const nb = name === 'pipe2' && !!(a[1] & 0x800);
