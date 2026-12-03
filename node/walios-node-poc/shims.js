@@ -37,7 +37,10 @@ function shimFactories(deps) {
   }
 
   const { https } = httpsShim.install(EventEmitter, pending);
-  const out = { zlib: zlibShim.install(pending, deps.require) };
+  // zlib: node's own lib/zlib.js over zlib-binding.js (zlib.wasm) where wasm can load; the
+  // DecompressionStream shim (async only) is the fallback
+  const out = {};
+  if (!deps.hasCryptoWasm) out.zlib = zlibShim.install(pending, deps.require);
   // crypto: node's own lib/crypto.js over crypto-binding.js (OpenSSL in crypto.wasm) when the host
   // can load it (deps.hasCryptoWasm, boot.js); otherwise the hand-written hashes below.
   if (!deps.hasCryptoWasm) out.crypto = cryptoShim;
@@ -67,7 +70,7 @@ function shimFactories(deps) {
   if (!(deps.sys && deps.sys.threadSpawn && typeof SharedArrayBuffer === 'function')) out.worker_threads = makeWorkerThreads({ require: deps.require });
   // http2: node's own lib/http2.js asserts OpenSSL at import, so packages that only
   // mention it (playwright-core) died at require(). Loads; sessions fail by name.
-  out.http2 = makeHttp2();
+  if (!deps.hasCryptoWasm) out.http2 = makeHttp2();   // with crypto.wasm: node's own lib/http2.js (http2-binding.js)
   return out;
 }
 

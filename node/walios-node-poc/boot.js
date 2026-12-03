@@ -197,6 +197,25 @@ function boot(libDir, opts = {}) {
     return readSource(id) !== null;
   };
 
+  const SCHEME_ONLY = ['sea', 'sqlite', 'test', 'test/reporters'];
+  let userIds = null;
+  function userBuiltinIds() {
+    if (userIds) return userIds.slice();
+    let ids = [];
+    if (sources) ids = Object.keys(sources);
+    else if (libDir) {
+      const walk = (dir, pre) => {
+        for (const e of hostFs.readdirSync(dir, { withFileTypes: true })) {
+          if (e.isDirectory()) walk(hostPath.join(dir, e.name), pre + e.name + '/');
+          else if (e.name.endsWith('.js')) ids.push(pre + e.name.slice(0, -3));
+        }
+      };
+      try { walk(libDir, ''); } catch (_) {}
+    }
+    userIds = ids.filter((id) => !id.startsWith('internal/') && !SCHEME_ONLY.includes(id)).sort();
+    return userIds.slice();
+  }
+
   const facades = new Map();
   class BuiltinMap extends Map {
     get(id) {
@@ -226,8 +245,11 @@ function boot(libDir, opts = {}) {
     canBeRequiredByUsers: (id) => isBuiltinId(id),
     canBeRequiredWithoutScheme: (id) => isBuiltinId(id),
     normalizeRequirableId: (id) => (isBuiltinId(id) ? String(id).replace(/^node:/, "") : undefined),
-    getSchemeOnlyModuleNames: () => [],
-    getCanBeRequiredByUsersWithoutSchemeList: () => [],
+    // node's lists (internal/bootstrap/realm.js): every non-internal id, minus the ones only
+    // reachable as node:<id>. Empty lists left Module.builtinModules null, and lib/repl.js filters
+    // it at load (every repl test died on "Array.prototype.filter called on null").
+    getSchemeOnlyModuleNames: () => SCHEME_ONLY.slice(),
+    getCanBeRequiredByUsersWithoutSchemeList: () => userBuiltinIds(),
     allowRequireByUsers: () => {},
     setRealmAllowRequireByUsers: () => {},
     exposeInternals: () => { internalsExposed = true; },

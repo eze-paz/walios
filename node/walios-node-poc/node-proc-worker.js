@@ -1,4 +1,5 @@
 'use strict';
+const PlatformURL = globalThis.URL;   // node's URL replaces the global (process-setup)
 // ONE walios process whose userspace is JavaScript on the page's own V8.
 //
 // Same contract as wali-proc-worker.js: the kernel (wali-worker.js) sends {t:'init'}
@@ -170,12 +171,12 @@ self.onmessage = async (ev) => {
     libPromise = (async () => {
       // The gzipped bundle is what ships (883KB vs 3967KB). DecompressionStream is
       // already a dependency, so inflating it costs nothing we were not paying.
-      const gz = await fetch(new URL('./node-lib.json.gz', self.location.href));
+      const gz = await fetch(new PlatformURL('./node-lib.json.gz', self.location.href));
       if (gz.ok) {
         const stream = gz.body.pipeThrough(new DecompressionStream('gzip'));
         return JSON.parse(await new Response(stream).text());
       }
-      const r = await fetch(new URL('./node-lib.json', self.location.href));
+      const r = await fetch(new PlatformURL('./node-lib.json', self.location.href));
       if (!r.ok) throw new Error('node-lib.json ' + r.status + ' (and .gz ' + gz.status + ')');
       return r.json();
     })();
@@ -325,7 +326,7 @@ async function runNode() {
   function loadWasm(name) {
     if (wasmCache.has(name)) return wasmCache.get(name);
     const x = new XMLHttpRequest();
-    x.open('GET', new URL('./' + name, self.location.href).href, false);
+    x.open('GET', new PlatformURL('./' + name, self.location.href).href, false);
     x.responseType = 'arraybuffer';
     x.send();
     if (x.status !== 200 || !x.response) throw new Error(name + ': HTTP ' + x.status);

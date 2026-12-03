@@ -3,6 +3,9 @@
 // recorded as a miss. Nothing below calls into the host Node's own bindings -- the
 // point of the spike is that node's lib/*.js runs on OUR kernel seam.
 const { VfsError } = require('./vfs.js');
+// the PAGE's URL, captured before node's own replaces globalThis.URL (process-setup): the url
+// binding below parses with it, and node's URL calling back into itself would never return
+const NativeURL = globalThis.URL;
 const CONST = require('./constants.json');
 const { makeBufferBinding } = require('./buffer-binding.js');
 const { makeTcpWrap } = require('./tcp-wrap.js');
@@ -340,6 +343,46 @@ function makeBindings(vfs, trace, realm) {
   }
   fsBinding.kUsePromises = K_USE_PROMISES;
 
+  // fs_dir (node's src/node_dir.cc): fs.opendir / Dir and everything built on it (fs.cp, recursive
+  // readdir through Dir). A handle reads the directory once (entries with their types, as readdir
+  // withFileTypes does) and hands them out bufferSize at a time as [name, type, name, type, ...],
+  // null when done. With an FSReqCallback the answer comes from the loop, like every async fs call.
+  const fsDirBinding = (() => {
+    const later = (req, fn) => {
+      if (!(req instanceof FSReq)) return fn();
+      let err = null, res;
+      try { res = fn(); } catch (e) { err = e; }
+      const deliver = () => { if (typeof req.oncomplete === 'function') { if (err) req.oncomplete(err); else req.oncomplete(null, res); } };
+      if (realm.loop) realm.loop.complete(deliver); else queueMicrotask(deliver);
+      return undefined;
+    };
+    const open = wrap('opendir')((path) => { vfs.readdir(path); return String(path); });
+    class DirHandle {
+      constructor(path) { this._path = path; this._entries = null; this._pos = 0; }
+      read(encoding, bufferSize, req) {
+        return later(req, () => {
+          if (!this._entries) {
+            const [names, types] = fsBinding.readdir(this._path, 'utf8', true);
+            this._entries = names.map((n, i) => [n, types[i]]);
+          }
+          if (this._pos >= this._entries.length) return null;
+          const out = [], n = Math.max(1, bufferSize | 0);
+          for (let k = 0; k < n && this._pos < this._entries.length; k++) {
+            const [name, type] = this._entries[this._pos++];
+            out.push(encoding === 'buffer' && realm.Buffer ? realm.Buffer.from(name) : name, type);
+          }
+          return out;
+        });
+      }
+      close(req) { return later(req, () => { this._entries = []; this._pos = 0; }); }
+    }
+    return {
+      opendir: (path, encoding, req) => later(req, () => new DirHandle(open(path))),
+      opendirSync: (path) => new DirHandle(open(path)),
+      DirHandle,
+    };
+  })();
+
   const errnoEntries = Object.entries(CONST.os.errno);
 
   // the native half of node's event loop (event-loop.js); only for a real process (pending)
@@ -357,7 +400,8 @@ function makeBindings(vfs, trace, realm) {
   const taName = (v) => (v !== null && typeof v === 'object' ? taTag.call(v) : undefined);
   const table = {
     fs: fsBinding,
-    constants: CONST,
+    fs_dir: fsDirBinding,
+    constants: Object.assign({}, CONST, { zlib: require('./zlib-binding.js').constants }),
     types: {
       isDate: (v) => brand(Date.prototype.getTime, v), isRegExp: (v) => v !== RegExp.prototype && brand(reSource, v),
       isMap: (v) => brand(Map.prototype.has, v), isSet: (v) => brand(Set.prototype.has, v),
@@ -919,7 +963,7 @@ function makeBindings(vfs, trace, realm) {
         decodeUTF8: (u8, ignoreBOM, fatal) => dec('utf-8', ignoreBOM, fatal, u8),
         decodeWindows1252: (u8, ignoreBOM, fatal) => dec('windows-1252', ignoreBOM, fatal, u8),
         decodeLatin1: (u8, ignoreBOM, fatal) => dec('windows-1252', ignoreBOM, fatal, u8),
-        toASCII: (s) => { try { return new URL('http://' + s).hostname; } catch (_) { return s; } },
+        toASCII: (s) => { try { return new NativeURL('http://' + s).hostname; } catch (_) { return s; } },
         toUnicode: (s) => s,
       };
     })(),
@@ -941,7 +985,7 @@ function makeBindings(vfs, trace, realm) {
         decode: (handle, input, flags) =>
           handle.decode(input === undefined ? new Uint8Array(0) : input, { stream: !(flags & FLUSH) }),
         hasConverter: (encoding) => { try { void new TextDecoder(encoding); return true; } catch (_) { return false; } },
-        toASCII: (s) => { try { return new URL('http://' + s).hostname; } catch (_) { return s; } },
+        toASCII: (s) => { try { return new NativeURL('http://' + s).hostname; } catch (_) { return s; } },
         toUnicode: (s) => s,
         // Real ICU measures East Asian width; node only uses this for console
         // alignment, so codepoint count is close enough to be honest about.
@@ -952,7 +996,7 @@ function makeBindings(vfs, trace, realm) {
     // A binding over the page's own WHATWG URL parser -- not a reimplementation.
     // lib/internal/url.js does not read parse()'s return value for the pieces: it
     // destructures the 9-slot `urlComponents` array the binding writes as a side
-    // effect, then slices href by those offsets. Omitting it made `new URL(...)`
+    // effect, then slices href by those offsets. Omitting it made `new NativeURL(...)`
     // throw "Cannot destructure property '0' of 'bindingUrl.urlComponents'", which
     // is what took qs down; getting the offsets subtly wrong is worse, because
     // fileURLToPath then returns '' and the CJS resolver reports "Cannot find
@@ -962,10 +1006,10 @@ function makeBindings(vfs, trace, realm) {
       const OMITTED = 4294967295;                   // ada's uint32_t(-1)
       // ada::scheme::type, in ada's order -- NOT alphabetical.
       const SCHEME = { 'http:': 0, 'https:': 2, 'ws:': 3, 'ftp:': 4, 'wss:': 5, 'file:': 6 };
-      const mk = (input, base) => (base === undefined || base === null ? new URL(input) : new URL(input, base));
+      const mk = (input, base) => (base === undefined || base === null ? new NativeURL(input) : new NativeURL(input, base));
       const b = {
         urlComponents: new Uint32Array(9),
-        domainToASCII: (v) => { try { return new URL('http://' + v).hostname; } catch (_) { return ''; } },
+        domainToASCII: (v) => { try { return new NativeURL('http://' + v).hostname; } catch (_) { return ''; } },
         domainToUnicode: (v) => v,
         canParse: (input, base) => { try { mk(input, base); return true; } catch (_) { return false; } },
         getOrigin: (input) => { try { return mk(input).origin; } catch (_) { return undefined; } },
@@ -973,9 +1017,11 @@ function makeBindings(vfs, trace, realm) {
         pathToFileURL: (p2) => {
           // Windows drive letters never occur here: the guest's paths are the
           // kernel's, which are POSIX.
-          const u = new URL('file:///');
-          u.pathname = String(p2);
-          return u.href;
+          // ada percent-encodes '%' and the C0 whitespace the WHATWG pathname setter would
+          // strip; and url.js reads the components back, so they are filled like parse's
+          const u = new NativeURL('file:///');
+          u.pathname = String(p2).replace(/%/g, '%25').replace(/\t/g, '%09').replace(/\n/g, '%0A').replace(/\r/g, '%0D');
+          return b.fill(u);
         },
         parse: (input, base, raiseException) => {
           let u;
@@ -987,7 +1033,7 @@ function makeBindings(vfs, trace, realm) {
         // the components, so one shared filler serves both.
         update: (href, action, value) => {
           let u;
-          try { u = new URL(href); } catch (_) { return undefined; }
+          try { u = new NativeURL(href); } catch (_) { return undefined; }
           const field = ['protocol', 'host', 'hostname', 'port', 'username',
                          'password', 'pathname', 'search', 'hash', 'href'][action];
           try { u[field] = String(value); } catch (_) { return undefined; }
@@ -1047,6 +1093,8 @@ function makeBindings(vfs, trace, realm) {
       // so user code saw platform=win32. We shadow the realm globals as parameters,
       // which is what the worker gets for free.
       compileFunctionForCJSLoader: (content, filename) => {
+        // --allow-natives-syntax: %Name( -> the stand-ins node-main defines (no V8 intrinsics here)
+        if (realm.nativesSyntax) content = String(content).replace(/%([A-Z][A-Za-z0-9]*)\(/g, '__waliosNatives.$1(');
         // EVERY realm global must be shadowed BY NAME. Missing one does not fail --
         // it silently resolves to the HOST's. That is how console.log ended up on the
         // host terminal instead of going through SYS_write, and how process.platform
@@ -1175,6 +1223,59 @@ function makeBindings(vfs, trace, realm) {
       kLastWriteWasAsync: 3, kNumStreamBaseStateFields: 4,
       WriteWrap: function WriteWrap() {}, ShutdownWrap: function ShutdownWrap() {},
     },
+    // js_stream (node's src/js_stream.cc): a StreamBase whose other end is JS -- lib/internal/
+    // js_stream_socket.js wraps any Duplex in one, so TLS (and http2) can run over a stream that is
+    // not a socket (tls.connect({ socket: duplex }), proxies). Writes go out through onwrite and are
+    // always async (finishWrite completes them); data comes in through readBuffer/emitEOF and is
+    // handed to onread with the stream state, as every handle's reads are.
+    js_stream: (() => {
+      const UV_EOF = -4095;
+      const B = () => (realm && realm.Buffer) || globalThis.Buffer;
+      const toBuf = (c) => (typeof c === 'string' ? B().from(c) : c instanceof ArrayBuffer ? B().from(c) : B().from(c.buffer, c.byteOffset, c.byteLength));
+      class JSStream {
+        constructor() { this.reading = false; this.bytesRead = 0; this.bytesWritten = 0; this._closed = false; this.onread = null; }
+        get isStreamBase() { return true; }
+        get fd() { return -1; }
+        get _externalStream() { return null; }
+        getAsyncId() { return -1; }
+        getProviderType() { return 27; }   // JSSTREAM
+        useUserBuffer() {}
+        readStart() { this.reading = true; return typeof this.onreadstart === 'function' ? (this.onreadstart() | 0) : 0; }
+        readStop() { this.reading = false; return typeof this.onreadstop === 'function' ? (this.onreadstop() | 0) : 0; }
+        shutdown(req) { return typeof this.onshutdown === 'function' ? (this.onshutdown(req) | 0) : 0; }
+        _write(req, bufs) {
+          let n = 0; for (const b of bufs) n += b.length;
+          STREAM_BASE_STATE[2] = n; STREAM_BASE_STATE[3] = 1;   // kBytesWritten, kLastWriteWasAsync
+          this.bytesWritten += n;
+          return typeof this.onwrite === 'function' ? (this.onwrite(req, bufs) | 0) : 0;
+        }
+        writeBuffer(req, buf) { return this._write(req, [toBuf(buf)]); }
+        writev(req, chunks, allBuffers) {
+          const bufs = [];
+          if (allBuffers) for (const c of chunks) bufs.push(toBuf(c));
+          else for (let i = 0; i < chunks.length; i += 2) bufs.push(typeof chunks[i] === 'string' ? B().from(chunks[i], chunks[i + 1]) : toBuf(chunks[i]));
+          return this._write(req, bufs);
+        }
+        writeUtf8String(req, s) { return this._write(req, [B().from(s, 'utf8')]); }
+        writeAsciiString(req, s) { return this._write(req, [B().from(s, 'latin1')]); }
+        writeLatin1String(req, s) { return this._write(req, [B().from(s, 'latin1')]); }
+        writeUcs2String(req, s) { return this._write(req, [B().from(s, 'ucs2')]); }
+        // the JS side delivers data and EOF here
+        readBuffer(chunk) {
+          const b = toBuf(chunk), copy = new Uint8Array(b.length); copy.set(b);
+          this.bytesRead += b.length;
+          STREAM_BASE_STATE[0] = b.length; STREAM_BASE_STATE[1] = 0;   // kReadBytesOrError, kArrayBufferOffset
+          if (typeof this.onread === 'function') this.onread(copy.buffer);
+        }
+        emitEOF() {
+          STREAM_BASE_STATE[0] = UV_EOF; STREAM_BASE_STATE[1] = 0;
+          if (typeof this.onread === 'function') this.onread(undefined);
+        }
+        finishWrite(req, status) { if (req && typeof req.oncomplete === 'function') req.oncomplete(status | 0); }
+        finishShutdown(req, status) { if (req && typeof req.oncomplete === 'function') req.oncomplete(status | 0); }
+      }
+      return { JSStream };
+    })(),
     os: { getHostname: () => 'walios', getOSInformation: () => ['Linux', 'walios', '6.0.0-wasm'], getCPUs: () => [], getFreeMem: () => 2 ** 30, getTotalMem: () => 2 ** 31, getUptime: () => performance.now() / 1000, getLoadAvg: (a) => { a[0] = a[1] = a[2] = 0; }, getInterfaceAddresses: () => [], getHomeDirectory: () => '/root', getUserInfo: () => ({ uid: 0, gid: 0, username: 'root', homedir: '/root', shell: '/bin/sh' }), setPriority: () => 0, getPriority: () => 0, getAvailableParallelism: () => 4, isBigEndian: false },
   };
 
@@ -1199,12 +1300,29 @@ function makeBindings(vfs, trace, realm) {
   // loaded on first use through realm.loadWasm. Without that hook there is no OpenSSL here
   // (process.versions.openssl is unset, so node's lib/ treats crypto as absent).
   if (realm && realm.loadWasm) table.crypto = require('./crypto-binding.js').makeCryptoBinding(realm);
+  // zlib (zlib-binding.js): node's internalBinding('zlib') over zlib + brotli + zstd in zlib.wasm
+  if (realm && realm.loadWasm) table.zlib = require('./zlib-binding.js').makeZlibBinding(realm);
   // tls_wrap (tls-wrap.js): node's TLSWrap over libssl in the same crypto.wasm, so node's own
   // lib/_tls_wrap.js, tls.js and https.js run on walios' real TCP sockets
   if (table.crypto) {
     const tw = require('./tls-wrap.js').makeTlsWrap(realm, table.crypto, { streamBaseState: STREAM_BASE_STATE,
       kReadBytesOrError: 0, kArrayBufferOffset: 1, kBytesWritten: 2, kLastWriteWasAsync: 3, symbols: table.symbols });
     if (tw) table.tls_wrap = tw;
+  }
+  // http2 (http2-binding.js): node_http2.cc ported to JS over nghttp2 in http2.wasm, so node's own
+  // lib/http2.js runs; plus stream_pipe and fs FileHandle streams, which respondWithFD/-File need
+  if (table.crypto) {
+    const H = require('./http2-binding.js');
+    const SB = { streamBaseState: STREAM_BASE_STATE, kReadBytesOrError: 0, kArrayBufferOffset: 1, kLastWriteWasAsync: 3 };
+    table.http2 = H.makeHttp2Binding(realm, Object.assign({ kBytesWritten: 2,
+      performance: table.performance, timers: table.timers, taskQueue: table.task_queue }, SB));
+    if (!table.stream_pipe) table.stream_pipe = H.makeStreamPipeBinding(realm, SB);
+    if (table.fs && !table.fs.FileHandle) {
+      table.fs.FileHandle = H.makeFileHandle(realm, Object.assign({
+        fsRead: (fd, b, pos) => vfs.read(fd, b, 0, b.byteLength, pos < 0 ? null : pos),
+        fsClose: (fd) => vfs.close(fd),
+      }, SB));
+    }
   }
 
   const seen = new Map();

@@ -102,9 +102,12 @@ function main(rt, sys, arena, trace) {
   const process = rt.process;
 
   const argv = readArgv(sys, arena);
+  // argv0 is argv[0] exactly as the exec gave it (spawn's `argv0` option sets it); execPath is
+  // the binary, and process.argv[0] is execPath -- as node resolves /proc/self/exe
+  process.argv0 = argv[0] || 'node';
+  process.execPath = argv[0] && argv[0][0] === '/' ? argv[0] : '/bin/node';
+  if (argv.length) argv[0] = process.execPath;
   process.argv = argv;
-  process.argv0 = 'node';
-  process.execPath = argv[0] || '/bin/node';
 
   trace('argv=' + JSON.stringify(argv));
   const { stdout, stderr } = makeStdio(R, process);
@@ -272,6 +275,28 @@ function main(rt, sys, arena, trace) {
   const cli = (rt.realm && rt.realm.cli) || require('./cli-options.js').parseCli(args);
   if (cli.error) { errOut('node: ' + cli.error + '\n'); return 9; }
   process.execArgv = cli.execArgv;
+  // --expose-gc / --expose_gc (V8 flags): node's global gc(). A page cannot force a collection, so
+  // it is a no-op that keeps the call working (leak tests that only call gc() run; ones that wait
+  // for a FinalizationRegistry callback depend on the engine's own schedule).
+  // --allow-natives-syntax (a V8 flag): the page's V8 has no %Intrinsic() syntax, so the module
+  // compiler (bindings.js compileFunctionForCJSLoader) rewrites %Name( to these stand-ins. The
+  // optimization hints have no observable effect; the predicates answer what V8 would.
+  if (cli.execArgv.some((a) => /^--allow[-_]natives[-_]syntax$/.test(a))) {
+    rt.realm.nativesSyntax = true;
+    const noop = () => undefined;
+    Object.defineProperty(globalThis, '__waliosNatives', { configurable: true, enumerable: false, writable: true, value: new Proxy({
+      PrepareFunctionForOptimization: noop, OptimizeFunctionOnNextCall: noop, NeverOptimizeFunction: noop,
+      OptimizeOsr: noop, DeoptimizeFunction: noop, CollectGarbage: noop,
+      IsSmi: (v) => typeof v === 'number' && Number.isInteger(v) && v >= -(2 ** 30) && v < 2 ** 30 && !Object.is(v, -0),
+      HaveSameMap: (a, b) => Object.getPrototypeOf(a) === Object.getPrototypeOf(b) && Object.keys(a).join() === Object.keys(b).join(),
+      DebugPrint: (v) => { try { process._rawDebug(String(v)); } catch (_) {} return v; },
+      GetUndetectable: () => ({}),
+      GetOptimizationStatus: () => 1,
+    }, { get: (t, k) => (k in t ? t[k] : noop) }) });
+  }
+  if (cli.execArgv.some((a) => /^--expose[-_]gc$/.test(a)) && typeof globalThis.gc !== 'function') {
+    Object.defineProperty(globalThis, 'gc', { value: function gc() {}, writable: true, configurable: true, enumerable: false });
+  }
   try { require('./process-setup.js').hideNonNodeGlobals(); } catch (_) {}
   if (cli.values['--version']) { out(process.version + '\n'); return 0; }
   if (cli.values['--help']) { out(USAGE + '\n'); return 0; }
@@ -334,18 +359,23 @@ function main(rt, sys, arena, trace) {
   // ---- node -e / -p ---------------------------------------------------------
   if (evalCode !== null) { trace('branch: -e/-p code=' + JSON.stringify(String(evalCode).slice(0, 40)));
     if (evalCode === undefined) { errOut('node: -e requires an argument\n'); return 9; }
+    // node's process._eval: fork() strips `-e CODE` from execArgv by it, or every fork re-runs the code
+    process._eval = String(evalCode);
     try {
       const Module = R('module');
       const M = Module.Module || Module;
       const m = new M('[eval]', null);
-      m.filename = '/[eval]';
-      m.paths = [];
+      // as node's evalScript: the module lives in the cwd, so require('./x') and node_modules
+      // resolve from there (it was '/[eval]': `cd /proj && node -e "require('./a')"` failed)
+      const cwd = process.cwd();
+      m.filename = R('path').join(cwd, '[eval]');
+      m.paths = M._nodeModulePaths ? M._nodeModulePaths(cwd) : [];
       const binding = rt.internalBinding('contextify');
       const compiled = binding.compileFunctionForCJSLoader(
         printResult ? 'module.exports = (' + evalCode + '\n);' : evalCode,
         '[eval]',
       );
-      const result = compiled.function.call(m.exports, m.exports, m.require.bind(m), m, '/[eval]', '/');
+      const result = compiled.function.call(m.exports, m.exports, m.require.bind(m), m, '[eval]', '.');
       if (printResult) {
         const v = m.exports === undefined ? result : m.exports;
         out(typeof v === 'string' ? v + '\n' : R('util').inspect(v) + '\n');
@@ -353,7 +383,7 @@ function main(rt, sys, arena, trace) {
       // `node -e 'process.exitCode = 3'` must exit 3, like real node.
       return typeof process.exitCode === 'number' ? process.exitCode : 0;
     } catch (e) {
-      errOut(formatErr(e) + '\n');
+      errOut(formatErrOrExit(e) + '\n');
       return 1;
     }
   }
@@ -418,7 +448,7 @@ function main(rt, sys, arena, trace) {
         // free, so the CJS paths are unchanged).
         return esmHost.importModule(abs).then(
           () => (typeof process.exitCode === 'number' ? process.exitCode : 0),
-          (e) => { errOut(formatErr(e) + NL); return 1; });
+          (e) => { errOut(formatErrOrExit(e) + NL); return 1; });
       }
       M._load(abs, null, true);
       return typeof process.exitCode === 'number' ? process.exitCode : 0;
@@ -432,7 +462,7 @@ function main(rt, sys, arena, trace) {
         }
         return 1;
       }
-      errOut(formatErr(e) + '\n');
+      errOut(formatErrOrExit(e) + '\n');
       return 1;
     }
   }
@@ -462,7 +492,7 @@ function main(rt, sys, arena, trace) {
     compiled.function.call(m.exports, m.exports, m.require.bind(m), m, '/[stdin]', '/');
     return typeof process.exitCode === 'number' ? process.exitCode : 0;
   } catch (e) {
-    errOut(formatErr(e) + NL);
+    errOut(formatErrOrExit(e) + NL);
     return 1;
   }
 }
@@ -471,6 +501,13 @@ function absolute(p, process) {
   if (p.startsWith('/')) return p;
   const cwd = typeof process.cwd === 'function' ? process.cwd() : '/';
   return (cwd === '/' ? '' : cwd) + '/' + p.replace(/^\.\//, '');
+}
+
+// process.exit() unwinds as a thrown ProcExit (exit_group already happened): it is not an error
+// to print -- every process.exit() in a script used to add "Error: [object Object]" to stderr
+function formatErrOrExit(e) {
+  if (e && e.__waliosProcExit) throw e;
+  return formatErr(e);
 }
 
 function formatErr(e) {

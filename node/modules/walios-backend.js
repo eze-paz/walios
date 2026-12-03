@@ -670,8 +670,8 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
                          'nm', 'strip', 'objdump', 'pkg-config', 'npm-lite', 'pip', 'rustc'].map(async (n) => {
         // ?v= is cached immutable for a year (sandpie-server app.js): bump it with ANY bin/
         // change. v=5: cc links with --export-table (signal handlers were unreachable).
-        // v=6: cc calls the raw driver as clang-22, and is `clang` too. v=7: pip (ensurepip on first use). v=9: npm-lite reads bodies as streams (node's own https over real TLS).
-        try { const r = await fetch((base || '/walios/') + 'bin/' + n + '?v=9'); if (r.ok) b['/usr/bin/' + n] = await r.arrayBuffer(); } catch (_) {}
+        // v=6: cc calls the raw driver as clang-22, and is `clang` too. v=7: pip (ensurepip on first use). v=9: npm-lite reads bodies as streams (node's own https over real TLS). v=10: npm-lite uses zlib.gunzipSync (node zlib over zlib.wasm).
+        try { const r = await fetch((base || '/walios/') + 'bin/' + n + '?v=10'); if (r.ok) b['/usr/bin/' + n] = await r.arrayBuffer(); } catch (_) {}
       }));
       if (b['/usr/bin/cc']) { b['/usr/bin/gcc'] = b['/usr/bin/cc'].slice(0); b['/usr/bin/clang'] = b['/usr/bin/cc'].slice(0); }
       if (b['/usr/bin/pip']) b['/usr/bin/pip3'] = b['/usr/bin/pip'].slice(0);

@@ -171,7 +171,10 @@ function makeTcpWrap(sys, mem, deps) {
     writeUtf8String(req, s) { return this._write(req, Buffer.from(String(s), 'utf8')); }
     writeAsciiString(req, s) { return this._write(req, Buffer.from(String(s), 'ascii')); }
     writeUcs2String(req, s) { return this._write(req, Buffer.from(String(s), 'ucs2')); }
-    writev(req, chunks) {
+    // allBuffers: node passes a plain list of buffers (no encodings between them), as
+    // stream_base_commons' writevGeneric does when every chunk is a Buffer
+    writev(req, chunks, allBuffers) {
+      if (allBuffers) chunks = chunks.flatMap((c) => [c, 'buffer']);
       // chunks is [data, encoding, data, encoding, ...]
       const parts = [];
       for (let i = 0; i < chunks.length; i += 2) {

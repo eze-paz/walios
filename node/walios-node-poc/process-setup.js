@@ -17,6 +17,40 @@ function setupProcess(rt) {
   const sys = realm.sys;
   const num = (f, d) => { try { const r = Number(f()); return r >= 0 ? r : d; } catch (_) { return d; } };
 
+  // ---- error.stack, formatted as node formats it (bootstrap/realm.js setupPrepareStackTrace) --
+  // node hands V8 a PrepareStackTraceCallback, so a stack's header is written when .stack is
+  // first READ, from the message as it is then -- and a NodeError's says "Name [CODE]: msg".
+  // Without it the page's V8 froze the header at construction: every NodeError whose message
+  // is set after super() (all the function-message ones) printed a bare "TypeError".
+  // Error.prepareStackTrace is the one hook the page offers; node's callback, which calls a
+  // user-installed Error.prepareStackTrace, finds this one there and is told the default.
+  try {
+    const { prepareStackTraceCallback, ErrorPrepareStackTrace } = R('internal/errors');
+    let inside = false;
+    const prepareStackTrace = function prepareStackTrace(error, trace) {
+      if (inside) return ErrorPrepareStackTrace(error, trace);
+      inside = true;
+      try { return prepareStackTraceCallback(globalThis, error, trace); } finally { inside = false; }
+    };
+    Object.defineProperty(Error, 'prepareStackTrace', { value: prepareStackTrace, writable: true, configurable: true, enumerable: false });
+  } catch (_) {}
+
+  // ---- node's own web globals (bootstrap/web/exposed-wildcard.js) --------------------------
+  // The page's URL, AbortController and EventTarget are not node's: `u instanceof URL` was false
+  // for url.pathToFileURL()'s result, and node's events code refused the page's AbortSignal
+  // ("The "emitter" argument must be an instance of EventEmitter or EventTarget"). The kernel
+  // glue that needs the page's URL captured it first (bindings.js, node-proc-worker.js).
+  try {
+    const { exposeInterface, exposeLazyInterfaces } = R('internal/util');
+    const { URL, URLSearchParams } = R('internal/url');
+    exposeInterface(globalThis, 'URL', URL);
+    exposeInterface(globalThis, 'URLSearchParams', URLSearchParams);
+    exposeLazyInterfaces(globalThis, 'internal/abort_controller', ['AbortController', 'AbortSignal']);
+    const { EventTarget, Event } = R('internal/event_target');
+    exposeInterface(globalThis, 'Event', Event);
+    exposeInterface(globalThis, 'EventTarget', EventTarget);
+  } catch (_) {}
+
   // ---- an EventEmitter, as bootstrap/node.js's setupProcessObject makes it ---------------
   const EventEmitter = R('events');
   for (const k of ['on', 'once', 'off', 'removeListener', 'emit', 'listenerCount']) delete process[k];
@@ -221,6 +255,30 @@ function setupProcess(rt) {
       });
       exposeLazyInterfaces(globalThis, 'internal/crypto/webcrypto', ['Crypto', 'CryptoKey', 'SubtleCrypto']);
     } catch (_) {}
+  }
+  // initializeCJS's first step: Module.builtinModules (require('module').builtinModules, repl's
+  // completion list) from the realm's list of user-requirable builtins
+  try {
+    const M = R('internal/modules/cjs/loader').Module;
+    if (!M.builtinModules) M.builtinModules = Object.freeze(R('internal/bootstrap/realm').BuiltinModule.getCanBeRequiredByUsersWithoutSchemeList());
+  } catch (_) {}
+  // process.binding(): node's own (internal/bootstrap/realm.js) -- the allowlisted bindings,
+  // the runtime-deprecated ones with DEP0111, the legacy wrappers; anything else 'No such module'
+  {
+    const allow = new Set(['buffer', 'cares_wrap', 'config', 'constants', 'contextify', 'fs', 'fs_event_wrap', 'icu', 'inspector',
+      'js_stream', 'os', 'pipe_wrap', 'process_wrap', 'spawn_sync', 'stream_wrap', 'tcp_wrap', 'tls_wrap', 'tty_wrap', 'udp_wrap', 'uv', 'zlib']);
+    const deprecated = new Set(['async_wrap', 'crypto', 'http_parser', 'signal_wrap', 'url', 'v8']);
+    const legacy = new Set(['natives', 'util']);
+    process.binding = function binding(module) {
+      module = String(module);
+      if (deprecated.has(module)) {
+        process.emitWarning(`Access to process.binding('${module}') is deprecated.`, 'DeprecationWarning', 'DEP0111');
+        return internalBinding(module);
+      }
+      if (legacy.has(module)) return R('internal/legacy/processbinding')[module]();
+      if (allow.has(module)) return internalBinding(module);
+      throw new Error(`No such module: ${module}`);
+    };
   }
   // --stack-trace-limit (a V8 flag node maps onto Error.stackTraceLimit)
   const stl = getOptionValue('--stack-trace-limit');

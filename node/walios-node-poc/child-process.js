@@ -13,11 +13,13 @@
 
 // uv-style negative errnos. node hands result.error to ErrnoException, which calls
 // getSystemErrorName() and throws on anything that is not a number.
-const UV_ENOENT = -2, UV_EINVAL = -22, UV_ECHILD = -10;
+const UV_ENOENT = -2, UV_EINVAL = -22, UV_ECHILD = -10, UV_ETIMEDOUT = -110, UV_ENOBUFS = -105;
 const O_CLOEXEC = 0o2000000;
 const POLLIN = 0x001, POLLERR = 0x008, POLLHUP = 0x010;
 const SCRATCH_BYTES = 1 << 20;
 const CHUNK = 65536;
+
+const { spawnWith, signame, blockingForChild } = require('./spawn-common.js');
 
 function makeChildProcess(sys, mem, opts) {
   const getBuffer = opts.getBuffer;
@@ -60,8 +62,14 @@ function makeChildProcess(sys, mem, opts) {
   // Read from every pipe until all have hit EOF. Draining stdout fully and stderr
   // afterwards deadlocks as soon as a child fills the stderr pipe while we block on
   // stdout -- which is why node polls, and so do we.
-  function drain(readers, maxBuffer) {
+  // `kill`: SyncProcessRunner's limits -- past options.timeout (ETIMEDOUT) or once the output
+  // buffered so far exceeds maxBuffer (ENOBUFS) the child gets killSignal, and the pipes are
+  // still read to EOF. Returns the error, or 0.
+  function drain(readers, maxBuffer, kill) {
     for (const r of readers) { r.chunks = []; r.total = 0; }
+    let error = 0, killed = false, buffered = 0;
+    const deadline = kill && kill.timeout > 0 ? Date.now() + kill.timeout : 0;
+    const stop = (e) => { if (killed) return; killed = true; error = e; try { sys.kill(kill.pid, kill.signal || 15); } catch (_) {} };
     const buf = alloc(CHUNK);
     const pfds = alloc(Math.max(1, readers.length) * 8);
     let open = readers.filter((r) => r.fd >= 0);
@@ -72,7 +80,11 @@ function makeChildProcess(sys, mem, opts) {
         d.setInt16(pfds + i * 8 + 4, POLLIN, true);
         d.setInt16(pfds + i * 8 + 6, 0, true);
       }
-      if (Number(sys.poll(pfds, open.length, -1)) < 0) break;
+      let wait = -1;
+      if (deadline && !killed) { wait = deadline - Date.now(); if (wait <= 0) { stop(UV_ETIMEDOUT); wait = -1; } }
+      const pr = Number(sys.poll(pfds, open.length, wait));
+      if (pr < 0) break;
+      if (pr === 0) continue;                        // the timeout: the next pass kills
       const still = [];
       for (let i = 0; i < open.length; i++) {
         const r = open[i];
@@ -80,8 +92,9 @@ function makeChildProcess(sys, mem, opts) {
         if (!(rev & (POLLIN | POLLHUP | POLLERR))) { still.push(r); continue; }
         const got = Number(sys.read(r.fd, buf, CHUNK));
         if (got > 0) {
-          if (r.total + got <= maxBuffer) r.chunks.push(u8().slice(buf, buf + got));
-          r.total += got;
+          r.chunks.push(u8().slice(buf, buf + got));
+          r.total += got; buffered += got;
+          if (kill && buffered > maxBuffer) stop(UV_ENOBUFS);
           still.push(r);
         }
         // 0 is EOF and a negative is an error we cannot act on here. Either way this fd
@@ -97,6 +110,7 @@ function makeChildProcess(sys, mem, opts) {
       for (const c of r.chunks) { out.set(c, o); o += c.length; }
       r.buf = out;
     }
+    return error;
   }
 
   function waitFor(pid) {
@@ -109,7 +123,8 @@ function makeChildProcess(sys, mem, opts) {
     const w = wRaw;
     // POSIX wait status: the low 7 bits are the terminating signal, byte 1 the exit code.
     const termSig = w & 0x7f;
-    if (termSig) return { status: null, signal: termSig, errno: 0 };
+    // node's SyncProcessRunner reports the signal by NAME (signo_string), not number
+    if (termSig) return { status: null, signal: signame(termSig), errno: 0 };
     return { status: (w >> 8) & 0xff, signal: null, errno: 0 };
   }
 
@@ -145,6 +160,8 @@ function makeChildProcess(sys, mem, opts) {
             }
           } else if (s.type === 'fd' && typeof s.fd === 'number') {
             fdmap.push([i, s.fd]);
+          } else if (s.type === 'inherit') {
+            fdmap.push([i, typeof s.fd === 'number' ? s.fd : i]);   // stdio 'inherit': the parent's own fd
           } else {
             fdmap.push([i, -1]);                    // 'ignore': the child gets nothing
           }
@@ -157,9 +174,11 @@ function makeChildProcess(sys, mem, opts) {
           d.setInt32(fdmapPtr + i * 8 + 4, fdmap[i][1], true);
         }
 
-        const pid = Number(sys.posix_spawn(
-          cstr(file), ptrArray(args), envPairs ? ptrArray(envPairs) : 0,
-          fdmapPtr, fdmap.length));
+        const unblock = blockingForChild(sys, fdmap);
+        const pid = spawnWith(sys, mem, alloc, cstr, options, (f, flags) => Number(sys.posix_spawn(
+          cstr(f), ptrArray(args), envPairs ? ptrArray(envPairs) : 0,
+          fdmapPtr, fdmap.length | flags)));
+        unblock();
 
         if (opts.trace) opts.trace('posix_spawn(' + file + ') -> ' + pid + ' fdmap=' + JSON.stringify(fdmap));
         // Drop our copies of the child's ends NOW. While we hold a write end open the
@@ -169,8 +188,7 @@ function makeChildProcess(sys, mem, opts) {
         if (pid < 0) {
           for (const r of readers) close(r.fd);
           close(stdinWrite);
-          return { pid: -1, output: null, status: null, signal: null,
-                   error: pid === -2 ? UV_ENOENT : UV_EINVAL };
+          return { pid: 0, output: null, status: null, signal: null, error: pid };   // uv errno = -errno
         }
 
         if (stdinWrite >= 0) {
@@ -190,14 +208,14 @@ function makeChildProcess(sys, mem, opts) {
           close(stdinWrite);
         }
 
-        drain(readers, maxBuffer);
+        const limitErr = drain(readers, maxBuffer, { pid, timeout: options.timeout | 0, signal: options.killSignal | 0 });
         for (const r of readers) close(r.fd);
         const w = waitFor(pid);
 
         const output = [null, null, null];
         for (const r of readers) output[r.slot] = Buffer.from(r.buf);
         return { pid, output, status: w.status, signal: w.signal,
-                 error: w.errno ? UV_ECHILD : undefined };
+                 error: limitErr || (w.errno ? UV_ECHILD : undefined) };
       } catch (e) {
         if (opts.trace) opts.trace('spawn_sync threw: ' + ((e && e.stack) || e));
         for (const fd of ours) close(fd);

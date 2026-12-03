@@ -111,7 +111,10 @@ function makePipeWrap(sys, mem, deps) {
     writeUtf8String(req, s) { return this._write(req, Buffer.from(String(s), 'utf8')); }
     writeAsciiString(req, s) { return this._write(req, Buffer.from(String(s), 'ascii')); }
     writeUcs2String(req, s) { return this._write(req, Buffer.from(String(s), 'ucs2')); }
-    writev(req, chunks) {
+    // allBuffers: node passes a plain list of buffers (no encodings between them), as
+    // stream_base_commons' writevGeneric does when every chunk is a Buffer
+    writev(req, chunks, allBuffers) {
+      if (allBuffers) chunks = chunks.flatMap((c) => [c, 'buffer']);
       const parts = [];
       for (let i = 0; i < chunks.length; i += 2) {
         const d = chunks[i];
@@ -127,6 +130,12 @@ function makePipeWrap(sys, mem, deps) {
     readStart() {
       // `reading` is NODE's flag and is already true by the time this is called, so
       // guarding on it would mean the pump never starts (see tcp-wrap).
+      if (this.fd < 0 && this._spawnFailed && !this._closed && !this._eofSent) {
+        // a child's stdio pipe whose spawn failed: the stream ends, so node can emit 'close'
+        this._eofSent = true;
+        later(() => { streamBaseState[kReadBytesOrError] = uvErrno.UV_EOF; if (this.onread) this.onread(Buffer.alloc(0)); }, 0, this);
+        return 0;
+      }
       if (this._pumping || this._closed || this.fd < 0) return 0;
       this._pumping = true;
       this._setNonBlock(true);
@@ -199,16 +208,75 @@ function makePipeWrap(sys, mem, deps) {
       this._closed = true;
       this.readStop();
       if (this.fd >= 0) { call('close', this.fd); this.fd = -1; }
+      // a bound (listening) pipe's socket file goes with it, as libuv's uv__pipe_close unlinks it
+      if (this._path) { try { call('unlink', mem.cstr(this._path)); } catch (_) {} mem.reset(); this._path = null; }
       if (cb) {
         if (pending) pending.n++;
         queueMicrotask(() => { if (pending) pending.n--; cb(); });
       }
     }
 
-    // Surface node asks for but that means nothing for a pipe we already own.
-    bind() { return 0; }
-    listen() { return 0; }
-    connect() { return 0; }
+    // ---- Unix domain sockets (net.createServer().listen(path), net.connect(path)): uv_pipe_bind /
+    // uv_pipe_connect over the walios kernel's AF_UNIX stream sockets. A pipe made for a child's
+    // stdio (open(fd)) never calls these.
+    _unix() {
+      if (this.fd >= 0) return 0;
+      const fd = call('socket', 1 /* AF_UNIX */, 1 /* SOCK_STREAM */, 0);
+      if (fd < 0) return fd;
+      this.fd = fd;
+      return 0;
+    }
+    // struct sockaddr_un { u16 family; char path[108] }
+    _sun(path) {
+      const bytes = new TextEncoder().encode(String(path));
+      if (bytes.length > 107) return { err: -36 };                      // ENAMETOOLONG
+      const sa = mem.alloc(110);
+      const u8 = mem.u8(); u8.fill(0, sa, sa + 110);
+      mem.dv().setUint16(sa, 1, true);
+      u8.set(bytes, sa + 2);
+      return { sa, len: 2 + bytes.length + 1 };
+    }
+    bind(path) {
+      const e = this._unix(); if (e < 0) return e;
+      const s = this._sun(path); if (s.err) return s.err;
+      const r = call('bind', this.fd, s.sa, s.len);
+      mem.reset();
+      if (r < 0) return r;
+      this._path = String(path);
+      return 0;
+    }
+    listen(backlog) {
+      if (this.fd < 0) return -22;                                         // EINVAL: not bound
+      const r = call('listen', this.fd, (backlog | 0) || 511);
+      if (r < 0) return r;
+      this._setNonBlock(true);
+      const tick = () => {
+        if (this._closed) return;
+        const cfd = call('accept4', this.fd, 0, 0, 0);
+        if (cfd >= 0) {
+          const client = new Pipe(0);
+          client.open(cfd);
+          if (this.onconnection) this.onconnection(0, client);
+        }
+        this._pump = later(tick, 5, this);
+      };
+      this._pump = later(tick, 0, this);
+      return 0;
+    }
+    connect(req, path) {
+      const e = this._unix(); if (e < 0) return e;
+      const s = this._sun(path); if (s.err) return s.err;
+      const r = call('connect', this.fd, s.sa, s.len);
+      mem.reset();
+      if (r < 0 && -r !== 115 /* EINPROGRESS */) return r;
+      this._setNonBlock(true);
+      if (pending) pending.n++;
+      queueMicrotask(() => {
+        if (pending) pending.n--;
+        if (req && req.oncomplete) req.oncomplete(0, this, req, true, true);
+      });
+      return 0;
+    }
     ref() { this._refed = true; }
     unref() { this._refed = false; }
     getAsyncId() { return this._asyncId || (this._asyncId = ++asyncIds.n); }
@@ -221,8 +289,10 @@ function makePipeWrap(sys, mem, deps) {
     hasRef() { return this._refed !== false && !this._closed; }
   }
 
+  function PipeConnectWrap() {}
   return {
     Pipe,
+    PipeConnectWrap,
     // libuv's uv_pipe_type values, which child_process passes back to us verbatim.
     constants: { SOCKET: 0, SERVER: 1, IPC: 2, UV_READABLE: 1, UV_WRITABLE: 2 },
   };

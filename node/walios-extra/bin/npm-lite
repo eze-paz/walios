@@ -8,7 +8,7 @@
 //
 //   registry metadata  -> https (node's own over libssl, or the fetch shim)
 //   integrity check    -> sha512 of the tarball (shim-crypto.js)
-//   decompress         -> DecompressionStream   (shim-zlib.js)
+//   decompress         -> zlib.gunzipSync (node's zlib over zlib.wasm; the shim where it cannot load)
 //   unpack             -> tar reader below
 //   write              -> real SYS_open/write into the walios filesystem
 //
@@ -199,7 +199,8 @@ async function installOne(name, range, prefix) {
 
   const tgz = await getBytes(v.dist.tarball);
   const integrity = verify(tgz, v.dist.integrity || (v.dist.shasum && 'sha1-' + Buffer.from(v.dist.shasum, 'hex').toString('base64')));
-  const tar = await zlib.promises.gunzip(tgz);
+  // node's zlib.gunzipSync (real zlib.wasm); the async-only DecompressionStream shim has promises
+  const tar = typeof zlib.gunzipSync === 'function' && !zlib.promises ? zlib.gunzipSync(tgz) : await zlib.promises.gunzip(tgz);
   const entries = untar(tar);
 
   const dest = path.join(prefix, name);

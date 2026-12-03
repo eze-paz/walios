@@ -7,6 +7,7 @@
 // exit is POLLED with WNOHANG on the same `pending`-registered timer the stream pumps
 // use, exactly as tcp-wrap polls reads.
 
+const { spawnWith, signame, blockingForChild } = require('./spawn-common.js');
 const O_CLOEXEC = 0o2000000;
 const WNOHANG = 1;
 const UV_EINVAL = -22;
@@ -88,8 +89,9 @@ function makeProcessWrap(sys, mem, deps) {
   };
 
   class Process {
+    // no pid until a spawn succeeds: node's ChildProcess reads handle.pid and a failed spawn
+    // must leave it undefined (test-child-process-exec-error, -cwd)
     constructor() {
-      this.pid = -1;
       this.onexit = null;
       this._closed = false;
       this._poll = null;
@@ -129,6 +131,12 @@ function makeProcessWrap(sys, mem, deps) {
           else { fdmap.push([i, wr]); ours.push(wr); attach.push([s.handle, rd]); }
         } else if (s.type === 'fd' && typeof s.fd === 'number') {
           fdmap.push([i, s.fd]);
+        } else if (s.type === 'inherit') {
+          fdmap.push([i, typeof s.fd === 'number' ? s.fd : i]);   // stdio 'inherit': the parent's own fd
+        } else if (s.type === 'wrap' && s.handle && s.handle.fd >= 0) {
+          // another stream's handle (stdio: [child1.stdout, ...], a socket): its fd, as uv's
+          // UV_INHERIT_STREAM
+          fdmap.push([i, s.handle.fd]);
         } else {
           fdmap.push([i, -1]);
         }
@@ -141,9 +149,11 @@ function makeProcessWrap(sys, mem, deps) {
         d.setInt32(fdmapPtr + i * 8 + 4, fdmap[i][1], true);
       }
 
-      const pid = call('posix_spawn',
-        cstr(file), ptrArray(args), envPairs ? ptrArray(envPairs) : 0,
-        fdmapPtr, fdmap.length);
+      const unblock = blockingForChild(sys, fdmap);
+      const pid = spawnWith(sys, mem, alloc, cstr, options, (f, flags) => call('posix_spawn',
+        cstr(f), ptrArray(args), envPairs ? ptrArray(envPairs) : 0,
+        fdmapPtr, fdmap.length | flags));
+      unblock();
       T('spawn ' + file + ' -> ' + pid);
 
       // Drop our copies of the child's ends NOW: while we hold a write end open the
@@ -153,6 +163,9 @@ function makeProcessWrap(sys, mem, deps) {
 
       if (pid < 0) {
         for (const [, parentFd] of attach) call('close', parentFd);
+        // node still builds the stdio sockets over these handles and waits for them to close;
+        // a read on a pipe that never opened ends at once (see Pipe.readStart)
+        for (const [handle] of attach) handle._spawnFailed = true;
         return pid;
       }
 
@@ -189,14 +202,14 @@ function makeProcessWrap(sys, mem, deps) {
           // do under libuv. Otherwise the parent saw 'exit' before the child's last message.
           for (const h of this._attached || []) { try { if (h && h.drainNow) h.drainNow(); } catch (_) {} }
           (globalThis.__waliosPlatformTimers || globalThis).setTimeout(() => {
-            if (this.onexit) this.onexit(code, termSig || 0);
+            if (this.onexit) this.onexit(code, signame(termSig));
             this._release();
           }, 0);
           return;
         }
         if (r < 0) {                       // ECHILD: already reaped, or never ours
           this._exited = true;
-          if (this.onexit) this.onexit(0, 0);
+          if (this.onexit) this.onexit(0, '');
           this._release();
           return;
         }
@@ -217,8 +230,8 @@ function makeProcessWrap(sys, mem, deps) {
     }
 
     kill(signal) {
-      if (this.pid < 0 || this._exited) return UV_EINVAL;
-      return call('kill', this.pid, signal || 15);
+      if (this.pid === undefined || this.pid < 0 || this._exited) return UV_EINVAL;
+      return call('kill', this.pid, signal === undefined ? 15 : signal | 0);   // 0 probes, as kill(2)
     }
 
     close(cb) {

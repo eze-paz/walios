@@ -103,6 +103,19 @@ function scanSpecifiers(src) {
       let j = i;
       let w = '';
       while (j < n && isIdChar(src[j])) { w += src[j]; j++; }
+      // import.meta (a meta-property, not a specifier): recorded so the compiler can point it at
+      // node's import.meta for this module -- the blob URL it really runs from is not node's url
+      if (w === 'import' && prevSig !== '.') {
+        let k = j; while (k < n && /\s/.test(src[k])) k++;
+        if (src[k] === '.') {
+          k++; while (k < n && /\s/.test(src[k])) k++;
+          if (src.startsWith('meta', k) && !isIdChar(src[k + 4] || '')) {
+            out.push({ start: i, end: k + 4, meta: true });
+            i = k + 4; lastWord = ''; prevSig = 'a';
+            continue;
+          }
+        }
+      }
       lastWord = w;
       prevSig = src[j - 1];
       i = j;
@@ -180,8 +193,10 @@ function makeEsm(deps) {
       const specs = scanSpecifiers(src);
       let out = '';
       let last = 0;
+      let usesMeta = false;
       for (const s of specs) {
         out += src.slice(last, s.start);
+        if (s.meta) { out += '__waliosImportMeta'; last = s.end; usesMeta = true; continue; }
         let url;
         const r = resolve(s.value, path);
         if (r.builtin) url = builtinModule(r.id);
@@ -191,6 +206,13 @@ function makeEsm(deps) {
         last = s.end;
       }
       out += src.slice(last);
+      // node's import.meta for this module (url/filename/dirname/resolve), declared on the first
+      // line (after a #! line) so line numbers in stack traces stay the file's own
+      if (usesMeta) {
+        const decl = 'const __waliosImportMeta = globalThis.__waliosImportMetaFor(' + JSON.stringify(path) + ');';
+        if (out.startsWith('#!')) { const nl = out.indexOf('\n'); out = nl < 0 ? out + '\n' + decl : out.slice(0, nl + 1) + decl + out.slice(nl + 1); }
+        else out = decl + out;
+      }
       // Keep the original path discoverable for stack traces.
       out += '\n//# sourceURL=' + path + '\n';
       const url = URL.createObjectURL(new Blob([out], { type: 'text/javascript' }));
@@ -201,6 +223,25 @@ function makeEsm(deps) {
     } finally {
       inFlight.delete(path);
     }
+  }
+
+  // import.meta as node has it: url (file:), filename, dirname, resolve(specifier) -> URL string
+  if (!globalThis.__waliosImportMetaFor) {
+    Object.defineProperty(globalThis, '__waliosImportMetaFor', {
+      configurable: true, enumerable: false, writable: true,
+      value: (path) => {
+        const dir = path.replace(/\/[^/]*$/, '') || '/';
+        const url = 'file://' + path.split('/').map(encodeURIComponent).join('/');
+        return {
+          url, filename: path, dirname: dir,
+          resolve(spec) {
+            const r = resolve(String(spec), path);
+            if (r.builtin) return 'node:' + r.id;
+            return 'file://' + String(r.path).split('/').map(encodeURIComponent).join('/');
+          },
+        };
+      },
+    });
   }
 
   return {
