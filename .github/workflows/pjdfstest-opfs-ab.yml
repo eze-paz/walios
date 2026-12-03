@@ -1,0 +1,60 @@
+# pjdfstest on /root (the OPFS bridge, kernel/opfs-worker.js): main's bridge vs this branch's,
+# same kernel (main's wali-worker), same app, headless Chromium, worker engine (coi). The
+# bridge on /root is not POSIX-complete, so the gate is "no check fails on the branch that
+# passes on main", not a Linux comparison.
+name: pjdfstest-opfs-ab
+on:
+  workflow_dispatch:
+  push:
+    branches: [storage/phase1]
+    paths: ['.github/workflows/pjdfstest-opfs-ab.yml', 'kernel/opfs-worker.js', 'tests/walios/e2e-pjdfstest-opfs.mjs']
+permissions: { contents: read }
+concurrency: { group: pjdfstest-opfs-ab, cancel-in-progress: true }
+jobs:
+  pjd:
+    strategy: { fail-fast: false, matrix: { side: [main, branch] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      FUSE_RELEASE: fuse-walios-8
+      KERNEL_DIR: ${{ github.workspace }}/kab
+      PJD_OUT: pjd-${{ matrix.side }}.json
+      PJD_JOBS: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install Playwright + Chromium
+        run: npm i playwright && npx playwright install --with-deps chromium
+      - name: Kernel dir (main's kernel; the bridge of this side)
+        run: |
+          mkdir -p kab
+          for f in wali-worker.js wali-proc-worker.js; do git show origin/main:kernel/$f > kab/$f; done
+          if [ "${{ matrix.side }}" = main ]; then git show origin/main:kernel/opfs-worker.js > kab/opfs-worker.js; else cp kernel/opfs-worker.js kab/; fi
+          md5sum kab/*
+      - name: pjdfstest on /root
+        run: node tests/walios/e2e-pjdfstest-opfs.mjs coi opfs | tail -60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pjd-${{ matrix.side }}, path: pjd-*.json }
+  compare:
+    needs: pjd
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { merge-multiple: true }
+      - name: Compare
+        run: |
+          node -e '
+          const fs = require("fs"); const L = (s) => Object.values(JSON.parse(fs.readFileSync("pjd-" + s + ".json", "utf8")))[0];
+          const a = L("main"), b = L("branch"); let worse = 0, better = 0, okA = 0, okB = 0;
+          const fails = (x) => new Set((x && x.fails || []).map((l) => (/^not ok (\d+)/.exec(l) || [])[1] || l));
+          for (const f of Object.keys(a)) { okA += a[f].ok; okB += (b[f] || {}).ok || 0;
+            if (!b[f] || b[f].nok < 0) { if (a[f].nok >= 0) { worse++; console.log("WORSE " + f + ": did not run on branch"); } continue; }
+            const fa = fails(a[f]), fb = fails(b[f]);
+            for (const n of fb) if (!fa.has(n)) { worse++; console.log("WORSE " + f + " " + [...b[f].fails].find((l) => l.startsWith("not ok " + n + " ")) ); }
+            for (const n of fa) if (!fb.has(n)) { better++; console.log("BETTER " + f + " " + n); } }
+          console.log(`main ok ${okA}, branch ok ${okB}, files ${Object.keys(a).length}/${Object.keys(b).length}, worse ${worse}, better ${better}`);
+          process.exit(worse ? 1 : 0);'
