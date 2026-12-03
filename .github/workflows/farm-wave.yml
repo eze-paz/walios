@@ -9,6 +9,9 @@ on:
       # a release whose overlays every job starts from (request key "base"): with max 1 a canary
       # builds just its seeds against packages a recent run already built
       base:   { type: string, required: false, default: '' }
+      # request key "runner": a self-hosted runner label (macmini: the arm64 Linux VM on the Mac
+      # mini, persistent: toolchain and build tools stay installed between jobs); empty = GitHub's
+      runner: { type: string, required: false, default: '' }
 
 env:
   TC: ${{ github.workspace }}/../wali-tc
@@ -16,7 +19,7 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -25,11 +28,15 @@ jobs:
         chunk: ${{ fromJSON(inputs.chunks) }}
     steps:
       - uses: actions/checkout@v4
+      # A persistent runner keeps $TC between jobs: drop it when the toolchain key changed
+      - if: inputs.runner != ''
+        run: if [ -f "$TC/.key" ] && [ "$(cat "$TC/.key")" != "$TC_KEY" ]; then rm -rf "$TC"; fi
       - uses: actions/cache/restore@v4
+        if: inputs.runner == ''
         id: tc
         with: { path: '${{ env.TC }}', key: '${{ env.TC_KEY }}' }
       - if: steps.tc.outputs.cache-hit != 'true'
-        run: bash farm/ci/toolchain.sh "$TC"
+        run: bash farm/ci/toolchain.sh "$TC" && echo "$TC_KEY" > "$TC/.key"
       # walios' env reader (NUL-separated, so values may contain newlines: bash's exported
       # functions BASH_FUNC_x%%, which bats needs; autoconf's as_nl) -- the sysroot release
       # predates it. Idempotent (replaces libc.a's initenv member), so a cached toolchain is fine.

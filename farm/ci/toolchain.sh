@@ -30,7 +30,11 @@ TGT=--target=wasm32-unknown-linux-muslwali
 [ "$ABI" = ilp32 ] && TGT="$TGT -Xclang -triple -Xclang wasm32-unknown-linux-musl -fno-pic"
 REL=https://github.com/eze-paz/walios/releases/download
 LLVM_VER=22.1.3
-P=LLVM-$LLVM_VER-Linux-X64
+# the build machine's own LLVM/binaryen builds: GitHub's x86-64 runners, or the arm64 Linux VM on
+# the Mac mini (self-hosted runner, label macmini)
+case "$(uname -m)" in aarch64|arm64) HOSTARCH=arm64;; *) HOSTARCH=x64;; esac
+if [ $HOSTARCH = arm64 ]; then P=LLVM-$LLVM_VER-Linux-ARM64; BN_ARCH=aarch64-linux; GO_ARCH=arm64
+else P=LLVM-$LLVM_VER-Linux-X64; BN_ARCH=x86_64-linux; GO_ARCH=amd64; fi
 mkdir -p "$TC/bin" && cd "$TC"
 # Downloads go to a file with retries, then extract: a reset mid-stream (seen on a runner
 # after the cache was evicted) used to kill the job.
@@ -51,7 +55,7 @@ rm -f $P/lib/clang/*/include/arm_*.h
 # wasm exceptions, as runtimes/busybox needs too).
 BINARYEN_VER=132
 if [ ! -x binaryen/bin/wasm-opt ]; then
-  fetch https://github.com/WebAssembly/binaryen/releases/download/version_$BINARYEN_VER/binaryen-version_$BINARYEN_VER-x86_64-linux.tar.gz bn.tgz
+  fetch https://github.com/WebAssembly/binaryen/releases/download/version_$BINARYEN_VER/binaryen-version_$BINARYEN_VER-$BN_ARCH.tar.gz bn.tgz
   mkdir -p binaryen && tar xzf bn.tgz -C binaryen --strip-components=1 && rm bn.tgz
 fi
 # Go for walios (build-one.sh's Go path, makedepends go): the newest go-walios release's
@@ -66,8 +70,9 @@ if [ ! -x goroot/bin/go ]; then
   GT=$(git ls-remote --tags --refs https://github.com/eze-paz/walios 'go-walios-*' 2>/dev/null |
        grep -o 'go-walios-[0-9]*$' | sort -uV | tail -1 | grep -o '[0-9]*$' || true)
   if [ -n "$GT" ]; then
-    fetch $REL/go-walios-$GT/go-walios-goroot-linux-amd64.tar.gz goroot.tgz
-    mkdir goroot && tar xzf goroot.tgz -C goroot && rm goroot.tgz
+    if fetch $REL/go-walios-$GT/go-walios-goroot-linux-$GO_ARCH.tar.gz goroot.tgz; then
+      mkdir goroot && tar xzf goroot.tgz -C goroot && rm goroot.tgz
+    else echo "WARNING: go-walios-$GT has no linux-$GO_ARCH goroot; Go packages will fail to build" >&2; fi
   else echo "WARNING: no go-walios release found; Go packages will fail to build" >&2; fi
 fi
 if [ ! -f sysroot/lib/libc.a ]; then
@@ -695,7 +700,7 @@ fi
 # else glibc's, which lacks the _SAFE iterators.
 if [ ! -f $S/include/sys/queue.h ]; then
   if [ -f /usr/include/bsd/sys/queue.h ]; then sed 's|#include <bsd/sys/cdefs.h>|#include <sys/cdefs.h>|' /usr/include/bsd/sys/queue.h > $S/include/sys/queue.h
-  else cp /usr/include/x86_64-linux-gnu/sys/queue.h $S/include/sys/queue.h; fi
+  else cp /usr/include/$(gcc -print-multiarch 2>/dev/null || echo x86_64-linux-gnu)/sys/queue.h $S/include/sys/queue.h; fi
 fi
 [ -f $S/include/sys/tree.h ] || { [ -f /usr/include/bsd/sys/tree.h ] && sed 's|#include <bsd/sys/cdefs.h>|#include <sys/cdefs.h>|' /usr/include/bsd/sys/tree.h > $S/include/sys/tree.h; } || true
 [ -f $S/include/sys/cdefs.h ] || cat > $S/include/sys/cdefs.h <<'EOF'
