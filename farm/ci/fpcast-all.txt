@@ -12,3 +12,6 @@ xfce4-panel
 xfdesktop
 thunar
 xfce4-appfinder
+vte3
+xfce4-terminal
+xfce4-settings

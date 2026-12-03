@@ -1,0 +1,29 @@
+# walios farm override of Alpine's community/xfce4-terminal: static, X11 only, no layer-shell,
+# no utempter. glib's code generators come from glib's source (farm/ci/glib-tools.sh).
+pkgname=xfce4-terminal
+pkgver=1.2.0
+pkgrel=0
+pkgdesc="Xfce terminal emulator"
+url="https://docs.xfce.org/apps/terminal/start"
+arch="all"
+license="GPL-2.0-or-later"
+options="!check"
+makedepends="libxfce4ui-dev libxfce4util-dev xfconf-dev vte3-dev pcre2-dev meson"
+_glibver=2.90.2
+source="https://archive.xfce.org/src/apps/xfce4-terminal/${pkgver%.*}/xfce4-terminal-$pkgver.tar.xz
+	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
+
+build() {
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
+	abuild-meson -Dx11=enabled -Dwayland=disabled -Dgtk-layer-shell=disabled . output
+	meson compile -C output
+}
+
+package() {
+	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+}
+
+sha512sums="
+b0ac9330d7df046955bad43a535a1eb58bb7461d97d7145924df6e179c2b276817ecd607b72fae881d5e724a3ee5b29f2bd309ebadda5b88cc0afab52b33da13  xfce4-terminal-1.2.0.tar.xz
+a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
+"
