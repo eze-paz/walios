@@ -1,0 +1,38 @@
+# pjdfstest e2e gate on the perf branch: the POSIX compliance suite run against THIS
+# branch's kernel (browser/), in headless Chromium, worker engine (coi), ram fs first.
+# The harness auto-downloads the fuse-walios-8 test assets (pinned release: the releases
+# atom feed can truncate). Debug taps print each walios call's head/tail so a wedged or
+# fatally-crashed call shows the kernel's own stack in the runner log.
+name: pjdfstest-e2e
+on:
+  workflow_dispatch:
+  push:
+    branches: [perf/worker-reincarnation]
+    paths: ['.github/workflows/pjdfstest-e2e.yml', 'tests/walios/e2e-pjdfstest.mjs', 'browser/**']
+permissions: { contents: read }
+jobs:
+  pjd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      FUSE_RELEASE: fuse-walios-8
+      KERNEL_DIR: ${{ github.workspace }}/browser
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install Playwright + Chromium
+        run: npm i playwright && npx playwright install --with-deps chromium
+      - name: Fast probe (chflags chmod) - the known wedge region
+        run: node tests/walios/e2e-pjdfstest.mjs coi ram
+        env: { PJD_SUITES: 'chflags chmod', PJD_OUT: pjd-fast.json }
+      - name: Full suite (ram)
+        run: node tests/walios/e2e-pjdfstest.mjs coi ram
+        env: { PJD_OUT: pjd-coi-ram.json }
+      - name: Full suite (fuse passthrough)
+        run: node tests/walios/e2e-pjdfstest.mjs coi fuse
+        env: { PJD_OUT: pjd-coi-fuse.json }
+        continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pjd-results, path: 'pjd-*.json' }
