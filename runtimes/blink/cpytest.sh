@@ -25,5 +25,12 @@ for t in $F; do
   grep -v 'unsupported futex' "re-$t.log" | sed -n '/^\(FAIL\|ERROR\):/,/^-\{20,\}$/p;/^Failed example:/,/^Got:/{p;n;p}' | head -n 80 | sed 's/^/   /'
   grep -E '^(Ran|OK|FAILED)' "re-$t.log" | sed 's/^/   /'
   [ -n "${CPYTEST_OUT:-}" ] && cp "re-$t.log" "$CPYTEST_OUT/cpytest-$t.log"
+  # same module without the JIT (blink.wasm has none): a pass here means a JIT bug
+  timeout -k 10 1800 "$J" -jm /usr/bin/python3 -m test "$t" > "nojit-$t.log" 2>&1
+  echo "   no-JIT (-jm): rc=$? $(grep -E '^Result:|^Total tests' "nojit-$t.log" | tr '\n' ' ')"
 done
+echo "-- fresh process, no JIT: isnan(float('NAN'))"
+"$J" -jm /usr/bin/python3 -c 'import math, random; print(math.isnan(float("NAN")), random.SG_MAGICCONST)' 2>&1 | tail -n 2 | sed 's/^/   /'
+echo "-- fresh process, JIT: isnan, SG_MAGICCONST"
+"$J" -m /usr/bin/python3 -c 'import math, random; print(math.isnan(float("NAN")), random.SG_MAGICCONST)' 2>&1 | tail -n 2 | sed 's/^/   /'
 true
