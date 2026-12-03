@@ -44,6 +44,7 @@ jobs:
         run: PYTHON=python node bench/python/run.mjs native 5
       - name: walios
         continue-on-error: true
+        timeout-minutes: 4
         run: node bench/python/run.mjs walios 5
       - name: pyodide
         continue-on-error: true
