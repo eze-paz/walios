@@ -5,7 +5,7 @@
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
     "shards": 12,
-    "note": "A/B 8: served kernel (/opt/walios 04d0e22) vs walios fix/reinc-hang 5cb5b38 (worker reincarnation + yieldNow, hang fixes (rerun: go-walios fallback)",
+    "note": "A/B 9: served kernel (walios main 5dc07ac, reincarnation fix) vs walios perf/fork-sparse 9c0eb21 (page-sparse fork copy, dead-stack skip + zeroing of recycled workers, nanosleep rem on EINTR)",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",

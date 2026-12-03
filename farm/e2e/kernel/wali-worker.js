@@ -1455,6 +1455,7 @@ function takeRecycled(modKey) {
   if (!e) return null;
   if (!q.length) recycled.delete(modKey);
   recycleBytes -= e.memBytes || 0;
+  if (!e.clean) { clearDeadStack(e.memory, modKey); e.clean = true; }
   return e;
 }
 function offerRecycled(modKey, w, memory) {
@@ -1473,8 +1474,12 @@ function offerRecycled(modKey, w, memory) {
   let q = recycled.get(modKey);
   if (!q) { q = []; recycled.set(modKey, q); }
   while (q.length >= RECYCLE_MAX) { const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} }
-  q.push({ w, memory, memBytes: bytes });
+  const e = { w, memory, memBytes: bytes, clean: false };
+  q.push(e);
   recycleBytes += bytes;
+  // off the exit path: clear the last life's stack below the initial stack pointer, which
+  // neither the fork copy nor the reset rewrite (stack-first layouts; see deadBelow)
+  setTimeout(() => { if (!e.clean) { clearDeadStack(memory, modKey); e.clean = true; } }, 0);
 }
 function dropSpareAny() {                 // free ONE pinned spare (worker + its memory)
   for (const [k, q] of recycled) { const e = q.shift();
@@ -2091,6 +2096,103 @@ const zombies = new Map();
 const KSTART = Date.now();                    // kernel boot (uptime, process start times)
 const isProcPath = (p) => p === '/proc' || p.startsWith('/proc/');
 const PROC_PID_FILES = ['cmdline', 'comm', 'environ', 'mountinfo', 'mounts', 'stat', 'statm', 'status'];
+// Stack-first layout (wasm-ld --stack-first, busybox's): the C stack is [0, initial
+// __stack_pointer) and grows down, the data starts above it. Memory below a process's stack
+// pointer is then dead stack -- nothing reads it before writing it -- so a fork does not copy
+// it and a reset does not clear it (a real fork copies the parent's dead stack garbage too).
+// Only when the layout is proven: the initial stack pointer is exported and lies at or below
+// the pristine image's first non-zero page. Otherwise lo = 0: the full path.
+const modLayout = new Map();   // modKey -> { spTop, snapRuns: [[from, to)...], snapHW } | null
+function layoutOf(modKey) {
+  if (modLayout.has(modKey)) return modLayout.get(modKey);
+  const snap = pristineSnap.get(modKey), g = pristineGlobals.get(modKey);
+  if (!snap || !g) return null;                       // not known yet: ask again next time
+  let info = null;
+  try {
+    const s32 = new Int32Array(snap.buffer, snap.byteOffset, snap.length >>> 2), W = PAGE >>> 2;
+    const runs = []; let first = -1, hw = 0;
+    for (let a = 0; a < snap.length; a += PAGE) {
+      let nz = false; const e = Math.min((a >>> 2) + W, s32.length);
+      for (let i = a >>> 2; i < e; i++) if (s32[i]) { nz = true; break; }
+      if (!nz) continue;
+      if (first < 0) first = a;
+      hw = Math.min(a + PAGE, snap.length);
+      if (runs.length && runs[runs.length - 1][1] === a) runs[runs.length - 1][1] = hw; else runs.push([a, hw]);
+    }
+    const spTop = typeof g.__stack_pointer === 'number' ? g.__stack_pointer : -1;
+    info = { spTop: (spTop > 0 && first >= 0 && spTop <= first) ? spTop : -1, snapRuns: runs, snapHW: hw };
+  } catch (_) { info = null; }
+  modLayout.set(modKey, info);
+  return info;
+}
+// Hygiene for that skip: a recycled worker's memory below the initial stack pointer still
+// holds its previous process's stack. Zero it (non-zero pages only) before the worker is
+// reused, so a new process never sees another one's data (a fresh Linux process sees zeros).
+function clearDeadStack(memory, modKey) {
+  const L = layoutOf(modKey);
+  if (!L || L.spTop < 0 || !memory) return;
+  try {
+    const hi = Math.min(Math.floor(L.spTop / PAGE) * PAGE, memory.buffer.byteLength);
+    const u8 = new Uint8Array(memory.buffer, 0, hi), d32 = new Int32Array(memory.buffer, 0, hi >>> 2), W = PAGE >>> 2;
+    for (let a = 0; a < hi; a += PAGE) {
+      let i = a >>> 2, nz = false; const e = Math.min(i + W, d32.length);
+      for (const e8 = e - 7; i < e8; i += 8) if (d32[i] | d32[i + 1] | d32[i + 2] | d32[i + 3] | d32[i + 4] | d32[i + 5] | d32[i + 6] | d32[i + 7]) { nz = true; break; }
+      if (!nz) for (; i < e; i++) if (d32[i]) { nz = true; break; }
+      if (nz) u8.fill(0, a, Math.min(a + PAGE, hi));
+    }
+  } catch (_) {}
+}
+const deadBelow = (modKey, sp) => {
+  const L = layoutOf(modKey);
+  if (!L || L.spTop < 0 || !(sp > 0) || sp > L.spTop) return 0;
+  return Math.floor(sp / PAGE) * PAGE;
+};
+// A reincarnated worker's reset to the pristine image, page-sparse: copy the image's
+// non-zero runs, clear the pages the previous life left non-zero elsewhere; below the
+// initial stack pointer (stack-first) nothing, as at a fresh start that stack is dead too.
+function restorePages(u8, snap, L) {
+  const lo = L.spTop > 0 ? Math.floor(L.spTop / PAGE) * PAGE : 0;
+  const d32 = new Int32Array(u8.buffer, u8.byteOffset, u8.length >>> 2), W = PAGE >>> 2;
+  const pageNZ = (w0) => { const e = Math.min(w0 + W, d32.length);
+    let i = w0; for (const e8 = e - 7; i < e8; i += 8) if (d32[i] | d32[i + 1] | d32[i + 2] | d32[i + 3] | d32[i + 4] | d32[i + 5] | d32[i + 6] | d32[i + 7]) return true;
+    for (; i < e; i++) if (d32[i]) return true; return false; };
+  let dhw = u8.length;
+  for (let a = Math.floor((u8.length - 1) / PAGE) * PAGE; a >= lo; a -= PAGE) { if (pageNZ(a >>> 2)) break; dhw = a; }
+  let r = 0; const runs = L.snapRuns;
+  for (let a = lo; a < Math.max(dhw, L.snapHW); a += PAGE) {
+    while (r < runs.length && runs[r][1] <= a) r++;
+    if (r < runs.length && runs[r][0] <= a) continue;            // inside an image run: copied below
+    if (a < dhw && pageNZ(a >>> 2)) u8.fill(0, a, Math.min(a + PAGE, u8.length));
+  }
+  for (const [x, y] of runs) if (y > lo) { const f = Math.max(x, lo); u8.set(snap.subarray(f, y), f); }
+}
+
+// Fork's memory copy, page-sparse. A busybox shell's memory is mostly zero: the reserved stack
+// area below its data (~8 MB, only its top used), the data, then a heap chunk that can sit
+// several MB higher. Copying [0, high-water) moved 10-35 MB per fork to carry ~0.6 MB of
+// state (2026-12-03, OPFS rig: 70-83% of a spawn loop's time). Now: copy the source pages
+// that hold anything, and clear the destination pages that still hold something (a
+// reincarnated worker's previous life) where the source is zero. Same result as
+// fill(0) + set(src[0..hw)), byte for byte.
+function forkCopyPages(dst8, src8, hw, lo = 0) {
+  const s32 = new Int32Array(src8.buffer, src8.byteOffset, src8.length >>> 2);
+  const d32 = new Int32Array(dst8.buffer, dst8.byteOffset, dst8.length >>> 2);
+  const W = PAGE >>> 2;
+  // 8 words per step, OR-accumulated: 1.7x the plain loop's speed on all-zero pages (node 24).
+  const pageNZ = (a32, w0) => { const e = Math.min(w0 + W, a32.length);
+    let i = w0; for (const e8 = e - 7; i < e8; i += 8) if (a32[i] | a32[i + 1] | a32[i + 2] | a32[i + 3] | a32[i + 4] | a32[i + 5] | a32[i + 6] | a32[i + 7]) return true;
+    for (; i < e; i++) if (a32[i]) return true; return false; };
+  let dhw = dst8.length;                         // the destination's own high-water (top-down, cheap)
+  for (let a = Math.floor((dst8.length - 1) / PAGE) * PAGE; a >= 0; a -= PAGE) { if (pageNZ(d32, a >>> 2)) break; dhw = a; }
+  const end = Math.max(hw, dhw);
+  let run = -1;
+  for (let a = lo; a < end; a += PAGE) {
+    if (a < hw && pageNZ(s32, a >>> 2)) { if (run < 0) run = a; continue; }
+    if (run >= 0) { dst8.set(src8.subarray(run, a), run); run = -1; }
+    if (a < dhw && pageNZ(d32, a >>> 2)) dst8.fill(0, a, Math.min(a + PAGE, dst8.length));
+  }
+  if (run >= 0) dst8.set(src8.subarray(run, hw), run);
+}
 const PROC_FILES = ['cpuinfo', 'loadavg', 'meminfo', 'mounts', 'stat', 'uptime', 'version'];
 const procComm = (P) => P.comm || String((P.argv && P.argv[0]) || '?').split('/').pop().slice(0, 15);   // comm: prctl(PR_SET_NAME)
 // The CPU count is what sched_getaffinity reports (1), so nproc, os.cpu_count() and
@@ -6069,7 +6171,12 @@ class Process {
         const end = Date.now() + S.sleepMs(name, a);
         while (Date.now() < end) {
           const w = await S.sigRace(res => setTimeout(() => res('t'), Math.min(end - Date.now(), 3600000)));
-          if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(false); if (v !== null) return v; }
+          if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(false);
+            if (v !== null) {   // EINTR: a relative sleep reports the unslept time in *rem (POSIX)
+              const rem = name === 'nanosleep' ? a[1] : (a[1] & 1) ? 0 : a[3];
+              if (rem) { S.refresh(); S.wrTs(rem, Math.max(0, end - Date.now())); }
+              return v;
+            } }
         }
         return 0n;
       }
@@ -6734,7 +6841,8 @@ class Process {
     } else if (recw && !(opts && opts.forkFrom)) {
       // Reincarnated worker: wipe the previous life's memory back to the pristine image.
       try { const u8 = new Uint8Array(this.memory.buffer), snap = pristineSnap.get(this.modKey);
-        u8.set(snap); if (u8.length > snap.length) u8.fill(0, snap.length);
+        const L = layoutOf(this.modKey);
+        if (L) restorePages(u8, snap, L); else { u8.set(snap); if (u8.length > snap.length) u8.fill(0, snap.length); }
         this.membuf = null; this.refresh(); } catch (_) {}
     }
 
@@ -6757,8 +6865,7 @@ class Process {
         hw = a;
       }
       const dst8 = new Uint8Array(this.memory.buffer);
-      if (recw) dst8.fill(0);   // a reincarnated worker carries its previous life in memory
-      dst8.set(src.subarray(0, hw));
+      forkCopyPages(dst8, src, hw, deadBelow(this.modKey, opts.sp));
       if (opts.onForkReady) opts.onForkReady();
       w.postMessage({ t: 'rewind', asyncifyBuf: opts.asyncifyBuf, sp: opts.sp, tls: opts.tls, thread: opts.thread || null });
     } else if (pick) {
