@@ -230,6 +230,15 @@ The fastest way in is a package that fails. The farm's `failed` list in each
 - **node:** 1,532 of node's `test/parallel` tests still fail. The worst modules are fs,
   worker, vm, cluster and http.
 - **Browsers:** Safari and Firefox are untested.
+- **Shared libraries (pending):** the farm links every program statically, so each GTK
+  program carries its own copy of GTK, GLib, cairo and pango (`gtk3-hello` is 14.6 MB).
+  Linux installs `libgtk-3.so` once and every program maps the same copy. The walios
+  equivalent: build those libraries as shared wasm modules, link programs against them,
+  have the kernel load a program's needed modules before `main` (today a side module is
+  only loaded by `dlopen`, as Python loads tkinter), apply fpcast-emu consistently across
+  the program and its modules, and keep relinking them for each new thread. The kernel's
+  compiled-module cache then compiles each library once for every process. Until then the
+  XFCE port (branch `farm/xfce`) uses static programs.
 
 ## Known limits
 
