@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Build blink.wasm: Blink (github.com/jart/blink), an x86-64 Linux user-mode emulator, for
+# walios. It runs unmodified x86-64 Linux programs (static or dynamic, with their own
+# ld.so/libc) as one walios process: no VM, no guest kernel; guest system calls become
+# walios system calls.
+#
+#   build.sh [workdir]   -> <workdir>/blink.wasm, <workdir>/blink-config.log
+#
+# Toolchain: $WALI_TC (a farm toolchain dir) or one set up in <workdir>/tc by
+# farm/ci/toolchain.sh. Blink's ./configure compiles AND runs probe programs, so the
+# host must run wasm (binfmt_misc -> host/host.js, as the farm runners do).
+#
+# First milestone settings:
+#  - 32-bit host mode (Blink's own page tables + TLB, its armv7/i386 path): no linear
+#    memory, which would need a 64-bit host address space;
+#  - no JIT (Blink's JIT writes native x86-64/aarch64 code; a wasm back end is later work);
+#  - no guest fork: the walios sysroot turns fork() into a vfork macro, which would break
+#    Blink's fork-the-emulator approach. Guest fork()/clone without CLONE_VM fails until
+#    this is solved (threads work: they are host pthreads).
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+R=$(realpath -m "${1:-$HOME/blink-wali-build}")
+mkdir -p "$R" && cd "$R"
+
+BLINK_REPO=https://github.com/jart/blink.git
+BLINK_REF=f006a4fc6f9b8de9272504fdff0dbbe5ce5dc580   # master ("Fix unspecified behavior")
+WALIOS_REF=main
+
+# ---- toolchain ----
+if [ -z "${WALI_TC:-}" ]; then
+  if [ ! -d walios-farm ]; then
+    git clone -q --depth 1 --branch $WALIOS_REF --filter=blob:none --sparse https://github.com/eze-paz/walios.git walios-farm
+    git -C walios-farm sparse-checkout set farm/ci
+  fi
+  bash walios-farm/farm/ci/toolchain.sh "$R/tc" >tc.log 2>&1
+  WALI_TC=$R/tc
+fi
+source "$WALI_TC/env.sh"
+
+# ---- source ----
+if [ ! -d blink ]; then
+  git init -q blink
+  git -C blink fetch -q --depth 1 "$BLINK_REPO" "$BLINK_REF"
+  git -C blink checkout -q FETCH_HEAD
+fi
+cd blink
+git reset -q --hard && git clean -qfdx
+for p in "$HERE"/patches/*.patch; do
+  [ -f "$p" ] || continue
+  git apply "$p" || { echo "patch did not apply: $p" >&2; exit 1; }
+done
+
+# ---- configure + build ----
+# uname -m on the runner says x86_64, which makes configure think the host JIT is possible:
+# --disable-jit settles it. Probe programs run through binfmt (wali-run).
+CC="$CC" AR="$AR" CFLAGS="-O2" UOPFLAGS="-O2" \
+  ./configure --disable-jit --disable-fork --disable-metal --disable-bmi2 \
+  > ../configure.log 2>&1 || { tail -n 80 ../configure.log; cat config.log 2>/dev/null | tail -n 120; exit 1; }
+cp config.log ../blink-config.log 2>/dev/null || true
+grep -E "yes$|no$" ../configure.log | sed 's/^/configure: /' || true
+make -j"$(nproc)" o//blink/blink > ../build.log 2>&1 || { tail -n 80 ../build.log; exit 1; }
+"$WALI_LLVM/llvm-strip" --strip-debug -o ../blink.wasm o//blink/blink
+cd ..
+ls -l blink.wasm

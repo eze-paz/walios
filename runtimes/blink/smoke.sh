@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Run real x86-64 Linux programs under blink.wasm on a Linux runner, through host/host.js
+# (node), and print each result with its wall time next to the native run.
+#   smoke.sh <blink.wasm> <host.js>
+# Every case runs even if an earlier one fails; the exit code is the number of failures.
+set -uo pipefail
+B=$(realpath "$1"); H=$(realpath "$2")
+W=$(mktemp -d); cd "$W"
+fails=0
+run() {  # run <name> <timeout s> <cmd...>   (cmd is run natively, then under blink)
+  local name=$1 t=$2; shift 2
+  local t0 t1 out rc
+  t0=$(date +%s.%N); out=$("$@" 2>&1); rc=$?; t1=$(date +%s.%N)
+  printf '== %s\n   native  rc=%s %6.2fs  %s\n' "$name" "$rc" "$(echo "$t1 - $t0" | bc)" "$(echo "$out" | tail -n 1 | cut -c1-100)"
+  t0=$(date +%s.%N); out=$(timeout -k 5 "$t" node "$H" "$B" "$@" 2>&1); rc=$?; t1=$(date +%s.%N)
+  printf '   blink   rc=%s %6.2fs  %s\n' "$rc" "$(echo "$t1 - $t0" | bc)" "$(echo "$out" | tail -n 1 | cut -c1-200)"
+  [ "$rc" = 0 ] || { fails=$((fails + 1)); echo "$out" | tail -n 25 | sed 's/^/   | /'; }
+}
+
+cat > hello.c <<'EOF'
+#include <stdio.h>
+int main(int c, char **v) { long s = 0; for (long i = 0; i < 10000000; i++) s += i ^ (i >> 3); printf("hello x86-64 %ld\n", s); return 0; }
+EOF
+gcc -O2 -static -o hello-static hello.c
+gcc -O2 -o hello-dyn hello.c
+file hello-static hello-dyn | sed 's/^/   /'
+
+echo "blink: $(timeout 60 node "$H" "$B" -v 2>&1 | head -n 3 | tr '\n' ' ')"
+run "static hello (glibc -static, 10M-iteration loop)" 300 ./hello-static
+run "dynamic hello (ld.so + libc.so.6)" 300 ./hello-dyn
+run "/bin/echo" 300 /bin/echo hi from x86-64
+run "sha256sum" 300 /usr/bin/sha256sum hello.c
+run "python3 -c print" 600 /usr/bin/python3 -c 'import sys; print(sys.version.split()[0], sum(range(10**5)))'
+
+# CoolProp: the manylinux x86-64 wheel, as pip would install it on any Linux PC.
+/usr/bin/python3 -m pip install -q --break-system-packages --target cp CoolProp 2>&1 | tail -n 2
+ls cp | head -n 5 | sed 's/^/   cp: /'
+export PYTHONPATH="$W/cp"   # (not `env ...`: that would be an execve inside the guest)
+run "python3 + CoolProp PropsSI" 900 /usr/bin/python3 -c \
+  'from CoolProp.CoolProp import PropsSI; print("rho water 300K 1atm =", PropsSI("D","T",300,"P",101325,"Water"))'
+
+echo "failures: $fails"
+exit "$fails"

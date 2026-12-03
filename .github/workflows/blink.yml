@@ -1,0 +1,51 @@
+# blink.wasm: the x86-64 user-mode emulator (runtimes/blink) for walios' "any Linux binary"
+# fallback. Builds it with the farm toolchain, then runs real x86-64 programs under it on the
+# runner (wasm through host/host.js) and publishes a blink-wali-<run> release.
+name: blink
+on:
+  push:
+    branches: [blink-x86_64]
+    paths: ['runtimes/blink/**', '.github/workflows/blink.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: blink
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Toolchain
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libbsd-dev libxml2 >/dev/null && bash farm/ci/toolchain.sh "$RUNNER_TEMP/tc"
+      - name: libc env reader
+        run: bash farm/ci/libc-envpatch.sh "$RUNNER_TEMP/tc"
+      - name: Run wasm through binfmt (configure runs its probe programs)
+        run: |
+          printf '#!/bin/sh\nWALI_HOST_ENV=1 exec timeout -k 5 120 node %s "$@"\n' "$PWD/host/host.js" | sudo tee /usr/local/bin/wali-run >/dev/null
+          sudo chmod +x /usr/local/bin/wali-run
+          [ -e /proc/sys/fs/binfmt_misc/register ] || sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+          echo ':wasm:M::\x00asm::/usr/local/bin/wali-run:' | sudo tee /proc/sys/fs/binfmt_misc/register >/dev/null || true
+      - name: Build blink.wasm
+        run: WALI_TC="$RUNNER_TEMP/tc" bash runtimes/blink/build.sh "$RUNNER_TEMP/out"
+      - name: x86-64 programs under blink.wasm (on the runner, through host.js)
+        continue-on-error: true
+        run: bash runtimes/blink/smoke.sh "$RUNNER_TEMP/out/blink.wasm" "$PWD/host/host.js" 2>&1 | tee "$RUNNER_TEMP/out/smoke.log"
+      - name: Logs on failure
+        if: failure()
+        run: for f in "$RUNNER_TEMP"/out/*.log; do [ -f "$f" ] && { echo "== $f"; tail -n 80 "$f"; }; done; true
+      - name: Release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          tag=blink-wali-${{ github.run_number }}
+          cd "$RUNNER_TEMP/out"
+          gh release create "$tag" -R "${{ github.repository }}" --prerelease --title "$tag" \
+            --notes "blink.wasm from ${{ github.sha }} (runtimes/blink)" \
+            blink.wasm smoke.log configure.log
