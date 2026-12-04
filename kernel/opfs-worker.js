@@ -25,7 +25,7 @@
 // SAB layout (same shape as the wisp bridge): Int32Array ctl at 0 —
 // [0]=req seq, [1]=done seq, [2]=op, [3..5]=args, [6]=res, [7]=aux; data at 32.
 'use strict';
-const OP = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20, SETOWNER: 21 };
+const OP = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20, SETOWNER: 21, APPEND: 22 };
 const EDQUOT = -122;   // shellfs download budget spent (the kernel names dbxsearch)
 const EPERM = -1, ENOENT = -2, EIO = -5, EBADF = -9, EACCES = -13, EEXIST = -17, EBUSY = -16, EINVAL = -22, ENOSPC = -28, ENOTEMPTY = -39, EISDIR = -21, EXDEV = -18, ENOTDIR = -20;
 const te = new TextEncoder(), td = new TextDecoder();
@@ -1344,7 +1344,7 @@ function writeAllowed(C, op, a0, a1) {
   const two = () => td.decode(C.data.slice(0, a0)).split(' ');
   switch (op) {
     case OP.OPEN: return !(a1 & 1) || ok(S(C, one()));
-    case OP.WRITE: case OP.TRUNC: { const e = handles.get(a0); return !e || ok(e.rel); }
+    case OP.WRITE: case OP.APPEND: case OP.TRUNC: { const e = handles.get(a0); return !e || ok(e.rel); }
     case OP.UNLINK: case OP.RMDIR: case OP.MKDIR: case OP.SETMODE: case OP.SETMTIME: case OP.SETOWNER: return ok(S(C, one()));
     case OP.RENAME: case OP.RENAMEDIR: { const [o, n] = two(); return ok(S(C, o)) && ok(S(C, n)); }
     case OP.SYMLINK: return ok(S(C, two()[0]));
@@ -1535,6 +1535,20 @@ async function handle(C, op) {
         if (shBad(n, a2)) return finish(C, ioErrOf(n), 0);
         bump(e.rel); reportChange(C, e.rel);
         return finish(C, n, 0);
+      }
+      // O_APPEND: at the file's end as it is NOW (every writer of the file in this browser shares
+      // it), so appends from several kernels or tabs never land on each other. -> bytes written;
+      // aux = the end after the write.
+      case OP.APPEND: {
+        const e = handles.get(a0); if (!e || e.gone) return finish(C, EBADF, 0);
+        await toWriter(C, e);
+        if (!handles.has(a0) || C.closed) return finish(C, EBADF, 0);
+        let n, at;
+        if (e.mode === 'c') { const cp = copies.get(e.rel); at = cp.size; n = cpWrite(cp, data.slice(0, a2), at); }
+        else { const sh = writers.get(e.rel).sh; at = sh.getSize(); n = sh.write(data.slice(0, a2), { at }); }
+        if (shBad(n, a2)) return finish(C, ioErrOf(n), 0);
+        bump(e.rel); reportChange(C, e.rel);
+        return finish(C, n, at + n);
       }
       case OP.TRUNC: {
         const e = handles.get(a0); if (!e || e.gone) return finish(C, EBADF, 0);
