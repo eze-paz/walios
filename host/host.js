@@ -1593,7 +1593,9 @@ class Process {
   //  walijit.reserve(count): grow this instance's function table by count slots, return
   //    the first (the guest hands them out to translated blocks);
   //  walijit.compile(ptr, len, n, base): the guest-generated module at ptr (imports e.m =
-  //    this memory, e.t = this table; exports "0".."n-1") goes into slots base..base+n-1.
+  //    this memory and e.o/e.l/e.s/e.c = blink.wasm's walijit_op/load/store/stash exports,
+  //    never the table: V8 would keep every table-importing instance alive; exports
+  //    "0".."n-1") goes into slots base..base+n-1.
   //    Returns 0, or -1 (the guest then keeps interpreting those blocks).
   jitReserve(count) {
     try { return this.inst.exports.__indirect_function_table.grow(count >>> 0); }
@@ -1604,13 +1606,15 @@ class Process {
     try {
       const t0 = performance.now();
       const bytes = new Uint8Array(this.memory.buffer, p >>> 0, len >>> 0).slice();
-      const t = this.inst.exports.__indirect_function_table;
-      const x = new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { m: this.memory, t } }).exports;
+      const X = this.inst.exports, t = X.__indirect_function_table;
+      const x = new WebAssembly.Instance(new WebAssembly.Module(bytes),
+        { e: { m: this.memory, o: X.walijit_op, l: X.walijit_load, s: X.walijit_store, c: X.walijit_stash } }).exports;
       for (let i = 0; i < n; i++) t.set(base + i, x[i]);
       this._jitN = (this._jitN || 0) + n;
       this._jitMods = (this._jitMods || 0) + 1;
       this._jitBytes = (this._jitBytes || 0) + len;
       this._jitMs = (this._jitMs || 0) + performance.now() - t0;
+      if (process.env.WALI_JIT_STATS && !(this._jitMods % 2000)) process.stderr.write(`[walijit] pid ${this.pid}: ${this._jitMods} modules, heap ${(process.memoryUsage().heapUsed / 1e6).toFixed(0)} MB\n`);
       return 0;
     } catch (e) {
       if ((this._jitErr = (this._jitErr || 0) + 1) <= 3) {
