@@ -18,7 +18,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -57,8 +57,13 @@ jobs:
         # ~30 min: only when the commit message asks for it with [bench]
         if: contains(github.event.head_commit.message, '[bench]')
         continue-on-error: true
-        timeout-minutes: 50
-        run: bash runtimes/blink/bench.sh "$RUNNER_TEMP/out/blink.wasm" "$PWD/host/host.js" "$RUNNER_TEMP/out/blink-native" "$RUNNER_TEMP/out/blink-native-jit" 2>&1 | tee "$RUNNER_TEMP/out/bench.log"
+        timeout-minutes: 80
+        # BENCH_VARIANTS: name=extra-cflags;... built as blink-<name>.wasm and benched beside blink.wasm
+        env: { BENCH_VARIANTS: 'lock=-DBLINK_NO_ATOMIC64;ic8k=-DBLINK_ICACHE_ENTRIES=8192' }
+        run: |
+          vs=(); IFS=';' read -ra VA <<< "$BENCH_VARIANTS"
+          for v in "${VA[@]}"; do n=${v%%=*}; WALI_TC="$RUNNER_TEMP/tc" BLINK_XCFLAGS="${v#*=}" BLINK_OUT="blink-$n.wasm" bash runtimes/blink/build.sh "$RUNNER_TEMP/var" >/dev/null && vs+=("$RUNNER_TEMP/var/blink-$n.wasm"); done
+          bash runtimes/blink/bench.sh "$RUNNER_TEMP/out/blink.wasm" "$PWD/host/host.js" "$RUNNER_TEMP/out/blink-native" "$RUNNER_TEMP/out/blink-native-jit" "${vs[@]}" 2>&1 | tee "$RUNNER_TEMP/out/bench.log"
       - name: CPython test parity (native vs native Blink JIT)
         # ~26 min: only when the commit message asks for it with [cpytest]
         if: contains(github.event.head_commit.message, '[cpytest]')

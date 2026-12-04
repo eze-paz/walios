@@ -5,6 +5,7 @@
 # walios system calls.
 #
 #   build.sh [workdir]   -> <workdir>/blink.wasm, <workdir>/blink-config.log
+#   BLINK_XCFLAGS / BLINK_OUT: extra C flags and output name, for speed A/B variants
 #
 # Toolchain: $WALI_TC (a farm toolchain dir) or one set up in <workdir>/tc by
 # farm/ci/toolchain.sh. Blink's ./configure compiles AND runs probe programs, so the
@@ -25,7 +26,7 @@ mkdir -p "$R" && cd "$R"
 # Our fork (github.com/eze-paz/blink, branch walios = upstream jart/blink + walios fixes).
 # BLINK_REF may be overridden with a branch name or commit to try unpinned work.
 BLINK_REPO=https://github.com/eze-paz/blink.git
-BLINK_REF=52006cba6eca9b7a5e9fb310f805521933dc6a1a
+BLINK_REF=1ff310eb2e612544716e72f917844fbe5d1ec820
 WALIOS_REF=main
 
 # ---- toolchain ----
@@ -55,7 +56,7 @@ git reset -q --hard && git clean -qfdx
 # asyncify pass below lets the kernel's SYS_fork unwind, copy and rewind blink.wasm, as for
 # perl and the shells (farm/ci/asyncify-fork.txt). The libc default, a vfork-protocol macro,
 # cannot work here: Blink's Fork() returns into the emulator loop before the child execs.
-CC="$CC" AR="$AR" CFLAGS="-O2 -D__WALI_ASYNCIFY_FORK" UOPFLAGS="-O2 -D__WALI_ASYNCIFY_FORK" \
+CC="$CC" AR="$AR" CFLAGS="-O2 -D__WALI_ASYNCIFY_FORK ${BLINK_XCFLAGS:-}" UOPFLAGS="-O2 -D__WALI_ASYNCIFY_FORK ${BLINK_XCFLAGS:-}" \
   ./configure --disable-jit --disable-metal --disable-bmi2 \
   > ../configure.log 2>&1 || { tail -n 80 ../configure.log; cat config.log 2>/dev/null | tail -n 120; exit 1; }
 cp config.log ../blink-config.log 2>/dev/null || true
@@ -80,6 +81,6 @@ done
   --pass-arg=asyncify-addlist@JitlessDispatch,ExecuteInstruction,Actor,Blink \
   -O2 -g o//blink/blink -o o//blink/blink.async   # -g: keep function names, so a trap's stack is readable
 echo "blink asyncify: $(stat -c %s o//blink/blink) -> $(stat -c %s o//blink/blink.async) bytes"
-"$WALI_LLVM/llvm-strip" --strip-debug -o ../blink.wasm o//blink/blink.async
+"$WALI_LLVM/llvm-strip" --strip-debug -o "../${BLINK_OUT:-blink.wasm}" o//blink/blink.async
 cd ..
-ls -l blink.wasm
+ls -l "${BLINK_OUT:-blink.wasm}"
