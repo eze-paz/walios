@@ -23,7 +23,7 @@ _nsconf() {
 		NETSURF_USE_DUKTAPE=NO NETSURF_USE_HARU_PDF=NO NETSURF_USE_GRESOURCE=NO \
 		NETSURF_USE_INLINE_PIXBUF=NO NETSURF_USE_WEBP=NO NETSURF_USE_JPEGXL=NO \
 		NETSURF_USE_RSVG=NO NETSURF_USE_VIDEO=NO NETSURF_USE_LIBICONV_PLUG=YES \
-		NETSURF_GTK_MAJOR=3 WARNFLAGS=-w Q= V=1
+		NETSURF_GTK_MAJOR=3 WARNFLAGS=-w
 }
 
 prepare() {
@@ -40,26 +40,11 @@ build() {
 #define G_LOG_DOMAIN "netsurf"
 ' > "$srcdir"/nslogdomain.h
 	export CFLAGS="$CFLAGS -include $srcdir/nslogdomain.h"
-	# Something in the static GTK pulls gtkglarea.o, whose GL entry points the farm's libepoxy
-	# does not define. NetSurf never makes a GL context: let them be trapping stubs (listed
-	# in the log as warnings) instead of failing the link.
-	export LDFLAGS="$LDFLAGS -v -Wl,--warn-unresolved-symbols"
-	# gdk-3.a's recorded needs leave out the X extensions it calls; name them
-	export LDFLAGS="$LDFLAGS -lXi -lXfixes -lXcomposite -lXdamage -lXrandr -lXcursor -lXinerama -lXext -lXrender -lX11 -lxcb -lXau -lXdmcp -lepoxy"
-	# The farm's cc wrapper links first WITH the deps' archives and, if that fails, again without
-	# them -- deleting the first attempt's errors. Keep them (hard link on every mktemp file).
-	mkdir -p "$srcdir"/shim
-	printf '#!/bin/sh
-f=$(/usr/bin/mktemp "$@") || exit $?
-[ -f "$f" ] && ln "$f" "$f.nskeep" 2>/dev/null
-echo "$f"
-' > "$srcdir"/shim/mktemp
-	chmod +x "$srcdir"/shim/mktemp
-	PATH="$srcdir/shim:$PATH" make $(_nsconf) NETSURF_CONFIG="$(_nsconf)"
-	for k in $(ls -t "${TMPDIR:-/tmp}"/*.nskeep 2>/dev/null); do
-		grep -q dumpspecs "$k" || { echo "== kept $k ($(wc -c < "$k") bytes):"; grep -v __wali_needed "$k" | grep -v 'neither Wasm' | tail -40; }
-	done
-	true
+	# gdk-3.a's and gtk-3.a's recorded needs leave out the X extensions, epoxy and the
+	# accessibility bridge they call: named here (without them the link fell back to one
+	# without the deps' archives, and GDK's XInput2/XFixes calls were unresolved).
+	export LDFLAGS="$LDFLAGS -lXi -lXfixes -lXcomposite -lXdamage -lXrandr -lXcursor -lXinerama -lXext -lXrender -lX11 -lxcb -lXau -lXdmcp -lepoxy -latk-bridge-2.0 -latspi -ldbus-1"
+	make $(_nsconf) NETSURF_CONFIG="$(_nsconf)"
 }
 
 package() {
