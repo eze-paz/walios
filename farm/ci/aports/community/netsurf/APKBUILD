@@ -1,7 +1,7 @@
 # walios farm override of Alpine's community/netsurf: the GTK3 browser only (no framebuffer
 # frontend), static. netsurf-all bundles NetSurf's own libraries (libcss, libdom, hubbub...),
-# which are built here with the wali toolchain too. Off: JavaScript (duktape needs nsgenbind,
-# a host tool the all-in-one Makefile would compile with the TARGET compiler), PDF export,
+# which are built here with the wali toolchain too. JavaScript (Duktape) on: its binding
+# generator nsgenbind is a host tool, built first with the runner's gcc. Off: PDF export,
 # GResource and inline pixbufs (host glib-compile-resources / gdk-pixbuf-csource): the
 # resources are installed as files instead.
 pkgname=netsurf
@@ -20,7 +20,7 @@ export CFLAGS="$CFLAGS -fcommon"
 
 _nsconf() {
 	echo TARGET=gtk3 PREFIX=/usr LIBDIR=lib INCLUDEDIR=include NSBUILD_TARG= \
-		NETSURF_USE_DUKTAPE=NO NETSURF_USE_HARU_PDF=NO NETSURF_USE_GRESOURCE=NO \
+		NETSURF_USE_DUKTAPE=YES NETSURF_USE_HARU_PDF=NO NETSURF_USE_GRESOURCE=NO \
 		NETSURF_USE_INLINE_PIXBUF=NO NETSURF_USE_WEBP=NO NETSURF_USE_JPEGXL=NO \
 		NETSURF_USE_RSVG=NO NETSURF_USE_VIDEO=NO NETSURF_USE_LIBICONV_PLUG=YES \
 		NETSURF_GTK_MAJOR=3 WARNFLAGS=-w
@@ -71,6 +71,14 @@ void nsw_builder_connect(void *b, void *d);
 	# accessibility bridge they call: named here (without them the link fell back to one
 	# without the deps' archives, and GDK's XInput2/XFixes calls were unresolved).
 	export LDFLAGS="$LDFLAGS -lXi -lXfixes -lXcomposite -lXdamage -lXrandr -lXcursor -lXinerama -lXext -lXrender -lX11 -lxcb -lXau -lXdmcp -lepoxy -latk-bridge-2.0 -latspi -ldbus-1"
+	# nsgenbind runs during the build: the all-in-one Makefile would compile it with $CC (the
+	# wasm compiler), so it is built here with the host gcc into the prefix whose bin/ the
+	# Makefile puts on PATH; NSBUILD_TARG= then skips it.
+	local _tp="$builddir"/inst-gtk3
+	mkdir -p "$_tp"/bin
+	make -C buildsystem install PREFIX="$_tp" DESTDIR= Q=
+	env CC="$HOSTCC" CFLAGS="-O2" LDFLAGS="" make -C nsgenbind install HOST=$($HOSTCC -dumpmachine) 		BUILD=$($HOSTCC -dumpmachine) PREFIX="$_tp" NSSHARED="$_tp"/share/netsurf-buildsystem DESTDIR= Q= WARNFLAGS=-w
+	ls -l "$_tp"/bin/nsgenbind
 	make $(_nsconf) NETSURF_CONFIG="$(_nsconf)"
 }
 
