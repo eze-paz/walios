@@ -7,7 +7,7 @@ name: cmd-speed-ab
 on:
   push:
     branches: [spike/cmd-speed]
-    paths: ['.github/workflows/cmd-speed-ab.yml', 'bench/cmd-speed/**']
+    paths: ['.github/workflows/cmd-speed-ab.yml']
   workflow_dispatch:
 permissions: { contents: read }
 concurrency: { group: cmd-speed-ab, cancel-in-progress: true }

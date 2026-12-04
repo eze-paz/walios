@@ -4,7 +4,8 @@
 #   KWK  = KPC + reaping wakes wait4 before posting SIGCHLD (mk-kwk.py)
 # set=fixes:  T vs PC vs WK, plus a shell output check (CHECK=1)
 # set=nofork: busybox base vs NOFORK (bb-nofork run 47312122448), both on KWK
-# (round 2's fsm job: run 47319456839.)
+# KDS  = KTR2 + the next spare is started after the process runs (mk-kds.py); set=ds: T vs DS
+# (round 2's fsm job: run 47319456839; round 3's fixes/nofork sets: run 47320197090.)
 # git: the deployed git-2.45.3-w4.wasm is not in this repo; the farm's git.wasm stands in (same for every side).
 name: cmd-speed-2
 on:
@@ -23,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        set: [fixes, nofork]
+        set: [ds]
         rep: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -54,6 +55,7 @@ jobs:
           python3 -I bench/cmd-speed/mk-ktr2.py KTR KTR2
           python3 -I bench/cmd-speed/mk-kpc.py KTR2 KPC
           python3 -I bench/cmd-speed/mk-kwk.py KPC KWK
+          python3 -I bench/cmd-speed/mk-kds.py KTR2 KDS
           mkdir -p rigroot/modules && cp browser/walios-backend.js rigroot/modules/ && ln -s "$PWD/browser" rigroot/walios
       - name: A/B (fixes)
         if: matrix.set == 'fixes'
@@ -61,6 +63,14 @@ jobs:
           RIG_ROOT: rigroot
           KERNELS: T=${{ github.workspace }}/KTR2,PC=${{ github.workspace }}/KPC,WK=${{ github.workspace }}/KWK
           TRIALS: '7'
+          CHECK: '1'
+        run: node bench/cmd-speed/ab-k.mjs 2>&1 | tee out-${{ matrix.set }}-${{ matrix.rep }}.txt
+      - name: A/B (deferred spare)
+        if: matrix.set == 'ds'
+        env:
+          RIG_ROOT: rigroot
+          KERNELS: T=${{ github.workspace }}/KTR2,DS=${{ github.workspace }}/KDS
+          TRIALS: '9'
           CHECK: '1'
         run: node bench/cmd-speed/ab-k.mjs 2>&1 | tee out-${{ matrix.set }}-${{ matrix.rep }}.txt
       - name: A/B (nofork)
