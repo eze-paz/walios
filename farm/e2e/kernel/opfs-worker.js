@@ -25,7 +25,7 @@
 // SAB layout (same shape as the wisp bridge): Int32Array ctl at 0 —
 // [0]=req seq, [1]=done seq, [2]=op, [3..5]=args, [6]=res, [7]=aux; data at 32.
 'use strict';
-const OP = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20 };
+const OP = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20, SETOWNER: 21 };
 const EDQUOT = -122;   // shellfs download budget spent (the kernel names dbxsearch)
 const EPERM = -1, ENOENT = -2, EIO = -5, EBADF = -9, EACCES = -13, EEXIST = -17, EBUSY = -16, EINVAL = -22, ENOSPC = -28, ENOTEMPTY = -39, EISDIR = -21, EXDEV = -18, ENOTDIR = -20;
 const te = new TextEncoder(), td = new TextDecoder();
@@ -33,8 +33,13 @@ let root = null, rootReady = null;
 
 // ---- channels ----------------------------------------------------------------
 const chans = new Map();                      // ch id -> channel
-function mkChan(id, scope) {
-  return { id, scope, ctl: null, data: null, poisoned: false, closed: false, phase: '', phaseRel: '',
+// A scope of the form "*<folder>\n<folder>…" (sandpie-worker: a chat that may write in several
+// workspace folders, its own and the user's projects): /root is the whole workspace, and writes
+// are refused (EROFS) outside those folders. Reads go anywhere, as with no scope.
+function mkChan(id, scope0, cf) {
+  let scope = scope0, writable = null;
+  if (String(scope0 || '').startsWith('*')) { writable = String(scope0).slice(1).split('\n').map((x) => x.replace(/^\/+|\/+$/g, '')).filter(Boolean); scope = ''; }
+  return { id, scope, writable, cf: cf && cf.path ? { team: !!cf.team, path: String(cf.path) } : null, ctl: null, data: null, poisoned: false, closed: false, phase: '', phaseRel: '',
     noted: new Set(), changed: new Set(), changeTimer: null, removed: new Set(), removedTimer: null, hydrating: 0 };
 }
 // Every message about a channel carries its id, so the host routes it to that kernel.
@@ -85,10 +90,11 @@ const S = (C, rel) => { const scope = C.scope; const r = String(rel || '').repla
 let debugStall = '';                          // test hook, see 'debug-stall'
 let debugNoMove = false;                      // test hook: behave like a browser without handle.move()
 let debugEio = '';                            // test hook, see 'debug-eio'
+let debugHostWaits = null;                    // test hook, see 'debug-hostwaits'
 // Budgets can be shortened by the spawner (tests); prod uses the defaults below.
 let BUDGET_MS = 30000;                        // any request that is not downloading cloud bytes
 const DOWNLOAD_MS = 300000;                   // pulling one cloud-only file down (large file, slow link)
-const IDB_MS = 8000;                          // reading the cloud index / the mode sidecar
+const IDB_MS = 8000;                          // reading the mode sidecar (and an older host's cloud index)
 function bounded(p, ms, what) {
   let t;
   return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(Object.assign(new Error(what + ' did not finish in ' + Math.round(ms / 1000) + 's'), { name: 'TimeoutError' })), ms); })])
@@ -123,13 +129,21 @@ function note(C, msg) {
 // suppressed from every cloud-index merge; the page persists the set and replays it
 // on boot, because a Worker has no storage of its own. Shared by every channel.
 let tombs = new Set();
-const isTomb = (rel) => tombs.has(String(rel).replace(/^\/+/, '').toLowerCase());
+// A deleted folder hides everything under it too: its cloud-only children are never listed
+// (no tree walk) to be tombstoned one by one.
+const isTomb = (rel) => {
+  if (!tombs.size) return false;
+  const lo = String(rel).replace(/^\/+/, '').toLowerCase();
+  for (let i = lo.length; i > 0; i = lo.lastIndexOf('/', i - 1)) if (tombs.has(lo.slice(0, i))) return true;
+  return false;
+};
 function flushChanged(C) {
   if (C.changeTimer) { clearTimeout(C.changeTimer); C.changeTimer = null; }
   if (C.changed.size) { const rels = [...C.changed]; C.changed = new Set(); post(C, { t: 'opfs-changed', rels }); }
 }
 function reportChange(C, rel) {
   if (!C || C.hydrating || !rel) return;
+  if (C.cf) cfRevs.set(relLo(rel), 'local');   // written here: never replaced by the folder's copy
   C.changed.add(String(rel).replace(/^\/+/, ''));
   if (C.changeTimer) return;
   C.changeTimer = setTimeout(() => { C.changeTimer = null; flushChanged(C); }, 250);
@@ -171,7 +185,6 @@ function reportRemoved(C, rel) {
 // provider.workerModule and talks to self.SandpieCloud only.
 // Placeholders are only ever shown when we hold a token to hydrate them with, so
 // the guest never sees a file it cannot then read.
-const IDB_DEFAULT = { db: 'sandpie-dbxfull', store: 'cloudIndex', key: 'index' };   // legacy default; the provider config's indexStore overrides it
 
 // ---- POSIX mode sidecar ----------------------------------------------------
 // OPFS stores bytes and a read-only mtime: there is no mode and no owner to set.
@@ -192,6 +205,63 @@ let modes = null, modesPromise = null;         // rel path -> mode bits (0..0o77
 // paths that never exist: harmless.)
 const MT_KEY = '\u0000mt:';
 const mtimes = new Map();                      // rel path -> [mtime ms, base lastModified]
+// Inode numbers that a rename carried over, under IN_KEY + rel. The kernel numbers a /root
+// file by a hash of its path (stable across kernels and reboots: git's index stores st_ino),
+// so a rename used to give the file a new number -- Linux keeps it (pjdfstest rename/00, 09,
+// 10). A rename now records the number the entry had under its OLD name for its new name
+// (every entry of a renamed directory too); the listing hands it back as `i`. Only renamed
+// entries get a record, so the store stays small. pathIno must match wali-worker.js's.
+const IN_KEY = '\u0000in:';
+// Owners (uid, gid) of /root entries, under OW_KEY + rel: only ones that are not root's, so
+// the store stays small. OPFS keeps no owner, so a file a non-root process made (postgres,
+// sshd's privilege-separated user, pjdfstest's -u 65534) read as root's after a reboot or in
+// another kernel -- and the kernel could not enforce directory permissions on /root at all.
+const OW_KEY = '\u0000ow:';
+const owners = new Map();                      // rel path -> [uid, gid]
+const inos = new Map();                        // rel path -> inode number
+function pathIno(s) {
+  let h1 = 0x811c9dc5, h2 = 0x01000193 ^ 0x5bd1e995;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2 ^ c, 0x01000193) ^ (h2 >>> 13); }
+  return 2 ** 40 + (h1 >>> 0) * 2 ** 12 + ((h2 >>> 0) & 0xfff);
+}
+// The kernel hashes the path below ITS mount (no scope): undo S()'s scope prefix.
+const unscoped = (C, r) => { const sc = C && C.scope; if (!sc || homeShared(r)) return r; return r === sc ? '' : r.startsWith(sc + '/') ? r.slice(sc.length + 1) : r; };
+const inoFor = (C, rel, dir) => { const v = inos.get(rel); return v !== undefined ? v : pathIno((dir ? 'd:' : 'f:') + unscoped(C, rel)); };
+function dropInos(rel) {
+  const gone = []; for (const k of inos.keys()) if (k === rel || k.startsWith(rel + '/')) gone.push(k);
+  if (!gone.length) return;
+  for (const k of gone) inos.delete(k);
+  metaWrite((s) => { for (const k of gone) s.delete(IN_KEY + k); });
+  busPost({ t: 'idrop', rel });
+}
+function setOwner(rel, uid, gid) {
+  rel = normRel(rel); if (!modes || !rel) return;
+  const v = (uid || gid) ? [uid >>> 0, gid >>> 0] : null;
+  if (v) { owners.set(rel, v); metaWrite((s) => s.put(v, OW_KEY + rel)); }
+  else { if (!owners.has(rel)) return; owners.delete(rel); metaWrite((s) => s.delete(OW_KEY + rel)); }
+  busPost({ t: 'ow', rel, v });
+}
+function dropOwners(rel) {
+  const gone = []; for (const k of owners.keys()) if (k === rel || k.startsWith(rel + '/')) gone.push(k);
+  if (!gone.length) return;
+  for (const k of gone) owners.delete(k);
+  metaWrite((s) => { for (const k of gone) s.delete(OW_KEY + k); });
+  busPost({ t: 'owdrop', rel });
+}
+function moveOwners(oldRel, newRel) {          // the entry keeps its owner under the new name
+  dropOwners(newRel);
+  const mv = []; for (const [k, v] of owners) if (k === oldRel || k.startsWith(oldRel + '/')) mv.push([k, newRel + k.slice(oldRel.length), v]);
+  if (!mv.length) return;
+  for (const [o, n, v] of mv) { owners.delete(o); owners.set(n, v); }
+  metaWrite((s) => { for (const [o, n, v] of mv) { s.delete(OW_KEY + o); s.put(v, OW_KEY + n); } });
+  busPost({ t: 'owmove', mv });
+}
+function carryInos(sets) {                     // [[new rel, inode number]]: after a rename
+  if (!sets.length) return;
+  for (const [n, v] of sets) inos.set(n, v);
+  metaWrite((s) => { for (const [n, v] of sets) s.put(v, IN_KEY + n); });
+  busPost({ t: 'ino', sets });
+}
 const normRel = (rel) => String(rel).replace(/^\/+/, '');
 // Bounded (IDB_MS): an open can queue forever behind another connection's version change
 // or another tab's long transaction. A late success closes the connection it was given.
@@ -222,6 +292,8 @@ async function loadModes(C) {
       tx.oncomplete = () => { const ks = rk.result || [], vs = rv.result || [];
         for (let i = 0; i < ks.length; i++) {
           if (typeof ks[i] === 'string' && ks[i].startsWith(MT_KEY)) { if (Array.isArray(vs[i])) mtimes.set(ks[i].slice(MT_KEY.length), vs[i]); }
+          else if (typeof ks[i] === 'string' && ks[i].startsWith(IN_KEY)) { if (typeof vs[i] === 'number') inos.set(ks[i].slice(IN_KEY.length), vs[i]); }
+          else if (typeof ks[i] === 'string' && ks[i].startsWith(OW_KEY)) { if (Array.isArray(vs[i])) owners.set(ks[i].slice(OW_KEY.length), vs[i]); }
           else m.set(ks[i], vs[i] | 0);
         }
         res(); };
@@ -261,6 +333,11 @@ try {
     else if (m.t === 'move') { for (const [o, n, v] of m.mv) { modes.delete(o); modes.set(n, v); } }
     else if (m.t === 'mt') { if (m.v) mtimes.set(m.rel, m.v); else mtimes.delete(m.rel); }
     else if (m.t === 'mtmove') { for (const [o, n, v] of m.mv) { mtimes.delete(o); mtimes.set(n, v); } }
+    else if (m.t === 'ino') { for (const [n, v] of m.sets) inos.set(n, v); }
+    else if (m.t === 'ow') { if (m.v) owners.set(m.rel, m.v); else owners.delete(m.rel); }
+    else if (m.t === 'owdrop') { for (const k of [...owners.keys()]) if (k === m.rel || k.startsWith(m.rel + '/')) owners.delete(k); }
+    else if (m.t === 'owmove') { for (const [o, n, v] of m.mv) { owners.delete(o); owners.set(n, v); } }
+    else if (m.t === 'idrop') { for (const k of [...inos.keys()]) if (k === m.rel || k.startsWith(m.rel + '/')) inos.delete(k); }
   };
 } catch (_) { modesBus = null; }
 const busPost = (m) => { try { if (modesBus) modesBus.postMessage(m); } catch (_) {} };
@@ -296,7 +373,7 @@ function moveMtimes(oldRel, newRel) {          // rename keeps the mtime (Linux)
 }
 function dropModes(rel) {                      // a path (and anything under it) is gone
   rel = normRel(rel); if (!modes || !rel) return;
-  dropMtimes(rel);
+  dropMtimes(rel); dropInos(rel); dropOwners(rel);
   const gone = []; for (const k of modes.keys()) if (k === rel || k.startsWith(rel + '/')) gone.push(k);
   if (!gone.length) return;
   for (const k of gone) modes.delete(k);
@@ -305,7 +382,7 @@ function dropModes(rel) {                      // a path (and anything under it)
 }
 function moveModes(oldRel, newRel) {
   oldRel = normRel(oldRel); newRel = normRel(newRel); if (!modes || !oldRel || !newRel) return;
-  moveMtimes(oldRel, newRel);
+  moveMtimes(oldRel, newRel); moveOwners(oldRel, newRel);
   const mv = []; for (const [k, v] of modes) if (k === oldRel || k.startsWith(oldRel + '/')) mv.push([k, newRel + k.slice(oldRel.length), v]);
   if (!mv.length) return;
   for (const [o, n, v] of mv) { modes.delete(o); modes.set(n, v); }
@@ -316,47 +393,333 @@ let cloudCfg = null;   // the provider config (null = no cloud)
 const cloudModulesLoaded = new Set();
 function cloud() { const c = self.SandpieCloud; return (c && cloudCfg && c.connected()) ? c : null; }
 function cloudName() { return (cloudCfg && cloudCfg.displayName) || 'cloud'; }
-function indexStore() { return Object.assign({}, IDB_DEFAULT, (cloudCfg && cloudCfg.indexStore) || {}); }
-function setCloud(provider) {
+function setCloud(provider, lazy, ls) {
   if (provider && provider.workerModule && !cloudModulesLoaded.has(provider.workerModule)) {
     try { importScripts(provider.workerModule); cloudModulesLoaded.add(provider.workerModule); }
     catch (e) { try { console.error('[opfs-worker] cloud provider module failed to load:', provider.workerModule, (e && e.message) || e); } catch {} }
   }
   cloudCfg = provider || null;
+  cloudLazy = !!lazy;
+  lsHost = !!ls;
   if (self.SandpieCloud) { try { self.SandpieCloud.configure(cloudCfg); } catch {} }
-  // Re-read the index on next use -- unless the host pushes it (then it is already current:
-  // every change the sync makes is pushed, see 'cloud-index').
-  if (pushedIdx === undefined) dropIndex();
+  // Listings were made with the old config -- except an older host's pushed index, which is
+  // current already (it pushes every change, see 'cloud-index'). Only a DIFFERENT folder or account
+  // drops them: the host posts this config at the start of every walios run (and with each token
+  // refresh), and dropping on each one threw away a running sweep's tree listing whenever any chat
+  // ran a command (measured: the same tree listed 5 times in one cold grep -r).
+  const a0 = (provider && provider.auth) || {};
+  const key = JSON.stringify([provider && provider.id, provider && provider.workingRoot, a0.pathRoot, a0.teamRoot, a0.homeNs, !!a0.token, cloudLazy, lsHost]);
+  // (Kept dropping on every post: listings kept across runs went stale against the guest's own
+  // writes -- a file one command wrote was ENOENT to the next in a Dropbox folder, 2026-12-01.)
+  if (lsHost || pushedIdx === undefined) dropIndex();
+  cloudKey = key;
 }
+let cloudKey = null;
+// ---- cloud-only files: listed live, one folder at a time ----
+// There is no cloud index. The host answers "what is in this cloud folder" (askHost 'cloud-ls',
+// sandpie-worker.js _cloudLs: one list_folder call through the app worker's cloud client). A folder's answer is
+// kept LS_TTL_MS, so one `ls -l` (READDIR, then a stat per entry) costs one call, not one per
+// entry; a later command sees the cloud as it is then. Only an on-demand ("dehydrated")
+// workspace has cloud-only files; an eager one lists OPFS alone, as before.
+const LS_TTL_MS = 5000;
+// Under the bridge's 30 s stall watchdog: a guest op held past it poisons the channel. Past this the guest sees local files only
+// (said once); the next listing tries again.
+const LS_MS = 20000, LS_TREE_MS = 25000;
+let cloudLazy = false;
+// The host answers 'cloud-ls' (it says so in its cloud message: ls). The kernel is served to
+// every app version at once, so an OLDER app -- which pushes a whole-workspace index instead
+// ('cloud-index', or IndexedDB) -- keeps working: lsDir/cloudEntry/lsTree below then answer from
+// that index (the legacy backend further down). Remove it once no app pushes an index.
+let lsHost = false;
+let lsDirs = new Map();      // lower-case dir -> { at, kids: Map(lower name -> {n, e}) | null = no such cloud folder }
+let lsWait = new Map();      // lower-case dir -> in-flight listing
+let lsGen = 0;               // bumped when listings are dropped: an older answer is not kept
+function dropIndex() { lsDirs = new Map(); lsWait = new Map(); lsGen++; idxByDir = idxByPath = idxPromise = null; idxGen++; trees = []; treeBig = new Map(); }
+// Can this workspace have cloud-only files? (Listing them does not need a download budget,
+// only a connection the host can list with.)
+function haveIndex(C) {
+  // A Dropbox-folder project's channel (C.cf): its folder is always on demand.
+  if (C && C.cf) return lsHost && !!(cloudCfg && cloudCfg.auth);
+  return lsHost ? (cloudLazy && !!(cloudCfg && cloudCfg.auth)) : !!(idxByDir && idxByDir.size);
+}
+// What to ask the host for the cloud folder at lower-case rel lo: under a Dropbox-folder
+// channel's cache (C.scope) it is that folder (C.cf, rel from the folder); anything else is the
+// workspace (the home's .ssh, the app store). The answer's keys are relative to what was asked.
+function cloudArgs(C, lo) {
+  if (C && C.cf) { const s = relLo(C.scope); if (lo === s) return { rel: '', cf: C.cf }; if (lo.startsWith(s + '/')) return { rel: lo.slice(s.length + 1), cf: C.cf }; }
+  return { rel: lo };
+}
+// A listing key back to the bridge's own (OPFS) rel.
+const keyRel = (C, args, p) => (args.cf ? (C.scope + (p ? '/' + p : '')) : p);
+const relLo = (rel) => String(rel || '').replace(/^\/+|\/+$/g, '').toLowerCase();
+function kidsOf(list) {
+  if (!list) return null;
+  const kids = new Map();
+  for (const [p, e] of Object.entries(list)) { const n = p.split('/').pop(); if (n) kids.set(n.toLowerCase(), { n, e }); }
+  return kids;
+}
+// The cloud folder's entries, or null (no cloud-only files here, no such cloud folder, or the
+// listing failed -- said once as a note; local files still list).
+async function lsDir(C, dir, listing) {   // listing: a READDIR asked (only those make a walk)
+  if (!lsHost) {   // older host: its index
+    const ix = await loadIndex(C), lo0 = relLo(dir);
+    const kids = ix.get(lo0);
+    if (kids) return kids;
+    const self0 = idxEntry(lo0);
+    return self0 && self0.kind === 'folder' ? new Map() : null;
+  }
+  if (!haveIndex(C)) return null;
+  const lo = relLo(dir);
+  const have = lsDirs.get(lo);
+  if (have && (Date.now() - have.at < LS_TTL_MS || sweepLive(have.tree))) return have.kids;
+  let p = lsWait.get(lo);
+  if (!p) {
+    const gen = lsGen;
+    p = (async () => {
+      if (C) C.phase = 'listing the cloud folder /' + lo;
+      const r = await askHost(C, 'cloud-ls', cloudArgs(C, lo), LS_MS);
+      if (!r || !r.ok) {
+        note(C, 'walios: could not list ' + cloudName() + ' folder /' + lo + ' (' + (r ? r.error : 'the app did not answer') + ') - only local files are shown');
+        return null;
+      }
+      const kids = r.list === false ? null : kidsOf(r.list);
+      if (gen === lsGen) lsDirs.set(lo, { at: Date.now(), kids });
+      if (listing) noteWalk(C, lo);
+      return kids;
+    })().finally(() => { if (lsWait.get(lo) === p) lsWait.delete(lo); });
+    lsWait.set(lo, p);
+  }
+  return p;
+}
+// One cloud entry ({kind, size, serverModified, path}) by its rel, from its folder's listing.
+async function cloudEntry(C, rel) {
+  const lo = relLo(rel); if (!lo) return null;
+  const cut = lo.lastIndexOf('/');
+  const kids = await lsDir(C, cut < 0 ? '' : lo.slice(0, cut));
+  const k = kids && kids.get(cut < 0 ? lo : lo.slice(cut + 1));
+  return k ? k.e : null;
+}
+// Everything the cloud has under rel (one recursive call): lower-case rel -> entry; null when
+// it could not be listed.
+async function lsTree(C, rel) {
+  if (!lsHost) {   // older host: its index
+    await loadIndex(C);
+    const lo0 = relLo(rel), out0 = new Map();
+    for (const [k, e] of (idxByPath || new Map())) if (k === lo0 || k.startsWith(lo0 + '/')) out0.set(k, e);
+    return out0;
+  }
+  if (!haveIndex(C)) return null;
+  const args = cloudArgs(C, relLo(rel));
+  const r = await askHost(C, 'cloud-ls', Object.assign({ recursive: true }, args), LS_TREE_MS);
+  if (!r || !r.ok) { note(C, 'walios: could not list ' + cloudName() + ' under /' + relLo(rel) + ' (' + (r ? r.error : 'the app did not answer') + ')'); return null; }
+  const out = new Map();
+  for (const [p, e] of Object.entries(r.list || {})) out.set(keyRel(C, args, p).toLowerCase(), e);
+  return out;
+}
+// ---- sweeps: one command reading a whole cloud folder tree (grep -r, find -exec cat, cp -r) ----
+// Measured 2026-12-01 (1,097 files / 60 MB, desktop/test/grep-cloud-bench.mjs): a cold `grep -r`
+// over a dehydrated folder took 848 s -- one list_folder per directory (~428, ~72 s) and one
+// download per file, strictly one at a time (a channel serves one request at a time, so even 8
+// parallel readers in the guest downloaded one file at a time). A sweep is recognized here, at
+// the storage layer, whatever program makes it:
+//   1. three cloud listings in a row within SWEEP_IDLE_MS = a walk: the walk's top folder is
+//      listed ONCE, recursively (capped at TREE_CAP entries; a capped answer is incomplete and is
+//      not used -- that tree is "too big" and keeps the per-folder listings). Every folder under
+//      it is then answered from that one listing for as long as the walk keeps using it;
+//   2. three cloud-only files opened in one tree (or one folder) = a sweep: the rest of that
+//      tree's cloud-only files come down in the background, RA_CONC at a time, outside the
+//      channel's one-at-a-time loop. The guest's own open waits for an in-flight read-ahead of
+//      the same file instead of downloading it twice. It stops when the guest stops reading
+//      there (SWEEP_IDLE_MS), at RA_MAX_BYTES, or where the per-command download budget ends.
+// Nothing fails on a guess: a tree too big to list, or a file too big to read ahead, is simply
+// left to the old per-file path.
+const SWEEP_IDLE_MS = 10000, SWEEP_MAX_MS = 15 * 60000, TREE_CAP = 10001, SWEEP_LS_N = 3, SWEEP_OPEN_N = 3;
+const RA_CONC = 12, RA_MAX_FILE = 100 * 1048576, RA_MAX_BYTES = 512 * 1048576;
+let trees = [];              // [{ root, at, used, names: Map(lo -> name), files: [lo] }] live tree listings
+let treeBig = new Map();     // root -> when it was too big to list in one go (not tried again for a while)
+const seeding = new Set();   // roots being listed
+const under = (lo, root) => root === '' || lo === root || lo.startsWith(root + '/');
+// Is this tree listing still in use? Using it keeps it alive (a slow cold walk takes minutes).
+function sweepLive(t) {
+  if (!t) return false;
+  const now = Date.now();
+  if (now - t.used > SWEEP_IDLE_MS || now - t.at > SWEEP_MAX_MS) return false;
+  t.used = now;
+  return true;
+}
+function noteWalk(C, lo) {
+  if (!lsHost) return;
+  const now = Date.now();
+  // A walk goes DOWN from the first folder it lists. A listing outside it starts a new walk:
+  // two unrelated commands in a row must not merge into one walk of their common ancestor
+  // (often the whole workspace -- measured: it listed and read ahead every project).
+  // Per channel (C.walk: { root, n, t }): one kernel's command, never two kernels' listings merged.
+  // The workspace root never starts or joins a walk: the kernel lists it while resolving any /root/...
+  // path, and a walk rooted there covers everything but may not be listed in one go (seedTree), so it
+  // stayed stuck at the root and the project folder below was never listed whole (live grep -r 757.8 s).
+  if (!C || !lo) return;
+  const w = C.walk;
+  if (w && now - w.t < SWEEP_IDLE_MS && under(lo, w.root)) { w.n++; w.t = now; }
+  else C.walk = { root: lo, n: 1, t: now };
+  if (C.walk.n >= SWEEP_LS_N) seedTree(C, C.walk.root);
+}
+// One recursive listing of root, installed as every folder's listing under it (background: the
+// guest's current request goes on with its own per-folder listing meanwhile).
+async function seedTree(C, root) {
+  // Never the whole workspace in one go (desktop/test/real-dropbox-e2e.mjs pins it: a big workspace
+  // is thousands of listing pages). A walk from the workspace root keeps its per-folder listings, and
+  // read-ahead still works folder by folder. A Dropbox-folder project's own root is one folder: fine.
+  if (!root && !(C && C.cf)) return;
+  if (seeding.has(root) || trees.some((t) => under(root, t.root) && sweepLive(t))) return;
+  const big = treeBig.get(root); if (big && Date.now() - big < SWEEP_MAX_MS) return;
+  seeding.add(root);
+  const gen = lsGen;
+  let r = null;
+  const args = cloudArgs(C, root);
+  try { r = await askHost(C, 'cloud-ls', Object.assign({ recursive: true, cap: TREE_CAP }, args), LS_TREE_MS); } finally { seeding.delete(root); }
+  if (!r || !r.ok || !r.list || gen !== lsGen) return;
+  if (r.capped) { treeBig.set(root, Date.now()); return; }
+  const now = Date.now();
+  const t = { root, at: now, used: now, names: new Map(), files: [] };
+  const dirs = new Map([[root, new Map()]]);
+  for (const [p0, e] of Object.entries(r.list)) {
+    const p = keyRel(C, args, p0), lo = p.toLowerCase(), cut = lo.lastIndexOf('/'), parent = cut < 0 ? '' : lo.slice(0, cut), n = p.slice(cut + 1);
+    if (!under(parent, root)) continue;
+    if (!dirs.has(parent)) dirs.set(parent, new Map());
+    dirs.get(parent).set(n.toLowerCase(), { n, e });
+    t.names.set(lo, n);
+    if (e.kind === 'folder') { if (!dirs.has(lo)) dirs.set(lo, new Map()); }
+    else t.files.push(lo);
+  }
+  t.files.sort();
+  for (const [d, kids] of dirs) lsDirs.set(d, { at: now, kids, tree: t });
+  trees = trees.filter((x) => !under(x.root, root) && sweepLive(x));
+  trees.push(t);
+}
+// ---- read-ahead ----
+// lower-case rel -> { p, cancelled, writing }: a file coming down in the background.
+const raFly = new Map();
+const CF_CACHE = '.sandpie-cloudcache';   // where the host keeps Dropbox-folder caches (OPFS root)
+// Dropbox-folder channels (C.cf) have no sync engine behind their cache: lower-case rel -> the
+// rev the cached copy came from, or 'local' (written here; its upload is the host's). An open
+// checks it against the folder's listing (cfFresh).
+const cfRevs = new Map();
+// The guest touched rel (any open): a read-ahead over its tree/folder is still wanted.
+function raTouch(C, lo) {
+  const s = C.ra, now = Date.now();
+  if (s && under(lo, s.scope)) s.t = now;
+  // ...and so is the tree listing over it: a sweep reading files already read ahead lists no folders,
+  // and its tree expired mid-walk (measured: 55 recursive listings in one cold grep -r).
+  for (const t of trees) if (under(lo, t.root) && now - t.used <= SWEEP_IDLE_MS) t.used = now;
+}
+// A cloud-only file was just downloaded for the guest: is this a sweep? Then read ahead.
+function readAhead(C, rel) {
+  if (!cloud()) return;
+  const lo = relLo(rel), now = Date.now();
+  const cut = lo.lastIndexOf('/'), dir = cut < 0 ? '' : lo.slice(0, cut);
+  const t = trees.find((x) => under(lo, x.root) && sweepLive(x));
+  const scope = t ? t.root : dir;
+  let s = C.ra;
+  if (!s || s.scope !== scope || now - s.t > SWEEP_IDLE_MS) s = C.ra = { scope, n: 0, t: now, started: false, stop: false };
+  s.n++; s.t = now;
+  if (s.started || s.n < SWEEP_OPEN_N) return;
+  s.started = true;
+  // The guest's own spelling of the scope (OPFS names are case-sensitive; the cloud's are not).
+  const pre = scope ? String(rel).replace(/^\/+/, '').slice(0, scope.length) : '';
+  let list;   // [{ lo, rel, e }] in path order
+  if (t) {
+    list = [];
+    for (const f of t.files) {
+      const segs = f.slice(scope ? scope.length + 1 : 0).split('/'), names = [];
+      let acc = scope, ok = true;
+      for (const sg of segs) { acc = acc ? acc + '/' + sg : sg; const n = t.names.get(acc); if (!n) { ok = false; break; } names.push(n); }
+      const kid = ok && lsDirs.get(f.slice(0, f.lastIndexOf('/') < 0 ? 0 : f.lastIndexOf('/')));
+      const ent = kid && kid.kids && kid.kids.get(f.slice(f.lastIndexOf('/') + 1));
+      if (ent) list.push({ lo: f, rel: (pre ? pre + '/' : '') + names.join('/'), e: ent.e });
+    }
+  } else {
+    const have = lsDirs.get(dir); if (!have || !have.kids) return;
+    list = [...have.kids.values()].filter((k) => k.e.kind !== 'folder')
+      .map((k) => ({ lo: (dir ? dir + '/' : '') + k.n.toLowerCase(), rel: (pre ? pre + '/' : '') + k.n, e: k.e }))
+      .sort((a, b) => (a.lo < b.lo ? -1 : a.lo > b.lo ? 1 : 0));
+  }
+  // The guest walks in name order: start just past the file it opened, then wrap around.
+  let i = list.findIndex((f) => f.lo > lo); if (i < 0) i = 0;
+  runReadAhead(C, s, list.slice(i).concat(list.slice(0, i)));
+}
+function runReadAhead(C, s, order) {
+  let i = 0, bytes = 0, fly = 0, flyBytes = 0;
+  const alive = () => !s.stop && C.ra === s && Date.now() - s.t <= SWEEP_IDLE_MS && !C.closed && !C.poisoned && !!cloud();
+  const lane = async () => {
+    while (i < order.length && alive()) {
+      const f = order[i++], size = f.e.size | 0;
+      if (raFly.has(f.lo) || isTomb(f.rel) || raIsGone(f.lo) || size > RA_MAX_FILE || (sharedDirs && isShared(f.rel))) continue;
+      if (await isLocal(f.rel) || raFly.has(f.lo)) continue;
+      // The per-command budget counts downloads still in flight too (they count once written):
+      // RA_CONC lanes checking it at once would otherwise all pass it.
+      if (dlBudget && !inGitDir(f.rel) && ((C.dlN | 0) + fly >= dlBudget.files || (C.dlBytes | 0) + flyBytes + size > dlBudget.bytes)) { s.stop = true; return; }
+      if (bytes + size > RA_MAX_BYTES) { s.stop = true; return; }
+      bytes += size; fly++; flyBytes += size;
+      const job = { cancelled: false, writing: null, p: null };
+      raFly.set(f.lo, job);
+      job.p = raOne(C, f, job);
+      try { await job.p; } catch (_) {} finally { fly--; flyBytes -= size; if (raFly.get(f.lo) === job) raFly.delete(f.lo); }
+    }
+  };
+  for (let k = 0; k < RA_CONC; k++) lane();
+}
+async function raOne(C, f, job) {
+  const c = cloud(); if (!c) return;
+  const bytes = await bounded(Promise.resolve().then(() => c.download(f.e.path || (c.workingRoot() + '/' + f.rel), { team: !!f.e.team })), DOWNLOAD_MS, 'downloading ' + f.rel);
+  // Re-checked at the last moment: the guest may have deleted, renamed or created it meanwhile.
+  if (job.cancelled || isTomb(f.rel) || raIsGone(f.lo) || await isLocal(f.rel)) return;
+  job.writing = (async () => {
+    if (job.cancelled) return;
+    const { d, name } = await parentOf(f.rel, 1);
+    if (job.cancelled) return;
+    const sh = await openSync(await d.getFileHandle(name, { create: true }), 12);
+    try { sh.truncate(0); shWrite(sh, bytes, 0); sh.flush(); } finally { sh.close(); }
+    bump(f.rel);
+    C.dlN = (C.dlN || 0) + 1; C.dlBytes = (C.dlBytes || 0) + bytes.length;
+    if (C.cf) cfRevs.set(f.lo, f.e.rev || '');
+    post(C, { t: 'hydrated', rel: f.rel, size: bytes.length, rev: f.e.rev || '' });
+  })();
+  await job.writing;
+}
+// Before the guest deletes or renames rel: read-aheads under it are called off, and one already
+// writing finishes first, so it cannot land after the delete (resurrecting the file) or recreate
+// a renamed folder under its old name.
+// A path renamed away is not tombstoned until the page answers (its delete handshake), and the
+// cloud still lists it meanwhile: queued read-aheads skip it from the moment of the rename.
+const raGone = new Set();
+const raIsGone = (lo) => { if (!raGone.size) return false; for (let i = lo.length; i > 0; i = lo.lastIndexOf('/', i - 1)) if (raGone.has(lo.slice(0, i))) return true; return false; };
+async function raSettle(rel, gone) {
+  if (gone) raGone.add(relLo(rel));
+  if (!raFly.size) return;
+  const lo = relLo(rel), wait = [];
+  for (const [k, job] of raFly) if (under(k, lo)) { job.cancelled = true; if (job.writing) wait.push(job.writing.catch(() => {})); }
+  if (wait.length) await Promise.all(wait);
+}
+// ---- legacy backend: an older host's whole-workspace index ----
+const IDB_DEFAULT = { db: 'sandpie-dbxfull', store: 'cloudIndex', key: 'index' };   // the provider config's indexStore overrides it
+function indexStore() { return Object.assign({}, IDB_DEFAULT, (cloudCfg && cloudCfg.indexStore) || {}); }
 let idxByDir = null;         // lower-case dir path -> Map(lower name -> {n, e})
 let idxByPath = null;        // lower-case rel path -> entry
 let idxPromise = null;
 let idxGen = 0;              // bumped whenever the index is dropped: a load that started earlier must not install its (older) result
-// The index as the HOST pushed it ({t:'cloud-index'}): the page's sync provider holds it in
-// memory and pushes every change to the app worker, which forwards it here -- the same feed
-// the file tools and the Pyodide worker list from. undefined = never pushed (the standalone
-// /walios/ terminal, an older host, or a disconnected provider): read it from IndexedDB.
-//
-// It used to come ONLY from IndexedDB, re-read before every run. That read is the one wait
-// proven able to stall the bridge indefinitely (a readwrite transaction another context keeps
-// open on the store queues every read behind it -- reproduced in e2e-bridge-stall.mjs), and it
-// cost a full JSON.parse of the whole index per run.
-let pushedIdx;
-function dropIndex() { idxByDir = idxByPath = idxPromise = null; idxGen++; }
-
-// Resolves the parsed index, null when there is none, or the string 'timeout' when
-// IndexedDB did not answer within IDB_MS (open queued behind another connection, a read
-// queued behind another tab's transaction). Never hangs.
+let pushedIdx;               // the index as the host pushed it ({t:'cloud-index'}); undefined = read IndexedDB
+// Resolves the parsed index, null when there is none, or 'timeout' when IndexedDB did not
+// answer within IDB_MS. Never hangs.
 function idbReadIndex(key) {
   return new Promise((resolve) => {
     const st = indexStore();
     let settled = false, dbRef = null;
     const done = (v) => { if (settled) return; settled = true; clearTimeout(t); try { dbRef && dbRef.close(); } catch {} resolve(v); };
     const t = setTimeout(() => done('timeout'), IDB_MS);
-    let req; try { req = indexedDB.open(st.db); } catch { return done(null); } // no version arg: a version bump by the owner (the sync provider) must not VersionError us into silently losing the index
+    let req; try { req = indexedDB.open(st.db); } catch { return done(null); }
     req.onupgradeneeded = () => { try { req.result.createObjectStore(st.store); } catch {} };
     req.onerror = () => done(null);
-    req.onblocked = () => {};                 // bounded by the timer
+    req.onblocked = () => {};
     req.onsuccess = () => {
       const db = req.result; dbRef = db;
       if (settled) { try { db.close(); } catch {} return; }
@@ -367,11 +730,6 @@ function idbReadIndex(key) {
     };
   });
 }
-// Build parent->children once, not per listing: the index runs to tens of
-// thousands of entries and READDIR is on the guest's blocking path.
-// Is there a cloud index at all? Listing cloud-only entries does not need a
-// token -- only hydrating them does.
-function haveIndex() { return !!(idxByDir && idxByDir.size); }
 async function loadIndex(C) {
   if (idxByDir) return idxByDir;
   if (!idxPromise) idxPromise = (async () => {
@@ -382,13 +740,10 @@ async function loadIndex(C) {
       if (C) C.phase = 'reading the cloud file list (IndexedDB)';
       raw = await idbReadIndex(indexStore().key);
       if (raw === 'timeout') {
-        // Degrade, do not hang: list what is local, and look again in a minute (not on
-        // every request -- each try costs IDB_MS while the store is stuck).
         note(C, 'walios: the cloud file list did not load (IndexedDB did not answer in ' + IDB_MS / 1000 + 's) - cloud-only files are not listed right now; local files work normally');
         setTimeout(() => { if (idxGen === gen && !pushedIdx) dropIndex(); }, 60000);
         raw = null;
       }
-      // A push landed while IndexedDB was being read: it is newer, use it.
       if (gen !== idxGen) return loadIndex(C);
     }
     raw = raw || {};
@@ -400,8 +755,6 @@ async function loadIndex(C) {
       const cut = rel.lastIndexOf('/');
       const dir = cut < 0 ? '' : rel.slice(0, cut).toLowerCase();
       const name = cut < 0 ? rel : rel.slice(cut + 1);
-      // Every ancestor directory is implied by its children -- the cloud indexes
-      // folders too, but a folder entry is not guaranteed for every level.
       let d = dir;
       for (;;) {
         if (!byDir.has(d)) byDir.set(d, new Map());
@@ -420,6 +773,7 @@ async function loadIndex(C) {
   return idxPromise;
 }
 const idxEntry = (rel) => (idxByPath ? idxByPath.get(String(rel).toLowerCase()) : null);
+const cloudMs = (e) => (e && (e.serverModified || e.cloudMtime) ? (Date.parse(e.serverModified || e.cloudMtime) || 0) : 0);
 
 async function isLocal(rel) {
   try { const { d, name } = await parentOf(rel); await d.getFileHandle(name); return true; }
@@ -442,25 +796,136 @@ function caseClash(C, rel) {
   let other = null;
   const prev = createdCase.get(lo);
   if (prev && prev !== rel) other = prev;
-  if (!other && idxByDir) {
+  if (!other) {   // against the folder's cloud listing, if one is at hand (no network on a create)
     const cut = rel.lastIndexOf('/');
-    const kid = idxByDir.get(cut < 0 ? '' : rel.slice(0, cut).toLowerCase());
-    const k = kid && kid.get((cut < 0 ? rel : rel.slice(cut + 1)).toLowerCase());
+    const dk = cut < 0 ? '' : rel.slice(0, cut).toLowerCase();
+    const kd = lsHost ? (lsDirs.get(dk) || {}).kids : (idxByDir && idxByDir.get(dk));
+    const k = kd && kd.get((cut < 0 ? rel : rel.slice(cut + 1)).toLowerCase());
     if (k && k.n !== (cut < 0 ? rel : rel.slice(cut + 1))) other = (cut < 0 ? '' : rel.slice(0, cut + 1)) + k.n;
   }
   createdCase.set(lo, rel);
   if (other) note(C, 'walios: /' + rel + ' and /' + other + ' differ only in letter case; ' + cloudName()
     + ' treats them as ONE file, so in the cloud one will replace the other. Rename one of them.');
 }
+// ---- installed shared apps: the team hub's listing, not OPFS's ----------------
+// sandpie/shared-installed/<app>/... mirrors the team hub (sharing.js), and the hub is the
+// ONLY source of truth for what exists there. OPFS holds just the files fetched so far, and
+// may hold leftovers of apps the hub dropped; the workspace cloud index never covers this
+// folder. So, once the host has sent the hub's file list ('shared-index', every run start):
+//   listing -> that list alone (a fetched copy adds nothing, a leftover is not shown),
+//   opening -> a file not fetched yet comes down through the host (the page knows the hub),
+//   rm      -> deletes on the hub through the host (owner only), never just the local copy.
+// No list from the host (an older host) = the old behaviour: OPFS as it is.
+const SHARED = 'sandpie/shared-installed';
+const isShared = (rel) => { const r = String(rel).replace(/^\/+/, '').toLowerCase(); return r === SHARED || r.startsWith(SHARED + '/'); };
+let sharedDirs = null;                        // dir (lower) -> Map(name lower -> {n, d} | {n, s, m})
+let sharedFiles = null;                       // file (lower) -> true
+// Apps (lower id) whose list holds a file of unknown size: an app never opened on that page is
+// known by its main file and manifest alone (sharing.js install), which listed as 0 bytes dated
+// 1970 -- an empty file, to a model. Listing such an app's folder asks the host to have the page
+// list that app first (sharedListApp); asked once per app per bridge.
+let sharedUnknown = new Set();
+const sharedAsked = new Set();
+function setShared(files) {
+  if (!Array.isArray(files)) { sharedDirs = sharedFiles = null; return; }
+  const dirs = new Map([[SHARED, new Map()]]), fl = new Map();
+  sharedUnknown = new Set();
+  for (const f of files) {
+    const p = String((f && f.path) || '').replace(/^\/+/, '');
+    if (!isShared(p) || p.toLowerCase() === SHARED) continue;
+    const segs = p.split('/');
+    if (f.size == null && segs[2]) sharedUnknown.add(segs[2].toLowerCase());
+    for (let i = 3; i <= segs.length; i++) {            // sandpie/shared-installed/<app>/...
+      const parent = segs.slice(0, i - 1).join('/').toLowerCase(), name = segs[i - 1];
+      if (!dirs.has(parent)) dirs.set(parent, new Map());
+      const last = i === segs.length;
+      if (!dirs.get(parent).has(name.toLowerCase())) dirs.get(parent).set(name.toLowerCase(), last
+        ? { n: name, s: (f.size | 0), m: f.mtime ? (Date.parse(f.mtime) || 0) : 0 }
+        : { n: name, d: 1 });
+    }
+    fl.set(p.toLowerCase(), true);
+  }
+  sharedDirs = dirs; sharedFiles = fl;
+}
+// After a delete on the hub: drop the path (a file or a whole subtree) from the list.
+function sharedForget(rel) {
+  if (!sharedDirs) return;
+  const lr = String(rel).replace(/^\/+/, '').toLowerCase();
+  for (const k of [...sharedFiles.keys()]) if (k === lr || k.startsWith(lr + '/')) sharedFiles.delete(k);
+  for (const k of [...sharedDirs.keys()]) if (k === lr || k.startsWith(lr + '/')) sharedDirs.delete(k);
+  const cut = lr.lastIndexOf('/'); const pd = sharedDirs.get(lr.slice(0, cut));
+  if (pd) pd.delete(lr.slice(cut + 1));
+}
+// A round trip to the host (sandpie-worker.js 'host-req'); null on timeout or no host answer.
+const hostWaits = new Map(); let hostSeq = 0;
+// Never past the request's own budget (C.deadline, set by serve): one request can ask the host
+// several times in a row (a cloud listing per directory of a path), and each wait had its own
+// bound under the watchdog's but their SUM did not -- one slow host (an rclone rcd busy with a
+// big listing) then tripped the watchdog, which poisoned the channel and retired the kernel.
+// Now the request runs out of budget by itself: null here, EIO/degraded from handle(), and the
+// channel stays healthy.
+function askHost(C, kind, data, ms) {
+  const id = ++hostSeq;
+  if (C && C.deadline) ms = Math.min(ms, C.deadline - Date.now());
+  if (!(ms > 0)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const t = setTimeout(() => { hostWaits.delete(id); resolve(null); }, ms);
+    hostWaits.set(id, (payload) => { clearTimeout(t); hostWaits.delete(id); resolve(payload); });
+    post(C, Object.assign({ t: 'host-req', id, kind }, data));
+  });
+}
+async function sharedListApp(C, rel) {
+  const app = String(rel).replace(/^\/+/, '').split('/')[2];
+  if (!app || !sharedUnknown.has(app.toLowerCase()) || sharedAsked.has(app.toLowerCase())) return;
+  sharedAsked.add(app.toLowerCase());
+  C.phase = 'listing a shared app (team hub)'; C.phaseRel = rel;
+  const p = await askHost(C, 'shared-list', { app }, 20000);   // an older host: no answer, the list stays
+  if (p && Array.isArray(p.files)) setShared(p.files);
+}
+async function sharedHydrate(C, rel) {
+  if (!sharedFiles.has(String(rel).replace(/^\/+/, '').toLowerCase())) return false;   // not on the hub: ENOENT
+  C.phase = 'downloading a shared app file (team hub)'; C.phaseRel = rel;
+  const p = await askHost(C, 'hydrate', { rel: String(rel).replace(/^\/+/, '') }, DOWNLOAD_MS - 5000);
+  if (!(p && p.ok)) throw new Error('the team hub file could not be fetched');
+  return isLocal(rel);
+}
+
 async function hydrate(C, rel) {
-  if (await isLocal(rel)) return true;
+  if (sharedDirs && isShared(rel)) return (await isLocal(rel)) || sharedHydrate(C, rel);
+  const lo = relLo(rel);
+  raTouch(C, lo);
+  const fly = raFly.get(lo);             // coming down in a read-ahead: wait for it, not a second download
+  if (fly) { C.phase = 'waiting for the read-ahead of the cloud-only file'; C.phaseRel = rel; try { await fly.p; } catch (_) {} }
+  if (await isLocal(rel)) return C.cf ? cfFresh(C, rel, lo) : true;
   if (isTomb(rel)) return false;         // the guest deleted it; do not pull it back
+  C.hydrating++;
+  let ok;
+  try { ok = await hydrateInner(C, rel); } finally { C.hydrating--; }
+  if (ok) readAhead(C, rel);
+  return ok;
+}
+// A cached copy in a Dropbox-folder channel, against the folder as it is now (its listing, kept
+// LS_TTL_MS or for a live sweep): changed there -> downloaded again; deleted there -> the copy goes
+// (ENOENT). A copy written here ('local') always stays, and so does every copy when the listing
+// could not be had (a failure is never read as a delete).
+async function cfFresh(C, rel, lo) {
+  const known = cfRevs.get(lo);
+  if (known === 'local' || !cloudArgs(C, lo).cf) return true;
+  const e = await cloudEntry(C, rel);
+  const cut = lo.lastIndexOf('/'), rec = lsDirs.get(cut < 0 ? '' : lo.slice(0, cut));
+  if (!rec) return true;
+  if (!e) {
+    if (known === undefined) return true;
+    try { const { d, name } = await parentOf(rel); await d.removeEntry(name); } catch (_) {}
+    cfRevs.delete(lo); bump(rel);
+    return false;
+  }
+  if (e.kind === 'folder' || !e.rev || e.rev === known) return true;
   C.hydrating++;
   try { return await hydrateInner(C, rel); } finally { C.hydrating--; }
 }
 async function hydrateInner(C, rel) {
-  await loadIndex(C);
-  const e = idxEntry(rel);
+  const e = await cloudEntry(C, rel);
   if (!e || e.kind === 'folder') return false;          // not a cloud file: normal ENOENT
   const c = cloud();
   if (!c) throw new Error('no ' + cloudName() + ' connection in this tab');
@@ -471,7 +936,7 @@ async function hydrateInner(C, rel) {
   // EDQUOT after a few objects -- "git status" broken by a cap meant for grep -r.
   if (dlBudget && !inGitDir(rel) && (C.dlN >= dlBudget.files || C.dlBytes >= dlBudget.bytes)) { const q = new Error('download budget spent'); q.quota = true; throw q; }
   C.phase = 'downloading the cloud-only file'; C.phaseRel = rel;
-  const bytes = await bounded(Promise.resolve().then(() => c.download(e.path || (c.workingRoot() + '/' + rel))), DOWNLOAD_MS, 'downloading ' + rel);
+  const bytes = await bounded(Promise.resolve().then(() => c.download(e.path || (c.workingRoot() + '/' + rel), { team: !!e.team })), DOWNLOAD_MS, 'downloading ' + rel);
   const { d, name } = await parentOf(rel, 1);
   const sh = await openSync(await d.getFileHandle(name, { create: true }), 12);
   try { sh.truncate(0); shWrite(sh, bytes, 0); sh.flush(); } finally { sh.close(); }
@@ -479,7 +944,8 @@ async function hydrateInner(C, rel) {
   C.dlN = (C.dlN || 0) + 1; C.dlBytes = (C.dlBytes || 0) + bytes.length;
   // Tell the spawner, which records a clean sync-state entry so a later edit
   // writes back instead of the copy being re-downloaded or treated as new.
-  post(C, { t: 'hydrated', rel, size: bytes.length });
+  if (C.cf) cfRevs.set(relLo(rel), e.rev || '');
+  post(C, { t: 'hydrated', rel, size: bytes.length, rev: e.rev || '' });
   return true;
 }
 
@@ -517,9 +983,9 @@ async function walkDirCached(rel) {
   }
   return d;
 }
-async function readdirDir(rel) {             // -> dir handle, or throws like walkDir(rel)
+async function readdirDir(rel, C) {          // -> dir handle, or throws like walkDir(rel)
   try { return await walkDirCached(rel); }
-  catch (e) { if (haveIndex()) throw e; return await walkDir(rel); }   // no index: the full walk's own error
+  catch (e) { if (haveIndex(C)) throw e; return await walkDir(rel); }   // no index: the full walk's own error
 }
 async function parentOf(rel, create) {       // -> { d: parent dir handle, name }
   const segs = rel.split('/').filter(Boolean);
@@ -766,7 +1232,7 @@ async function snapRead(C, e, at, len) {
 }
 
 const OP_NAME = Object.fromEntries(Object.entries(OP).map(([k, v]) => [v, k]));
-const PATH_OPS = new Set([OP.READDIR, OP.OPEN, OP.UNLINK, OP.RMDIR, OP.MKDIR, OP.RENAME, OP.SETMODE]);
+const PATH_OPS = new Set([OP.READDIR, OP.OPEN, OP.UNLINK, OP.RMDIR, OP.MKDIR, OP.RENAME, OP.SETMODE, OP.SETOWNER]);
 // The watchdog every request goes through (both serve loops). handle() always answers by
 // itself unless one of its awaits never settles; then this answers EIO at the budget,
 // reports what it was waiting on, and poisons the channel (see the top of the file).
@@ -778,16 +1244,24 @@ async function serve(C, op) {
   C.phase = OP_NAME[op] || ('op ' + op); C.phaseRel = rel;
   // Test hook (tests/walios/e2e-android-mode.mjs): a WRITE to a matching path fails with EIO.
   if (debugEio && op === OP.WRITE && rel.includes(debugEio)) return finishNow(C, EIO, 0);
-  const work = (debugStall && rel.includes(debugStall)) ? new Promise(() => { C.phase = 'debug stall'; }) : null;
+  const work = (debugStall && rel.includes(debugStall)) ? new Promise(() => { C.phase = 'debug stall'; })
+    // test hook: n host round trips in a row, each bounded by ms (what a path lookup through
+    // the live cloud listing does, one per directory), then EIO; sleep: plain waits instead (a
+    // slow browser call that does settle, late)
+    : (debugHostWaits && rel.includes(debugHostWaits.rel)) ? (async () => { C.phase = 'debug host waits'; for (let i = 0; i < debugHostWaits.n; i++) { if (debugHostWaits.sleep) await new Promise((r) => setTimeout(r, debugHostWaits.ms)); else await askHost(C, 'debug-wait', { i }, debugHostWaits.ms); } finish(C, EIO, 0); })()
+    : null;
   // OPEN and RENAME may download a cloud-only file first (bounded by DOWNLOAD_MS inside).
   const budget = (op === OP.OPEN || op === OP.RENAME) ? DOWNLOAD_MS + BUDGET_MS : BUDGET_MS;
   const t0 = Date.now();
+  C.deadline = t0 + budget - 2000;   // askHost's waits end before the watchdog does
   let timer;
+  const job = (work || handle(C, op)).then(() => 'ok', () => 'ok');
   const r = await Promise.race([
-    (work || handle(C, op)).then(() => 'ok', () => 'ok'),
+    job,
     new Promise((res) => { timer = setTimeout(() => res('timeout'), budget); }),
   ]);
   clearTimeout(timer);
+  C.deadline = 0;
   const ms = Date.now() - t0;
   if (r === 'timeout') {
     const stuck = { t: 'stuck', op: OP_NAME[op] || op, phase: C.phase, rel: C.phaseRel, ms };
@@ -797,6 +1271,10 @@ async function serve(C, op) {
     closeChannelIds(C);
     try { console.error('[opfs-worker] request stalled; channel poisoned:', stuck); } catch {}
     post(C, stuck);
+    // Poisoned only while the stalled request can still write into this channel's window: once
+    // it settles after all (a slow browser call, not a hung one), nothing stale is left and the
+    // channel serves again. The host hears it ('recovered') and need not retire the kernel.
+    job.then(() => { if (C.closed || !C.poisoned) return; C.poisoned = false; post(C, { t: 'recovered', op: stuck.op, rel: stuck.rel, ms: Date.now() - t0 }); });
   } else if (ms > 5000) {
     post(C, { t: 'slow', op: OP_NAME[op] || op, phase: C.phase, rel: C.phaseRel, ms });
   }
@@ -845,6 +1323,23 @@ async function serveSab(C) {
   }
 }
 
+// C.writable (see mkChan): may this request change something? Only inside the listed folders
+// (and the home's dotfolders: HOME=/root, where programs keep caches and settings).
+const EROFS = -30;
+function writeAllowed(C, op, a0, a1) {
+  const ok = (rel) => { const r = String(rel || '').replace(/^\/+/, ''); return homeShared(r) || r.startsWith('.') || C.writable.some((w) => r === w || r.startsWith(w + '/')); };
+  const one = () => td.decode(C.data.slice(0, a0));
+  const two = () => td.decode(C.data.slice(0, a0)).split(' ');
+  switch (op) {
+    case OP.OPEN: return !(a1 & 1) || ok(S(C, one()));
+    case OP.WRITE: case OP.TRUNC: { const e = handles.get(a0); return !e || ok(e.rel); }
+    case OP.UNLINK: case OP.RMDIR: case OP.MKDIR: case OP.SETMODE: case OP.SETMTIME: case OP.SETOWNER: return ok(S(C, one()));
+    case OP.RENAME: case OP.RENAMEDIR: { const [o, n] = two(); return ok(S(C, o)) && ok(S(C, n)); }
+    case OP.SYMLINK: return ok(S(C, two()[0]));
+    case OP.LINK: return ok(S(C, two()[1]));
+    default: return true;
+  }
+}
 // Stamped into ctl[5] (the third argument slot, already read into a local) the moment a
 // request is picked up, so the kernel can tell "the bridge is slow" (a cloud-only file
 // being downloaded on open, which can legitimately take a while) from "the bridge is
@@ -856,17 +1351,28 @@ async function handle(C, op) {
   const off = (a1 >>> 0) + (ctl[7] | 0) * TWO32;   // a1 as a 64-bit offset/size (READ, WRITE, TRUNC)
   Atomics.store(ctl, 5, BRIDGE_BUSY);
   if (!root) return finish(C, EIO, 0);         // no OPFS in this browser/context
+  if (C.writable && !writeAllowed(C, op, a0, a1)) return finish(C, EROFS, 0);
   try {
     switch (op) {
       case OP.READDIR: {                     // in: path — out: JSON [{n, d?} | {n, s, m}]
         const rel = S(C, td.decode(data.slice(0, a0)));
+        if (sharedDirs && isShared(rel)) {   // the team hub's list, alone (see setShared)
+          await sharedListApp(C, rel);
+          const kids = sharedDirs.get(rel.replace(/^\/+/, '').toLowerCase());
+          if (!kids) throw Object.assign(new Error('no such dir'), { name: 'NotFoundError' });
+          const sout = [...kids.values()].map((e) => Object.assign({}, e));
+          sout.sort((x, y) => x.n < y.n ? -1 : x.n > y.n ? 1 : 0);
+          const sb = te.encode(JSON.stringify(sout));
+          if (sb.length > data.length) return finish(C, EINVAL, 0);
+          data.set(sb, 0); return finish(C, sb.length, 0);
+        }
         const out = [], seen = new Set();
-        await loadIndex(C);                  // needed by haveIndex() below, and cheap after the first call
+        if (!lsHost) await loadIndex(C);     // an older host's index: haveIndex() below reads it
         // A directory can be cloud-ONLY (no local copy at all), in which case the
-        // walk throws; that is not an error while we still have an index to list.
+        // walk throws; that is not an error while the cloud can list it.
         let d = null;
         C.phase = 'listing the directory (OPFS)';
-        try { d = await readdirDir(rel); } catch (e) { if (!haveIndex()) throw e; }
+        try { d = await readdirDir(rel, C); } catch (e) { if (!haveIndex(C)) throw e; }
         if (d) {
           // Stat every entry IN PARALLEL. This awaited getFile() one entry at a time, so
           // listing a directory cost one OPFS round trip per file: a git objects/ tree of a
@@ -876,6 +1382,7 @@ async function handle(C, op) {
           const ents = []; for await (const ent of d.entries()) ents.push(ent);
           const dirRel = rel ? rel + '/' : '';
           await Promise.all(ents.map(async ([name, h]) => {
+            if (!rel && name === CF_CACHE) return;   // Dropbox-folder caches (sandpie-worker.js _CF_CACHE): not workspace files
             seen.add(name.toLowerCase());
             if (h.kind === 'directory') { out.push({ n: name, d: 1 }); return; }
             // A file this tab is writing through a private copy: its size is the copy's.
@@ -894,18 +1401,30 @@ async function handle(C, op) {
         // kernel prints which file and why). `cloudOnly` counts what only the index
         // knows about, so the caller can say so.
         let cloudOnly = 0;
-        const kids = (await loadIndex(C)).get(rel.toLowerCase());
+        const kids = await lsDir(C, rel, true);
+        // A Dropbox-folder channel: a cached copy (not written here) whose file the folder no
+        // longer lists was deleted there -- it goes, as on the next open (cfFresh).
+        if (C.cf && kids && cloudArgs(C, relLo(rel)).cf) {
+          const dirLo = relLo(rel);
+          for (let i = out.length - 1; i >= 0; i--) {
+            const e = out[i]; if (e.d) continue;
+            const lo = (dirLo ? dirLo + '/' : '') + e.n.toLowerCase(), known = cfRevs.get(lo);
+            if (known === undefined || known === 'local' || kids.has(e.n.toLowerCase())) continue;
+            out.splice(i, 1); seen.delete(e.n.toLowerCase()); cfRevs.delete(lo);
+            try { await d.removeEntry(e.n); bump((rel ? rel + '/' : '') + e.n); } catch (_) {}
+          }
+        }
         if (kids) for (const [lname, kid] of kids) {
           if (seen.has(lname)) continue;
           if (isTomb((rel ? rel + '/' : '') + kid.n)) continue;   // deleted by the guest
           if (kid.e.kind === 'folder') { out.push({ n: kid.n, d: 1 }); continue; }
-          out.push({ n: kid.n, s: kid.e.size | 0, m: kid.e.cloudMtime ? (Date.parse(kid.e.cloudMtime) || 0) : 0 });
+          out.push({ n: kid.n, s: kid.e.size | 0, m: cloudMs(kid.e) });
           cloudOnly++;
         }
         // The scope root lists the home's .ssh too (it lives outside the folder; see S).
         if (C.scope && rel === C.scope && !out.some((e) => e.n === '.ssh')) {
           let hasSsh = false;
-          try { await walkDir('.ssh'); hasSsh = true; } catch (_) { const ix = await loadIndex(C); hasSsh = !!(ix.get('.ssh') || idxEntry('.ssh')); }
+          try { await walkDir('.ssh'); hasSsh = true; } catch (_) { hasSsh = !!(await cloudEntry(C, '.ssh')); }
           if (hasSsh) out.push({ n: '.ssh', d: 1 });
         }
         if (C.scope && rel === C.scope && shareStore && !out.some((e) => e.n === 'sandpie')) out.push({ n: 'sandpie', d: 1 });
@@ -913,13 +1432,14 @@ async function handle(C, op) {
         // (a cloud folder with no local copy and no indexed files, e.g. an empty one),
         // it is an empty directory, not a missing one. The parent listing showed it, so
         // ENOENT here read as "errno 2 -- this directory will look empty but may not be".
-        const selfEntry = idxEntry(rel);
-        const knownFolder = (selfEntry && selfEntry.kind === 'folder') || (idxByDir && idxByDir.has(rel.toLowerCase()));
+        const knownFolder = !!kids;          // the cloud listed it: it exists there
         if (!d && !out.length && !knownFolder) throw Object.assign(new Error('no such dir'), { name: 'NotFoundError' });
         // Stored modes ride along as `p`; entries without one get the kernel's default.
         await loadModes(C);
         if (modes.size) for (const e of out) { const pm = modes.get((rel ? rel + '/' : '') + e.n); if (pm !== undefined) e.p = pm; }
         if (mtimes.size) for (const e of out) if (!e.d && e.m) e.m = mtimeOf((rel ? rel + '/' : '') + e.n, e.m);   // explicit mtimes (MT_KEY)
+        if (owners.size) for (const e of out) { const v = owners.get((rel ? rel + '/' : '') + e.n); if (v !== undefined) e.o = v; }   // non-root owners (OW_KEY)
+        if (inos.size) for (const e of out) { const v = inos.get((rel ? rel + '/' : '') + e.n); if (v !== undefined) e.i = v; }   // carried by a rename (IN_KEY)
         // Symlinks carry their target (`l`): the file's content. A cloud-only one (no local
         // copy yet) lists as a plain file until it is downloaded.
         if (d) await Promise.all(out.filter((e) => !e.d && isLinkMode(e.p)).map(async (e) => {
@@ -938,6 +1458,8 @@ async function handle(C, op) {
         // Self-heal: an id of THIS channel still open on the path was leaked by a process the
         // kernel lost (it only opens a file it holds no id for).
         for (const e of [...handles.values()]) if (e.C === C && e.rel === rel) closeId(e);
+        // A shared app file the hub does not list does not exist, whatever OPFS still holds.
+        if (sharedDirs && isShared(rel) && !(a1 & 1) && !sharedFiles.has(rel.replace(/^\/+/, '').toLowerCase())) return finish(C, ENOENT, 0);
         // Cloud-only file: fetch the bytes before handing out a handle. Also on
         // create -- opening a dehydrated file for writing must not start from an
         // empty one and silently discard what is in the cloud.
@@ -1007,43 +1529,69 @@ async function handle(C, op) {
       case OP.CLOSE: { const e = handles.get(a0); if (e) closeId(e); return finish(C, 0, 0); }
       case OP.UNLINK: case OP.RMDIR: {       // in: path
         const rel = S(C, td.decode(data.slice(0, a0)));
+        // A shared app (or a file / folder of one): deleted on the team hub, owner only. The
+        // host's page does it and drops the local copy; the result is the hub's answer.
+        if (sharedDirs && isShared(rel)) {
+          const lr = rel.replace(/^\/+/, '');
+          if (lr.toLowerCase() === SHARED) return finish(C, EACCES, 0);
+          const isDir = sharedDirs.has(lr.toLowerCase()), isFile = sharedFiles.has(lr.toLowerCase());
+          if (!isDir && !isFile) return finish(C, ENOENT, 0);
+          if (op === OP.UNLINK && isDir) return finish(C, EISDIR, 0);
+          if (op === OP.RMDIR && isFile) return finish(C, ENOTDIR, 0);
+          if (op === OP.RMDIR && sharedDirs.get(lr.toLowerCase()).size) return finish(C, ENOTEMPTY, 0);
+          letGo(rel);
+          C.phase = 'deleting on the team hub'; C.phaseRel = rel;
+          const p = await askHost(C, 'shared-remove', { rel: lr }, BUDGET_MS - 5000);
+          const r = p && Array.isArray(p.results) && p.results[0];
+          if (!(r && r.ok)) return finish(C, !r ? EIO : r.code === 'ENOENT' ? ENOENT : r.code === 'EPERM' ? EACCES : EIO, 0);
+          sharedForget(rel); markGone(rel);
+          return finish(C, 0, 0);
+        }
         // Deleting used to hydrate first ("removeEntry needs a real entry"), so `rm`
         // on a cloud-only file failed with the DOWNLOAD's error -- ENOENT if there was
         // no token -- and the file stayed in the listing. A delete needs no bytes:
         // drop the local copy if there is one, tombstone the path either way, and let
         // the page propagate the remote delete.
+        await raSettle(rel);
         if (op === OP.UNLINK) {
           letGo(rel);
           // POSIX: unlink() on a directory is EISDIR -- never a silent directory delete
           // (removeEntry would happily remove an EMPTY directory). Probe the type first;
           // a missing file falls through to the NotFoundError -> ENOENT path below.
-          {
-            const { d: ud, name: un } = await parentOf(rel);
-            try { await ud.getFileHandle(un); }
+          // The parent folder may not exist locally at all: a cloud-only file in a folder nothing
+          // was downloaded from yet -- e.g. the first op of a fresh Dropbox-folder kernel, whose
+          // cache folder (C.scope) is only made by its first write or download. parentOf()'s
+          // NotFoundError then means "no local copy", not ENOENT: the cloud listing decides
+          // (before, `rm` of a file `ls` had just listed failed ENOENT and the file stayed).
+          let pd = null;
+          try { pd = await parentOf(rel); }
+          catch (e) { if (!(e && (e.name === 'NotFoundError' || e.name === 'TypeMismatchError'))) throw e; }
+          if (pd) {
+            try { await pd.d.getFileHandle(pd.name); }
             catch (e) { if (e && e.name === 'TypeMismatchError') return finish(C, EISDIR, 0); }
           }
           let hadLocal = false;
-          try { const { d, name } = await parentOf(rel); await d.removeEntry(name, { recursive: false }); hadLocal = true; }
-          catch (e) { if (!(e && e.name === 'NotFoundError')) throw e; }
+          if (pd) {
+            try { await pd.d.removeEntry(pd.name, { recursive: false }); hadLocal = true; }
+            catch (e) { if (!(e && e.name === 'NotFoundError')) throw e; }
+          }
+          const ce = hadLocal || isTomb(rel) ? null : await cloudEntry(C, rel);   // a cloud-only path is still "known"
+          if (ce && ce.kind === 'folder') return finish(C, EISDIR, 0);
           tombs.add(String(rel).replace(/^\/+/, '').toLowerCase());
           markGone(rel);
-          if (!hadLocal) await loadIndex(C);         // so a cloud-only path is still "known"
-          const known = hadLocal || !!idxEntry(rel);
+          const known = hadLocal || !!ce;
           reportRemoved(C, rel);
           await loadModes(C); dropModes(rel);
           return finish(C, known ? 0 : ENOENT, 0);
         }
         const { d, name } = await parentOf(rel);
         await d.removeEntry(name, { recursive: false });
-        // Tombstone the dir AND everything the cloud index still knows under it --
+        // Tombstone the dir, and with it everything the cloud still has under it --
         // otherwise the next listing resurrects the (now deleted) directory populated
         // with cloud-only children, the same lie UNLINK's tombstone already fixes for
         // plain files.
-        await loadIndex(C);
         const lr = String(rel).replace(/^\/+/, '').toLowerCase();
-        tombs.add(lr);
-        for (const k of (idxByPath ? [...idxByPath.keys()] : []))
-          if (k === lr || k.startsWith(lr + '/')) tombs.add(k);
+        tombs.add(lr);   // covers its cloud-only children too (isTomb checks ancestors)
         reportRemoved(C, rel);
         await loadModes(C); dropModes(rel);
         return finish(C, 0, 0);
@@ -1111,6 +1659,7 @@ async function handle(C, op) {
         if (!oldRel || !newRel) return finish(C, EINVAL, 0);
         if (newRel === oldRel) return finish(C, 0, 0);
         if (newRel.startsWith(oldRel + '/')) return finish(C, EINVAL, 0);
+        await raSettle(oldRel); await raSettle(newRel);
         let src;
         try { src = await walkDir(oldRel); }
         catch (e) { return finish(C, e && e.name === 'TypeMismatchError' ? ENOTDIR : ENOENT, 0); }
@@ -1128,6 +1677,12 @@ async function handle(C, op) {
         // Cloud-only files cannot be moved by handle: keep the old answer (EXDEV -> mv copies
         // through the store, downloading them) rather than strand them under the old name.
         if (await cloudOnlyUnder(C, oldRel, tree.files)) return finish(C, EXDEV, 0);
+        await loadModes(C);
+        const carry = [[newRel, inoFor(C, oldRel, true)]];
+        for (const o of tree.dirs) carry.push([newRel + o.slice(oldRel.length), inoFor(C, o, true)]);
+        for (const o of tree.files) carry.push([newRel + o.slice(oldRel.length), inoFor(C, o, false)]);
+        const inosMoved = () => { dropInos(oldRel); dropInos(newRel); carryInos(carry); };
+        raGone.add(relLo(oldRel));             // moving now: queued read-aheads skip the old name
         // ATOMIC where the browser has directory move() (Firefox 151; Chromium 149-153 does not).
         if (!debugNoMove && typeof src.move === 'function') {
           for (const f of tree.files) letGo(f);
@@ -1137,14 +1692,14 @@ async function handle(C, op) {
           if (ok) {
             for (const o of tree.files) movedFile(C, o, newRel + o.slice(oldRel.length));
             for (const k of [...dirCache.keys()]) if (k === oldRel || k.startsWith(oldRel + '/')) dirCache.delete(k);
-            await loadModes(C); moveModes(oldRel, newRel);
+            await loadModes(C); moveModes(oldRel, newRel); inosMoved();
             return finish(C, 0, 0);
           }
         }
         const id = jid();
         const logged = await journalOp((st) => st.put({ id, from: oldRel, to: newRel }, id));
         await moveTree(C, oldRel, newRel); caseClash(C, newRel);
-        await loadModes(C); moveModes(oldRel, newRel);
+        await loadModes(C); moveModes(oldRel, newRel); inosMoved();
         if (logged) await journalOp((st) => st.delete(id));
         return finish(C, 0, 0);
       }
@@ -1208,6 +1763,11 @@ async function handle(C, op) {
         await loadModes(C); setMode(rel, a1);
         return finish(C, 0, 0);
       }
+      case OP.SETOWNER: {                    // in: path, a1 = uid, a2 = gid (0, 0 = root's: forget)
+        const rel = S(C, td.decode(data.slice(0, a0)));
+        await loadModes(C); setOwner(rel, a1, a2);
+        return finish(C, 0, 0);
+      }
       case OP.MKDIR: {                       // in: path
         const mrel = S(C, td.decode(data.slice(0, a0)));
         caseClash(C, mrel);
@@ -1222,6 +1782,7 @@ async function handle(C, op) {
             if (e && e.name === 'TypeMismatchError') return finish(C, EEXIST, 0);
             if (e && e.name === 'NotFoundError') {         // missing: create the rest
               for (let j = i; j < segs.length; j++) md = await md.getDirectoryHandle(segs[j], { create: true });
+              if (C.cf) post(C, { t: 'cf-mkdir', rel: mrel });
               return finish(C, 0, 0);
             }
             throw e;
@@ -1233,6 +1794,8 @@ async function handle(C, op) {
         const [oldRel, newRel] = td.decode(data.slice(0, a0)).split('\0').map((r) => S(C, r));
         letGo(oldRel); letGo(newRel);
         try { await hydrate(C, oldRel); } catch {}   // cannot move bytes that are still in the cloud
+        await loadModes(C); const ino = inoFor(C, oldRel, false);
+        await raSettle(oldRel, true); await raSettle(newRel);   // a read-ahead must not land on either name
         const { d: od, name: on } = await parentOf(oldRel);
         const { d: nd, name: nn } = await parentOf(newRel, 1);
         const oh = await od.getFileHandle(on);
@@ -1262,6 +1825,7 @@ async function handle(C, op) {
         bump(oldRel); bump(newRel);
         reportChange(C, newRel); reportRemoved(C, oldRel);
         await loadModes(C); moveModes(oldRel, newRel);
+        dropInos(oldRel); dropInos(newRel); carryInos([[newRel, ino]]);
         return finish(C, 0, 0);
       }
       case OP.FSYNC: {                       // durability barrier on an open handle
@@ -1347,17 +1911,12 @@ async function localTree(d, rel, out) {    // every local file/dir under d (rel-
 }
 // Index-only (cloud, not downloaded) files under rel: they cannot be moved by handle.
 async function cloudOnlyUnder(C, rel, localFiles) {
-  if (!haveIndex()) return 0;
-  const ix = await loadIndex(C), lo = rel.toLowerCase(), local = new Set(localFiles.map((f) => f.toLowerCase()));
+  if (!lsHost) await loadIndex(C);
+  if (!haveIndex(C)) return 0;
+  const all = await lsTree(C, rel), local = new Set(localFiles.map((f) => f.toLowerCase()));
+  if (!all) return 0;
   let n = 0;
-  for (const [dk, kids] of ix) {
-    if (dk !== lo && !dk.startsWith(lo + '/')) continue;
-    for (const [lname, kid] of kids) {
-      if (kid.e.kind === 'folder') continue;
-      const kr = (dk ? dk + '/' : '') + lname;
-      if (!local.has(kr) && !isTomb(kr)) n++;
-    }
-  }
+  for (const [kr, e] of all) if (e.kind !== 'folder' && !local.has(kr) && !isTomb(kr)) n++;
   return n;
 }
 // Bookkeeping after a file moved from o to n (by any means): ids and private copies follow
@@ -1461,20 +2020,25 @@ self.onmessage = async (ev) => {
   // initial 'sab' message and re-sendable at any time (an access token lives ~4h;
   // the app refreshes it and pushes the new config). The host sends it before each run,
   // so the channel's degraded-mode notes may be said again.
-  if (m.t === 'cloud') { setCloud(m.provider); if (C) C.noted.clear(); else if (m.ch === undefined) for (const c of chans.values()) c.noted.clear(); return; }
-  // The host's copy of the cloud index (see pushedIdx). null = it has none: fall back to IndexedDB.
+  if (m.t === 'cloud') { setCloud(m.provider, m.dehydrated, m.ls); if (C) C.noted.clear(); else if (m.ch === undefined) for (const c of chans.values()) c.noted.clear(); return; }
+  // An older host's copy of its cloud index (see lsHost). null = it has none: IndexedDB.
   if (m.t === 'cloud-index') {
     pushedIdx = (m.index && typeof m.index === 'object') ? m.index : undefined;
-    dropIndex();
+    if (!lsHost) dropIndex();
     return;
   }
+
   // Test hook (tests/walios/e2e-bridge-stall.mjs, via the host's 'walios-debug-stall'): a
   // request whose path contains this substring never settles, standing in for the
   // unexplained stalls seen in prod. Off unless a test sets it.
   if (m.t === 'share-store') { shareStore = !!m.on; return; }
+  if (m.t === 'shared-index') { setShared(m.files); return; }   // the team hub's apps (see setShared)
+  if (m.t === 'cf-rev') { if (m.rel && cfRevs.get(relLo(m.rel)) === 'local') cfRevs.set(relLo(m.rel), String(m.rev || '')); return; }
+  if (m.t === 'host-res') { const w = hostWaits.get(m.id); if (w) w(m.payload); return; }
   if (m.t === 'dl-budget') { dlBudget = m.budget || null; return; }
   if (m.t === 'debug-eio') { debugEio = m.rel ? String(m.rel) : ''; return; }
   if (m.t === 'debug-nomove') { debugNoMove = !!m.on; return; }
+  if (m.t === 'debug-hostwaits') { debugHostWaits = m.rel ? { rel: String(m.rel), n: m.n | 0, ms: +m.ms || 1000, sleep: !!m.sleep } : null; if (m.budgetMs > 0) BUDGET_MS = m.budgetMs | 0; return; }
   if (m.t === 'debug-stall') { debugStall = m.rel ? String(m.rel) : ''; if (m.budgetMs > 0) BUDGET_MS = m.budgetMs | 0; return; }
   // Fire the pending change batch NOW instead of waiting out the 250ms debounce,
   // then ack. The walios() tool sends this on the guest's exit so every write is
@@ -1502,7 +2066,7 @@ self.onmessage = async (ev) => {
   if (m.dlBudget !== undefined) dlBudget = m.dlBudget || null;
   const id = m.ch === undefined ? 0 : m.ch;
   const old = chans.get(id); if (old) { old.closed = true; closeChannelIds(old); if (old.locks) { for (const l of old.locks.values()) l.release(); old.locks.clear(); } }
-  const ch = mkChan(id, String(m.scope || '').replace(/^\/+|\/+$/g, ''));
+  const ch = mkChan(id, String(m.scope || '').replace(/^\/+|\/+$/g, ''), m.cf);
   chans.set(id, ch);
   // No SharedArrayBuffer on the page (no cross-origin isolation): the kernel runs its
   // in-process engine and talks to this worker over a MessagePort instead (see

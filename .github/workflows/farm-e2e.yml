@@ -7,15 +7,14 @@ on:
   #   { "tag": "farm-...", "busybox": "runtimes-...", "python": "runtimes-...", "perl": "runtimes-...", "lua": "runtimes-...", "shards": 8 }
   # (each runtime release holds only what that run rebuilt, so each runtime names its own)
   push:
-    branches: [main]
+    branches: [ab/xfce]
     paths: ['farm/e2e/request.json']
-  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: farm-e2e
+  group: farm-e2e-ab-xfce
   cancel-in-progress: true
 
 jobs:
@@ -96,6 +95,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+        kernel: [kernel-main, kernel]
     env:
       GH_TOKEN: ${{ github.token }}
       REQ: ${{ needs.plan.outputs.req }}
@@ -121,7 +121,7 @@ jobs:
           get "$(T perl)" dl/rt perl.wasm perllib.tar.gz
           get "$(T lua)" dl/rt lua.wasm
           cp browser/rootfs.tar.gz browser/pylib.tar.gz dl/rt/
-          cp browser/wali-worker.js browser/wali-proc-worker.js browser/opfs-worker.js dl/kernel/
+          cp farm/e2e/${{ matrix.kernel }}/*.js dl/kernel/
           ls -la dl/rt dl/kernel; ls dl/farm | wc -l
       - uses: actions/download-artifact@v4
         continue-on-error: true
@@ -131,11 +131,21 @@ jobs:
           N=$(node -e "console.log(JSON.parse(process.env.REQ).shards || 8)")
           ONLY=$(node -e "console.log(JSON.parse(process.env.REQ).only || '')")
           node farm/e2e/run.mjs --farm dl/farm --rt dl/rt --kernel dl/kernel --catalog farm/ci/catalog.txt ${ONLY:+--only "$ONLY"} \
-            --shard ${{ matrix.shard }}/$N --out e2e-${{ matrix.shard }}.json \
+            --shard ${{ matrix.shard }}/$N --out e2e-${{ matrix.kernel }}-${{ matrix.shard }}.json \
             --fetch "https://github.com/${{ github.repository }}/releases/download/$(node -e "console.log(JSON.parse(process.env.REQ).tag)")"
+      # One annotation per shard with its failing packages: annotations are readable without a
+      # token while the run is going, so a poller can spot a regression before the merge.
+      - name: Failures (annotation)
+        if: always()
+        run: |
+          F=e2e-${{ matrix.kernel }}-${{ matrix.shard }}.json
+          [ -f "$F" ] && node -e '
+            const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).results, fail = [], n = Object.keys(r).length;
+            for (const [p, row] of Object.entries(r)) if (Object.entries(row).some(([k, v]) => Array.isArray(v) && v[0] === "fail")) fail.push(p);
+            console.log(`::notice title=e2e ${process.argv[2]} ${process.argv[3]}::cases=${n} fail=${fail.sort().join(",")}`);' "$F" "${{ matrix.kernel }}" "${{ matrix.shard }}" || echo "::notice title=e2e ${{ matrix.kernel }} ${{ matrix.shard }}::no result file"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'e2e-${{ matrix.shard }}', path: 'e2e-${{ matrix.shard }}.json', if-no-files-found: ignore, retention-days: 14 }
+        with: { name: 'e2e-${{ matrix.kernel }}-${{ matrix.shard }}', path: 'e2e-${{ matrix.kernel }}-${{ matrix.shard }}.json', if-no-files-found: ignore, retention-days: 14 }
 
   merge:
     needs: [plan, shard]
@@ -148,12 +158,15 @@ jobs:
       - uses: actions/checkout@v4
         with: { sparse-checkout: farm }
       - uses: actions/download-artifact@v4
-        with: { pattern: 'e2e-*', path: res, merge-multiple: true }
-      - name: Merge + publish
+        with: { pattern: 'e2e-kernel-main-*', path: res-main, merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'e2e-kernel-[0-9]*', path: res-branch, merge-multiple: true }
+      - name: Merge + publish (A/B, own release; the farm release is untouched)
         run: |
           TAG=$(node -e "console.log(JSON.parse(process.env.REQ).tag)")
           curl -fsSL --retry 5 --retry-delay 5 -o index.json "https://github.com/${{ github.repository }}/releases/download/$TAG/index.json"
-          node farm/e2e/merge.mjs res index.json farm/ci/catalog.txt e2e.json | tee summary.txt
-          { echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          # (the upload is one API call; when the hour's API quota is spent, retry for up to 10 min)
-          for t in $(seq 1 20); do gh release upload "$TAG" --clobber e2e.json && break; sleep 30; done
+          node farm/e2e/merge.mjs res-main index.json farm/ci/catalog.txt e2e-main.json | tee summary-main.txt
+          node farm/e2e/merge.mjs res-branch index.json farm/ci/catalog.txt e2e-branch.json | tee summary-branch.txt
+          { echo '```'; echo MAIN; cat summary-main.txt; echo BRANCH; cat summary-branch.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          R=e2e-ab-xfce-${{ github.run_number }}
+          gh release create "$R" --prerelease --target ab/xfce --title "$R" --notes "farm e2e A/B on $TAG: main's kernel vs branch ab/xfce's kernel" e2e-main.json e2e-branch.json summary-main.txt summary-branch.txt
