@@ -5,6 +5,7 @@
 // long enough to be translated; flags are read back with pushf and folded into a hash.
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 static uint64_t s = 0x9E3779B97F4A7C15ull;
 static uint64_t rnd(void) {
@@ -104,6 +105,64 @@ static void reps(uint64_t r) {
   for (k = 0; k < sizeof(buf); k += 8) mix(*(uint64_t *)(buf + k));
 }
 
+// byte ALU/test/mov (incl. ah..bh, which stay interpreted), movsx/movzx, imul,
+// shifts, inc/dec, and SSE scalar double/float: moves, add/sub/mul/div, cvtsi2sd,
+// xorpd/andpd, unpcklpd, movq; checked bit-exactly
+#define B8(op)                                                                  \
+  static void b8_##op(uint64_t x, uint64_t y) {                                \
+    uint64_t f, a = x, c = y;                                                  \
+    asm volatile(#op "b %b2,%b0\n\tpushfq\n\tpopq %1" : "+q"(a), "=r"(f) : "q"(c) : "cc"); \
+    mix(a), mix(f & FL);                                                       \
+    a = x;                                                                     \
+    asm volatile(#op "b $0x5a,%b0\n\tpushfq\n\tpopq %1" : "+q"(a), "=r"(f) : : "cc"); \
+    mix(a), mix(f & FL);                                                       \
+    a = x;                                                                     \
+    asm volatile(#op "b %%ah,%b0\n\tpushfq\n\tpopq %1" : "+a"(a), "=r"(f) : : "cc"); \
+    mix(a), mix(f & FL);                                                       \
+  }
+B8(add) B8(sub) B8(and) B8(or) B8(xor) B8(cmp) B8(test)
+__attribute__((noinline)) static uint64_t ints(uint64_t x, uint64_t y) {
+  volatile uint8_t mb[4] = {(uint8_t)x, (uint8_t)y, 0x80, 0x7f};
+  volatile int16_t mw = (int16_t)y;
+  uint64_t r = 0, f;
+  int64_t sx = (int8_t)mb[(x >> 3) & 3] + (int16_t)mw + (int8_t)x;
+  r += sx * (int64_t)y;              // imul
+  r += (uint32_t)x * (uint32_t)(y | 1) * 77u;
+  r ^= (x << (y & 63)) ^ (x >> 13) ^ (uint64_t)((int64_t)x >> 7) ^ ((uint32_t)x >> 5);
+  r ^= (uint64_t)((int32_t)x >> 9) ^ ((uint32_t)y << 3);
+  mb[y & 3] += (uint8_t)x;           // byte memory ops
+  mb[x & 3] = mb[(y >> 2) & 3];
+  r += mb[0] | mb[1] << 8 | mb[2] << 16 | (uint64_t)mb[3] << 24;
+  asm volatile("incq %0\n\tpushfq\n\tpopq %1" : "+r"(x), "=r"(f) : : "cc");
+  mix(f & FL);
+  asm volatile("decl %k0\n\tpushfq\n\tpopq %1" : "+r"(y), "=r"(f) : : "cc");
+  mix(f & FL);
+  return r + x + y;
+}
+static double dv[64];
+static float fv[64];
+__attribute__((noinline)) static uint64_t fp(uint64_t x, uint64_t y) {
+  int k;
+  double a = (double)(int64_t)x / 1e9, b = (double)(int32_t)y, c = 0;
+  float fa = (float)(int32_t)x, fb = (float)(int64_t)y * 1e-6f, fc = 0;
+  uint64_t u;
+  for (k = 0; k < 64; ++k) {
+    dv[k] = a * k - b / (k + 1) + dv[(k * 7) & 63] * 0.5;
+    fv[k] = fa / (k + 1) + fb * k - fv[(k * 5) & 63];
+    c += -dv[k] + __builtin_fabs(dv[(k + 3) & 63]);
+    fc += fv[k] * fb;
+  }
+  memcpy(&u, &c, 8), mix(u);
+  { uint32_t w; memcpy(&w, &fc, 4); mix(w); }
+  return (uint64_t)(int64_t)(c * 1e-3);
+}
+typedef uint64_t (*fn_t)(uint64_t, uint64_t);
+__attribute__((noinline)) static uint64_t vla(uint64_t n) {  // leave
+  volatile uint64_t a[(n & 15) + 1];
+  a[0] = n, a[n & 15] = n * 3;
+  return a[0] + a[n & 15];
+}
+
 __attribute__((noinline)) static uint64_t fib(uint64_t n) {  // call/ret/push/pop
   return n < 2 ? n : fib(n - 1) + fib(n - 2);
 }
@@ -123,6 +182,17 @@ int main(void) {
   for (i = 0; i < 3000; ++i) {
     reps(rnd());
     if (!(i % 1000)) printf("rep %d %016llx\n", i, (unsigned long long)h);
+  }
+  {
+    static volatile fn_t tab[2] = {ints, fp};  // indirect calls through memory
+    for (i = 0; i < 20000; ++i) {
+      uint64_t x = pick(), y = pick();
+#define CALLB(op) b8_##op(x, y);
+      ALL(CALLB)
+      mix(tab[i & 1](x, y));
+      mix(vla(x));
+      if (!(i % 5000)) printf("mix %d %016llx\n", i, (unsigned long long)h);
+    }
   }
   printf("fib %llu\n", (unsigned long long)fib(24));
   printf("alu end %016llx\n", (unsigned long long)h);

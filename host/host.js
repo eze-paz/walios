@@ -1614,7 +1614,7 @@ class Process {
       const bytes = new Uint8Array(this.memory.buffer, p >>> 0, len >>> 0).slice();
       const X = this.inst.exports, t = X.__indirect_function_table;
       const x = new WebAssembly.Instance(new WebAssembly.Module(bytes),
-        { e: { m: this.memory, o: X.walijit_op, l: X.walijit_load, s: X.walijit_store, c: X.walijit_stash } }).exports;
+        { e: { m: this.memory, o: X.walijit_op, l: X.walijit_load, s: X.walijit_store, c: X.walijit_stash, f: X.walijit_touch } }).exports;
       for (let i = 0; i < n; i++) t.set(base + i, x[i]);
       this._jitN = (this._jitN || 0) + n;
       this._jitMods = (this._jitMods || 0) + 1;
