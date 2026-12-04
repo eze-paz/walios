@@ -1,0 +1,46 @@
+# Spike: command-speed A/B of kernel variants on quiet machines (the owner's PC was too loaded).
+#   KTR  = main's kernel + timing probes (mk-ktr.py)
+#   KRC  = KTR + worker reuse fixed (wait for the guest's 'exit' message before deciding)
+#   KRC2 = KRC + fork children never take a reused worker
+# Three runners (matrix rep), each runs all kernels in one page, interleaved.
+name: cmd-speed-ab
+on:
+  push:
+    branches: [spike/cmd-speed]
+    paths: ['.github/workflows/cmd-speed-ab.yml', 'bench/cmd-speed/**']
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: cmd-speed-ab, cancel-in-progress: true }
+jobs:
+  ab:
+    strategy: { fail-fast: false, matrix: { rep: [1, 2, 3] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install Playwright + Chromium
+        run: npm i playwright && npx playwright install --with-deps chromium
+      - name: Kernels
+        run: |
+          mkdir -p kb
+          for f in wali-worker.js wali-proc-worker.js opfs-worker.js wisp-worker.js; do git show origin/main:kernel/$f > kb/$f; done
+          python3 -I bench/cmd-speed/mk-ktr.py kb KTR
+          python3 -I bench/cmd-speed/mk-krc.py KTR KRC
+          python3 -I bench/cmd-speed/mk-krc2.py KRC KRC2
+          md5sum kb/* KTR/wali-worker.js KRC/wali-worker.js KRC2/wali-worker.js
+          nproc; free -m
+      - name: Rig root (the app's walios/ = this repo's browser/)
+        run: |
+          mkdir -p rigroot/modules && cp browser/walios-backend.js rigroot/modules/ && ln -s "$PWD/browser" rigroot/walios
+      - name: A/B
+        env:
+          RIG_ROOT: rigroot
+          KERNELS: KTR=${{ github.workspace }}/KTR,KRC=${{ github.workspace }}/KRC,KRC2=${{ github.workspace }}/KRC2
+          TRIALS: '7'
+        run: node bench/cmd-speed/ab-k.mjs 2>&1 | tee ab-${{ matrix.rep }}.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ab-${{ matrix.rep }}, path: ab-*.txt }
