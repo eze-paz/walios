@@ -7,7 +7,12 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const { startRig } = await import(pathToFileURL(path.join(here, 'lib-kernel-rig.mjs')).href);
 const kernels = Object.fromEntries((process.env.KERNELS || '').split(',').map((kv) => kv.split('=')));
 const ids = Object.keys(kernels);
-const rig = await startRig({ kernels });
+// BUSYBOX="ID=/path/busybox.wasm,...": that kernel id gets this busybox
+const BUSYBOX = Object.fromEntries((process.env.BUSYBOX || '').split(',').filter(Boolean).map((kv) => kv.split('=')));
+const fs = await import('node:fs');
+const route = (rel, req, res, h) => { const km = /^k\/([A-Za-z0-9_-]+)\/busybox\.wasm/.exec(rel); if (!km || !BUSYBOX[km[1]]) return false;
+  res.writeHead(200, { ...h, 'content-type': 'application/wasm' }); fs.createReadStream(BUSYBOX[km[1]]).pipe(res); return true; };
+const rig = await startRig({ kernels, route });
 const run = async (id, c) => { const r = await rig.call('run', id, c, 280000); if (r.code !== 0) console.log('  !!', id, r.code, c.slice(0, 60), (r.err || '').slice(-200)); return r; };
 const loop = (n, b) => `i=0; while [ $i -lt ${n} ]; do ${b}; i=$((i+1)); done`;
 const W = [['( : )', loop(30, '( : )'), 30], ['/bin/true', loop(30, '/bin/true'), 30], ['basename /a/b', loop(30, 'basename /a/b >/dev/null'), 30],
