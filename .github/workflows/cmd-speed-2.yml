@@ -1,8 +1,10 @@
-# Spike, round 2 (quiet machines):
-#   profile-nofork: fork/exec profile (KTR2 = main's kernel + kernel and guest-worker probes) and
-#                   busybox base vs NOFORK (bb-nofork run 47312122448), interleaved; NOFORK correctness
-#   fsm:            a real git fsmonitor for /root (KFSM = main's kernel + change journal,
-#                   /proc/walios-fsmonitor/<token>) on a 2000-file repo, vs default and a fake hook
+# Spike, round 3 (quiet machines). Kernels, all from main's kernel/:
+#   KTR2 = + kernel and guest-worker timing probes (mk-ktr.py, mk-ktr2.py)
+#   KPC  = KTR2 + per-module cache of Module.imports/exports/customSections (mk-kpc.py)
+#   KWK  = KPC + reaping wakes wait4 before posting SIGCHLD (mk-kwk.py)
+# set=fixes:  T vs PC vs WK, plus a shell output check (CHECK=1)
+# set=nofork: busybox base vs NOFORK (bb-nofork run 47312122448), both on KWK
+# (round 2's fsm job: run 47319456839.)
 # git: the deployed git-2.45.3-w4.wasm is not in this repo; the farm's git.wasm stands in (same for every side).
 name: cmd-speed-2
 on:
@@ -17,10 +19,11 @@ concurrency:
   group: cmd-speed-2
   cancel-in-progress: true
 jobs:
-  profile-nofork:
+  ab:
     strategy:
       fail-fast: false
       matrix:
+        set: [fixes, nofork]
         rep: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -42,64 +45,34 @@ jobs:
       - name: git for the rig
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download farm-2026-12-02-138 -R "$GITHUB_REPOSITORY" -p git.wasm -D /tmp/g && cp /tmp/g/git.wasm browser/git-2.45.3-w4.wasm && ls -la bb browser/git-2.45.3-w4.wasm
+        run: gh release download farm-2026-12-02-138 -R "$GITHUB_REPOSITORY" -p git.wasm -D /tmp/g && cp /tmp/g/git.wasm browser/git-2.45.3-w4.wasm
       - name: Kernels
         run: |
           mkdir -p kb
           for f in wali-worker.js wali-proc-worker.js opfs-worker.js wisp-worker.js; do git show origin/main:kernel/$f > kb/$f; done
           python3 -I bench/cmd-speed/mk-ktr.py kb KTR
           python3 -I bench/cmd-speed/mk-ktr2.py KTR KTR2
+          python3 -I bench/cmd-speed/mk-kpc.py KTR2 KPC
+          python3 -I bench/cmd-speed/mk-kwk.py KPC KWK
           mkdir -p rigroot/modules && cp browser/walios-backend.js rigroot/modules/ && ln -s "$PWD/browser" rigroot/walios
-      - name: Profile + busybox base vs NOFORK
+      - name: A/B (fixes)
+        if: matrix.set == 'fixes'
         env:
           RIG_ROOT: rigroot
-          KERNELS: BASE=${{ github.workspace }}/KTR2,NOFORK=${{ github.workspace }}/KTR2
+          KERNELS: T=${{ github.workspace }}/KTR2,PC=${{ github.workspace }}/KPC,WK=${{ github.workspace }}/KWK
+          TRIALS: '7'
+          CHECK: '1'
+        run: node bench/cmd-speed/ab-k.mjs 2>&1 | tee out-${{ matrix.set }}-${{ matrix.rep }}.txt
+      - name: A/B (nofork)
+        if: matrix.set == 'nofork'
+        env:
+          RIG_ROOT: rigroot
+          KERNELS: BASE=${{ github.workspace }}/KWK,NOFORK=${{ github.workspace }}/KWK
           BUSYBOX: BASE=${{ github.workspace }}/bb/busybox-base.wasm,NOFORK=${{ github.workspace }}/bb/busybox-nofork.wasm
           TRIALS: '7'
-        run: node bench/cmd-speed/ab-k.mjs 2>&1 | tee out-pn-${{ matrix.rep }}.txt
-      - name: NOFORK correctness
-        if: matrix.rep == 1
-        env:
-          RIG_ROOT: rigroot
-        run: node bench/cmd-speed/nofork-check.mjs "$PWD/KTR2" "$PWD/bb/busybox-base.wasm" "$PWD/bb/busybox-nofork.wasm" 2>&1 | tee out-nfc.txt
+        run: node bench/cmd-speed/ab-k.mjs 2>&1 | tee out-${{ matrix.set }}-${{ matrix.rep }}.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pn-${{ matrix.rep }}
-          path: out-*.txt
-  fsm:
-    strategy:
-      fail-fast: false
-      matrix:
-        rep: [1, 2]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Install Playwright + Chromium
-        run: npm i playwright && npx playwright install --with-deps chromium
-      - name: git for the rig
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release download farm-2026-12-02-138 -R "$GITHUB_REPOSITORY" -p git.wasm -D /tmp/g && cp /tmp/g/git.wasm browser/git-2.45.3-w4.wasm
-      - name: Kernel
-        run: |
-          mkdir -p kb
-          for f in wali-worker.js wali-proc-worker.js opfs-worker.js wisp-worker.js; do git show origin/main:kernel/$f > kb/$f; done
-          python3 -I bench/cmd-speed/mk-kfsm.py kb KFSM
-          mkdir -p rigroot/modules && cp browser/walios-backend.js rigroot/modules/ && ln -s "$PWD/browser" rigroot/walios
-      - name: fsmonitor on /root, 2000 files
-        env:
-          RIG_ROOT: rigroot
-          NF: '2000'
-        run: node bench/cmd-speed/fsm-real.mjs "$PWD/KFSM" 2>&1 | tee out-fsm-${{ matrix.rep }}.txt
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: fsm-${{ matrix.rep }}
+          name: out-${{ matrix.set }}-${{ matrix.rep }}
           path: out-*.txt

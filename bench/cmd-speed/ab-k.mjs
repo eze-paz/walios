@@ -24,6 +24,18 @@ const W = [['( : )', loop(30, '( : )'), 30], ['/bin/true', loop(30, '/bin/true')
 const T = +(process.env.TRIALS || 7);
 try {
   for (const id of ids) { await rig.call('boot', id, { opfs: true, base: `/k/${id}/` }); await run(id, 'true'); await run(id, 'git --version >/dev/null'); }
+  // CHECK=1: the same shell cases on every kernel; output and exit code must match the first's
+  if (process.env.CHECK) {
+    const CASES = ["trap 'echo chld' CHLD; sleep 0 & wait; echo rc=$?", '(exit 3); echo $?; false | true; echo $?; x=$(sh -c "exit 5"); echo $?',
+      'for i in 1 2 3; do (exit $i) & done; wait; echo all; (exit 7) & wait $!; echo $?', 'sh -c "kill -TERM \\$\\$"; echo $?; timeout 1 sleep 5; echo $?',
+      "trap 'n=$((n+1))' CHLD; n=0; for i in 1 2 3 4 5; do /bin/true; done; sleep 0; echo ok", 'sleep 1 & p=$!; kill $p; wait $p; echo $?; jobs; echo end',
+      'i=0; while [ $i -lt 50 ]; do ( : ); /bin/true; x=$(echo y); i=$((i+1)); done; echo $i $x', 'echo a | cat | cat | wc -c; seq 3 | while read l; do echo L$l; done'];
+    let bad = 0;
+    for (const c of CASES) { const r = {}; for (const id of ids) r[id] = await rig.call('run', id, c, 60000);
+      for (const id of ids.slice(1)) if (r[id].code !== r[ids[0]].code || r[id].out !== r[ids[0]].out) { bad++; console.log('CHECK DIFF', id, JSON.stringify(c), '\n  ' + ids[0], r[ids[0]].code, JSON.stringify(r[ids[0]].out), '\n  ' + id, r[id].code, JSON.stringify(r[id].out)); }
+      console.log('check', JSON.stringify(c.slice(0, 60)), ids.map((id) => r[id].code + ':' + JSON.stringify(r[id].out.slice(0, 40))).join(' | ')); }
+    console.log('CHECK ' + (bad ? bad + ' differences' : 'all same'));
+  }
   const res = {};
   for (let t = 0; t < T; t++) for (const [n, c, k] of W) {
     const order = ids.slice(t % ids.length).concat(ids.slice(0, t % ids.length));
