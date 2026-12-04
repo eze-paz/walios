@@ -382,6 +382,12 @@ class Process {
   syncShm() { for (const [base, at] of this.shmAt) this.syncShmOne(base, at); }
   retire() {                         // process is gone: unregister + disarm timers
     if (this._jitN && process.env.WALI_JIT_STATS) process.stderr.write(`[walijit] pid ${this.pid}: ${this._jitN} blocks in ${this._jitMods} modules (${((this._jitBytes || 0) / 1e6).toFixed(1)} MB), ${(this._jitMs || 0).toFixed(0)} ms compiling, ${this._jitErr || 0} failed\n`);
+    if (this._jst && process.env.WALI_JIT_STATS) {   // -DBLINK_JITSTATS counters (blockcache.h JitStat)
+      const J = this._jst, g = (k) => J.get(k) || 0, top = (b) => [...J].filter(([k]) => k >= b && k < b + 0x1000)
+        .sort((x, y) => y[1] - x[1]).slice(0, 25).map(([k, v]) => `${(k - b).toString(16)}:${v}`).join(' ');
+      process.stderr.write(`[walijit] pid ${this.pid}: dispatch ${g(0)} jitrun ${g(1)} blockrun ${g(2)} interp-insns ${g(3)} icache-resets ${g(4)} tlb-resets ${g(5)} block-builds ${g(6)}\n`
+        + `[walijit]   interpreted ops: ${top(0x1000)}\n[walijit]   fallback ops: ${top(0x2000)}\n`);
+    }
     try { fs.unlinkSync(path.join(require('os').tmpdir(), `wali_env_${process.pid}_${this.pid}`)); } catch {} // env files accumulate otherwise
     for (const [base, m] of this.maps) this.msyncMap(base, m);            // flush shared file mappings
     try { this.syncShm(); } catch {}                                      // flush shm
@@ -1652,6 +1658,7 @@ class Process {
         (extra.walijit = extra.walijit || {})[im.name] =
           im.name === 'reserve' ? (count) => S.jitReserve(count)
           : im.name === 'compile' ? (p, len, n, base) => S.jitCompile(p, len, n, base)
+          : im.name === 'stat' ? (k, v) => { const J = S._jst || (S._jst = new Map()); J.set(k, (J.get(k) || 0) + Number(v)); }
           : () => -1;
         continue;
       }

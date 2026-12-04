@@ -85,6 +85,25 @@ static uint64_t pick(void) {  // operands with interesting edges
   }
 }
 
+// rep movs/stos of 1/2/4/8-byte elements: page-crossing, overlapping, zero counts
+static unsigned char buf[3 * 4096] __attribute__((aligned(4096)));
+static void reps(uint64_t r) {
+  uint64_t c = r % 513, d = (r >> 10) % 8192, s = (r >> 24) % 8192, v = r * 3, k;
+  unsigned char *D = buf + d, *S = buf + s;
+  switch ((r >> 40) & 7) {
+    case 0: asm volatile("rep movsq" : "+D"(D), "+S"(S), "+c"(c) : : "memory"); break;
+    case 1: asm volatile("rep movsl" : "+D"(D), "+S"(S), "+c"(c) : : "memory"); break;
+    case 2: asm volatile("rep movsw" : "+D"(D), "+S"(S), "+c"(c) : : "memory"); break;
+    case 3: asm volatile("rep movsb" : "+D"(D), "+S"(S), "+c"(c) : : "memory"); break;
+    case 4: asm volatile("rep stosq" : "+D"(D), "+c"(c) : "a"(v) : "memory"); break;
+    case 5: asm volatile("rep stosl" : "+D"(D), "+c"(c) : "a"(v) : "memory"); break;
+    case 6: asm volatile("rep stosw" : "+D"(D), "+c"(c) : "a"(v) : "memory"); break;
+    default: asm volatile("rep stosb" : "+D"(D), "+c"(c) : "a"(v) : "memory"); break;
+  }
+  mix(D - buf), mix(S - buf), mix(c);
+  for (k = 0; k < sizeof(buf); k += 8) mix(*(uint64_t *)(buf + k));
+}
+
 __attribute__((noinline)) static uint64_t fib(uint64_t n) {  // call/ret/push/pop
   return n < 2 ? n : fib(n - 1) + fib(n - 2);
 }
@@ -99,6 +118,11 @@ int main(void) {
     i32_add(x), i32_sub(x), i32_and(x), i32_or(x), i32_xor(x), i32_cmp(x);
     jcc(x, y), jcc(y, x), jcc(x, x);
     if (!(i % 5000)) printf("alu %d %016llx\n", i, (unsigned long long)h);
+  }
+  for (i = 0; i < (int)sizeof(buf); ++i) buf[i] = i * 7;
+  for (i = 0; i < 3000; ++i) {
+    reps(rnd());
+    if (!(i % 1000)) printf("rep %d %016llx\n", i, (unsigned long long)h);
   }
   printf("fib %llu\n", (unsigned long long)fib(24));
   printf("alu end %016llx\n", (unsigned long long)h);
