@@ -23,11 +23,19 @@ _nsconf() {
 		NETSURF_USE_DUKTAPE=NO NETSURF_USE_HARU_PDF=NO NETSURF_USE_GRESOURCE=NO \
 		NETSURF_USE_INLINE_PIXBUF=NO NETSURF_USE_WEBP=NO NETSURF_USE_JPEGXL=NO \
 		NETSURF_USE_RSVG=NO NETSURF_USE_VIDEO=NO NETSURF_USE_LIBICONV_PLUG=NO \
-		NETSURF_GTK_MAJOR=3 WARNFLAGS=-w
+		NETSURF_GTK_MAJOR=3 WARNFLAGS=-w PKG_CONFIG="$srcdir"/nspkgconfig
 }
 
 prepare() {
 	default_prepare
+	# A static GTK's .pc chain carries at-spi2's -DG_LOG_DOMAIN=atspi (unquoted): every
+	# GTK-including file then fails on g_assert_*. NetSurf defines no domain of its own.
+	cat > "$srcdir"/nspkgconfig <<-'EOS'
+	#!/bin/sh
+	out=$(pkg-config "$@") || exit $?
+	echo "$out" | sed -e 's/-DG_LOG_DOMAIN=[^ ]*//g'
+	EOS
+	chmod +x "$srcdir"/nspkgconfig
 	sed 's:-Werror::' -i "$builddir"/libsvgtiny/Makefile
 	# every library Makefile: no -Werror (newer clang warnings would stop the build)
 	find "$builddir" -name 'Makefile*' -exec sed -i 's/-Werror\b//g' {} +
