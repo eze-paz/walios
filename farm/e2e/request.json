@@ -5,7 +5,7 @@
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
     "shards": 12,
-    "note": "A/B 11: served kernel (walios main 044a306) vs storage/phase1 b417c6e (opfs-worker only: every op walks through the directory-handle cache, open reuses hydrate lookup; the farm does not mount /root, so expected 0 differences)",
+    "note": "A/B 12: walios main 19b75ca kernel vs fix/shebang-nul 3438a62 (wali-worker only: '#!' is checked before the NUL test; a non-script, non-wasm binary is ENOEXEC instead of being handed to busybox). Expected: 0 differences, or only packages that exec a binary file by path",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",
