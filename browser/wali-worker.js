@@ -1590,7 +1590,7 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('wali-proc-worker.js?v=tfork6');
+      const w = new Worker('wali-proc-worker.js?v=tfork7');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
@@ -1632,7 +1632,7 @@ function takeRecycled(modKey) {
   recycleBytes -= e.memBytes || 0;
   return e;
 }
-function offerRecycled(modKey, w, memory, ctl) {   // ctl: the worker's control block, reused with it
+function offerRecycled(modKey, w, memory) {
   let bytes = 0; try { bytes = memory ? memory.buffer.byteLength : 0; } catch (_) {}
   const snap = pristineSnap.get(modKey);
   if (bytes > (snap ? snap.length : 0) + (128 << 20)) { try { w.terminate(); } catch (_) {} return; }
@@ -1648,7 +1648,7 @@ function offerRecycled(modKey, w, memory, ctl) {   // ctl: the worker's control 
   let q = recycled.get(modKey);
   if (!q) { q = []; recycled.set(modKey, q); }
   while (q.length >= RECYCLE_MAX) { const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} }
-  q.push({ w, ctl, memory, memBytes: bytes });
+  q.push({ w, memory, memBytes: bytes });
   recycleBytes += bytes;
 }
 function dropSpareAny() {                 // free ONE pinned spare (worker + its memory)
@@ -6820,15 +6820,15 @@ class Process {
   // runInWorker so the OOM retry path can boot a fresh worker without duplicating it.
   async _bootProcWorker(mod, plan, bulk, spare, st, recw) {
     this._bulk = bulk;
-    const ctl = (spare || recw) ? (spare ? spare.ctl : recw.ctl) : new SharedArrayBuffer(KCTL.BYTES);
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork6');
+    const ctl = spare ? spare.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block (offerRecycled keeps none)
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork7');
     this.procWorker = w;
-    // A spare's own promise: its resolver is spare.settle (installed just below), so a fresh
-    // promise here would never resolve and the process would hang before main.
-    const ready = spare ? spare.ready : new Promise((res) => { this._procReady = res; });
-    // The spare may not have seen its own 'ready' yet, and installing this process's
-    // onmessage below replaces the handler that was waiting for it -- so route it here.
-    if (spare) this._procReady = spare.settle;
+    // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
+    // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
+    // Everything else (cold boot, reincarnation) gets a fresh promise.
+    let ready;
+    if (spare) { ready = spare.ready; this._procReady = spare.settle; }
+    else ready = new Promise((res) => { this._procReady = res; });
     if (recw) w.postMessage({ t: 'reincarnate', ctl, names: plan.names, sigs: plan.sigv, bulk, globals: pristineGlobals.get(this.modKey) || {} });
     this._ctl = ctl;
     w.onmessage = (ev) => {
@@ -6840,7 +6840,7 @@ class Process {
       if (m.t === 'warn') { post('[host] ' + m.s + '\n', 2); return; }
       if (m.t === 'trap') { st.trap = true; post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
       if (m.t === 'node-thread') { this.nodeThreadRoute(m, this.pid); return; }
-      if (m.t === 'exit') { st.exit = m.code; st.dl = m.dl; st.exitSelf = true; }
+      if (m.t === 'exit') { st.exit = m.code; st.dl = m.dl; st.exitSelf = true; }   // the guest itself said it is done: its worker is idle
     };
     if (NODE_STUB_RE.test(this.modKey)) this._nodeMain = w;
     w.onerror = (ev) => { if (this._restoreAck) { this._restoreAck({ t: 'restore-failed', error: 'worker failed: ' + (ev.message || ev) }); return; }   // (before the guest ran: start cold)
@@ -7042,7 +7042,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork6');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork7');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
@@ -7407,9 +7407,11 @@ class Process {
       post(`[host] pid ${this.pid} died before main: ${WALI_FAIL[code] || 'wali startup code ' + code}\n`, 2);
     }
     try { w.__waliMemBytes = this.memory ? this.memory.buffer.byteLength : 0; } catch (_) {}
-    // Only a worker that reported its own exit is idle: one ended by a signal (the kernel ends
-    // it without its cooperation) may still sit in Atomics.wait and never see 'reincarnate'.
-    if (st.exit !== null && st.exitSelf && !st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256) offerRecycled(this.modKey, w, this.memory, ctl);
+    // Only a worker whose guest posted its own 'exit' is idle and reusable. One ended from
+    // outside -- groupExit (killall at a tool deadline, the OOM killer, a thread's exit_group)
+    // -- is already terminated, or may still sit in Atomics.wait: reused, the next process of
+    // this module never got 'ready' and hung until its own deadline.
+    if (st.exitSelf && !st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256) offerRecycled(this.modKey, w, this.memory);
     else { try { w.terminate(); } catch (_) {} }
     return { code: exitByte(code) };
   }

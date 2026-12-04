@@ -141,6 +141,7 @@
       <div class="chip"><span class="k">Uptime</span><span class="v" id="s-up">00:00</span></div>
     </div>
     <a id="ghlink" href="https://github.com/eze-paz/walios" title="source, README, how it works" style="margin-left:8px;font:500 11px/1 var(--mono);color:var(--dim);text-decoration:none;border:1px solid var(--line);border-radius:9px;padding:9px 10px">GitHub ↗</a>
+    <a id="deskbtn" href="desktop.html" title="XFCE desktop in this tab (experimental, ~195 MB first start)" style="margin-left:8px;font:500 11px/1 var(--mono);color:var(--mint);text-decoration:none;border:1px solid var(--line);border-radius:9px;padding:9px 10px">Desktop ↗</a>
     <button id="pkgbtn"><span class="plus">＋</span> packages</button>
   </div>
   <div id="screen"><div id="term"></div></div>
@@ -160,7 +161,7 @@
 self.WALIOS_PKG_BASE = "https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-03/";
 self.WALIOS_NODE_BASE = new URL('walios-node-poc/', document.baseURI).pathname;
 </script>
-<script src="walios-backend.js?v=vfs43-sig"></script>
+<script src="walios-backend.js?v=vfs47-exitself"></script>
 <script src="xterm.js"></script>
 <script src="xterm-addon-fit.js"></script>
 <!-- Cross-origin isolation shim. The worker-per-process engine needs SharedArrayBuffer,

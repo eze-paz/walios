@@ -234,7 +234,7 @@ self.onmessage = async (ev) => {
       const PT = globalThis.__waliosPlatformTimers || globalThis;
       try {
         await runToCompletion(runNode.rt || { pending }, {
-          quietMs: 120, stuckMs: 120000,
+          quietMs: 120, stuckMs: Infinity,   // node runs until its loop is empty; a stuck one is ended by a signal (timeout/kill), as on Linux
           onWarn: (s) => self.postMessage({ t: 'warn', s }),
           sleep: (ms) => new Promise((r) => PT.setTimeout(r, ms)),
           isDead: () => finished || Atomics.load(i32, 0) === ST_DIE,
@@ -268,7 +268,14 @@ function finishProcess(code) {
   Atomics.store(i32, 0, ST_DONE);
   Atomics.notify(i32, 0);
   self.postMessage({ t: 'exit', code });
-  try { self.close(); } catch (_) {}
+  // Not self.close() right here: Chrome drops what this worker posted but had not yet flushed
+  // -- the {kind:'exit'} to the parent thread and the {t:'exit'} above went missing, so a
+  // Worker's 'exit' never fired (test-worker-console-listeners: one of ten hung). The kernel
+  // terminates this worker when {t:'exit'} arrives; the close is only the fallback.
+  // A main process closes at once, as before: lingering, its node loop (sockets, timers) kept
+  // running after the exit and stalled the next processes' network (desktop e2e).
+  if (threadMode) { const PT = globalThis.__waliosPlatformTimers || globalThis; PT.setTimeout(() => { try { self.close(); } catch (_) {} }, 2000); }
+  else { try { self.close(); } catch (_) {} }
 }
 Object.defineProperty(globalThis, '__waliosOnProcExit', { value: (code) => finishProcess(code), writable: true, configurable: true, enumerable: false });
 self.addEventListener('error', (ev) => {

@@ -1,0 +1,130 @@
+{
+ "programs": {
+  "Xvfb": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-11-27-102/xorg-server.wasm",
+  "xkbcomp": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-11-27-91-b/xkbcomp.wasm",
+  "xsetroot": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-11-27-102/xsetroot.wasm",
+  "xdo": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-11-29-124/xdo.wasm"
+ },
+ "tars": [
+  {
+   "name": "xkeyboard-config",
+   "ver": "2.49",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-11-27-91-b/xkeyboard-config.mod.tar.gz",
+   "size": 2958087
+  },
+  {
+   "name": "font-misc-misc",
+   "ver": "1.1.3",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-11-27-91/font-misc-misc.mod.tar.gz",
+   "size": 3695967
+  },
+  {
+   "name": "font-cursor-misc",
+   "ver": "1.0.4",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-11-27-91/font-cursor-misc.mod.tar.gz",
+   "size": 5520
+  },
+  {
+   "name": "font-dejavu",
+   "ver": "2.37",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-11-27-91/font-dejavu.mod.tar.gz",
+   "size": 5424170
+  },
+  {
+   "name": "dbus",
+   "ver": "1.16.4",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-03-157/dbus.pkg.tar.gz",
+   "size": 1615262
+  },
+  {
+   "name": "xfconf",
+   "ver": "4.20.0",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-03-157/xfconf.pkg.tar.gz",
+   "size": 1623450
+  },
+  {
+   "name": "xfwm4",
+   "ver": "4.20.0",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-03-158/xfwm4.pkg.tar.gz",
+   "size": 27240228
+  },
+  {
+   "name": "xfce4-panel",
+   "ver": "4.20.8",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-03-168/xfce4-panel.pkg.tar.gz",
+   "size": 12747071
+  },
+  {
+   "name": "adwaita-icon-theme",
+   "ver": "51.0",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-03-157/adwaita-icon-theme.mod.tar.gz",
+   "size": 5425827
+  },
+  {
+   "name": "hicolor-icon-theme",
+   "ver": "0.18",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-03-158/hicolor-icon-theme.mod.tar.gz",
+   "size": 14400
+  },
+  {
+   "name": "xfdesktop",
+   "ver": "4.20.2",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-03-159/xfdesktop.pkg.tar.gz",
+   "size": 15059426
+  },
+  {
+   "name": "thunar",
+   "ver": "4.20.8",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-03-159/thunar.pkg.tar.gz",
+   "size": 11074483
+  },
+  {
+   "name": "xfce4-settings",
+   "ver": "4.20.5",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-03-161/xfce4-settings.pkg.tar.gz",
+   "size": 59851680
+  },
+  {
+   "name": "exo",
+   "ver": "4.20.0",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-03-163/exo.pkg.tar.gz",
+   "size": 10797102
+  },
+  {
+   "name": "xfce4-terminal",
+   "ver": "1.2.0",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-03-169/xfce4-terminal.pkg.tar.gz",
+   "size": 10034835
+  },
+  {
+   "name": "mousepad",
+   "ver": "0.6.5",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-04-170/mousepad.pkg.tar.gz",
+   "size": 7271511
+  },
+  {
+   "name": "ristretto",
+   "ver": "0.13.4",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-03-168/ristretto.pkg.tar.gz",
+   "size": 6417650
+  },
+  {
+   "name": "atril",
+   "ver": "1.28.7",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-03-166/atril.pkg.tar.gz",
+   "size": 6511298
+  },
+  {
+   "name": "xfce4-taskmanager",
+   "ver": "1.6.0",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-03-165/xfce4-taskmanager.pkg.tar.gz",
+   "size": 5529196
+  },
+  {
+   "name": "netsurf",
+   "ver": "3.11",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-04-185/netsurf.pkg.tar.gz",
+   "size": 11791059
+  }
+ ]
+}
