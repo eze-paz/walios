@@ -487,7 +487,7 @@ function protectedDelete(S, p) {
   }
   return true;
 }
-const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20, SETOWNER: 21 };
+const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20, SETOWNER: 21, APPEND: 22 };
 // ---- bridges without SharedArrayBuffer (in-process engine) ----
 // The OPFS and WISP workers answer over a MessagePort here (sandpie-worker.js wires
 // one when the page has no SAB; the 'opfs-port' / 'wisp-port' messages). The VFS and
@@ -554,7 +554,7 @@ function portBridge(port, name, fireAndForget, probes) {
       // Now a failed reply is remembered per open file: the next write/truncate/close on that
       // file returns the error (close() reporting a deferred write error is what Linux does on
       // network filesystems), and the guest's stderr gets one loud line at once.
-      const handleOp = name === 'opfs' && (op === OFS.WRITE || op === OFS.TRUNC || op === OFS.CLOSE);
+      const handleOp = name === 'opfs' && (op === OFS.WRITE || op === OFS.APPEND || op === OFS.TRUNC || op === OFS.CLOSE);
       if (handleOp && ffErr.has(a0)) { const e = ffErr.get(a0); ffErr.delete(a0); return { res: e, aux: 0, data: EMPTY_U8 }; }
       send(op, a0, a1, a2, bytes).then((m) => {
         const r = m.res | 0;
@@ -601,7 +601,7 @@ function ffFailed(op, a0, r) {
   if (ffWarned.has(key)) return; ffWarned.add(key);
   post('[host] ' + what + ' ' + (where || 'the workspace') + ' FAILED (' + (ERRNO_NAME[r] || ('errno ' + (-r))) + '): the data was NOT saved\n', 2);
 }
-const OPFS_FF = { [OFS.WRITE]: (a0, a1, a2) => a2, [OFS.TRUNC]: 0, [OFS.CLOSE]: 0, [OFS.UNLINK]: 0, [OFS.MKDIR]: 0,
+const OPFS_FF = { [OFS.WRITE]: (a0, a1, a2) => a2, [OFS.APPEND]: (a0, a1, a2) => a2, [OFS.TRUNC]: 0, [OFS.CLOSE]: 0, [OFS.UNLINK]: 0, [OFS.MKDIR]: 0,
                   [OFS.RMDIR]: 0, [OFS.RENAME]: 0, [OFS.RELEASE]: 0, [OFS.SETMODE]: 0, [OFS.UNLOCK]: 0, [OFS.SETOWNER]: 0 };
 // ---- modes for OPFS-backed files ------------------------------------------
 // OPFS has no modes. The bridge (opfs-worker.js) keeps a sidecar of the ones the
@@ -670,8 +670,9 @@ function wbFlush(f) {                     // -> 0, or the failure (negative errn
   try {
     for (let done = 0; done < data.length;) {
       const chunk = Math.min(data.length - done, br.max);
-      const r = call(OFS.WRITE, b.id, b.pos + done, chunk, data.subarray(done, done + chunk));
-      if (r.res < 0) { f.wbErr = r.res; ffFailed(OFS.WRITE, b.id, r.res); return r.res; }
+      const r = b.app ? call(OFS.APPEND, b.id, 0, chunk, data.subarray(done, done + chunk)) : call(OFS.WRITE, b.id, b.pos + done, chunk, data.subarray(done, done + chunk));
+      if (r.res < 0) { f.wbErr = r.res; ffFailed(b.app ? OFS.APPEND : OFS.WRITE, b.id, r.res); return r.res; }
+      if (b.app) { const end = auxBig(r); if (end > f.size) f.size = end; }
       if (r.res === 0) { f.wbErr = -E.IO; return f.wbErr; }
       done += r.res;
     }
@@ -1434,7 +1435,9 @@ function sparseRead(f, pos, n) {
 function sparseTrunc(f, n) {
   for (const i of [...f.pages.keys()]) { if (i * PAGE_SZ >= n) f.pages.delete(i); else if ((i + 1) * PAGE_SZ > n) f.pages.get(i).fill(0, n - i * PAGE_SZ); }
 }
-function fileWrite(f, pos, bytes) {
+// app: an O_APPEND write. On the OPFS bridge it goes at the file's real end (OFS.APPEND), which
+// another kernel may have moved; pos (this kernel's f.size) is only a guess there.
+function fileWrite(f, pos, bytes, app) {
   if (f.br !== undefined) {
     fileIoError = 0;
     { const late = wbTake(f); if (late < 0) { fileIoError = ioErrno(late); return 0; } }   // an earlier held write failed
@@ -1444,10 +1447,10 @@ function fileWrite(f, pos, bytes) {
     // -- `echo x >> f` exits 1 -- and only a stream of writes is held (see write-behind above).
     if (bytes.length < WB_MAX && f.wbOk === id) {
       const b = f.wb;
-      if (b && b.id === id && pos === b.pos + b.len && b.len + bytes.length <= WB_MAX) { b.parts.push(bytes.slice()); b.len += bytes.length; }
+      if (b && b.id === id && !!b.app === !!app && (app || pos === b.pos + b.len) && b.len + bytes.length <= WB_MAX) { b.parts.push(bytes.slice()); b.len += bytes.length; }
       else {
         if (b) { const e = wbFlush(f); if (e < 0) { f.wbErr = 0; fileIoError = ioErrno(e); return 0; } }
-        f.wb = { id, pos, len: bytes.length, parts: [bytes.slice()] }; wbFiles.add(f);
+        f.wb = { id, pos, len: bytes.length, parts: [bytes.slice()], app: !!app }; wbFiles.add(f);
       }
       if (!wbTimer) wbTimer = setTimeout(() => { wbTimer = 0; wbFlushAll(); }, WB_IDLE_MS);
       f.size = Math.max(f.size, pos + bytes.length); f.mtimeMs = f.ctimeMs = Date.now(); f.ownWrite = true;
@@ -1456,10 +1459,11 @@ function fileWrite(f, pos, bytes) {
     let done = 0;
     while (done < bytes.length) {
       const chunk = Math.min(bytes.length - done, br.max);
-      const r = br.call(OFS.WRITE, id, pos + done, chunk, bytes.subarray(done, done + chunk));
+      const r = app ? br.call(OFS.APPEND, id, 0, chunk, bytes.subarray(done, done + chunk)) : br.call(OFS.WRITE, id, pos + done, chunk, bytes.subarray(done, done + chunk));
       if (r.res < 0) { if (!done) fileIoError = ioErrno(r.res); break; }   // was: a silent 0-byte write
       if (r.res === 0) break;
       done += r.res;
+      if (app) { const end = auxBig(r); if (end > pos + done) pos = end - done; }   // the real end (0 from the port bridge: answered before it ran)
     }
     // (No 'settle to OPFS lastModified' afterwards: a stat that changes with no write in between
     // breaks git -- rm/checkout compare stat data WITHOUT re-reading content, so `git add f &&
@@ -5042,7 +5046,7 @@ class Process {
         if (h.sock) { const br = initWisp(); const r = br.call(br.OP.SEND, h.sock.id, a[2], 0, S.u8.slice(a[1], a[1] + a[2])); return BigInt(r.res); }
         if (!h.file) return err(E.BADF);
         if (S.cred.euid !== 0) killPriv(h.file);
-        const w = fileWrite(h.file, h.append ? h.file.size : h.off.v, S.u8.slice(a[1], a[1] + a[2])); { const ie = ioFailed(); if (ie) return err(ie); } h.off.v += w; return BigInt(w);
+        const w = fileWrite(h.file, h.append ? h.file.size : h.off.v, S.u8.slice(a[1], a[1] + a[2]), h.append); { const ie = ioFailed(); if (ie) return err(ie); } if (h.append) h.off.v = h.file.size; else h.off.v += w; return BigInt(w);
       }
       case 'writev': {
         { const h = S.fds.get(a[0]); if (h && h.fusedev) {   // one reply, gathered from the iovecs (libfuse writes header + payload); iovAt keeps it correct for LP64 Go daemons (rclone) too
