@@ -5,7 +5,7 @@
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
     "shards": 12,
-    "note": "kernel A/B: main vs farm/xfce merged with main (signal fix, epoll ET, TIOCPKT, close_range, inotify, spare-spawn hangs) (rerun with pylib)",
+    "note": "kernel A/B #2: kernel/ flavor (served by sandpie): main 017422d vs merge 711bf9a",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",

@@ -1,4 +1,5 @@
 // One walios process, running on its own thread.
+Error.stackTraceLimit = 40;   // traps: enough frames to see past libc (free -> get_meta -> a_crash)
 //
 // This is the guest half of the worker-per-process model. The kernel (wali-worker.js)
 // keeps every syscall implementation, the VFS, the process table and the ptys; this file
@@ -128,6 +129,28 @@ function waliFfiImports(exp, jspi) {
 
 const dlHandles = [];
 let forkState = 'none', forkRet = 0n, asyncifyBuf = 0;
+// The vfork protocol (a binary without Asyncify: fork() is wali-musl's macro, the child branch
+// runs in place and execve/_exit answer CHILD_DONE, which longjmps back to the fork site) shares
+// the parent's memory with the child branch, so a child that wrote to its stack frame -- glib's
+// gspawn closes its ends of the report pipes with close_and_invalidate(&fd), which sets the
+// PARENT's variable to -1 -- left the parent reading fd -1 (EBADF: "Failed to read from child
+// pipe", every GIO app launch: xfdesktop, exo-open, Open With). Linux's fork gives the parent its
+// own copy, so here the calling thread's stack (stack pointer at fork .. stack top) is saved at
+// fork and put back when the child branch ends. Main thread only (a thread's stack top is not
+// known here); jmp_bufs are static in libc and wasm SJLJ uses only a frame slot's ADDRESS.
+let mainStackTop = 0;
+const vforkStacks = [];
+const CHILD_DONE_SYS = new Set(['SYS_execve', 'SYS_execveat', 'SYS_exit', 'SYS_exit_group']);
+function vforkSave() {
+  const spg = inst && inst.exports.__stack_pointer; if (!spg || !mainStackTop) return null;
+  const lo = spg.value >>> 0, mem = inst.exports.memory || gMemory;
+  if (!(lo < mainStackTop) || mainStackTop - lo > (16 << 20) || mainStackTop > mem.buffer.byteLength) return null;
+  return { lo, bytes: new Uint8Array(mem.buffer, lo, mainStackTop - lo).slice() };
+}
+function vforkRestore() {
+  const sv = vforkStacks.pop(); if (!sv) return;
+  new Uint8Array((inst.exports.memory || gMemory).buffer, sv.lo, sv.bytes.length).set(sv.bytes);
+}
 
 // wali.__stackhop: a deep recursion continues on a FRESH stack. A browser gives a thread about
 // 1 MB of native stack (a worker less than a page), Linux gives a process 8 MB; git fast-import
@@ -528,6 +551,10 @@ self.onmessage = async (ev) => {
       }
       if (nm === '__proc_exit') {
         imports[mod][nm] = (code) => { hostCall(idx, [code]); throw (hopThrown = new ProcExit(Number(code) & 0xff)); };
+      } else if (sig === 1 && (nm === 'SYS_fork' || nm === 'SYS_vfork')) {
+        imports[mod][nm] = (...a) => { const sv = vforkSave(); const r = hostCall(idx, a); if (r > 0n) vforkStacks.push(sv); return r; };
+      } else if (sig === 1 && CHILD_DONE_SYS.has(nm)) {
+        imports[mod][nm] = (...a) => { const r = hostCall(idx, a); if (r === 0x7e57n && vforkStacks.length) vforkRestore(); return r; };
       } else if (sig === 1) {
         imports[mod][nm] = (...a) => hostCall(idx, a);
       } else {
@@ -722,6 +749,7 @@ function driveThread(entry, tid, startArg) { drive({ entry, tid, startArg }); }
 // worker runs a thread (or a child forked from one): enter through its entry, not _start.
 function drive(thread) {
   let code = 0;
+  mainStackTop = !thread && forkState !== 'rewinding' && inst.exports.__stack_pointer ? inst.exports.__stack_pointer.value >>> 0 : 0;
   cpuGo();
   try {
     for (;;) {
@@ -761,7 +789,7 @@ function drive(thread) {
     }
   } catch (e) {
     if (e instanceof ProcExit) code = e.code;
-    else { code = 139; self.postMessage({ t: 'trap', error: errText(e).slice(0, 400) }); }
+    else { code = 139; self.postMessage({ t: 'trap', error: errText(e).slice(0, 4000) }); }
   }
   finish(code);
 }
