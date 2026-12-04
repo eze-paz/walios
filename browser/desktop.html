@@ -193,21 +193,29 @@ if (!crossOriginIsolated && 'serviceWorker' in navigator && !/[?&]noisolation\b/
       worker = new Worker('wali-worker.js?v=' + KERNEL_V);
       self.__desktopWorker = worker;
       let lineBuf = '';
+      const onText = (s) => {
+        log(s);
+        lineBuf += s; let k;
+        while ((k = lineBuf.indexOf('\n')) >= 0) {
+          const line = lineBuf.slice(0, k); lineBuf = lineBuf.slice(k + 1);
+          if (line.startsWith('__STAGE ')) stage(line.slice(8).replace(/^./, (c) => c.toUpperCase()) + '…');
+          else if (line === '__XREADY') connect();
+        }
+      };
+      // The host channel terminal.html uses: `apk add`, `apk search` (the shared package
+      // index) and the other /dev/hostcall ops the guest's tools send.
+      const pkgIdx = WB.pkgIndex('./', WB.manifest(WB.BUSYBOX));
+      const chan = WB.hostChannel({ worker, onScreen: onText, pkgs: pkgIdx });
       worker.onmessage = (ev) => {
         const m = ev.data;
-        if (m.t === 'out') {
-          log(m.s);
-          lineBuf += m.s; let k;
-          while ((k = lineBuf.indexOf('\n')) >= 0) {
-            const line = lineBuf.slice(0, k); lineBuf = lineBuf.slice(k + 1);
-            if (line.startsWith('__STAGE ')) stage(line.slice(8).replace(/^./, (c) => c.toUpperCase()) + '…');
-            else if (line === '__XREADY') connect();
-          }
-        } else if (m.t === 'exit') { stage('walios exited (' + m.code + ')'); }
+        if (m.t === 'tar-mounted') { chan.mounted(m); return; }
+        if (m.t === 'hostcall') { chan.hostcall(m); return; }
+        if (m.t === 'out') { if (m.fd === 1) chan.feed(m.s); else onText(m.s); }
+        else if (m.t === 'exit') { stage('walios exited (' + m.code + ')'); }
       };
       const manifest = {};
       for (const [prog, url] of Object.entries(list.programs)) manifest[prog] = url + '?v=' + ASSET_V;
-      const msg = await WB.runMessage({ kind: 'terminal', base: './', fallback: false, busybox: WB.BUSYBOX, rpc: false, autostart: false,
+      const msg = await WB.runMessage({ kind: 'terminal', base: './', fallback: false, busybox: WB.BUSYBOX, pkgs: pkgIdx, autostart: false,
         manifest,
         tars: list.tars.map((p) => [p.url + '?v=' + ASSET_V, '/']).concat([['desktop-demo.tar.gz?v=2', '/']]),
         env: { WALIOS_DESKTOP: '1', PS1: 'walios:$PWD# ' },   // the terminal's shell inherits it (runMessage leaves it empty without a pty)
