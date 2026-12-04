@@ -31,6 +31,9 @@ build() {
 
 package() {
 	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+	# upstream's default colour scheme is 'none' (no syntax colours): walios ships tango
+	sed -i "/<key name=\"color-scheme\"/{n;s/'none'/'tango'/;}" "$pkgdir"/usr/share/glib-2.0/schemas/org.xfce.mousepad.gschema.xml
+	grep -A1 'name="color-scheme"' "$pkgdir"/usr/share/glib-2.0/schemas/org.xfce.mousepad.gschema.xml >&2
 	. "${FARM_CI_DIR:?}"/glib-tools.sh && walios_schemas "$pkgdir" "$pkgname" || return 1
 	local o="${WALI_OVERLAY:-${OVERLAY:-/nonexistent}}"
 	if [ -d "$o/usr/share/gtksourceview-4" ]; then cp -r "$o/usr/share/gtksourceview-4" "$pkgdir/usr/share/"
