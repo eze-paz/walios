@@ -9,7 +9,7 @@ const CHILD_DONE = 0x7e57n;
 try { self.addEventListener('unhandledrejection', (e) => { try { self.postMessage({ t: 'out', fd: 2, s: '[host] UNHANDLED: ' + ((e.reason && e.reason.stack) || e.reason) + '\n' }); } catch {} }); } catch {}
 // (NXIO: open("/dev/tty") with no controlling terminal -- it was missing, so err(undefined)
 // trapped every program that probes /dev/tty first: bash in the in-process engine.)
-const E = { PERM:1, NOENT:2, SRCH:3, INTR:4, IO:5, NXIO:6, BADF:9, CHILD:10, AGAIN:11, NOMEM:12, ACCES:13, EXIST:17, XDEV:18, NOTDIR:20, ISDIR:21, INVAL:22, NOTTY:25, SPIPE:29, PIPE:32, NOSPC:28, NOSYS:38, NOTEMPTY:39,
+const E = { PERM:1, NOENT:2, SRCH:3, INTR:4, IO:5, NXIO:6, BADF:9, CHILD:10, AGAIN:11, NOMEM:12, ACCES:13, EXIST:17, XDEV:18, NOTDIR:20, ISDIR:21, INVAL:22, NOEXEC:8, NOTTY:25, SPIPE:29, PIPE:32, NOSPC:28, NOSYS:38, NOTEMPTY:39,
             ADDRINUSE:98, ADDRNOTAVAIL:99, CONNREFUSED:111, TIMEDOUT:110 };
 
 // LOOPBACK TCP, entirely inside this kernel.
@@ -7249,7 +7249,7 @@ class Process {
         // The await let other threads run and they move curTid, which is what fds keys
         // on (see the execve handler for what that cost the last time).
         this.curTid = tid;
-        if (!target || target.eacces) { reply(BigInt(-(target ? E.ACCES : E.NOENT))); continue; }
+        if (!target || target.eacces || target.enoexec) { reply(BigInt(-execErrno(target))); continue; }
         let childFds;
         try { childFds = spawnFdTable(this.fds, spec); }
         catch (e) { reply(BigInt(-(e && e.badf ? E.BADF : E.INVAL))); continue; }
@@ -7293,7 +7293,7 @@ class Process {
         // is: with a sideband thread busy during index-pack's spawn, the vfork child's exec
         // was taken for the parent's and git fetch turned into index-pack.
         this.curTid = tid;
-        if (!target || target.eacces) { reply(BigInt(-(target ? E.ACCES : E.NOENT))); continue; }
+        if (!target || target.eacces || target.enoexec) { reply(BigInt(-execErrno(target))); continue; }
         const fdsnap = execDropCloexec(this.fds);
         if (this.inChild()) {
           // vfork protocol (see sys 'fork'): the guest is in the child branch, so this
@@ -7708,7 +7708,7 @@ class Process {
     try { path = this.cstr(a0); av = this.rPtrArray(a1); ev = a2 ? this.rPtrArray(a2) : []; } catch (_) {}
     if (STRACE) stracePost(`[strace ${this.pid}${this.inChild() ? '>' + this.childStack[this.childStack.length - 1].pid : ''}] execve(${JSON.stringify(path)}) ...\n`, 2);
     const target = await resolveExec(path, av, this.cwd.p, this.modKey, 0);
-    if (!target || target.eacces) return err(target ? E.ACCES : E.NOENT);
+    if (!target || target.eacces || target.enoexec) return err(execErrno(target));
     const fdsnap = execDropCloexec(this.fds);
     if (this.inChild()) {
       // vfork protocol (see sys 'fork'): the guest is in the child branch, so this execve
@@ -7742,7 +7742,7 @@ class Process {
       for (let k = 0; k < (a4 & 0xffff); k++) spec.push([this.r32(a3 + k * 8), this.r32(a3 + k * 8 + 4)]);
     } catch (_) { return err(E.INVAL); }
     const target = await resolveExec(path, av, this.cwd.p, this.modKey, 0);
-    if (!target || target.eacces) return err(target ? E.ACCES : E.NOENT);
+    if (!target || target.eacces || target.enoexec) return err(execErrno(target));
     let childFds;
     try { childFds = spawnFdTable(this.fds, spec); }
     catch (e) { return err(e && e.badf ? E.BADF : E.INVAL); }
@@ -7886,7 +7886,6 @@ function scriptExecRewrite(p, argv, cwd, given) {
   if (!f || f.sym !== undefined || f.data === undefined && f.br === undefined) return null;
   const head = f.br !== undefined ? fileRead(f, 0, 256) : f.data.subarray(0, Math.min(256, f.size));
   if (head.length >= 4 && head[0] === 0 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d) return null; // wasm
-  if (head.includes(0)) return null; // binary data â€” not a script
   if (head.length >= 2 && head[0] === 0x23 && head[1] === 0x21) { // '#!'
     let nl = head.indexOf(0x0a); if (nl < 0) nl = head.length;
     const line = td.decode(head.subarray(2, nl)).trim();
@@ -7896,6 +7895,10 @@ function scriptExecRewrite(p, argv, cwd, given) {
     const arg = sp < 0 ? '' : line.slice(sp + 1).trim();
     return { path: interp, argv: [interp.split('/').pop(), ...(arg ? [arg] : []), name, ...argv.slice(1)] };
   }
+  // Not a script and not wasm: a binary this kernel cannot run (an ELF, say) is ENOEXEC, as on
+  // Linux. The NUL test comes AFTER the '#!' check: Linux runs any file that starts with '#!',
+  // whatever bytes follow (a git fsmonitor hook that prints a NUL was turned away here).
+  if (head.includes(0)) return { enoexec: true };
   if (f.mode & 0o111) return { path: '/bin/sh', argv: ['sh', name, ...argv.slice(1)] }; // ENOEXEC fallback
   return null;
 }
@@ -7967,6 +7970,8 @@ function vfsWasmKey(p, cwd) {
   }
   return key;
 }
+// resolveExec's refusals as an errno: null = ENOENT, {eacces} = EACCES, {enoexec} = ENOEXEC
+const execErrno = (t) => (!t ? E.NOENT : t.eacces ? E.ACCES : E.NOEXEC);
 async function resolveExec(p, argv, cwd, selfKey, depth) {
   let given = p;   // the name a "#!" interpreter receives: the path as execve got it (Linux)
   if (resolveModuleKey(p, selfKey)) {
@@ -7991,6 +7996,7 @@ async function resolveExec(p, argv, cwd, selfKey, depth) {
   }
   if (!resolveModuleKey(p, selfKey) && (depth || 0) < 4) {
     const sc = scriptExecRewrite(p, argv, cwd, given);
+    if (sc && sc.enoexec) return sc;
     if (sc) return resolveExec(sc.path, sc.argv, cwd, selfKey, (depth || 0) + 1);
   }
   let key = resolveExecKey(p, cwd, selfKey);
@@ -8475,7 +8481,7 @@ function startProcess(target, envp, fdTable, cwd, cred, asPid, umask) {
 
 async function runProgramInWorker(p, argv, envp, fdTable, cwd, selfKey, cred, asPid) {
   const target = await resolveExec(p, argv, cwd, selfKey, 0);
-  if (!target || target.eacces) return null;
+  if (!target || target.eacces || target.enoexec) return null;
   return await startProcess(target, envp, fdTable, cwd, cred, asPid);
 }
 
