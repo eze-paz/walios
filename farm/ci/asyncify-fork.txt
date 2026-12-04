@@ -16,3 +16,8 @@ openssh
 # xterm: forks its shell and sets up the pty, tty and environment in the child before exec;
 # built without either fork, its fork() was ENOSYS and xterm exited 1 with no window
 xterm
+# vte (xfce4-terminal): SpawnOperation::prepare forks, sets up the pty/session/fds in the child and
+# execs; with the fork macro a failed step ran the child's g_free(workbuf) in the parent's memory and
+# the parent then freed it again (trap in free). vte3 needs the flag for its spawn.cc (static lib).
+vte3
+xfce4-terminal

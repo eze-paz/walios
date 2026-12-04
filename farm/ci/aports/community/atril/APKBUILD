@@ -1,0 +1,59 @@
+# walios farm override of Alpine's community/atril: static, PDF only.
+# - Backends are GModules: the PDF backend is linked into atril and ev_module_load() calls its
+#   register_atril_backend() directly (the .atril-backend info file still selects it).
+# - mate-desktop is used only for MateImageMenuItem: that one widget is built from mate-desktop's
+#   source here and handed to configure through SHELL_CORE_CFLAGS/LIBS (no libmate-desktop).
+# - no help (itstool), keyring, dbus daemon, caja, thumbnailer, previewer, synctex, other formats.
+pkgname=atril
+pkgver=1.28.7
+_mdver=1.28.2
+pkgrel=0
+pkgdesc="MATE document viewer (PDF)"
+url="https://github.com/mate-desktop/atril"
+arch="all"
+license="GPL-2.0-or-later"
+options="!check"
+makedepends="gtk+3.0-dev libice-dev libsm-dev libxml2-dev poppler-dev zlib-dev"
+_glibver=2.90.2
+source="https://github.com/mate-desktop/atril/releases/download/v$pkgver/atril-$pkgver.tar.xz
+	https://github.com/mate-desktop/mate-desktop/releases/download/v$_mdver/mate-desktop-$_mdver.tar.xz
+	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
+
+prepare() {
+	default_prepare
+	sed -i '/^G_DEFINE_TYPE (EvModule, ev_module, G_TYPE_TYPE_MODULE)$/i GType register_atril_backend (GTypeModule *module);' libdocument/ev-module.c
+	sed -i 's|^        module->library = g_module_open (module->path, 0);|        module->type = register_atril_backend (gmodule); return module->type != 0; /* walios: static PDF backend */|' libdocument/ev-module.c
+	sed -i 's|^        g_module_close (module->library);$|        if (module->library) g_module_close (module->library);|' libdocument/ev-module.c
+	grep -n "register_atril_backend\|g_module_close" libdocument/ev-module.c >&2
+	sed -i 's/^\tproperties shell help /\tproperties shell /' Makefile.in
+	grep -n "^SUBDIRS" -A2 Makefile.in >&2
+}
+
+build() {
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
+	glib_cxx_config "$srcdir/glibcfg" || return 1
+	local pc="${PKG_CONFIG:-pkg-config}" m="$srcdir/mimi"
+	mkdir -p "$m/inc/libmate-desktop"
+	cp "$srcdir/mate-desktop-$_mdver"/libmate-desktop/mate-image-menu-item.[ch] "$m"/
+	cp "$m/mate-image-menu-item.h" "$m/inc/libmate-desktop/"
+	echo '#define GETTEXT_PACKAGE "atril"' > "$m/config.h"
+	${CC:-cc} $CFLAGS -I"$m" $($pc --cflags gtk+-3.0) -c "$m/mate-image-menu-item.c" -o "$m/mimi.o" || return 1
+	${AR:-ar} rcs "$m/libmimi.a" "$m/mimi.o" || return 1
+	export SHELL_CORE_CFLAGS="$($pc --cflags libxml-2.0 gtk+-3.0 gio-2.0 gthread-2.0 x11) -I$m/inc"
+	export SHELL_CORE_LIBS="$m/libmimi.a $($pc --libs libxml-2.0 gtk+-3.0 gio-2.0 gthread-2.0 x11)"
+	export CXXFLAGS="$CXXFLAGS -include $srcdir/glibcfg/glibconfig.h"
+	ITSTOOL=true XMLLINT=true ./configure --build=$CBUILD --host=$CHOST --prefix=/usr --sysconfdir=/etc 		--libexecdir=/usr/lib --localstatedir=/var --enable-static --disable-shared --disable-nls 		--without-keyring --without-gtk-unix-print --disable-dbus --disable-caja --disable-thumbnailer 		--disable-previewer --disable-introspection --disable-synctex --enable-pdf --disable-ps 		--disable-tiff --disable-djvu --disable-dvi --disable-t1lib --disable-pixbuf --disable-comics 		--disable-xps --disable-epub --disable-tests --disable-schemas-compile || { tail -40 config.log >&2; return 1; }
+	make atril_LDADD='$(top_builddir)/cut-n-paste/zoom-control/libephyzoom.la $(top_builddir)/cut-n-paste/toolbar-editor/libtoolbareditor.la $(top_builddir)/cut-n-paste/smclient/libegg/libegg.la $(top_builddir)/properties/libevproperties.la $(top_builddir)/libview/libatrilview.la $(top_builddir)/libmisc/libevmisc.la $(top_builddir)/libdocument/libatrildocument.la $(top_builddir)/backend/pdf/libpdfdocument.la $(top_builddir)/libdocument/libatrildocument.la $(POPPLER_LIBS) $(SHELL_LIBS)'
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && walios_schemas "$pkgdir" "$pkgname" || return 1
+	ls -R "$pkgdir"/usr/lib/atril >&2 || true
+}
+
+sha512sums="
+c64a37796e9cbfcacbf504376532d683c27e81af804359ee775a431c5044bedfba0abcc8cec8dad0c4f97b7c1012f93d54fd6a8c0be622cb1a50a5b7eb6144fa  atril-1.28.7.tar.xz
+74e3cdb2bba218d06f7d95c1cd94794363fe6e2aa1b42af0b844e647a1f052109c7d5d01d9554dc8cd49e84a79cbc7563c9df96fde8248bf60b6554300779c9d  mate-desktop-1.28.2.tar.xz
+a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
+"

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- walios defaults: no thumbnail service (tumbler) here, so no thumbnail bar and no warning about
+     it; open in a window instead of maximized. -->
+<channel name="ristretto" version="1.0">
+  <property name="window" type="empty">
+    <property name="maximize-on-startup" type="bool" value="false"/>
+    <property name="width" type="uint" value="760"/>
+    <property name="height" type="uint" value="520"/>
+    <property name="thumbnails" type="empty">
+      <property name="show" type="bool" value="false"/>
+    </property>
+  </property>
+  <property name="errors" type="empty">
+    <property name="missing-thumbnailer" type="bool" value="false"/>
+  </property>
+</channel>

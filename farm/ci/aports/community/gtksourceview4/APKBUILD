@@ -1,0 +1,39 @@
+# walios farm override of Alpine's community/gtksourceview4: static, no GIR/vala/gtk-doc/glade.
+# Its shared_library() is made library() (farm default: static). Static GResource: the .pc exports
+# the resource getter so wasm-ld keeps that archive member (see community/vte3).
+pkgname=gtksourceview4
+pkgver=4.8.4
+pkgrel=0
+pkgdesc="Source code editing widget (GTK3)"
+url="https://wiki.gnome.org/Projects/GtkSourceView"
+arch="all"
+license="LGPL-2.1-or-later"
+options="!check"
+makedepends="fribidi-dev gtk+3.0-dev libxml2-dev meson pcre2-dev"
+_glibver=2.90.2
+source="https://download.gnome.org/sources/gtksourceview/${pkgver%.*}/gtksourceview-$pkgver.tar.xz
+	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
+builddir="$srcdir/gtksourceview-$pkgver"
+
+prepare() {
+	default_prepare
+	sed -i 's/= shared_library(/= library(/' gtksourceview/meson.build
+}
+
+build() {
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
+	abuild-meson -Dgir=false -Dvapi=false -Dgtk_doc=false -Dglade_catalog=false -Dinstall_tests=false . output
+	meson compile -C output
+}
+
+package() {
+	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+	local r; r=$(grep -ho '[a-z_]*_get_resource' output/gtksourceview/gtksourceview-gresources.h | head -1)
+	[ -n "$r" ] && sed -i "s|^Libs: \(.*\)|Libs: \1 -Wl,--undefined=$r -Wl,--export-if-defined=$r|" "$pkgdir"/usr/lib/pkgconfig/gtksourceview-4.pc
+	cat "$pkgdir"/usr/lib/pkgconfig/gtksourceview-4.pc >&2
+}
+
+sha512sums="
+9e4262e52a92b3a052f33b799622d4fd4dcc7cc5355df12f160d0e60a6d6c135bc52f07eb40c06b357d5d74bec7228d4ec545a69ee5af69429d4170cc1e2243d  gtksourceview-4.8.4.tar.xz
+a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
+"

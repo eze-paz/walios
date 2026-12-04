@@ -1,0 +1,94 @@
+--- a/panel/panel-module.c
++++ b/panel/panel-module.c
+@@ -72,6 +72,9 @@
+   /* filename of the library */
+   gchar *filename;
+ 
++  /* walios: a plugin linked into the panel itself (no .so to open) */
++  PluginInitFunc builtin_init;
++
+   /* plugin information from the desktop file */
+   gchar *display_name;
+   gchar *comment;
+@@ -100,6 +103,22 @@
+ 
+ 
+ 
++/* walios: the bundled plugins are linked into xfce4-panel (wasm programs are static, there is
++ * no .so for g_module_open). Each plugin was compiled with its xfce_panel_module_init renamed
++ * to xfce_panel_module_init_<module> (see the farm recipe). */
++#define WALIOS_PLUGINS(X) X (actions) X (applicationsmenu) X (clock) X (directorymenu) X (launcher)   X (pager) X (separator) X (showdesktop) X (systray) X (tasklist) X (windowmenu)
++#define WALIOS_DECL(n) GType xfce_panel_module_init_##n (GTypeModule *type_module, gboolean *make_resident);
++WALIOS_PLUGINS (WALIOS_DECL)
++static PluginInitFunc
++walios_builtin_plugin (const gchar *module_name)
++{
++#define WALIOS_CASE(n) if (g_strcmp0 (module_name, #n) == 0) return (PluginInitFunc) xfce_panel_module_init_##n;
++  WALIOS_PLUGINS (WALIOS_CASE)
++  return NULL;
++}
++
++
++
+ G_DEFINE_FINAL_TYPE (PanelModule, panel_module, G_TYPE_TYPE_MODULE)
+ 
+ 
+@@ -181,6 +200,13 @@
+   panel_return_val_if_fail (module->plugin_type == G_TYPE_NONE, FALSE);
+   panel_return_val_if_fail (module->construct_func == NULL, FALSE);
+ 
++  /* walios: linked into the panel; GTypeModule re-registers its types on every load */
++  if (module->builtin_init != NULL)
++    {
++      module->plugin_type = module->builtin_init (type_module, &make_resident);
++      return TRUE;
++    }
++
+   /* open the module */
+   module->library = g_module_open (module->filename, G_MODULE_BIND_LOCAL);
+   if (G_UNLIKELY (module->library == NULL))
+@@ -254,6 +280,14 @@
+   panel_return_if_fail (PANEL_IS_MODULE (module));
+   panel_return_if_fail (G_IS_TYPE_MODULE (module));
+   panel_return_if_fail (module->mode == PANEL_MODULE_RUN_MODE_INTERNAL);
++
++  /* walios: nothing to close for a plugin linked into the panel */
++  if (module->builtin_init != NULL)
++    {
++      module->plugin_type = G_TYPE_NONE;
++      return;
++    }
++
+   panel_return_if_fail (module->library != NULL);
+   panel_return_if_fail (module->plugin_type != G_TYPE_NONE
+                         || module->construct_func != NULL);
+@@ -340,17 +374,18 @@
+   if (G_LIKELY (module_name != NULL))
+     {
+       path = g_module_build_path (libdir, module_name);
+-      found = g_file_test (path, G_FILE_TEST_EXISTS);
++      found = g_file_test (path, G_FILE_TEST_EXISTS) || walios_builtin_plugin (module_name) != NULL;
+ 
+       if (G_LIKELY (found))
+         {
+           /* create new module */
+           module = g_object_new (PANEL_TYPE_MODULE, NULL);
+           module->filename = path;
++          module->builtin_init = walios_builtin_plugin (module_name);
+ 
+           /* run mode of the module, by default everything runs in
+            * the wrapper, unless defined otherwise or unsupported */
+-          if (forced_mode != PANEL_MODULE_RUN_MODE_INTERNAL
++          if (module->builtin_init == NULL && forced_mode != PANEL_MODULE_RUN_MODE_INTERNAL
+               && ((WINDOWING_IS_X11 ()
+                    && (forced_mode == PANEL_MODULE_RUN_MODE_EXTERNAL
+                        || !xfce_rc_read_bool_entry (rc, "X-XFCE-Internal", FALSE)))
+@@ -580,7 +615,7 @@
+ {
+   panel_return_val_if_fail (PANEL_IS_MODULE (module), FALSE);
+ 
+-  return g_file_test (module->filename, G_FILE_TEST_EXISTS);
++  return module->builtin_init != NULL || g_file_test (module->filename, G_FILE_TEST_EXISTS);
+ }
+ 
+ 

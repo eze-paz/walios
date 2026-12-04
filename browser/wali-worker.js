@@ -161,24 +161,46 @@ function waliFfiImports(exp, jspi) {
       ...sec(7, [1, 1, 0x66, 0, 0])]);                    // export f = function 0
     return new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { f } }).exports.f;
   };
+  // binaryen --fpcast-emu (farm/ci/fpcast-all.txt: every GObject program) gives every table
+  // entry ONE type: N i64 params -> i64 (N = max-func-params, 16 or 32), values converted as
+  // binaryen's toABI/fromABI do (i32 zero-extended, floats reinterpreted). Calls into such a
+  // table, and closures put in it, use that type: else GTK's generic marshaller hands
+  // BigInts back where C expects an int ("Cannot convert a BigInt value to a number").
+  const cv = new DataView(new ArrayBuffer(8));
+  const fpN = (f, expect) => (f.length !== expect && (f.length === 16 || f.length === 32) ? f.length : 0);
+  const toAbi = (c, v) => (c === 'i' ? BigInt(v >>> 0) : c === 'j' ? BigInt.asIntN(64, BigInt(v))
+    : c === 'f' ? (cv.setFloat32(0, v, true), BigInt(cv.getUint32(0, true))) : (cv.setFloat64(0, v, true), cv.getBigInt64(0, true)));
+  const fromAbi = (c, v) => (c === 'i' ? Number(BigInt.asIntN(32, v)) : c === 'j' ? BigInt.asIntN(64, v)
+    : c === 'f' ? (cv.setUint32(0, Number(BigInt.asUintN(32, v)), true), cv.getFloat32(0, true)) : (cv.setBigInt64(0, v, true), cv.getFloat64(0, true)));
+  const abiArgs = (sig, vals, N) => { const a = vals.map((v, i) => toAbi(sig[i + 1], v)); while (a.length < N) a.push(0n); return a; };
+  // f(vals) where f is a table entry of C signature sig (fpcast-aware); r = raw result
+  const invoke = (f, sig, vals) => { const N = fpN(f, sig.length - 1);
+    if (!N) return f(...vals);
+    const r = f(...abiArgs(sig, vals, N)); return sig[0] === 'v' ? undefined : fromAbi(sig[0], r); };
+  const invokeP = async (f, sig, vals) => { const N = fpN(f, sig.length - 1), p = WebAssembly.promising(f);
+    if (!N) return p(...vals);
+    const r = await p(...abiArgs(sig, vals, N)); return sig[0] === 'v' ? undefined : fromAbi(sig[0], r); };
   const call = jspi
     ? new WebAssembly.Suspending(async (fn, sigP, slots, ret) => {
-      const sig = sigOf(sigP), r = await WebAssembly.promising(tbl().get(fn))(...args(sig, slots));
+      const sig = sigOf(sigP), r = await invokeP(tbl().get(fn), sig, args(sig, slots));
       if (sig[0] !== 'v') wr(dv(), sig[0], ret, r);
     })
     : (fn, sigP, slots, ret) => {
-      const sig = sigOf(sigP), r = tbl().get(fn)(...args(sig, slots));
+      const sig = sigOf(sigP), r = invoke(tbl().get(fn), sig, args(sig, slots));
       if (sig[0] !== 'v') wr(dv(), sig[0], ret, r);
     };
   const closure = (idx, sigP, clo, bufFn, enterFn) => {
     const sig = sigOf(sigP), n = sig.length - 1, T = tbl();
+    const N = fpN(T.get(bufFn), 2);   // the guest is fpcast-emu'd: the closure takes the uniform type too
     // slots come from the guest's malloc (bufFn), so a closure may re-enter itself
-    const fill = (a) => { const b = T.get(bufFn)(0, 8 * (n + 1)), d = dv(); a.forEach((v, i) => wr(d, sig[i + 1], b + 8 * (i + 1), v)); return b; };
-    const done = (b) => { const r = sig[0] === 'v' ? undefined : rd(dv(), sig[0], b); T.get(bufFn)(b, 0); return r; };
+    const fill = (a) => { if (N) a = a.map((v, i) => fromAbi(sig[i + 1], v));
+      const b = invoke(T.get(bufFn), 'iii', [0, 8 * (n + 1)]), d = dv(); a.forEach((v, i) => wr(d, sig[i + 1], b + 8 * (i + 1), v)); return b; };
+    const done = (b) => { const r = sig[0] === 'v' ? undefined : rd(dv(), sig[0], b); invoke(T.get(bufFn), 'iii', [b, 0]);
+      return N ? (sig[0] === 'v' ? 0n : toAbi(sig[0], r)) : r; };
     const h = jspi
-      ? new WebAssembly.Suspending(async (...a) => { const b = fill(a); await WebAssembly.promising(T.get(enterFn))(clo, b); return done(b); })
-      : (...a) => { const b = fill(a); T.get(enterFn)(clo, b); return done(b); };
-    T.set(idx, wasmFn(sig, h));
+      ? new WebAssembly.Suspending(async (...a) => { const b = fill(a); await invokeP(T.get(enterFn), 'vii', [clo, b]); return done(b); })
+      : (...a) => { const b = fill(a); invoke(T.get(enterFn), 'vii', [clo, b]); return done(b); };
+    T.set(idx, wasmFn(N ? 'j' + 'j'.repeat(N) : sig, h));
     return 0;
   };
   return {
@@ -766,6 +788,159 @@ const opfsGone = (f) => f.br !== undefined && !f.pendingFrom && (!!f.brId || !op
 // store file is simply renamed to the new name. Anything else that touches either name (open,
 // rename, chmod, utime, truncate), a 100 ms timer, or the end of the run makes the copy.
 const pendingLinks = new Map();       // new path -> { src: source file object, timer }
+
+// ---- inotify ----
+// inotify_init1 gives an fd whose handle carries `tfd` (the count + waiters object eventfd and
+// timerfd use), so poll/select/epoll/close need nothing new: count = queued events. `ino` holds
+// the instance: its watches (wd -> { path, mask }) and the queue of encoded events. Watches are
+// kept by PATH (the kernel has no inodes for RAM files); a rename moves every watch under the old
+// name to the new one, as Linux's inode watches would follow it.
+// Events come from Process.sys (inoSys): a syscall that changes the tree is looked at before it
+// runs (paths, did the file exist, is it a directory) and its events are queued once it succeeds.
+// Covered: CREATE DELETE MODIFY ATTRIB OPEN CLOSE_WRITE CLOSE_NOWRITE MOVED_FROM/TO (with cookie)
+// DELETE_SELF MOVE_SELF IGNORED, ISDIR, ONESHOT, MASK_ADD/MASK_CREATE, ONLYDIR/DONT_FOLLOW, the
+// overflow event. Not: IN_ACCESS (every read would pay for it), changes made outside the guest
+// (a file edited in the sandpie app under /root). GLib's file monitors (GTK, XFCE) use it.
+const IN = { ACCESS: 1, MODIFY: 2, ATTRIB: 4, CLOSE_WRITE: 8, CLOSE_NOWRITE: 0x10, OPEN: 0x20, MOVED_FROM: 0x40, MOVED_TO: 0x80,
+  CREATE: 0x100, DELETE: 0x200, DELETE_SELF: 0x400, MOVE_SELF: 0x800, Q_OVERFLOW: 0x4000, IGNORED: 0x8000,
+  ONLYDIR: 0x1000000, DONT_FOLLOW: 0x2000000, EXCL_UNLINK: 0x4000000, MASK_CREATE: 0x10000000, MASK_ADD: 0x20000000, ISDIR: 0x40000000, ONESHOT: 0x80000000 };
+const IN_ALL = 0xfff, IN_QMAX = 16384;        // fs.inotify.max_queued_events
+const inoWatches = new Map();                 // path -> Set of { ino, wd }
+let inoLive = 0, inoCookie = 1;               // live watches; rename cookie counter
+const inoEnc = new TextEncoder();
+function inoQueue(ino, wd, mask, cookie, name) {
+  const q = ino.q, last = q[q.length - 1];
+  // Linux folds an event identical to the last unread one (a run of write()s = one MODIFY)
+  if (last && last.wd === wd && last.mask === mask && last.cookie === cookie && last.name === name) return;
+  if (q.length >= IN_QMAX) { if (!last || last.mask !== IN.Q_OVERFLOW) q.push({ wd: -1, mask: IN.Q_OVERFLOW, cookie: 0, name: '' }); }
+  else q.push({ wd, mask, cookie, name });
+  ino.tfd.count = q.length;
+  const w = ino.tfd.waiters; ino.tfd.waiters = []; for (const f of w) f('ev');
+}
+function inoUnwatch(ino, wd, why) {           // drop a watch; IN_IGNORED tells the reader
+  const w = ino.wds.get(wd); if (!w) return;
+  ino.wds.delete(wd); inoLive--;
+  const s = inoWatches.get(w.path); if (s) { for (const x of s) if (x.ino === ino && x.wd === wd) s.delete(x); if (!s.size) inoWatches.delete(w.path); }
+  if (why !== 'close') inoQueue(ino, wd, IN.IGNORED, 0, '');
+}
+// one event: on the path's own watches (no name) and on its directory's (with the name)
+function inoEmit(path, mask, opts) {
+  const isDir = !!(opts && opts.dir), cookie = (opts && opts.cookie) || 0;
+  const fire = (p, name, selfOnly) => {
+    const s = inoWatches.get(p); if (!s) return;
+    for (const { ino, wd } of [...s]) { const w = ino.wds.get(wd); if (!w || !(w.mask & mask)) continue;
+      if (selfOnly === false && (mask & (IN.DELETE_SELF | IN.MOVE_SELF))) continue;
+      inoQueue(ino, wd, mask | (isDir ? IN.ISDIR : 0), cookie, name);
+      if (w.mask & IN.ONESHOT) inoUnwatch(ino, wd); }
+  };
+  if (!(mask & (IN.CREATE | IN.DELETE | IN.MOVED_FROM | IN.MOVED_TO))) fire(path, '', true);   // self events
+  if (path !== '/' && !(mask & (IN.DELETE_SELF | IN.MOVE_SELF))) {
+    const i = path.lastIndexOf('/'); fire(path.slice(0, i) || '/', path.slice(i + 1), false);
+  }
+}
+function inoSelfGone(path) {                  // a deleted name: DELETE_SELF + IGNORED for watches on it
+  const s = inoWatches.get(path); if (!s) return;
+  for (const { ino, wd } of [...s]) { const w = ino.wds.get(wd); if (w && (w.mask & IN.DELETE_SELF)) inoQueue(ino, wd, IN.DELETE_SELF, 0, ''); inoUnwatch(ino, wd); }
+}
+function inoRekey(from, to) {                 // rename: watches follow the moved file/tree
+  for (const [p, s] of [...inoWatches]) {
+    if (p !== from && !p.startsWith(from + '/')) continue;
+    const np = to + p.slice(from.length);
+    inoWatches.delete(p);
+    const t = inoWatches.get(np) || new Set(); for (const x of s) { t.add(x); const w = x.ino.wds.get(x.wd); if (w) w.path = np; } inoWatches.set(np, t);
+  }
+}
+function inoCloseFd(h) {                      // the instance's last fd closed: its watches go
+  const ino = h.ino; if (--ino.refs > 0) return;
+  for (const wd of [...ino.wds.keys()]) inoUnwatch(ino, wd, 'close');
+}
+// CLOSE_WRITE/CLOSE_NOWRITE when the LAST fd of an open file goes (dup'd copies share h.off, as
+// they share the file offset): a shell's `echo x > f` closes its first fd before writing through
+// the dup on fd 1 -- reported then, the close came before the MODIFY. Also from dup2 over an fd
+// and from a process exiting with files open (releaseFds), as on Linux.
+function inoClosed(fdMap, h, fd) {
+  if (!inoLive || !h || !(h.file || h.dir) || !h.path) return;
+  if (h.off) for (const [g, x] of fdMap) if (g !== fd && x && x.off === h.off) return;
+  inoEmit(h.path, h.file && h.acc ? IN.CLOSE_WRITE : IN.CLOSE_NOWRITE, { dir: !!h.dir });
+}
+function inoRead(S, h, buf, len) {            // whole events only; EINVAL if the first does not fit
+  const ino = h.ino, out = []; let n = 0;
+  while (ino.q.length) {
+    const e = ino.q[0], nb = e.name ? inoEnc.encode(e.name) : null;
+    const nlen = nb ? (nb.length + 1 + 15) & ~15 : 0, sz = 16 + nlen;
+    if (n + sz > len) { if (!n) return err(E.INVAL); break; }
+    const rec = new Uint8Array(sz), dv = new DataView(rec.buffer);
+    dv.setInt32(0, e.wd, true); dv.setUint32(4, e.mask >>> 0, true); dv.setUint32(8, e.cookie >>> 0, true); dv.setUint32(12, nlen, true);
+    if (nb) rec.set(nb, 16);
+    out.push(rec); n += sz; ino.q.shift();
+  }
+  ino.tfd.count = ino.q.length;
+  if (!n) return err(E.AGAIN);
+  let o = 0; for (const r of out) { S.wbytes(buf + o, r); o += r.length; }
+  return BigInt(n);
+}
+// Process.sys while any watch is live: work out what the call will change, run it, queue events.
+const INO_SYS = new Set(['open', 'openat', 'creat', 'close', 'write', 'pwrite64', 'pwrite', 'writev', 'pwritev', 'pwritev2', 'ftruncate', 'truncate', 'truncate64',
+  'fallocate', 'sendfile', 'copy_file_range', 'unlink', 'unlinkat', 'rmdir', 'mkdir', 'mkdirat', 'mknod', 'mknodat', 'rename', 'renameat', 'renameat2',
+  'link', 'linkat', 'symlink', 'symlinkat', 'chmod', 'fchmod', 'fchmodat', 'fchmodat2', 'chown', 'lchown', 'fchown', 'fchownat', 'utimensat', 'utimes', 'futimesat', 'dup2', 'dup3']);
+function inoSys(S, name, a) {
+  if (S._inoDepth || !INO_SYS.has(name)) return S.sys0(name, a);
+  const P = (dirfd, ptr) => { try { return S.atPath(dirfd, S.cstr(ptr)); } catch { return null; } };
+  const isDir = (p) => p != null && dirs.has(p), exists = (p) => p != null && (dirs.has(p) || files.has(p));
+  const fdPath = (fd) => { const h = S.fds.get(fd); return h && (h.file || h.dir) && h.path ? h.path : null; };
+  const ev = [];   // [path, mask, opts] queued after success
+  switch (name) {
+    case 'open': case 'openat': case 'creat': {
+      const p = name === 'openat' ? P(a[0], a[1]) : P(-100, a[0]), fl = name === 'creat' ? 0o1101 : (name === 'open' ? a[1] : a[2]) | 0;
+      const was = exists(p);
+      ev.push(['@open', p, was, fl]); break; }
+    case 'close': { const h = S.fds.get(a[0]); if (h && (h.file || h.dir) && h.path) ev.push(['@close', h, a[0] | 0]); break; }
+    case 'dup2': case 'dup3': { const h = S.fds.get(a[1] | 0); if (h && (a[0] | 0) !== (a[1] | 0) && (h.file || h.dir) && h.path) ev.push(['@close', h, a[1] | 0]); break; }
+    case 'write': case 'pwrite64': case 'pwrite': case 'writev': case 'pwritev': case 'pwritev2': case 'ftruncate': case 'fallocate': case 'sendfile': {
+      const p = fdPath(a[0]); if (p) ev.push([p, IN.MODIFY]); break; }
+    case 'copy_file_range': { const p = fdPath(a[2]); if (p) ev.push([p, IN.MODIFY]); break; }
+    case 'truncate': case 'truncate64': { const p = P(-100, a[0]); if (p) ev.push([S.follow(p), IN.MODIFY]); break; }
+    case 'fchmod': case 'fchown': { const h = S.fds.get(a[0]); if (h && h.path) ev.push([h.path, IN.ATTRIB, { dir: !!h.dir }]); break; }
+    case 'chmod': case 'chown': { const p = P(-100, a[0]); if (p) { const r = S.follow(p); ev.push([r, IN.ATTRIB, { dir: isDir(r) }]); } break; }
+    case 'lchown': { const p = P(-100, a[0]); if (p) ev.push([p, IN.ATTRIB, { dir: isDir(p) }]); break; }
+    case 'fchmodat': case 'fchmodat2': case 'fchownat': { const p = P(a[0], a[1]); const nf = name === 'fchownat' ? (a[4] | 0) & 0x100 : name === 'fchmodat2' ? (a[3] | 0) & 0x100 : 0;
+      if (p) { const r = nf ? p : S.follow(p); ev.push([r, IN.ATTRIB, { dir: isDir(r) }]); } break; }
+    case 'utimensat': case 'futimesat': case 'utimes': {
+      let p = name === 'utimes' ? P(-100, a[0]) : (a[1] ? P(a[0], a[1]) : fdPath(a[0]));
+      if (p) { if (!(name === 'utimensat' && ((a[3] | 0) & 0x100)) && a[1]) p = S.follow(p); ev.push([p, IN.ATTRIB, { dir: isDir(p) }]); } break; }
+    case 'mkdir': case 'mkdirat': { const p = name === 'mkdir' ? P(-100, a[0]) : P(a[0], a[1]); if (p) ev.push([p, IN.CREATE, { dir: true }]); break; }
+    case 'mknod': case 'mknodat': case 'symlink': case 'symlinkat': case 'link': case 'linkat': {
+      const p = name === 'mknod' ? P(-100, a[0]) : name === 'mknodat' ? P(a[0], a[1]) : name === 'symlink' ? P(-100, a[1]) : name === 'symlinkat' ? P(a[1], a[2])
+        : name === 'link' ? P(-100, a[1]) : P(a[2], a[3]);
+      if (p) ev.push([p, IN.CREATE]); break; }
+    case 'unlink': case 'rmdir': case 'unlinkat': {
+      const p = name === 'unlinkat' ? P(a[0], a[1]) : P(-100, a[0]);
+      if (p) { const d = isDir(p); ev.push([p, IN.DELETE, { dir: d }], ['@gone', p]); } break; }
+    case 'rename': case 'renameat': case 'renameat2': {
+      const p = name === 'rename' ? P(-100, a[0]) : P(a[0], a[1]), q = name === 'rename' ? P(-100, a[1]) : P(a[2], a[3]);
+      if (p && q && p !== q) { const d = isDir(p), c = inoCookie++, over = exists(q) && !((name === 'renameat2') && ((a[4] | 0) & 2));
+        ev.push(['@rename', p, q, d, c, over]); } break; }
+  }
+  S._inoDepth = 1;
+  let r; try { r = S.sys0(name, a); } finally { S._inoDepth = 0; }
+  if (typeof r !== 'bigint' || r < 0n) return r;   // failed (or a FUSE promise: not ours to watch)
+  for (const e of ev) {
+    if (e[0] === '@open') { const [, p, was, fl] = e; if (p == null) continue;
+      const rp = dirs.has(p) ? p : S.follow(p);
+      if (!was && (fl & 0o100)) inoEmit(rp, IN.CREATE);
+      else if (!dirs.has(rp) && (fl & 0o1000) && (fl & 3)) inoEmit(rp, IN.MODIFY);
+      inoEmit(rp, IN.OPEN, { dir: dirs.has(rp) }); continue; }
+    if (e[0] === '@gone') { inoSelfGone(e[1]); continue; }
+    if (e[0] === '@close') { inoClosed(S.fds, e[1], e[2]); continue; }
+    if (e[0] === '@rename') { const [, p, q, d, c, over] = e;
+      if (over) inoSelfGone(q);
+      inoEmit(p, IN.MOVED_FROM, { dir: d, cookie: c }); inoEmit(q, IN.MOVED_TO, { dir: d, cookie: c });
+      const s = inoWatches.get(p); if (s) for (const { ino, wd } of [...s]) { const w = ino.wds.get(wd); if (w && (w.mask & IN.MOVE_SELF)) inoQueue(ino, wd, IN.MOVE_SELF, 0, ''); }
+      inoRekey(p, q); continue; }
+    inoEmit(e[0], e[1], e[2]);
+  }
+  return r;
+}
 function linkMaterialize(pb) {        // make the pending alias pb a real store file (copy of its source)
   const pl = pendingLinks.get(pb); if (!pl) return;
   const fa = files.get(pb);
@@ -2028,12 +2203,14 @@ function listenerSweepSoon() {
     for (const [path, L] of [...unixListeners]) if (!held.has(L)) unixListeners.delete(path);
   }, 0);
 }
-function releaseFds(fdMap) { for (const h of fdMap.values()) {
+function releaseFds(fdMap) { const inoSeen = new Set(); for (const h of fdMap.values()) {
   if (h && h.sock && h.sock.listener) listenerSweepSoon();
   if (h && h.fifo) { fifoDrop(h); if (h.alsoW) fifoDrop({ fifo: h.fifo, end: 'w' }); }
   else if (h && h.spair) { if (--h.spair.wr.writers <= 0) wakePipe(h.spair.wr); h.spair.rd.readers--; }
   else if (h && h.file && h.file.brId) opfsMaybeRelease(h.file);
-  else if (h && (h.fusedev || h.fuse)) fuseFdDrop(h); } }   // a process that exits with files open
+  else if (h && (h.fusedev || h.fuse)) fuseFdDrop(h);
+  else if (h && h.ino) inoCloseFd(h);
+  if (h && h.file && h.path && inoLive && !inoSeen.has(h.off || h)) { inoSeen.add(h.off || h); inoEmit(h.path, h.acc ? IN.CLOSE_WRITE : IN.CLOSE_NOWRITE); } } }   // a process that exits with files open
 function wakeWaiters(S) { if (S.waitWaiters.length) { const w = S.waitWaiters; S.waitWaiters = []; for (const f of w) f(); } }
 // execve: drop close-on-exec fds from the image's table (POSIX). Pipe ends must
 // release their refcount or the reader never sees EOF (writers stays high).
@@ -2043,6 +2220,7 @@ function execDropCloexec(fdMap) {
     if (h.fifo) { fifoDrop(h); if (h.alsoW) fifoDrop({ fifo: h.fifo, end: 'w' }); }
     else if (h.spair) { if (--h.spair.wr.writers <= 0) wakePipe(h.spair.wr); h.spair.rd.readers--; }
     else if (h.fusedev || h.fuse) fuseFdDrop(h);
+    else if (h.ino) inoCloseFd(h);
     fdMap.delete(fd);
   }
   return fdMap;
@@ -4053,7 +4231,7 @@ class Process {
     return { rd, wr, tmo, commit };
   }
   allocFd() { let g = 0; while (this.fds.has(g)) g++; return g; } // POSIX lowest-free fd
-  bumpFifo(h) { if (h && h.fifo) { if (h.end === 'w') h.fifo.writers++; else if (h.end === 'r') { h.fifo.readers++; if (h.alsoW) h.fifo.writers++; } } else if (h && h.spair) { h.spair.wr.writers++; h.spair.rd.readers++; } else if (h && (h.fusedev || h.fuse)) fuseFdRetain(h); }
+  bumpFifo(h) { if (h && h.fifo) { if (h.end === 'w') h.fifo.writers++; else if (h.end === 'r') { h.fifo.readers++; if (h.alsoW) h.fifo.writers++; } } else if (h && h.spair) { h.spair.wr.writers++; h.spair.rd.readers++; } else if (h && (h.fusedev || h.fuse)) fuseFdRetain(h); else if (h && h.ino) h.ino.refs++; }
   refresh() { const buf = this.memory.buffer; if (this.membuf !== buf || (this.u8 && this.u8.byteLength !== buf.byteLength)) { this.membuf = buf; this.u8 = new Uint8Array(buf); this.dv = new DataView(buf); } }
   cstr(p) { this.refresh(); const u = this.u8, n = u.length; p >>>= 0; let e = p; while (e < n && u[e] !== 0) e++; return td.decode(u.slice(p, e)); }   // (stops at the end of memory: a bad pointer is not an endless loop)
   wbytes(p, b) { this.refresh(); this.u8.set(b, p); }
@@ -4532,8 +4710,11 @@ class Process {
     if (dirs.has(path2)) { const g = this.allocFd(); this.fds.set(g, { path: path2, dir: true, cloexec: ce }); return BigInt(g); }
     if (flags & O_DIRECTORY) {   // POSIX: a MISSING dir is ENOENT, not ENOTDIR (git index-pack scans objects/XX and treats ENOTDIR as fatal)
       if (files.has(path2)) return err(E.NOTDIR);                                   // path exists as a file
-      const _par = path2.slice(0, path2.lastIndexOf('/')) || '/';
-      return err(dirs.has(_par) ? E.NOENT : E.NOTDIR);                              // missing under a real dir -> ENOENT; parent not a dir -> ENOTDIR
+      // nearest ancestor that exists: a file -> ENOTDIR, else ENOENT (as Linux: a missing parent is
+      // ENOENT too -- dbus-daemon gave up on "/etc/dbus-1/session.d: Not a directory")
+      let _par = path2;
+      do { _par = _par.slice(0, _par.lastIndexOf('/')) || '/'; } while (_par !== '/' && !dirs.has(_par) && !files.has(_par));
+      return err(files.has(_par) ? E.NOTDIR : E.NOENT);
     }
     path2 = this.follow(path2);
     let f = files.get(path2);
@@ -4622,7 +4803,8 @@ class Process {
   // parent back the cwd, umask and signal state it had before fork().
   unVfork(_ctx) { /* nothing to put back: the child branch only ever touched its own view (see _win) */ }
 
-  sys(name, a) {
+  sys(name, a) { return inoLive ? inoSys(this, name, a) : this.sys0(name, a); }   // inotify: events of the calls that change files
+  sys0(name, a) {
     const S = this;
     if (PATH_ARGS[name]) { const pe = sysPathCheck(S, name, a); if (pe) return err(pe); }
     // FUSE: a syscall on a FUSE mount or file is answered with a promise (fuseRoute)
@@ -4640,6 +4822,7 @@ class Process {
         if (h.devnull) return 0n;
         if (h.devzero) { const n = a[2] | 0; S.wbytes(a[1], new Uint8Array(n)); return BigInt(n); }   // endless NULs
         if (h.devrandom) { const n = a[2] | 0; let done = 0; while (done < n) { const k = Math.min(n - done, 65536); const b = new Uint8Array(k); crypto.getRandomValues(b); S.wbytes(a[1] + done, b); done += k; } return BigInt(n); }
+        if (h.ino) return inoRead(S, h, a[1], a[2] >>> 0);   // inotify events (a blocking read waits in sysAsync)
         if (h.tfd) { const t = h.tfd; // timerfd: 8-byte expiration count (a blocking read waits in sysAsync)
           if (!t.count) return err(E.AGAIN);
           if (a[2] < 8) return err(E.INVAL);
@@ -4733,6 +4916,7 @@ class Process {
         if (h.fusedev || h.fuse) { S.fds.delete(a[0]); S.dirState.delete(a[0]); fuseFdDrop(h); return 0n; }
         if (h.fifo) { fifoDrop(h); if (h.alsoW) fifoDrop({ fifo: h.fifo, end: 'w' }); S.fds.delete(a[0]); return 0n; }
         if (h.spair) { if (--h.spair.wr.writers <= 0) wakePipe(h.spair.wr); h.spair.rd.readers--; S.fds.delete(a[0]); return 0n; }
+        if (h.ino) { S.fds.delete(a[0]); inoCloseFd(h); return 0n; }
         if (h.tfd) { if (h.tfd.to) clearTimeout(h.tfd.to); const w = h.tfd.waiters; h.tfd.waiters = []; for (const f of w) f('t'); S.fds.delete(a[0]); return 0n; }
         // a dup'd/forked socket fd shares ONE wisp stream â€” only an unshared close may
         // tear it down, or a child's close_range kills the parent's live connection.
@@ -5175,6 +5359,7 @@ class Process {
           if (old && old.fifo) { fifoDrop(old); if (old.alsoW) fifoDrop({ fifo: old.fifo, end: 'w' }); }
           else if (old && old.spair) { if (--old.spair.wr.writers <= 0) wakePipe(old.spair.wr); old.spair.rd.readers--; }
           else if (old && (old.fusedev || old.fuse)) fuseFdDrop(old);
+          else if (old && old.ino) inoCloseFd(old);
           S.fds.set(a[1], { ...h, cloexec: name === 'dup3' && !!(a[2] & 0o2000000) }); S.bumpFifo(h); } return BigInt(a[1]); }
       case 'pipe': case 'pipe2': {
         const nb = name === 'pipe2' && !!(a[1] & 0x800);
@@ -5325,7 +5510,8 @@ class Process {
       case 'ioctl': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF); S.refresh(); const req = a[1] >>> 0;
         if (req === 0x5421) { const on = S.r32(a[2]) !== 0; h.nonblock = on; if (h.sock) h.sock.nonblock = on; return 0n; } // FIONBIO
         if (req === 0x541b) { let n = 0; // FIONREAD: bytes available to read
-          if (h.fifo) n = h.fifo.chunks.reduce((t, c) => t + c.length, 0);
+          if (h.ino) for (const e of h.ino.q) n += 16 + (e.name ? (inoEnc.encode(e.name).length + 1 + 15) & ~15 : 0);
+          else if (h.fifo) n = h.fifo.chunks.reduce((t, c) => t + c.length, 0);
           else if (h.spair) n = h.spair.rd.chunks.reduce((t, c) => t + c.length, 0);
           else if (h.pty !== undefined) { const p = ptys.get(h.pty); n = (h.master ? p.toMaster : p.toSlave).length; }
           else if (h.file) n = Math.max(0, h.file.size - (h.off ? h.off.v : 0));
@@ -5430,6 +5616,27 @@ class Process {
         }
         return 0n; }
       case 'getitimer': { if (a[1]) { S.refresh(); S.wrItimer(a[1], a[0] | 0); } return 0n; }
+      // inotify (see inoSys): the fd's tfd.count = queued events, so it polls like an eventfd
+      case 'inotify_init': case 'inotify_init1': { const fl = name === 'inotify_init1' ? (a[0] | 0) : 0;
+        if (fl & ~(0x800 | 0x80000)) return err(E.INVAL);
+        const g = S.allocFd(), tfd = { count: 0, deadline: 0, intervalMs: 0, to: null, waiters: [] };
+        S.fds.set(g, { ino: { wds: new Map(), nextWd: 1, q: [], tfd, refs: 1 }, tfd, nonblock: !!(fl & 0x800), cloexec: !!(fl & 0x80000) });
+        return BigInt(g); }
+      case 'inotify_add_watch': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF); if (!h.ino) return err(E.INVAL);
+        let mask = a[2] >>> 0; if (!(mask & IN_ALL)) return err(E.INVAL);
+        if ((mask & IN.MASK_ADD) && (mask & IN.MASK_CREATE)) return err(E.INVAL);
+        let p = S.atPath(-100, S.cstr(a[1])); opfsFault(p);
+        if (!(mask & IN.DONT_FOLLOW)) p = S.follow(p);
+        if (!dirs.has(p) && !files.has(p)) return err(E.NOENT);
+        if ((mask & IN.ONLYDIR) && !dirs.has(p)) return err(E.NOTDIR);
+        const ino = h.ino, s = inoWatches.get(p) || new Set();
+        for (const x of s) if (x.ino === ino) {   // already watched by this instance: same wd
+          if (mask & IN.MASK_CREATE) return err(E.EXIST);
+          const w = ino.wds.get(x.wd); w.mask = (mask & IN.MASK_ADD) ? (w.mask | mask) : mask; return BigInt(x.wd); }
+        const wd = ino.nextWd++; ino.wds.set(wd, { path: p, mask }); s.add({ ino, wd }); inoWatches.set(p, s); inoLive++;
+        return BigInt(wd); }
+      case 'inotify_rm_watch': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF); if (!h.ino) return err(E.INVAL);
+        if (!h.ino.wds.has(a[1] | 0)) return err(E.INVAL); inoUnwatch(h.ino, a[1] | 0); return 0n; }
       // eventfd(initval, flags): a counter a write adds to and a read takes (all of it, or 1 with
       // EFD_SEMAPHORE), waiting while it is 0 -- timerfd's machinery (count, waiters, read, poll/
       // select/epoll readiness, close) without the timer. GLib's main loop wakes itself with one:
@@ -5976,6 +6183,10 @@ class Process {
           if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } } return (back(), S).sys(name, a); }
         if (h && h.spair && !h.nonblock) { while (!h.spair.rd.chunks.length && h.spair.rd.writers > 0) {           const w = await S.sigRace(res => h.spair.rd.readWaiters.push(() => res('ev')));
           if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } } return (back(), S).sys(name, a); }
+        if (h && h.ino && !h.nonblock) { while (!h.ino.q.length) {
+            const w = await S.sigRace(res => h.tfd.waiters.push(res));
+            if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } }
+          return (back(), S).sys(name, a); }
         if (h && h.tfd && !h.nonblock) { while (!h.tfd.count) {
             const w = await S.sigRace(res => h.tfd.waiters.push(res));
             if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } }
@@ -7851,6 +8062,7 @@ function retainFd(h) {
   if (h.fifo) { if (h.end === 'w') h.fifo.writers++; else if (h.end === 'r') { h.fifo.readers++; if (h.alsoW) h.fifo.writers++; } }
   else if (h.spair) { h.spair.wr.writers++; h.spair.rd.readers++; }
   else if (h.fusedev || h.fuse) fuseFdRetain(h);
+  else if (h.ino) h.ino.refs++;
   return h;
 }
 // Build the child's fd table: the parent's non-cloexec fds, then the explicit

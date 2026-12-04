@@ -1,0 +1,29 @@
+# walios farm override of Alpine's community/ristretto: static. Thumbnails (tumbler over D-Bus)
+# are optional and absent.
+pkgname=ristretto
+pkgver=0.13.4
+pkgrel=0
+pkgdesc="Xfce image viewer"
+url="https://docs.xfce.org/apps/ristretto/start"
+arch="all"
+license="GPL-2.0-or-later"
+options="!check"
+makedepends="gtk+3.0-dev libexif-dev libxfce4ui-dev libxfce4util-dev xfconf-dev meson"
+_glibver=2.90.2
+source="https://archive.xfce.org/src/apps/ristretto/${pkgver%.*}/ristretto-$pkgver.tar.xz
+	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
+
+build() {
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
+	abuild-meson -Dlibx11=enabled . output
+	meson compile -C output
+}
+
+package() {
+	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+}
+
+sha512sums="
+07eede11a88b5565bf311fb1d0c5702ef8d655d4970558638cee6a9df27c426fb591d0a693d3e3a0954b40106636d2092e5febfd033201d41e579c8f4b785923  ristretto-0.13.4.tar.xz
+a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
+"

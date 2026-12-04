@@ -1,0 +1,59 @@
+# walios farm override of Alpine's community/vte3: static GTK3 only (no GTK4, GIR, vala, docs,
+# gnutls, ICU, systemd, terminfo, sysprof). vte declares shared_library(): made library() so the
+# farm's static default applies. fast_float is header-only and not in the farm: its source tarball
+# goes on the include path so vte's "system fast_float" check passes (no wrap download).
+# Static GResource: wasm-ld keeps an archive member's constructor only when the member is live,
+# so the .pc exports _vte_get_resource (as libxfce4ui/libwnck do).
+pkgname=vte3
+pkgver=0.85.0
+_ffver=8.1.0
+pkgrel=0
+pkgdesc="Virtual Terminal Emulator library (GTK3)"
+url="https://gitlab.gnome.org/GNOME/vte"
+arch="all"
+license="LGPL-2.0-or-later"
+options="!check"
+makedepends="fmt-dev fribidi-dev gtk+3.0-dev lz4-dev meson pango-dev pcre2-dev simdutf-dev"
+_glibver=2.90.2
+source="https://gitlab.gnome.org/GNOME/vte/-/archive/$pkgver/vte-$pkgver.tar.gz
+	fast_float-$_ffver.tar.gz::https://github.com/fastfloat/fast_float/archive/refs/tags/v$_ffver.tar.gz
+	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz
+	fix-W_EXITCODE.patch"
+builddir="$srcdir/vte-$pkgver"
+
+prepare() {
+	default_prepare
+	sed -i 's/= shared_library(/= library(/' src/meson.build
+}
+
+build() {
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
+	# wasm has no FP exception flags: fenv.h defines FE_ALL_EXCEPT 0 and no FE_INVALID (color-parser.cc)
+	# wasm32: size_t is `unsigned long` but the farm's glib says gsize = `unsigned int` (same 32
+	# bits, same C ABI, different C++ types): vte mixes them (g_convert out-params, std::min). Its
+	# C++ files get a copy of glibconfig.h with gsize/gssize as long, force-included ahead of the
+	# real one (same include guard); __has_include keeps meson's bare compile checks working.
+	local gcfg="$(pkg-config --variable=libdir glib-2.0)/glib-2.0/include/glibconfig.h"
+	[ -f "$gcfg" ] || gcfg="${PKG_CONFIG_SYSROOT_DIR:-}$gcfg"
+	mkdir -p "$srcdir/glibcfg"
+	{ echo '#if __has_include(<glib/gmacros.h>)'; echo '#define __GLIB_H_INSIDE__ 1'
+	  sed -e 's/^typedef signed int gssize;/typedef signed long gssize;/' 	      -e 's/^typedef unsigned int gsize;/typedef unsigned long gsize;/' 	      -e 's/^#define G_GSIZE_MODIFIER ""/#define G_GSIZE_MODIFIER "l"/' 	      -e 's/^#define G_GSSIZE_MODIFIER ""/#define G_GSSIZE_MODIFIER "l"/' 	      -e 's/^#define G_GSIZE_FORMAT "u"/#define G_GSIZE_FORMAT "lu"/' 	      -e 's/^#define G_GSSIZE_FORMAT "i"/#define G_GSSIZE_FORMAT "li"/' "$gcfg"
+	  echo '#undef __GLIB_H_INSIDE__'; echo '#endif'; } > "$srcdir/glibcfg/glibconfig.h" || return 1
+	grep -n "gsize;" "$srcdir/glibcfg/glibconfig.h" >&2
+	export CXXFLAGS="$CXXFLAGS -I$srcdir/fast_float-$_ffver/include -DFE_INVALID=0 -include $srcdir/glibcfg/glibconfig.h"
+	abuild-meson -Dgtk3=true -Dgtk4=false -Dgir=false -Dvapi=false -Ddocs=false -Dglade=false 		-Dgnutls=false -Dicu=false -D_systemd=false -Dterminfo=false -Dsysprof=disabled 		-Dapp=false -D_b_symbolic_functions=false --wrap-mode=nodownload . output
+	meson compile -C output
+}
+
+package() {
+	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+	sed -i 's|^Libs: \(.*\)|Libs: \1 -Wl,--undefined=_vte_get_resource -Wl,--export-if-defined=_vte_get_resource|' "$pkgdir"/usr/lib/pkgconfig/vte-2.91.pc
+	cat "$pkgdir"/usr/lib/pkgconfig/vte-2.91.pc >&2
+}
+
+sha512sums="
+902ea1940ed4e8481b73c47b04fe92faa2667de71ffafb120a9a66347690b3e05e7960d25eeb11d2472f7315972b5292b7f1b3fc6fff0963591d43fcfb6bb8cf  vte-0.85.0.tar.gz
+5d8c5594e1999b7274e6d28248d269155673c1d02509111338b8518e3ebe6767530cbd2108d6406d7ef023a0cf9b33a2aa5a2dea3ffadf34f426a148d087c197  fast_float-8.1.0.tar.gz
+a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
+b6c1856bf075c2e3e91a0d4aff700c59e738bd6abe4122a11d680f104a2dab9d99f7d836a3ef3020b25ceff0a37231a6561eb917f0e4b9f90837eb634d8f7f20  fix-W_EXITCODE.patch
+"

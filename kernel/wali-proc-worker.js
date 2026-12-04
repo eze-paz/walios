@@ -1,4 +1,5 @@
 // One walios process, running on its own thread.
+Error.stackTraceLimit = 40;   // traps: enough frames to see past libc (free -> get_meta -> a_crash)
 //
 // This is the guest half of the worker-per-process model. The kernel (wali-worker.js)
 // keeps every syscall implementation, the VFS, the process table and the ptys; this file
@@ -76,24 +77,46 @@ function waliFfiImports(exp, jspi) {
       ...sec(7, [1, 1, 0x66, 0, 0])]);                    // export f = function 0
     return new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { f } }).exports.f;
   };
+  // binaryen --fpcast-emu (farm/ci/fpcast-all.txt: every GObject program) gives every table
+  // entry ONE type: N i64 params -> i64 (N = max-func-params, 16 or 32), values converted as
+  // binaryen's toABI/fromABI do (i32 zero-extended, floats reinterpreted). Calls into such a
+  // table, and closures put in it, use that type: else GTK's generic marshaller hands
+  // BigInts back where C expects an int ("Cannot convert a BigInt value to a number").
+  const cv = new DataView(new ArrayBuffer(8));
+  const fpN = (f, expect) => (f.length !== expect && (f.length === 16 || f.length === 32) ? f.length : 0);
+  const toAbi = (c, v) => (c === 'i' ? BigInt(v >>> 0) : c === 'j' ? BigInt.asIntN(64, BigInt(v))
+    : c === 'f' ? (cv.setFloat32(0, v, true), BigInt(cv.getUint32(0, true))) : (cv.setFloat64(0, v, true), cv.getBigInt64(0, true)));
+  const fromAbi = (c, v) => (c === 'i' ? Number(BigInt.asIntN(32, v)) : c === 'j' ? BigInt.asIntN(64, v)
+    : c === 'f' ? (cv.setUint32(0, Number(BigInt.asUintN(32, v)), true), cv.getFloat32(0, true)) : (cv.setBigInt64(0, v, true), cv.getFloat64(0, true)));
+  const abiArgs = (sig, vals, N) => { const a = vals.map((v, i) => toAbi(sig[i + 1], v)); while (a.length < N) a.push(0n); return a; };
+  // f(vals) where f is a table entry of C signature sig (fpcast-aware); r = raw result
+  const invoke = (f, sig, vals) => { const N = fpN(f, sig.length - 1);
+    if (!N) return f(...vals);
+    const r = f(...abiArgs(sig, vals, N)); return sig[0] === 'v' ? undefined : fromAbi(sig[0], r); };
+  const invokeP = async (f, sig, vals) => { const N = fpN(f, sig.length - 1), p = WebAssembly.promising(f);
+    if (!N) return p(...vals);
+    const r = await p(...abiArgs(sig, vals, N)); return sig[0] === 'v' ? undefined : fromAbi(sig[0], r); };
   const call = jspi
     ? new WebAssembly.Suspending(async (fn, sigP, slots, ret) => {
-      const sig = sigOf(sigP), r = await WebAssembly.promising(tbl().get(fn))(...args(sig, slots));
+      const sig = sigOf(sigP), r = await invokeP(tbl().get(fn), sig, args(sig, slots));
       if (sig[0] !== 'v') wr(dv(), sig[0], ret, r);
     })
     : (fn, sigP, slots, ret) => {
-      const sig = sigOf(sigP), r = tbl().get(fn)(...args(sig, slots));
+      const sig = sigOf(sigP), r = invoke(tbl().get(fn), sig, args(sig, slots));
       if (sig[0] !== 'v') wr(dv(), sig[0], ret, r);
     };
   const closure = (idx, sigP, clo, bufFn, enterFn) => {
     const sig = sigOf(sigP), n = sig.length - 1, T = tbl();
+    const N = fpN(T.get(bufFn), 2);   // the guest is fpcast-emu'd: the closure takes the uniform type too
     // slots come from the guest's malloc (bufFn), so a closure may re-enter itself
-    const fill = (a) => { const b = T.get(bufFn)(0, 8 * (n + 1)), d = dv(); a.forEach((v, i) => wr(d, sig[i + 1], b + 8 * (i + 1), v)); return b; };
-    const done = (b) => { const r = sig[0] === 'v' ? undefined : rd(dv(), sig[0], b); T.get(bufFn)(b, 0); return r; };
+    const fill = (a) => { if (N) a = a.map((v, i) => fromAbi(sig[i + 1], v));
+      const b = invoke(T.get(bufFn), 'iii', [0, 8 * (n + 1)]), d = dv(); a.forEach((v, i) => wr(d, sig[i + 1], b + 8 * (i + 1), v)); return b; };
+    const done = (b) => { const r = sig[0] === 'v' ? undefined : rd(dv(), sig[0], b); invoke(T.get(bufFn), 'iii', [b, 0]);
+      return N ? (sig[0] === 'v' ? 0n : toAbi(sig[0], r)) : r; };
     const h = jspi
-      ? new WebAssembly.Suspending(async (...a) => { const b = fill(a); await WebAssembly.promising(T.get(enterFn))(clo, b); return done(b); })
-      : (...a) => { const b = fill(a); T.get(enterFn)(clo, b); return done(b); };
-    T.set(idx, wasmFn(sig, h));
+      ? new WebAssembly.Suspending(async (...a) => { const b = fill(a); await invokeP(T.get(enterFn), 'vii', [clo, b]); return done(b); })
+      : (...a) => { const b = fill(a); invoke(T.get(enterFn), 'vii', [clo, b]); return done(b); };
+    T.set(idx, wasmFn(N ? 'j' + 'j'.repeat(N) : sig, h));
     return 0;
   };
   return {
@@ -106,6 +129,28 @@ function waliFfiImports(exp, jspi) {
 
 const dlHandles = [];
 let forkState = 'none', forkRet = 0n, asyncifyBuf = 0;
+// The vfork protocol (a binary without Asyncify: fork() is wali-musl's macro, the child branch
+// runs in place and execve/_exit answer CHILD_DONE, which longjmps back to the fork site) shares
+// the parent's memory with the child branch, so a child that wrote to its stack frame -- glib's
+// gspawn closes its ends of the report pipes with close_and_invalidate(&fd), which sets the
+// PARENT's variable to -1 -- left the parent reading fd -1 (EBADF: "Failed to read from child
+// pipe", every GIO app launch: xfdesktop, exo-open, Open With). Linux's fork gives the parent its
+// own copy, so here the calling thread's stack (stack pointer at fork .. stack top) is saved at
+// fork and put back when the child branch ends. Main thread only (a thread's stack top is not
+// known here); jmp_bufs are static in libc and wasm SJLJ uses only a frame slot's ADDRESS.
+let mainStackTop = 0;
+const vforkStacks = [];
+const CHILD_DONE_SYS = new Set(['SYS_execve', 'SYS_execveat', 'SYS_exit', 'SYS_exit_group']);
+function vforkSave() {
+  const spg = inst && inst.exports.__stack_pointer; if (!spg || !mainStackTop) return null;
+  const lo = spg.value >>> 0, mem = inst.exports.memory || gMemory;
+  if (!(lo < mainStackTop) || mainStackTop - lo > (16 << 20) || mainStackTop > mem.buffer.byteLength) return null;
+  return { lo, bytes: new Uint8Array(mem.buffer, lo, mainStackTop - lo).slice() };
+}
+function vforkRestore() {
+  const sv = vforkStacks.pop(); if (!sv) return;
+  new Uint8Array((inst.exports.memory || gMemory).buffer, sv.lo, sv.bytes.length).set(sv.bytes);
+}
 
 // wali.__stackhop: a deep recursion continues on a FRESH stack. A browser gives a thread about
 // 1 MB of native stack (a worker less than a page), Linux gives a process 8 MB; git fast-import
@@ -184,7 +229,12 @@ function hostCall(idx, args) {
       const saved = []; for (let k = 0; k < MAXARGS; k++) saved.push(i64[(ARGS >> 3) + k]);
       try {
         const table = inst.exports.__indirect_function_table;
-        if (table) table.get(sPtr)(sNo);
+        // (a binary run through binaryen's fpcast-emu -- GObject programs -- has every table
+        //  entry take i64s: called with a Number it threw "Cannot convert ... to a BigInt" and
+        //  the handler never ran; xfconfd ignored SIGTERM)
+        if (table) { const h = table.get(sPtr);
+          try { h(sNo); } catch (e) { if (!(e instanceof TypeError) || !/BigInt/.test(e.message)) throw e;
+            h(BigInt(sNo), ...new Array(Math.max(0, h.length - 1)).fill(0n)); } }
         else if (!warned.has('notable')) { warned.add('notable'); warn('signal ' + sNo + ' handler requested but this binary has no __indirect_function_table export (link with -Wl,--export-table)'); }
       } finally {
         for (let k = 0; k < MAXARGS; k++) i64[(ARGS >> 3) + k] = saved[k];
@@ -501,6 +551,10 @@ self.onmessage = async (ev) => {
       }
       if (nm === '__proc_exit') {
         imports[mod][nm] = (code) => { hostCall(idx, [code]); throw (hopThrown = new ProcExit(Number(code) & 0xff)); };
+      } else if (sig === 1 && (nm === 'SYS_fork' || nm === 'SYS_vfork')) {
+        imports[mod][nm] = (...a) => { const sv = vforkSave(); const r = hostCall(idx, a); if (r > 0n) vforkStacks.push(sv); return r; };
+      } else if (sig === 1 && CHILD_DONE_SYS.has(nm)) {
+        imports[mod][nm] = (...a) => { const r = hostCall(idx, a); if (r === 0x7e57n && vforkStacks.length) vforkRestore(); return r; };
       } else if (sig === 1) {
         imports[mod][nm] = (...a) => hostCall(idx, a);
       } else {
@@ -695,6 +749,7 @@ function driveThread(entry, tid, startArg) { drive({ entry, tid, startArg }); }
 // worker runs a thread (or a child forked from one): enter through its entry, not _start.
 function drive(thread) {
   let code = 0;
+  mainStackTop = !thread && forkState !== 'rewinding' && inst.exports.__stack_pointer ? inst.exports.__stack_pointer.value >>> 0 : 0;
   cpuGo();
   try {
     for (;;) {
@@ -734,7 +789,7 @@ function drive(thread) {
     }
   } catch (e) {
     if (e instanceof ProcExit) code = e.code;
-    else { code = 139; self.postMessage({ t: 'trap', error: errText(e).slice(0, 400) }); }
+    else { code = 139; self.postMessage({ t: 'trap', error: errText(e).slice(0, 4000) }); }
   }
   finish(code);
 }
