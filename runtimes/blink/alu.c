@@ -189,6 +189,8 @@ __attribute__((noinline)) static uint64_t vla(uint64_t n) {  // leave
 // not/neg, cl shifts
 static __attribute__((aligned(16))) double pd[8];
 static __attribute__((aligned(16))) float ps[8];
+static uint64_t ms[11];  // per-section hashes of more(), xor-accumulated
+#define PART(k) (ms[k] ^= h, h = 1)
 __attribute__((noinline)) static void more(uint64_t x, uint64_t y) {
   uint64_t f, a, b;
   double d1, d2;
@@ -208,33 +210,44 @@ __attribute__((noinline)) static void more(uint64_t x, uint64_t y) {
     if (pd[k] != pd[k]) mix(1); else memcpy(&a, &pd[k], 8), mix(a);
     if (ps[k] != ps[k]) mix(2); else memcpy(&a, &ps[k], 4), mix(a & 0xffffffff);
   }
+  PART(0);
   asm volatile("sqrtsd %1,%%xmm2\n\tmovq %%xmm2,%0" : "=r"(a) : "x"(d1 < 0 ? -d1 : d1) : "xmm2");
   mix(a);
+  PART(1);
   asm volatile("ucomisd %2,%1\n\tpushfq\n\tpopq %0" : "=r"(f) : "x"(d1), "x"(d2) : "cc");
   mix(f & FL);
+  PART(2);
   asm volatile("comisd %2,%1\n\tpushfq\n\tpopq %0" : "=r"(f) : "x"(d2), "x"(d1) : "cc");
   mix(f & FL);
+  PART(3);
   asm volatile("ucomiss %2,%1\n\tpushfq\n\tpopq %0" : "=r"(f) : "x"(f1), "x"(f2) : "cc");
   mix(f & FL);
+  PART(4);
   a = x, b = y;
   asm volatile("cmpq %3,%2\n\tcmovlq %3,%0\n\tcmovbel %k2,%k1"
                : "+r"(a), "+r"(b) : "r"(x), "r"(y) : "cc");
   mix(a), mix(b);
+  PART(5);
   asm volatile("cmpq %2,%1\n\tsetg %b0\n\tsetp %h0\n\tsetae %%dl\n\tmovzbl %%dl,%%edx\n\t"
-               "addq %%rdx,%0" : "=&Q"(a) : "r"(x), "r"(y), "0"(x) : "rdx", "cc");
+               "addq %%rdx,%0" : "+Q"(a) : "r"(x), "r"(y) : "rdx", "cc");
   mix(a);
+  PART(6);
   a = x;
   asm volatile("cqto\n\tmovq %%rdx,%0" : "+a"(a) : : "rdx");
   mix(a);
+  PART(7);
   a = x;
   asm volatile("cltd\n\tmovq %%rdx,%0" : "+a"(a) : : "rdx");
   mix(a);
+  PART(8);
   a = x, b = y;
   asm volatile("notq %0\n\tnegl %k1\n\tpushfq\n\tpopq %2" : "+r"(a), "+r"(b), "=r"(f) : : "cc");
   mix(a), mix(b), mix(f & FL);
+  PART(9);
   a = x, b = y;
   asm volatile("sarq %%cl,%0\n\tshrl %%cl,%k1" : "+r"(a), "+r"(b) : "c"(y) : "cc");
   mix(a), mix(b);
+  PART(10);
 }
 
 __attribute__((noinline)) static uint64_t fib(uint64_t n) {  // call/ret/push/pop
@@ -284,6 +297,12 @@ int main(void) {
     uint64_t s0 = h;
     h = 1, more(pick(), pick());
     if (i < 16 || !(i % 5000)) printf("more %d %016llx\n", i, (unsigned long long)h);
+    if (i < 16) {
+      int q;
+      printf("msub %d", i);
+      for (q = 0; q < 11; ++q) printf(" %d:%016llx", q, (unsigned long long)ms[q]);
+      printf("\n");
+    }
     h ^= s0;
   }
   printf("fib %llu\n", (unsigned long long)fib(24));
