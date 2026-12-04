@@ -7,14 +7,14 @@ on:
   #   { "tag": "farm-...", "busybox": "runtimes-...", "python": "runtimes-...", "perl": "runtimes-...", "lua": "runtimes-...", "shards": 8 }
   # (each runtime release holds only what that run rebuilt, so each runtime names its own)
   push:
-    branches: [e2e-append]
+    branches: [e2e-hybrid]
     paths: ['farm/e2e/request.json']
 
 permissions:
   contents: write
 
 concurrency:
-  group: farm-e2e-ab-append
+  group: farm-e2e-ab-hybrid
   cancel-in-progress: true
 
 jobs:
@@ -168,5 +168,5 @@ jobs:
           node farm/e2e/merge.mjs res-main index.json farm/ci/catalog.txt e2e-main.json | tee summary-main.txt
           node farm/e2e/merge.mjs res-branch index.json farm/ci/catalog.txt e2e-branch.json | tee summary-branch.txt
           { echo '```'; echo MAIN; cat summary-main.txt; echo BRANCH; cat summary-branch.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          R=e2e-append-${{ github.run_number }}
-          gh release create "$R" --prerelease --target e2e-append --title "$R" --notes "farm e2e A/B on $TAG: main's kernel vs branch fix/append-atomic's kernel (O_APPEND at the bridge)" e2e-main.json e2e-branch.json summary-main.txt summary-branch.txt
+          R=e2e-hybrid-${{ github.run_number }}
+          gh release create "$R" --prerelease --target e2e-hybrid --title "$R" --notes "farm e2e A/B on $TAG: main's kernel vs branch hybrid/inproc-default kernel (in-process lane by default, worker fallback)" e2e-main.json e2e-branch.json summary-main.txt summary-branch.txt
