@@ -2310,16 +2310,35 @@ let hybStats = { inproc: 0, worker: 0, forkW: 0, why: '' };
 function laneIdle(pid) {
   const line = new Set(); for (let q = pid, n = 0; q && n < 64 && !line.has(q); n++) { line.add(q); const P = procs.get(q); q = P ? P.ppid : 0; }
   for (const P of procs.values()) {
-    if (line.has(P.pid) || P._dead !== undefined) continue;
+    if (line.has(P.pid) || P._dead !== undefined || !P._inproc) continue;
     hybStats.why = P.pid + ':' + (P.modKey || '?'); return false;
   }
   return true;
 }
 const hybWorkerOnly = (P) => !modIrq.has(P.modKey);
+// syscalls a shell makes between the forks of one pipeline and its wait: they do not mean the
+// parent went on to other work
+const HYB_PIPE_OK = new Set(['fork', 'vfork', 'clone', 'close', 'pipe', 'pipe2', 'dup', 'dup2', 'dup3', 'fcntl',
+  'rt_sigprocmask', 'rt_sigaction', 'sigprocmask', 'sigaction', 'getpid', 'getppid', 'gettid', 'setpgid', 'getpgid', 'getpgrp',
+  'wait4', 'close_range', 'sched_yield', 'clock_gettime', 'ioctl']);
+// laneIdle for a fork child: its siblings (other stages of the same pipeline) do not count
+function laneIdleFork(pid) {
+  const C = procs.get(pid); const par = C ? C.ppid : 0;
+  const line = new Set(); for (let q = pid, n = 0; q && n < 64 && !line.has(q); n++) { line.add(q); const P = procs.get(q); q = P ? P.ppid : 0; }
+  for (const P of procs.values()) {
+    if (line.has(P.pid) || P._dead !== undefined || !P._inproc || (par && P.ppid === par)) continue;
+    hybStats.why = P.pid + ':' + (P.modKey || '?'); return false;
+  }
+  return true;
+}
 // is par parked in a wait4 that this child's exit ends?
+// pid -> the parent's work count when that pid was forked (see _hybDecideFork)
+const hybForkN0 = new Map();
 function hybWaitsFor(par, pid) {
   const w = par._w4t; if (w === undefined) return false;
-  return w === pid || (w <= 0 && par.childTasks && par.childTasks.size === 1 && par.childTasks.has(pid));
+  if (w === pid || (w <= 0 && par.childTasks && par.childTasks.size === 1 && par.childTasks.has(pid))) return true;
+  // forked by a parent that did nothing else since, and now waits for any child (fork + exec)
+  return w <= 0 && hybForkN0.has(pid) && (par._hybWork || 0) === hybForkN0.get(pid);
 }
 // ---- loop checks for the in-process lane (HYBRID) ----
 // A guest on the in-process lane shares the kernel thread: a loop that makes no syscalls would
@@ -8235,6 +8254,22 @@ class Process {
     if (inproc && laneIdle(this.pid)) { hybStats.inproc++; return this.runInProc(); }
     hybStats.worker++; return this.runInWorker();
   }
+  // a fork child: in-process if the parent did no other work since the fork and waits for it
+  // (or for any child: a pipeline's stages)
+  _hybDecideFork(n0) {
+    const par = this.ppid ? procs.get(this.ppid) : null;
+    const ok = () => par && (par._hybWork || 0) === n0 && laneIdleFork(this.pid) && par._w4t !== undefined && (par._w4t === this.pid || par._w4t <= 0);
+    if (!par || (par._hybWork || 0) !== n0 || !laneIdleFork(this.pid)) return false;
+    if (ok()) return true;
+    return new Promise((res) => {
+      let done = false;
+      const fin = (v) => { if (done) return; done = true; clearTimeout(t);
+        const i = par._hybW.indexOf(fin); if (i >= 0) par._hybW.splice(i, 1);
+        res(v === false ? false : ok()); };
+      (par._hybW || (par._hybW = [])).push(fin);
+      const t = setTimeout(() => fin(false), HYB_DECIDE_MS);
+    });
+  }
   _hybDecide() {
     if (!laneIdle(this.pid)) return false;
     const par = this.ppid ? procs.get(this.ppid) : null;
@@ -8324,8 +8359,10 @@ class Process {
         if (STRACE) stracePost(`[strace ${S.pid}] ${sysname}(${map(a2).join(', ')}) = ${v}\n`, 2);
         return v;
       };
+      const pipeOk = HYB_PIPE_OK.has(sysname);
       wali[name] = new WebAssembly.Suspending((...a2) => {
         if (IRQ_I32) Atomics.store(IRQ_I32, 0, 0);
+        if (!pipeOk) { S._hybWork = (S._hybWork || 0) + 1; if (S._hybW && S._hybW.length) for (const f of S._hybW.slice()) f(false); }
         if (S._threads && S._threads.length) S.curTid = 0;
         S.syscalls++; syscallTotal++;
         S.pollTimers();
@@ -8576,10 +8613,12 @@ class Process {
         const spg = this.inst.exports.__stack_pointer, tlsg = this.inst.exports.__tls_base;
         const sp = spg ? spg.value : -1, tls = tlsg ? tlsg.value : -1, abuf = this.asyncifyBuf;
         const child = this._spawnForkChildInProc(childPid);
+        const n0 = this._hybWork || 0;
+        hybForkN0.set(childPid, n0);
         const placed = (async () => {
           await null;
-          const ip = await child._hybDecide();
-          if (ip && laneIdle(childPid)) {
+          const ip = await child._hybDecideFork(n0);
+          if (ip && laneIdleFork(childPid)) {
             hybStats.inproc++;
             const r = await child._driveInProc(true);
             const code = r.replaced !== undefined ? r.replaced : r.code;
@@ -8592,7 +8631,7 @@ class Process {
           child._plan = null; child.forkState = 'none'; child.callGuest = undefined;
           return child.runInWorker({ forkFrom: { memory: m }, asyncifyBuf: abuf, sp, tls, thread: null });
         })();
-        const ctask = placed.then((code) => {
+        const ctask = placed.finally(() => hybForkN0.delete(childPid)).then((code) => {
           this.reaped.set(childPid, code);
           releaseFds(child.fds);
           this.childTasks.delete(childPid);
