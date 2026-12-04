@@ -1588,6 +1588,25 @@ class Process {
     } catch (e) { return sysErr(e); }
   }
 
+  // walijit.compile(ptr, len, slot): a guest-generated wasm module (imports e.m = this
+  // memory, e.t = this instance's function table; exports f) becomes a table entry the
+  // guest calls through a function pointer. slot > 0 reuses a slot the guest dropped.
+  // Returns the slot, or -1 (the guest then interprets that code).
+  jitCompile(p, n, slot) {
+    try {
+      const bytes = new Uint8Array(this.memory.buffer, p >>> 0, n >>> 0).slice();
+      const t = this.inst.exports.__indirect_function_table;
+      const f = new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { m: this.memory, t } }).exports.f;
+      if (!(slot > 0 && slot < t.length)) slot = t.grow(1);
+      t.set(slot, f);
+      this._jitN = (this._jitN || 0) + 1;
+      return slot;
+    } catch (e) {
+      if (!this._jitErr) { this._jitErr = 1; process.stderr.write(`[wali-host] walijit: ${e}\n`); }
+      return -1;
+    }
+  }
+
   makeImports(mod) {
     const wali = {};
     const S = this;
@@ -1609,6 +1628,10 @@ class Process {
       if (im.module === 'env' && im.name.startsWith('__wali_ffi_')) {   // libffi (walios/build/libffi)
         S._ffi = S._ffi || waliFfiImports(() => S.inst.exports, JSPI);
         (extra.env = extra.env || {})[im.name] = S._ffi[im.name];
+        continue;
+      }
+      if (im.module === 'walijit' && im.name === 'compile') {   // blink.wasm -DBLINK_WASMJIT
+        (extra.walijit = extra.walijit || {}).compile = (p, n, slot) => S.jitCompile(p, n, slot);
         continue;
       }
       if (im.module !== 'wali') {
