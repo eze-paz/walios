@@ -1,0 +1,39 @@
+# Spike: busybox with FEATURE_SH_NOFORK (simple applets run inside ash, no fork/exec) vs the
+# current recipe, same toolchain, same run. Artifact: busybox-base.wasm, busybox-nofork.wasm.
+name: bb-nofork
+on:
+  push:
+    branches: [spike/cmd-speed]
+    paths: ['.github/workflows/bb-nofork.yml']
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env: { WALI_ABI: ilp32 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libbsd-dev libxml2 >/dev/null && bash farm/ci/toolchain.sh "$RUNNER_TEMP/tc"
+      - name: libc env reader
+        run: bash farm/ci/libc-envpatch.sh "$RUNNER_TEMP/tc"
+      - name: Build busybox (current recipe)
+        run: WALI_TC="$RUNNER_TEMP/tc" bash runtimes/busybox/build.sh "$RUNNER_TEMP/out-a"
+      - name: Build busybox (NOFORK)
+        run: |
+          sed 's/set_y CONFIG_FEATURE_SH_STANDALONE$/set_y CONFIG_FEATURE_SH_STANDALONE; set_y CONFIG_FEATURE_PREFER_APPLETS; set_y CONFIG_FEATURE_SH_NOFORK/' runtimes/busybox/build.sh > runtimes/busybox/build-nofork.sh
+          grep -n "SH_NOFORK" runtimes/busybox/build-nofork.sh
+          WALI_TC="$RUNNER_TEMP/tc" bash runtimes/busybox/build-nofork.sh "$RUNNER_TEMP/out-b"
+      - name: Logs on failure
+        if: failure()
+        run: for f in "$RUNNER_TEMP"/out-*/*.log; do [ -f "$f" ] && { echo "== $f"; tail -n 60 "$f"; }; done; true
+      - name: Collect
+        run: |
+          mkdir -p dist
+          cp "$RUNNER_TEMP/out-a/busybox.wasm" dist/busybox-base.wasm; cp "$RUNNER_TEMP/out-b/busybox.wasm" dist/busybox-nofork.wasm
+          cp "$RUNNER_TEMP/out-b/busybox.links" dist/
+          for d in out-a out-b; do f=$(find "$RUNNER_TEMP/$d" -name .config | head -1); echo "== $d $f"; grep -E "SH_NOFORK|PREFER_APPLETS|SH_STANDALONE" "$f" || true; done
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with: { name: bb-nofork, path: dist/*, retention-days: 7 }
