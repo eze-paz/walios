@@ -54,7 +54,7 @@ jobs:
         id: tc
         with: { path: '${{ env.TC }}', key: '${{ steps.key.outputs.tc }}' }
       - if: steps.tc.outputs.cache-hit != 'true'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libbsd-dev && bash -x farm/ci/toolchain.sh "$TC"
+        run: sudo apt-get install -y -qq libbsd-dev >/dev/null && bash farm/ci/toolchain.sh "$TC"
       - name: Link
         run: |
           TAG=$(node -e "console.log(JSON.parse(process.env.REQ).tag)")
@@ -133,6 +133,16 @@ jobs:
           node farm/e2e/run.mjs --farm dl/farm --rt dl/rt --kernel dl/kernel --catalog farm/ci/catalog.txt ${ONLY:+--only "$ONLY"} \
             --shard ${{ matrix.shard }}/$N --out e2e-${{ matrix.kernel }}-${{ matrix.shard }}.json \
             --fetch "https://github.com/${{ github.repository }}/releases/download/$(node -e "console.log(JSON.parse(process.env.REQ).tag)")"
+      # One annotation per shard with its failing packages: annotations are readable without a
+      # token while the run is going, so a poller can spot a regression before the merge.
+      - name: Failures (annotation)
+        if: always()
+        run: |
+          F=e2e-${{ matrix.kernel }}-${{ matrix.shard }}.json
+          [ -f "$F" ] && node -e '
+            const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).results, fail = [], n = Object.keys(r).length;
+            for (const [p, row] of Object.entries(r)) if (Object.entries(row).some(([k, v]) => Array.isArray(v) && v[0] === "fail")) fail.push(p);
+            console.log(`::notice title=e2e ${process.argv[2]} ${process.argv[3]}::cases=${n} fail=${fail.sort().join(",")}`);' "$F" "${{ matrix.kernel }}" "${{ matrix.shard }}" || echo "::notice title=e2e ${{ matrix.kernel }} ${{ matrix.shard }}::no result file"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'e2e-${{ matrix.kernel }}-${{ matrix.shard }}', path: 'e2e-${{ matrix.kernel }}-${{ matrix.shard }}.json', if-no-files-found: ignore, retention-days: 14 }
@@ -159,4 +169,4 @@ jobs:
           node farm/e2e/merge.mjs res-branch index.json farm/ci/catalog.txt e2e-branch.json | tee summary-branch.txt
           { echo '```'; echo MAIN; cat summary-main.txt; echo BRANCH; cat summary-branch.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           R=e2e-append-${{ github.run_number }}
-          gh release create "$R" --prerelease --target e2e-append --title "$R" --notes "farm e2e A/B: main kernel vs O_APPEND at the bridge (fix/append-atomic)" e2e-main.json e2e-branch.json summary-main.txt summary-branch.txt
+          gh release create "$R" --prerelease --target e2e-append --title "$R" --notes "farm e2e A/B on $TAG: main's kernel vs branch fix/append-atomic's kernel (O_APPEND at the bridge)" e2e-main.json e2e-branch.json summary-main.txt summary-branch.txt
