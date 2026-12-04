@@ -9,7 +9,7 @@ const CHILD_DONE = 0x7e57n;
 try { self.addEventListener('unhandledrejection', (e) => { try { self.postMessage({ t: 'out', fd: 2, s: '[host] UNHANDLED: ' + ((e.reason && e.reason.stack) || e.reason) + '\n' }); } catch {} }); } catch {}
 // (NXIO: open("/dev/tty") with no controlling terminal -- it was missing, so err(undefined)
 // trapped every program that probes /dev/tty first: bash in the in-process engine.)
-const E = { PERM:1, NOENT:2, SRCH:3, INTR:4, IO:5, NXIO:6, BADF:9, CHILD:10, AGAIN:11, NOMEM:12, ACCES:13, EXIST:17, XDEV:18, NOTDIR:20, ISDIR:21, INVAL:22, NOEXEC:8, NOTTY:25, SPIPE:29, PIPE:32, NOSPC:28, NOSYS:38, NOTEMPTY:39,
+const E = { PERM:1, NOENT:2, SRCH:3, INTR:4, IO:5, NXIO:6, BADF:9, CHILD:10, AGAIN:11, NOMEM:12, ACCES:13, EXIST:17, XDEV:18, NOTDIR:20, ISDIR:21, INVAL:22, NOTTY:25, SPIPE:29, PIPE:32, NOSPC:28, NOSYS:38, NOTEMPTY:39,
             ADDRINUSE:98, ADDRNOTAVAIL:99, CONNREFUSED:111, TIMEDOUT:110 };
 
 // LOOPBACK TCP, entirely inside this kernel.
@@ -1618,7 +1618,7 @@ const oomNote = (s) => /out of memory|cannot allocate wasm memory/i.test(s || ''
 // a pooled worker pins everything its last life grew to. A worker whose last life grew
 // past pristine+128MB is terminated outright, and the pool pins at most 512MB total;
 // dropSpareAny frees recycled workers too when a start hits the wasm budget.
-const recycled = new Map();        // modKey -> [{ w, memory, memBytes, clean }]
+const recycled = new Map();        // modKey -> [{ w, ctl, memory }]
 const RECYCLE_MAX = 4;
 const RECYCLE_MAX_BYTES = 512 << 20;
 let recycleBytes = 0;
@@ -1630,7 +1630,6 @@ function takeRecycled(modKey) {
   if (!e) return null;
   if (!q.length) recycled.delete(modKey);
   recycleBytes -= e.memBytes || 0;
-  if (!e.clean) { clearDeadStack(e.memory, modKey); e.clean = true; }
   return e;
 }
 function offerRecycled(modKey, w, memory) {
@@ -1649,12 +1648,8 @@ function offerRecycled(modKey, w, memory) {
   let q = recycled.get(modKey);
   if (!q) { q = []; recycled.set(modKey, q); }
   while (q.length >= RECYCLE_MAX) { const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} }
-  const e = { w, memory, memBytes: bytes, clean: false };
-  q.push(e);
+  q.push({ w, memory, memBytes: bytes });
   recycleBytes += bytes;
-  // off the exit path: clear the last life's stack below the initial stack pointer, which
-  // neither the fork copy nor the reset rewrite (stack-first layouts; see deadBelow)
-  setTimeout(() => { if (!e.clean) { clearDeadStack(memory, modKey); e.clean = true; } }, 0);
 }
 function dropSpareAny() {                 // free ONE pinned spare (worker + its memory)
   for (const [k, q] of recycled) { const e = q.shift();
@@ -2274,103 +2269,6 @@ const zombies = new Map();
 const KSTART = Date.now();                    // kernel boot (uptime, process start times)
 const isProcPath = (p) => p === '/proc' || p.startsWith('/proc/');
 const PROC_PID_FILES = ['cmdline', 'comm', 'environ', 'mountinfo', 'mounts', 'stat', 'statm', 'status'];
-// Stack-first layout (wasm-ld --stack-first, busybox's): the C stack is [0, initial
-// __stack_pointer) and grows down, the data starts above it. Memory below a process's stack
-// pointer is then dead stack -- nothing reads it before writing it -- so a fork does not copy
-// it and a reset does not clear it (a real fork copies the parent's dead stack garbage too).
-// Only when the layout is proven: the initial stack pointer is exported and lies at or below
-// the pristine image's first non-zero page. Otherwise lo = 0: the full path.
-const modLayout = new Map();   // modKey -> { spTop, snapRuns: [[from, to)...], snapHW } | null
-function layoutOf(modKey) {
-  if (modLayout.has(modKey)) return modLayout.get(modKey);
-  const snap = pristineSnap.get(modKey), g = pristineGlobals.get(modKey);
-  if (!snap || !g) return null;                       // not known yet: ask again next time
-  let info = null;
-  try {
-    const s32 = new Int32Array(snap.buffer, snap.byteOffset, snap.length >>> 2), W = PAGE >>> 2;
-    const runs = []; let first = -1, hw = 0;
-    for (let a = 0; a < snap.length; a += PAGE) {
-      let nz = false; const e = Math.min((a >>> 2) + W, s32.length);
-      for (let i = a >>> 2; i < e; i++) if (s32[i]) { nz = true; break; }
-      if (!nz) continue;
-      if (first < 0) first = a;
-      hw = Math.min(a + PAGE, snap.length);
-      if (runs.length && runs[runs.length - 1][1] === a) runs[runs.length - 1][1] = hw; else runs.push([a, hw]);
-    }
-    const spTop = typeof g.__stack_pointer === 'number' ? g.__stack_pointer : -1;
-    info = { spTop: (spTop > 0 && first >= 0 && spTop <= first) ? spTop : -1, snapRuns: runs, snapHW: hw };
-  } catch (_) { info = null; }
-  modLayout.set(modKey, info);
-  return info;
-}
-// Hygiene for that skip: a recycled worker's memory below the initial stack pointer still
-// holds its previous process's stack. Zero it (non-zero pages only) before the worker is
-// reused, so a new process never sees another one's data (a fresh Linux process sees zeros).
-function clearDeadStack(memory, modKey) {
-  const L = layoutOf(modKey);
-  if (!L || L.spTop < 0 || !memory) return;
-  try {
-    const hi = Math.min(Math.floor(L.spTop / PAGE) * PAGE, memory.buffer.byteLength);
-    const u8 = new Uint8Array(memory.buffer, 0, hi), d32 = new Int32Array(memory.buffer, 0, hi >>> 2), W = PAGE >>> 2;
-    for (let a = 0; a < hi; a += PAGE) {
-      let i = a >>> 2, nz = false; const e = Math.min(i + W, d32.length);
-      for (const e8 = e - 7; i < e8; i += 8) if (d32[i] | d32[i + 1] | d32[i + 2] | d32[i + 3] | d32[i + 4] | d32[i + 5] | d32[i + 6] | d32[i + 7]) { nz = true; break; }
-      if (!nz) for (; i < e; i++) if (d32[i]) { nz = true; break; }
-      if (nz) u8.fill(0, a, Math.min(a + PAGE, hi));
-    }
-  } catch (_) {}
-}
-const deadBelow = (modKey, sp) => {
-  const L = layoutOf(modKey);
-  if (!L || L.spTop < 0 || !(sp > 0) || sp > L.spTop) return 0;
-  return Math.floor(sp / PAGE) * PAGE;
-};
-// A reincarnated worker's reset to the pristine image, page-sparse: copy the image's
-// non-zero runs, clear the pages the previous life left non-zero elsewhere; below the
-// initial stack pointer (stack-first) nothing, as at a fresh start that stack is dead too.
-function restorePages(u8, snap, L) {
-  const lo = L.spTop > 0 ? Math.floor(L.spTop / PAGE) * PAGE : 0;
-  const d32 = new Int32Array(u8.buffer, u8.byteOffset, u8.length >>> 2), W = PAGE >>> 2;
-  const pageNZ = (w0) => { const e = Math.min(w0 + W, d32.length);
-    let i = w0; for (const e8 = e - 7; i < e8; i += 8) if (d32[i] | d32[i + 1] | d32[i + 2] | d32[i + 3] | d32[i + 4] | d32[i + 5] | d32[i + 6] | d32[i + 7]) return true;
-    for (; i < e; i++) if (d32[i]) return true; return false; };
-  let dhw = u8.length;
-  for (let a = Math.floor((u8.length - 1) / PAGE) * PAGE; a >= lo; a -= PAGE) { if (pageNZ(a >>> 2)) break; dhw = a; }
-  let r = 0; const runs = L.snapRuns;
-  for (let a = lo; a < Math.max(dhw, L.snapHW); a += PAGE) {
-    while (r < runs.length && runs[r][1] <= a) r++;
-    if (r < runs.length && runs[r][0] <= a) continue;            // inside an image run: copied below
-    if (a < dhw && pageNZ(a >>> 2)) u8.fill(0, a, Math.min(a + PAGE, u8.length));
-  }
-  for (const [x, y] of runs) if (y > lo) { const f = Math.max(x, lo); u8.set(snap.subarray(f, y), f); }
-}
-
-// Fork's memory copy, page-sparse. A busybox shell's memory is mostly zero: the reserved stack
-// area below its data (~8 MB, only its top used), the data, then a heap chunk that can sit
-// several MB higher. Copying [0, high-water) moved 10-35 MB per fork to carry ~0.6 MB of
-// state (2026-12-03, OPFS rig: 70-83% of a spawn loop's time). Now: copy the source pages
-// that hold anything, and clear the destination pages that still hold something (a
-// reincarnated worker's previous life) where the source is zero. Same result as
-// fill(0) + set(src[0..hw)), byte for byte.
-function forkCopyPages(dst8, src8, hw, lo = 0) {
-  const s32 = new Int32Array(src8.buffer, src8.byteOffset, src8.length >>> 2);
-  const d32 = new Int32Array(dst8.buffer, dst8.byteOffset, dst8.length >>> 2);
-  const W = PAGE >>> 2;
-  // 8 words per step, OR-accumulated: 1.7x the plain loop's speed on all-zero pages (node 24).
-  const pageNZ = (a32, w0) => { const e = Math.min(w0 + W, a32.length);
-    let i = w0; for (const e8 = e - 7; i < e8; i += 8) if (a32[i] | a32[i + 1] | a32[i + 2] | a32[i + 3] | a32[i + 4] | a32[i + 5] | a32[i + 6] | a32[i + 7]) return true;
-    for (; i < e; i++) if (a32[i]) return true; return false; };
-  let dhw = dst8.length;                         // the destination's own high-water (top-down, cheap)
-  for (let a = Math.floor((dst8.length - 1) / PAGE) * PAGE; a >= 0; a -= PAGE) { if (pageNZ(d32, a >>> 2)) break; dhw = a; }
-  const end = Math.max(hw, dhw);
-  let run = -1;
-  for (let a = lo; a < end; a += PAGE) {
-    if (a < hw && pageNZ(s32, a >>> 2)) { if (run < 0) run = a; continue; }
-    if (run >= 0) { dst8.set(src8.subarray(run, a), run); run = -1; }
-    if (a < dhw && pageNZ(d32, a >>> 2)) dst8.fill(0, a, Math.min(a + PAGE, dst8.length));
-  }
-  if (run >= 0) dst8.set(src8.subarray(run, hw), run);
-}
 const PROC_FILES = ['cpuinfo', 'loadavg', 'meminfo', 'mounts', 'stat', 'uptime', 'version'];
 const procComm = (P) => P.comm || String((P.argv && P.argv[0]) || '?').split('/').pop().slice(0, 15);   // comm: prctl(PR_SET_NAME)
 // The CPU count is what sched_getaffinity reports (1), so nproc, os.cpu_count() and
@@ -3797,21 +3695,6 @@ function postSignal(P, sig) {
   if ((!h || !h.ptr) && SIG_DFL_IGNORE.has(sig)) return;       // default-ignore
   P.sig.pending.add(sig);
   const w = P.sig.waiters; P.sig.waiters = []; for (const f of w) f('sig');
-  // A signal whose action is to kill (SIGKILL, or a default-terminate one with no handler)
-  // is otherwise only acted on at the target's next syscall. A process spinning in pure
-  // computation (node's `for(;;){}`, a JS-heavy test) never makes one, so `timeout`'s
-  // SIGTERM -- even kill -9 -- never landed. On Linux it does: end it from outside.
-  // The grace lets a process that is in or near a syscall die through the normal path.
-  const fatal = sig === SIG.KILL || (!(h && isSigHandler(h.ptr)) && !SIG_STOPPERS.has(sig));
-  if (fatal && !P._inproc) setTimeout(() => {
-    if (procs.get(P.pid) !== P || !P._main || !P.sig.pending.has(sig)) return;
-    if (sig !== SIG.KILL && ((P.sig.mask >> BigInt(sig - 1)) & 1n)) return;   // blocked stays pending
-    const h2 = P.sig.handlers.get(sig);
-    if (sig !== SIG.KILL && h2 && (isSigHandler(h2.ptr) || isSigIgn(h2.ptr))) return;   // handled/ignored meanwhile
-    if (P.inChild && P.inChild()) return;
-    P.sig.pending.delete(sig);
-    P.groupExit(SIGEXIT + sig);
-  }, 200);
 }
 function signalPgrp(pgid, sig) { let n = 0; for (const P of procs.values()) if (P.pgid === pgid) { postSignal(P, sig); n++; } return n; }
 // a child just STOPPED (job control): the parent must learn about it â€” SIGCHLD plus a
@@ -4319,7 +4202,6 @@ class Process {
     if (h.pty !== undefined) { const p = ptys.get(h.pty); return h.master ? p.toMaster.length > 0 : (p.toSlave.length > 0 || !!p.slaveEof); }
     if (h.tfd) { this.pollTfd(h.tfd); return h.tfd.count > 0; }
     if (h.fusedev) return h.fusedev.q.length > 0 || h.fusedev.ended;
-    if (h.ep) return this.epollPeek(h.ep);                // epoll fd: readable when epoll_wait would report
     if (h.sock && h.sock.icmp) { const pg = h.sock.ping;
       if (pg && pg.status === null) { const pk = initWisp().call(initWisp().OP.PINGPOLL, pg.id, 0, 0);
         if (pk.res === 0) pg.status = 0; else if (pk.res !== -11) pg.status = pk.res; }
@@ -4327,53 +4209,17 @@ class Process {
     if (h.sock && h.sock.id) { const pk = initWisp().call(initWisp().OP.POLL, h.sock.id, 0, 0); return pk.res !== 0; }
     return true;
   }
-  // An fd whose readiness never changes here: regular and /proc files, directories.
-  fdStatic(h) { return !!h && !(h.std === 0 || h.fifo || h.spair || h.sock || h.pty !== undefined || h.tfd || h.fusedev || h.ep); }
-  // The events one epoll item reports now; `commit` records what EPOLLET/EPOLLONESHOT consumed.
-  epollItem(fd, it, commit) {
-    let re = 0;
-    if (!this.fds.has(fd)) re |= 0x10;                                   // EPOLLHUP for a closed fd
-    else { if ((it.events & 1) && this.selectReady(fd, false)) re |= 1;  // EPOLLIN
-           if (it.events & 4) re |= 4; }                                 // EPOLLOUT: always writable here
-    // EPOLLET: a static fd and EPOLLOUT (always writable) are reported once, not on every wait.
-    // Level reporting spun libmount's monitor (glib's GUnixMountMonitor): it drains
-    // /proc/self/mountinfo with `while (epoll_wait(fd, ev, 1, 0) > 0)`, so thunar and xfdesktop's
-    // icons never started. Fifos/sockets/ptys keep level reporting (an ET reader drains to EAGAIN).
-    if (it.events & 0x80000000) {
-      const edge = this.fdStatic(this.fds.get(fd)) ? re : (re & 4), fresh = edge & ~(it.etSeen || 0);
-      if (commit) it.etSeen = edge;
-      if (edge && !fresh) re &= ~edge;
-    }
-    if (it.events & 0x40000000) { if (it.fired) re = 0; else if (re && commit) it.fired = true; } // EPOLLONESHOT: off until EPOLL_CTL_MOD
-    return re;
-  }
   epollEval(ep, evp, maxev) { // write ready epoll_events (x86_64 PACKED layout: events u32 @0, data u64 @4, stride 12)
     this.refresh(); let n = 0;
     for (const [fd, it] of ep) {
       if (n >= maxev) break;
-      const re = this.epollItem(fd, it, true);
+      let re = 0;
+      if (!this.fds.has(fd)) re |= 0x10;                                   // EPOLLHUP for a closed fd
+      else { if ((it.events & 1) && this.selectReady(fd, false)) re |= 1;  // EPOLLIN
+             if (it.events & 4) re |= 4; }                                 // EPOLLOUT: always writable here
       if (re) { this.i32(evp + n * 12, re); this.i64(evp + n * 12 + 4, it.data); n++; }
     }
     return n;
-  }
-  // poll()/select() on an epoll fd: readable when epoll_wait would report something. It was
-  // "always ready": glib polls libmount's monitor fd (mountinfo + an inotify fd) at default
-  // priority, so the main loop spun and starved GTK's redraws (thunar mapped a window and never
-  // painted it). `wait` (poll's wait lists) gets the waiters of nested fds that are not ready.
-  epollPeek(ep, wait) {
-    let ready = false;
-    for (const [fd, it] of ep) {
-      if (this.epollItem(fd, it, false)) { ready = true; continue; }
-      const h = wait && (it.events & 1) && this.fds.get(fd); if (!h) continue;
-      if (h.std === 0) wait.stdin = true;
-      else if (h.fifo) wait.fifos.push(h.fifo);
-      else if (h.spair) wait.fifos.push(h.spair.rd);
-      else if (h.tfd) wait.ptys.push(h.tfd.waiters);
-      else if (h.pty !== undefined) { const p = ptys.get(h.pty); if (p) wait.ptys.push(h.master ? p.masterWaiters : p.slaveWaiters); }
-      else if (h.fusedev) wait.fifos.push(h.fusedev);
-      else if (h.sock || h.ep) wait.sock = true;                       // ticker
-    }
-    return ready;
   }
   selectParse(name, a) { // shared select/pselect6 decode: fd lists + timeout ms (-1 = infinite)
     this.refresh();
@@ -4788,8 +4634,7 @@ class Process {
     if ((flags & 3) || (flags & (O_CREAT | O_TRUNC))) pyTreeTouch(path2);
     if (path2 === '/proc/self/exe') { const g = this.allocFd(); this.fds.set(g, { exe: true, cloexec: ce }); return BigInt(g); }
     opfsFault(path2);
-    // O_NONBLOCK honoured: vte opens the master non-blocking and reads it from GTK's main loop
-    if (path2 === '/dev/ptmx') { const id = newPty(); const g = this.allocFd(); this.fds.set(g, { pty: id, master: true, cloexec: ce, nonblock: !!(flags & 0o4000) }); return BigInt(g); }
+    if (path2 === '/dev/ptmx') { const id = newPty(); const g = this.allocFd(); this.fds.set(g, { pty: id, master: true, cloexec: ce }); return BigInt(g); }
     if (path2 === '/dev/null') { const g = this.allocFd(); this.fds.set(g, { devnull: true, cloexec: ce }); return BigInt(g); }
     // /dev/fuse: each open is a new FUSE connection, handed to mount(2) as fd=N (see FUSE)
     if (path2 === '/dev/fuse') { const g = this.allocFd(); this.fds.set(g, { fusedev: new FuseConn(), cloexec: ce, nonblock: !!(flags & 0o4000) }); return BigInt(g); }
@@ -4994,9 +4839,6 @@ class Process {
           if (!q.length) {
             if (!h.master && p.slaveEof) { p.slaveEof--; return 0n; } // ^D on an empty line = EOF
             return S.sigDelivered ? err(E.INTR) : err(E.AGAIN); } // ^C at this boundary reads as EINTR
-          // TIOCPKT (vte): every master read starts with a status byte; 0 = plain data follows
-          if (h.master && p.pkt) { if (a[2] < 2) return err(E.INVAL); const k = Math.min(q.length, a[2] - 1);
-            S.wbytes(a[1], Uint8Array.from([0, ...q.splice(0, k)])); return BigInt(k + 1); }
           const k = Math.min(q.length, a[2]); S.wbytes(a[1], Uint8Array.from(q.splice(0, k))); return BigInt(k); }
         if (h.sock && h.sock.udp && h.sock.lq && (h.sock.lq.pkts.length || !h.sock.wispUsed)) { const d = h.sock.lq.pkts.shift(); if (!d) return err(E.AGAIN);
           const k = Math.min(d.data.length, a[2]); S.wbytes(a[1], d.data.subarray(0, k)); return BigInt(k); }
@@ -5133,8 +4975,6 @@ class Process {
         // An open RAM file: stat THE FILE, not its path -- renamed or unlinked since, the path
         // names something else or nothing (an unlinked file reports st_nlink 0).
         if (h.file && !h.dir && h.file.br === undefined && !isProcPath(h.path || '')) { S.putStat(a[1], fileStatObj(h.file)); return 0n; }
-        // no path: an anonymous inode (eventfd, epoll, timerfd, inotify, signalfd) -- Linux says mode 0600, no type
-        if (typeof h.path !== 'string') { S.putStat(a[1], { size: 0, mode: 0o600 }); return 0n; }
         return S.statPath(h.path, a[1]); }
       case 'stat': case 'lstat': { const p = S.atPath(-100, S.cstr(a[0])); let m;
         if (p === '/dev/ptmx') { S.putStat(a[1], ptyStatObj(0, true)); return 0n; }
@@ -5694,13 +5534,9 @@ class Process {
             case 0x80045430: S.i32(a[2], h.pty); return 0n;
             case 0x40045431: return 0n;
             case 0x540e: S.ctty = h.pty; return 0n;
-            case 0x5420: if (h.master) p.pkt = S.r32(a[2]) !== 0; return 0n;   // TIOCPKT (packet mode on the master)
             case 0x540f: S.i32(a[2], p.pgrp || S.pid); return 0n;
             case 0x5410: p.pgrp = S.r32(a[2]); return 0n;
-            // TIOCGPTPEER: Linux's value is _IO('T', 0x41) = 0x5441 (vte asks with that; the arg is
-            // the open flags: O_CLOEXEC 0x80000, O_NONBLOCK 0x800); 0x40045441 kept for older callers
-            case 0x5441: case 0x40045441: { const p2 = ptys.get(h.pty); if (p2) p2.fg = S; const fl = Number(BigInt.asUintN(32, BigInt(a[2] || 0)));
-              const g = S.allocFd(); S.fds.set(g, { pty: h.pty, master: false, cloexec: req === 0x5441 && !!(fl & 0x80000), nonblock: req === 0x5441 && !!(fl & 0x800) }); return BigInt(g); }
+            case 0x40045441: { const p2 = ptys.get(h.pty); if (p2) p2.fg = S; const g = S.allocFd(); S.fds.set(g, { pty: h.pty, master: false }); return BigInt(g); }
             default: return 0n;
           } }
         if (h.sock && h.sock.serial) { const sk = h.sock, br = initWisp();
@@ -6047,10 +5883,6 @@ class Process {
       case 'getrlimit': { const res = a[0] | 0, v = res === 7 ? 1024n : 0x800000n; S.i64(a[1], v); S.i64(a[1] + 8, v); return 0n; }
       case 'setrlimit': return 0n;
       case 'close_range': { const first = a[0] >>> 0, last = a[1] >>> 0;  // close only the OPEN fds in range (O(open), not O(range))
-        // CLOSE_RANGE_CLOEXEC (4): only mark them close-on-exec (vte's spawn child: it then dup2s
-        // the pty onto 0-2; closing here took the pty away -> TIOCSCTTY EBADF -> abort).
-        // CLOSE_RANGE_UNSHARE (2): the fd table is already this process's own.
-        if ((a[2] >>> 0) & 4) { for (const [fd, h] of S.fds) if (fd >= first && fd <= last && h) h.cloexec = true; return 0n; }
         for (const fd of [...S.fds.keys()]) if (fd >= first && fd <= last) S.sys('close', [fd]); return 0n; }
       // the kernel's rusage = long[18] (two timevals as long pairs, then 14 counters); musl
       // converts the ILP32 one into its 64-bit-time struct
@@ -6456,12 +6288,7 @@ class Process {
         const end = Date.now() + S.sleepMs(name, a);
         while (Date.now() < end) {
           const w = await S.sigRace(res => setTimeout(() => res('t'), Math.min(end - Date.now(), 3600000)));
-          if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(false);
-            if (v !== null) {   // EINTR: a relative sleep reports the unslept time in *rem (POSIX)
-              const rem = name === 'nanosleep' ? a[1] : (a[1] & 1) ? 0 : a[3];
-              if (rem) { S.refresh(); S.wrTs(rem, Math.max(0, end - Date.now())); }
-              return v;
-            } }
+          if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(false); if (v !== null) return v; }
         }
         return 0n;
       }
@@ -6606,8 +6433,6 @@ class Process {
         else if (h && h.pty !== undefined) { const p = ptys.get(h.pty); const q = h.master ? p.toMaster : p.toSlave; const rdy = q.length || (!h.master && p.slaveEof); if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitPtys.push(h.master ? p.masterWaiters : p.slaveWaiters); }
         else if (h && h.tfd) { S.pollTfd(h.tfd); if ((ev & 1) && h.tfd.count > 0) re |= 1; if (!h.tfd.count) waitPtys.push(h.tfd.waiters); }
         else if (h && h.fusedev) { const c = h.fusedev, rdy = c.q.length || c.ended; if ((ev & 1) && rdy) re |= 1; if (c.ended) re |= 8; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(c); }   // POLLERR once unmounted (libfuse's fuse_kern_unmount asks)
-        else if (h && h.ep) { const w = { fifos: waitFifos, ptys: waitPtys, stdin: false, sock: false };   // epoll fd: see epollPeek
-          if ((ev & 1) && S.epollPeek(h.ep, w)) re |= 1; if (ev & 4) re |= 4; if (w.stdin) waitStdin = true; if (w.sock) waitSock = true; }
         else if (fd < 0) re = 0; else if (!h) re = 0x20; else re = ev & 5;
         S.dv.setInt16(a[0] + i * 8 + 6, re, true); if (re) ready++;
       }
@@ -7128,8 +6953,7 @@ class Process {
     } else if (recw && !(opts && opts.forkFrom)) {
       // Reincarnated worker: wipe the previous life's memory back to the pristine image.
       try { const u8 = new Uint8Array(this.memory.buffer), snap = pristineSnap.get(this.modKey);
-        const L = layoutOf(this.modKey);
-        if (L) restorePages(u8, snap, L); else { u8.set(snap); if (u8.length > snap.length) u8.fill(0, snap.length); }
+        u8.set(snap); if (u8.length > snap.length) u8.fill(0, snap.length);
         this.membuf = null; this.refresh(); } catch (_) {}
     }
 
@@ -7152,7 +6976,8 @@ class Process {
         hw = a;
       }
       const dst8 = new Uint8Array(this.memory.buffer);
-      forkCopyPages(dst8, src, hw, deadBelow(this.modKey, opts.sp));
+      if (recw) dst8.fill(0);   // a reincarnated worker carries its previous life in memory
+      dst8.set(src.subarray(0, hw));
       if (opts.onForkReady) opts.onForkReady();
       w.postMessage({ t: 'rewind', asyncifyBuf: opts.asyncifyBuf, sp: opts.sp, tls: opts.tls, thread: opts.thread || null });
     } else if (pick) {
@@ -7227,7 +7052,7 @@ class Process {
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
     const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork7');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
-    w._tid = tid; w._ctl = ctl;
+    w._tid = tid;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
     (this._threads = this._threads || []).push(w);
     const st = { exit: null };
@@ -7237,8 +7062,7 @@ class Process {
         else if (m.t === 'warn') post('[host] ' + m.s + '\n', 2);
         else if (m.t === 'dl-state') this.dlState = m;
         else if (m.t === 'trap') post(`[host] thread ${tid} of pid ${this.pid}: ${m.error}\n`, 2);
-        else if (m.t === 'node-thread') this.nodeThreadRoute(m, tid)
-        else if (m.t === 'exit') { w._gotExit = true; if (w._exitSeen) w._exitSeen(); } };
+        else if (m.t === 'node-thread') this.nodeThreadRoute(m, tid); };
     });
     w.onerror = (ev) => { post(`[host] thread ${tid} of pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
@@ -7252,20 +7076,8 @@ class Process {
       w._ph = 'run'; w.postMessage({ t: 'run', mode: 'thread', entry, tid, startArg: Number(startArg) });
       return this._serve(w, ctl, plan, this._bulk, st, false, tid);
     }).catch((e) => post(`[host] thread ${tid} of pid ${this.pid}: ${(e && e.stack) || e}\n`, 2))
-      .finally(() => {
-        const end = () => {
-          // Its own {kind:'exit'} to the parent can still be lost (not dispatched here before
-          // the worker ended); the parent's Worker would wait for 'exit' forever. Report it.
-          if (isNode && !w._exitRouted && w._parentTid !== undefined) { w._exitRouted = true;
-            this.nodeThreadRoute({ to: w._parentTid, data: { kind: 'exit', code: Atomics.load(new Int32Array(ctl), 3) | 0 } }, tid); }
-          try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1);
-          if (this._nodeThreads && this._nodeThreads.get(tid) === w) this._nodeThreads.delete(tid); };
-        // A node thread reports its end to its parent in a message ({kind:'exit'}) posted just
-        // before it sets DONE; terminate() drops messages not yet dispatched here, and then the
-        // parent's Worker never saw 'exit' (one of ten workers hung, test-worker-console-
-        // listeners). Its {t:'exit'} is its very last message: end the worker once that arrived.
-        if (isNode && !w._gotExit) { const t = setTimeout(end, 1000); w._exitSeen = () => { clearTimeout(t); end(); }; }
-        else end(); });
+      .finally(() => { try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1);
+        if (this._nodeThreads) this._nodeThreads.delete(tid); });
     return tid;
   }
 
@@ -7276,24 +7088,7 @@ class Process {
     const to = m.to | 0;
     const target = (to === 0 || to === this.pid) ? this._nodeMain : (this._nodeThreads && this._nodeThreads.get(to));
     if (!target) return;
-    // who started a thread, and whether its end was reported (see threadSpawn's finally)
-    if (m.data && m.data.kind === 'setup' && target !== this._nodeMain) target._parentTid = fromTid === this.pid ? 0 : fromTid;
-    if (m.data && m.data.kind === 'exit') { const src = this._nodeThreads && this._nodeThreads.get(fromTid); if (src) src._exitRouted = true; }
     try { target.postMessage({ t: 'node-thread', from: (fromTid === this.pid ? 0 : fromTid), data: m.data }); } catch (e) { post(`[host] node-thread message from ${fromTid} to ${to}: ${e}\n`, 2); }
-    // worker.terminate() is a request the thread handles on its own loop -- one spinning in
-    // JS (a microtask or timer storm, `for(;;)`) never gets to it. Node stops it regardless
-    // (V8 TerminateExecution). Here: if it is still running shortly after, end its worker
-    // and tell the thread that asked, as the thread itself would have (exit code 1).
-    if (m.data && m.data.kind === 'terminate' && target !== this._nodeMain) {
-      const back = fromTid === this.pid ? 0 : fromTid;
-      setTimeout(() => {
-        if (!this._nodeThreads || this._nodeThreads.get(to) !== target) return;   // it ended on its own
-        this._nodeThreads.delete(to); target._exitRouted = true;
-        try { target.terminate(); } catch (_) {}
-        if (target._ctl) { const c = new Int32Array(target._ctl); Atomics.store(c, 0, KCTL.DONE); Atomics.notify(c, 0); }
-        this.nodeThreadRoute({ to: back, data: { kind: 'exit', code: 1 } }, to);
-      }, 100);
-    }
   }
 
   // exit_group from any thread: the whole process ends with that code -- every thread
@@ -7397,13 +7192,6 @@ class Process {
           Atomics.store(i32, 3, st.exit | 0);
           Atomics.store(i32, 0, KCTL.DIE);
           Atomics.notify(i32, 0);
-          // DIE asks the guest to unwind; a JS guest (node) turns it into an exception that
-          // its own code can catch and swallow, then makes its next syscall as if alive --
-          // `timeout`'s SIGTERM, even kill -9, then never ended it. An exit does not need the
-          // process's cooperation on Linux: if it is not gone shortly, end it from here.
-          if (isMain) { const code = e.code; setTimeout(() => {
-            if (!exited && procs.get(this.pid) === this && Atomics.load(i32, 0) !== KCTL.DONE) this.groupExit(code);
-          }, 300); }
           return;
         }
         post(`[host] pid ${this.pid} syscall ${names[idx]}: ${e.stack || e}\n`, 2); ret = -1n;
@@ -7521,7 +7309,7 @@ class Process {
         // The await let other threads run and they move curTid, which is what fds keys
         // on (see the execve handler for what that cost the last time).
         this.curTid = tid;
-        if (!target || target.eacces || target.enoexec) { reply(BigInt(-execErrno(target))); continue; }
+        if (!target || target.eacces) { reply(BigInt(-(target ? E.ACCES : E.NOENT))); continue; }
         let childFds;
         try { childFds = spawnFdTable(this.fds, spec); }
         catch (e) { reply(BigInt(-(e && e.badf ? E.BADF : E.INVAL))); continue; }
@@ -7565,7 +7353,7 @@ class Process {
         // is: with a sideband thread busy during index-pack's spawn, the vfork child's exec
         // was taken for the parent's and git fetch turned into index-pack.
         this.curTid = tid;
-        if (!target || target.eacces || target.enoexec) { reply(BigInt(-execErrno(target))); continue; }
+        if (!target || target.eacces) { reply(BigInt(-(target ? E.ACCES : E.NOENT))); continue; }
         const fdsnap = execDropCloexec(this.fds);
         if (this.inChild()) {
           // vfork protocol (see sys 'fork'): the guest is in the child branch, so this
@@ -7627,15 +7415,12 @@ class Process {
       post(`[host] pid ${this.pid} died before main: ${WALI_FAIL[code] || 'wali startup code ' + code}\n`, 2);
     }
     try { w.__waliMemBytes = this.memory ? this.memory.buffer.byteLength : 0; } catch (_) {}
-    // Only a MAIN worker whose guest posted its own 'exit' is idle and reusable. One ended from
+    // Only a worker whose guest posted its own 'exit' is idle and reusable. One ended from
     // outside -- groupExit (killall at a tool deadline, the OOM killer, a thread's exit_group)
     // -- is already terminated, or may still sit in Atomics.wait: reused, the next process of
     // this module never got 'ready' and hung until its own deadline.
-    if (isMain && st.exitSelf && !st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256) offerRecycled(this.modKey, w, this.memory);
-    // A node THREAD posts its exit report to its parent just before DONE; terminate() here
-    // dropped it whenever it was not dispatched yet, and the parent's Worker never fired
-    // 'exit'. threadSpawn ends that worker once its last message ({t:'exit'}) has arrived.
-    else if (isMain || !NODE_STUB_RE.test(this.modKey)) { try { w.terminate(); } catch (_) {} }
+    if (st.exitSelf && !st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256) offerRecycled(this.modKey, w, this.memory);
+    else { try { w.terminate(); } catch (_) {} }
     return { code: exitByte(code) };
   }
 
@@ -7980,7 +7765,7 @@ class Process {
     try { path = this.cstr(a0); av = this.rPtrArray(a1); ev = a2 ? this.rPtrArray(a2) : []; } catch (_) {}
     if (STRACE) stracePost(`[strace ${this.pid}${this.inChild() ? '>' + this.childStack[this.childStack.length - 1].pid : ''}] execve(${JSON.stringify(path)}) ...\n`, 2);
     const target = await resolveExec(path, av, this.cwd.p, this.modKey, 0);
-    if (!target || target.eacces || target.enoexec) return err(execErrno(target));
+    if (!target || target.eacces) return err(target ? E.ACCES : E.NOENT);
     const fdsnap = execDropCloexec(this.fds);
     if (this.inChild()) {
       // vfork protocol (see sys 'fork'): the guest is in the child branch, so this execve
@@ -8014,7 +7799,7 @@ class Process {
       for (let k = 0; k < (a4 & 0xffff); k++) spec.push([this.r32(a3 + k * 8), this.r32(a3 + k * 8 + 4)]);
     } catch (_) { return err(E.INVAL); }
     const target = await resolveExec(path, av, this.cwd.p, this.modKey, 0);
-    if (!target || target.eacces || target.enoexec) return err(execErrno(target));
+    if (!target || target.eacces) return err(target ? E.ACCES : E.NOENT);
     let childFds;
     try { childFds = spawnFdTable(this.fds, spec); }
     catch (e) { return err(e && e.badf ? E.BADF : E.INVAL); }
@@ -8158,6 +7943,7 @@ function scriptExecRewrite(p, argv, cwd, given) {
   if (!f || f.sym !== undefined || f.data === undefined && f.br === undefined) return null;
   const head = f.br !== undefined ? fileRead(f, 0, 256) : f.data.subarray(0, Math.min(256, f.size));
   if (head.length >= 4 && head[0] === 0 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d) return null; // wasm
+  if (head.includes(0)) return null; // binary data â€” not a script
   if (head.length >= 2 && head[0] === 0x23 && head[1] === 0x21) { // '#!'
     let nl = head.indexOf(0x0a); if (nl < 0) nl = head.length;
     const line = td.decode(head.subarray(2, nl)).trim();
@@ -8167,10 +7953,6 @@ function scriptExecRewrite(p, argv, cwd, given) {
     const arg = sp < 0 ? '' : line.slice(sp + 1).trim();
     return { path: interp, argv: [interp.split('/').pop(), ...(arg ? [arg] : []), name, ...argv.slice(1)] };
   }
-  // Not a script and not wasm: a binary this kernel cannot run (an ELF, say) is ENOEXEC, as on
-  // Linux. The NUL test comes AFTER the '#!' check: Linux runs any file that starts with '#!',
-  // whatever bytes follow (a git fsmonitor hook that prints a NUL was turned away here).
-  if (head.includes(0)) return { enoexec: true };
   if (f.mode & 0o111) return { path: '/bin/sh', argv: ['sh', name, ...argv.slice(1)] }; // ENOEXEC fallback
   return null;
 }
@@ -8242,8 +8024,6 @@ function vfsWasmKey(p, cwd) {
   }
   return key;
 }
-// resolveExec's refusals as an errno: null = ENOENT, {eacces} = EACCES, {enoexec} = ENOEXEC
-const execErrno = (t) => (!t ? E.NOENT : t.eacces ? E.ACCES : E.NOEXEC);
 async function resolveExec(p, argv, cwd, selfKey, depth) {
   let given = p;   // the name a "#!" interpreter receives: the path as execve got it (Linux)
   if (resolveModuleKey(p, selfKey)) {
@@ -8268,7 +8048,6 @@ async function resolveExec(p, argv, cwd, selfKey, depth) {
   }
   if (!resolveModuleKey(p, selfKey) && (depth || 0) < 4) {
     const sc = scriptExecRewrite(p, argv, cwd, given);
-    if (sc && sc.enoexec) return sc;
     if (sc) return resolveExec(sc.path, sc.argv, cwd, selfKey, (depth || 0) + 1);
   }
   let key = resolveExecKey(p, cwd, selfKey);
@@ -8754,7 +8533,7 @@ function startProcess(target, envp, fdTable, cwd, cred, asPid, umask) {
 
 async function runProgramInWorker(p, argv, envp, fdTable, cwd, selfKey, cred, asPid) {
   const target = await resolveExec(p, argv, cwd, selfKey, 0);
-  if (!target || target.eacces || target.enoexec) return null;
+  if (!target || target.eacces) return null;
   return await startProcess(target, envp, fdTable, cwd, cred, asPid);
 }
 

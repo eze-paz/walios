@@ -5,7 +5,7 @@
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
     "shards": 12,
-    "note": "kernel A/B #2: kernel/ flavor (served by sandpie): main 017422d vs merge 711bf9a",
+    "note": "kernel A/B #3: browser/ copy, main vs fix/browser-sigwake (thread signal wake)",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",

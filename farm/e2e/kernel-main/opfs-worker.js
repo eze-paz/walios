@@ -775,8 +775,8 @@ async function loadIndex(C) {
 const idxEntry = (rel) => (idxByPath ? idxByPath.get(String(rel).toLowerCase()) : null);
 const cloudMs = (e) => (e && (e.serverModified || e.cloudMtime) ? (Date.parse(e.serverModified || e.cloudMtime) || 0) : 0);
 
-async function isLocal(rel, hit) {          // hit: an object that receives { d, name, fh } when local
-  try { const { d, name } = await parentOf(rel); const fh = await d.getFileHandle(name); if (hit) Object.assign(hit, { d, name, fh }); return true; }
+async function isLocal(rel) {
+  try { const { d, name } = await parentOf(rel); await d.getFileHandle(name); return true; }
   catch { return false; }
 }
 // Pull a cloud-only file's bytes into OPFS. Returns true if the file is local
@@ -890,14 +890,13 @@ async function sharedHydrate(C, rel) {
   return isLocal(rel);
 }
 
-async function hydrate(C, rel, hit) {      // hit: see isLocal; filled only when nothing came down or went
-
+async function hydrate(C, rel) {
   if (sharedDirs && isShared(rel)) return (await isLocal(rel)) || sharedHydrate(C, rel);
   const lo = relLo(rel);
   raTouch(C, lo);
   const fly = raFly.get(lo);             // coming down in a read-ahead: wait for it, not a second download
   if (fly) { C.phase = 'waiting for the read-ahead of the cloud-only file'; C.phaseRel = rel; try { await fly.p; } catch (_) {} }
-  if (await isLocal(rel, C.cf ? null : hit)) return C.cf ? cfFresh(C, rel, lo) : true;
+  if (await isLocal(rel)) return C.cf ? cfFresh(C, rel, lo) : true;
   if (isTomb(rel)) return false;         // the guest deleted it; do not pull it back
   C.hydrating++;
   let ok;
@@ -950,20 +949,10 @@ async function hydrateInner(C, rel) {
   return true;
 }
 
-async function walkDirFull(rel, create) {    // -> dir handle at rel, walked from the root
+async function walkDir(rel, create) {        // -> dir handle at rel
   let d = root;
   for (const s of rel.split('/').filter(Boolean)) d = await d.getDirectoryHandle(s, { create: !!create });
   return d;
-}
-// Every op's walk goes through the handle cache (below). A success is the same as the full
-// walk's (a held handle resolves its PATH at use time, creates included: see the cache's
-// comment); any failure redoes the full walk, so errors and errnos are exactly the old ones.
-// Measured 2026-12-03 (rig, /root): a git init+add+commit of 100 files made 5,347
-// getDirectoryHandle calls (2.0s of the bridge's 3.9s in a 4.7s run); writing 200 small
-// files made 803 (195ms of 716ms).
-async function walkDir(rel, create) {        // -> dir handle at rel
-  try { return await walkDirCached(rel, create); }
-  catch (_) { return await walkDirFull(rel, create); }
 }
 // READDIR's walk, with the ancestors' handles cached. Measured 2026-11-03 on a dehydrated
 // workspace (1,813 directories, 96% of them cloud-only): one `du -s /root` made 3,626
@@ -979,19 +968,16 @@ async function walkDir(rel, create) {        // -> dir handle at rel
 // can differ in their error NAME (an ancestor replaced by a file reads NotFoundError here,
 // TypeMismatchError on a full walk), and READDIR treats every failure alike while there
 // is a cloud index; without one, readdirDir redoes the full walk so the errno is the same.
-// Creating through a held handle is path-based too: under a deleted directory it fails
-// (NotFoundError, nothing resurrected), under a re-created one it lands in the new one
-// (tests/walios/opfs-handle-semantics.mjs, cases 8). So walkDir/parentOf (every other op)
-// use this cache as well, with a full walk on any failure.
+// Every other op (open, unlink, rmdir, mkdir, rename, hydrate) keeps the uncached walk.
 const dirCache = new Map();                  // rel -> handle of a directory that EXISTED when cached
 const DIR_CACHE_MAX = 20000;
-async function walkDirCached(rel, create) {
+async function walkDirCached(rel) {
   const segs = rel.split('/').filter(Boolean);
   let i = segs.length - 1, d = null;         // deepest cached PROPER ancestor
   for (; i > 0; i--) { d = dirCache.get(segs.slice(0, i).join('/')); if (d) break; }
   if (!d) { d = root; i = 0; }
   for (; i < segs.length; i++) {
-    d = await d.getDirectoryHandle(segs[i], create ? { create: true } : undefined);
+    d = await d.getDirectoryHandle(segs[i]);
     if (dirCache.size >= DIR_CACHE_MAX) dirCache.clear();
     dirCache.set(segs.slice(0, i + 1).join('/'), d);
   }
@@ -999,11 +985,13 @@ async function walkDirCached(rel, create) {
 }
 async function readdirDir(rel, C) {          // -> dir handle, or throws like walkDir(rel)
   try { return await walkDirCached(rel); }
-  catch (e) { if (haveIndex(C)) throw e; return await walkDirFull(rel); }   // no index: the full walk's own error
+  catch (e) { if (haveIndex(C)) throw e; return await walkDir(rel); }   // no index: the full walk's own error
 }
 async function parentOf(rel, create) {       // -> { d: parent dir handle, name }
   const segs = rel.split('/').filter(Boolean);
-  return { d: await walkDir(segs.slice(0, -1).join('/'), create), name: segs[segs.length - 1] };
+  let d = root;
+  for (let i = 0; i < segs.length - 1; i++) d = await d.getDirectoryHandle(segs[i], { create: !!create });
+  return { d, name: segs[segs.length - 1] };
 }
 // A poisoned channel ignores late answers from the request that stalled (see `poisoned`).
 function finish(C, res, aux) { if (C.poisoned || C.closed) return; finishNow(C, res, aux); }
@@ -1475,12 +1463,8 @@ async function handle(C, op) {
         // Cloud-only file: fetch the bytes before handing out a handle. Also on
         // create -- opening a dehydrated file for writing must not start from an
         // empty one and silently discard what is in the cloud.
-        // The file was already local: hydrate's own lookup (parent walk + getFileHandle) is the
-        // one this open needs -- no await between them changes the tree (one request at a time).
-        // Saves a walk and a getFileHandle per open of an existing file.
-        const hit = {};
-        try { await hydrate(C, rel, hit); } catch (err) { return finish(C, err && err.quota ? EDQUOT : EIO, 0); }
-        const { d, name } = hit.fh ? hit : await parentOf(rel, a1 & 1);
+        try { await hydrate(C, rel); } catch (err) { return finish(C, err && err.quota ? EDQUOT : EIO, 0); }
+        const { d, name } = await parentOf(rel, a1 & 1);
         C.phase = 'opening the file (OPFS)';
         // a1 is FLAGS now: bit0 = create, bit1 = exclusive (O_CREAT|O_EXCL). Git takes every
         // lock (index.lock, ref locks, mkstemp temps) with an exclusive create, so the
@@ -1490,10 +1474,7 @@ async function handle(C, op) {
         // at a time (the SAB loop and the port chain both serialize), so the existence
         // probe here IS the test-and-set.
         let fh;
-        if (hit.fh) {
-          if ((a1 & 1) && (a1 & 2)) return finish(C, EEXIST, 0);
-          fh = hit.fh;
-        } else if ((a1 & 1) && (a1 & 2)) {
+        if ((a1 & 1) && (a1 & 2)) {
           try { await d.getFileHandle(name); return finish(C, EEXIST, 0); }
           catch (e) { if (e && e.name !== 'NotFoundError') throw e; }
           fh = await d.getFileHandle(name, { create: true });
