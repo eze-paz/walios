@@ -121,6 +121,8 @@ static void reps(uint64_t r) {
     mix(a), mix(f & FL);                                                       \
   }
 B8(add) B8(sub) B8(and) B8(or) B8(xor) B8(cmp) B8(test)
+static uint64_t sub[10];  // per-check hashes inside ints(), printed for early rounds
+#define SUB(k, v) (sub[k] = (sub[k] ^ (uint64_t)(v)) * 1099511628211ull)
 __attribute__((noinline)) static uint64_t ints(uint64_t x, uint64_t y) {
   volatile uint8_t mb[4] = {(uint8_t)x, (uint8_t)y, 0x80, 0x7f};
   volatile int16_t mw = (int16_t)y;
@@ -128,32 +130,35 @@ __attribute__((noinline)) static uint64_t ints(uint64_t x, uint64_t y) {
   int64_t sx = (int8_t)mb[(x >> 3) & 3] + (int16_t)mw + (int8_t)x;
   r += sx * (int64_t)y;              // imul
   r += (uint32_t)x * (uint32_t)(y | 1) * 77u;
+  SUB(0, r);
   r ^= (x << (y & 63)) ^ (x >> 13) ^ (uint64_t)((int64_t)x >> 7) ^ ((uint32_t)x >> 5);
   r ^= (uint64_t)((int32_t)x >> 9) ^ ((uint32_t)y << 3);
+  SUB(1, r);
   mb[y & 3] += (uint8_t)x;           // byte memory ops
   mb[x & 3] = mb[(y >> 2) & 3];
   r += mb[0] | mb[1] << 8 | mb[2] << 16 | (uint64_t)mb[3] << 24;
+  SUB(2, r);
   {  // defined flags of imul (CF OF), shifts (CF ZF SF PF; OF too for count 1)
     uint64_t a = x, c = y & 63;
     asm volatile("imulq %2,%0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : "r"(y) : "cc");
-    mix(a), mix(f & 0x801);
+    mix(a), mix(f & 0x801), SUB(3, a), SUB(3, f & 0x801);
     a = x;
     asm volatile("imull %k2,%k0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : "r"(y) : "cc");
-    mix(a), mix(f & 0x801);
+    mix(a), mix(f & 0x801), SUB(4, a), SUB(4, f & 0x801);
     a = x;
     asm volatile("shlq %%cl,%0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : "c"(c) : "cc");
-    if (c) mix(a), mix(f & 0xc5);
+    if (c) mix(a), mix(f & 0xc5), SUB(5, a), SUB(5, f & 0xc5);
     a = x;
     asm volatile("shrq $13,%0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : : "cc");
-    mix(a), mix(f & 0xc5);
+    mix(a), mix(f & 0xc5), SUB(6, a), SUB(6, f & 0xc5);
     a = x;
     asm volatile("sarl $1,%k0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : : "cc");
-    mix(a), mix(f & 0x8c5);
+    mix(a), mix(f & 0x8c5), SUB(7, a), SUB(7, f & 0x8c5);
   }
   asm volatile("clc\n\tincq %0\n\tpushfq\n\tpopq %1" : "+r"(x), "=r"(f) : : "cc");
-  mix(f & FL);
+  mix(f & FL), SUB(8, x), SUB(8, f & FL);
   asm volatile("stc\n\tdecl %k0\n\tpushfq\n\tpopq %1" : "+r"(y), "=r"(f) : : "cc");
-  mix(f & FL);
+  mix(f & FL), SUB(9, y), SUB(9, f & FL);
   return r + x + y;
 }
 static double dv[64];
@@ -215,6 +220,12 @@ int main(void) {
         printf("mix %d b8 %016llx ints %016llx fp %016llx vla %016llx\n", i,
                (unsigned long long)c[0], (unsigned long long)c[1],
                (unsigned long long)c[2], (unsigned long long)c[3]);
+      if (i < 48) {
+        int q;
+        printf("sub %d", i);
+        for (q = 0; q < 10; ++q) printf(" %d:%016llx", q, (unsigned long long)sub[q]);
+        printf("\n");
+      }
     }
   }
   printf("fib %llu\n", (unsigned long long)fib(24));
