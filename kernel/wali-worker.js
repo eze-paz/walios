@@ -4085,6 +4085,14 @@ class Process {
           if (!this.warnedNoTable) { this.warnedNoTable = true;
             post(`[host] pid ${this.pid} (${(this.argv || []).slice(0, 2).join(' ')}): signal ${sig} has a handler but this binary exports no __indirect_function_table (link with -Wl,--export-table) -- taking the DEFAULT action instead
 `, 2); }
+        } else if (this.callGuest && this.curTid && this.curTid !== this.pid) {
+          // Woken on one of the process's OTHER threads (a futex or ppoll the signal
+          // interrupted): leave the signal pending for the main thread's next syscall.
+          // callGuest drives the MAIN thread's control block. From here it overwrote a
+          // request the main thread had just posted: the handler ran, the request was
+          // never served, and both sides waited forever -- xfce4-terminal froze when its
+          // shell exited (closing it with the window's X: "not responding").
+          this.sig.pending.add(sig); continue;
         } else if (this.callGuest) {
           // The instance is on another thread; ask it to run the handler.
           const savedMask = this.sig.mask;
