@@ -250,6 +250,138 @@ __attribute__((noinline)) static void more(uint64_t x, uint64_t y) {
   PART(10);
 }
 
+static uint64_t xs[8];  // per-section hashes of more2()
+#define XPART(k) (xs[k] ^= h, h = 1)
+static __attribute__((aligned(16))) uint64_t mv[72];
+__attribute__((noinline)) static void more2(uint64_t x, uint64_t y) {
+  uint64_t a, d, f, q;
+  uint8_t bm = (uint8_t)x;
+  double d1, d2, r1;
+  float f1, f2, r2;
+  int k;
+  // 0: div/idiv, 32/64, register and memory divisors (no divide errors)
+  q = y | 1;
+  a = x, d = (x >> 7) % q;
+  asm volatile("divq %2" : "+a"(a), "+d"(d) : "r"(q) : "cc");
+  mix(a), mix(d);
+  a = x, d = 0;
+  asm volatile("divq %2" : "+a"(a), "+d"(d) : "m"(q) : "cc");
+  mix(a), mix(d);
+  q = (y & 4) ? y | 1 : -(y | 1);
+  if (q == (uint64_t)-1 && x == 1ull << 63) q = 3;
+  a = x, d = (uint64_t)((int64_t)x >> 63);
+  asm volatile("idivq %2" : "+a"(a), "+d"(d) : "r"(q) : "cc");
+  mix(a), mix(d);
+  q = (uint32_t)y | 1;
+  a = x, d = ((x >> 32) % q) | 0xdead00000000ull;  // upper halves are ignored
+  asm volatile("divl %k2" : "+a"(a), "+d"(d) : "r"(q) : "cc");
+  mix(a), mix(d);
+  q = (uint32_t)((y & 8) ? (uint32_t)y | 1 : -((uint32_t)y | 1));
+  if ((uint32_t)q == 0xffffffffu && (uint32_t)x == 0x80000000u) q = 5;
+  a = x, d = (int32_t)x < 0 ? 0xffffffffull : 0;
+  asm volatile("idivl %k2" : "+a"(a), "+d"(d) : "r"(q) : "cc");
+  mix(a), mix(d);
+  XPART(0);
+  // 1: mul/imul one-operand, flags CF/OF read back
+  a = x;
+  asm volatile("mulq %3\n\tpushfq\n\tpopq %2" : "+a"(a), "=d"(d), "=r"(f) : "r"(y) : "cc");
+  mix(a), mix(d), mix(f & 0x801);
+  a = x;
+  asm volatile("imulq %3\n\tpushfq\n\tpopq %2" : "+a"(a), "=d"(d), "=r"(f) : "r"(y) : "cc");
+  mix(a), mix(d), mix(f & 0x801);
+  a = x;
+  asm volatile("mull %k3\n\tpushfq\n\tpopq %2" : "+a"(a), "=d"(d), "=r"(f) : "r"(y) : "cc");
+  mix(a), mix(d), mix(f & 0x801);
+  a = x;
+  asm volatile("imull %k3\n\tpushfq\n\tpopq %2" : "+a"(a), "=d"(d), "=r"(f) : "r"(y) : "cc");
+  mix(a), mix(d), mix(f & 0x801);
+  a = y;
+  asm volatile("mulq %2" : "+a"(a), "=d"(d) : "m"(x) : "cc");
+  mix(a), mix(d);
+  XPART(1);
+  // 2: inc/dec with flags read (CF kept), 64/32/8-bit, register and memory
+  a = x;
+  asm volatile("stc\n\tincq %0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : : "cc");
+  mix(a), mix(f & FL);
+  a = y;
+  asm volatile("clc\n\tdecl %k0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : : "cc");
+  mix(a), mix(f & FL);
+  asm volatile("stc\n\tdecb %0\n\tpushfq\n\tpopq %1" : "+m"(bm), "=r"(f) : : "cc");
+  mix(bm), mix(f & FL);
+  a = x;
+  asm volatile("clc\n\tincb %b0\n\tpushfq\n\tpopq %1" : "+q"(a), "=r"(f) : : "cc");
+  mix(a), mix(f & FL);
+  mv[0] = y;
+  asm volatile("incq %0\n\tpushfq\n\tpopq %1" : "+m"(mv[0]), "=r"(f) : : "cc");
+  mix(mv[0]), mix(f & FL);
+  XPART(2);
+  // 3: small rep movs/stos, and single movs/stos
+  for (k = 0; k < 32; ++k) mv[k] = x * (k + 1) ^ y;
+  {
+    uint64_t *D = mv + 32, *S = mv, c = x & 31;
+    asm volatile("rep movsq" : "+D"(D), "+S"(S), "+c"(c) : : "memory");
+    mix(D - mv), mix(S - mv), mix(c);
+    D = mv + 40, c = y & 15;
+    asm volatile("rep stosq" : "+D"(D), "+c"(c) : "a"(x) : "memory");
+    mix(D - mv), mix(c);
+    D = mv + 64, S = mv + 3;
+    asm volatile("movsq\n\tmovsl\n\tstosl\n\tstosq" : "+D"(D), "+S"(S) : "a"(y) : "memory");
+    mix((char *)D - (char *)mv), mix((char *)S - (char *)mv);
+    D = mv + 2, c = (y >> 8) & 7;
+    asm volatile("rep stosl" : "+D"(D), "+c"(c) : "a"(x) : "memory");
+    for (k = 0; k < 72; ++k) mix(mv[k]);
+  }
+  XPART(3);
+  // 4: minsd/maxsd/minss/maxss, minpd/maxps (both zeros and NaN pick the source)
+  d1 = (x & 7) == 1 ? 0.0 : (double)(int64_t)x * 1e-9;
+  d2 = (x & 7) == 1 ? -0.0 : (x & 15) == 6 ? __builtin_nan("") : (double)(int32_t)y;
+  f1 = (float)d1, f2 = (float)d2;
+  asm("maxsd %2,%0" : "=x"(r1) : "0"(d1), "x"(d2));
+  memcpy(&a, &r1, 8), mix(a);
+  asm("minsd %2,%0" : "=x"(r1) : "0"(d2), "x"(d1));
+  memcpy(&a, &r1, 8), mix(a);
+  asm("maxss %2,%0" : "=x"(r2) : "0"(f2), "x"(f1));
+  a = 0, memcpy(&a, &r2, 4), mix(a);
+  asm("minss %2,%0" : "=x"(r2) : "0"(f1), "x"(f2));
+  a = 0, memcpy(&a, &r2, 4), mix(a);
+  asm("maxsd %2,%0" : "=x"(r1) : "0"(d1), "m"(d2));
+  memcpy(&a, &r1, 8), mix(a);
+  for (k = 0; k < 4; ++k) pd[k] = k & 1 ? d1 : d2, pd[k + 4] = k & 2 ? d2 - k : d1;
+  for (k = 0; k < 4; ++k) ps[k] = k & 1 ? f2 : f1, ps[k + 4] = f1 + k;
+  asm volatile("movapd %1,%%xmm4\n\tminpd %2,%%xmm4\n\tmovapd %%xmm4,%0"
+               : "=m"(pd[0]) : "m"(pd[0]), "m"(pd[4]) : "xmm4");
+  asm volatile("movaps %1,%%xmm5\n\tmaxps %1,%%xmm5\n\tmaxps %2,%%xmm5\n\tmovaps %%xmm5,%0"
+               : "=m"(ps[0]) : "m"(ps[0]), "m"(ps[4]) : "xmm5");
+  for (k = 0; k < 4; ++k) {
+    memcpy(&a, &pd[k], 8), mix(a);
+    a = 0, memcpy(&a, &ps[k], 4), mix(a);
+  }
+  XPART(4);
+  // 5: rol/ror imm and cl, 64/32
+  a = x, d = y;
+  asm volatile("rolq $13,%0\n\trorl $7,%k1" : "+r"(a), "+r"(d) : : "cc");
+  mix(a), mix(d);
+  a = x, d = y;
+  asm volatile("rorq %%cl,%0\n\troll %%cl,%k1" : "+r"(a), "+r"(d) : "c"(x >> 3) : "cc");
+  mix(a), mix(d);
+  mv[1] = x;
+  asm volatile("rolq $1,%0" : "+m"(mv[1]) : : "cc");
+  mix(mv[1]);
+  XPART(5);
+  // 6: movdqu/movdqa
+  for (k = 0; k < 8; ++k) mv[k] = x + k * y;
+  asm volatile("movdqu %1,%%xmm6\n\tmovdqa %%xmm6,%0\n\tmovdqa %2,%%xmm7\n\tmovdqu %%xmm7,%3"
+               : "=m"(mv[2]), "=m"(*(char(*)[16])((char *)mv + 37))
+               : "m"(*(char(*)[16])((char *)mv + 5)), "m"(mv[4]) : "xmm6", "xmm7");
+  for (k = 0; k < 8; ++k) mix(mv[k]);
+  XPART(6);
+  // 7: bswap 64/32
+  a = x, d = y;
+  asm volatile("bswapq %0\n\tbswapl %k1" : "+r"(a), "+r"(d));
+  mix(a), mix(d);
+  XPART(7);
+}
+
 __attribute__((noinline)) static uint64_t fib(uint64_t n) {  // call/ret/push/pop
   return n < 2 ? n : fib(n - 1) + fib(n - 2);
 }
@@ -301,6 +433,18 @@ int main(void) {
       int q;
       printf("msub %d", i);
       for (q = 0; q < 11; ++q) printf(" %d:%016llx", q, (unsigned long long)ms[q]);
+      printf("\n");
+    }
+    h ^= s0;
+  }
+  for (i = 0; i < 20000; ++i) {
+    uint64_t s0 = h;
+    h = 1, more2(pick(), pick());
+    if (i < 16 || !(i % 5000)) printf("more2 %d %016llx\n", i, (unsigned long long)h);
+    if (i < 16) {
+      int q;
+      printf("xsub %d", i);
+      for (q = 0; q < 8; ++q) printf(" %d:%016llx", q, (unsigned long long)xs[q]);
       printf("\n");
     }
     h ^= s0;
