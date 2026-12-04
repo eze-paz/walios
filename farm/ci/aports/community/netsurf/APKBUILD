@@ -40,6 +40,10 @@ build() {
 #define G_LOG_DOMAIN "netsurf"
 ' > "$srcdir"/nslogdomain.h
 	export CFLAGS="$CFLAGS -include $srcdir/nslogdomain.h"
+	# Something in the static GTK pulls gtkglarea.o, whose GL entry points the farm's libepoxy
+	# does not define. NetSurf never makes a GL context: let them be trapping stubs (listed
+	# in the log as warnings) instead of failing the link.
+	export LDFLAGS="$LDFLAGS -Wl,--warn-unresolved-symbols"
 	make $(_nsconf) NETSURF_CONFIG="$(_nsconf)"
 }
 
