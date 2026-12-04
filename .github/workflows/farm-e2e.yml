@@ -120,7 +120,11 @@ jobs:
           get "$(T python)" dl/rt python_cxx.wasm python-ext.tar.gz _sysconfigdata__linux_x86_64-linux-gnu.py
           get "$(T perl)" dl/rt perl.wasm perllib.tar.gz
           get "$(T lua)" dl/rt lua.wasm
-          cp browser/rootfs.tar.gz browser/pylib.tar.gz dl/rt/
+          cp browser/rootfs.tar.gz dl/rt/
+          # pylib: the stdlib the site serves. OS images live on the package CDN since 5dd4bb1
+          # (browser/pylib.tar.gz is gone); the base is the one terminal.html boots with.
+          PKG_BASE=$(grep -ao 'WALIOS_PKG_BASE = "[^"]*"' browser/terminal.html | head -1 | cut -d'"' -f2)
+          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/pylib.tar.gz "${PKG_BASE}pylib.tar.gz"
           cp browser/wali-worker.js browser/wali-proc-worker.js browser/opfs-worker.js dl/kernel/
           ls -la dl/rt dl/kernel; ls dl/farm | wc -l
       - uses: actions/download-artifact@v4
