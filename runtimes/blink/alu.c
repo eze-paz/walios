@@ -148,7 +148,7 @@ __attribute__((noinline)) static uint64_t fp(uint64_t x, uint64_t y) {
   uint64_t u;
   for (k = 0; k < 64; ++k) {
     dv[k] = a * k - b / (k + 1) + dv[(k * 7) & 63] * 0.5;
-    fv[k] = fa / (k + 1) + fb * k - fv[(k * 5) & 63];
+    fv[k] = fa / (k + 1) + fb * k - fv[(k * 5) & 63] * 0.5f;  // bounded: no inf-inf NaN
     c += -dv[k] + __builtin_fabs(dv[(k + 3) & 63]);
     fc += fv[k] * fb;
   }
@@ -188,10 +188,16 @@ int main(void) {
     for (i = 0; i < 20000; ++i) {
       uint64_t x = pick(), y = pick();
 #define CALLB(op) b8_##op(x, y);
-      ALL(CALLB)
-      mix(tab[i & 1](x, y));
-      mix(vla(x));
-      if (!(i % 5000)) printf("mix %d %016llx\n", i, (unsigned long long)h);
+      uint64_t c[4], s0 = h;  // per-part hashes locate a difference
+      h = 1, ALL(CALLB) c[0] = h;
+      h = 1, mix(tab[0](x, y)), c[1] = h;
+      h = 1, mix(tab[1](x, y)), c[2] = h;
+      h = 1, mix(vla(x)), c[3] = h;
+      h = s0, mix(c[0]), mix(c[1]), mix(c[2]), mix(c[3]);
+      if (i < 48 || !(i % 5000))
+        printf("mix %d b8 %016llx ints %016llx fp %016llx vla %016llx\n", i,
+               (unsigned long long)c[0], (unsigned long long)c[1],
+               (unsigned long long)c[2], (unsigned long long)c[3]);
     }
   }
   printf("fib %llu\n", (unsigned long long)fib(24));
