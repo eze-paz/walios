@@ -18,11 +18,13 @@ lap("libm")
 # numpy left out: numpy 2.x needs SSE4.1/4.2 (x86-64-v2), which Blink does not implement
 import CoolProp.CoolProp as CP
 lap("import CoolProp")
-CP.PropsSI("D", "T", 300, "P", 101325, "Water")
+r1 = CP.PropsSI("D", "T", 300, "P", 101325, "Water")
 lap("PropsSI 1")
-CP.PropsSI("D", "T", 300, "P", 101325, "Water")
+r2 = CP.PropsSI("D", "T", 300, "P", 101325, "Water")
 lap("PropsSI 2 same")
-CP.PropsSI("D", "T", 350, "P", 201325, "Water")
+r3 = CP.PropsSI("D", "T", 350, "P", 201325, "Water")
 lap("PropsSI 3 new")
-CP.PropsSI("H", "T", 300, "P", 101325, "R134a")
+r4 = CP.PropsSI("H", "T", 300, "P", 101325, "R134a")
 lap("PropsSI R134a")
+# results, compared with the native run by bench.sh
+print("check", s, x.hex(), r1.hex(), r2.hex(), r3.hex(), r4.hex(), flush=True)

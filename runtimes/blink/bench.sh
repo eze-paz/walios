@@ -20,7 +20,10 @@ for m in native jit wasm "${V[@]}"; do   # nojit native ~= blink.wasm (measured 
   echo "== $(basename "$m")"
   s=$(date +%s.%N); timeout -k 5 300 "${R[@]}" /usr/bin/python3 -c pass; echo "   startup $(echo "$(date +%s.%N) - $s" | bc | cut -c1-6) s"
   rm -rf "$W/prof"
-  s=$(date +%s); timeout -k 5 1800 "${R[@]}" /usr/bin/python3 "$HERE/bench.py" 2>&1 | grep -v '^[a-z_]* *= ' | sed 's/^/   /'
+  s=$(date +%s); timeout -k 5 1800 "${R[@]}" /usr/bin/python3 "$HERE/bench.py" 2>&1 | grep -v '^[a-z_]* *= ' > out.txt
+  grep -v '^check ' out.txt | sed 's/^/   /'
+  [ "$m" = native ] && cp out.txt check.ref.txt
+  grep '^check ' check.ref.txt | cmp -s - <(grep '^check ' out.txt) && echo "   results: same as native" || echo "   results: DIFFER from native: $(grep '^check ' out.txt)"
   echo "   total $(( $(date +%s) - s )) s"
   case "$m" in native|jit) ;; *) prof "$(basename "$m")" ;; esac
 done

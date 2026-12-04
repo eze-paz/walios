@@ -133,9 +133,26 @@ __attribute__((noinline)) static uint64_t ints(uint64_t x, uint64_t y) {
   mb[y & 3] += (uint8_t)x;           // byte memory ops
   mb[x & 3] = mb[(y >> 2) & 3];
   r += mb[0] | mb[1] << 8 | mb[2] << 16 | (uint64_t)mb[3] << 24;
-  asm volatile("incq %0\n\tpushfq\n\tpopq %1" : "+r"(x), "=r"(f) : : "cc");
+  {  // defined flags of imul (CF OF), shifts (CF ZF SF PF; OF too for count 1)
+    uint64_t a = x, c = y & 63;
+    asm volatile("imulq %2,%0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : "r"(y) : "cc");
+    mix(a), mix(f & 0x801);
+    a = x;
+    asm volatile("imull %k2,%k0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : "r"(y) : "cc");
+    mix(a), mix(f & 0x801);
+    a = x;
+    asm volatile("shlq %%cl,%0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : "c"(c) : "cc");
+    if (c) mix(a), mix(f & 0xc5);
+    a = x;
+    asm volatile("shrq $13,%0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : : "cc");
+    mix(a), mix(f & 0xc5);
+    a = x;
+    asm volatile("sarl $1,%k0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : : "cc");
+    mix(a), mix(f & 0x8c5);
+  }
+  asm volatile("clc\n\tincq %0\n\tpushfq\n\tpopq %1" : "+r"(x), "=r"(f) : : "cc");
   mix(f & FL);
-  asm volatile("decl %k0\n\tpushfq\n\tpopq %1" : "+r"(y), "=r"(f) : : "cc");
+  asm volatile("stc\n\tdecl %k0\n\tpushfq\n\tpopq %1" : "+r"(y), "=r"(f) : : "cc");
   mix(f & FL);
   return r + x + y;
 }
