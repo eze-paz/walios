@@ -43,4 +43,6 @@ jobs:
         run: node bench/cmd-speed/ab-k.mjs 2>&1 | tee ab-${{ matrix.rep }}.txt
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: ab-${{ matrix.rep }}, path: ab-*.txt }
+        with:
+          name: ab-${{ matrix.rep }}
+          path: ab-*.txt
