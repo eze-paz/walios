@@ -15,7 +15,7 @@ for m in "$B" "${V[@]}"; do timeout -k 5 600 node "$H" "$m" ./alu > alu.out 2>&1
 export WALI_JIT_STATS=1 PYTHONPATH="$W/site" WALIENV_PYTHONPATH="$W/site"   # host.js passes WALIENV_* into the guest
 prof() { local P; P=$(ls "$W"/prof/*.cpuprofile 2>/dev/null | head -1)
   [ -n "$P" ] && { echo "== $1 profile (self time)"; node "$HERE/profsum.js" "$P" 45 | sed 's/^/   /'; }; }
-for m in native jit wasm "${V[@]}" ${V:+"nl:${V[0]}"}; do   # nl: the first variant with V8 told to skip its baseline tier   # nojit native ~= blink.wasm (measured 12-03), skipped for time
+for m in native jit wasm "${V[@]}"; do   # nojit native ~= blink.wasm (measured 12-03), skipped for time
   case "$m" in native) R=() ;; jit) R=("$J") ;; wasm) R=(node --cpu-prof --cpu-prof-interval 10000 --cpu-prof-dir="$W/prof" "$H" "$B") ;;
     nl:*) R=(node --no-liftoff "$H" "${m#nl:}") ;;
     *) R=(node --cpu-prof --cpu-prof-interval 10000 --cpu-prof-dir="$W/prof" "$H" "$m") ;; esac
