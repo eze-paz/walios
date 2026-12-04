@@ -388,6 +388,7 @@ __attribute__((noinline)) static uint64_t fib(uint64_t n) {  // call/ret/push/po
 
 int main(void) {
   int i;
+  setvbuf(stdout, NULL, _IOLBF, 0);  // a crash keeps every line printed so far
   for (i = 0; i < 20000; ++i) {
     uint64_t x = pick(), y = pick();
 #define CALL2(op) r64_##op(x, y); r32_##op(x, y); m64_##op(x, y); g64_##op(x, y);
