@@ -5,7 +5,7 @@
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
     "shards": 12,
-    "note": "kernel A/B #3: browser/ copy, main vs fix/browser-sigwake (thread signal wake)",
+    "note": "A/B #2: main kernel vs fix/append-atomic (O_APPEND at the OPFS bridge)",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",
