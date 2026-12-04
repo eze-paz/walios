@@ -84,6 +84,12 @@ function irqInstrument(buf) {
         if (s >= 21 && s <= 34) return p + 1;
         if (s >= 84 && s <= 91) return memarg(b, p) + 1;
         return p; }
+      case 0xfb: { let s; [s, p] = rdU(b, p);   // GC
+        if (s === 15 || (s >= 26 && s <= 30)) return p;
+        if ((s >= 2 && s <= 5) || s === 8 || s === 9 || s === 10 || s === 17 || s === 18 || s === 19) return skipLeb(b, skipLeb(b, p));
+        if (s <= 1 || s === 6 || s === 7 || (s >= 11 && s <= 14) || s === 16 || (s >= 20 && s <= 23)) return skipLeb(b, p);
+        if (s === 24 || s === 25) return skipLeb(b, skipLeb(b, skipLeb(b, p + 1)));
+        throw new Error('0xfb ' + s); }
       case 0xfe: { let s; [s, p] = rdU(b, p); if (s === 3) return p + 1; return memarg(b, p); }
       default: if (op >= 0x28 && op <= 0x3e) return memarg(b, p);
         throw new Error('opcode 0x' + op.toString(16));
