@@ -8,7 +8,7 @@ HERE=$(cd "$(dirname "$0")" && pwd); B=$(realpath "$1"); H=$(realpath "$2"); N=$
 V=(); for v in "$@"; do V+=("$(realpath "$v")"); done
 W=$(mktemp -d); cd "$W"
 python3 -m pip install -q --break-system-packages --target site CoolProp 2>&1 | tail -n 1
-gcc -O1 -o alu "$HERE/alu.c" && ./alu > alu.native   # translator correctness: diff vs native
+gcc -O1 -mno-red-zone -o alu "$HERE/alu.c" && ./alu > alu.native   # translator correctness: diff vs native
 for m in "$B" "${V[@]}"; do timeout -k 5 600 node "$H" "$m" ./alu > alu.out 2>&1
   echo "== alu $(basename "$m"): differing=$(diff alu.native alu.out | grep -c '^<')"; diff alu.native alu.out | head -n 16 | sed 's/^/   | /'; done
 export WALI_JIT_STATS=1 PYTHONPATH="$W/site" WALIENV_PYTHONPATH="$W/site"   # host.js passes WALIENV_* into the guest
