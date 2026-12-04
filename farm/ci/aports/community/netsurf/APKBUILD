@@ -50,6 +50,10 @@ build() {
 package() {
 	make $(_nsconf) NETSURF_CONFIG="$(_nsconf)" DESTDIR="$pkgdir" install
 	[ -e "$pkgdir"/usr/bin/netsurf ] || ln -s netsurf-gtk3 "$pkgdir"/usr/bin/netsurf
+	# Without GResource NetSurf reads these as files, but "make install" copies only part of
+	# frontends/gtk/res: menu_cursor.png and the page-info icons were missing
+	# ("GTK resources failed to initialise (NotFound)").
+	cp -rn netsurf/frontends/gtk/res/icons netsurf/frontends/gtk/res/menu_cursor.png 		netsurf/frontends/gtk/res/accelerators "$pkgdir"/usr/share/netsurf/
 	install -Dm644 netsurf/frontends/gtk/res/netsurf.xpm "$pkgdir"/usr/share/pixmaps/netsurf.xpm
 	install -Dm644 netsurf/frontends/gtk/res/netsurf-gtk.desktop "$pkgdir"/usr/share/applications/netsurf.desktop
 	sed -e 's:netsurf-gtk[0-9]*:netsurf:g' -e 's:netsurf.png:netsurf:g' -i "$pkgdir"/usr/share/applications/netsurf.desktop
