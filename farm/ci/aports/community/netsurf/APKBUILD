@@ -44,6 +44,8 @@ build() {
 	# does not define. NetSurf never makes a GL context: let them be trapping stubs (listed
 	# in the log as warnings) instead of failing the link.
 	export LDFLAGS="$LDFLAGS -v -Wl,--warn-unresolved-symbols"
+	# gdk-3.a's recorded needs leave out the X extensions it calls; name them
+	export LDFLAGS="$LDFLAGS -lXi -lXfixes -lXcomposite -lXdamage -lXrandr -lXcursor -lXinerama -lXext -lXrender -lX11 -lxcb -lXau -lXdmcp -lepoxy"
 	# The farm's cc wrapper links first WITH the deps' archives and, if that fails, again without
 	# them -- deleting the first attempt's errors. Keep them (hard link on every mktemp file).
 	mkdir -p "$srcdir"/shim
@@ -55,7 +57,7 @@ echo "$f"
 	chmod +x "$srcdir"/shim/mktemp
 	PATH="$srcdir/shim:$PATH" make $(_nsconf) NETSURF_CONFIG="$(_nsconf)"
 	for k in $(ls -t "${TMPDIR:-/tmp}"/*.nskeep 2>/dev/null); do
-		grep -q 'error' "$k" && { echo "== first link attempt ($k):"; grep -v __wali_needed "$k" | grep -m60 -E 'error|warning'; }
+		grep -q dumpspecs "$k" || { echo "== kept $k ($(wc -c < "$k") bytes):"; grep -v __wali_needed "$k" | grep -v 'neither Wasm' | tail -40; }
 	done
 	true
 }
