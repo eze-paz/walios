@@ -1,0 +1,50 @@
+# walios farm override of Alpine's community/netsurf: the GTK3 browser only (no framebuffer
+# frontend), static. netsurf-all bundles NetSurf's own libraries (libcss, libdom, hubbub...),
+# which are built here with the wali toolchain too. Off: JavaScript (duktape needs nsgenbind,
+# a host tool the all-in-one Makefile would compile with the TARGET compiler), PDF export,
+# GResource and inline pixbufs (host glib-compile-resources / gdk-pixbuf-csource): the
+# resources are installed as files instead.
+pkgname=netsurf
+pkgver=3.11
+pkgrel=0
+pkgdesc="free, open source web browser"
+url="http://www.netsurf-browser.org"
+arch="all"
+license="GPL-2.0-or-later"
+options="!check"
+makedepends="curl-dev gtk+3.0-dev libpng-dev libjpeg-turbo-dev expat-dev"
+source="http://download.netsurf-browser.org/netsurf/releases/source-full/netsurf-all-$pkgver.tar.gz"
+builddir="$srcdir"/$pkgname-all-$pkgver
+
+export CFLAGS="$CFLAGS -fcommon"
+
+_nsconf() {
+	echo TARGET=gtk3 PREFIX=/usr LIBDIR=lib INCLUDEDIR=include NSBUILD_TARG= \
+		NETSURF_USE_DUKTAPE=NO NETSURF_USE_HARU_PDF=NO NETSURF_USE_GRESOURCE=NO \
+		NETSURF_USE_INLINE_PIXBUF=NO NETSURF_USE_WEBP=NO NETSURF_USE_JPEGXL=NO \
+		NETSURF_USE_RSVG=NO NETSURF_USE_VIDEO=NO NETSURF_USE_LIBICONV_PLUG=NO \
+		NETSURF_GTK_MAJOR=3 WARNFLAGS=-w
+}
+
+prepare() {
+	default_prepare
+	sed 's:-Werror::' -i "$builddir"/libsvgtiny/Makefile
+	# every library Makefile: no -Werror (newer clang warnings would stop the build)
+	find "$builddir" -name 'Makefile*' -exec sed -i 's/-Werror\b//g' {} +
+}
+
+build() {
+	make $(_nsconf) NETSURF_CONFIG="$(_nsconf)"
+}
+
+package() {
+	make $(_nsconf) NETSURF_CONFIG="$(_nsconf)" DESTDIR="$pkgdir" install
+	[ -e "$pkgdir"/usr/bin/netsurf ] || ln -s netsurf-gtk3 "$pkgdir"/usr/bin/netsurf
+	install -Dm644 netsurf/frontends/gtk/res/netsurf.xpm "$pkgdir"/usr/share/pixmaps/netsurf.xpm
+	install -Dm644 netsurf/frontends/gtk/res/netsurf-gtk.desktop "$pkgdir"/usr/share/applications/netsurf.desktop
+	sed -e 's:netsurf-gtk[0-9]*:netsurf:g' -e 's:netsurf.png:netsurf:g' -i "$pkgdir"/usr/share/applications/netsurf.desktop
+}
+
+sha512sums="
+f931687e08976ca336762587cc1ac75e45518be62b19d1d31aac3063b92b9666f8a022ff3a183e80c89404ba8ff33458b26521130e96943043085a42291ee283  netsurf-all-3.11.tar.gz
+"
