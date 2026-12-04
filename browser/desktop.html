@@ -86,12 +86,13 @@ if (!crossOriginIsolated && 'serviceWorker' in navigator && !/[?&]noisolation\b/
   const WB = self.WALIOS_BACKEND;
   // The kernel this demo runs on is xfce-wali-worker.js (from walios farm/xfce: the pty fixes xfce4-terminal
   // needs), apart from the one terminal.html loads, until those fixes reach the main kernel.
-  const KERNEL_V = 'xfce1';
+  const KERNEL_V = 'xfce2';
   const ASSET_V = 'xfce1';          // ?v= puts the packages in the kernel's Cache Storage (walios-assets-v1)
   const ASSET_CACHE = 'walios-assets-v1';
+  const TRACE = /[?&]trace\b/.test(location.search);
   const logEl = $('log');
   let logText = '';
-  const log = (s) => { logText += s; if (logText.length > 200000) logText = logText.slice(-150000); if (logEl.style.display === 'block') { logEl.textContent = logText; logEl.scrollTop = logEl.scrollHeight; } };
+  const log = (s) => { if (TRACE && self.__trace) self.__trace.push("[log] " + s); logText += s; if (logText.length > 200000) logText = logText.slice(-150000); if (logEl.style.display === 'block') { logEl.textContent = logText; logEl.scrollTop = logEl.scrollHeight; } };
   const stage = (s, quiet) => { $('stage').textContent = s; if (!quiet) log('[desktop] ' + s + '\n'); };
   const bar = (f) => { $('bar').firstChild.style.width = Math.round(Math.max(0, Math.min(1, f)) * 100) + '%'; };
   const mb = (n) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB';
@@ -212,14 +213,16 @@ if (!crossOriginIsolated && 'serviceWorker' in navigator && !/[?&]noisolation\b/
         const m = ev.data;
         if (m.t === 'tar-mounted') { chan.mounted(m); return; }
         if (m.t === 'hostcall') { chan.hostcall(m); return; }
-        if (m.t === 'out') { if (m.fd === 1) chan.feed(m.s); else onText(m.s); }
+        if (m.t === 'out') { if (m.fd === 1) chan.feed(m.s); else if (TRACE && m.s.startsWith('[strace')) self.__trace.push(m.s); else onText(m.s); }
         else if (m.t === 'exit') { stage('walios exited (' + m.code + ')'); }
       };
       const manifest = {};
       for (const [prog, url] of Object.entries(list.programs)) manifest[prog] = url + '?v=' + ASSET_V;
+      // ?trace: every syscall (kernel strace) into self.__trace, for debugging in a test harness
+      if (TRACE) { self.WALIOS_STRACE = true; self.__trace = []; }
       const msg = await WB.runMessage({ kind: 'terminal', base: './', fallback: false, busybox: WB.BUSYBOX, pkgs: pkgIdx, autostart: false,
         manifest,
-        tars: list.tars.map((p) => [p.url + '?v=' + ASSET_V, '/']).concat([['desktop-demo.tar.gz?v=4', '/']]),
+        tars: list.tars.map((p) => [p.url + '?v=' + ASSET_V, '/']).concat([['desktop-demo.tar.gz?v=6', '/']]),
         env: { WALIOS_DESKTOP: '1', PS1: 'walios:$PWD# ' },   // the terminal's shell inherits it (runMessage leaves it empty without a pty)
         argv: ['busybox', 'sh', '-c', SCRIPT] });
       delete msg.opfs;   // a demo: the guest's /root lives in memory, not in this site's storage
