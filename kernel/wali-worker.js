@@ -4869,6 +4869,9 @@ class Process {
           if (!q.length) {
             if (!h.master && p.slaveEof) { p.slaveEof--; return 0n; } // ^D on an empty line = EOF
             return S.sigDelivered ? err(E.INTR) : err(E.AGAIN); } // ^C at this boundary reads as EINTR
+          // TIOCPKT (vte): every master read starts with a status byte; 0 = plain data follows
+          if (h.master && p.pkt) { if (a[2] < 2) return err(E.INVAL); const k = Math.min(q.length, a[2] - 1);
+            S.wbytes(a[1], Uint8Array.from([0, ...q.splice(0, k)])); return BigInt(k + 1); }
           const k = Math.min(q.length, a[2]); S.wbytes(a[1], Uint8Array.from(q.splice(0, k))); return BigInt(k); }
         if (h.sock && h.sock.udp && h.sock.lq && (h.sock.lq.pkts.length || !h.sock.wispUsed)) { const d = h.sock.lq.pkts.shift(); if (!d) return err(E.AGAIN);
           const k = Math.min(d.data.length, a[2]); S.wbytes(a[1], d.data.subarray(0, k)); return BigInt(k); }
@@ -5566,6 +5569,7 @@ class Process {
             case 0x80045430: S.i32(a[2], h.pty); return 0n;
             case 0x40045431: return 0n;
             case 0x540e: S.ctty = h.pty; return 0n;
+            case 0x5420: if (h.master) p.pkt = S.r32(a[2]) !== 0; return 0n;   // TIOCPKT (packet mode on the master)
             case 0x540f: S.i32(a[2], p.pgrp || S.pid); return 0n;
             case 0x5410: p.pgrp = S.r32(a[2]); return 0n;
             // TIOCGPTPEER: Linux's value is _IO('T', 0x41) = 0x5441 (vte asks with that; the arg is
