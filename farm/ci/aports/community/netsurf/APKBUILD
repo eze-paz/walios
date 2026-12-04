@@ -31,6 +31,32 @@ prepare() {
 	sed 's:-Werror::' -i "$builddir"/libsvgtiny/Makefile
 	# every library Makefile: no -Werror (newer clang warnings would stop the build)
 	find "$builddir" -name 'Makefile*' -exec sed -i 's/-Werror\b//g' {} +
+	# GtkBuilder's gtk_builder_connect_signals() needs GModule to find handlers by name; a
+	# static walios program has none ("requires working GModule": NetSurf died at start).
+	# Every call goes through gtk_builder_connect_signals_full() and a table of the handlers
+	# the .ui files name (only options.ui and warning.ui have any), built here.
+	cd "$builddir"/netsurf/frontends/gtk || return 1
+	sed -i 's/gtk_builder_connect_signals(/nsw_builder_connect(/' *.c
+	_h=$(grep -oh 'handler="[^"]*"' res/gtk3/*.ui | sed 's/handler="//; s/"$//' | sort -u)
+	{
+		echo
+		echo '/* walios: builder signals without GModule (see the APKBUILD) */'
+		echo '#include <string.h>'
+		echo 'static const struct { const char *n; GCallback f; } nsw_handlers[] = {'
+		for _n in $_h; do echo "	{ \"$_n\", G_CALLBACK($_n) },"; done
+		echo '};'
+		echo 'static void nsw_connect_one(GtkBuilder *b, GObject *o, const gchar *sig, const gchar *hn, GObject *co, GConnectFlags fl, gpointer ud)'
+		echo '{'
+		echo '	size_t i; (void)b;'
+		echo '	for (i = 0; i < sizeof nsw_handlers / sizeof nsw_handlers[0]; i++) if (!strcmp(nsw_handlers[i].n, hn)) {'
+		echo '		if (co) g_signal_connect_object(o, sig, nsw_handlers[i].f, co, fl);'
+		echo '		else g_signal_connect_data(o, sig, nsw_handlers[i].f, ud, NULL, fl);'
+		echo '		return; }'
+		echo '	g_warning("walios: no handler %s for %s", hn, sig);'
+		echo '}'
+		echo 'void nsw_builder_connect(void *b, void *d) { gtk_builder_connect_signals_full(GTK_BUILDER(b), nsw_connect_one, d); }'
+	} >> preferences.c
+	cd "$builddir"
 }
 
 build() {
@@ -38,6 +64,7 @@ build() {
 	# GTK-including file then failed on g_assert_*. -include runs after all -D options.
 	printf '#undef G_LOG_DOMAIN
 #define G_LOG_DOMAIN "netsurf"
+void nsw_builder_connect(void *b, void *d);
 ' > "$srcdir"/nslogdomain.h
 	export CFLAGS="$CFLAGS -include $srcdir/nslogdomain.h"
 	# gdk-3.a's and gtk-3.a's recorded needs leave out the X extensions, epoxy and the
