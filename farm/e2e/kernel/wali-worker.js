@@ -1867,13 +1867,9 @@ function walifyModule(bytes) {
 function compileGuest(key, bytes) {
   const b = walifyModule(bytes);
   modCache.set(key, new WebAssembly.Module(b));
-  // the in-process lane's copy (HYBRID): threads cannot run there (git copes with EAGAIN)
+  // the in-process lane's copy (HYBRID); a thread it starts runs on a worker (threadSpawn)
   if (HYBRID && !INPROC && INPROC_AVAILABLE && !modIrq.has(key)) {
-    try {
-      const thr = WebAssembly.Module.imports(modCache.get(key)).some((i) => i.name === '__wasm_thread_spawn' || i.name === 'thread-spawn');
-      const ib = (!thr || /(^|\/)git[-.]/.test(key)) ? irqInstrument(b) : null;
-      if (ib) modIrq.set(key, new WebAssembly.Module(ib));
-    } catch (_) {}
+    try { const ib = irqInstrument(b); if (ib) modIrq.set(key, new WebAssembly.Module(ib)); } catch (_) {}
   }
   modSigs.set(key, parseImportSigs(b));
   const sm = parseSharedMemImport(b); if (sm) modSharedMem.set(key, sm);
@@ -2029,6 +2025,12 @@ function irqInstrument(buf) {
         if (s >= 21 && s <= 34) return p + 1;
         if (s >= 84 && s <= 91) return memarg(b, p) + 1;
         return p; }
+      case 0xfb: { let s; [s, p] = rdU(b, p);   // GC
+        if (s === 15 || (s >= 26 && s <= 30)) return p;
+        if ((s >= 2 && s <= 5) || s === 8 || s === 9 || s === 10 || s === 17 || s === 18 || s === 19) return skipLeb(b, skipLeb(b, p));
+        if (s <= 1 || s === 6 || s === 7 || (s >= 11 && s <= 14) || s === 16 || (s >= 20 && s <= 23)) return skipLeb(b, p);
+        if (s === 24 || s === 25) return skipLeb(b, skipLeb(b, skipLeb(b, p + 1)));
+        throw new Error('0xfb ' + s); }
       case 0xfe: { let s; [s, p] = rdU(b, p); if (s === 3) return p + 1; return memarg(b, p); }
       default: if (op >= 0x28 && op <= 0x3e) return memarg(b, p);
         throw new Error('opcode 0x' + op.toString(16));
@@ -4252,6 +4254,7 @@ class Process {
   }
   _inprocRelease() {   // drop this image's memory (the address space comes back at the next GC)
     if (!this._inproc) return;
+    for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
     this.inst = null; this.sharedMem = null; this.memory = DEAD_MEM; this.membuf = null; this.u8 = null; this.dv = null; this.refresh();
   }
   retire() {
@@ -7359,14 +7362,27 @@ class Process {
   // futex right after spawning cannot deadlock the start. Returns the tid.
   threadSpawn(startArg, entry) {
     entry = entry || 'wasi_thread_start';
-    if (this._inproc) {
+    // HYBRID: an in-process process on a COI page starts its threads on workers over its shared
+    // memory, exactly as a worker process does; only its main thread stays on the lane.
+    let plan = this._plan;
+    if (this._inproc && !INPROC && HYBRID && this.memory && this.memory.buffer instanceof SharedArrayBuffer) {
+      if (!this._thrPlan) { try { this._thrPlan = this._workerPlan(modCache.get(this.modKey)); } catch (_) { this._thrPlan = null; } }
+      if (this._thrPlan && this._thrPlan.memory === this.memory) {
+        plan = this._thrPlan;
+        if (!this._bulk) { try { this._bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); } catch (_) { this._bulk = new SharedArrayBuffer(32 << 20); } }
+        const table = this.inst && this.inst.exports.__indirect_function_table;
+        if (this.dlRecs && this.dlRecs.length) this.dlState = { t: 'dl-state', tableLen: table ? table.length : 0, dl: this.dlRecs.slice(), table: [...(this.tableLog || new Map())] };
+        hybStats.thrInproc = (hybStats.thrInproc | 0) + 1;
+      }
+    }
+    if (this._inproc && plan === this._plan) {
       // A thread is a second instance on the same memory served by another worker, and
       // there are no workers here (no SharedArrayBuffer). EAGAIN: Python raises RuntimeError.
       if (!unknownSyscalls.has('threads:inproc')) { unknownSyscalls.add('threads:inproc');
         post(`[host] pid ${this.pid}: threads are unavailable in the in-process engine (no SharedArrayBuffer) -> pthread_create EAGAIN\n`, 2); }
       return -1;
     }
-    const plan = this._plan, mod = modCache.get(this.modKey);
+    const mod = modCache.get(this.modKey);
     if (!plan || !mod || !this.memory) return -1;
     // A node process's thread (worker_threads): another node worker on the same process --
     // same pid, fds and memory, its own control block -- which boots a node realm in thread
@@ -7458,6 +7474,7 @@ class Process {
   // worker and the main worker are terminated, and the main serve loop is released.
   groupExit(code) {
     if (this._inproc) {
+      for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
       // No worker to terminate: the guest unwinds at its next syscall boundary (a parked
       // one right away, through the race in its Suspending import). Pure computation
       // cannot be stopped from here, as in the worker model's SIGSTOP note above.
@@ -7886,7 +7903,7 @@ class Process {
           try {
             if (sysname === 'execve') v = await S._execveInProc(map(a2));
             else if (sysname === 'posix_spawn') v = await S._posixSpawnInProc(map(a2));
-            else if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2))) v = await Promise.race([S_await(S, sysname, map(a2)), S._goneP]);
+            else if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2))) { v = await Promise.race([S_await(S, sysname, map(a2)), S._goneP]); if (S._threads && S._threads.length) S.curTid = 0; }
             else v = S.sys(sysname, map(a2));
             break;
           } catch (e) {
@@ -7900,6 +7917,7 @@ class Process {
       };
       wali[name] = new WebAssembly.Suspending((...a2) => {
         if (IRQ_I32) Atomics.store(IRQ_I32, 0, 0);
+        if (S._threads && S._threads.length) S.curTid = 0;
         S.syscalls++; syscallTotal++;
         S.pollTimers();
         if (S.shmAt.size) S.syncShm();
@@ -8125,6 +8143,42 @@ class Process {
         inflight.add(wtask); wtask.finally(() => inflight.delete(wtask));
         this.childTasks.set(childPid, wtask);
         await Promise.race([boot, wtask]);
+        this.forkRet = BigInt(childPid); this.forkState = 'rewinding';
+        this.inst.exports.asyncify_start_rewind(this.asyncifyBuf);
+        continue;
+      }
+      if (HYBRID && !INPROC) {
+        // the lane is free right now: the child is built in-process over a copy of this memory
+        // taken now (the parent runs on as soon as it rewinds), then placed like an exec'd
+        // program (_hybDecide). A worker child starts from that copy and the instance is dropped.
+        const spg = this.inst.exports.__stack_pointer, tlsg = this.inst.exports.__tls_base;
+        const sp = spg ? spg.value : -1, tls = tlsg ? tlsg.value : -1, abuf = this.asyncifyBuf;
+        const child = this._spawnForkChildInProc(childPid);
+        const placed = (async () => {
+          await null;
+          const ip = await child._hybDecide();
+          if (ip && laneIdle(childPid)) {
+            hybStats.inproc++;
+            const r = await child._driveInProc(true);
+            const code = r.replaced !== undefined ? r.replaced : r.code;
+            if (r.replaced === undefined) child.retire();
+            return code;
+          }
+          hybStats.forkW++;
+          const m = child.memory;
+          child._inproc = false; child.inst = null; child.memory = null; child.sharedMem = null; child.membuf = null; child.u8 = null; child.dv = null;
+          child._plan = null; child.forkState = 'none'; child.callGuest = undefined;
+          return child.runInWorker({ forkFrom: { memory: m }, asyncifyBuf: abuf, sp, tls, thread: null });
+        })();
+        const ctask = placed.then((code) => {
+          this.reaped.set(childPid, code);
+          releaseFds(child.fds);
+          this.childTasks.delete(childPid);
+          postSignal(this, SIG.CHLD); wakeWaiters(this);
+          return code;
+        });
+        inflight.add(ctask); ctask.finally(() => inflight.delete(ctask));
+        this.childTasks.set(childPid, ctask);
         this.forkRet = BigInt(childPid); this.forkState = 'rewinding';
         this.inst.exports.asyncify_start_rewind(this.asyncifyBuf);
         continue;
