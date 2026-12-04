@@ -185,6 +185,58 @@ __attribute__((noinline)) static uint64_t vla(uint64_t n) {  // leave
   return a[0] + a[n & 15];
 }
 
+// packed SSE2 math, (u)comisd/ss incl. NaN, sqrtsd, unpckhpd, cmov, setcc, cdq/cqo,
+// not/neg, cl shifts
+static __attribute__((aligned(16))) double pd[8];
+static __attribute__((aligned(16))) float ps[8];
+__attribute__((noinline)) static void more(uint64_t x, uint64_t y) {
+  uint64_t f, a, b;
+  double d1, d2;
+  float f1, f2;
+  int k;
+  d1 = (double)(int64_t)x * 1e-12, d2 = (x & 15) == 3 ? __builtin_nan("") : (double)(int32_t)y;
+  f1 = (float)d1, f2 = (float)d2;
+  for (k = 0; k < 8; ++k) pd[k] = d1 + k, ps[k] = f2 - k;
+  asm volatile("movapd %2,%%xmm0\n\tmulpd %3,%%xmm0\n\taddpd %%xmm0,%%xmm0\n\t"
+               "subpd %3,%%xmm0\n\tdivpd %2,%%xmm0\n\tmovapd %%xmm0,%0\n\t"
+               "unpckhpd %3,%%xmm0\n\tmovapd %%xmm0,%1"
+               : "=m"(pd[4]), "=m"(pd[6]) : "m"(pd[0]), "m"(pd[2]) : "xmm0");
+  asm volatile("movaps %1,%%xmm1\n\tmulps %1,%%xmm1\n\taddps %1,%%xmm1\n\t"
+               "subps %1,%%xmm1\n\tdivps %1,%%xmm1\n\tmovaps %%xmm1,%0"
+               : "=m"(ps[4]) : "m"(ps[0]) : "xmm1");
+  for (k = 0; k < 8; ++k) {  // NaN sign/payload differ under wasm: count NaN as one value
+    if (pd[k] != pd[k]) mix(1); else memcpy(&a, &pd[k], 8), mix(a);
+    if (ps[k] != ps[k]) mix(2); else memcpy(&a, &ps[k], 4), mix(a & 0xffffffff);
+  }
+  asm volatile("sqrtsd %1,%%xmm2\n\tmovq %%xmm2,%0" : "=r"(a) : "x"(d1 < 0 ? -d1 : d1) : "xmm2");
+  mix(a);
+  asm volatile("ucomisd %2,%1\n\tpushfq\n\tpopq %0" : "=r"(f) : "x"(d1), "x"(d2) : "cc");
+  mix(f & FL);
+  asm volatile("comisd %2,%1\n\tpushfq\n\tpopq %0" : "=r"(f) : "x"(d2), "x"(d1) : "cc");
+  mix(f & FL);
+  asm volatile("ucomiss %2,%1\n\tpushfq\n\tpopq %0" : "=r"(f) : "x"(f1), "x"(f2) : "cc");
+  mix(f & FL);
+  a = x, b = y;
+  asm volatile("cmpq %3,%2\n\tcmovlq %3,%0\n\tcmovbel %k2,%k1"
+               : "+r"(a), "+r"(b) : "r"(x), "r"(y) : "cc");
+  mix(a), mix(b);
+  asm volatile("cmpq %2,%1\n\tsetg %b0\n\tsetp %h0\n\tsetae %%dl\n\tmovzbl %%dl,%%edx\n\t"
+               "addq %%rdx,%0" : "=&Q"(a) : "r"(x), "r"(y), "0"(x) : "rdx", "cc");
+  mix(a);
+  a = x;
+  asm volatile("cqto\n\tmovq %%rdx,%0" : "+a"(a) : : "rdx");
+  mix(a);
+  a = x;
+  asm volatile("cltd\n\tmovq %%rdx,%0" : "+a"(a) : : "rdx");
+  mix(a);
+  a = x, b = y;
+  asm volatile("notq %0\n\tnegl %k1\n\tpushfq\n\tpopq %2" : "+r"(a), "+r"(b), "=r"(f) : : "cc");
+  mix(a), mix(b), mix(f & FL);
+  a = x, b = y;
+  asm volatile("sarq %%cl,%0\n\tshrl %%cl,%k1" : "+r"(a), "+r"(b) : "c"(y) : "cc");
+  mix(a), mix(b);
+}
+
 __attribute__((noinline)) static uint64_t fib(uint64_t n) {  // call/ret/push/pop
   return n < 2 ? n : fib(n - 1) + fib(n - 2);
 }
@@ -227,6 +279,12 @@ int main(void) {
         printf("\n");
       }
     }
+  }
+  for (i = 0; i < 20000; ++i) {
+    uint64_t s0 = h;
+    h = 1, more(pick(), pick());
+    if (i < 16 || !(i % 5000)) printf("more %d %016llx\n", i, (unsigned long long)h);
+    h ^= s0;
   }
   printf("fib %llu\n", (unsigned long long)fib(24));
   printf("alu end %016llx\n", (unsigned long long)h);
