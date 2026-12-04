@@ -14,10 +14,12 @@ const route = (rel, req, res, h) => { let f = null;
 const PH = (process.argv[3] || 's,m,f,x,c,b').split(',');
 const C = checker();
 const rig = await startRig({ kernels: { K: process.argv[2] }, route, nocoi: !!process.env.NOCOI });
-const IMG = { disk: '/root', opfs: '/root/sandpie' };
+const IMG = { disk: '/root', opfs: '/root/sandpie', ...(process.env.DSKVERIFY ? { diskVerify: true } : {}) };
+const MISSED = [];   // DSKVERIFY=1: changes under /root the mutation count did not see
 let kn = 0;
 const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'sandpie', base: '/k/K/' }); return id; };
-const run = (id, c, ms) => rig.call('run', id, c, ms || 300000, IMG);
+const run = async (id, c, ms) => { const r = await rig.call('run', id, c, ms || 300000, IMG);
+  for (const l of String(r.err || '').split('\n')) if (/MISSED/.test(l)) MISSED.push(c.slice(0, 70) + ' :: ' + l); return r; };
 const fsop = (id, m) => rig.call('fsop', id, Object.assign({ disk: '/root', opfs: '/root/sandpie' }, m));
 const clean = (s) => String(s || '').replace(/\[host\] (OPFS lazily|loaded|engine)[^\n]*\n/g, '');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -110,6 +112,80 @@ try {
     C.check('compaction ran; the other kernel reloads and both agree', +field(sa, 'compactions') >= 1 && r.out.split('\n')[0] === '6' && ra.out === 'from-b\n' + r.out, r.out + '|' + ra.out + clean(r.err));
     await run(a, 'rm -rf /root/cp'); await rig.call('terminate', a); await rig.call('terminate', b);
   }
+  if (PH.includes('v')) {
+    console.log('== v: every kind of change is seen by the mutation count (run with DSKVERIFY=1)');
+    const k = await boot();
+    const ops = ['mkdir -p /root/v/d/e && echo a > /root/v/f && echo b > /root/v/d/g', 'chmod 600 /root/v/f', 'chmod 700 /root/v/d', 'touch -d 2001-01-01 /root/v/f',
+      'touch -d 2002-02-02 /root/v/d', 'touch /root/v/f', 'chown 1000:1000 /root/v/f', 'chown 1000 /root/v/d', ': > /root/v/f', 'echo xyz >> /root/v/f', 'truncate -s 100 /root/v/f',
+      'truncate -s 5000000 /root/v/f', 'ln /root/v/f /root/v/hl', 'ln -s f /root/v/sl', 'ln -sfn d /root/v/sl', 'mv /root/v/d /root/v/d2', 'mv /root/v/hl /root/v/d2/hl',
+      'cp -p /root/v/d2/g /root/v/g2', 'sed -i s/b/c/ /root/v/d2/g', 'rmdir /root/v/d2/e', 'rm /root/v/d2/hl', 'cd /root/v && tar cf /tmp/v.tar . && mkdir x && cd x && tar xf /tmp/v.tar',
+      'cd /root/v && git init -q r && cd r && echo 1 > a && git add a && git -c user.email=a@b -c user.name=a commit -qm a && git mv a b && git -c user.email=a@b -c user.name=a commit -qm b',
+      'python3 -c "import os; os.utime(\'/root/v/g2\', (1, 1)); os.chmod(\'/root/v/g2\', 0o640)" 2>/dev/null || true', 'echo q > /tmp/t && mv /tmp/t /root/v/t', 'mv /root/v/t /tmp/t2', 'rm -rf /root/v'];
+    let bad = 0; for (const c of ops) { const r = await run(k, c); if (r.code) { bad++; console.log('   exit ' + r.code + ': ' + c + ' ' + clean(r.err).slice(0, 200)); } }
+    C.check('metadata and content operations under /root ran', bad === 0, String(bad));
+    await rig.call('terminate', k);
+  }
+  if (PH.includes('p')) {
+    console.log('== p: common agent tasks, a ~3000-file project in /root (image) vs /tmp (RAM)');
+    const k = await boot();
+    const NUM = ['passes', 'scans', 'scan_ms', 'read_ms', 'write_ms', 'records', 'bytes', 'open_ms'];
+    const snap = async () => { const s = await disk(k); return Object.fromEntries(NUM.map((n) => [n, +field(s, n)])); };
+    const gen = (D) => `rm -rf ${D}/p; mkdir -p ${D}/p; cd ${D}/p; i=0; while test $i -lt 30; do mkdir -p src/m$i; j=0; while test $j -lt 100; do printf 'export function f%s() {\\n  return %s; // TODO\\n}\\n' $j $i > src/m$i/f$j.js; j=$((j+1)); done; i=$((i+1)); done; echo '{"name":"p"}' > package.json`;
+    const T = [
+      ['generate 3000 files (sh loop)', gen],
+      ['git init+add+commit', (D) => `cd ${D}/p && git init -q && git add -A && git -c user.email=a@b -c user.name=a commit -qm init`],
+      ['git status', (D) => `cd ${D}/p && git status --short`],
+      ['git log + diff HEAD', (D) => `cd ${D}/p && git log --oneline >/dev/null && git diff HEAD >/dev/null`],
+      ['sed -i on 100 files', (D) => `cd ${D}/p && sed -i s/TODO/DONE/ src/m1/*.js`],
+      ['git diff --stat + commit', (D) => `cd ${D}/p && git diff --stat >/dev/null && git -c user.email=a@b -c user.name=a commit -qam edit`],
+      ['grep -rn TODO', (D) => `cd ${D}/p && grep -rn TODO src | wc -l`],
+      ['find -name *.js | wc', (D) => `cd ${D}/p && find . -name '*.js' | wc -l`],
+      ['ls -lR', (D) => `cd ${D}/p && ls -lR >/dev/null`],
+      ['cat one file', (D) => `cat ${D}/p/src/m3/f7.js >/dev/null`],
+      ['echo > one file', (D) => `echo hi > ${D}/p/note.txt`],
+      ['tar czf + tar xzf', (D) => `cd ${D} && tar czf p.tgz p && rm -rf q && mkdir q && cd q && tar xzf ../p.tgz && cd .. && rm -rf q p.tgz`],
+      ['node: write 500 files', (D) => `node -e "const fs=require('fs');fs.mkdirSync('${D}/p/n',{recursive:true});for(let i=0;i<500;i++)fs.writeFileSync('${D}/p/n/'+i+'.json',JSON.stringify({i}))"`],
+      ['python: read all .js', (D) => `python3 -c "import os
+n=0
+for r,d,fs in os.walk('${D}/p/src'):
+  for f in fs: n+=len(open(os.path.join(r,f)).read())
+print(n)"`],
+      ['git checkout -b + switch back', (D) => `cd ${D}/p && git checkout -qb x && git checkout -q -`],
+      ['rm -rf project', (D) => `rm -rf ${D}/p`],
+    ];
+    const rows = [];
+    for (const [n, f] of T) {
+      const row = { n };
+      for (const D of ['/tmp/pp', '/root/pp']) {
+        const s0 = D === '/root/pp' ? await snap() : null;
+        const r = await run(k, `mkdir -p ${D}; ${f(D)}`, 600000);
+        row[D] = r.code === 0 ? r.ms : 'E' + r.code;
+        if (r.code) console.log('   ' + n + ' ' + D + ' exit ' + r.code + ': ' + clean(r.err).slice(-200));
+        if (s0) { const s1 = await snap(); row.d = Object.fromEntries(NUM.map((x) => [x, s1[x] - s0[x]])); }
+      }
+      rows.push(row);
+    }
+    console.log('   ' + 'task'.padEnd(32) + 'tmp'.padStart(7) + 'image'.padStart(7) + '   +ms   passes scans  scan  read write   recs      KB');
+    for (const r of rows) { const d = r.d; console.log('   ' + r.n.padEnd(32) + String(r['/tmp/pp']).padStart(7) + String(r['/root/pp']).padStart(7) + String(typeof r['/root/pp'] === 'number' && typeof r['/tmp/pp'] === 'number' ? r['/root/pp'] - r['/tmp/pp'] : '').padStart(6)
+      + String(d.passes).padStart(8) + String(d.scans).padStart(6) + d.scan_ms.toFixed(0).padStart(6) + d.read_ms.toFixed(0).padStart(6) + d.write_ms.toFixed(0).padStart(6) + String(d.records).padStart(7) + (d.bytes / 1024).toFixed(0).padStart(8)); }
+    const s = await disk(k); console.log('   image: ' + field(s, 'entries') + ' entries, ' + field(s, 'bytes') + ' bytes, compactions ' + field(s, 'compactions') + ' (' + field(s, 'compact_ms') + ' ms)');
+    await run(k, 'rm -rf /root/pp /tmp/pp'); await rig.call('terminate', k);
+  }
+  if (PH.includes('o')) {
+    console.log('== o: per-command overhead (a run of `true`), with N files in /root');
+    const k = await boot();
+    const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+    for (const N of [0, 2000, 10000]) {
+      await run(k, `rm -rf /root/ov; mkdir -p /root/ov; cd /root/ov; i=0; while test $i -lt ${N / 100}; do mkdir d$i; j=0; while test $j -lt 100; do echo x > d$i/f$j; j=$((j+1)); done; i=$((i+1)); done`);
+      const s0 = await disk(k);
+      const ti = [], td = [];
+      for (let i = 0; i < 30; i++) { ti.push((await rig.call('run', k, 'true', 60000, IMG)).ms); td.push((await rig.call('run', k, 'true', 60000, {})).ms); }
+      const s1 = await disk(k);
+      const d = (f) => (+field(s1, f) - +field(s0, f));
+      console.log(`   N=${String(N).padStart(5)}  true: image-mounted ${med(ti)} ms, plain ${med(td)} ms; per run: scans ${(d('scans') / 30).toFixed(2)} opens ${(d('opens') / 30).toFixed(2)} scan_ms ${(d('scan_ms') / 30).toFixed(2)} read ${(d('read_ms') / 30).toFixed(2)} write ${(d('write_ms') / 30).toFixed(2)} open ${(d('open_ms') / 30).toFixed(2)}`);
+    }
+    await run(k, 'rm -rf /root/ov'); await rig.call('terminate', k);
+  }
   if (PH.includes('b')) {
     console.log('== b: speed, /root (image) vs /root/sandpie (OPFS bridge) vs /tmp');
     const k = await boot();
@@ -136,5 +212,6 @@ try {
     await run(k, 'rm -rf /root/bb /root/sandpie/bb');
   }
 } finally { await rig.close(); }
+if (process.env.DSKVERIFY) { console.log(`verify: ${MISSED.length} missed`); for (const m of MISSED.slice(0, 20)) console.log('   ' + m); if (MISSED.length) C.failed++; }
 console.log(`\n${C.passed} passed, ${C.failed} failed`);
 process.exit(C.failed ? 1 : 0);

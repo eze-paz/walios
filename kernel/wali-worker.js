@@ -567,6 +567,7 @@ function dskScan() {
       if (dskSkip(c)) continue;
       if (dirs.has(c)) { stack.push(c); continue; }
       const f = files.get(c); if (!f || f.fnode || f.dev || f.sock || f.br !== undefined) continue;
+      f.dsk = 1;
       const oid = dskOid(f), dv = f.dv | 0;
       if (f.sym !== undefined) cur.set(c, { k: 's', f, oid, sig: `s${oid}/${f.sym}/${f.mode}/${f.uid | 0}/${f.gid | 0}/${f.mtimeMs}` });
       else cur.set(c, { k: 'f', f, oid, dv, size: f.size, mt: f.mtimeMs, sig: `f${oid}/${dv}/${f.size}/${f.mtimeMs}/${f.ctimeMs}/${f.mode}/${f.uid | 0}/${f.gid | 0}/${f.flags | 0}` });
@@ -674,39 +675,77 @@ async function dskOpen() {
   try { hb = await (await dir.getFileHandle('b.img', { create: true })).createSyncAccessHandle(); } catch (e) { ha.close(); throw e; }
   return { ha, hb };
 }
-// One locked pass over the image: catch up with other kernels, then append this kernel's
-// changes (unless `mine` is false: catch up only). Serialized per kernel (dsk.q).
-function dskSync(why, mine = true) {
+// The image stays open between passes while no other kernel wants it: this kernel keeps the
+// Web Lock (and the two sync access handles) until another kernel asks on the BroadcastChannel
+// 'walios-image:<store>'; it lets go as soon as it is idle (at once, or after the pass in
+// flight). A terminated kernel's lock and handles are released by the browser.
+function dskChan() {
+  if (dsk.bc || typeof BroadcastChannel !== 'function') return dsk.bc;
+  dsk.bc = new BroadcastChannel('walios-image:' + dsk.store);
+  dsk.bc.onmessage = (ev) => { if (ev.data !== 'want' || !dsk.hold) return; dsk.wanted = true; if (!dsk.inflight) dskRelease(); };
+  return dsk.bc;
+}
+function dskRelease() {
+  const h = dsk.hold; if (!h) return;
+  dsk.hold = null; dsk.wanted = false;
+  try { h.ha.close(); } catch (_) {}
+  try { h.hb.close(); } catch (_) {}
+  h.rel(); dsk.st.handoffs++;
+}
+function dskAcquire() {
+  if (dsk.hold) return Promise.resolve();
+  const bc = dskChan(); if (bc) { try { bc.postMessage('want'); } catch (_) {} }
+  const t0 = performance.now();
+  return new Promise((resolve, reject) => {
+    navigator.locks.request('walios-image:' + dsk.store, { mode: 'exclusive' }, async () => {
+      let hs;
+      try { hs = await dskOpen(); } catch (e) { reject(e); return; }
+      await new Promise((rel) => { dsk.hold = { ha: hs.ha, hb: hs.hb, rel }; dsk.st.openMs += performance.now() - t0; dsk.st.opens++; resolve(); });
+    }).catch(reject);
+  });
+}
+// Mutations of the RAM filesystem (file writes and truncations, entries added or removed,
+// directory modes and owners): a pass that sees none since the last one skips its scan. The
+// pass at the end of a run always scans (that also catches a chmod or utimes on a file).
+let dskDirty = 0;
+const dskUnder = (k) => dsk && typeof k === 'string' && (k === dsk.mount || k.startsWith(dsk.under));
+const DSK_META_SC = new Set(['chmod', 'fchmod', 'fchmodat', 'fchmodat2', 'chown', 'fchown', 'lchown', 'fchownat', 'utimes', 'utimensat', 'futimesat', 'futimens',
+  'setxattr', 'lsetxattr', 'fsetxattr', 'removexattr', 'lremovexattr', 'fremovexattr']);
+function dskSysHook(name, a) { if (DSK_META_SC.has(name) || (name === 'ioctl' && ((a[1] >>> 0) & 0xffff) === 0x6602)) dskDirty++; }   // FS_IOC_SETFLAGS
+// One pass over the image: catch up with other kernels, then append this kernel's changes.
+// scan: 'always' | 'dirty' (only if something changed). Serialized per kernel (dsk.q).
+function dskSync(why, scan = 'dirty') {
   if (!dsk || dsk.dead) return Promise.resolve(0);
-  if (why === 'tick' && dsk.inflight) return Promise.resolve(0);   // a pass is queued already
+  if (why === 'tick' && (dsk.inflight || dskDirty === dsk.lastDirty)) return Promise.resolve(0);
   dsk.inflight++;
-  const run = () => navigator.locks.request('walios-image:' + dsk.store, { mode: 'exclusive' }, () => dskPass(why, mine));
-  const p = dsk.q.then(run, run).finally(() => { dsk.inflight--; });
+  const run = async () => { await dskAcquire(); return dskPass(why, scan); };
+  const p = dsk.q.then(run, run).catch((e) => { dsk.st.errors++; dsk.st.lastErr = String(e && e.message || e); post('[host] disk image ' + why + ' failed: ' + dsk.st.lastErr + '\n', 2); return 5; })
+    .finally(() => { dsk.inflight--; if (dsk.wanted && !dsk.inflight) dskRelease(); });
   dsk.q = p.catch(() => {});
   return p;
 }
-async function dskPass(why, mine) {
-  const st = dsk.st, t0 = performance.now();
-  let hs = null;
+function dskPass(why, scan) {
+  const st = dsk.st, t0 = performance.now(), hs = dsk.hold;
   try {
-    hs = await dskOpen();
-    const t1 = performance.now();
     const ga = dskGen(hs.ha), gb = dskGen(hs.hb);
     let act = hs.ha, oth = hs.hb, actName = 'a.img', gen = ga;
     if (gb > ga) { act = hs.hb; oth = hs.ha; actName = 'b.img'; gen = gb; }
     // 1. this kernel's changes since its last pass
-    const cur0 = dsk.loaded && mine ? dskScan() : null;
+    const dirty = dskDirty !== dsk.lastDirty, doScan = dsk.loaded && (scan === 'always' || dirty || dsk.verify);
+    const cur0 = doScan ? dskScan() : null;
     const P = cur0 ? dskDiff(cur0, dsk.saved) : null;
-    const t2 = performance.now();
+    const t1 = performance.now();
+    if (P && !dirty && scan !== 'always' && P.size()) { st.missed++; st.lastMissed = why + ': ' + P.count + ' rec'; post('[host] disk image MISSED ' + st.lastMissed + '\n', 2); }   // verify mode: a change the mutation count did not see
     // 2. other kernels' changes
     let theirs = 0, readB = 0;
     if (!gen) {   // a new image
-      act.truncate(0); dskHeader(act, 1, true); act.flush(); gen = 1; actName = 'a.img'; act = hs.ha; oth = hs.hb;
+      act = hs.ha; oth = hs.hb; actName = 'a.img';
+      act.truncate(0); dskHeader(act, 1, true); act.flush(); gen = 1;
       dsk.end = DSK_HDR;
     } else if (!dsk.loaded || gen !== dsk.gen) {   // first load, or another kernel compacted: the whole image
       if (dsk.loaded) for (const n of [...(dirs.get(dsk.mount) || [])]) { const c = dsk.mount + '/' + n; if (!dskSkip(c)) dskRmTree(c); }
       const size = act.getSize(), u8 = new Uint8Array(size); act.read(u8, { at: 0 }); readB = size;
-      const { at, n } = dskReplay(u8, DSK_HDR, size); theirs = n;
+      const { at, n } = dskReplay(u8, DSK_HDR, size); theirs = n || 1;   // a reload always rescans
       if (at < size) { st.torn += size - at; act.truncate(at); act.flush(); post(`[host] disk image: dropped a torn tail (${size - at} bytes)\n`, 2); }
       dsk.end = at;
     } else {
@@ -719,7 +758,7 @@ async function dskPass(why, mine) {
       }
     }
     dsk.gen = gen; dsk.name = actName;
-    const t3 = performance.now();
+    const t2 = performance.now();
     // 3. this kernel's changes on top, then into the image
     let wrote = 0;
     if (P && P.size()) {
@@ -727,8 +766,13 @@ async function dskPass(why, mine) {
       if (theirs) dskReplay(recs, 0, recs.length);
       act.write(recs, { at: dsk.end }); act.flush(); dsk.end += recs.length; wrote = recs.length; st.records += P.count;
     }
-    dsk.saved = dskScan(); dsk.loaded = true;
-    const t4 = performance.now();
+    // The saved state is now the RAM tree: this pass's scan if nothing of theirs came in, else a
+    // fresh one. (No local mutation can be pending unscanned here: a pass scans whenever the
+    // mutation count moved, and the mount pass runs before anything exists.)
+    if (theirs || !dsk.loaded) dsk.saved = dskScan(); else if (cur0) dsk.saved = cur0;
+    dsk.lastDirty = dskDirty;   // after the replays, which count as mutations too
+    dsk.loaded = true;
+    const t3 = performance.now();
     if (dsk.end > 16 * 1024 * 1024 && dsk.end > 3 * dskLiveBytes()) {   // compaction into the other file
       const c0 = performance.now(), W = dskWriter(); dskEmitFull(W, dsk.saved);
       oth.truncate(0); dskHeader(oth, 0, false); oth.write(W.out(), { at: DSK_HDR }); oth.flush();
@@ -736,15 +780,14 @@ async function dskPass(why, mine) {
       dsk.gen++; dsk.name = actName === 'a.img' ? 'b.img' : 'a.img'; dsk.end = DSK_HDR + W.size();
       st.compactions++; st.compactMs += performance.now() - c0;
     }
-    st.passes++; st.openMs += t1 - t0; st.scanMs += t2 - t1; st.readMs += t3 - t2; st.writeMs += t4 - t3;
-    st.last = `${why}: ${dsk.saved.size} entries; theirs ${theirs} rec / ${readB} B; mine ${P ? P.count : 0} rec / ${wrote} B; open ${(t1 - t0).toFixed(1)} scan ${(t2 - t1).toFixed(1)} read ${(t3 - t2).toFixed(1)} write ${(t4 - t3).toFixed(1)} ms`;
+    st.passes++; if (doScan) st.scans++; st.scanMs += t1 - t0; st.readMs += t2 - t1; st.writeMs += t3 - t2;
+    st.last = `${why}: ${dsk.saved.size} entries; scan ${doScan ? 'yes' : 'no'}; theirs ${theirs} rec / ${readB} B; mine ${P ? P.count : 0} rec / ${wrote} B; scan ${(t1 - t0).toFixed(1)} read ${(t2 - t1).toFixed(1)} write ${(t3 - t2).toFixed(1)} ms`;
     return 0;
   } catch (e) {
     st.errors++; st.lastErr = String(e && e.message || e);
     post('[host] disk image ' + why + ' failed: ' + st.lastErr + '\n', 2);
+    dskRelease();   // reopen on the next pass
     return 5;
-  } finally {
-    if (hs) { try { hs.ha.close(); } catch (_) {} try { hs.hb.close(); } catch (_) {} }
   }
 }
 function dskLiveBytes() { let n = 0; for (const e of dsk.saved.values()) n += (e.k === 'f' ? e.size : 0) + 64; return n; }
@@ -752,20 +795,20 @@ async function dskMount(mount, store) {
   if (dsk) return;
   const t0 = performance.now();
   mkdirp(mount);
-  dsk = { mount, store, gen: 0, name: '', end: DSK_HDR, saved: new Map(), loaded: false, dead: false, q: Promise.resolve(), inflight: 0,
-    st: { passes: 0, openMs: 0, scanMs: 0, readMs: 0, writeMs: 0, records: 0, compactions: 0, compactMs: 0, errors: 0, torn: 0, last: '', lastErr: '', loadMs: 0 } };
+  dsk = { mount, store, gen: 0, name: '', end: DSK_HDR, saved: new Map(), loaded: false, dead: false, q: Promise.resolve(), inflight: 0, hold: null, wanted: false, bc: null, lastDirty: -1, under: mount === '/' ? '/' : mount + '/', verify: !!self.__dskVerify,
+    st: { passes: 0, scans: 0, missed: 0, lastMissed: '', opens: 0, handoffs: 0, openMs: 0, scanMs: 0, readMs: 0, writeMs: 0, records: 0, compactions: 0, compactMs: 0, errors: 0, torn: 0, last: '', lastErr: '', loadMs: 0 } };
   if (!(self.navigator && navigator.storage && navigator.storage.getDirectory && navigator.locks)) {
     dsk.dead = true; post(`[host] no OPFS / Web Locks here: ${mount} is RAM-only\n`, 2); return;
   }
   mountAdd({ path: mount, type: 'disk', source: store, fstype: 'ext4', opts: 'rw' });
-  await dskSync('mount', false);
+  await dskSync('mount');
   dsk.st.loadMs = performance.now() - t0;
   if (!dsk.loaded) { dsk.dead = true; post(`[host] disk image unavailable: ${mount} is RAM-only\n`, 2); }
 }
 function dskStatText() {
   if (!dsk) return 'none\n';
   const s = dsk.st;
-  return `mount ${dsk.mount}\nstore ${dsk.store}\nfile ${dsk.name} gen ${dsk.gen}\nbytes ${dsk.end}\nentries ${dsk.saved.size}\nload_ms ${s.loadMs.toFixed(1)}\npasses ${s.passes}\nopen_ms ${s.openMs.toFixed(1)}\nscan_ms ${s.scanMs.toFixed(1)}\nread_ms ${s.readMs.toFixed(1)}\nwrite_ms ${s.writeMs.toFixed(1)}\nrecords ${s.records}\ncompactions ${s.compactions}\ncompact_ms ${s.compactMs.toFixed(1)}\ntorn ${s.torn}\nerrors ${s.errors}\nlast ${s.last}\nlast_error ${s.lastErr}\n`;
+  return `mount ${dsk.mount}\nstore ${dsk.store}\nfile ${dsk.name} gen ${dsk.gen}\nbytes ${dsk.end}\nentries ${dsk.saved.size}\nload_ms ${s.loadMs.toFixed(1)}\npasses ${s.passes}\nscans ${s.scans}\nmissed ${s.missed} ${s.lastMissed}\nopens ${s.opens}\nhandoffs ${s.handoffs}\nopen_ms ${s.openMs.toFixed(1)}\nscan_ms ${s.scanMs.toFixed(1)}\nread_ms ${s.readMs.toFixed(1)}\nwrite_ms ${s.writeMs.toFixed(1)}\nrecords ${s.records}\ncompactions ${s.compactions}\ncompact_ms ${s.compactMs.toFixed(1)}\ntorn ${s.torn}\nerrors ${s.errors}\nlast ${s.last}\nlast_error ${s.lastErr}\n`;
 }
 // Host file operations on the image ({t:'fsop'}): the app's read_file / write_file for paths
 // outside the bridge mount. Paths are absolute kernel paths.
@@ -775,7 +818,7 @@ async function dskFsop(m) {
     if (m.opfs) { opfsMount = norm(m.opfs, '/'); mkdirp(opfsMount); mountSetOpfs(opfsMount); }
     if (m.disk && !dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image');
     if (!dsk || dsk.dead) return reply({ ok: false, error: 'EIO: no disk image' });
-    await dskSync('fsop-read', false);
+    await dskSync('fsop-read');
     const p = norm(String(m.path || ''), '/');
     if (!(p === dsk.mount || p.startsWith(dsk.mount + '/')) || dskSkip(p)) return reply({ ok: false, error: 'EXDEV: not on the disk image' });
     if (m.op === 'stat') {
@@ -810,6 +853,8 @@ async function dskFsop(m) {
   } catch (e) { reply({ ok: false, error: String(e && e.message || e) }); }
 }
 // ---- end disk image ------------------------------------------------------------------------
+// every structural change of the RAM filesystem counts as a mutation (dskDirty)
+for (const M of [files, dirs, dirModes, dirOwners, dirMtimes, dirCtimes]) { const s0 = M.set.bind(M), d0 = M.delete.bind(M); M.set = (k, v) => { if (dskUnder(k)) { dskDirty++; if (M === files && v && typeof v === 'object') v.dsk = 1; } return s0(k, v); }; M.delete = (k) => { if (dskUnder(k)) dskDirty++; return d0(k); }; }
 class NeedAsync extends Error { constructor(promise) { super('need-async'); this.promise = promise; } }
 const bridgeCache = new Map();          // key -> { res, aux, data }, consumed by the retry that finds it
 // Is a re-run waiting to use an answer? An answer no re-run took within REPLAY_MS (the syscall
@@ -1718,7 +1763,7 @@ function sparseOn(f) {
     set(v) { delete this.pages; Object.defineProperty(this, 'data', { configurable: true, enumerable: true, writable: true, value: v }); } });
 }
 function sparseWrite(f, pos, bytes) {
-  f.dv = (f.dv | 0) + 1;
+  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++;
   sparseOn(f);
   for (let done = 0; done < bytes.length;) {
     const i = Math.floor((pos + done) / PAGE_SZ), o = (pos + done) - i * PAGE_SZ, k = Math.min(PAGE_SZ - o, bytes.length - done);
@@ -1775,7 +1820,7 @@ function fileWrite(f, pos, bytes) {
     if (done > 0 && !fileIoError) f.wbOk = id;
     return done;
   }
-  f.dv = (f.dv | 0) + 1;   // the disk image's change test (dskScan)
+  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++;   // the disk image's change test (dskScan)
   if (f.pages || pos + bytes.length > SPARSE_AT) return sparseWrite(f, pos, bytes);
   if (pos + bytes.length > f.data.length) {
     const nd = new Uint8Array(Math.max(pos + bytes.length, f.data.length * 2, 4096));
@@ -3928,7 +3973,7 @@ function killPriv(f) {
   if (m !== f.mode) { for (const g of linkPeers(f)) { g.mode = m; opfsSaveMode(g); } linkCtime(f); }
 }
 function truncFile(f, n) {
-  f.dv = (f.dv | 0) + 1;
+  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++;
   if (n < 0) return err(E.INVAL);
   if (n > MAX_FILE_SIZE) return err(E2.FBIG);
   if (f.fnode || f.dev || f.sock) return err(E.INVAL);
@@ -5231,7 +5276,7 @@ class Process {
     if (flags & O_TRUNC) {
       if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, 0, 0, null); f.ownWrite = true; f.mtimeMs = f.ctimeMs = Date.now(); }
       else { f.data = new Uint8Array(0); f.mtimeMs = f.ctimeMs = Date.now(); }
-      f.size = 0;
+      f.size = 0; f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++;
     }
     const g = this.allocFd();
     // `off` is a shared cell (the POSIX "open file description" offset). dup/dup2/F_DUPFD and
@@ -5277,6 +5322,7 @@ class Process {
   sys(name, a) { return inoLive ? inoSys(this, name, a) : this.sys0(name, a); }   // inotify: events of the calls that change files
   sys0(name, a) {
     const S = this;
+    if (dsk) dskSysHook(name, a);
     if (PATH_ARGS[name]) { const pe = sysPathCheck(S, name, a); if (pe) return err(pe); }
     // FUSE: a syscall on a FUSE mount or file is answered with a promise (fuseRoute)
     if (fuseLive) { const fr = fuseRoute(S, name, a); if (fr !== undefined) return fr; }
@@ -5758,7 +5804,7 @@ class Process {
         // before they land) is reported here too. RAM files have nothing to make durable.
         const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         const f = h.file;
-        if (!f || f.br === undefined || !f.brId) { if (dsk && h.path && underPath(h.path, dsk.mount)) dskSync('fsync'); return 0n; }
+        if (!f || f.br === undefined || !f.brId) { if (dsk && h.path && underPath(h.path, dsk.mount)) dskSync('fsync', 'always'); return 0n; }
         const br = initOpfs(); if (!br) return err(E.IO);
         { wbFlush(f); const held = wbTake(f); if (held < 0) return err(ioErrno(held)); }   // held writes first (write-behind)
         const r = br.call(OFS.FSYNC, f.brId, 0, 0, null);
@@ -6327,8 +6373,8 @@ class Process {
       case 'getpriority': return 20n;                                         // the kernel's 20 - nice, nice 0
       case 'setpriority': return 0n;
       case 'getcpu': { if (a[0]) S.i32(a[0], 0); if (a[1]) S.i32(a[1], 0); return 0n; }
-      case 'sync': if (dsk) dskSync('sync'); return 0n;
-      case 'syncfs': if (!S.fds.has(a[0])) return err(E.BADF); if (dsk) dskSync('syncfs'); return 0n;
+      case 'sync': if (dsk) dskSync('sync', 'always'); return 0n;
+      case 'syncfs': if (!S.fds.has(a[0])) return err(E.BADF); if (dsk) dskSync('syncfs', 'always'); return 0n;
       case 'personality': return 0n;                                          // PER_LINUX (a query and a set both answer the old one)
       case 'time': { const t = BigInt(Math.floor(nowEpoch() / 1000)); if (a[0]) S.i64(a[0], t); return t; }
       // memfd_create: an anonymous RAM file with no name in the tree; /proc/self/fd/N reads
@@ -9242,6 +9288,7 @@ self.onmessage = async (ev) => {
       }
       post((opfsSab || opfsPort) ? `[host] OPFS lazily mounted at ${opfsMount}${opfsPort ? ' (message bridge)' : ''}\n` : `[host] OPFS requested but no opfs bridge; ${opfsMount} is RAM-only\n`, 2);
     }
+    if (m.diskVerify) { self.__dskVerify = true; if (dsk) dsk.verify = true; }   // tests: scan every pass, count changes the mutation count missed
     if (m.disk) { if (!dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image'); else await dskSync('run-start'); }   // /root in a disk image
     manifest = m.manifest || {};
     if (m.autostart) autostartSet(m.autostart);   // servers started on their first client (the X display)
