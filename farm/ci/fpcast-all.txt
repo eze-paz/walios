@@ -19,3 +19,4 @@ mousepad
 ristretto
 xfce4-taskmanager
 atril
+netsurf
