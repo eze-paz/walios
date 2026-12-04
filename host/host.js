@@ -381,6 +381,7 @@ class Process {
   }
   syncShm() { for (const [base, at] of this.shmAt) this.syncShmOne(base, at); }
   retire() {                         // process is gone: unregister + disarm timers
+    if (this._jitN && process.env.WALI_JIT_STATS) process.stderr.write(`[walijit] pid ${this.pid}: ${this._jitN} functions, ${(this._jitMs || 0).toFixed(0)} ms compiling, table ${this.inst.exports.__indirect_function_table.length}\n`);
     try { fs.unlinkSync(path.join(require('os').tmpdir(), `wali_env_${process.pid}_${this.pid}`)); } catch {} // env files accumulate otherwise
     for (const [base, m] of this.maps) this.msyncMap(base, m);            // flush shared file mappings
     try { this.syncShm(); } catch {}                                      // flush shm
@@ -1594,12 +1595,14 @@ class Process {
   // Returns the slot, or -1 (the guest then interprets that code).
   jitCompile(p, n, slot) {
     try {
+      const t0 = performance.now();
       const bytes = new Uint8Array(this.memory.buffer, p >>> 0, n >>> 0).slice();
       const t = this.inst.exports.__indirect_function_table;
       const f = new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { m: this.memory, t } }).exports.f;
       if (!(slot > 0 && slot < t.length)) slot = t.grow(1);
       t.set(slot, f);
       this._jitN = (this._jitN || 0) + 1;
+      this._jitMs = (this._jitMs || 0) + performance.now() - t0;
       return slot;
     } catch (e) {
       if (!this._jitErr) { this._jitErr = 1; process.stderr.write(`[wali-host] walijit: ${e}\n`); }

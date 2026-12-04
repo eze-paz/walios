@@ -8,7 +8,7 @@ HERE=$(cd "$(dirname "$0")" && pwd); B=$(realpath "$1"); H=$(realpath "$2"); N=$
 V=(); for v in "$@"; do V+=("$(realpath "$v")"); done
 W=$(mktemp -d); cd "$W"
 python3 -m pip install -q --break-system-packages --target site CoolProp 2>&1 | tail -n 1
-export PYTHONPATH="$W/site" WALIENV_PYTHONPATH="$W/site"   # host.js passes WALIENV_* into the guest
+export WALI_JIT_STATS=1 PYTHONPATH="$W/site" WALIENV_PYTHONPATH="$W/site"   # host.js passes WALIENV_* into the guest
 prof() { local P; P=$(ls "$W"/prof/*.cpuprofile 2>/dev/null | head -1)
   [ -n "$P" ] && { echo "== $1 profile (self time)"; node "$HERE/profsum.js" "$P" 45 | sed 's/^/   /'; }; }
 for m in native jit wasm "${V[@]}"; do   # nojit native ~= blink.wasm (measured 12-03), skipped for time
