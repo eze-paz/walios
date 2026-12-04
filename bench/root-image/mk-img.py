@@ -11,9 +11,9 @@ rep("class NeedAsync extends Error {", core
     + "for (const M of [files, dirs, dirModes, dirOwners, dirMtimes, dirCtimes]) { const s0 = M.set.bind(M), d0 = M.delete.bind(M); M.set = (k, v) => { if (dskUnder(k)) { dskDirty++; if (M === files && v && typeof v === 'object') v.dsk = 1; } return s0(k, v); }; M.delete = (k) => { if (dskUnder(k)) dskDirty++; return d0(k); }; }\n"
     + "class NeedAsync extends Error {")
 rep("  if (f.pages || pos + bytes.length > SPARSE_AT) return sparseWrite(f, pos, bytes);",
-    "  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++;   // the disk image's change test (dskScan)\n  if (f.pages || pos + bytes.length > SPARSE_AT) return sparseWrite(f, pos, bytes);")
-rep("function sparseWrite(f, pos, bytes) {\n", "function sparseWrite(f, pos, bytes) {\n  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++;\n")
-rep("function truncFile(f, n) {\n", "function truncFile(f, n) {\n  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++;\n")
+    "  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; if (!(pos >= f.dskBase)) f.dskAO = false;   // the disk image's change test (dskScan); a write before the saved end is not an append\n  if (f.pages || pos + bytes.length > SPARSE_AT) return sparseWrite(f, pos, bytes);")
+rep("function sparseWrite(f, pos, bytes) {\n", "function sparseWrite(f, pos, bytes) {\n  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; if (!(pos >= f.dskBase)) f.dskAO = false;\n")
+rep("function truncFile(f, n) {\n", "function truncFile(f, n) {\n  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; f.dskAO = false;\n")
 rep("    manifest = m.manifest || {};\n",
     "    if (m.disk) { if (!dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image'); else await dskSync('run-start'); }   // /root in a disk image\n    manifest = m.manifest || {};\n")
 rep("    straceFlush();\n    self.postMessage({ t: 'exit', code: exitCodeOf(code)",
@@ -30,6 +30,6 @@ rep("  if (m.t !== 'run') return;\n", "  if (m.t === 'fsop') { dskFsop(m); retur
 sysfn = "  sys0(name, a) {\n" if "  sys0(name, a) {\n    const S = this;\n" in s else "  sys(name, a) {\n"   # sys0 since the inotify wrapper
 rep(sysfn + "    const S = this;\n", sysfn + "    const S = this;\n    if (dsk) dskSysHook(name, a);\n")
 rep("      else { f.data = new Uint8Array(0); f.mtimeMs = f.ctimeMs = Date.now(); }\n      f.size = 0;",
-    "      else { f.data = new Uint8Array(0); f.mtimeMs = f.ctimeMs = Date.now(); }\n      f.size = 0; f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++;")
+    "      else { f.data = new Uint8Array(0); f.mtimeMs = f.ctimeMs = Date.now(); }\n      f.size = 0; f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; f.dskAO = false;")
 rep("    if (m.disk) { if (!dsk)", "    if (m.diskVerify) { self.__dskVerify = true; if (dsk) dsk.verify = true; }   // tests: scan every pass, count changes the mutation count missed\n    if (m.disk) { if (!dsk)")
 open(p, 'wb').write(s.encode()); print('img ->', p)

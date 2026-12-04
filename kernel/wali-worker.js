@@ -487,7 +487,7 @@ function protectedDelete(S, p) {
   }
   return true;
 }
-const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20, SETOWNER: 21 };
+const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20, SETOWNER: 21, APPEND: 22 };
 // ---- bridges without SharedArrayBuffer (in-process engine) ----
 // The OPFS and WISP workers answer over a MessagePort here (sandpie-worker.js wires
 // one when the page has no SAB; the 'opfs-port' / 'wisp-port' messages). The VFS and
@@ -526,7 +526,12 @@ const auxBig = (r) => r.auxh ? (r.aux >>> 0) + r.auxh * 4294967296 : r.aux;
 // on fsync / fdatasync / sync / syncfs of a mount file, and around a host file operation.
 // A crash loses at most the unsynced tail; a torn record is dropped at load.
 const DSK_HDR = 64, DSK_MAGIC = 0x4b534457 /* 'WDSK' */, DSK_TICK_MS = 2000;
-const DSK_T = { DIR: 1, FILE: 2, META: 3, SYM: 4, DEL: 5, MOVE: 6 };
+const DSK_T = { DIR: 1, FILE: 2, META: 3, SYM: 4, DEL: 5, MOVE: 6, APPEND: 7 };
+// APPEND: bytes added at the end of a file. A file this kernel only appended to since its last
+// pass (f.dskAO, f.dskBase = its size then) is saved as its new tail, not whole: two kernels
+// appending to one log at once both keep their lines (a whole-file FILE record would let the
+// last pass win). Replayed from another kernel, the tail goes in before this kernel's own
+// unsaved tail, which is where the image will have it once this kernel's APPEND follows.
 let dsk = null;
 const dskCrcT = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 function dskCrc(u8, a, b) { let c = 0xffffffff; for (let i = a; i < b; i++) c = dskCrcT[(c ^ u8[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
@@ -600,6 +605,8 @@ function dskDiff(cur, saved) {
     }
     if (s && s.k === 'f' && s.oid === e.oid && s.dv === e.dv && s.size === e.size && s.mt === e.mt) {
       W.begin(DSK_T.META, p); dskMeta(W, dskFileMeta(e.f)); W.end(); continue; }   // chmod/chown only
+    if (s && s.k === 'f' && s.oid === e.oid && e.f.dskAO === true && e.f.dskBase === s.size && e.size > s.size) {   // only appended to
+      W.begin(DSK_T.APPEND, p); dskMeta(W, dskFileMeta(e.f)); W.bytes(dskFileBytes(e.f).slice(s.size, e.size)); W.end(); continue; }
     W.begin(DSK_T.FILE, p); dskMeta(W, dskFileMeta(e.f)); W.bytes(dskFileBytes(e.f)); W.end();
   }
   for (const p of gone) {
@@ -625,7 +632,13 @@ function dskPlace(p) {   // parent directories exist, nothing of another kind is
 }
 // Replay records [from, to) of u8 into the RAM tree. Directory metadata is applied at the end
 // (adding entries touches their parents' times). Returns the end of the valid records.
-function dskReplay(u8, from, to) {
+function dskInsert(f, at, add) {   // add goes in at offset at (the bytes from at move up)
+  const old = dskFileBytes(f), nd = new Uint8Array(old.length + add.length);
+  nd.set(old.subarray(0, at), 0); nd.set(add, at); nd.set(old.subarray(at), at + add.length);
+  delete f.pages; f.data = nd; f.size = nd.length; f.dv = (f.dv | 0) + 1;
+}
+// mine: this kernel's own records, put back on top after other kernels' were replayed
+function dskReplay(u8, from, to, mine) {
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), dirMeta = new Map();
   let at = from, n = 0;
   const under = (p) => p === dsk.mount || p.startsWith(dsk.mount + '/');
@@ -648,11 +661,20 @@ function dskReplay(u8, from, to) {
       const old = files.get(p);
       if (old && data && old.sym === undefined && !old.fnode && !old.dev && !old.sock && old.br === undefined) {
         // in place: a descriptor open on this file sees the new bytes
-        delete old.pages; old.data = data; old.size = data.length; old.dv = (old.dv | 0) + 1; setF(old, m);
+        delete old.pages; old.data = data; old.size = data.length; old.dv = (old.dv | 0) + 1; setF(old, m); old.dskBase = data.length; old.dskAO = true;
       } else {
         if (dirs.has(p)) dskRmTree(p);
         const f = data ? { data, size: data.length } : { data: new Uint8Array(0), size: 0, sym };
-        dskPlace(p); setF(f, m); files.set(p, f);
+        dskPlace(p); setF(f, m); files.set(p, f); f.dskBase = f.size; f.dskAO = true;
+      }
+    } else if (type === DSK_T.APPEND) {
+      const m = rdMeta(), k = dv.getUint32(q, true); q += 4; const add = u8.slice(q, q + k); q += k;
+      const f = files.get(p);
+      if (f && f.sym === undefined && !f.fnode && !f.dev && !f.sock && f.br === undefined) {
+        const pend = f.dskAO === true && f.dskBase !== undefined && f.size > f.dskBase ? f.size - f.dskBase : 0;
+        if (mine) { if (pend < k) dskInsert(f, f.size, add); }   // still in RAM, unless another kernel's FILE replaced the file
+        else if (pend) { dskInsert(f, f.dskBase, add); f.dskBase += k; }   // before this kernel's unsaved tail
+        else { dskInsert(f, f.size, add); setF(f, m); if (f.dskAO === true) f.dskBase = f.size; }
       }
     } else if (type === DSK_T.META) {
       const m = rdMeta(); const f = files.get(p); if (f) setF(f, m);
@@ -694,14 +716,23 @@ function dskRelease() {
 }
 function dskAcquire() {
   if (dsk.hold) return Promise.resolve();
-  const bc = dskChan(); if (bc) { try { bc.postMessage('want'); } catch (_) {} }
+  // A waiter keeps asking until it has the lock: a 'want' reaches only the kernel holding the lock
+  // at that moment, and the lock may go to another waiter first, which never heard it.
+  const name = 'walios-image:' + dsk.store, bc = dskChan();
+  const want = () => { if (bc) { try { bc.postMessage('want'); } catch (_) {} } };
+  want(); const iv = setInterval(want, 50);
   const t0 = performance.now();
   return new Promise((resolve, reject) => {
-    navigator.locks.request('walios-image:' + dsk.store, { mode: 'exclusive' }, async () => {
+    navigator.locks.request(name, { mode: 'exclusive' }, async () => {
+      clearInterval(iv);
       let hs;
       try { hs = await dskOpen(); } catch (e) { reject(e); return; }
-      await new Promise((rel) => { dsk.hold = { ha: hs.ha, hb: hs.hb, rel }; dsk.st.openMs += performance.now() - t0; dsk.st.opens++; resolve(); });
-    }).catch(reject);
+      await new Promise((rel) => {
+        dsk.hold = { ha: hs.ha, hb: hs.hb, rel }; dsk.st.openMs += performance.now() - t0; dsk.st.opens++; resolve();
+        // others already queued for the lock: give it back after this pass
+        if (navigator.locks.query) navigator.locks.query().then((q) => { if (dsk.hold && dsk.hold.rel === rel && (q.pending || []).some((p) => p.name === name)) { dsk.wanted = true; if (!dsk.inflight) dskRelease(); } }, () => {});
+      });
+    }).catch((e) => { clearInterval(iv); reject(e); });
   });
 }
 // Mutations of the RAM filesystem (file writes and truncations, entries added or removed,
@@ -763,13 +794,14 @@ function dskPass(why, scan) {
     let wrote = 0;
     if (P && P.size()) {
       const recs = P.out();
-      if (theirs) dskReplay(recs, 0, recs.length);
+      if (theirs) dskReplay(recs, 0, recs.length, true);
       act.write(recs, { at: dsk.end }); act.flush(); dsk.end += recs.length; wrote = recs.length; st.records += P.count;
     }
     // The saved state is now the RAM tree: this pass's scan if nothing of theirs came in, else a
     // fresh one. (No local mutation can be pending unscanned here: a pass scans whenever the
     // mutation count moved, and the mount pass runs before anything exists.)
     if (theirs || !dsk.loaded) dsk.saved = dskScan(); else if (cur0) dsk.saved = cur0;
+    if (theirs || cur0 || !dsk.loaded) for (const e of dsk.saved.values()) if (e.k === 'f') { e.f.dskBase = e.size; e.f.dskAO = true; }   // appends from here on are tails
     dsk.lastDirty = dskDirty;   // after the replays, which count as mutations too
     dsk.loaded = true;
     const t3 = performance.now();
@@ -904,7 +936,7 @@ function portBridge(port, name, fireAndForget, probes) {
       // Now a failed reply is remembered per open file: the next write/truncate/close on that
       // file returns the error (close() reporting a deferred write error is what Linux does on
       // network filesystems), and the guest's stderr gets one loud line at once.
-      const handleOp = name === 'opfs' && (op === OFS.WRITE || op === OFS.TRUNC || op === OFS.CLOSE);
+      const handleOp = name === 'opfs' && (op === OFS.WRITE || op === OFS.APPEND || op === OFS.TRUNC || op === OFS.CLOSE);
       if (handleOp && ffErr.has(a0)) { const e = ffErr.get(a0); ffErr.delete(a0); return { res: e, aux: 0, data: EMPTY_U8 }; }
       send(op, a0, a1, a2, bytes).then((m) => {
         const r = m.res | 0;
@@ -951,7 +983,7 @@ function ffFailed(op, a0, r) {
   if (ffWarned.has(key)) return; ffWarned.add(key);
   post('[host] ' + what + ' ' + (where || 'the workspace') + ' FAILED (' + (ERRNO_NAME[r] || ('errno ' + (-r))) + '): the data was NOT saved\n', 2);
 }
-const OPFS_FF = { [OFS.WRITE]: (a0, a1, a2) => a2, [OFS.TRUNC]: 0, [OFS.CLOSE]: 0, [OFS.UNLINK]: 0, [OFS.MKDIR]: 0,
+const OPFS_FF = { [OFS.WRITE]: (a0, a1, a2) => a2, [OFS.APPEND]: (a0, a1, a2) => a2, [OFS.TRUNC]: 0, [OFS.CLOSE]: 0, [OFS.UNLINK]: 0, [OFS.MKDIR]: 0,
                   [OFS.RMDIR]: 0, [OFS.RENAME]: 0, [OFS.RELEASE]: 0, [OFS.SETMODE]: 0, [OFS.UNLOCK]: 0, [OFS.SETOWNER]: 0 };
 // ---- modes for OPFS-backed files ------------------------------------------
 // OPFS has no modes. The bridge (opfs-worker.js) keeps a sidecar of the ones the
@@ -1020,8 +1052,9 @@ function wbFlush(f) {                     // -> 0, or the failure (negative errn
   try {
     for (let done = 0; done < data.length;) {
       const chunk = Math.min(data.length - done, br.max);
-      const r = call(OFS.WRITE, b.id, b.pos + done, chunk, data.subarray(done, done + chunk));
-      if (r.res < 0) { f.wbErr = r.res; ffFailed(OFS.WRITE, b.id, r.res); return r.res; }
+      const r = b.app ? call(OFS.APPEND, b.id, 0, chunk, data.subarray(done, done + chunk)) : call(OFS.WRITE, b.id, b.pos + done, chunk, data.subarray(done, done + chunk));
+      if (r.res < 0) { f.wbErr = r.res; ffFailed(b.app ? OFS.APPEND : OFS.WRITE, b.id, r.res); return r.res; }
+      if (b.app) { const end = auxBig(r); if (end > f.size) f.size = end; }
       if (r.res === 0) { f.wbErr = -E.IO; return f.wbErr; }
       done += r.res;
     }
@@ -1763,7 +1796,7 @@ function sparseOn(f) {
     set(v) { delete this.pages; Object.defineProperty(this, 'data', { configurable: true, enumerable: true, writable: true, value: v }); } });
 }
 function sparseWrite(f, pos, bytes) {
-  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++;
+  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; if (!(pos >= f.dskBase)) f.dskAO = false;
   sparseOn(f);
   for (let done = 0; done < bytes.length;) {
     const i = Math.floor((pos + done) / PAGE_SZ), o = (pos + done) - i * PAGE_SZ, k = Math.min(PAGE_SZ - o, bytes.length - done);
@@ -1785,7 +1818,9 @@ function sparseRead(f, pos, n) {
 function sparseTrunc(f, n) {
   for (const i of [...f.pages.keys()]) { if (i * PAGE_SZ >= n) f.pages.delete(i); else if ((i + 1) * PAGE_SZ > n) f.pages.get(i).fill(0, n - i * PAGE_SZ); }
 }
-function fileWrite(f, pos, bytes) {
+// app: an O_APPEND write. On the OPFS bridge it goes at the file's real end (OFS.APPEND), which
+// another kernel may have moved; pos (this kernel's f.size) is only a guess there.
+function fileWrite(f, pos, bytes, app) {
   if (f.br !== undefined) {
     fileIoError = 0;
     { const late = wbTake(f); if (late < 0) { fileIoError = ioErrno(late); return 0; } }   // an earlier held write failed
@@ -1795,10 +1830,10 @@ function fileWrite(f, pos, bytes) {
     // -- `echo x >> f` exits 1 -- and only a stream of writes is held (see write-behind above).
     if (bytes.length < WB_MAX && f.wbOk === id) {
       const b = f.wb;
-      if (b && b.id === id && pos === b.pos + b.len && b.len + bytes.length <= WB_MAX) { b.parts.push(bytes.slice()); b.len += bytes.length; }
+      if (b && b.id === id && !!b.app === !!app && (app || pos === b.pos + b.len) && b.len + bytes.length <= WB_MAX) { b.parts.push(bytes.slice()); b.len += bytes.length; }
       else {
         if (b) { const e = wbFlush(f); if (e < 0) { f.wbErr = 0; fileIoError = ioErrno(e); return 0; } }
-        f.wb = { id, pos, len: bytes.length, parts: [bytes.slice()] }; wbFiles.add(f);
+        f.wb = { id, pos, len: bytes.length, parts: [bytes.slice()], app: !!app }; wbFiles.add(f);
       }
       if (!wbTimer) wbTimer = setTimeout(() => { wbTimer = 0; wbFlushAll(); }, WB_IDLE_MS);
       f.size = Math.max(f.size, pos + bytes.length); f.mtimeMs = f.ctimeMs = Date.now(); f.ownWrite = true;
@@ -1807,10 +1842,11 @@ function fileWrite(f, pos, bytes) {
     let done = 0;
     while (done < bytes.length) {
       const chunk = Math.min(bytes.length - done, br.max);
-      const r = br.call(OFS.WRITE, id, pos + done, chunk, bytes.subarray(done, done + chunk));
+      const r = app ? br.call(OFS.APPEND, id, 0, chunk, bytes.subarray(done, done + chunk)) : br.call(OFS.WRITE, id, pos + done, chunk, bytes.subarray(done, done + chunk));
       if (r.res < 0) { if (!done) fileIoError = ioErrno(r.res); break; }   // was: a silent 0-byte write
       if (r.res === 0) break;
       done += r.res;
+      if (app) { const end = auxBig(r); if (end > pos + done) pos = end - done; }   // the real end (0 from the port bridge: answered before it ran)
     }
     // (No 'settle to OPFS lastModified' afterwards: a stat that changes with no write in between
     // breaks git -- rm/checkout compare stat data WITHOUT re-reading content, so `git add f &&
@@ -1820,7 +1856,7 @@ function fileWrite(f, pos, bytes) {
     if (done > 0 && !fileIoError) f.wbOk = id;
     return done;
   }
-  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++;   // the disk image's change test (dskScan)
+  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; if (!(pos >= f.dskBase)) f.dskAO = false;   // the disk image's change test (dskScan); a write before the saved end is not an append
   if (f.pages || pos + bytes.length > SPARSE_AT) return sparseWrite(f, pos, bytes);
   if (pos + bytes.length > f.data.length) {
     const nd = new Uint8Array(Math.max(pos + bytes.length, f.data.length * 2, 4096));
@@ -3973,7 +4009,7 @@ function killPriv(f) {
   if (m !== f.mode) { for (const g of linkPeers(f)) { g.mode = m; opfsSaveMode(g); } linkCtime(f); }
 }
 function truncFile(f, n) {
-  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++;
+  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; f.dskAO = false;
   if (n < 0) return err(E.INVAL);
   if (n > MAX_FILE_SIZE) return err(E2.FBIG);
   if (f.fnode || f.dev || f.sock) return err(E.INVAL);
@@ -5276,7 +5312,7 @@ class Process {
     if (flags & O_TRUNC) {
       if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, 0, 0, null); f.ownWrite = true; f.mtimeMs = f.ctimeMs = Date.now(); }
       else { f.data = new Uint8Array(0); f.mtimeMs = f.ctimeMs = Date.now(); }
-      f.size = 0; f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++;
+      f.size = 0; f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; f.dskAO = false;
     }
     const g = this.allocFd();
     // `off` is a shared cell (the POSIX "open file description" offset). dup/dup2/F_DUPFD and
@@ -5396,7 +5432,7 @@ class Process {
         if (h.sock) { const br = initWisp(); const r = br.call(br.OP.SEND, h.sock.id, a[2], 0, S.u8.slice(a[1], a[1] + a[2])); return BigInt(r.res); }
         if (!h.file) return err(E.BADF);
         if (S.cred.euid !== 0) killPriv(h.file);
-        const w = fileWrite(h.file, h.append ? h.file.size : h.off.v, S.u8.slice(a[1], a[1] + a[2])); { const ie = ioFailed(); if (ie) return err(ie); } h.off.v += w; return BigInt(w);
+        const w = fileWrite(h.file, h.append ? h.file.size : h.off.v, S.u8.slice(a[1], a[1] + a[2]), h.append); { const ie = ioFailed(); if (ie) return err(ie); } if (h.append) h.off.v = h.file.size; else h.off.v += w; return BigInt(w);
       }
       case 'writev': {
         { const h = S.fds.get(a[0]); if (h && h.fusedev) {   // one reply, gathered from the iovecs (libfuse writes header + payload); iovAt keeps it correct for LP64 Go daemons (rclone) too

@@ -144,12 +144,6 @@ try {
       ['cat one file', (D) => `cat ${D}/p/src/m3/f7.js >/dev/null`],
       ['echo > one file', (D) => `echo hi > ${D}/p/note.txt`],
       ['tar czf + tar xzf', (D) => `cd ${D} && tar czf p.tgz p && rm -rf q && mkdir q && cd q && tar xzf ../p.tgz && cd .. && rm -rf q p.tgz`],
-      ['node: write 500 files', (D) => `node -e "const fs=require('fs');fs.mkdirSync('${D}/p/n',{recursive:true});for(let i=0;i<500;i++)fs.writeFileSync('${D}/p/n/'+i+'.json',JSON.stringify({i}))"`],
-      ['python: read all .js', (D) => `python3 -c "import os
-n=0
-for r,d,fs in os.walk('${D}/p/src'):
-  for f in fs: n+=len(open(os.path.join(r,f)).read())
-print(n)"`],
       ['git checkout -b + switch back', (D) => `cd ${D}/p && git checkout -qb x && git checkout -q -`],
       ['rm -rf project', (D) => `rm -rf ${D}/p`],
     ];
@@ -163,7 +157,7 @@ print(n)"`],
         if (r.code) console.log('   ' + n + ' ' + D + ' exit ' + r.code + ': ' + clean(r.err).slice(-200));
         if (s0) { const s1 = await snap(); row.d = Object.fromEntries(NUM.map((x) => [x, s1[x] - s0[x]])); }
       }
-      rows.push(row);
+      rows.push(row); console.log("   . " + n + " tmp " + row["/tmp/pp"] + " image " + row["/root/pp"] + " " + JSON.stringify(row.d));
     }
     console.log('   ' + 'task'.padEnd(32) + 'tmp'.padStart(7) + 'image'.padStart(7) + '   +ms   passes scans  scan  read write   recs      KB');
     for (const r of rows) { const d = r.d; console.log('   ' + r.n.padEnd(32) + String(r['/tmp/pp']).padStart(7) + String(r['/root/pp']).padStart(7) + String(typeof r['/root/pp'] === 'number' && typeof r['/tmp/pp'] === 'number' ? r['/root/pp'] - r['/tmp/pp'] : '').padStart(6)

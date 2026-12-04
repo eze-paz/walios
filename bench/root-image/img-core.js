@@ -19,7 +19,12 @@
 // on fsync / fdatasync / sync / syncfs of a mount file, and around a host file operation.
 // A crash loses at most the unsynced tail; a torn record is dropped at load.
 const DSK_HDR = 64, DSK_MAGIC = 0x4b534457 /* 'WDSK' */, DSK_TICK_MS = 2000;
-const DSK_T = { DIR: 1, FILE: 2, META: 3, SYM: 4, DEL: 5, MOVE: 6 };
+const DSK_T = { DIR: 1, FILE: 2, META: 3, SYM: 4, DEL: 5, MOVE: 6, APPEND: 7 };
+// APPEND: bytes added at the end of a file. A file this kernel only appended to since its last
+// pass (f.dskAO, f.dskBase = its size then) is saved as its new tail, not whole: two kernels
+// appending to one log at once both keep their lines (a whole-file FILE record would let the
+// last pass win). Replayed from another kernel, the tail goes in before this kernel's own
+// unsaved tail, which is where the image will have it once this kernel's APPEND follows.
 let dsk = null;
 const dskCrcT = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 function dskCrc(u8, a, b) { let c = 0xffffffff; for (let i = a; i < b; i++) c = dskCrcT[(c ^ u8[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
@@ -93,6 +98,8 @@ function dskDiff(cur, saved) {
     }
     if (s && s.k === 'f' && s.oid === e.oid && s.dv === e.dv && s.size === e.size && s.mt === e.mt) {
       W.begin(DSK_T.META, p); dskMeta(W, dskFileMeta(e.f)); W.end(); continue; }   // chmod/chown only
+    if (s && s.k === 'f' && s.oid === e.oid && e.f.dskAO === true && e.f.dskBase === s.size && e.size > s.size) {   // only appended to
+      W.begin(DSK_T.APPEND, p); dskMeta(W, dskFileMeta(e.f)); W.bytes(dskFileBytes(e.f).slice(s.size, e.size)); W.end(); continue; }
     W.begin(DSK_T.FILE, p); dskMeta(W, dskFileMeta(e.f)); W.bytes(dskFileBytes(e.f)); W.end();
   }
   for (const p of gone) {
@@ -118,7 +125,13 @@ function dskPlace(p) {   // parent directories exist, nothing of another kind is
 }
 // Replay records [from, to) of u8 into the RAM tree. Directory metadata is applied at the end
 // (adding entries touches their parents' times). Returns the end of the valid records.
-function dskReplay(u8, from, to) {
+function dskInsert(f, at, add) {   // add goes in at offset at (the bytes from at move up)
+  const old = dskFileBytes(f), nd = new Uint8Array(old.length + add.length);
+  nd.set(old.subarray(0, at), 0); nd.set(add, at); nd.set(old.subarray(at), at + add.length);
+  delete f.pages; f.data = nd; f.size = nd.length; f.dv = (f.dv | 0) + 1;
+}
+// mine: this kernel's own records, put back on top after other kernels' were replayed
+function dskReplay(u8, from, to, mine) {
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), dirMeta = new Map();
   let at = from, n = 0;
   const under = (p) => p === dsk.mount || p.startsWith(dsk.mount + '/');
@@ -141,11 +154,20 @@ function dskReplay(u8, from, to) {
       const old = files.get(p);
       if (old && data && old.sym === undefined && !old.fnode && !old.dev && !old.sock && old.br === undefined) {
         // in place: a descriptor open on this file sees the new bytes
-        delete old.pages; old.data = data; old.size = data.length; old.dv = (old.dv | 0) + 1; setF(old, m);
+        delete old.pages; old.data = data; old.size = data.length; old.dv = (old.dv | 0) + 1; setF(old, m); old.dskBase = data.length; old.dskAO = true;
       } else {
         if (dirs.has(p)) dskRmTree(p);
         const f = data ? { data, size: data.length } : { data: new Uint8Array(0), size: 0, sym };
-        dskPlace(p); setF(f, m); files.set(p, f);
+        dskPlace(p); setF(f, m); files.set(p, f); f.dskBase = f.size; f.dskAO = true;
+      }
+    } else if (type === DSK_T.APPEND) {
+      const m = rdMeta(), k = dv.getUint32(q, true); q += 4; const add = u8.slice(q, q + k); q += k;
+      const f = files.get(p);
+      if (f && f.sym === undefined && !f.fnode && !f.dev && !f.sock && f.br === undefined) {
+        const pend = f.dskAO === true && f.dskBase !== undefined && f.size > f.dskBase ? f.size - f.dskBase : 0;
+        if (mine) { if (pend < k) dskInsert(f, f.size, add); }   // still in RAM, unless another kernel's FILE replaced the file
+        else if (pend) { dskInsert(f, f.dskBase, add); f.dskBase += k; }   // before this kernel's unsaved tail
+        else { dskInsert(f, f.size, add); setF(f, m); if (f.dskAO === true) f.dskBase = f.size; }
       }
     } else if (type === DSK_T.META) {
       const m = rdMeta(); const f = files.get(p); if (f) setF(f, m);
@@ -187,14 +209,23 @@ function dskRelease() {
 }
 function dskAcquire() {
   if (dsk.hold) return Promise.resolve();
-  const bc = dskChan(); if (bc) { try { bc.postMessage('want'); } catch (_) {} }
+  // A waiter keeps asking until it has the lock: a 'want' reaches only the kernel holding the lock
+  // at that moment, and the lock may go to another waiter first, which never heard it.
+  const name = 'walios-image:' + dsk.store, bc = dskChan();
+  const want = () => { if (bc) { try { bc.postMessage('want'); } catch (_) {} } };
+  want(); const iv = setInterval(want, 50);
   const t0 = performance.now();
   return new Promise((resolve, reject) => {
-    navigator.locks.request('walios-image:' + dsk.store, { mode: 'exclusive' }, async () => {
+    navigator.locks.request(name, { mode: 'exclusive' }, async () => {
+      clearInterval(iv);
       let hs;
       try { hs = await dskOpen(); } catch (e) { reject(e); return; }
-      await new Promise((rel) => { dsk.hold = { ha: hs.ha, hb: hs.hb, rel }; dsk.st.openMs += performance.now() - t0; dsk.st.opens++; resolve(); });
-    }).catch(reject);
+      await new Promise((rel) => {
+        dsk.hold = { ha: hs.ha, hb: hs.hb, rel }; dsk.st.openMs += performance.now() - t0; dsk.st.opens++; resolve();
+        // others already queued for the lock: give it back after this pass
+        if (navigator.locks.query) navigator.locks.query().then((q) => { if (dsk.hold && dsk.hold.rel === rel && (q.pending || []).some((p) => p.name === name)) { dsk.wanted = true; if (!dsk.inflight) dskRelease(); } }, () => {});
+      });
+    }).catch((e) => { clearInterval(iv); reject(e); });
   });
 }
 // Mutations of the RAM filesystem (file writes and truncations, entries added or removed,
@@ -256,13 +287,14 @@ function dskPass(why, scan) {
     let wrote = 0;
     if (P && P.size()) {
       const recs = P.out();
-      if (theirs) dskReplay(recs, 0, recs.length);
+      if (theirs) dskReplay(recs, 0, recs.length, true);
       act.write(recs, { at: dsk.end }); act.flush(); dsk.end += recs.length; wrote = recs.length; st.records += P.count;
     }
     // The saved state is now the RAM tree: this pass's scan if nothing of theirs came in, else a
     // fresh one. (No local mutation can be pending unscanned here: a pass scans whenever the
     // mutation count moved, and the mount pass runs before anything exists.)
     if (theirs || !dsk.loaded) dsk.saved = dskScan(); else if (cur0) dsk.saved = cur0;
+    if (theirs || cur0 || !dsk.loaded) for (const e of dsk.saved.values()) if (e.k === 'f') { e.f.dskBase = e.size; e.f.dskAO = true; }   // appends from here on are tails
     dsk.lastDirty = dskDirty;   // after the replays, which count as mutations too
     dsk.loaded = true;
     const t3 = performance.now();
