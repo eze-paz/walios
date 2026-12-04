@@ -119,6 +119,12 @@
    "ver": "1.6.0",
    "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-03-165/xfce4-taskmanager.pkg.tar.gz",
    "size": 5529196
+  },
+  {
+   "name": "netsurf",
+   "ver": "3.11",
+   "url": "https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-04-184/netsurf.pkg.tar.gz",
+   "size": 9996928
   }
  ]
 }
