@@ -381,7 +381,7 @@ class Process {
   }
   syncShm() { for (const [base, at] of this.shmAt) this.syncShmOne(base, at); }
   retire() {                         // process is gone: unregister + disarm timers
-    if (this._jitN && process.env.WALI_JIT_STATS) process.stderr.write(`[walijit] pid ${this.pid}: ${this._jitN} functions, ${(this._jitMs || 0).toFixed(0)} ms compiling, table ${this.inst.exports.__indirect_function_table.length}\n`);
+    if (this._jitN && process.env.WALI_JIT_STATS) process.stderr.write(`[walijit] pid ${this.pid}: ${this._jitN} blocks in ${this._jitMods} modules (${((this._jitBytes || 0) / 1e6).toFixed(1)} MB), ${(this._jitMs || 0).toFixed(0)} ms compiling, ${this._jitErr || 0} failed\n`);
     try { fs.unlinkSync(path.join(require('os').tmpdir(), `wali_env_${process.pid}_${this.pid}`)); } catch {} // env files accumulate otherwise
     for (const [base, m] of this.maps) this.msyncMap(base, m);            // flush shared file mappings
     try { this.syncShm(); } catch {}                                      // flush shm
@@ -1589,23 +1589,34 @@ class Process {
     } catch (e) { return sysErr(e); }
   }
 
-  // walijit.compile(ptr, len, slot): a guest-generated wasm module (imports e.m = this
-  // memory, e.t = this instance's function table; exports f) becomes a table entry the
-  // guest calls through a function pointer. slot > 0 reuses a slot the guest dropped.
-  // Returns the slot, or -1 (the guest then interprets that code).
-  jitCompile(p, n, slot) {
+  // blink.wasm's x86-64 translator (-DBLINK_WASMJIT, Blink fork blink/wasmjit.c):
+  //  walijit.reserve(count): grow this instance's function table by count slots, return
+  //    the first (the guest hands them out to translated blocks);
+  //  walijit.compile(ptr, len, n, base): the guest-generated module at ptr (imports e.m =
+  //    this memory, e.t = this table; exports "0".."n-1") goes into slots base..base+n-1.
+  //    Returns 0, or -1 (the guest then keeps interpreting those blocks).
+  jitReserve(count) {
+    try { return this.inst.exports.__indirect_function_table.grow(count >>> 0); }
+    catch (e) { process.stderr.write(`[wali-host] walijit.reserve: ${e}\n`); return -1; }
+  }
+
+  jitCompile(p, len, n, base) {
     try {
       const t0 = performance.now();
-      const bytes = new Uint8Array(this.memory.buffer, p >>> 0, n >>> 0).slice();
+      const bytes = new Uint8Array(this.memory.buffer, p >>> 0, len >>> 0).slice();
       const t = this.inst.exports.__indirect_function_table;
-      const f = new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { m: this.memory, t } }).exports.f;
-      if (!(slot > 0 && slot < t.length)) slot = t.grow(1);
-      t.set(slot, f);
-      this._jitN = (this._jitN || 0) + 1;
+      const x = new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { m: this.memory, t } }).exports;
+      for (let i = 0; i < n; i++) t.set(base + i, x[i]);
+      this._jitN = (this._jitN || 0) + n;
+      this._jitMods = (this._jitMods || 0) + 1;
+      this._jitBytes = (this._jitBytes || 0) + len;
       this._jitMs = (this._jitMs || 0) + performance.now() - t0;
-      return slot;
+      return 0;
     } catch (e) {
-      if (!this._jitErr) { this._jitErr = 1; process.stderr.write(`[wali-host] walijit: ${e}\n`); }
+      if ((this._jitErr = (this._jitErr || 0) + 1) <= 3) {
+        process.stderr.write(`[wali-host] walijit.compile: ${e}\n`);
+        if (process.env.WALI_JIT_DUMP) { const f = `${process.env.WALI_JIT_DUMP}/bad-${this.pid}-${this._jitErr}.wasm`; try { fs.writeFileSync(f, new Uint8Array(this.memory.buffer, p >>> 0, len >>> 0)); process.stderr.write(`[wali-host] saved ${f}\n`); } catch {} }
+      }
       return -1;
     }
   }
@@ -1633,8 +1644,11 @@ class Process {
         (extra.env = extra.env || {})[im.name] = S._ffi[im.name];
         continue;
       }
-      if (im.module === 'walijit' && im.name === 'compile') {   // blink.wasm -DBLINK_WASMJIT
-        (extra.walijit = extra.walijit || {}).compile = (p, n, slot) => S.jitCompile(p, n, slot);
+      if (im.module === 'walijit') {   // blink.wasm -DBLINK_WASMJIT
+        (extra.walijit = extra.walijit || {})[im.name] =
+          im.name === 'reserve' ? (count) => S.jitReserve(count)
+          : im.name === 'compile' ? (p, len, n, base) => S.jitCompile(p, len, n, base)
+          : () => -1;
         continue;
       }
       if (im.module !== 'wali') {
