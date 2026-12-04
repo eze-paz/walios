@@ -78,7 +78,7 @@ done
 "$WALI_TC/binaryen/bin/wasm-opt" --asyncify --pass-arg=asyncify-imports@wali.SYS_fork \
   --pass-arg=asyncify-ignore-indirect --pass-arg=asyncify-propagate-addlist \
   --pass-arg=asyncify-addlist@JitlessDispatch,ExecuteInstruction,Actor,Blink \
-  -O2 o//blink/blink -o o//blink/blink.async
+  -O2 -g o//blink/blink -o o//blink/blink.async   # -g: keep function names, so a trap's stack is readable
 echo "blink asyncify: $(stat -c %s o//blink/blink) -> $(stat -c %s o//blink/blink.async) bytes"
 "$WALI_LLVM/llvm-strip" --strip-debug -o ../blink.wasm o//blink/blink.async
 cd ..
