@@ -44,7 +44,20 @@ build() {
 	# does not define. NetSurf never makes a GL context: let them be trapping stubs (listed
 	# in the log as warnings) instead of failing the link.
 	export LDFLAGS="$LDFLAGS -v -Wl,--warn-unresolved-symbols"
-	make $(_nsconf) NETSURF_CONFIG="$(_nsconf)"
+	# The farm's cc wrapper links first WITH the deps' archives and, if that fails, again without
+	# them -- deleting the first attempt's errors. Keep them (hard link on every mktemp file).
+	mkdir -p "$srcdir"/shim
+	printf '#!/bin/sh
+f=$(/usr/bin/mktemp "$@") || exit $?
+[ -f "$f" ] && ln "$f" "$f.nskeep" 2>/dev/null
+echo "$f"
+' > "$srcdir"/shim/mktemp
+	chmod +x "$srcdir"/shim/mktemp
+	PATH="$srcdir/shim:$PATH" make $(_nsconf) NETSURF_CONFIG="$(_nsconf)"
+	for k in $(ls -t "${TMPDIR:-/tmp}"/*.nskeep 2>/dev/null); do
+		grep -q 'error' "$k" && { echo "== first link attempt ($k):"; grep -v __wali_needed "$k" | grep -m60 -E 'error|warning'; }
+	done
+	true
 }
 
 package() {
