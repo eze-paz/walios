@@ -1,5 +1,12 @@
 # walios
 
+**A full Linux computer in a browser tab: no install, no server, and fast enough for AI
+agents to actually use.**
+
+Linux in your browser used to take 11 seconds to run a Python test. Ours takes half a
+second. Everyone else emulates a PC in your browser. We don't. That's why it's 20 times
+faster ([benchmark](#why-walios-exists): v86 10,956.7 ms, walios 486.4 ms).
+
 **A Linux userland that runs as native WebAssembly in your browser tab.** busybox, bash,
 CPython 3.14 with numpy/pandas/matplotlib, node 22, clang 22, git, OpenSSH 10, Go programs,
 X11 apps and ~1,300 Alpine packages are ordinary Linux programs compiled for the
@@ -11,6 +18,11 @@ and no server doing the work: every command is a wasm module, every syscall a JS
 > home directory (OPFS), Python with C extensions, node with npm, an in-tab C compiler and
 > `apk add` for the package index. The page is static. Outbound networking (`git clone`,
 > `pip`, `npm`, `ssh`) needs a WISP relay of your own, see [Networking](#networking-wisp).
+>
+> **Try the desktop:** <https://eze-paz.github.io/walios/browser/desktop.html>. A full XFCE
+> desktop in the tab: terminal, text editor, PDF viewer, task manager and the NetSurf web
+> browser, all Linux programs compiled to wasm. The first start downloads about 195 MB and
+> takes a minute or two. Browsing the web from NetSurf needs a WISP relay too (`?wisp=`).
 
 ```
 walios:/root$ uname -sm
@@ -81,7 +93,7 @@ allows publishing the results.
 | **node** | node v22: node's own `lib/*.js` runs on the browser's V8 over walios syscalls, with crypto, zlib and TLS compiled to wasm. **2,324 of node v22's 3,856 `test/parallel` tests pass.** `npm-lite` installs packages from the npm registry. |
 | **C/C++** | clang 22 and wasm-ld in the tab (one 75 MB module). `./configure && make` works for autotools packages, and `build-pkg <aport>` builds an Alpine APKBUILD in the tab. |
 | **Go** | A `GOOS=linux GOARCH=wasm` port that targets WALI (`farm/go-walios/`): goroutines, files, DNS/TCP and Go's own TLS. rclone and other Go programs are in the package index. |
-| **X11** | Xvfb, jwm/twm, xterm, xeyes, Tk and a GTK 3 demo are in the index. This page has no display pane yet; `xshot` writes the display to a PNG. |
+| **X11** | Xvfb, jwm/twm, xterm, xeyes, Tk and a GTK 3 demo are in the index. The [desktop demo](https://eze-paz.github.io/walios/browser/desktop.html) runs XFCE and the NetSurf browser in the tab; on the shell page, `xshot` writes the display to a PNG. |
 | **Rust** | `rustc` (a 126 MB module) starts in the tab, but compiling aborts because the sysroot has no Rust standard library for the target yet. This is the area that most needs help. |
 
 ## How it compares

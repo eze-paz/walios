@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=File Manager
+Comment=Browse the file system
+Exec=thunar %U
+Icon=org.xfce.thunar
+Categories=Utility;X-XFCE;X-Xfce-Toplevel;
+StartupNotify=true

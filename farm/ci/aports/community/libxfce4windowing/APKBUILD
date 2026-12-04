@@ -1,0 +1,30 @@
+# walios farm override of Alpine's community/libxfce4windowing: static, X11 only (no Wayland),
+# no GObject introspection, no vala. glib's code generators from glib's source.
+pkgname=libxfce4windowing
+pkgver=4.20.6
+pkgrel=0
+pkgdesc="Windowing concept abstraction library for X11 and Wayland"
+url="https://xfce.org/"
+arch="all"
+license="LGPL-2.1-or-later"
+options="!check"
+makedepends="glib-dev gtk+3.0-dev libdisplay-info-dev libwnck3-dev libx11-dev libxrandr-dev meson"
+_glibver=2.90.2
+source="https://gitlab.xfce.org/xfce/libxfce4windowing/-/archive/libxfce4windowing-$pkgver/libxfce4windowing-libxfce4windowing-$pkgver.tar.bz2
+	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
+builddir="$srcdir/libxfce4windowing-libxfce4windowing-$pkgver"
+
+build() {
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
+	abuild-meson -Dintrospection=false -Dvala=disabled -Dwayland=disabled -Dx11=enabled -Dtests=false -Dgtk-doc=false . output
+	meson compile -C output
+}
+
+package() {
+	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+}
+
+sha512sums="
+b141b09fd542f61b43e6242bcb1d51ad61b00decac08875d89eacca47987953310078246511222fe94b57121cc21d4bbedaa0bf7c00e5c9410b2cfb1624a0f52  libxfce4windowing-libxfce4windowing-4.20.6.tar.bz2
+a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
+"

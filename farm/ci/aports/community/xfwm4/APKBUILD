@@ -1,0 +1,30 @@
+# walios farm override of Alpine's community/xfwm4: static, no GObject introspection, no vala,
+# no gtk-doc (none exist for wasm32-wali). glib's code generators come from glib's source
+# (farm/ci/glib-tools.sh). Compositor built on XRender only (no GL: --disable-epoxy), no XPresent.
+pkgname=xfwm4
+pkgver=4.20.0
+pkgrel=0
+pkgdesc="Xfce window manager"
+url="https://xfce.org/"
+arch="all"
+license="GPL-2.0-or-later"
+options="!check"
+makedepends="gtk+3.0-dev libwnck3-dev libxfce4ui-dev libxfce4util-dev xfconf-dev libxcomposite-dev libxdamage-dev libxfixes-dev libxrandr-dev libxrender-dev libxinerama-dev startup-notification-dev"
+_glibver=2.90.2
+source="https://archive.xfce.org/src/xfce/xfwm4/${pkgver%.*}/xfwm4-$pkgver.tar.bz2
+	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
+
+build() {
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
+	./configure 		--build=$CBUILD 		--host=$CHOST 		--prefix=/usr 		--sysconfdir=/etc 		--libexecdir=/usr/lib 		--localstatedir=/var 		--enable-static 		--disable-shared 		--disable-nls 		--enable-compositor --disable-epoxy --disable-xpresent --enable-xsync --enable-render --enable-randr --enable-startup-notification --enable-poswin
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+}
+
+sha512sums="
+1fa22d5bdf44d5907cbe362d20b7a99a610cfd38954a6cb5b7efad3481de5b450deb4fbf14ae2c1642ab5f7a39179016bb0f1558fe2941997cd931e9f8cc8dc8  xfwm4-4.20.0.tar.bz2
+a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
+"

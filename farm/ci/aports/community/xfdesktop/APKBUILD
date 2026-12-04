@@ -1,0 +1,38 @@
+# walios farm override of Alpine's community/xfdesktop: static, X11 only (no Wayland/layer-shell),
+# no thunarx, no libnotify. glib's code generators come from glib's source (farm/ci/glib-tools.sh).
+# walios' gdk-pixbuf has no SVG loader: the build host's rsvg-convert renders every backdrop to a
+# 1920x1080 PNG, and the default backdrop is xfce-x.png.
+pkgname=xfdesktop
+pkgver=4.20.2
+pkgrel=0
+pkgdesc="Xfce desktop manager (wallpaper, desktop icons, root menu)"
+url="https://xfce.org/"
+arch="all"
+license="GPL-2.0-or-later"
+options="!check"
+makedepends="exo-dev garcon-dev libwnck3-dev libxfce4ui-dev libxfce4util-dev libxfce4windowing-dev xfconf-dev yaml-dev"
+_glibver=2.90.2
+source="https://archive.xfce.org/src/xfce/xfdesktop/${pkgver%.*}/xfdesktop-$pkgver.tar.bz2
+	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
+
+build() {
+	command -v rsvg-convert >/dev/null || { echo "rsvg-convert missing (librsvg2-bin)" >&2; return 1; }
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
+	./configure --build=$CBUILD --host=$CHOST --prefix=/usr --sysconfdir=/etc --libexecdir=/usr/lib --localstatedir=/var --enable-static --disable-shared --disable-nls --disable-wayland --enable-x11 --disable-thunarx --disable-notifications --disable-tests 		--with-default-backdrop-filename=/usr/share/backgrounds/xfce/xfce-x.png
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+	local d="$pkgdir/usr/share/backgrounds/xfce" f
+	for f in "$d"/*.svg; do
+		rsvg-convert -w 1920 -h 1080 --keep-aspect-ratio "$f" -o "${f%.svg}.png" || return 1
+		rm -f "$f"
+	done
+	ls "$d" >&2
+}
+
+sha512sums="
+396b22246b18cf15a3eea19e6dfe469fa2cb0397164c6bc2bc61b6db8289bfc6e6613cfb0193198efc091c7098370ec7d99f79b183a2c087311349c147eaf982  xfdesktop-4.20.2.tar.bz2
+a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
+"

@@ -1,0 +1,30 @@
+# walios farm override of Alpine's community/xfce4-settings: static, X11 only. Left out: colord,
+# libinput, libxklavier, upower, libnotify, layer-shell, sound settings (not built for walios).
+# glib's code generators come from glib's source (farm/ci/glib-tools.sh).
+pkgname=xfce4-settings
+pkgver=4.20.5
+pkgrel=0
+pkgdesc="Settings manager and dialogs for Xfce"
+url="https://xfce.org/"
+arch="all"
+license="GPL-2.0-or-later"
+options="!check"
+makedepends="exo-dev garcon-dev libxfce4ui-dev libxfce4util-dev xfconf-dev libxcursor-dev libxrandr-dev"
+_glibver=2.90.2
+source="https://archive.xfce.org/src/xfce/xfce4-settings/${pkgver%.*}/xfce4-settings-$pkgver.tar.bz2
+	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
+
+build() {
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
+	./configure --build=$CBUILD --host=$CHOST --prefix=/usr --sysconfdir=/etc --libexecdir=/usr/lib 		--localstatedir=/var --enable-static --disable-shared --disable-nls 		--enable-x11 --disable-wayland --enable-xrandr --enable-xcursor --disable-xorg-libinput 		--disable-libxklavier --disable-libnotify --disable-gtk-layer-shell --disable-upower-glib 		--disable-colord --disable-sound-settings
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+}
+
+sha512sums="
+99ec7f585029f10d90d462b7dc57376786952b6c92ff80a174195cbc4b89989191c8363fd4f359a99eb5bfc2e10dc411961ab331f1f8c6911c6b3e32d7ab448e  xfce4-settings-4.20.5.tar.bz2
+a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
+"

@@ -1,0 +1,50 @@
+# walios farm override: Adwaita with every SVG pre-rendered to PNG. walios' gdk-pixbuf has no
+# SVG loader (librsvg is Rust, not built for walios), so a scalable-only theme shows nothing.
+# The build host's rsvg-convert (librsvg2-bin, farm/ci/apt-tools.sh) renders 16/24/32/48;
+# index.theme lists only those PNG directories. X cursors ship as they are.
+pkgname=adwaita-icon-theme
+pkgver=51.0
+pkgrel=0
+pkgdesc="Adwaita icon theme (PNG renders for walios)"
+url="https://gitlab.gnome.org/GNOME/adwaita-icon-theme"
+arch="noarch"
+options="!check"
+license="LGPL-3.0-or-later OR CC-BY-SA-3.0"
+source="https://download.gnome.org/sources/adwaita-icon-theme/${pkgver%.*}/adwaita-icon-theme-$pkgver.tar.xz"
+
+_sizes="16 24 32 48"
+
+build() {
+	command -v rsvg-convert >/dev/null || { echo "rsvg-convert missing (librsvg2-bin)" >&2; return 1; }
+	local out="$srcdir/out" svg ctx n s dirs="" ctxs
+	rm -rf "$out"; mkdir -p "$out"
+	cd "$builddir/Adwaita"
+	for svg in $(find scalable symbolic -name '*.svg' | sort); do
+		ctx=$(basename "$(dirname "$svg")"); n=$(basename "$svg" .svg)
+		for s in $_sizes; do
+			mkdir -p "$out/${s}x${s}/$ctx"
+			rsvg-convert -w $s -h $s "$svg" -o "$out/${s}x${s}/$ctx/$n.png" || return 1
+		done
+	done
+	# the theme's own fixed-size PNGs win over a render of the same name
+	for s in 16x16; do [ -d "$s" ] && cp -r "$s/." "$out/$s/"; done
+	cp -r cursors "$out/"
+	ctxs=$(cd "$out/16x16" && ls)
+	for s in $_sizes; do for ctx in $ctxs; do dirs="$dirs${dirs:+,}${s}x${s}/$ctx"; done; done
+	{
+		printf '[Icon Theme]\nName=Adwaita\nComment=The Only One (PNG renders for walios)\nInherits=hicolor\nExample=folder\nDirectories=%s\n' "$dirs"
+		for s in $_sizes; do for ctx in $ctxs; do
+			printf '\n[%sx%s/%s]\nSize=%s\nType=Fixed\nContext=%s\n' $s $s "$ctx" $s "$ctx"
+		done; done
+	} > "$out/index.theme"
+	echo "adwaita: $(find "$out" -name '*.png' | wc -l) PNGs" >&2
+}
+
+package() {
+	mkdir -p "$pkgdir"/usr/share/icons/Adwaita
+	cp -r "$srcdir/out/." "$pkgdir"/usr/share/icons/Adwaita/
+}
+
+sha512sums="
+a72a1c875df6d684575f5561bd56c2c09aad7bd19b5fae5fadb6425280d05b9f4d0b2a26c661afcb8df7162925945cd43554237bd88ab41c89afaf2586d76e87  adwaita-icon-theme-$pkgver.tar.xz
+"

@@ -1,0 +1,5 @@
+# tar --exclude patterns: what walios cannot use
+usr/share/gtk-doc
+usr/share/metainfo
+usr/share/polkit-1
+usr/lib/systemd

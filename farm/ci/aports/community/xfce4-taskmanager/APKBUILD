@@ -1,0 +1,29 @@
+# walios farm override of Alpine's community/xfce4-taskmanager: static, X11 + libwnck (window
+# icons/names). Process data comes from walios's /proc.
+pkgname=xfce4-taskmanager
+pkgver=1.6.0
+pkgrel=0
+pkgdesc="Xfce task manager"
+url="https://docs.xfce.org/apps/xfce4-taskmanager/start"
+arch="all"
+license="GPL-2.0-or-later"
+options="!check"
+makedepends="gtk+3.0-dev libwnck3-dev libxfce4ui-dev libxfce4util-dev libxmu-dev xfconf-dev meson"
+_glibver=2.90.2
+source="https://archive.xfce.org/src/apps/xfce4-taskmanager/${pkgver%.*}/xfce4-taskmanager-$pkgver.tar.xz
+	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
+
+build() {
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
+	abuild-meson -Dx11=enabled -Dwnck=enabled -Dskel=false . output
+	meson compile -C output
+}
+
+package() {
+	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+}
+
+sha512sums="
+05d5ac1b0f9e15bbbb3cdba3afcc03f1e5bab38ecaf391997e4a29f0ddb267442fd5b191ac5a6689c76f806fbde3c4df0d93f9a5fbf5b0902ddcb9909afb75d5  xfce4-taskmanager-1.6.0.tar.xz
+a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
+"

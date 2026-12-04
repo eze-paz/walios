@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Terminal Emulator
+Comment=Use the command line
+Exec=xterm
+Icon=utilities-terminal
+Categories=Utility;X-XFCE;X-Xfce-Toplevel;
+StartupNotify=false

@@ -1,0 +1,37 @@
+# walios farm override of Alpine's community/libxfce4util: static, no GObject introspection, no
+# vala, no gtk-doc (none of them exist for wasm32-wali; XFCE programs link the .a).
+pkgname=libxfce4util
+pkgver=4.20.1
+pkgrel=0
+pkgdesc="Basic utility non-GUI functions for Xfce"
+url="https://xfce.org/"
+arch="all"
+license="GPL-2.0-only"
+options="!check"
+makedepends="glib-dev"
+source="https://archive.xfce.org/src/xfce/libxfce4util/${pkgver%.*}/libxfce4util-$pkgver.tar.bz2"
+
+build() {
+	./configure \
+		--build=$CBUILD \
+		--host=$CHOST \
+		--prefix=/usr \
+		--sysconfdir=/etc \
+		--libexecdir=/usr/lib \
+		--localstatedir=/var \
+		--enable-static \
+		--disable-shared \
+		--disable-introspection \
+		--disable-gtk-doc \
+		--disable-vala \
+		--disable-nls
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+}
+
+sha512sums="
+b9eecac47245c37a46f8e381ed5c672233aae3a78cae8ac0b25a79598847210267172cd03d64d5f4d0405640608f4885092fd62431914b58a930c7b401067268  libxfce4util-4.20.1.tar.bz2
+"

@@ -1,0 +1,34 @@
+#!/bin/sh
+# walios XFCE session on $DISPLAY: session bus (xfconfd starts on demand), xfwm4, xfdesktop (when
+# installed), xfce4-panel.
+# G_RESOURCE_OVERLAYS: kept as a fallback for libxfce4ui's dialog .ui (/usr/share/walios-res); the
+# farm's static libxfce4ui registers its own GResource since 8d659aa.
+export G_RESOURCE_OVERLAYS="${G_RESOURCE_OVERLAYS:+$G_RESOURCE_OVERLAYS:}/org/xfce/libxfce4ui=/usr/share/walios-res/libxfce4ui"
+export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-XFCE}" XDG_SESSION_DESKTOP="${XDG_SESSION_DESKTOP:-xfce}" XDG_MENU_PREFIX="${XDG_MENU_PREFIX:-xfce-}"
+export FONTCONFIG_FILE="${FONTCONFIG_FILE:-/etc/fonts/fonts.conf}" DISPLAY="${DISPLAY:-:0}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/share}" XDG_CONFIG_DIRS="${XDG_CONFIG_DIRS:-/etc/xdg}"
+# GSettings: each farm package compiles its schemas into /usr/share/walios-schemas/<pkg>
+s=$(ls -d /usr/share/walios-schemas/*/ 2>/dev/null | tr '\n' :)
+[ -n "$s" ] && export GSETTINGS_SCHEMA_DIR="${GSETTINGS_SCHEMA_DIR:+$GSETTINGS_SCHEMA_DIR:}${s%:}"
+mkdir -p /var/lib/dbus "$XDG_RUNTIME_DIR" "${HOME:-/root}/.config"; chmod 700 "$XDG_RUNTIME_DIR"
+dbus-uuidgen --ensure=/etc/machine-id
+# First run: the panel layout from /etc/xdg (the panel's own first-run path spawns its migrate
+# helper, which is not shipped), without the dock's web browser launcher (plugin 15: no browser).
+c="${HOME:-/root}/.config/xfce4/xfconf/xfce-perchannel-xml"
+[ -f "$c/xfce4-panel.xml" ] || { mkdir -p "$c" && grep -v '<value type="int" value="15"/>' /etc/xdg/xfce4/panel/default.xml >"$c/xfce4-panel.xml"; }
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
+	a="$XDG_RUNTIME_DIR/dbus-addr"; rm -f "$a"
+	{ dbus-daemon --session --nofork --print-address=1 --address="unix:path=$XDG_RUNTIME_DIR/bus" >"$a" 2>/tmp/xfce-dbus.log; echo "dbus-daemon exited $?" >>/tmp/xfce-dbus.log; } &
+	i=0; until [ -s "$a" ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
+	export DBUS_SESSION_BUS_ADDRESS="$(head -1 "$a")"
+fi
+command -v xfsettingsd >/dev/null && { xfsettingsd >/tmp/xfsettingsd.log 2>&1 & }   # XSETTINGS: fonts, theme, icons
+xfwm4 --compositor=off >/tmp/xfwm4.log 2>&1 &
+sleep 2
+# Thunar's daemon owns org.xfce.FileManager before xfdesktop asks for it (as XFCE's autostart
+# does). Left to D-Bus activation, two thunar --daemon start at once (FileManager and
+# FileManager1), one fails to register, and the session bus died in ~1 of 4 runs (walios bug,
+# open: dbus-daemon's babysitter children run in the in-worker fork path).
+command -v thunar >/dev/null && { thunar --daemon >/tmp/thunar-daemon.log 2>&1 & sleep 3; }
+command -v xfdesktop >/dev/null && { xfdesktop >/tmp/xfdesktop.log 2>&1 & }
+exec xfce4-panel --disable-wm-check >/tmp/xfce4-panel.log 2>&1
