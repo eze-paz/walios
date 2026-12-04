@@ -4663,7 +4663,8 @@ class Process {
     if ((flags & 3) || (flags & (O_CREAT | O_TRUNC))) pyTreeTouch(path2);
     if (path2 === '/proc/self/exe') { const g = this.allocFd(); this.fds.set(g, { exe: true, cloexec: ce }); return BigInt(g); }
     opfsFault(path2);
-    if (path2 === '/dev/ptmx') { const id = newPty(); const g = this.allocFd(); this.fds.set(g, { pty: id, master: true, cloexec: ce }); return BigInt(g); }
+    // O_NONBLOCK honoured: vte opens the master non-blocking and reads it from GTK's main loop
+    if (path2 === '/dev/ptmx') { const id = newPty(); const g = this.allocFd(); this.fds.set(g, { pty: id, master: true, cloexec: ce, nonblock: !!(flags & 0o4000) }); return BigInt(g); }
     if (path2 === '/dev/null') { const g = this.allocFd(); this.fds.set(g, { devnull: true, cloexec: ce }); return BigInt(g); }
     // /dev/fuse: each open is a new FUSE connection, handed to mount(2) as fd=N (see FUSE)
     if (path2 === '/dev/fuse') { const g = this.allocFd(); this.fds.set(g, { fusedev: new FuseConn(), cloexec: ce, nonblock: !!(flags & 0o4000) }); return BigInt(g); }
@@ -5567,7 +5568,10 @@ class Process {
             case 0x540e: S.ctty = h.pty; return 0n;
             case 0x540f: S.i32(a[2], p.pgrp || S.pid); return 0n;
             case 0x5410: p.pgrp = S.r32(a[2]); return 0n;
-            case 0x40045441: { const p2 = ptys.get(h.pty); if (p2) p2.fg = S; const g = S.allocFd(); S.fds.set(g, { pty: h.pty, master: false }); return BigInt(g); }
+            // TIOCGPTPEER: Linux's value is _IO('T', 0x41) = 0x5441 (vte asks with that; the arg is
+            // the open flags: O_CLOEXEC 0x80000, O_NONBLOCK 0x800); 0x40045441 kept for older callers
+            case 0x5441: case 0x40045441: { const p2 = ptys.get(h.pty); if (p2) p2.fg = S; const fl = Number(BigInt.asUintN(32, BigInt(a[2] || 0)));
+              const g = S.allocFd(); S.fds.set(g, { pty: h.pty, master: false, cloexec: req === 0x5441 && !!(fl & 0x80000), nonblock: req === 0x5441 && !!(fl & 0x800) }); return BigInt(g); }
             default: return 0n;
           } }
         if (h.sock && h.sock.serial) { const sk = h.sock, br = initWisp();
@@ -5914,6 +5918,10 @@ class Process {
       case 'getrlimit': { const res = a[0] | 0, v = res === 7 ? 1024n : 0x800000n; S.i64(a[1], v); S.i64(a[1] + 8, v); return 0n; }
       case 'setrlimit': return 0n;
       case 'close_range': { const first = a[0] >>> 0, last = a[1] >>> 0;  // close only the OPEN fds in range (O(open), not O(range))
+        // CLOSE_RANGE_CLOEXEC (4): only mark them close-on-exec (vte's spawn child: it then dup2s
+        // the pty onto 0-2; closing here took the pty away -> TIOCSCTTY EBADF -> abort).
+        // CLOSE_RANGE_UNSHARE (2): the fd table is already this process's own.
+        if ((a[2] >>> 0) & 4) { for (const [fd, h] of S.fds) if (fd >= first && fd <= last && h) h.cloexec = true; return 0n; }
         for (const fd of [...S.fds.keys()]) if (fd >= first && fd <= last) S.sys('close', [fd]); return 0n; }
       // the kernel's rusage = long[18] (two timevals as long pairs, then 14 counters); musl
       // converts the ILP32 one into its 64-bit-time struct
