@@ -26,7 +26,7 @@ mkdir -p "$R" && cd "$R"
 # Our fork (github.com/eze-paz/blink, branch walios = upstream jart/blink + walios fixes).
 # BLINK_REF may be overridden with a branch name or commit to try unpinned work.
 BLINK_REPO=https://github.com/eze-paz/blink.git
-BLINK_REF=1ff310eb2e612544716e72f917844fbe5d1ec820
+BLINK_REF=aaa4e30f986e5dcdc9e2e7e70edd79cb4282dfe5
 WALIOS_REF=main
 
 # ---- toolchain ----
@@ -52,11 +52,13 @@ git reset -q --hard && git clean -qfdx
 # ---- configure + build ----
 # uname -m on the runner says x86_64, which makes configure think the host JIT is possible:
 # --disable-jit settles it. Probe programs run through binfmt (wali-run).
+# Speed (bench 2026-12-04, CoolProp import 696 -> 540 s): 8192-slot decoded-instruction cache.
+BLINK_SPEED="-DBLINK_ICACHE_ENTRIES=8192"
 # Guest fork: -D__WALI_ASYNCIFY_FORK links musl's real fork() (runtimes/sysroot32), and the
 # asyncify pass below lets the kernel's SYS_fork unwind, copy and rewind blink.wasm, as for
 # perl and the shells (farm/ci/asyncify-fork.txt). The libc default, a vfork-protocol macro,
 # cannot work here: Blink's Fork() returns into the emulator loop before the child execs.
-CC="$CC" AR="$AR" CFLAGS="-O2 -D__WALI_ASYNCIFY_FORK ${BLINK_XCFLAGS:-}" UOPFLAGS="-O2 -D__WALI_ASYNCIFY_FORK ${BLINK_XCFLAGS:-}" \
+CC="$CC" AR="$AR" CFLAGS="-O2 -D__WALI_ASYNCIFY_FORK $BLINK_SPEED ${BLINK_XCFLAGS:-}" UOPFLAGS="-O2 -D__WALI_ASYNCIFY_FORK $BLINK_SPEED ${BLINK_XCFLAGS:-}" \
   ./configure --disable-jit --disable-metal --disable-bmi2 \
   > ../configure.log 2>&1 || { tail -n 80 ../configure.log; cat config.log 2>/dev/null | tail -n 120; exit 1; }
 cp config.log ../blink-config.log 2>/dev/null || true
@@ -73,12 +75,17 @@ make -j"$(nproc)" o//blink/blink > ../build.log 2>&1 || { tail -n 80 ../build.lo
 # SysClone, OpSyscall) are found by the analysis; the dispatcher reaches OpSyscall through the
 # opcode table (an indirect call, ignored for speed), so it is listed and its callers up to
 # main are added by propagation. Every other instruction handler stays uninstrumented.
-for f in JitlessDispatch OpSyscall Fork; do
+# -DBLINK_BLOCKCACHE dispatches through BlockDispatch (also an indirect caller of OpSyscall).
+ASYNC_EXTRA=; case " ${BLINK_XCFLAGS:-} " in *BLINK_BLOCKCACHE*) ASYNC_EXTRA=,BlockDispatch ;; esac
+for f in JitlessDispatch OpSyscall Fork ${ASYNC_EXTRA#,}; do
   "$WALI_TC/binaryen/bin/wasm-opt" o//blink/blink --print 2>/dev/null | grep -q "^ *(func \$$f " || echo "warning: $f not found by name (inlined?)" >&2
 done
-"$WALI_TC/binaryen/bin/wasm-opt" --asyncify --pass-arg=asyncify-imports@wali.SYS_fork \
-  --pass-arg=asyncify-ignore-indirect --pass-arg=asyncify-propagate-addlist \
-  --pass-arg=asyncify-addlist@JitlessDispatch,ExecuteInstruction,Actor,Blink \
+ASYNC=(--asyncify --pass-arg=asyncify-imports@wali.SYS_fork
+  --pass-arg=asyncify-ignore-indirect --pass-arg=asyncify-propagate-addlist
+  --pass-arg=asyncify-addlist@JitlessDispatch,ExecuteInstruction,Actor,Blink${ASYNC_EXTRA})
+# -DBLINK_NOASYNC (bench only): no asyncify, so no guest fork; measures what asyncify costs.
+case " ${BLINK_XCFLAGS:-} " in *BLINK_NOASYNC*) ASYNC=() ;; esac
+"$WALI_TC/binaryen/bin/wasm-opt" "${ASYNC[@]}" \
   -O2 -g o//blink/blink -o o//blink/blink.async   # -g: keep function names, so a trap's stack is readable
 echo "blink asyncify: $(stat -c %s o//blink/blink) -> $(stat -c %s o//blink/blink.async) bytes"
 "$WALI_LLVM/llvm-strip" --strip-debug -o "../${BLINK_OUT:-blink.wasm}" o//blink/blink.async
