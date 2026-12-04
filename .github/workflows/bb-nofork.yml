@@ -24,6 +24,7 @@ jobs:
         run: |
           sed 's/set_y CONFIG_FEATURE_SH_STANDALONE$/set_y CONFIG_FEATURE_SH_STANDALONE; set_y CONFIG_FEATURE_PREFER_APPLETS; set_y CONFIG_FEATURE_SH_NOFORK/' runtimes/busybox/build.sh > runtimes/busybox/build-nofork.sh
           grep -n "SH_NOFORK" runtimes/busybox/build-nofork.sh
+          sed -i 's/^fileAction_1631$/fileAction_1634/' runtimes/busybox/fork-entries.txt   # NOFORK renumbers the same find callback
           WALI_TC="$RUNNER_TEMP/tc" bash runtimes/busybox/build-nofork.sh "$RUNNER_TEMP/out-b"
       - name: Logs on failure
         if: failure()
