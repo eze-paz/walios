@@ -189,7 +189,7 @@ if (!crossOriginIsolated && 'serviceWorker' in navigator && !/[?&]noisolation\b/
     $('go').disabled = true; $('prog').style.display = 'block';
     try {
       stage('Reading the package list…');
-      const list = await (await fetch('desktop-pkgs.json?v=2')).json();
+      const list = await (await fetch('desktop-pkgs.json?v=3')).json();
       await fetchAll(list.tars);
       bar(1);
       stage('Booting the walios kernel…');
@@ -222,18 +222,21 @@ if (!crossOriginIsolated && 'serviceWorker' in navigator && !/[?&]noisolation\b/
       if (TRACE) { self.WALIOS_STRACE = true; self.__trace = []; }
       const msg = await WB.runMessage({ kind: 'terminal', base: './', fallback: false, busybox: WB.BUSYBOX, pkgs: pkgIdx, autostart: false,
         manifest,
-        tars: list.tars.map((p) => [p.url + '?v=' + ASSET_V, '/']).concat([['desktop-demo.tar.gz?v=7', '/']]),
+        tars: list.tars.map((p) => [p.url + '?v=' + ASSET_V, '/']).concat([['desktop-demo.tar.gz?v=8', '/']]),
         env: { WALIOS_DESKTOP: '1', PS1: 'walios:$PWD# ' },   // the terminal's shell inherits it (runMessage leaves it empty without a pty)
         argv: ['busybox', 'sh', '-c', SCRIPT] });
       delete msg.opfs;   // a demo: the guest's /root lives in memory, not in this site's storage
       msg.cwd = '/root';
       stage('Unpacking ' + list.tars.length + ' packages into walios…');
       // Networking (NetSurf, curl, apk from the web) needs a WISP relay, as on terminal.html:
-      // ?wisp=wss://your-relay/wisp once (shared localStorage key), else sockets are refused.
+      // ?wisp=wss://your-relay/wisp once (shared localStorage key); default is a public relay.
       const RELAY_URL = (() => {
         const q = new URLSearchParams(location.search).get('wisp');
         try { if (q !== null) { if (q) localStorage.setItem('walios-wisp', q); else localStorage.removeItem('walios-wisp'); } } catch (_) {}
-        try { return q || localStorage.getItem('walios-wisp') || ''; } catch (_) { return q || ''; }
+        // Default: Mercury Workshop's public relay (the WISP authors'); ?wisp=off turns networking off.
+        const DEF = 'wss://wisp.mercurywork.shop/';
+        let v; try { v = q || localStorage.getItem('walios-wisp') || DEF; } catch (_) { v = q || DEF; }
+        return v === 'off' ? '' : v;
       })();
       if (RELAY_URL) {
         const wispSab = new SharedArrayBuffer(32 + 65536 + 4104);
