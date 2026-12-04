@@ -52,8 +52,10 @@ git reset -q --hard && git clean -qfdx
 # ---- configure + build ----
 # uname -m on the runner says x86_64, which makes configure think the host JIT is possible:
 # --disable-jit settles it. Probe programs run through binfmt (wali-run).
-# Speed (bench 2026-12-04, CoolProp import 696 -> 540 s): 8192-slot decoded-instruction cache.
-BLINK_SPEED="-DBLINK_ICACHE_ENTRIES=8192"
+# Speed (bench 2026-12-04, CoolProp import on the runner): lock-free 64-bit atomics 753 -> 696 s,
+# 8192-slot decoded-instruction cache -> 521 s, block cache (decoded straight-line runs) -> 344 s.
+# The TLB at 1024 entries is a small extra. Block cache caveat: stores into code pages go unseen.
+BLINK_SPEED="-DBLINK_ICACHE_ENTRIES=8192 -DBLINK_BLOCKCACHE -DBLINK_TLB_ENTRIES=1024"
 # Guest fork: -D__WALI_ASYNCIFY_FORK links musl's real fork() (runtimes/sysroot32), and the
 # asyncify pass below lets the kernel's SYS_fork unwind, copy and rewind blink.wasm, as for
 # perl and the shells (farm/ci/asyncify-fork.txt). The libc default, a vfork-protocol macro,
@@ -76,7 +78,7 @@ make -j"$(nproc)" o//blink/blink > ../build.log 2>&1 || { tail -n 80 ../build.lo
 # opcode table (an indirect call, ignored for speed), so it is listed and its callers up to
 # main are added by propagation. Every other instruction handler stays uninstrumented.
 # -DBLINK_BLOCKCACHE dispatches through BlockDispatch (also an indirect caller of OpSyscall).
-ASYNC_EXTRA=; case " ${BLINK_XCFLAGS:-} " in *BLINK_BLOCKCACHE*) ASYNC_EXTRA=,BlockDispatch ;; esac
+ASYNC_EXTRA=; case " $BLINK_SPEED ${BLINK_XCFLAGS:-} " in *BLINK_BLOCKCACHE*) ASYNC_EXTRA=,BlockDispatch ;; esac
 for f in JitlessDispatch OpSyscall Fork ${ASYNC_EXTRA#,}; do
   "$WALI_TC/binaryen/bin/wasm-opt" o//blink/blink --print 2>/dev/null | grep -q "^ *(func \$$f " || echo "warning: $f not found by name (inlined?)" >&2
 done
