@@ -15,7 +15,7 @@ rep("  if (f.pages || pos + bytes.length > SPARSE_AT) return sparseWrite(f, pos,
 rep("function sparseWrite(f, pos, bytes) {\n", "function sparseWrite(f, pos, bytes) {\n  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; if (!(pos >= f.dskBase)) f.dskAO = false;\n")
 rep("function truncFile(f, n) {\n", "function truncFile(f, n) {\n  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; f.dskAO = false;\n")
 rep("    manifest = m.manifest || {};\n",
-    "    if (m.disk) { if (!dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image'); else await dskSync('run-start'); }   // /root in a disk image\n    manifest = m.manifest || {};\n")
+    "    if (m.disk) { if (!dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate }); else await dskSync('run-start'); }   // /root in a disk image\n    manifest = m.manifest || {};\n")
 rep("    straceFlush();\n    self.postMessage({ t: 'exit', code: exitCodeOf(code)",
     "    if (dsk) await dskSync('run-end');\n    straceFlush();\n    self.postMessage({ t: 'exit', code: exitCodeOf(code)")
 rep("      const now = performance.now(), lag = Math.max(0, now - tickAt - 1000); tickAt = now;",
@@ -32,4 +32,6 @@ rep(sysfn + "    const S = this;\n", sysfn + "    const S = this;\n    if (dsk) 
 rep("      else { f.data = new Uint8Array(0); f.mtimeMs = f.ctimeMs = Date.now(); }\n      f.size = 0;",
     "      else { f.data = new Uint8Array(0); f.mtimeMs = f.ctimeMs = Date.now(); }\n      f.size = 0; f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; f.dskAO = false;")
 rep("    if (m.disk) { if (!dsk)", "    if (m.diskVerify) { self.__dskVerify = true; if (dsk) dsk.verify = true; }   // tests: scan every pass, count changes the mutation count missed\n    if (m.disk) { if (!dsk)")
+rep("    if (m.opfs) {\n      opfsMount = norm(m.opfs, '/'); mkdirp(opfsMount); mountSetOpfs(opfsMount);\n      // Hidden",
+    "    if (m.disk && m.opfs && norm(m.opfs, '/') === norm(m.disk, '/')) m.opfs = null;   // the bridge never goes on top of the disk image (a host's default opfs: '/root')\n    if (m.opfs) {\n      opfsMount = norm(m.opfs, '/'); mkdirp(opfsMount); mountSetOpfs(opfsMount);\n      // Hidden")
 open(p, 'wb').write(s.encode()); print('img ->', p)

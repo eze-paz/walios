@@ -26,6 +26,37 @@ const DSK_T = { DIR: 1, FILE: 2, META: 3, SYM: 4, DEL: 5, MOVE: 6, APPEND: 7 };
 // last pass win). Replayed from another kernel, the tail goes in before this kernel's own
 // unsaved tail, which is where the image will have it once this kernel's APPEND follows.
 let dsk = null;
+// A chat's kernel (m.diskPrefix: its folder, workspace-relative) sees only that folder as
+// /root, as the OPFS bridge's folder scope did: image paths are workspace paths under the
+// mount (the whole workspace), kernel paths are the chat's view. The home's dotfolders
+// (DSK_HOME) stay the workspace root's in every view. Entries outside the folder are kept
+// aside (dsk.hidden: image path -> {k:'d', m} | {k:'f'|'s', f}) so a move into the folder
+// still has its bytes and a compaction by this kernel keeps them.
+// m.diskWritable (multi-folder chats): the whole workspace is visible, but only changes
+// inside those folders are saved; others stay in this kernel's RAM (refused, reported).
+const DSK_HOME = ['.ssh'];
+const dskHomeRel = (r) => DSK_HOME.some((h) => r === h || r.startsWith(h + '/'));
+function dskRelOf(p) { return p === dsk.mount ? '' : p.startsWith(dsk.under) ? p.slice(dsk.under.length) : null; }
+function dskIn(ip) {   // image path -> this kernel's path, or null (outside its folder)
+  if (!dsk.prefix) return ip;
+  const r = dskRelOf(ip); if (r === null) return null;
+  if (dskHomeRel(r)) return ip;
+  const P = dsk.prefix;
+  if (r === P) return dsk.mount;
+  if (!r.startsWith(P + '/')) return null;
+  const k = r.slice(P.length + 1);
+  return dskHomeRel(k) ? null : dsk.under + k;   // <folder>/.ssh is shadowed by the home's
+}
+function dskOut(kp) {   // this kernel's path -> image path
+  if (!dsk.prefix) return kp;
+  const r = dskRelOf(kp); if (r === null || dskHomeRel(r)) return kp;
+  return dsk.under + dsk.prefix + (r ? '/' + r : '');
+}
+function dskMayWrite(ip) {
+  if (!dsk.writable) return true;
+  const r = dskRelOf(ip); if (r === null) return false;
+  return dsk.writable.some((w) => r === w || r.startsWith(w + '/'));
+}
 const dskCrcT = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 function dskCrc(u8, a, b) { let c = 0xffffffff; for (let i = a; i < b; i++) c = dskCrcT[(c ^ u8[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
 const dskObjIds = new WeakMap(); let dskObjSeq = 0;
@@ -45,7 +76,10 @@ function dskWriter() {
     f64(v) { need(8); dv.setFloat64(n, +v || 0, true); n += 8; },
     bytes(b) { W.u32(b.length); need(b.length); buf.set(b, n); n += b.length; },
     str(s) { const b = te.encode(s); W.u16(b.length); need(b.length); buf.set(b, n); n += b.length; },
-    begin(type, path) { need(8); start = n; n += 8; W.u8(type); W.str(path); },
+    // path: this kernel's path (raw: already an image path). ch / rm: image paths this writer
+    // changed / removed (the change report after a pass).
+    begin(type, path, raw) { const ip = raw ? path : dskOut(path); need(8); start = n; n += 8; W.u8(type); W.str(ip); (type === DSK_T.DEL ? W.rm : W.ch).add(ip); },
+    ch: new Set(), rm: new Set(), refused: [],
     end() { const len = n - start - 8; dv.setUint32(start, len, true); dv.setUint32(start + 4, dskCrc(buf, start + 8, n), true); W.count++; },
     out() { return buf.subarray(0, n); }, size() { return n; }, count: 0,
   };
@@ -84,16 +118,18 @@ function dskEmitFull(W, cur) {
 // never names a MOVE's source; only the top of each removed subtree).
 function dskDiff(cur, saved) {
   const W = dskWriter(), gone = new Set();
-  for (const p of saved.keys()) if (!cur.has(p)) gone.add(p);
+  const may = (p) => dskMayWrite(dskOut(p));   // multi-folder chats: a change outside its folders is refused
+  for (const p of saved.keys()) if (!cur.has(p)) { if (may(p)) gone.add(p); else W.refused.push(p); }
   const byOid = new Map(); for (const p of gone) { const e = saved.get(p); if (e.k === 'f') byOid.set(e.oid, p); }
   const moved = new Set();
   for (const [p, e] of cur) {
     const s = saved.get(p); if (s && s.sig === e.sig) continue;
+    if (!may(p)) { W.refused.push(p); continue; }
     if (e.k === 'd') { W.begin(DSK_T.DIR, p); dskMeta(W, dskDirMeta(p)); W.end(); continue; }
     if (e.k === 's') { W.begin(DSK_T.SYM, p); dskMeta(W, dskFileMeta(e.f)); W.str(String(e.f.sym)); W.end(); continue; }
     const from = !s ? byOid.get(e.oid) : null, fs0 = from ? saved.get(from) : null;
     if (fs0 && fs0.dv === e.dv && fs0.size === e.size && !moved.has(from)) {   // a rename: no data rewritten
-      moved.add(from); W.begin(DSK_T.MOVE, p); W.str(from); W.end();
+      moved.add(from); W.begin(DSK_T.MOVE, p); W.str(dskOut(from)); W.rm.add(dskOut(from)); W.end();
       W.begin(DSK_T.META, p); dskMeta(W, dskFileMeta(e.f)); W.end(); continue;
     }
     if (s && s.k === 'f' && s.oid === e.oid && s.dv === e.dv && s.size === e.size && s.mt === e.mt) {
@@ -118,6 +154,9 @@ function dskRmTree(p) {
   if (kids) for (const n of [...kids]) { const c = p === '/' ? '/' + n : p + '/' + n; if (!dskSkip(c)) dskRmTree(c); }
   if (p !== dsk.mount && !(dirs.get(p) && dirs.get(p).size)) rmEntry(p);
 }
+function dskClearView() {   // everything this kernel shows under the mount, but the home's dotfolders and the bridge
+  for (const n of [...(dirs.get(dsk.mount) || [])]) { const c = dsk.under + n; if (!dskSkip(c) && !(dsk.prefix && dskHomeRel(n))) { if (dirs.has(c)) dskRmTree(c); if (dirs.has(c)) rmEntry(c); else if (files.has(c)) rmEntry(c); } }
+}
 function dskPlace(p) {   // parent directories exist, nothing of another kind is in the way
   const par = p.slice(0, p.lastIndexOf('/')) || '/';
   if (files.has(par)) rmEntry(par);
@@ -140,17 +179,22 @@ function dskReplay(u8, from, to, mine) {
     if (len === 0 || at + 8 + len > to || dskCrc(u8, at + 8, at + 8 + len) !== crc) break;
     let q = at + 8;
     const type = u8[q++], pl = dv.getUint16(q, true); q += 2;
-    const p = td.decode(u8.subarray(q, q + pl)); q += pl;
+    const ip = td.decode(u8.subarray(q, q + pl)); q += pl;
     const rdMeta = () => { const m = { mode: dv.getUint32(q, true), uid: dv.getUint32(q + 4, true), gid: dv.getUint32(q + 8, true), mtime: dv.getFloat64(q + 12, true), ctime: dv.getFloat64(q + 20, true), atime: dv.getFloat64(q + 28, true), flags: dv.getUint32(q + 36, true) }; q += 40; return m; };
     const setF = (f, m) => { f.mode = m.mode; f.uid = m.uid; f.gid = m.gid; f.mtimeMs = m.mtime; f.ctimeMs = m.ctime; f.atimeMs = m.atime; if (m.flags) f.flags = m.flags; else delete f.flags; };
     at += 8 + len; n++;
-    if (!under(p) || dskSkip(p)) continue;   // never outside the mount, never into the bridge mount
+    if (!under(ip)) continue;   // never outside the mount
+    const p = dskIn(ip), H = dsk.hidden;   // p null: outside this kernel's folder (kept aside in H)
+    if (p !== null && dskSkip(p)) continue;   // never into the bridge mount
     if (type === DSK_T.DIR) {
-      const m = rdMeta(); if (files.has(p)) rmEntry(p); mkdirp(p); dirMeta.set(p, m);
+      const m = rdMeta();
+      if (p === null) { H.set(ip, { k: 'd', m }); continue; }
+      if (files.has(p)) rmEntry(p); mkdirp(p); dirMeta.set(p, m);
     } else if (type === DSK_T.FILE || type === DSK_T.SYM) {
       const m = rdMeta(); let data = null, sym;
       if (type === DSK_T.FILE) { const k = dv.getUint32(q, true); q += 4; data = u8.slice(q, q + k); q += k; }
       else { const tl = dv.getUint16(q, true); q += 2; sym = td.decode(u8.subarray(q, q + tl)); q += tl; }
+      if (p === null) { const f = data ? { data, size: data.length } : { data: new Uint8Array(0), size: 0, sym }; setF(f, m); H.set(ip, { k: data ? 'f' : 's', f }); continue; }
       const old = files.get(p);
       if (old && data && old.sym === undefined && !old.fnode && !old.dev && !old.sock && old.br === undefined) {
         // in place: a descriptor open on this file sees the new bytes
@@ -162,6 +206,7 @@ function dskReplay(u8, from, to, mine) {
       }
     } else if (type === DSK_T.APPEND) {
       const m = rdMeta(), k = dv.getUint32(q, true); q += 4; const add = u8.slice(q, q + k); q += k;
+      if (p === null) { const h = H.get(ip); if (h && h.k === 'f') { dskInsert(h.f, h.f.size, add); setF(h.f, m); } continue; }
       const f = files.get(p);
       if (f && f.sym === undefined && !f.fnode && !f.dev && !f.sock && f.br === undefined) {
         const pend = f.dskAO === true && f.dskBase !== undefined && f.size > f.dskBase ? f.size - f.dskBase : 0;
@@ -170,12 +215,25 @@ function dskReplay(u8, from, to, mine) {
         else { dskInsert(f, f.size, add); setF(f, m); if (f.dskAO === true) f.dskBase = f.size; }
       }
     } else if (type === DSK_T.META) {
-      const m = rdMeta(); const f = files.get(p); if (f) setF(f, m);
+      const m = rdMeta();
+      if (p === null) { const h = H.get(ip); if (h) { if (h.f) setF(h.f, m); else h.m = m; } continue; }
+      const f = files.get(p); if (f) setF(f, m);
     } else if (type === DSK_T.MOVE) {
       const sl = dv.getUint16(q, true); q += 2; const src = td.decode(u8.subarray(q, q + sl)); q += sl;
-      const f = files.get(src);
-      if (f && under(src)) { if (dirs.has(p)) dskRmTree(p); rmEntry(src); dskPlace(p); files.set(p, f); }
+      if (!under(src)) continue;
+      const ps = dskIn(src); let f = null;
+      if (ps === null) { const h = H.get(src); if (h && h.f) { f = h.f; H.delete(src); } }   // into this kernel's folder from outside it
+      else if (!dskSkip(ps)) { f = files.get(ps); if (f) rmEntry(ps); }
+      if (!f) continue;
+      if (p === null) H.set(ip, { k: f.sym !== undefined ? 's' : 'f', f });   // out of the folder
+      else { if (dirs.has(p)) dskRmTree(p); dskPlace(p); files.set(p, f); }
     } else if (type === DSK_T.DEL) {
+      if (p === null) {
+        for (const k of [...H.keys()]) if (k === ip || k.startsWith(ip + '/')) H.delete(k);
+        const r = dskRelOf(ip);   // the folder this kernel shows was inside what went: its view empties
+        if (dsk.prefix && r !== null && (r === '' || dsk.prefix === r || dsk.prefix.startsWith(r + '/'))) { dskClearView(); dirMeta.clear(); }
+        continue;
+      }
       if (dirs.has(p)) dskRmTree(p); else if (files.has(p)) rmEntry(p);
       for (const k of [...dirMeta.keys()]) if (k === p || k.startsWith(p + '/')) dirMeta.delete(k);
     } else { at -= 8 + len; n--; break; }
@@ -267,7 +325,7 @@ function dskPass(why, scan) {
       act.truncate(0); dskHeader(act, 1, true); act.flush(); gen = 1;
       dsk.end = DSK_HDR;
     } else if (!dsk.loaded || gen !== dsk.gen) {   // first load, or another kernel compacted: the whole image
-      if (dsk.loaded) for (const n of [...(dirs.get(dsk.mount) || [])]) { const c = dsk.mount + '/' + n; if (!dskSkip(c)) dskRmTree(c); }
+      if (dsk.loaded) { for (const n of [...(dirs.get(dsk.mount) || [])]) { const c = dsk.under + n; if (!dskSkip(c)) dskRmTree(c); } dsk.hidden.clear(); }
       const size = act.getSize(), u8 = new Uint8Array(size); act.read(u8, { at: 0 }); readB = size;
       const { at, n } = dskReplay(u8, DSK_HDR, size); theirs = n || 1;   // a reload always rescans
       if (at < size) { st.torn += size - at; act.truncate(at); act.flush(); post(`[host] disk image: dropped a torn tail (${size - at} bytes)\n`, 2); }
@@ -293,13 +351,21 @@ function dskPass(why, scan) {
     // The saved state is now the RAM tree: this pass's scan if nothing of theirs came in, else a
     // fresh one. (No local mutation can be pending unscanned here: a pass scans whenever the
     // mutation count moved, and the mount pass runs before anything exists.)
+    const saved0 = dsk.saved;
     if (theirs || !dsk.loaded) dsk.saved = dskScan(); else if (cur0) dsk.saved = cur0;
+    if (P && P.refused.length) {   // refused changes stay out of the saved state (it is the image's state)
+      for (const p of P.refused) { if (saved0.has(p)) dsk.saved.set(p, saved0.get(p)); else dsk.saved.delete(p); }
+      const fresh = P.refused.filter((p) => !dsk.refusedSeen.has(p)); for (const p of fresh) dsk.refusedSeen.add(p);
+      if (fresh.length) post(`[host] not saved: ${fresh.length} change${fresh.length > 1 ? 's' : ''} outside the folders this chat may write in (${fresh.slice(0, 3).map(dskOut).join(', ')}${fresh.length > 3 ? ', ...' : ''}); they stay in this session only\n`, 2);
+    }
     if (theirs || cur0 || !dsk.loaded) for (const e of dsk.saved.values()) if (e.k === 'f') { e.f.dskBase = e.size; e.f.dskAO = true; }   // appends from here on are tails
     dsk.lastDirty = dskDirty;   // after the replays, which count as mutations too
     dsk.loaded = true;
+    if (P && (P.ch.size || P.rm.size)) dskReport(P);
     const t3 = performance.now();
-    if (dsk.end > 16 * 1024 * 1024 && dsk.end > 3 * dskLiveBytes()) {   // compaction into the other file
-      const c0 = performance.now(), W = dskWriter(); dskEmitFull(W, dsk.saved);
+    // compaction into the other file (not by a multi-folder chat: its RAM holds refused changes)
+    if (!dsk.writable && dsk.end > 16 * 1024 * 1024 && dsk.end > 3 * dskLiveBytes()) {
+      const c0 = performance.now(), W = dskWriter(); dskEmitFull(W, dsk.saved); dskEmitHidden(W);
       oth.truncate(0); dskHeader(oth, 0, false); oth.write(W.out(), { at: DSK_HDR }); oth.flush();
       dskHeader(oth, dsk.gen + 1, true); oth.flush();
       dsk.gen++; dsk.name = actName === 'a.img' ? 'b.img' : 'a.img'; dsk.end = DSK_HDR + W.size();
@@ -315,12 +381,30 @@ function dskPass(why, scan) {
     return 5;
   }
 }
-function dskLiveBytes() { let n = 0; for (const e of dsk.saved.values()) n += (e.k === 'f' ? e.size : 0) + 64; return n; }
-async function dskMount(mount, store) {
+function dskLiveBytes() { let n = 0; for (const e of dsk.saved.values()) n += (e.k === 'f' ? e.size : 0) + 64; for (const h of dsk.hidden.values()) n += (h.k === 'f' ? h.f.size : 0) + 64; return n; }
+function dskEmitHidden(W) {   // what a chat's kernel keeps aside, as it is in the image
+  for (const [ip, h] of dsk.hidden) {
+    if (h.k === 'd') { W.begin(DSK_T.DIR, ip, true); dskMeta(W, h.m); W.end(); }
+    else if (h.k === 's') { W.begin(DSK_T.SYM, ip, true); dskMeta(W, dskFileMeta(h.f)); W.str(String(h.f.sym)); W.end(); }
+    else { W.begin(DSK_T.FILE, ip, true); dskMeta(W, dskFileMeta(h.f)); W.bytes(dskFileBytes(h.f)); W.end(); }
+  }
+}
+// Tell the host what this kernel changed (workspace-relative paths): the app's file list,
+// touched-file cards and cloud sync follow the image through it, as they did the bridge's reports.
+function dskReport(P) {
+  const rel = (ip) => dskRelOf(ip), MAX = 2000;
+  const ch = [...P.ch].map(rel).filter((r) => r !== null), rm = [...P.rm].map(rel).filter((r) => r !== null);
+  try { self.postMessage({ t: 'disk-changed', ch: ch.slice(0, MAX), rm: rm.slice(0, MAX), more: ch.length > MAX || rm.length > MAX }); } catch (_) {}
+}
+// o.prefix: the chat's folder (its /root); o.writable: the only folders whose changes are saved;
+// o.migrate: bring the workspace's plain OPFS files into a new image ({ skip: top-level names }).
+const dskNormRel = (r) => String(r || '').replace(/\\/g, '/').split('/').filter((s) => s && s !== '.').join('/');
+async function dskMount(mount, store, o = {}) {
   if (dsk) return;
   const t0 = performance.now();
   mkdirp(mount);
-  dsk = { mount, store, gen: 0, name: '', end: DSK_HDR, saved: new Map(), loaded: false, dead: false, q: Promise.resolve(), inflight: 0, hold: null, wanted: false, bc: null, lastDirty: -1, under: mount === '/' ? '/' : mount + '/', verify: !!self.__dskVerify,
+  const prefix = dskNormRel(o.prefix), writable = Array.isArray(o.writable) && o.writable.length ? o.writable.map(dskNormRel) : null;
+  dsk = { prefix, writable, hidden: new Map(), refusedSeen: new Set(), migrate: o.migrate || null, mount, store, gen: 0, name: '', end: DSK_HDR, saved: new Map(), loaded: false, dead: false, q: Promise.resolve(), inflight: 0, hold: null, wanted: false, bc: null, lastDirty: -1, under: mount === '/' ? '/' : mount + '/', verify: !!self.__dskVerify,
     st: { passes: 0, scans: 0, missed: 0, lastMissed: '', opens: 0, handoffs: 0, openMs: 0, scanMs: 0, readMs: 0, writeMs: 0, records: 0, compactions: 0, compactMs: 0, errors: 0, torn: 0, last: '', lastErr: '', loadMs: 0 } };
   if (!(self.navigator && navigator.storage && navigator.storage.getDirectory && navigator.locks)) {
     dsk.dead = true; post(`[host] no OPFS / Web Locks here: ${mount} is RAM-only\n`, 2); return;
@@ -328,7 +412,117 @@ async function dskMount(mount, store) {
   mountAdd({ path: mount, type: 'disk', source: store, fstype: 'ext4', opts: 'rw' });
   await dskSync('mount');
   dsk.st.loadMs = performance.now() - t0;
-  if (!dsk.loaded) { dsk.dead = true; post(`[host] disk image unavailable: ${mount} is RAM-only\n`, 2); }
+  if (!dsk.loaded) { dsk.dead = true; post(`[host] disk image unavailable: ${mount} is RAM-only\n`, 2); return; }
+  if (dsk.migrate) await dskMigrate(dsk.migrate);
+}
+// ---- migration: the workspace's plain OPFS files into a new image ----
+// Before the image, /root was plain OPFS (the bridge), with modes, mtimes, owners and symlink
+// marks in IndexedDB (walios-fsmeta). The first kernel that mounts an image with no
+// 'migrated.json' beside it appends every workspace file as image records, inside the image
+// lock, then writes the marker. Originals stay where they are (nothing is deleted).
+//  - 'migrating' is written first: an image with records but neither marker predates the
+//    migration (a test profile) and is left alone; a 'migrating' without 'migrated.json' is a
+//    migration that stopped half way, and runs again (records only overwrite).
+//  - A workspace over DSK_MIG_MAX bytes is not migrated: 'legacy.json' tells the host to keep
+//    the bridge for /root in this browser.
+const DSK_MIG_MAX = 1024 * 1024 * 1024, DSK_BS = '';
+const DSK_MT = '\u0000mt:', DSK_IN = '\u0000in:', DSK_OW = '\u0000ow:';
+function dskLegacyMeta() {   // { modes, mt, ow } from the bridge's IndexedDB, or empty maps
+  const out = { modes: new Map(), mt: new Map(), ow: new Map() };
+  if (typeof indexedDB === 'undefined') return Promise.resolve(out);
+  return new Promise((resolve) => {
+    let req, done = false; const fin = () => { if (!done) { done = true; resolve(out); } };
+    setTimeout(fin, 8000);
+    try { req = indexedDB.open('walios-fsmeta', 1); } catch (_) { return fin(); }
+    req.onupgradeneeded = () => { try { req.result.createObjectStore('modes'); } catch (_) {} };   // as the bridge makes it
+    req.onerror = fin;
+    req.onsuccess = () => {
+      const db = req.result; let tx;
+      try { tx = db.transaction('modes', 'readonly'); } catch (_) { db.close(); return fin(); }
+      const st = tx.objectStore('modes'), rk = st.getAllKeys(), rv = st.getAll();
+      tx.oncomplete = () => {
+        const ks = rk.result || [], vs = rv.result || [];
+        for (let i = 0; i < ks.length; i++) {
+          const k = ks[i]; if (typeof k !== 'string') continue;
+          if (k.startsWith(DSK_MT)) { if (Array.isArray(vs[i])) out.mt.set(k.slice(DSK_MT.length), vs[i]); }
+          else if (k.startsWith(DSK_OW)) { if (Array.isArray(vs[i])) out.ow.set(k.slice(DSK_OW.length), vs[i]); }
+          else if (!k.startsWith(DSK_IN)) out.modes.set(k, vs[i] | 0);
+        }
+        db.close(); fin();
+      };
+      tx.onerror = tx.onabort = () => { db.close(); fin(); };
+    };
+  });
+}
+async function dskMarker(dir, name, body) {
+  if (body === undefined) { try { const f = await (await dir.getFileHandle(name)).getFile(); return await f.text(); } catch (_) { return null; } }
+  const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(body); await w.close();
+}
+async function dskMigrate(o) {
+  const skip = new Set(['sandpie', dsk.store, ...(o.skip || [])]);
+  dsk.inflight++;   // the lock stays here for the whole walk
+  const job = async () => {
+    await dskAcquire();
+    const root = await navigator.storage.getDirectory(), sd = await root.getDirectoryHandle(dsk.store, { create: true });
+    if (await dskMarker(sd, 'migrated.json') !== null || await dskMarker(sd, 'legacy.json') !== null) return;
+    dskPass('migrate-check', 'dirty');   // the image as it is now
+    const rerun = await dskMarker(sd, 'migrating') !== null;
+    if (!rerun && dsk.end > DSK_HDR) { await dskMarker(sd, 'migrated.json', JSON.stringify({ at: Date.now(), skipped: 'the image already had entries' })); return; }
+    // what is there: [opfs rel, handle, kind]
+    const list = [], stack = [['', root]];
+    let total = 0;
+    while (stack.length) {
+      const [rel, dh] = stack.pop();
+      for await (const [name, h] of dh.entries()) {
+        if (!rel && skip.has(name)) continue;
+        if (name.startsWith('.walios-mv-')) continue;   // a bridge rename's leftover
+        const r = rel ? rel + '/' + name : name;
+        if (h.kind === 'directory') { list.push([r, h, 'd']); stack.push([r, h]); }
+        else { let size = 0; try { size = (await h.getFile()).size; } catch (_) {} total += size; list.push([r, h, 'f']); }
+      }
+    }
+    if (total > (o.max || DSK_MIG_MAX)) {
+      await dskMarker(sd, 'legacy.json', JSON.stringify({ at: Date.now(), bytes: total, entries: list.length }));
+      post(`[host] the workspace (${(total / 1048576).toFixed(0)} MB) is too large for the disk image; /root stays on the OPFS bridge in this browser\n`, 2);
+      dsk.dead = true; return;
+    }
+    await dskMarker(sd, 'migrating', String(Date.now()));
+    const meta = await dskLegacyMeta();
+    const hs = dsk.hold, act = dskGen(hs.hb) > dskGen(hs.ha) ? hs.hb : hs.ha;
+    if (!dskGen(act)) { act.truncate(0); dskHeader(act, 1, true); act.flush(); }
+    let at = act.getSize(), W = dskWriter(), files = 0, bytes = 0;
+    const failed = [], now = Date.now();
+    const flush = () => { if (!W.count) return; const recs = W.out(); act.write(recs, { at }); act.flush(); at += recs.length; W = dskWriter(); };
+    const ip = (r) => dsk.under + r.split(DSK_BS).join('\\');
+    const own = (r) => { const v = meta.ow.get(r); return v ? [v[0] >>> 0, v[1] >>> 0] : [0, 0]; };
+    list.sort((a, b) => (a[0] < b[0] ? -1 : 1));   // parents first
+    for (const [r, h, kind] of list) {
+      const [uid, gid] = own(r), mode = meta.modes.get(r);
+      if (kind === 'd') { W.begin(DSK_T.DIR, ip(r), true); dskMeta(W, { mode: mode !== undefined ? mode & 0o7777 : 0o755, uid, gid, mtime: now, ctime: now, atime: now, flags: 0 }); W.end(); continue; }
+      let file = null;
+      for (let i = 0; i < 3 && !file; i++) { try { file = await h.getFile(); } catch (_) { await new Promise((res) => setTimeout(res, 200)); } }
+      let data = null; if (file) { try { data = new Uint8Array(await file.arrayBuffer()); } catch (_) {} }
+      if (!data) { failed.push(r); continue; }
+      const mt = meta.mt.get(r), mtime = mt && mt[1] === file.lastModified ? mt[0] : file.lastModified;
+      if (mode !== undefined && (mode & 0o170000) === 0o120000) {   // a symlink: the file holds its target
+        W.begin(DSK_T.SYM, ip(r), true); dskMeta(W, { mode: mode & 0o177777, uid, gid, mtime, ctime: mtime, atime: mtime, flags: 0 }); W.str(td.decode(data)); W.end();
+      } else {
+        W.begin(DSK_T.FILE, ip(r), true); dskMeta(W, { mode: 0o100000 | (mode !== undefined ? mode & 0o7777 : 0o644), uid, gid, mtime, ctime: mtime, atime: mtime, flags: 0 }); W.bytes(data); W.end();
+      }
+      files++; bytes += data.length;
+      if (W.size() > 32 * 1024 * 1024) flush();
+    }
+    flush();
+    dskPass('migrate', 'dirty');   // takes the new records in as another kernel's
+    await dskMarker(sd, 'migrated.json', JSON.stringify({ at: Date.now(), files, bytes, failed }));
+    try { await sd.removeEntry('migrating'); } catch (_) {}
+    post(`[host] workspace moved into the disk image: ${files} files, ${(bytes / 1048576).toFixed(1)} MB${failed.length ? `; ${failed.length} could not be read and stay only as plain OPFS files (${failed.slice(0, 3).join(', ')})` : ''}\n`, 2);
+    try { self.postMessage({ t: 'disk-migrated', files, bytes, failed }); } catch (_) {}
+  };
+  const p = dsk.q.then(job, job); dsk.q = p.catch(() => {});
+  try { await p; }
+  catch (e) { dsk.st.errors++; dsk.st.lastErr = String(e && e.message || e); post('[host] disk image migration failed: ' + dsk.st.lastErr + '\n', 2); }
+  finally { dsk.inflight--; if (dsk.wanted && !dsk.inflight) dskRelease(); }
 }
 function dskStatText() {
   if (!dsk) return 'none\n';
@@ -341,11 +535,50 @@ async function dskFsop(m) {
   const reply = (o) => { try { self.postMessage(Object.assign({ t: 'fsop-r', id: m.id }, o)); } catch (_) {} };
   try {
     if (m.opfs) { opfsMount = norm(m.opfs, '/'); mkdirp(opfsMount); mountSetOpfs(opfsMount); }
-    if (m.disk && !dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image');
+    if (m.disk && !dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate });
+    if (m.op === 'state') {   // the host's start-up check: is /root the image here (after any migration)?
+      if (!dsk) return reply({ ok: true, image: false });
+      let legacy = null, mig = null;
+      try { const sd = await (await navigator.storage.getDirectory()).getDirectoryHandle(dsk.store, { create: true }); legacy = await dskMarker(sd, 'legacy.json'); mig = await dskMarker(sd, 'migrated.json'); } catch (_) {}
+      return reply({ ok: true, image: !dsk.dead && !legacy, legacy: legacy ? JSON.parse(legacy) : null, migrated: mig ? JSON.parse(mig) : null });
+    }
     if (!dsk || dsk.dead) return reply({ ok: false, error: 'EIO: no disk image' });
     await dskSync('fsop-read');
+    const onImg = (q) => (q === dsk.mount || q.startsWith(dsk.under)) && !dskSkip(q);
     const p = norm(String(m.path || ''), '/');
-    if (!(p === dsk.mount || p.startsWith(dsk.mount + '/')) || dskSkip(p)) return reply({ ok: false, error: 'EXDEV: not on the disk image' });
+    if (!onImg(p)) return reply({ ok: false, error: 'EXDEV: not on the disk image' });
+    if (m.op === 'walk') {   // everything under p: [{ path (relative to p), type, size, mtime }]
+      if (!dirs.has(p)) return reply({ ok: false, error: files.has(p) ? 'ENOTDIR' : 'ENOENT' });
+      const out = [], stack = [p], MAX = 500000;
+      while (stack.length && out.length < MAX) {
+        const d = stack.pop();
+        for (const n of dirs.get(d) || []) {
+          const c = d === '/' ? '/' + n : d + '/' + n; if (dskSkip(c)) continue;
+          const f = files.get(c), r = c.slice(p.length + 1);
+          if (dirs.has(c)) { out.push({ path: r, type: 'dir', size: 0, mtime: dirMtimes.get(c) || 0 }); stack.push(c); }
+          else if (f) out.push({ path: r, type: f.sym !== undefined ? 'link' : 'file', size: f.size, mtime: f.mtimeMs });
+        }
+      }
+      return reply({ ok: true, entries: out, more: stack.length > 0 });
+    }
+    if (m.op === 'mv') {   // rename a file or a folder within the image
+      const to = norm(String(m.to || ''), '/');
+      if (!onImg(to) || to === dsk.mount || p === dsk.mount) return reply({ ok: false, error: 'EXDEV: not on the disk image' });
+      if (!files.has(p) && !dirs.has(p)) return reply({ ok: false, error: 'ENOENT' });
+      if (to === p) return reply({ ok: true });
+      if (to.startsWith(p + '/')) return reply({ ok: false, error: 'EINVAL: into itself' });
+      if (files.has(to) || dirs.has(to)) { if (!m.overwrite) return reply({ ok: false, error: 'EEXIST' }); if (dirs.has(to)) dskRmTree(to); if (dirs.has(to)) rmEntry(to); else if (files.has(to)) rmEntry(to); }
+      if (files.has(p)) { const f = files.get(p); rmEntry(p); dskPlace(to); files.set(to, f); }
+      else {
+        const moves = [], ds = [], stack = [p];
+        while (stack.length) { const d = stack.pop(); ds.push(d); for (const n of dirs.get(d) || []) { const c = d + '/' + n; if (dirs.has(c)) stack.push(c); else if (files.has(c)) moves.push(c); } }
+        for (const d of ds) { const nd = to + d.slice(p.length); mkdirp(nd); if (dirModes.has(d)) dirModes.set(nd, dirModes.get(d)); if (dirOwners.has(d)) dirOwners.set(nd, dirOwners.get(d)); if (dirMtimes.has(d)) dirMtimes.set(nd, dirMtimes.get(d)); }
+        for (const c of moves) { const f = files.get(c), nc = to + c.slice(p.length); rmEntry(c); dskPlace(nc); files.set(nc, f); }
+        dskRmTree(p); if (dirs.has(p)) rmEntry(p);
+      }
+      await dskSync('fsop-mv');
+      return reply({ ok: true });
+    }
     if (m.op === 'stat') {
       if (dirs.has(p)) return reply({ ok: true, type: 'dir', size: 0, mtime: dirMtimes.get(p) || 0 });
       const f = files.get(p); if (!f) return reply({ ok: false, error: 'ENOENT' });
@@ -359,21 +592,29 @@ async function dskFsop(m) {
       let f = files.get(p), hops = 0;
       while (f && f.sym !== undefined && hops++ < 8) { const t = norm(f.sym, p.slice(0, p.lastIndexOf('/')) || '/'); f = files.get(t); }
       if (!f) return reply({ ok: false, error: dirs.has(p) ? 'EISDIR' : 'ENOENT' });
-      const b = dskFileBytes(f).slice(); return reply({ ok: true, data: b.buffer, size: f.size, mtime: f.mtimeMs });
+      const all = dskFileBytes(f), a = Math.max(0, Math.min(all.length, +m.offset || 0)), e = m.length === undefined ? all.length : Math.min(all.length, a + Math.max(0, +m.length || 0));
+      const b = all.slice(a, e); return reply({ ok: true, data: b.buffer, size: f.size, mtime: f.mtimeMs });
     }
     if (m.op === 'write' || m.op === 'append') {
       if (dirs.has(p)) return reply({ ok: false, error: 'EISDIR' });
+      if (p === dsk.mount) return reply({ ok: false, error: 'EISDIR' });
       const u = new Uint8Array(m.data || new ArrayBuffer(0));
       const f = files.get(p);
-      if (f && f.sym === undefined && f.br === undefined) {
+      if (f && f.sym === undefined && f.br === undefined && !f.fnode && !f.dev && !f.sock) {
         if (m.op === 'write') { truncFile(f, 0); }
         fileWrite(f, m.op === 'append' ? f.size : 0, u);
-      } else { addFile(p, u.slice(), m.mode || 0o100644); }
+      } else { if (f) rmEntry(p); dskPlace(p); addFile(p, u.slice(), m.mode || 0o100644); }
+      const g = files.get(p); if (m.mtime) { g.mtimeMs = +m.mtime; g.dv = (g.dv | 0) + 1; dskDirty++; }
       await dskSync('fsop-write');
-      return reply({ ok: true, size: files.get(p).size });
+      return reply({ ok: true, size: g.size, mtime: g.mtimeMs });
     }
     if (m.op === 'mkdir') { if (files.has(p)) return reply({ ok: false, error: 'EEXIST' }); mkdirp(p); await dskSync('fsop-mkdir'); return reply({ ok: true }); }
-    if (m.op === 'rm') { if (!files.has(p) && !dirs.has(p)) return reply({ ok: false, error: 'ENOENT' }); if (dirs.has(p)) dskRmTree(p); else rmEntry(p); await dskSync('fsop-rm'); return reply({ ok: true }); }
+    if (m.op === 'rm') {
+      if (p === dsk.mount) return reply({ ok: false, error: 'EPERM: the workspace itself' });
+      if (!files.has(p) && !dirs.has(p)) return reply({ ok: false, error: 'ENOENT' });
+      if (dirs.has(p)) { if (!m.recursive && (dirs.get(p) || new Set()).size) return reply({ ok: false, error: 'ENOTEMPTY' }); dskRmTree(p); if (dirs.has(p)) rmEntry(p); } else rmEntry(p);
+      await dskSync('fsop-rm'); return reply({ ok: true });
+    }
     return reply({ ok: false, error: 'EINVAL: op' });
   } catch (e) { reply({ ok: false, error: String(e && e.message || e) }); }
 }
