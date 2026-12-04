@@ -4194,6 +4194,7 @@ class Process {
     if (h.pty !== undefined) { const p = ptys.get(h.pty); return h.master ? p.toMaster.length > 0 : (p.toSlave.length > 0 || !!p.slaveEof); }
     if (h.tfd) { this.pollTfd(h.tfd); return h.tfd.count > 0; }
     if (h.fusedev) return h.fusedev.q.length > 0 || h.fusedev.ended;
+    if (h.ep) return this.epollPeek(h.ep);                // epoll fd: readable when epoll_wait would report
     if (h.sock && h.sock.icmp) { const pg = h.sock.ping;
       if (pg && pg.status === null) { const pk = initWisp().call(initWisp().OP.PINGPOLL, pg.id, 0, 0);
         if (pk.res === 0) pg.status = 0; else if (pk.res !== -11) pg.status = pk.res; }
@@ -4201,17 +4202,53 @@ class Process {
     if (h.sock && h.sock.id) { const pk = initWisp().call(initWisp().OP.POLL, h.sock.id, 0, 0); return pk.res !== 0; }
     return true;
   }
+  // An fd whose readiness never changes here: regular and /proc files, directories.
+  fdStatic(h) { return !!h && !(h.std === 0 || h.fifo || h.spair || h.sock || h.pty !== undefined || h.tfd || h.fusedev || h.ep); }
+  // The events one epoll item reports now; `commit` records what EPOLLET/EPOLLONESHOT consumed.
+  epollItem(fd, it, commit) {
+    let re = 0;
+    if (!this.fds.has(fd)) re |= 0x10;                                   // EPOLLHUP for a closed fd
+    else { if ((it.events & 1) && this.selectReady(fd, false)) re |= 1;  // EPOLLIN
+           if (it.events & 4) re |= 4; }                                 // EPOLLOUT: always writable here
+    // EPOLLET: a static fd and EPOLLOUT (always writable) are reported once, not on every wait.
+    // Level reporting spun libmount's monitor (glib's GUnixMountMonitor): it drains
+    // /proc/self/mountinfo with `while (epoll_wait(fd, ev, 1, 0) > 0)`, so thunar and xfdesktop's
+    // icons never started. Fifos/sockets/ptys keep level reporting (an ET reader drains to EAGAIN).
+    if (it.events & 0x80000000) {
+      const edge = this.fdStatic(this.fds.get(fd)) ? re : (re & 4), fresh = edge & ~(it.etSeen || 0);
+      if (commit) it.etSeen = edge;
+      if (edge && !fresh) re &= ~edge;
+    }
+    if (it.events & 0x40000000) { if (it.fired) re = 0; else if (re && commit) it.fired = true; } // EPOLLONESHOT: off until EPOLL_CTL_MOD
+    return re;
+  }
   epollEval(ep, evp, maxev) { // write ready epoll_events (x86_64 PACKED layout: events u32 @0, data u64 @4, stride 12)
     this.refresh(); let n = 0;
     for (const [fd, it] of ep) {
       if (n >= maxev) break;
-      let re = 0;
-      if (!this.fds.has(fd)) re |= 0x10;                                   // EPOLLHUP for a closed fd
-      else { if ((it.events & 1) && this.selectReady(fd, false)) re |= 1;  // EPOLLIN
-             if (it.events & 4) re |= 4; }                                 // EPOLLOUT: always writable here
+      const re = this.epollItem(fd, it, true);
       if (re) { this.i32(evp + n * 12, re); this.i64(evp + n * 12 + 4, it.data); n++; }
     }
     return n;
+  }
+  // poll()/select() on an epoll fd: readable when epoll_wait would report something. It was
+  // "always ready": glib polls libmount's monitor fd (mountinfo + an inotify fd) at default
+  // priority, so the main loop spun and starved GTK's redraws (thunar mapped a window and never
+  // painted it). `wait` (poll's wait lists) gets the waiters of nested fds that are not ready.
+  epollPeek(ep, wait) {
+    let ready = false;
+    for (const [fd, it] of ep) {
+      if (this.epollItem(fd, it, false)) { ready = true; continue; }
+      const h = wait && (it.events & 1) && this.fds.get(fd); if (!h) continue;
+      if (h.std === 0) wait.stdin = true;
+      else if (h.fifo) wait.fifos.push(h.fifo);
+      else if (h.spair) wait.fifos.push(h.spair.rd);
+      else if (h.tfd) wait.ptys.push(h.tfd.waiters);
+      else if (h.pty !== undefined) { const p = ptys.get(h.pty); if (p) wait.ptys.push(h.master ? p.masterWaiters : p.slaveWaiters); }
+      else if (h.fusedev) wait.fifos.push(h.fusedev);
+      else if (h.sock || h.ep) wait.sock = true;                       // ticker
+    }
+    return ready;
   }
   selectParse(name, a) { // shared select/pselect6 decode: fd lists + timeout ms (-1 = infinite)
     this.refresh();
@@ -4626,7 +4663,8 @@ class Process {
     if ((flags & 3) || (flags & (O_CREAT | O_TRUNC))) pyTreeTouch(path2);
     if (path2 === '/proc/self/exe') { const g = this.allocFd(); this.fds.set(g, { exe: true, cloexec: ce }); return BigInt(g); }
     opfsFault(path2);
-    if (path2 === '/dev/ptmx') { const id = newPty(); const g = this.allocFd(); this.fds.set(g, { pty: id, master: true, cloexec: ce }); return BigInt(g); }
+    // O_NONBLOCK honoured: vte opens the master non-blocking and reads it from GTK's main loop
+    if (path2 === '/dev/ptmx') { const id = newPty(); const g = this.allocFd(); this.fds.set(g, { pty: id, master: true, cloexec: ce, nonblock: !!(flags & 0o4000) }); return BigInt(g); }
     if (path2 === '/dev/null') { const g = this.allocFd(); this.fds.set(g, { devnull: true, cloexec: ce }); return BigInt(g); }
     // /dev/fuse: each open is a new FUSE connection, handed to mount(2) as fd=N (see FUSE)
     if (path2 === '/dev/fuse') { const g = this.allocFd(); this.fds.set(g, { fusedev: new FuseConn(), cloexec: ce, nonblock: !!(flags & 0o4000) }); return BigInt(g); }
@@ -4831,6 +4869,9 @@ class Process {
           if (!q.length) {
             if (!h.master && p.slaveEof) { p.slaveEof--; return 0n; } // ^D on an empty line = EOF
             return S.sigDelivered ? err(E.INTR) : err(E.AGAIN); } // ^C at this boundary reads as EINTR
+          // TIOCPKT (vte): every master read starts with a status byte; 0 = plain data follows
+          if (h.master && p.pkt) { if (a[2] < 2) return err(E.INVAL); const k = Math.min(q.length, a[2] - 1);
+            S.wbytes(a[1], Uint8Array.from([0, ...q.splice(0, k)])); return BigInt(k + 1); }
           const k = Math.min(q.length, a[2]); S.wbytes(a[1], Uint8Array.from(q.splice(0, k))); return BigInt(k); }
         if (h.sock && h.sock.udp && h.sock.lq && (h.sock.lq.pkts.length || !h.sock.wispUsed)) { const d = h.sock.lq.pkts.shift(); if (!d) return err(E.AGAIN);
           const k = Math.min(d.data.length, a[2]); S.wbytes(a[1], d.data.subarray(0, k)); return BigInt(k); }
@@ -4967,6 +5008,8 @@ class Process {
         // An open RAM file: stat THE FILE, not its path -- renamed or unlinked since, the path
         // names something else or nothing (an unlinked file reports st_nlink 0).
         if (h.file && !h.dir && h.file.br === undefined && !isProcPath(h.path || '')) { S.putStat(a[1], fileStatObj(h.file)); return 0n; }
+        // no path: an anonymous inode (eventfd, epoll, timerfd, inotify, signalfd) -- Linux says mode 0600, no type
+        if (typeof h.path !== 'string') { S.putStat(a[1], { size: 0, mode: 0o600 }); return 0n; }
         return S.statPath(h.path, a[1]); }
       case 'stat': case 'lstat': { const p = S.atPath(-100, S.cstr(a[0])); let m;
         if (p === '/dev/ptmx') { S.putStat(a[1], ptyStatObj(0, true)); return 0n; }
@@ -5526,9 +5569,13 @@ class Process {
             case 0x80045430: S.i32(a[2], h.pty); return 0n;
             case 0x40045431: return 0n;
             case 0x540e: S.ctty = h.pty; return 0n;
+            case 0x5420: if (h.master) p.pkt = S.r32(a[2]) !== 0; return 0n;   // TIOCPKT (packet mode on the master)
             case 0x540f: S.i32(a[2], p.pgrp || S.pid); return 0n;
             case 0x5410: p.pgrp = S.r32(a[2]); return 0n;
-            case 0x40045441: { const p2 = ptys.get(h.pty); if (p2) p2.fg = S; const g = S.allocFd(); S.fds.set(g, { pty: h.pty, master: false }); return BigInt(g); }
+            // TIOCGPTPEER: Linux's value is _IO('T', 0x41) = 0x5441 (vte asks with that; the arg is
+            // the open flags: O_CLOEXEC 0x80000, O_NONBLOCK 0x800); 0x40045441 kept for older callers
+            case 0x5441: case 0x40045441: { const p2 = ptys.get(h.pty); if (p2) p2.fg = S; const fl = Number(BigInt.asUintN(32, BigInt(a[2] || 0)));
+              const g = S.allocFd(); S.fds.set(g, { pty: h.pty, master: false, cloexec: req === 0x5441 && !!(fl & 0x80000), nonblock: req === 0x5441 && !!(fl & 0x800) }); return BigInt(g); }
             default: return 0n;
           } }
         if (h.sock && h.sock.serial) { const sk = h.sock, br = initWisp();
@@ -5875,6 +5922,10 @@ class Process {
       case 'getrlimit': { const res = a[0] | 0, v = res === 7 ? 1024n : 0x800000n; S.i64(a[1], v); S.i64(a[1] + 8, v); return 0n; }
       case 'setrlimit': return 0n;
       case 'close_range': { const first = a[0] >>> 0, last = a[1] >>> 0;  // close only the OPEN fds in range (O(open), not O(range))
+        // CLOSE_RANGE_CLOEXEC (4): only mark them close-on-exec (vte's spawn child: it then dup2s
+        // the pty onto 0-2; closing here took the pty away -> TIOCSCTTY EBADF -> abort).
+        // CLOSE_RANGE_UNSHARE (2): the fd table is already this process's own.
+        if ((a[2] >>> 0) & 4) { for (const [fd, h] of S.fds) if (fd >= first && fd <= last && h) h.cloexec = true; return 0n; }
         for (const fd of [...S.fds.keys()]) if (fd >= first && fd <= last) S.sys('close', [fd]); return 0n; }
       // the kernel's rusage = long[18] (two timevals as long pairs, then 14 counters); musl
       // converts the ILP32 one into its 64-bit-time struct
@@ -6425,6 +6476,8 @@ class Process {
         else if (h && h.pty !== undefined) { const p = ptys.get(h.pty); const q = h.master ? p.toMaster : p.toSlave; const rdy = q.length || (!h.master && p.slaveEof); if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitPtys.push(h.master ? p.masterWaiters : p.slaveWaiters); }
         else if (h && h.tfd) { S.pollTfd(h.tfd); if ((ev & 1) && h.tfd.count > 0) re |= 1; if (!h.tfd.count) waitPtys.push(h.tfd.waiters); }
         else if (h && h.fusedev) { const c = h.fusedev, rdy = c.q.length || c.ended; if ((ev & 1) && rdy) re |= 1; if (c.ended) re |= 8; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(c); }   // POLLERR once unmounted (libfuse's fuse_kern_unmount asks)
+        else if (h && h.ep) { const w = { fifos: waitFifos, ptys: waitPtys, stdin: false, sock: false };   // epoll fd: see epollPeek
+          if ((ev & 1) && S.epollPeek(h.ep, w)) re |= 1; if (ev & 4) re |= 4; if (w.stdin) waitStdin = true; if (w.sock) waitSock = true; }
         else if (fd < 0) re = 0; else if (!h) re = 0x20; else re = ev & 5;
         S.dv.setInt16(a[0] + i * 8 + 6, re, true); if (re) ready++;
       }
