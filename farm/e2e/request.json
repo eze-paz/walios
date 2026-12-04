@@ -5,7 +5,7 @@
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
     "shards": 12,
-    "note": "A/B #6: main kernel (316caf9) vs main bd2122e (hybrid + fork placement fix)",
+    "note": "A/B #7: main kernel (316caf9) vs hybrid/cold-first (copy on 2nd run)",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",
