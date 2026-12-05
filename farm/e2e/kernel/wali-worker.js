@@ -1037,6 +1037,111 @@ async function dskMigrate(o) {
   catch (e) { dsk.st.errors++; dsk.st.lastErr = String(e && e.message || e); post('[host] disk image migration failed: ' + dsk.st.lastErr + '\n', 2); }
   finally { dsk.inflight--; if (dsk.wanted && !dsk.inflight) dskRelease(); }
 }
+// ---- the way back: the image's workspace into plain OPFS again ----
+// The rollback of the disk image (the host's fsop 'export'): plain OPFS becomes what the image
+// holds -- every file, directory and symlink written as the OPFS bridge keeps them (a symlink
+// is a small file holding its target; modes, mtimes and owners in walios-fsmeta), and what the
+// image no longer has (deleted since the migration) removed. Then the image is emptied and
+// 'legacy.json' says why, so the host keeps the bridge for /root and a later image-enabled
+// start migrates afresh. Runs inside the image lock; the host does it before any chat kernel.
+async function dskExport(o) {
+  const skip = new Set(['sandpie', dsk.store, ...(o.skip || [])]);
+  dsk.inflight++;
+  let out = null;
+  const job = async () => {
+    await dskAcquire();
+    dskPass('export', 'dirty');   // every kernel's last writes are in this kernel's view
+    const root = await navigator.storage.getDirectory(), sd = await root.getDirectoryHandle(dsk.store, { create: true });
+    // what the image holds, workspace-relative: [rel, 'd' | 'f' | 's', meta, file]
+    const want = [], wantSet = new Set(), stack = [dsk.mount];
+    while (stack.length) {
+      const p = stack.pop(), kids = dirs.get(p); if (!kids) continue;
+      for (const name of kids) {
+        const c = p === '/' ? '/' + name : p + '/' + name, r = dskRelOf(c);
+        if (r === null || dskSkip(c) || skip.has(r.split('/')[0])) continue;
+        const or = r.split('\\').join(DSK_BS);   // OPFS refuses '\' (opfs-worker S)
+        if (dirs.has(c)) { want.push([or, 'd', dskDirMeta(c)]); wantSet.add(or); stack.push(c); continue; }
+        const f = files.get(c); if (!f || f.fnode || f.dev || f.sock || f.br !== undefined) continue;
+        want.push([or, f.sym !== undefined ? 's' : 'f', dskFileMeta(f), f]); wantSet.add(or);
+      }
+    }
+    want.sort((a, b) => (a[0] < b[0] ? -1 : 1));   // parents first
+    // plain OPFS: remove what the image no longer has
+    let removed = 0;
+    const walk = [['', root]];
+    while (walk.length) {
+      const [rel, dh] = walk.pop(); const gone = [];
+      for await (const [name, h] of dh.entries()) {
+        if (!rel && skip.has(name)) continue;
+        const r = rel ? rel + '/' + name : name;
+        if (!wantSet.has(r)) gone.push(name);
+        else if (h.kind === 'directory') walk.push([r, h]);
+      }
+      for (const n of gone) { try { await dh.removeEntry(n, { recursive: true }); removed++; } catch (_) {} }
+    }
+    // write the image's entries; their metadata as the bridge records it
+    const dirH = new Map([['', root]]);
+    const dirOf = async (r) => {
+      if (dirH.has(r)) return dirH.get(r);
+      const i = r.lastIndexOf('/'), par = await dirOf(i < 0 ? '' : r.slice(0, i));
+      const h = await par.getDirectoryHandle(i < 0 ? r : r.slice(i + 1), { create: true }); dirH.set(r, h); return h;
+    };
+    const rec = [];   // [key, value | undefined (delete)]
+    let nf = 0, bytes = 0; const failed = [];
+    for (const [r, k, m, f] of want) {
+      try {
+        if (k === 'd') {
+          await dirOf(r);
+          rec.push([r, (m.mode & 0o7777) !== 0o755 ? m.mode & 0o7777 : undefined]);
+        } else {
+          const i = r.lastIndexOf('/'), dh = await dirOf(i < 0 ? '' : r.slice(0, i));
+          const fh = await dh.getFileHandle(i < 0 ? r : r.slice(i + 1), { create: true });
+          const data = k === 's' ? te.encode(String(f.sym)) : dskFileBytes(f);
+          const w = await fh.createWritable(); await w.write(data); await w.close();
+          const lm = (await fh.getFile()).lastModified;
+          rec.push([r, k === 's' ? ((m.mode & 0o7777) | 0o120000) : ((m.mode & 0o7777) !== 0o644 ? m.mode & 0o7777 : undefined)]);
+          rec.push([DSK_MT + r, [m.mtime, lm]]);
+          nf++; bytes += data.length;
+        }
+        rec.push([DSK_OW + r, (m.uid || m.gid) ? [m.uid >>> 0, m.gid >>> 0] : undefined]);
+      } catch (e) { failed.push(r); }
+    }
+    // walios-fsmeta: drop the old records of the exported part, then write the new ones
+    await new Promise((resolve) => {
+      let req; const fin = () => resolve();
+      try { req = indexedDB.open('walios-fsmeta', 1); } catch (_) { return fin(); }
+      req.onupgradeneeded = () => { try { req.result.createObjectStore('modes'); } catch (_) {} };
+      req.onerror = fin;
+      req.onsuccess = () => {
+        const db = req.result; let tx;
+        try { tx = db.transaction('modes', 'readwrite'); } catch (_) { db.close(); return fin(); }
+        const st = tx.objectStore('modes'), kq = st.getAllKeys();
+        kq.onsuccess = () => {
+          for (const key of kq.result || []) {
+            if (typeof key !== 'string') continue;
+            const r = key.startsWith(DSK_MT) ? key.slice(DSK_MT.length) : key.startsWith(DSK_OW) ? key.slice(DSK_OW.length) : key.startsWith(DSK_IN) ? key.slice(DSK_IN.length) : key;
+            if (!skip.has(r.split('/')[0])) st.delete(key);
+          }
+          for (const [key, v] of rec) if (v !== undefined) st.put(v, key);
+        };
+        tx.oncomplete = tx.onerror = tx.onabort = () => { db.close(); fin(); };
+      };
+    });
+    if (failed.length) { out = { ok: false, error: `EIO: ${failed.length} entries could not be written back (${failed.slice(0, 3).join(', ')}); the image is kept`, files: nf, bytes, failed }; return; }
+    // the image emptied (a later migration starts afresh), and why /root is plain OPFS again
+    await dskMarker(sd, 'legacy.json', JSON.stringify({ at: Date.now(), reason: 'rollback', files: nf, bytes, removed }));
+    for (const n of ['migrated.json', 'migrating']) { try { await sd.removeEntry(n); } catch (_) {} }
+    const hs = dsk.hold; try { hs.ha.truncate(0); hs.ha.flush(); hs.hb.truncate(0); hs.hb.flush(); } catch (_) {}
+    dsk.dead = true;   // this kernel never writes the image again
+    out = { ok: true, files: nf, bytes, removed };
+    post(`[host] workspace moved back to plain OPFS: ${nf} files, ${(bytes / 1048576).toFixed(1)} MB, ${removed} stale entries removed\n`, 2);
+  };
+  const p = dsk.q.then(job, job); dsk.q = p.catch(() => {});
+  try { await p; }
+  catch (e) { dsk.st.errors++; dsk.st.lastErr = String(e && e.message || e); out = { ok: false, error: 'export failed: ' + dsk.st.lastErr }; }
+  finally { dsk.inflight--; if (dsk.hold && (dsk.wanted || dsk.dead) && !dsk.inflight) dskRelease(); }
+  return out || { ok: false, error: 'export did not run' };
+}
 function dskStatText() {
   if (!dsk) return 'none\n';
   const s = dsk.st;
@@ -1049,6 +1154,10 @@ async function dskFsop(m) {
   try {
     if (m.opfs) { opfsMount = norm(m.opfs, '/'); mkdirp(opfsMount); mountSetOpfs(opfsMount); }
     if (m.disk && !dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate, as: m.diskAs });
+    if (m.op === 'export') {   // the rollback: the image's workspace back into plain OPFS (dskExport)
+      if (!dsk || dsk.dead) return reply({ ok: false, error: 'no disk image here' });
+      return reply(await dskExport({ skip: m.skip }));
+    }
     if (m.op === 'state') {   // the host's start-up check: is /root the image here (after any migration)?
       if (!dsk) return reply({ ok: true, image: false });
       let legacy = null, mig = null;
