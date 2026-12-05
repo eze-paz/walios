@@ -63,5 +63,5 @@ jobs:
         run: |
           T=selfport-${{ github.run_number }}
           gh release create "$T" --prerelease --target "${{ github.sha }}" -t "$T" -n "selfport run ${{ github.run_number }}" \
-            host.log tab.log "$RUNNER_TEMP/work/replay.txt" "$RUNNER_TEMP/work/selfport.json" 2>/dev/null ||
+            host.log tab.log "$RUNNER_TEMP/work/replay.txt" "$RUNNER_TEMP/work/selfport.json" "$RUNNER_TEMP/work/ninja.log" 2>/dev/null ||
           gh release create "$T" --prerelease --target "${{ github.sha }}" -t "$T" -n "selfport" $(ls host.log tab.log 2>/dev/null) || true

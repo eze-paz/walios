@@ -61,19 +61,25 @@ grep -c . "$OUT/all-commands.txt"
 # what the tab replays: the compiler/archiver commands (cython, cmake -E ... run here)
 grep -E '(^|&& )/k/bin/' "$OUT/all-commands.txt" > "$OUT/replay.txt"
 echo "replay: $(grep -c . "$OUT/replay.txt") commands, $(grep -c ' -c ' "$OUT/replay.txt") compiles"
-# the non-compiler steps (cython) first, so the tab gets their generated sources
-t0=$(date +%s); ninja -C build -j1 2>&1 | tail -5; t1=$(date +%s)
-echo "== farm build (ninja -j1, this runner): $((t1-t0)) s"
-cmake --install build >/dev/null
-find /w/inst -type f | sed 's|^/w/inst/||' | head -60
-root=$(dirname "$(dirname "$(find /w/inst -path '*/CoolProp/__init__.py' | head -1)")")
-echo "package root: $root"
-: > "$OUT/pkgmap.txt"
-(cd "$root" && find CoolProp -name '*.so') | while read -r rel; do
-  b=$(cd /w/cp/build && find . -name "$(basename "$rel")" -type f | head -1)
-  echo "build/${b#./} $rel" >> "$OUT/pkgmap.txt"; done
-cat "$OUT/pkgmap.txt"
-(cd "$root" && tar czf "$OUT/cp-host.tar.gz" CoolProp)
-(cd "$root" && tar czf "$OUT/cp-pkg.tar.gz" --exclude='*.so' CoolProp)
+# the tab's copy of the tree before anything is compiled here (cython's outputs come from
+# ninja's non-compiler steps, run first: -k 0 keeps going past a failing compile)
+t0=$(date +%s); ninja -C build -j1 -k 0 > "$OUT/ninja.log" 2>&1 || echo "ninja: some steps failed"; t1=$(date +%s)
+echo "== farm build (ninja -j1 -k 0, this runner): $((t1-t0)) s"
+grep -n "error:\|PLEASE submit\|Stack dump\|FAILED:\|^[0-9]*\.\s" "$OUT/ninja.log" | head -60 || true
+grep -B2 -A25 "PLEASE submit" "$OUT/ninja.log" | head -80 || true
 cd / && tar czf "$OUT/cp-src.tar.gz" --exclude='*.o' --exclude='*.so' --exclude='*.a' --exclude='.git' w/cp
+cd /w/cp
+cmake --install build >/dev/null || echo "install failed (build incomplete)"
+find /w/inst -type f 2>/dev/null | sed 's|^/w/inst/||' | head -60 || true
+root=$(dirname "$(dirname "$(find /w/inst -path '*/CoolProp/__init__.py' 2>/dev/null | head -1)")" 2>/dev/null || true)
+[ -n "$root" ] && [ -d "$root/CoolProp" ] || root=/w/cp/wrappers/Python
+echo "package root: $root"
+# the modules the links make (-o *.so), into the package dir
+grep -o ' -o [^ ]*\.so' "$OUT/replay.txt" | awk '{print $2}' | while read -r b; do
+  echo "build/$b CoolProp/$(basename "$b")"; done > "$OUT/pkgmap.txt"
+cat "$OUT/pkgmap.txt"
+(cd "$root" && tar czf "$OUT/cp-pkg.tar.gz" --exclude='*.so' CoolProp)
+mkdir -p /w/host/CoolProp && (cd "$root" && tar cf - --exclude='*.so' CoolProp) | tar xf - -C /w/host
+while read -r b rel; do [ -f "/w/cp/$b" ] && cp "/w/cp/$b" "/w/host/$rel" || true; done < "$OUT/pkgmap.txt"
+(cd /w/host && tar czf "$OUT/cp-host.tar.gz" CoolProp)
 du -sh "$OUT"/*.tar.gz

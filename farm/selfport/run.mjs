@@ -107,7 +107,7 @@ const blobUrls = () => {
   for (const [k, v] of Object.entries(blobs)) { const f = k.replace(/\//g, '__'); fs.writeFileSync(path.join(d, f), v); o[k] = '/w/blobs/' + f + '?' + Date.now(); }
   return o;
 };
-const SUF = '$(python3 -c "import sysconfig;print(sysconfig.get_config_var(\'EXT_SUFFIX\'))")';
+const SUF = '.cpython-314-x86_64-linux-gnu.so';   // the probe step prints sysconfig's EXT_SUFFIX
 const time = (c) => `t0=$(date +%s); ${c}; echo "__rc=$? $(( $(date +%s) - t0 )) s"`;
 const ext = (src, mod, drv) => [
   `cd /h && SUF=${SUF} && echo "suffix $SUF"`,
