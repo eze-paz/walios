@@ -2818,10 +2818,12 @@ const SPARE_POOL = (lim, key) => (LOWMEM ? 0 : (key && HYBRID && !INPROC && modI
 const SPARE_MAX_PAGES = 512;
 const spares = new Map();          // modKey -> [{ w, ctl, bulk, memory, ready, settle }]
 function takeSpare(modKey) {
+  poolUsed = Date.now();
   const list = spares.get(modKey);
   return list && list.length ? list.shift() : null;
 }
 function prepareSpare(modKey, plan) {
+  poolUsed = Date.now();
   if (!plan || NODE_STUB_RE.test(modKey)) return;
   const mod = modCache.get(modKey);
   if (!mod) return;
@@ -2871,6 +2873,7 @@ let recycleBytes = 0;
 const pristineSnap = new Map();    // modKey -> Uint8Array of memory at first 'ready'
 const pristineGlobals = new Map(); // modKey -> { name: value }
 function takeRecycled(modKey) {
+  poolUsed = Date.now();
   const q = recycled.get(modKey);
   const e = q && q.shift();
   if (!e) return null;
@@ -2880,6 +2883,7 @@ function takeRecycled(modKey) {
   return e;
 }
 function offerRecycled(modKey, w, memory) {
+  poolUsed = Date.now();
   let bytes = 0; try { bytes = memory ? memory.buffer.byteLength : 0; } catch (_) {}
   const snap = pristineSnap.get(modKey);
   if (bytes > (snap ? snap.length : 0) + (128 << 20)) { try { w.terminate(); } catch (_) {} return; }
@@ -2911,6 +2915,21 @@ function dropSpareAny() {                 // free ONE pinned spare (worker + its
     if (sp) { try { sp.w.terminate(); } catch (_) {} return true; } }
   return false;
 }
+// IDLE TRIM (2026-12-05): the spare and recycled pools are each a process worker with its own
+// wasm memory -- about half of an idle kernel (5,000-file bench: an idle kernel 86-102 MB with
+// them, 39-45 MB without). They pay off while commands run back to back; a kernel that has started
+// no process for POOL_IDLE_MS frees them (a shell idle at its prompt counts as idle: dropping a
+// pooled worker is safe at any time, the out-of-memory path does it), so kernels in the
+// background shrink. The next command starts one worker cold and the pools refill behind it.
+const POOL_IDLE_MS = 15000;
+let poolUsed = Date.now(), poolTrims = 0;
+function poolStatText() { let n = 0; for (const q of spares.values()) n += q.length; for (const q of recycled.values()) n += q.length; return `pool_workers ${n}\npool_trims ${poolTrims}\n`; }
+function trimPoolsIfIdle() {
+  if (Date.now() - poolUsed < POOL_IDLE_MS || (!spares.size && !recycled.size)) return;
+  let n = 0; while (dropSpareAny()) n++;
+  if (n) poolTrims++;
+}
+{ const t = setInterval(trimPoolsIfIdle, 5000); if (t && t.unref) t.unref(); }
 function waitForMemRoom(ms) {             // resolve early when a process exits, else at ms
   const before = procs.size;
   return new Promise((res) => { if (procs.size < before) return res();
@@ -3855,7 +3874,7 @@ function procText(S, P, name) {
   }
   return '';
 }
-function procGlobalText(name) { if (name === 'walios-disk') return dskStatText();
+function procGlobalText(name) { if (name === 'walios-disk') return dskStatText() + poolStatText();
   const up = (Date.now() - KSTART) / 1000, n = procs.size, cpus = PROC_CPUS;
   switch (name) {
     case 'uptime': return `${up.toFixed(2)} ${(up * cpus).toFixed(2)}\n`;
