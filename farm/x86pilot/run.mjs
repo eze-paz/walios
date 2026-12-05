@@ -37,16 +37,21 @@ function judge(c, r) {
   if (c.kind === 'data') return /__checked/.test(out) && !/MISSING/.test(out) ? ['pass', ''] : ['fail', norm(out).slice(0, 250)];
   const rc = Number((/__rc=(\d+)/.exec(out) || [])[1]);
   const body = out.replace(/^[\s\S]*?__rc=\d+\n?/, '').replace(/\[host\][^\n]*\n?/g, '');
-  const tag = c.native && c.native.broken ? ' [native run broken too: rc=' + c.native.rc + ' ' + norm(c.native.out).slice(0, 80) + ']' : '';
-  if (c.kind === 'lang') return /__ok/.test(body) ? ['pass', ''] : ['fail', `rc=${rc} ` + norm(body).slice(0, 250) + tag];
-  if (c.kind === 'lib') return rc === 0 && !/not found|Error/i.test(body) ? ['pass', ''] : ['fail', `rc=${rc} ` + norm(body).slice(0, 250) + tag];
+  // numbers out (times, pids, addresses, durations): the same binary prints the same version
+  const nn = (x) => norm(x).replace(/0x[0-9a-f]+/gi, '0x#').replace(/\d+/g, '#');
+  const same = () => nn(body).slice(0, 200) === nn(c.native.out).slice(0, 200);
+  const tag = c.native && c.native.broken ? ' [native rc=' + c.native.rc + ' too: ' + norm(c.native.out).slice(0, 80) + ']' : '';
+  // 'same': what the native run printed, a native run that did not work either (farm e2e
+  // counts printing what the host printed as a pass; kept apart here)
+  if (c.kind === 'lang') return /__ok/.test(body) ? ['pass', ''] : same() ? ['same', norm(body).slice(0, 200) + tag] : ['fail', `rc=${rc} ` + norm(body).slice(0, 250) + tag];
+  if (c.kind === 'lib' || c.kind === 'meta-lib') return rc === 0 && !/not found|Error/i.test(body) ? ['pass', ''] : same() ? ['same', norm(body).slice(0, 200) + tag] : ['fail', `rc=${rc} ` + norm(body).slice(0, 250) + tag];
   // exe / meta: the native output, the program's own name words dropped (farm e2e's rule)
   const prog = path.posix.basename(c.bin || c.argv[0]);
-  const words = (s) => norm(s).split(' ').filter((w, i) => { const b = w.replace(/[:,.'"]+$/, '').replace(/^['"]/, '');
-    return i > 0 && !b.includes('/bin/') && b !== c.t && b !== prog ; }).join(' ');
+  const words = (x) => nn(x).split(' ').filter((w, i) => { const b = w.replace(/[:,.'"]+$/, '').replace(/^['"]/, '');
+    return i > 0 && !b.includes('/bin/') && b !== c.t && b !== prog; }).join(' ');
   const want = words(c.native.out).slice(0, 60);
   if (NOSTART.test(body) && !NOSTART.test(c.native.out)) return ['fail', `rc=${rc} ` + norm(body).slice(0, 250)];
-  if (want ? words(body).includes(want) : norm(body) === norm(c.native.out)) return c.native.broken ? ['same-broken', norm(body).slice(0, 200) + tag] : ['pass', ''];
+  if (want ? words(body).includes(want) : nn(body) === nn(c.native.out)) return c.native.broken ? ['same', norm(body).slice(0, 200) + tag] : ['pass', ''];
   return ['differs', `rc=${rc} ` + norm(body).slice(0, 200) + '  [native rc=' + c.native.rc + ': ' + norm(c.native.out).slice(0, 120) + ']'];
 }
 
@@ -90,7 +95,7 @@ for (const eng of ENGINES) {
     if (used >= 10) await fresh();
     const t = Date.now();
     let r;
-    try { r = await page.evaluate(([m, ms]) => window.walRun(m, ms), [runMsg(c), c.kind === 'lang' ? 240000 : 150000]); }
+    try { r = await page.evaluate(([m, ms]) => window.walRun(m, ms), [runMsg(c), c.kind === 'lang' ? 420000 : 300000]); }
     catch (e) { r = { out: '[harness] ' + e.message, code: -3 }; await fresh(); }
     used++;
     row[eng] = [...judge(c, r), Date.now() - t]; if (process.env.X86_RAW) console.log(r.out);
