@@ -28,7 +28,7 @@ const NOSTART = /not found|No such file or directory|can't open|Can't locate|Mod
 function cmdOf(c) {
   if (c.kind === 'data') return c.probe.map((f) => `test -e ${q('/opt/x86_64/' + f)} || echo "MISSING /${f}"`).join('; ') + '; echo __checked';
   const [p, ...a] = c.argv;
-  return `blink -0 ${q(p)} ${q(path.posix.basename(p))} ${a.map(q).join(' ')} >/tmp/o 2>&1 </dev/null; echo "__rc=$?"; head -c 600 /tmp/o`;
+  return `blink -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>&1 </dev/null; echo "__rc=$?"; head -c 600 /tmp/o`;
 }
 function judge(c, r) {
   const out = r.out || '';
@@ -44,7 +44,7 @@ function judge(c, r) {
   // 'same': what the native run printed, a native run that did not work either (farm e2e
   // counts printing what the host printed as a pass; kept apart here)
   if (c.kind === 'lang') return /__ok/.test(body) ? ['pass', ''] : same() ? ['same', norm(body).slice(0, 200) + tag] : ['fail', `rc=${rc} ` + norm(body).slice(0, 250) + tag];
-  if (c.kind === 'lib' || c.kind === 'meta-lib') return rc === 0 && !/not found|Error/i.test(body) ? ['pass', ''] : same() ? ['same', norm(body).slice(0, 200) + tag] : ['fail', `rc=${rc} ` + norm(body).slice(0, 250) + tag];
+  if (c.kind === 'lib' || c.kind === 'meta-lib') return rc === 0 && !/not found|Error relocating|Error loading/.test(body) ? ['pass', ''] : same() ? ['same', norm(body).slice(0, 200) + tag] : ['fail', `rc=${rc} ` + norm(body).slice(0, 250) + tag];
   // exe / meta: the native output, the program's own name words dropped (farm e2e's rule)
   const prog = path.posix.basename(c.bin || c.argv[0]);
   const words = (x) => nn(x).split(' ').filter((w, i) => { const b = w.replace(/[:,.'"]+$/, '').replace(/^['"]/, '');

@@ -48,7 +48,7 @@ jobs:
           ls -la dl/rt dl/kernel
           docker pull -q alpine:edge
       - name: Plan (x86 roots + native runs)
-        run: node farm/x86pilot/plan.mjs --targets farm/x86pilot/targets.txt --shard ${{ matrix.shard }}/$SHARDS --out "$RUNNER_TEMP/x86"
+        run: node farm/x86pilot/plan.mjs --targets farm/x86pilot/targets.txt --shard ${{ matrix.shard }}/$SHARDS --links dl/rt/busybox.links --out "$RUNNER_TEMP/x86"
       - name: Run under Blink in walios
         run: node farm/x86pilot/run.mjs --cases "$RUNNER_TEMP/x86" --rt dl/rt --kernel dl/kernel --out x86-${{ matrix.shard }}.json
       - uses: actions/upload-artifact@v4

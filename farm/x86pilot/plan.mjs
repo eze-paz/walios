@@ -24,6 +24,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const OUT = path.resolve(arg('out', 'x86out'));
 const [SHARD, NSHARD] = arg('shard', '0/1').split('/').map(Number);
+// walios's own applet paths (busybox.links): where walios / has an applet marker the x86 root
+// has no file, PATH finds the marker first and Blink cannot run it -> link the x86 busybox there
+const WLINKS = arg('links') ? fs.readFileSync(arg('links'), 'utf8').split(/\s+/).filter((l) => l.startsWith('/')) : [];
 const ONLY = arg('only') ? new Set(arg('only').split(',')) : null;
 fs.mkdirSync(path.join(OUT, 'x'), { recursive: true });
 const sh = (c, o = {}) => execSync(c, { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 28, ...o }).toString();
@@ -124,7 +127,8 @@ const libCand = (R, files) => {
 function native(R, argv) {
   for (const d of ['dev', 'proc', 'tmp']) fs.mkdirSync(path.join(R, d), { recursive: true });
   sh(`sudo mount --bind /dev ${R}/dev && sudo mount -t proc proc ${R}/proc`);
-  const r = spawnSync('sudo', ['timeout', '-k', '5', '30', 'chroot', R, ...argv], { input: '', encoding: 'utf8', maxBuffer: 1 << 24 });
+  // the environment run.mjs gives the Blink run (no runner TERM/locale/HOME leaking in)
+  const r = spawnSync('sudo', ['env', '-i', 'HOME=/root', 'TERM=dumb', 'LC_ALL=C.UTF-8', 'NO_COLOR=1', 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'timeout', '-k', '5', '30', 'chroot', R, ...argv], { input: '', encoding: 'utf8', maxBuffer: 1 << 24 });
   sh(`sudo umount ${R}/proc; sudo umount ${R}/dev`);
   return { rc: r.status, out: ((r.stdout || '') + (r.stderr || '')).slice(0, 600) };
 }
@@ -142,7 +146,7 @@ for (const line of plan) {
   if (!fb) { cases.push({ t, pkgs: pk, kind: 'none', fail: 'apk add failed: ' + fs.readFileSync(R + '.apk.log', 'utf8').trim().split('\n').slice(-2).join(' ') }); continue; }
   const own = pk.filter((p) => p === (ALIAS[t] || t) || !(['python3', 'perl', 'ruby', 'luajit'].includes(p) || /^lua5\.\d$/.test(p)));
   const ownFiles = own.flatMap((p) => fb[p] || []);
-  const dataCase = () => { const files = ownFiles.filter((f) => isReal(R, f)); return files.length ? { kind: 'data', probe: [files[0], files[Math.floor(files.length / 2)], files[files.length - 1]] } : null; };
+  const dataCase = (from = ownFiles) => { const files = from.filter((f) => isReal(R, f)); return files.length ? { kind: 'data', probe: [files[0], files[Math.floor(files.length / 2)], files[files.length - 1]] } : null; };
   let c = null, cands = [];
   if (arch !== 'x86_64') {
     const progs = ownFiles.filter((f) => BINRE.test(f) && isReal(R, f) && isElf(R, f));
@@ -169,9 +173,10 @@ for (const line of plan) {
     }
     if (!cands.length) cands = binCands(R, ownFiles, [t, ...own]).map((b) => ({ kind: 'exe', ...b }));
     if (!cands.length) { const l = libCand(R, ownFiles); if (l) cands = [l]; }
+    let others = [];
     if (!cands.length && !ownFiles.some((f) => isReal(R, f))) {   // meta: what it pulls in (its own deps first)
       const deps = own.flatMap((p) => IDX[p].D).map((d) => d.replace(/[<>=~].*$/, ''));
-      const others = Object.keys(fb).filter((p) => !own.includes(p) && !BASEPKG.test(p)).sort((a, b) => deps.includes(b) - deps.includes(a));
+      others = Object.keys(fb).filter((p) => !own.includes(p) && !BASEPKG.test(p)).sort((a, b) => deps.includes(b) - deps.includes(a));
       for (const p of others) cands.push(...binCands(R, fb[p], [p]).map((b) => ({ kind: 'meta', via: p, ...b })));
       cands = cands.slice(0, 5);
       if (!cands.length) for (const p of others) { const l = libCand(R, fb[p]); if (l) { cands = [{ ...l, kind: 'meta-lib', via: p }]; break; } }
@@ -181,12 +186,27 @@ for (const line of plan) {
     for (const k of cands) { k.native = native(R, k.argv); if (works(k, k.native)) { c = k; break; } }
     if (!c && cands.length) c = (cands[0].kind !== 'lang' && dataCase()) || cands[0];
     if (!c) c = dataCase();
+    // a meta package whose programs do not work natively either: what it pulls in, as data
+    for (const p of others) { if (c) break; c = dataCase(fb[p]); if (c) c.via = p; }
     if (c && c.native) c.native.broken = !works(c, c.native);
   }
   if (!c) { cases.push({ t, pkgs: pk, kind: 'none', fail: 'nothing to run or check in the package' }); continue; }
   if (c.fail) { cases.push({ t, pkgs: pk, ...c }); console.log(`${t.padEnd(28)} none  ${c.fail}`); continue; }
+  if (arch === 'x86_64') {
+    // applet links where walios / has an applet marker (see WLINKS)
+    let have = new Set();
+    try { have = new Set(sh(`sudo chroot ${R} /bin/busybox --list`).split('\n').filter(Boolean)); } catch {}
+    for (const l of WLINKS) {
+      const dst = path.join(R, l.slice(1));
+      try { fs.lstatSync(dst); continue; } catch {}
+      if (!have.has(path.posix.basename(l))) continue;
+      sh(`sudo mkdir -p ${path.dirname(dst)} && sudo ln -s /bin/busybox ${dst}`);
+    }
+    // /proc files the kernel's /proc lacks (the overlay's x86 root is looked in first)
+    sh(`sudo mkdir -p ${R}/proc/sys/net/ipv4 ${R}/proc/sys/net/ipv6/conf/all && echo 1 | sudo tee ${R}/proc/sys/net/ipv4/ip_forward >/dev/null && echo 0 | sudo tee ${R}/proc/sys/net/ipv6/conf/all/forwarding >/dev/null`);
+  }
   const ex = c.kind === 'data' ? [] : ['./usr/share/man', './usr/share/doc', './usr/share/info', './usr/share/locale', './usr/include', '*.a', './lib/apk', './var/cache', './usr/share/gtk-doc'];
-  sh(`sudo tar --format=gnu -czf ${OUT}/x/${t}.tar.gz -C ${R} ${ex.map((e) => `--exclude='${e}'`).join(' ')} --exclude=./dev --exclude=./proc . && sudo chown $(id -u) ${OUT}/x/${t}.tar.gz`);
+  sh(`sudo tar --format=gnu -czf ${OUT}/x/${t}.tar.gz -C ${R} ${ex.map((e) => `--exclude='${e}'`).join(' ')} --exclude=./dev . && sudo chown $(id -u) ${OUT}/x/${t}.tar.gz`);
   c.mb = +(fs.statSync(`${OUT}/x/${t}.tar.gz`).size / 1048576).toFixed(1);
   cases.push({ t, pkgs: pk, ...c });
   console.log(`${t.padEnd(28)} ${c.kind.padEnd(5)} ${c.mb} MB  ${c.argv ? c.argv.join(' ').slice(0, 70) : c.probe[0]}  native rc=${c.native ? c.native.rc : '-'}${c.native && c.native.broken ? ' BROKEN' : ''}`);
