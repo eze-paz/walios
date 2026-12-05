@@ -999,6 +999,16 @@ async function dskMigrate(o) {
       post(`[host] the workspace (${(total / 1048576).toFixed(0)} MB) is too large for the disk image; /root stays on the OPFS bridge in this browser\n`, 2);
       dsk.dead = true; return;
     }
+    // room for a second copy? The originals stay in plain OPFS (the way back, dskExport), so the
+    // image needs as much again; a workspace that does not fit twice stays on the bridge.
+    try {
+      const e = await navigator.storage.estimate();
+      if (e && e.quota && e.usage + total * 1.1 + 64 * 1048576 > (o.quota || e.quota)) {
+        await dskMarker(sd, 'legacy.json', JSON.stringify({ at: Date.now(), reason: 'quota', bytes: total, entries: list.length, usage: e.usage, quota: o.quota || e.quota }));
+        post(`[host] the workspace (${(total / 1048576).toFixed(0)} MB) does not fit a second time in this browser's storage (${(e.usage / 1048576).toFixed(0)} of ${((o.quota || e.quota) / 1048576).toFixed(0)} MB used); /root stays on the OPFS bridge\n`, 2);
+        dsk.dead = true; return;
+      }
+    } catch (_) {}
     await dskMarker(sd, 'migrating', String(Date.now()));
     const meta = await dskLegacyMeta();
     const hs = dsk.hold, act = dskGen(hs.hb) > dskGen(hs.ha) ? hs.hb : hs.ha;
@@ -1066,19 +1076,44 @@ async function dskExport(o) {
       }
     }
     want.sort((a, b) => (a[0] < b[0] ? -1 : 1));   // parents first
-    // plain OPFS: remove what the image no longer has
-    let removed = 0;
-    const walk = [['', root]];
+    const wantKind = new Map(want.map((w) => [w[0], w[1] === 'd' ? 'directory' : 'file']));
+    // plain OPFS as it is: what goes (not in the image, or a file where the image has a folder
+    // and back), and the files that are there
+    const gone = [], have = new Map(), walk = [['', root]];
     while (walk.length) {
-      const [rel, dh] = walk.pop(); const gone = [];
+      const [rel, dh] = walk.pop();
       for await (const [name, h] of dh.entries()) {
         if (!rel && skip.has(name)) continue;
         const r = rel ? rel + '/' + name : name;
-        if (!wantSet.has(r)) gone.push(name);
+        if (wantKind.get(r) !== h.kind) gone.push([dh, name]);
         else if (h.kind === 'directory') walk.push([r, h]);
+        else have.set(r, h);
       }
-      for (const n of gone) { try { await dh.removeEntry(n, { recursive: true }); removed++; } catch (_) {} }
     }
+    // the files to write: a file whose bytes plain OPFS already has (the original, unchanged since
+    // the migration) is not written again -- a rollback soon after the migration writes little
+    const todo = []; let need = 0, same = 0;
+    for (const w of want) {
+      if (w[1] === 'd') continue;
+      const data = w[1] === 's' ? te.encode(String(w[3].sym)) : dskFileBytes(w[3]);
+      const h = have.get(w[0]);
+      if (h) {
+        let eq = false;
+        try { const f = await h.getFile(); if (f.size === data.length) { const b = new Uint8Array(await f.arrayBuffer()); eq = true; for (let i = 0; i < b.length; i++) if (b[i] !== data[i]) { eq = false; break; } } } catch (_) {}
+        if (eq) { w.push(h, null); same++; continue; }
+      }
+      w.push(h || null, data); need += data.length; todo.push(w);
+    }
+    // room for it? (OPFS writes a file to a temporary copy first)
+    try {
+      const e = await navigator.storage.estimate();
+      if (e && e.quota && e.usage + need * 1.1 + 64 * 1048576 > e.quota) {
+        out = { ok: false, error: `ENOSPC: writing ${(need / 1048576).toFixed(0)} MB back needs more storage than this browser allows (${(e.usage / 1048576).toFixed(0)} of ${(e.quota / 1048576).toFixed(0)} MB used); the image is kept`, need };
+        return;
+      }
+    } catch (_) {}
+    let removed = 0;
+    for (const [dh, n] of gone) { try { await dh.removeEntry(n, { recursive: true }); removed++; } catch (_) {} }
     // write the image's entries; their metadata as the bridge records it
     const dirH = new Map([['', root]]);
     const dirOf = async (r) => {
@@ -1088,20 +1123,22 @@ async function dskExport(o) {
     };
     const rec = [];   // [key, value | undefined (delete)]
     let nf = 0, bytes = 0; const failed = [];
-    for (const [r, k, m, f] of want) {
+    for (const [r, k, m, , h0, data] of want) {
       try {
         if (k === 'd') {
           await dirOf(r);
           rec.push([r, (m.mode & 0o7777) !== 0o755 ? m.mode & 0o7777 : undefined]);
         } else {
-          const i = r.lastIndexOf('/'), dh = await dirOf(i < 0 ? '' : r.slice(0, i));
-          const fh = await dh.getFileHandle(i < 0 ? r : r.slice(i + 1), { create: true });
-          const data = k === 's' ? te.encode(String(f.sym)) : dskFileBytes(f);
-          const w = await fh.createWritable(); await w.write(data); await w.close();
+          let fh = h0;
+          if (data) {
+            const i = r.lastIndexOf('/'), dh = await dirOf(i < 0 ? '' : r.slice(0, i));
+            fh = await dh.getFileHandle(i < 0 ? r : r.slice(i + 1), { create: true });
+            const w = await fh.createWritable(); await w.write(data); await w.close();
+            nf++; bytes += data.length;
+          }
           const lm = (await fh.getFile()).lastModified;
           rec.push([r, k === 's' ? ((m.mode & 0o7777) | 0o120000) : ((m.mode & 0o7777) !== 0o644 ? m.mode & 0o7777 : undefined)]);
           rec.push([DSK_MT + r, [m.mtime, lm]]);
-          nf++; bytes += data.length;
         }
         rec.push([DSK_OW + r, (m.uid || m.gid) ? [m.uid >>> 0, m.gid >>> 0] : undefined]);
       } catch (e) { failed.push(r); }
@@ -1129,12 +1166,12 @@ async function dskExport(o) {
     });
     if (failed.length) { out = { ok: false, error: `EIO: ${failed.length} entries could not be written back (${failed.slice(0, 3).join(', ')}); the image is kept`, files: nf, bytes, failed }; return; }
     // the image emptied (a later migration starts afresh), and why /root is plain OPFS again
-    await dskMarker(sd, 'legacy.json', JSON.stringify({ at: Date.now(), reason: 'rollback', files: nf, bytes, removed }));
+    await dskMarker(sd, 'legacy.json', JSON.stringify({ at: Date.now(), reason: 'rollback', files: nf, bytes, same, removed }));
     for (const n of ['migrated.json', 'migrating']) { try { await sd.removeEntry(n); } catch (_) {} }
     const hs = dsk.hold; try { hs.ha.truncate(0); hs.ha.flush(); hs.hb.truncate(0); hs.hb.flush(); } catch (_) {}
     dsk.dead = true;   // this kernel never writes the image again
-    out = { ok: true, files: nf, bytes, removed };
-    post(`[host] workspace moved back to plain OPFS: ${nf} files, ${(bytes / 1048576).toFixed(1)} MB, ${removed} stale entries removed\n`, 2);
+    out = { ok: true, files: nf, bytes, same, removed };
+    post(`[host] workspace moved back to plain OPFS: ${nf} files written (${(bytes / 1048576).toFixed(1)} MB), ${same} unchanged, ${removed} stale entries removed\n`, 2);
   };
   const p = dsk.q.then(job, job); dsk.q = p.catch(() => {});
   try { await p; }
