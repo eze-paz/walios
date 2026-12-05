@@ -1,0 +1,25 @@
+# Blob reads on WebKit (Safari's engine -- every iPhone browser), macOS runner, headless: can a
+# worker read the disk image by range (File.slice + FileReaderSync) while another worker holds
+# the exclusive sync access handle and appends? The kernel's "blob reads" path (wali-worker.js)
+# depends on it; a File WebKit invalidates is served by the kernel's helper worker instead.
+name: webkit-blob-reads
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/packed-store]
+    paths: ['.github/workflows/webkit-blob-reads.yml', 'tests/walios/exp-blob-reads.mjs']
+permissions: { contents: read }
+jobs:
+  exp:
+    strategy: { fail-fast: false, matrix: { browser: [webkit, chromium, firefox] } }
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm i --no-save playwright && npx playwright install ${{ matrix.browser }}
+      - run: node tests/walios/exp-blob-reads.mjs ${{ matrix.browser }} | tee exp-${{ matrix.browser }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: exp-${{ matrix.browser }}, path: exp-${{ matrix.browser }}.json }
