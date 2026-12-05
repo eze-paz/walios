@@ -899,6 +899,17 @@ function dskPinOpen() {
 const dskObjIds = new WeakMap(); let dskObjSeq = 0;
 const dskOid = (f) => { let n = dskObjIds.get(f); if (!n) dskObjIds.set(f, n = ++dskObjSeq); return n; };
 const dskSkip = (p) => inOpfs(p);   // the bridge mount inside the image mount is not ours
+// The export's read: a file whose bytes the image cannot give whole fails the export (the image
+// is kept) -- never the zeros a lazy read hands out when the image is unreadable.
+function dskExportBytes(f, r) {
+  const d0 = Object.getOwnPropertyDescriptor(f, 'data');
+  if (d0 && d0.get === DSK_LZ_DATA.get) {
+    const d = dskLzRead(f, 0, f.size);
+    if (fileIoError || d.length !== f.size) { fileIoError = 0; throw new Error(`EIO: ${r} could not be read from the disk image`); }
+    return d;
+  }
+  return dskFileBytes(f);
+}
 function dskFileBytes(f) {
   if (f.pages) return sparseRead(f, 0, f.size);
   const d = f.data || new Uint8Array(0);
@@ -1568,8 +1579,16 @@ async function dskExportRun(o) {
   let out = null;
   const job = async () => {
     await dskAcquire();
-    dskPass('export', 'dirty');   // every kernel's last writes are in this kernel's view
     const root = await navigator.storage.getDirectory(), sd = await root.getDirectoryHandle(dsk.store, { create: true });
+    // Another tab may have moved the workspace out while this one waited for the lock: then the
+    // image is empty and this kernel's view is stale -- nothing to do (never write it out again).
+    if ((await dskMarker(sd, 'legacy.json')) !== null || (await dskMarker(sd, 'migrated.json')) === null) {
+      dsk.dead = true; dsk.legacy = true;
+      out = { ok: true, already: true, files: 0, bytes: 0, same: 0, removed: 0, kept: [] };
+      post('[host] the workspace was already moved back to plain OPFS (another tab)\n', 2); return;
+    }
+    const pr = dskPass('export', 'dirty');   // every kernel's last writes are in this kernel's view
+    if (pr || dsk.dead) { out = { ok: false, error: `EIO: the disk image could not be read for the export (${dsk.st.lastErr || 'pass ' + pr}); the image is kept` }; return; }
     // Plain files changed after the migration began were written by a tab still running the
     // release before the image: they are kept. One the image also has (different bytes) goes to
     // <name>.conflict-<stamp> before the image's version takes its name; one the image does not
@@ -1624,7 +1643,7 @@ async function dskExportRun(o) {
     const todo = []; let need = 0, same = 0;
     for (const w of want) {
       if (w[1] === 'd') continue;
-      const data = w[1] === 's' ? te.encode(String(w[3].sym)) : dskFileBytes(w[3]);
+      const data = w[1] === 's' ? te.encode(String(w[3].sym)) : dskExportBytes(w[3], w[0]);
       const hv = have.get(w[0]), h = hv ? hv[0] : null;
       if (h) {
         let eq = false;
@@ -1685,31 +1704,35 @@ async function dskExportRun(o) {
       } catch (e) { failed.push(r); }
     }
     // walios-fsmeta: drop the old records of the exported part, then write the new ones
-    await new Promise((resolve) => {
-      let req; const fin = () => resolve();
-      try { req = indexedDB.open('walios-fsmeta', 1); } catch (_) { return fin(); }
+    const keptSet = new Set(kept), isKept = (r) => { for (let i = r.length; i > 0; i = r.lastIndexOf('/', i - 1)) if (keptSet.has(r.slice(0, i))) return true; return false; };
+    const metaErr = await new Promise((resolve) => {
+      let req; const fin = (e) => resolve(e || null);
+      try { req = indexedDB.open('walios-fsmeta', 1); } catch (e) { return fin('open: ' + (e && e.message || e)); }
       req.onupgradeneeded = () => { try { req.result.createObjectStore('modes'); } catch (_) {} };
-      req.onerror = fin;
+      req.onerror = () => fin('open: ' + (req.error && req.error.message || 'error'));
+      req.onblocked = () => fin('open: blocked');
       req.onsuccess = () => {
         const db = req.result; let tx;
-        try { tx = db.transaction('modes', 'readwrite'); } catch (_) { db.close(); return fin(); }
+        try { tx = db.transaction('modes', 'readwrite'); } catch (e) { db.close(); return fin('transaction: ' + (e && e.message || e)); }
         const st = tx.objectStore('modes'), kq = st.getAllKeys();
         kq.onsuccess = () => {
           for (const key of kq.result || []) {
             if (typeof key !== 'string') continue;
             const r = key.startsWith(DSK_MT) ? key.slice(DSK_MT.length) : key.startsWith(DSK_OW) ? key.slice(DSK_OW.length) : key.startsWith(DSK_IN) ? key.slice(DSK_IN.length) : key;
-            if (!skip.has(r.split('/')[0])) st.delete(key);
+            if (!skip.has(r.split('/')[0]) && !isKept(r)) st.delete(key);
           }
           for (const [key, v] of rec) if (v !== undefined) st.put(v, key);
         };
-        tx.oncomplete = tx.onerror = tx.onabort = () => { db.close(); fin(); };
+        tx.oncomplete = () => { db.close(); fin(null); };
+        tx.onerror = tx.onabort = () => { const e = tx.error; db.close(); fin('write: ' + (e && e.message || 'aborted')); };
       };
     });
+    if (metaErr) { out = { ok: false, error: `EIO: the files' modes and owners (walios-fsmeta) could not be written (${metaErr}); the image is kept`, files: nf, bytes }; return; }
     if (failed.length) { out = { ok: false, error: `EIO: ${failed.length} entries could not be written back (${failed.slice(0, 3).join(', ')}); the image is kept`, files: nf, bytes, failed }; return; }
     // the image emptied (a later migration starts afresh), and why /root is plain OPFS again
     await dskMarker(sd, 'legacy.json', JSON.stringify({ at: Date.now(), reason: 'rollback', files: nf, bytes, same, removed, kept: kept.length }));
     for (const n of ['migrated.json', 'migrating']) { try { await sd.removeEntry(n); } catch (_) {} }
-    const hs = dsk.hold; try { hs.ha.truncate(0); hs.ha.flush(); hs.hb.truncate(0); hs.hb.flush(); } catch (_) {}
+    const hs = dsk.hold; try { hs.ha.truncate(0); hs.ha.flush(); hs.hb.truncate(0); hs.hb.flush(); } catch (e) { post('[host] emptying the disk image failed (it stays unused: legacy.json): ' + (e && e.message || e) + '\n', 2); }
     dsk.dead = true;   // this kernel never writes the image again
     out = { ok: true, files: nf, bytes, same, removed, kept };
     if (kept.length) post(`[host] kept ${kept.length} plain files written by a tab on the release before the image (${kept.slice(0, 3).join(', ')})\n`, 2);
@@ -1736,7 +1759,7 @@ async function dskCatchup(o) {
   const from = mig && (mig.from || mig.at);
   if (!from || (await dskMarker(sd, 'legacy.json')) !== null) return { ok: true, imported: 0 };
   const since = Math.max(from, (cu && cu.to) || 0), t0 = Date.now(), stamp = t0.toString(36);
-  const found = [], walk = [['', root]];
+  const found = [], walk = [['', root]]; let unread = 0;
   while (walk.length) {
     const [rel, dh] = walk.pop();
     for await (const [name, h] of dh.entries()) {
@@ -1744,7 +1767,7 @@ async function dskCatchup(o) {
       if (name.startsWith('.walios-mv-')) continue;
       const r = rel ? rel + '/' + name : name;
       if (h.kind === 'directory') { walk.push([r, h]); continue; }
-      let f = null; try { f = await h.getFile(); } catch (_) {}
+      let f = null; try { f = await h.getFile(); } catch (_) { unread++; }
       if (f && f.lastModified > since) found.push([r, f]);
     }
   }
@@ -1752,7 +1775,7 @@ async function dskCatchup(o) {
   for (const [r, file] of found) {
     const kp = dsk.under + r.split(DSK_BS).join('\\');
     if (dskSkip(kp)) continue;
-    let data; try { data = new Uint8Array(await file.arrayBuffer()); } catch (_) { continue; }
+    let data; try { data = new Uint8Array(await file.arrayBuffer()); } catch (_) { unread++; continue; }
     const g = files.get(kp);
     let to = kp;
     if (g && g.sym === undefined && g.br === undefined && !g.fnode && !g.dev && !g.sock) {
@@ -1767,8 +1790,8 @@ async function dskCatchup(o) {
     const n = files.get(to); if (n) { n.mtimeMs = file.lastModified; n.dv = (n.dv | 0) + 1; dskDirty++; }
     done.push(to === kp ? r : r + ' (conflict copy)');
   }
-  if (done.length) await dskSync('catchup');
-  await dskMarker(sd, 'catchup.json', JSON.stringify({ to: t0, imported: done.length }));
+  const sr = done.length ? await dskSync('catchup') : 0;
+  if (!sr && !unread && !dsk.dead) await dskMarker(sd, 'catchup.json', JSON.stringify({ to: t0, imported: done.length }));   // (else the next start looks again from the old mark)
   if (done.length) post(`[host] took in ${done.length} plain files written by a tab on the release before the image (${done.slice(0, 3).join(', ')})\n`, 2);
   return { ok: true, imported: done.length, files: done.slice(0, 50) };
 }
@@ -1785,6 +1808,7 @@ async function dskFsop(m) {
     if (m.opfs) { opfsMount = norm(m.opfs, '/'); mkdirp(opfsMount); mountSetOpfs(opfsMount); }
     if (m.disk && !dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate, as: m.diskAs, cache: m.diskCache, share: m.diskShare, blob: m.diskBlob });
     if (m.op === 'export') {   // the rollback: the image's workspace back into plain OPFS (dskExport)
+      if (dsk && dsk.legacy) return reply({ ok: true, already: true, files: 0, bytes: 0, same: 0, removed: 0, kept: [] });   // moved out already (another tab)
       if (!dsk || dsk.dead) return reply({ ok: false, error: 'no disk image here' });
       return reply(await dskExport({ skip: m.skip }));
     }
@@ -1792,7 +1816,7 @@ async function dskFsop(m) {
       if (!dsk) return reply({ ok: true, image: false });
       let legacy = null, mig = null;
       try { const sd = await (await navigator.storage.getDirectory()).getDirectoryHandle(dsk.store, { create: true }); legacy = await dskMarker(sd, 'legacy.json'); mig = await dskMarker(sd, 'migrated.json'); } catch (_) {}
-      return reply({ ok: true, image: !dsk.dead && !legacy && mig !== null, legacy: legacy ? JSON.parse(legacy) : null, migrated: mig ? JSON.parse(mig) : null });
+      return reply({ ok: true, image: !dsk.dead && !legacy && mig !== null, broken: !!(dsk.dead && !legacy && mig !== null && !dsk.legacy), legacy: legacy ? JSON.parse(legacy) : null, migrated: mig ? JSON.parse(mig) : null });
     }
     if (!dsk || dsk.dead) return reply({ ok: false, error: 'EIO: no disk image' });
     await dskSync('fsop-read');
@@ -10706,6 +10730,10 @@ self.onmessage = async (ev) => {
     }
     if (m.diskVerify) { self.__dskVerify = true; if (dsk) dsk.verify = true; }   // tests: scan every pass, count changes the mutation count missed
     if (m.disk) { if (!dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate, as: m.diskAs, cache: m.diskCache, share: m.diskShare, blob: m.diskBlob }); else await dskSync('run-start'); }   // /root in a disk image
+    if (m.disk && dsk && dsk.dead) {   // never a RAM-only /root that silently loses what is written
+      try { self.postMessage({ t: 'disk-gone', legacy: !!dsk.legacy }); } catch (_) {}
+      throw new Error(dsk.legacy ? 'ESTALE: the workspace was moved back to plain OPFS in another tab: reload this tab' : 'EIO: the disk image (/root) could not be opened: reload this tab');
+    }
     // Bind mounts the host asks for (m.binds: [[source, target], ...]), as `mount --bind` makes
     // them (the guest's busybox has no mount applet): the home's ~/.ssh and caches kept out of an
     // rclone /root (sandpie-worker.js _waliosCloudPrefix). Once per kernel; both ends are made.
