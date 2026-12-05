@@ -382,6 +382,139 @@ __attribute__((noinline)) static void more2(uint64_t x, uint64_t y) {
   XPART(7);
 }
 
+// more3(): SSE2 integer ops (translated with wasm SIMD), bsf/bsr, 16-bit mov/test,
+// 8-bit alu Eb,Gb / Gb,Eb
+typedef long long v2 __attribute__((vector_size(16)));
+static uint64_t ys[8];
+#define YPART(k) (ys[k] ^= h, h = 1)
+static __attribute__((aligned(16))) uint64_t vm[16];
+static void mixv(v2 v) {
+  mix((uint64_t)v[0]), mix((uint64_t)v[1]);
+}
+#define V2(a, b) ((v2){(long long)(a), (long long)(b)})
+#define VOP(insn, a, b) ({ v2 _r = (a); asm(insn " %1,%0" : "+x"(_r) : "x"(b)); _r; })
+#define VOPM(insn, a, m) ({ v2 _r = (a); asm(insn " %1,%0" : "+x"(_r) : "m"(m)); _r; })
+#define VIMM(insn, imm, a) ({ v2 _r = (a); asm(insn " $" #imm ",%0" : "+x"(_r)); _r; })
+#define VSHUF(insn, imm, a) ({ v2 _r; asm(insn " $" #imm ",%1,%0" : "=x"(_r) : "x"(a)); _r; })
+__attribute__((noinline)) static void more3(uint64_t x, uint64_t y) {
+  v2 a = V2(x, y), b = V2(y ^ (x << 8), x), c;
+  uint64_t d, f, q;
+  uint32_t w;
+  uint16_t hw;
+  uint8_t bm;
+  int k;
+  // byte patterns with some equal lanes
+  if (y & 1) b = V2((x & 0xff00ff00ff00ff00ull) | (y & 0x00ff00ff00ff00ffull), y);
+  vm[0] = (uint64_t)b[0], vm[1] = (uint64_t)b[1];
+  // 0: pcmpeq/pcmpgt, pmovmskb, movmskps/pd
+  c = VOP("pcmpeqb", a, b), mixv(c);
+  asm("pmovmskb %1,%k0" : "=r"(d) : "x"(c)), mix(d);
+  c = VOP("pcmpeqw", a, b), mixv(c);
+  c = VOP("pcmpeqd", a, b), mixv(c);
+  c = VOPM("pcmpeqb", a, vm[0]), mixv(c);
+  asm("pmovmskb %1,%k0" : "=r"(d) : "x"(c)), mix(d);
+  asm("pmovmskb %1,%q0" : "=r"(d) : "x"(a)), mix(d);
+  c = VOP("pcmpgtb", a, b), mixv(c);
+  c = VOP("pcmpgtw", a, b), mixv(c);
+  c = VOP("pcmpgtd", a, b), mixv(c);
+  asm("movmskps %1,%k0" : "=r"(d) : "x"(a)), mix(d);
+  asm("movmskpd %1,%k0" : "=r"(d) : "x"(b)), mix(d);
+  YPART(0);
+  // 1: lane arithmetic
+  mixv(VOP("pminub", a, b)), mixv(VOP("pmaxub", a, b));
+  mixv(VOP("pminsw", a, b)), mixv(VOP("pmaxsw", a, b));
+  mixv(VOP("paddb", a, b)), mixv(VOP("paddw", a, b));
+  mixv(VOP("paddd", a, b)), mixv(VOP("paddq", a, b));
+  mixv(VOP("psubb", a, b)), mixv(VOP("psubw", a, b));
+  mixv(VOP("psubd", a, b)), mixv(VOP("psubq", a, b));
+  mixv(VOP("paddusb", a, b)), mixv(VOP("paddusw", a, b));
+  mixv(VOP("psubusb", a, b)), mixv(VOP("psubusw", a, b));
+  mixv(VOP("paddsb", a, b)), mixv(VOP("paddsw", a, b));
+  mixv(VOP("psubsb", a, b)), mixv(VOP("psubsw", a, b));
+  mixv(VOP("pavgb", a, b)), mixv(VOP("pavgw", a, b));
+  mixv(VOP("pmullw", a, b));
+  mixv(VOPM("pminub", a, vm[0])), mixv(VOPM("paddq", a, vm[0]));
+  YPART(1);
+  // 2: unpack and shuffle
+  mixv(VOP("punpcklbw", a, b)), mixv(VOP("punpcklwd", a, b));
+  mixv(VOP("punpckldq", a, b)), mixv(VOP("punpcklqdq", a, b));
+  mixv(VOP("punpckhbw", a, b)), mixv(VOP("punpckhwd", a, b));
+  mixv(VOP("punpckhdq", a, b)), mixv(VOP("punpckhqdq", a, b));
+  mixv(VOPM("punpcklbw", a, vm[0]));
+  mixv(VSHUF("pshufd", 0x1b, a)), mixv(VSHUF("pshufd", 0xe4, b));
+  mixv(VSHUF("pshufd", 0x4e, a)), mixv(VSHUF("pshufd", 0x00, b));
+  mixv(VSHUF("pshuflw", 0x1b, a)), mixv(VSHUF("pshufhw", 0xb1, b));
+  YPART(2);
+  // 3: immediate shifts
+  mixv(VIMM("psrldq", 3, a)), mixv(VIMM("pslldq", 5, a)), mixv(VIMM("psrldq", 8, b));
+  mixv(VIMM("pslldq", 15, b)), mixv(VIMM("psrldq", 1, b));
+  mixv(VIMM("psrlq", 7, a)), mixv(VIMM("psllq", 33, a)), mixv(VIMM("psrlq", 63, b));
+  mixv(VIMM("psrld", 5, a)), mixv(VIMM("pslld", 31, a)), mixv(VIMM("psrad", 9, b));
+  mixv(VIMM("psrlw", 3, a)), mixv(VIMM("psllw", 15, a)), mixv(VIMM("psraw", 4, b));
+  YPART(3);
+  // 4: half moves
+  c = a;
+  asm("movhps %1,%0" : "+x"(c) : "m"(vm[0])), mixv(c);
+  c = a;
+  asm("movlps %1,%0" : "+x"(c) : "m"(vm[1])), mixv(c);
+  c = a;
+  asm("movhpd %1,%0" : "+x"(c) : "m"(vm[1])), mixv(c);
+  c = a;
+  asm("movlpd %1,%0" : "+x"(c) : "m"(vm[0])), mixv(c);
+  c = a;
+  asm("movhlps %1,%0" : "+x"(c) : "x"(b)), mixv(c);
+  c = a;
+  asm("movlhps %1,%0" : "+x"(c) : "x"(b)), mixv(c);
+  asm("movhps %1,%0" : "=m"(vm[4]) : "x"(b)), mix(vm[4]);
+  asm("movlps %1,%0" : "=m"(vm[5]) : "x"(a)), mix(vm[5]);
+  YPART(4);
+  // 5: bsf/bsr (zero source: only ZF; the destination is undefined then)
+  q = x | (y & 1 ? 0 : 1ull << (y & 63));
+  if (q) {
+    asm("bsfq %2,%0\n\tpushfq\n\tpopq %1" : "=r"(d), "=r"(f) : "r"(q) : "cc");
+    mix(d), mix(f & 0x40);
+    asm("bsrq %2,%0\n\tpushfq\n\tpopq %1" : "=r"(d), "=r"(f) : "r"(q) : "cc");
+    mix(d), mix(f & 0x40);
+  }
+  w = (uint32_t)(y >> 7);
+  if (w) {
+    asm("bsfl %2,%k0\n\tpushfq\n\tpopq %1" : "=r"(d), "=r"(f) : "r"(w) : "cc");
+    mix(d), mix(f & 0x40);
+    asm("bsrl %2,%k0\n\tpushfq\n\tpopq %1" : "=r"(d), "=r"(f) : "r"(w) : "cc");
+    mix(d), mix(f & 0x40);
+  }
+  d = 77, q = 0;
+  asm("bsfq %2,%0\n\tpushfq\n\tpopq %1" : "+r"(d), "=r"(f) : "r"(q) : "cc");
+  mix(f & 0x40);
+  vm[6] = x;
+  asm("bsfq %2,%0\n\tpushfq\n\tpopq %1" : "=r"(d), "=r"(f) : "m"(vm[6]) : "cc");
+  if (x) mix(d);
+  mix(f & 0x40);
+  YPART(5);
+  // 6: 16-bit mov/test, 8-bit alu Eb,Gb and Gb,Eb with flags
+  d = x;
+  asm("movw %w1,%w0" : "+r"(d) : "r"(y)), mix(d);
+  hw = 0;
+  asm("movw %w1,%0" : "=m"(hw) : "r"(x)), mix(hw);
+  d = y;
+  asm("movw %1,%w0" : "+r"(d) : "m"(hw)), mix(d);
+  asm("testw %w2,%w1\n\tpushfq\n\tpopq %0" : "=r"(f) : "r"(x), "r"(y) : "cc"), mix(f & FL);
+  asm("testw %w2,%1\n\tpushfq\n\tpopq %0" : "=r"(f) : "m"(hw), "r"(y) : "cc"), mix(f & FL);
+#define B8(insn)                                                                     \
+  d = x;                                                                             \
+  asm(insn " %b2,%b0\n\tpushfq\n\tpopq %1" : "+q"(d), "=r"(f) : "q"(y) : "cc");     \
+  mix(d), mix(f & FL);                                                               \
+  bm = (uint8_t)y;                                                                   \
+  asm(insn " %b2,%0\n\tpushfq\n\tpopq %1" : "+m"(bm), "=r"(f) : "q"(x) : "cc");     \
+  mix(bm), mix(f & FL);                                                              \
+  d = y;                                                                             \
+  asm(insn " %2,%b0\n\tpushfq\n\tpopq %1" : "+q"(d), "=r"(f) : "m"(bm) : "cc");     \
+  mix(d), mix(f & FL);
+  B8("addb") B8("orb") B8("andb") B8("subb") B8("xorb") B8("cmpb")
+  for (k = 0; k < 4; ++k) mix(vm[k]);
+  YPART(6);
+}
+
 __attribute__((noinline)) static uint64_t fib(uint64_t n) {  // call/ret/push/pop
   return n < 2 ? n : fib(n - 1) + fib(n - 2);
 }
@@ -446,6 +579,18 @@ int main(void) {
       int q;
       printf("xsub %d", i);
       for (q = 0; q < 8; ++q) printf(" %d:%016llx", q, (unsigned long long)xs[q]);
+      printf("\n");
+    }
+    h ^= s0;
+  }
+  for (i = 0; i < 20000; ++i) {
+    uint64_t s0 = h;
+    h = 1, more3(pick(), pick());
+    if (i < 16 || !(i % 5000)) printf("more3 %d %016llx\n", i, (unsigned long long)h);
+    if (i < 16) {
+      int q;
+      printf("ysub %d", i);
+      for (q = 0; q < 7; ++q) printf(" %d:%016llx", q, (unsigned long long)ys[q]);
       printf("\n");
     }
     h ^= s0;

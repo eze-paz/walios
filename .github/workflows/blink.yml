@@ -59,7 +59,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 140
         # BENCH_VARIANTS: name=extra-cflags;... built as blink-<name>.wasm and benched beside blink.wasm
-        env: { BENCH_VARIANTS: 'win=-DBLINK_WASMJIT -DBLINK_WINDOW;chain=-DBLINK_WASMJIT -DBLINK_WINDOW -DBLINK_JITCHAIN;chainstats=-DBLINK_WASMJIT -DBLINK_WINDOW -DBLINK_JITCHAIN -DBLINK_JITSTATS' }
+        env: { BENCH_VARIANTS: 'old=-DBLINK_WASMJIT -DBLINK_WINDOW -DBLINK_JITCHAIN -DBLINK_OLDOPS;new=-DBLINK_WASMJIT -DBLINK_WINDOW -DBLINK_JITCHAIN;newstats=-DBLINK_WASMJIT -DBLINK_WINDOW -DBLINK_JITCHAIN -DBLINK_JITSTATS' }
         run: |
           vs=(); IFS=';' read -ra VA <<< "$BENCH_VARIANTS"
           for v in "${VA[@]}"; do n=${v%%=*}; WALI_TC="$RUNNER_TEMP/tc" BLINK_XCFLAGS="${v#*=}" BLINK_OUT="blink-$n.wasm" bash runtimes/blink/build.sh "$RUNNER_TEMP/var" >"$RUNNER_TEMP/var-$n.log" 2>&1 && vs+=("$RUNNER_TEMP/var/blink-$n.wasm") || { echo "variant $n failed to build:"; tail -n 40 "$RUNNER_TEMP/var-$n.log"; }; done
