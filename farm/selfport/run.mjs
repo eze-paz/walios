@@ -33,10 +33,13 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 
 const enc = (s) => Buffer.from(s);
+const NL = String.fromCharCode(10);
 const blobs = {};
 for (const n of ['cc', 'ar', 'ranlib', 'ld', 'nm']) blobs['/usr/bin/' + n] = fs.readFileSync(path.join(BIN, n));
 const wcc = fs.readFileSync(path.join(HERE, 'wcc'));
 blobs['/k/bin/wcc'] = wcc; blobs['/k/bin/wc++'] = wcc;
+// cmake -E as the build steps use it (ninja chains `cmake -E rm -f lib.a && ar ...`)
+blobs['/usr/local/bin/cmake'] = enc('#!/bin/sh' + NL + '[ "$1" = -E ] || exit 0' + NL + 'c=$2; shift 2' + NL + 'case $c in rm) rm "$@";; touch) touch "$@";; copy) cp "$@";; make_directory) mkdir -p "$@";; esac' + NL);
 blobs['/k/bin/war'] = enc('#!/bin/sh\nexec ar "$@"\n');
 blobs['/k/bin/wranlib'] = enc('#!/bin/sh\nexec ranlib "$@"\n');
 blobs['/h/hello.c'] = enc(`#define PY_SSIZE_T_CLEAN
@@ -112,7 +115,7 @@ const SUF = '.cpython-314-x86_64-linux-gnu.so';   // the probe step prints sysco
 const time = (c) => `t0=$(date +%s); ${c}; echo "__rc=$? $(( $(date +%s) - t0 )) s"`;
 const ext = (src, mod, drv) => [
   `cd /h && SUF=${SUF} && echo "suffix $SUF"`,
-  time(`${drv} -O2 -c ${src} -o ${mod}.o && ${drv} -shared ${mod}.o -o ${mod}$SUF && ls -la ${mod}$SUF`),
+  time(`${drv} -O2 -I/k/sysroot/include/python3.14 -c ${src} -o ${mod}.o && ${drv} -shared ${mod}.o -o ${mod}$SUF && ls -la ${mod}$SUF`),
   `PYTHONPATH=/h:$PYTHONPATH python3 -c "import ${mod}; print('__ok', ${mod}.hi())"`].join(' && ');
 const CASES = {
   probe: [`clang-22 --version | head -2; ls -la /k/sysroot/include/python3.14/Python.h /k/sysroot/include/c++/v1/vector; python3 -c "import sys, sysconfig, importlib.machinery as m; print(sys.version); print(sysconfig.get_config_var('EXT_SUFFIX'), m.EXTENSION_SUFFIXES)"; echo __ok`, [], 10],
