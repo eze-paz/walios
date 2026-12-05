@@ -20,6 +20,10 @@ while [ $i -lt $n ]; do
   a=$1; shift; i=$((i+1))
   case "$a" in
     --shared) set -- "$@" -shared;;
+    -Xlinker)  # its value is a linker option: dropped by the same rules as -Wl, (ELF-only ones)
+      x=$1; shift; i=$((i+1))
+      case "$x" in --version-script*|-soname*|-rpath*|--as-needed|--no-as-needed|--gc-sections|-O1|--build-id*|-Bsymbolic*|--no-undefined|-E|--export-dynamic) ;;
+        *) set -- "$@" -Xlinker "$x";; esac;;
     -rdynamic|-static|-s|-fPIC|-fpic|-fPIE|-fpie|-pie|-flto|-flto=*|-fstack-protector*|-fstack-clash-protection|-fcommon) ;;
     -Wl,*)
       k=; rest=${a#-Wl,}
