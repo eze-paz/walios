@@ -543,11 +543,16 @@ let dsk = null;
 // inside those folders are saved; others stay in this kernel's RAM (refused, reported).
 const DSK_HOME = ['.ssh'];
 const dskHomeRel = (r) => DSK_HOME.some((h) => r === h || r.startsWith(h + '/'));
-function dskRelOf(p) { return p === dsk.mount ? '' : p.startsWith(dsk.under) ? p.slice(dsk.under.length) : null; }
+// Image paths are absolute: every record names a path under the image root (dsk.iroot), which
+// is the mount, except in a kernel that mounts the image elsewhere (m.diskAs: an rclone chat
+// shows the workspace's ~/.ssh from /.sphome while its records stay /root/.ssh, as every other
+// kernel names them).
+function dskRelOf(p) { return p === dsk.mount ? '' : p.startsWith(dsk.under) ? p.slice(dsk.under.length) : null; }   // kernel path -> rel
+function dskIRel(ip) { return ip === dsk.iroot ? '' : ip.startsWith(dsk.iunder) ? ip.slice(dsk.iunder.length) : null; }   // image path -> rel
+const dskK = (r) => r ? dsk.under + r : dsk.mount, dskI = (r) => r ? dsk.iunder + r : dsk.iroot;
 function dskIn(ip) {   // image path -> this kernel's path, or null (outside its folder)
-  if (!dsk.prefix) return ip;
-  const r = dskRelOf(ip); if (r === null) return null;
-  if (dskHomeRel(r)) return ip;
+  const r = dskIRel(ip); if (r === null) return null;
+  if (!dsk.prefix || dskHomeRel(r)) return dskK(r);
   const P = dsk.prefix;
   if (r === P) return dsk.mount;
   if (!r.startsWith(P + '/')) return null;
@@ -555,13 +560,13 @@ function dskIn(ip) {   // image path -> this kernel's path, or null (outside its
   return dskHomeRel(k) ? null : dsk.under + k;   // <folder>/.ssh is shadowed by the home's
 }
 function dskOut(kp) {   // this kernel's path -> image path
-  if (!dsk.prefix) return kp;
-  const r = dskRelOf(kp); if (r === null || dskHomeRel(r)) return kp;
-  return dsk.under + dsk.prefix + (r ? '/' + r : '');
+  const r = dskRelOf(kp); if (r === null) return kp;
+  if (!dsk.prefix || dskHomeRel(r)) return dskI(r);
+  return dsk.iunder + dsk.prefix + (r ? '/' + r : '');
 }
 function dskMayWrite(ip) {
   if (!dsk.writable) return true;
-  const r = dskRelOf(ip); if (r === null) return false;
+  const r = dskIRel(ip); if (r === null) return false;
   return dsk.writable.some((w) => r === w || r.startsWith(w + '/'));
 }
 const dskCrcT = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -680,7 +685,7 @@ function dskInsert(f, at, add) {   // add goes in at offset at (the bytes from a
 function dskReplay(u8, from, to, mine) {
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), dirMeta = new Map();
   let at = from, n = 0;
-  const under = (p) => p === dsk.mount || p.startsWith(dsk.mount + '/');
+  const under = (p) => p === dsk.iroot || p.startsWith(dsk.iunder);
   while (at + 8 <= to) {
     const len = dv.getUint32(at, true), crc = dv.getUint32(at + 4, true);
     if (len === 0 || at + 8 + len > to || dskCrc(u8, at + 8, at + 8 + len) !== crc) break;
@@ -737,7 +742,7 @@ function dskReplay(u8, from, to, mine) {
     } else if (type === DSK_T.DEL) {
       if (p === null) {
         for (const k of [...H.keys()]) if (k === ip || k.startsWith(ip + '/')) H.delete(k);
-        const r = dskRelOf(ip);   // the folder this kernel shows was inside what went: its view empties
+        const r = dskIRel(ip);   // the folder this kernel shows was inside what went: its view empties
         if (dsk.prefix && r !== null && (r === '' || dsk.prefix === r || dsk.prefix.startsWith(r + '/'))) { dskClearView(); dirMeta.clear(); }
         continue;
       }
@@ -899,7 +904,7 @@ function dskEmitHidden(W) {   // what a chat's kernel keeps aside, as it is in t
 // Tell the host what this kernel changed (workspace-relative paths): the app's file list,
 // touched-file cards and cloud sync follow the image through it, as they did the bridge's reports.
 function dskReport(P) {
-  const rel = (ip) => dskRelOf(ip), MAX = 2000;
+  const rel = (ip) => dskIRel(ip), MAX = 2000;
   const ch = [...P.ch].map(rel).filter((r) => r !== null), rm = [...P.rm].map(rel).filter((r) => r !== null);
   try { self.postMessage({ t: 'disk-changed', ch: ch.slice(0, MAX), rm: rm.slice(0, MAX), more: ch.length > MAX || rm.length > MAX }); } catch (_) {}
 }
@@ -911,7 +916,8 @@ async function dskMount(mount, store, o = {}) {
   const t0 = performance.now();
   mkdirp(mount);
   const prefix = dskNormRel(o.prefix), writable = Array.isArray(o.writable) && o.writable.length ? o.writable.map(dskNormRel) : null;
-  dsk = { prefix, writable, hidden: new Map(), refusedSeen: new Set(), migrate: o.migrate || null, mount, store, gen: 0, name: '', end: DSK_HDR, saved: new Map(), loaded: false, dead: false, q: Promise.resolve(), inflight: 0, hold: null, wanted: false, bc: null, lastDirty: -1, under: mount === '/' ? '/' : mount + '/', verify: !!self.__dskVerify,
+  const iroot = o.as ? norm(o.as, '/') : mount;
+  dsk = { prefix, writable, hidden: new Map(), refusedSeen: new Set(), migrate: o.migrate || null, mount, store, gen: 0, name: '', end: DSK_HDR, saved: new Map(), loaded: false, dead: false, q: Promise.resolve(), inflight: 0, hold: null, wanted: false, bc: null, lastDirty: -1, under: mount === '/' ? '/' : mount + '/', iroot, iunder: iroot === '/' ? '/' : iroot + '/', verify: !!self.__dskVerify,
     st: { passes: 0, scans: 0, missed: 0, lastMissed: '', opens: 0, handoffs: 0, openMs: 0, scanMs: 0, readMs: 0, writeMs: 0, records: 0, compactions: 0, compactMs: 0, errors: 0, torn: 0, last: '', lastErr: '', loadMs: 0 } };
   if (!(self.navigator && navigator.storage && navigator.storage.getDirectory && navigator.locks)) {
     dsk.dead = true; post(`[host] no OPFS / Web Locks here: ${mount} is RAM-only\n`, 2); return;
@@ -1000,7 +1006,7 @@ async function dskMigrate(o) {
     let at = act.getSize(), W = dskWriter(), files = 0, bytes = 0;
     const failed = [], now = Date.now();
     const flush = () => { if (!W.count) return; const recs = W.out(); act.write(recs, { at }); act.flush(); at += recs.length; W = dskWriter(); };
-    const ip = (r) => dsk.under + r.split(DSK_BS).join('\\');
+    const ip = (r) => dsk.iunder + r.split(DSK_BS).join('\\');
     const own = (r) => { const v = meta.ow.get(r); return v ? [v[0] >>> 0, v[1] >>> 0] : [0, 0]; };
     list.sort((a, b) => (a[0] < b[0] ? -1 : 1));   // parents first
     for (const [r, h, kind] of list) {
@@ -1042,7 +1048,7 @@ async function dskFsop(m) {
   const reply = (o) => { try { self.postMessage(Object.assign({ t: 'fsop-r', id: m.id }, o)); } catch (_) {} };
   try {
     if (m.opfs) { opfsMount = norm(m.opfs, '/'); mkdirp(opfsMount); mountSetOpfs(opfsMount); }
-    if (m.disk && !dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate });
+    if (m.disk && !dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate, as: m.diskAs });
     if (m.op === 'state') {   // the host's start-up check: is /root the image here (after any migration)?
       if (!dsk) return reply({ ok: true, image: false });
       let legacy = null, mig = null;
@@ -9931,7 +9937,16 @@ self.onmessage = async (ev) => {
       post((opfsSab || opfsPort) ? `[host] OPFS lazily mounted at ${opfsMount}${opfsPort ? ' (message bridge)' : ''}\n` : `[host] OPFS requested but no opfs bridge; ${opfsMount} is RAM-only\n`, 2);
     }
     if (m.diskVerify) { self.__dskVerify = true; if (dsk) dsk.verify = true; }   // tests: scan every pass, count changes the mutation count missed
-    if (m.disk) { if (!dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate }); else await dskSync('run-start'); }   // /root in a disk image
+    if (m.disk) { if (!dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate, as: m.diskAs }); else await dskSync('run-start'); }   // /root in a disk image
+    // Bind mounts the host asks for (m.binds: [[source, target], ...]), as `mount --bind` makes
+    // them (the guest's busybox has no mount applet): the home's ~/.ssh and caches kept out of an
+    // rclone /root (sandpie-worker.js _waliosCloudPrefix). Once per kernel; both ends are made.
+    for (const b of (Array.isArray(m.binds) ? m.binds : [])) {
+      const sp = norm(String(b && b[0] || ''), '/'), tp = norm(String(b && b[1] || ''), '/');
+      if (sp === '/' || tp === '/' || underPath(sp, tp) || underPath(tp, sp) || mountTab.some((x) => x.path === tp)) continue;
+      mkdirp(sp); mkdirp(tp);
+      mountAdd({ path: tp, type: 'bind', src: sp, source: sp, fstype: (mountOf(sp) || {}).fstype || 'none', opts: 'rw' });
+    }
     manifest = m.manifest || {};
     if (m.autostart) autostartSet(m.autostart);   // servers started on their first client (the X display)
     lazyTars = m.lazyTars || {};   // moduleKey -> companion tars, mounted on first exec of that program
