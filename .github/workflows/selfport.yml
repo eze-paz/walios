@@ -32,7 +32,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - id: key
-        run: echo "tc=$(sed -n 's/^  TC_KEY: *//p' .github/workflows/farm.yml | head -1)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "tc=$(sed -n 's/^  TC_KEY: *//p' .github/workflows/farm.yml | head -1)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         id: tc
         with: { path: '${{ env.TC }}', key: '${{ steps.key.outputs.tc }}' }
