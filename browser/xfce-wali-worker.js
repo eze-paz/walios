@@ -1590,7 +1590,7 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('xfce-wali-proc-worker.js?v=xfce1');
+      const w = new Worker('xfce-wali-proc-worker.js?v=xfce2');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
@@ -6882,7 +6882,7 @@ class Process {
   async _bootProcWorker(mod, plan, bulk, spare, st, recw) {
     this._bulk = bulk;
     const ctl = (spare || recw) ? (spare ? spare.ctl : recw.ctl) : new SharedArrayBuffer(KCTL.BYTES);
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'xfce-wali-proc-worker.js?v=xfce1');
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'xfce-wali-proc-worker.js?v=xfce2');
     this.procWorker = w;
     // A spare's own promise: its resolver is spare.settle (installed just below), so a fresh
     // promise here would never resolve and the process would hang before main.
@@ -7103,7 +7103,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'xfce-wali-proc-worker.js?v=xfce1');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'xfce-wali-proc-worker.js?v=xfce2');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);

@@ -30,6 +30,13 @@ Error.stackTraceLimit = 40;   // traps: enough frames to see past libc (free -> 
 //   i64[ARGS/8 + k]  argument k  (byte offset 64, 16 slots -- WASI path_open takes 9)
 //   i64[RET/8]       return value (byte offset 192)
 'use strict';
+(() => {
+// Everything below is local to this function, not a global: a NetSurf process runs page
+// scripts in this worker's global scope (duk-v8.js), and a page's `function warn()` or
+// `window.postMessage = ...` must not replace what this file calls. The worker's own
+// postMessage/onmessage and the globals the syscall path needs are captured first.
+const self = { postMessage: globalThis.postMessage.bind(globalThis), set onmessage(f) { globalThis.onmessage = f; } };
+const { Atomics, WebAssembly, performance, TextDecoder, TextEncoder } = globalThis;
 
 const ARGS = 64, RET = 192, MAXARGS = 16;
 const ST_IDLE = 0, ST_REQ = 1, ST_REPLY = 2, ST_DONE = 3, ST_DIE = 4, ST_FORKED = 5;
@@ -485,6 +492,13 @@ function dlopen1(pathPtr) {
   }
 }
 
+// NetSurf's Duktape API on this worker's V8 (duk-v8.js; farm netsurf links duk-v8.c)
+let dukImp = null;
+function dukLoad() {
+  importScripts('duk-v8.js?v=1');
+  return globalThis.dukV8(() => inst.exports, () => (inst && inst.exports.memory) || gMemory, warn);
+}
+
 let dlGlobal = null;
 function dlsym(handle, symPtr) {
   // -1: the whole program (dlopen(NULL), RTLD_DEFAULT; wali_dlfcn.c) -- the main's exports,
@@ -525,6 +539,7 @@ self.onmessage = async (ev) => {
       if (full === 'env.__wali_dlopen') { imports[mod][nm] = (p) => dlopen(Number(p)); continue; }
       if (full === 'env.__wali_dlsym') { imports[mod][nm] = (h, sp) => dlsym(Number(h), Number(sp)); continue; }
       if (full.startsWith('env.__wali_ffi_')) { ffiImp = ffiImp || waliFfiImports(() => inst.exports, false); imports[mod][nm] = ffiImp[nm]; continue; }   // libffi (walios/build/libffi)
+      if (mod === 'duk') { dukImp = dukImp || dukLoad(); imports[mod][nm] = dukImp[nm] || (() => { throw new Error('duk-v8: no import ' + nm); }); continue; }   // NetSurf page JS on V8 (duk-v8.js)
       if (full === 'wali.__stackhop') { imports[mod][nm] = stackHop; continue; }   // a fresh stack for a deep recursion (farm/ci/stackhop.mjs)
       if (full.startsWith('@.')) continue;             // kernel-only op, not a wasm import
       if (nm === 'SYS_fork' && WebAssembly.Module.exports(m.mod).some((e) => e.name === 'asyncify_start_unwind')) {
@@ -808,3 +823,4 @@ function errText(e) {
   const head = String(e), st = e && e.stack ? String(e.stack) : '';
   return st && !st.includes(head) ? head + '\n' + st : (st || head);
 }
+})();

@@ -86,7 +86,7 @@ if (!crossOriginIsolated && 'serviceWorker' in navigator && !/[?&]noisolation\b/
   const WB = self.WALIOS_BACKEND;
   // The kernel this demo runs on is xfce-wali-worker.js (from walios farm/xfce: the pty fixes xfce4-terminal
   // needs), apart from the one terminal.html loads, until those fixes reach the main kernel.
-  const KERNEL_V = 'xfce2';
+  const KERNEL_V = 'xfce3';
   const ASSET_V = 'xfce1';          // ?v= puts the packages in the kernel's Cache Storage (walios-assets-v1)
   const ASSET_CACHE = 'walios-assets-v1';
   const TRACE = /[?&]trace\b/.test(location.search);
@@ -189,7 +189,7 @@ if (!crossOriginIsolated && 'serviceWorker' in navigator && !/[?&]noisolation\b/
     $('go').disabled = true; $('prog').style.display = 'block';
     try {
       stage('Reading the package list…');
-      const list = await (await fetch('desktop-pkgs.json?v=3')).json();
+      const list = await (await fetch('desktop-pkgs.json?v=4')).json();
       await fetchAll(list.tars);
       bar(1);
       stage('Booting the walios kernel…');

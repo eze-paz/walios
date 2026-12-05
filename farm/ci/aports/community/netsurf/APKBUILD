@@ -1,7 +1,9 @@
 # walios farm override of Alpine's community/netsurf: the GTK3 browser only (no framebuffer
 # frontend), static. netsurf-all bundles NetSurf's own libraries (libcss, libdom, hubbub...),
-# which are built here with the wali toolchain too. JavaScript (Duktape) on: its binding
-# generator nsgenbind is a host tool, built first with the runner's gcc. Off: PDF export,
+# which are built here with the wali toolchain too. JavaScript on, through the Duktape
+# bindings -- but Duktape itself is replaced by duk-v8.c, which hands every duk_* call to
+# the walios process worker, so page scripts run on the browser's V8 (browser/duk-v8.js).
+# The binding generator nsgenbind is a host tool, built first with the runner's gcc. Off: PDF export,
 # GResource and inline pixbufs (host glib-compile-resources / gdk-pixbuf-csource): the
 # resources are installed as files instead.
 pkgname=netsurf
@@ -13,7 +15,8 @@ arch="all"
 license="GPL-2.0-or-later"
 options="!check"
 makedepends="curl-dev gtk+3.0-dev libpng-dev libjpeg-turbo-dev expat-dev"
-source="http://download.netsurf-browser.org/netsurf/releases/source-full/netsurf-all-$pkgver.tar.gz"
+source="http://download.netsurf-browser.org/netsurf/releases/source-full/netsurf-all-$pkgver.tar.gz
+	duk-v8.c"
 builddir="$srcdir"/$pkgname-all-$pkgver
 
 export CFLAGS="$CFLAGS -fcommon"
@@ -28,6 +31,8 @@ _nsconf() {
 
 prepare() {
 	default_prepare
+	# Duktape -> V8 (see the header)
+	cp "$srcdir"/duk-v8.c "$builddir"/netsurf/content/handlers/javascript/duktape/duktape.c
 	sed 's:-Werror::' -i "$builddir"/libsvgtiny/Makefile
 	# every library Makefile: no -Werror (newer clang warnings would stop the build)
 	find "$builddir" -name 'Makefile*' -exec sed -i 's/-Werror\b//g' {} +
@@ -70,7 +75,7 @@ void nsw_builder_connect(void *b, void *d);
 	# gdk-3.a's and gtk-3.a's recorded needs leave out the X extensions, epoxy and the
 	# accessibility bridge they call: named here (without them the link fell back to one
 	# without the deps' archives, and GDK's XInput2/XFixes calls were unresolved).
-	export LDFLAGS="$LDFLAGS -lXi -lXfixes -lXcomposite -lXdamage -lXrandr -lXcursor -lXinerama -lXext -lXrender -lX11 -lxcb -lXau -lXdmcp -lepoxy -latk-bridge-2.0 -latspi -ldbus-1"
+	export LDFLAGS="$LDFLAGS -lXi -lXfixes -lXcomposite -lXdamage -lXrandr -lXcursor -lXinerama -lXext -lXrender -lX11 -lxcb -lXau -lXdmcp -lepoxy -latk-bridge-2.0 -latspi -ldbus-1 -Wl,--export=__stack_pointer"   # duk-v8.js restores it after a JS exception unwinds C frames
 	# nsgenbind runs during the build: the all-in-one Makefile would compile it with $CC (the
 	# wasm compiler), so it is built here with the host gcc into the prefix whose bin/ the
 	# Makefile puts on PATH; NSBUILD_TARG= then skips it.
@@ -97,4 +102,5 @@ package() {
 
 sha512sums="
 f931687e08976ca336762587cc1ac75e45518be62b19d1d31aac3063b92b9666f8a022ff3a183e80c89404ba8ff33458b26521130e96943043085a42291ee283  netsurf-all-3.11.tar.gz
+c25556742cf73e40189cf5fb01da5a98f0ce8bde6b83f3a11f77bb62d00972226bca9eac15f04ed00287f5add68f4bbf03df2be371bce6058a218a96c4d8327d  duk-v8.c
 "
