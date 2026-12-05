@@ -408,17 +408,17 @@ __attribute__((noinline)) static void more3(uint64_t x, uint64_t y) {
   vm[0] = (uint64_t)b[0], vm[1] = (uint64_t)b[1];
   // 0: pcmpeq/pcmpgt, pmovmskb, movmskps/pd
   c = VOP("pcmpeqb", a, b), mixv(c);
-  asm("pmovmskb %1,%k0" : "=r"(d) : "x"(c)), mix(d);
+  asm("pmovmskb %1,%k0" : "=r"(d) : "x"(c)); mix(d);
   c = VOP("pcmpeqw", a, b), mixv(c);
   c = VOP("pcmpeqd", a, b), mixv(c);
   c = VOPM("pcmpeqb", a, vm[0]), mixv(c);
-  asm("pmovmskb %1,%k0" : "=r"(d) : "x"(c)), mix(d);
-  asm("pmovmskb %1,%q0" : "=r"(d) : "x"(a)), mix(d);
+  asm("pmovmskb %1,%k0" : "=r"(d) : "x"(c)); mix(d);
+  asm("pmovmskb %1,%q0" : "=r"(d) : "x"(a)); mix(d);
   c = VOP("pcmpgtb", a, b), mixv(c);
   c = VOP("pcmpgtw", a, b), mixv(c);
   c = VOP("pcmpgtd", a, b), mixv(c);
-  asm("movmskps %1,%k0" : "=r"(d) : "x"(a)), mix(d);
-  asm("movmskpd %1,%k0" : "=r"(d) : "x"(b)), mix(d);
+  asm("movmskps %1,%k0" : "=r"(d) : "x"(a)); mix(d);
+  asm("movmskpd %1,%k0" : "=r"(d) : "x"(b)); mix(d);
   YPART(0);
   // 1: lane arithmetic
   mixv(VOP("pminub", a, b)), mixv(VOP("pmaxub", a, b));
@@ -454,19 +454,19 @@ __attribute__((noinline)) static void more3(uint64_t x, uint64_t y) {
   YPART(3);
   // 4: half moves
   c = a;
-  asm("movhps %1,%0" : "+x"(c) : "m"(vm[0])), mixv(c);
+  asm("movhps %1,%0" : "+x"(c) : "m"(vm[0])); mixv(c);
   c = a;
-  asm("movlps %1,%0" : "+x"(c) : "m"(vm[1])), mixv(c);
+  asm("movlps %1,%0" : "+x"(c) : "m"(vm[1])); mixv(c);
   c = a;
-  asm("movhpd %1,%0" : "+x"(c) : "m"(vm[1])), mixv(c);
+  asm("movhpd %1,%0" : "+x"(c) : "m"(vm[1])); mixv(c);
   c = a;
-  asm("movlpd %1,%0" : "+x"(c) : "m"(vm[0])), mixv(c);
+  asm("movlpd %1,%0" : "+x"(c) : "m"(vm[0])); mixv(c);
   c = a;
-  asm("movhlps %1,%0" : "+x"(c) : "x"(b)), mixv(c);
+  asm("movhlps %1,%0" : "+x"(c) : "x"(b)); mixv(c);
   c = a;
-  asm("movlhps %1,%0" : "+x"(c) : "x"(b)), mixv(c);
-  asm("movhps %1,%0" : "=m"(vm[4]) : "x"(b)), mix(vm[4]);
-  asm("movlps %1,%0" : "=m"(vm[5]) : "x"(a)), mix(vm[5]);
+  asm("movlhps %1,%0" : "+x"(c) : "x"(b)); mixv(c);
+  asm("movhps %1,%0" : "=m"(vm[4]) : "x"(b)); mix(vm[4]);
+  asm("movlps %1,%0" : "=m"(vm[5]) : "x"(a)); mix(vm[5]);
   YPART(4);
   // 5: bsf/bsr (zero source: only ZF; the destination is undefined then)
   q = x | (y & 1 ? 0 : 1ull << (y & 63));
@@ -493,13 +493,13 @@ __attribute__((noinline)) static void more3(uint64_t x, uint64_t y) {
   YPART(5);
   // 6: 16-bit mov/test, 8-bit alu Eb,Gb and Gb,Eb with flags
   d = x;
-  asm("movw %w1,%w0" : "+r"(d) : "r"(y)), mix(d);
+  asm("movw %w1,%w0" : "+r"(d) : "r"(y)); mix(d);
   hw = 0;
-  asm("movw %w1,%0" : "=m"(hw) : "r"(x)), mix(hw);
+  asm("movw %w1,%0" : "=m"(hw) : "r"(x)); mix(hw);
   d = y;
-  asm("movw %1,%w0" : "+r"(d) : "m"(hw)), mix(d);
-  asm("testw %w2,%w1\n\tpushfq\n\tpopq %0" : "=r"(f) : "r"(x), "r"(y) : "cc"), mix(f & FL);
-  asm("testw %w2,%1\n\tpushfq\n\tpopq %0" : "=r"(f) : "m"(hw), "r"(y) : "cc"), mix(f & FL);
+  asm("movw %1,%w0" : "+r"(d) : "m"(hw)); mix(d);
+  asm("testw %w2,%w1\n\tpushfq\n\tpopq %0" : "=r"(f) : "r"(x), "r"(y) : "cc"); mix(f & FL);
+  asm("testw %w2,%1\n\tpushfq\n\tpopq %0" : "=r"(f) : "m"(hw), "r"(y) : "cc"); mix(f & FL);
 #define B8(insn)                                                                     \
   d = x;                                                                             \
   asm(insn " %b2,%b0\n\tpushfq\n\tpopq %1" : "+q"(d), "=r"(f) : "q"(y) : "cc");     \
