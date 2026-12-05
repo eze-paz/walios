@@ -39,7 +39,8 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/out/blink" && git clean -qfdx
           ./configure --disable-jit --disable-fork --disable-metal --disable-bmi2 >/dev/null 2>&1
-          make -j"$(nproc)" o//blink/blink >/dev/null 2>&1 && cp o//blink/blink "$RUNNER_TEMP/out/blink-native"
+          make -j"$(nproc)" o//blink/blink >/tmp/nat.log 2>&1 || { grep -E "error|Error" /tmp/nat.log | head -20 | sed "s/^/::error::/"; exit 1; }
+          cp o//blink/blink "$RUNNER_TEMP/out/blink-native"
           git clean -qfdx && ./configure >/dev/null 2>&1 && make -j"$(nproc)" o//blink/blink >/dev/null 2>&1 && cp o//blink/blink "$RUNNER_TEMP/out/blink-native-jit"
       - name: x86-64 programs under blink.wasm (on the runner, through host.js)
         continue-on-error: true
