@@ -370,9 +370,11 @@ __attribute__((noinline)) static void more2(uint64_t x, uint64_t y) {
   XPART(5);
   // 6: movdqu/movdqa
   for (k = 0; k < 8; ++k) mv[k] = x + k * y;
-  asm volatile("movdqu %1,%%xmm6\n\tmovdqa %%xmm6,%0\n\tmovdqa %2,%%xmm7\n\tmovdqu %%xmm7,%3"
-               : "=m"(mv[2]), "=m"(*(char(*)[16])((char *)mv + 37))
-               : "m"(*(char(*)[16])((char *)mv + 5)), "m"(mv[4]) : "xmm6", "xmm7");
+  // outputs are %0 %1, inputs %2 %3: unaligned mv+5 -> aligned mv[2], aligned mv[4] -> mv+37
+  asm volatile("movdqu %2,%%xmm6\n\tmovdqa %%xmm6,%0\n\tmovdqa %3,%%xmm7\n\tmovdqu %%xmm7,%1"
+               : "=m"(*(char(*)[16])&mv[2]), "=m"(*(char(*)[16])((char *)mv + 37))
+               : "m"(*(char(*)[16])((char *)mv + 5)), "m"(*(char(*)[16])&mv[4])
+               : "xmm6", "xmm7");
   for (k = 0; k < 8; ++k) mix(mv[k]);
   XPART(6);
   // 7: bswap 64/32
