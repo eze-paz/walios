@@ -26,7 +26,16 @@ cp "$HERE/../ci/python-exports32.txt" /k/python-exports.txt
 du -sh /k/sysroot "$OUT/kit.tar.gz"
 # host shims: the same command lines run the farm's own driver here
 for d in cc c++; do n=wcc; [ $d = c++ ] && n=wc++
-  printf '#!/bin/bash\nexport WALI_SIDE=/k/python-exports.txt\nexec %s/bin/wali-%s "$@"\n' "$TC" $d > /k/bin/$n; done
+  # (-Xlinker --version-script: the farm driver filters only the -Wl, spelling)
+  cat > /k/bin/$n <<EOF
+#!/bin/bash
+export WALI_SIDE=/k/python-exports.txt
+A=(); while [ \$# -gt 0 ]; do
+  if [ "\$1" = -Xlinker ] && [[ "\$2" == --version-script* ]]; then shift 2; continue; fi
+  A+=("\$1"); shift; done
+exec $TC/bin/wali-$d "\${A[@]}"
+EOF
+done
 printf '#!/bin/bash\nexec %s/llvm-ar "$@"\n' "$WALI_LLVM" > /k/bin/war
 printf '#!/bin/bash\nexec %s/llvm-ranlib "$@"\n' "$WALI_LLVM" > /k/bin/wranlib
 chmod +x /k/bin/*
