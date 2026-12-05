@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BLINK_RELEASE: blink-wali-66
+  BLINK_RELEASE: blink-wali-67
   SHARDS: 12
 
 jobs:
