@@ -1609,13 +1609,30 @@ class Process {
     catch (e) { process.stderr.write(`[wali-host] walijit.reserve: ${e}\n`); return -1; }
   }
 
+  // e.j(m, slot) for generated modules: return_call_indirect through blink's table. Only
+  // this one instance imports the table (V8 keeps table importers alive, and instantiating
+  // them is slow), the generated modules import j.
+  jitJump() {
+    if (!this._jitJ) {
+      const b = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+        1, 0x0a, 2, 0x60, 1, 0x7f, 0, 0x60, 2, 0x7f, 0x7f, 0,          // types
+        2, 9, 1, 1, 0x65, 1, 0x74, 1, 0x70, 0, 0,                    // import e.t
+        3, 2, 1, 1,                                                  // func: type 1
+        7, 5, 1, 1, 0x6a, 0, 0,                                      // export j
+        10, 11, 1, 9, 0, 0x20, 0, 0x20, 1, 0x13, 0, 0, 0x0b]);       // return_call_indirect
+      this._jitJ = new WebAssembly.Instance(new WebAssembly.Module(b),
+        { e: { t: this.inst.exports.__indirect_function_table } }).exports.j;
+    }
+    return this._jitJ;
+  }
+
   jitCompile(p, len, n, base) {
     try {
       const t0 = performance.now();
       const bytes = new Uint8Array(this.memory.buffer, p >>> 0, len >>> 0).slice();
       const X = this.inst.exports, t = X.__indirect_function_table;
       const x = new WebAssembly.Instance(new WebAssembly.Module(bytes),
-        { e: { m: this.memory, o: X.walijit_op, l: X.walijit_load, s: X.walijit_store, c: X.walijit_stash, f: X.walijit_touch, t } }).exports;
+        { e: { m: this.memory, o: X.walijit_op, l: X.walijit_load, s: X.walijit_store, c: X.walijit_stash, f: X.walijit_touch, j: this.jitJump() } }).exports;
       for (let i = 0; i < n; i++) t.set(base + i, x[i]);
       this._jitN = (this._jitN || 0) + n;
       this._jitMods = (this._jitMods || 0) + 1;
