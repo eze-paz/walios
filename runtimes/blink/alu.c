@@ -154,6 +154,52 @@ __attribute__((noinline)) static uint64_t ints(uint64_t x, uint64_t y) {
     a = x;
     asm volatile("sarl $1,%k0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : : "cc");
     mix(a), mix(f & 0x8c5), SUB(7, a), SUB(7, f & 0x8c5);
+    // more shift forms with flags read (OF only where defined: count 1)
+    a = x;
+    asm volatile("shrq $1,%0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : : "cc");
+    mix(a), mix(f & 0x8c5), SUB(7, f & 0x8c5);
+    a = x;
+    asm volatile("shll $1,%k0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : : "cc");
+    mix(a), mix(f & 0x8c5), SUB(7, f & 0x8c5);
+    a = x;
+    asm volatile("shrl $1,%k0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : : "cc");
+    mix(a), mix(f & 0x8c5), SUB(7, f & 0x8c5);
+    a = x;
+    asm volatile("shll $7,%k0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : : "cc");
+    mix(a), mix(f & 0xc5), SUB(7, f & 0xc5);
+    a = x;
+    asm volatile("shrl %%cl,%k0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : "c"(c) : "cc");
+    if (c & 31) mix(a), mix(f & 0xc5), SUB(7, f & 0xc5);
+    a = x;
+    asm volatile("sarq %%cl,%0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : "c"(c) : "cc");
+    if (c) mix(a), mix(f & 0xc5), SUB(7, f & 0xc5);
+    a = x;
+    asm volatile("sarl %%cl,%k0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : "c"(c) : "cc");
+    if (c & 31) mix(a), mix(f & 0xc5), SUB(7, f & 0xc5);
+  }
+  {  // adc / sbb with the carry in from y's low bit: reg, memory source, memory dest, sbb r,r
+    uint64_t a = x;
+    volatile uint64_t mq = y >> 3;
+    asm volatile("btq $0,%3\n\tadcq %2,%0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : "r"(y), "r"(y >> 9) : "cc");
+    mix(a), mix(f & FL), SUB(8, f & FL);
+    a = x;
+    asm volatile("btq $0,%3\n\tsbbq %2,%0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : "r"(y), "r"(y >> 9) : "cc");
+    mix(a), mix(f & FL), SUB(8, f & FL);
+    a = x;
+    asm volatile("btq $0,%3\n\tadcl %k2,%k0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : "r"(y), "r"(y >> 5) : "cc");
+    mix(a), mix(f & FL), SUB(8, f & FL);
+    a = x;
+    asm volatile("btq $0,%3\n\tsbbl %k2,%k0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : "r"(y), "r"(y >> 5) : "cc");
+    mix(a), mix(f & FL), SUB(8, f & FL);
+    a = x;
+    asm volatile("btq $0,%3\n\tsbbq %2,%0\n\tpushfq\n\tpopq %1" : "+r"(a), "=r"(f) : "m"(mq), "r"(y >> 1) : "cc");
+    mix(a), mix(f & FL), SUB(8, f & FL);
+    asm volatile("btq $0,%3\n\tadcq %2,%0\n\tpushfq\n\tpopq %1" : "+m"(mq), "=r"(f) : "r"(x), "r"(x >> 2) : "cc");
+    mix(mq), mix(f & FL), SUB(8, f & FL);
+    asm volatile("btq $0,%2\n\tsbbq %0,%0" : "=r"(a) : "0"(x), "r"(y >> 4) : "cc");
+    mix(a), SUB(8, a);
+    asm volatile("btq $0,%2\n\tsbbl %k0,%k0" : "=r"(a) : "0"(x), "r"(y >> 6) : "cc");
+    mix(a), SUB(8, a);
   }
   asm volatile("clc\n\tincq %0\n\tpushfq\n\tpopq %1" : "+r"(x), "=r"(f) : : "cc");
   mix(f & FL), SUB(8, x), SUB(8, f & FL);
