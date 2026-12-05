@@ -589,11 +589,13 @@ function dskCrc(u8, a, b) { return (dskCrcU(0xffffffff, u8, a, b) ^ 0xffffffff) 
 let dskLzN = 'a.img';   // the image file being replayed (the extents' file)
 function dskLzH(f) { const s = dsk && dsk.sh; return s ? (f.lz.n === 'b.img' ? s.hb : s.ha) : null; }
 function dskLzLen(lz) { let n = 0; for (const e of lz.x) n += e[1]; return n; }
+// (one descriptor for every such file: per-file get/set closures were ~10% of a kernel's heap)
+const DSK_LZ_DATA = { configurable: true, enumerable: true, get() { return dskLzGet(this); },
+  set(v) { dskLzDrop(this); Object.defineProperty(this, 'data', { configurable: true, enumerable: true, writable: true, value: v }); } };
 function dskLzOut(f, x, size) {   // f's bytes are the extents x (of dskLzN); none in RAM
   if (dsk.res) dsk.res.delete(f);
   delete f.pages; delete f.lzT; f.size = size; f.lz = { x, n: dskLzN, dv: f.dv | 0 }; f.lzOut = true;
-  Object.defineProperty(f, 'data', { configurable: true, enumerable: true, get() { return dskLzGet(this); },
-    set(v) { dskLzDrop(this); Object.defineProperty(this, 'data', { configurable: true, enumerable: true, writable: true, value: v }); } });
+  Object.defineProperty(f, 'data', DSK_LZ_DATA);
 }
 function dskLzDrop(f) { delete f.lz; delete f.lzOut; delete f.lzT; if (dsk && dsk.res) dsk.res.delete(f); }
 function dskLzAppend(f, bytes) {   // true: taken as tail bytes
@@ -787,12 +789,19 @@ function dskWriter() {
 const dskMeta = (W, o) => { W.u32(o.mode); W.u32(o.uid); W.u32(o.gid); W.f64(o.mtime); W.f64(o.ctime); W.f64(o.atime); W.u32(o.flags); };
 function dskFileMeta(f) { return { mode: f.mode >>> 0, uid: f.uid | 0, gid: f.gid | 0, mtime: f.mtimeMs, ctime: f.ctimeMs, atime: f.atimeMs, flags: f.flags | 0 }; }
 function dskDirMeta(p) { const o = dirOwners.get(p); return { mode: dirModes.has(p) ? dirModes.get(p) : 0o755, uid: o ? o.uid | 0 : 0, gid: o ? o.gid | 0 : 0, mtime: dirMtimes.get(p) || 0, ctime: dirCtimes.get(p) || 0, atime: dirAtimes.get(p) || 0, flags: 0 }; }
-// The RAM tree under the mount: path -> { k: 'd'|'f'|'s', sig, f, oid, dv, size }
+// The RAM tree under the mount: path -> { k: 'd'|'f'|'s', f, oid, dv, size, mt, ct, mode, uid, gid, fl, sym }
+// (plain fields, compared by dskSame: a signature string per entry was ~a third of a kernel's heap)
+function dskSame(a, b) {
+  if (a.k !== b.k || a.mode !== b.mode || a.uid !== b.uid || a.gid !== b.gid || a.mt !== b.mt) return false;
+  if (a.k === 'd') return a.ct === b.ct;
+  if (a.k === 's') return a.oid === b.oid && a.sym === b.sym;
+  return a.oid === b.oid && a.dv === b.dv && a.size === b.size && a.ct === b.ct && a.fl === b.fl;
+}
 function dskScan() {
   const cur = new Map(), root = dsk.mount, stack = [root];
   while (stack.length) {
     const p = stack.pop(), kids = dirs.get(p); if (!kids) continue;
-    { const m = dskDirMeta(p); cur.set(p, { k: 'd', sig: `d${m.mode}/${m.uid}/${m.gid}/${m.mtime}/${m.ctime}` }); }
+    { const m = dskDirMeta(p); cur.set(p, { k: 'd', mode: m.mode, uid: m.uid, gid: m.gid, mt: m.mtime, ct: m.ctime }); }
     for (const name of kids) {
       const c = p === '/' ? '/' + name : p + '/' + name;
       if (dskSkip(c)) continue;
@@ -800,8 +809,8 @@ function dskScan() {
       const f = files.get(c); if (!f || f.fnode || f.dev || f.sock || f.br !== undefined) continue;
       f.dsk = 1;
       const oid = dskOid(f), dv = f.dv | 0;
-      if (f.sym !== undefined) cur.set(c, { k: 's', f, oid, sig: `s${oid}/${f.sym}/${f.mode}/${f.uid | 0}/${f.gid | 0}/${f.mtimeMs}` });
-      else cur.set(c, { k: 'f', f, oid, dv, size: f.size, mt: f.mtimeMs, sig: `f${oid}/${dv}/${f.size}/${f.mtimeMs}/${f.ctimeMs}/${f.mode}/${f.uid | 0}/${f.gid | 0}/${f.flags | 0}` });
+      if (f.sym !== undefined) cur.set(c, { k: 's', f, oid, sym: f.sym, mode: f.mode, uid: f.uid | 0, gid: f.gid | 0, mt: f.mtimeMs });
+      else cur.set(c, { k: 'f', f, oid, dv, size: f.size, mt: f.mtimeMs, ct: f.ctimeMs, mode: f.mode, uid: f.uid | 0, gid: f.gid | 0, fl: f.flags | 0 });
     }
   }
   return cur;
@@ -822,7 +831,7 @@ function dskDiff(cur, saved) {
   const byOid = new Map(); for (const p of gone) { const e = saved.get(p); if (e.k === 'f') byOid.set(e.oid, p); }
   const moved = new Set();
   for (const [p, e] of cur) {
-    const s = saved.get(p); if (s && s.sig === e.sig) continue;
+    const s = saved.get(p); if (s && dskSame(s, e)) continue;
     if (!may(p)) { W.refused.push(p); continue; }
     if (e.k === 'd') { W.begin(DSK_T.DIR, p); dskMeta(W, dskDirMeta(p)); W.end(); continue; }
     if (e.k === 's') { W.begin(DSK_T.SYM, p); dskMeta(W, dskFileMeta(e.f)); W.str(String(e.f.sym)); W.end(); continue; }
@@ -976,12 +985,16 @@ function dskDirMetaApply(dirMeta) {
 // Shared mode: replay [from, to) of image file h (named dskLzN) in windows -- RAM holds one
 // window (or one record bigger than that), never the image. Returns { at: end of the valid
 // records (absolute), n }.
+let dskWinBuf = null;
 const DSK_WIN = 1 << 20, DSK_RES_MAX = 64 << 20;   // replay window; RAM budget for saved files' copies (m.diskCache)
 function dskReplayH(h, from, to, trust) {
   const dm = new Map();
   let at = from, n = 0, want = DSK_WIN;
   while (at < to) {
-    const len = Math.min(to - at, Math.max(DSK_WIN, want)), u8 = new Uint8Array(len);
+    // one buffer for every window (nothing replayed keeps a view of it: names are decoded, bytes
+    // copied or left in the image) -- a fresh 1 MB per window left the image's size in garbage
+    const len = Math.min(to - at, Math.max(DSK_WIN, want));
+    const u8 = len <= DSK_WIN ? (dskWinBuf ||= new Uint8Array(DSK_WIN)).subarray(0, len) : new Uint8Array(len);
     h.read(u8, { at });
     const r = dskReplay(u8, 0, len, false, at, dm, trust);
     n += r.n; at += r.at;
