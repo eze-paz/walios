@@ -1256,6 +1256,14 @@ function dskPass(why, scan) {
     if (P && !dirty && scan !== 'always' && P.size()) { st.missed++; st.lastMissed = why + ': ' + P.count + ' rec'; post('[host] disk image MISSED ' + st.lastMissed + '\n', 2); }   // verify mode: a change the mutation count did not see
     // 2. other kernels' changes
     let theirs = 0, readB = 0;
+    if (!gen && dsk.loaded && dsk.gen) {
+      // Both image files are empty although this kernel had loaded the image: another tab moved
+      // the workspace back to plain OPFS (dskExport) or the site's storage was cleared. Starting a
+      // new image here would orphan this session's writes in an image nobody reads: stop instead.
+      dsk.dead = true;
+      post('[host] the disk image was moved back to plain OPFS by another tab: reload this page. Changes this session made since its last save are not on disk.\n', 2);
+      throw new Error('EXPORTED: the disk image is gone');
+    }
     if (!gen) {   // a new image
       act = hs.ha; oth = hs.hb; actName = 'a.img';
       act.truncate(0); dskHeader(act, 1, true); act.flush(); gen = 1;
@@ -1374,7 +1382,17 @@ async function dskMount(mount, store, o = {}) {
   await dskSync('mount');
   dsk.st.loadMs = performance.now() - t0;
   if (!dsk.loaded) { dsk.dead = true; post(`[host] disk image unavailable: ${mount} is RAM-only\n`, 2); return; }
+  dskOpenHold();
   if (dsk.migrate) await dskMigrate(dsk.migrate);
+}
+// Every kernel that has the image mounted (any tab, the terminal page) holds this lock SHARED for
+// its lifetime; dskExport takes it EXCLUSIVE, if available: the workspace moves back out of the
+// image only when no other session could still write to it (or would keep reading an image that
+// was emptied under it). A busy export keeps the image and the host tries again at its next start.
+const dskOpenName = () => 'walios-image-open:' + dsk.store;
+function dskOpenHold() {
+  if (dsk.openRel || dsk.dead) return;
+  try { navigator.locks.request(dskOpenName(), { mode: 'shared' }, () => new Promise((res) => { dsk.openRel = res; })).catch(() => {}); } catch (_) {}
 }
 // ---- migration: the workspace's plain OPFS files into a new image ----
 // Before the image, /root was plain OPFS (the bridge), with modes, mtimes, owners and symlink
@@ -1425,11 +1443,12 @@ async function dskMigrate(o) {
   dsk.inflight++;   // the lock stays here for the whole walk
   const job = async () => {
     await dskAcquire();
+    const from = Date.now();   // plain files changed after this were not (or not surely) moved in
     const root = await navigator.storage.getDirectory(), sd = await root.getDirectoryHandle(dsk.store, { create: true });
     if (await dskMarker(sd, 'migrated.json') !== null || await dskMarker(sd, 'legacy.json') !== null) return;
     dskPass('migrate-check', 'dirty');   // the image as it is now
     const rerun = await dskMarker(sd, 'migrating') !== null;
-    if (!rerun && dsk.end > DSK_HDR) { await dskMarker(sd, 'migrated.json', JSON.stringify({ at: Date.now(), skipped: 'the image already had entries' })); return; }
+    if (!rerun && dsk.end > DSK_HDR) { await dskMarker(sd, 'migrated.json', JSON.stringify({ at: Date.now(), from, skipped: 'the image already had entries' })); return; }
     // what is there: [opfs rel, handle, kind]
     const list = [], stack = [['', root]];
     let total = 0;
@@ -1473,7 +1492,10 @@ async function dskMigrate(o) {
     if (!dskGen(act)) { act.truncate(0); dskHeader(act, 1, true); act.flush(); }
     let at = act.getSize(), W = dskWriter(), files = 0, bytes = 0;
     const failed = [], now = Date.now();
-    const flush = () => { if (!W.count) return; const recs = W.out(); act.write(recs, { at }); act.flush(); at += recs.length; W = dskWriter(); };
+    const flush = () => { if (!W.count) return; const recs = W.out(); const n = act.write(recs, { at }); act.flush();
+      if (n !== recs.length) throw new Error(`ENOSPC: the migration wrote ${n} of ${recs.length} bytes; it runs again at the next start`);
+      at += recs.length; W = dskWriter(); };
+    const moved = new Map();   // kernel path -> size, checked in the image before migrated.json
     const ip = (r) => dsk.iunder + r.split(DSK_BS).join('\\');
     const own = (r) => { const v = meta.ow.get(r); return v ? [v[0] >>> 0, v[1] >>> 0] : [0, 0]; };
     list.sort((a, b) => (a[0] < b[0] ? -1 : 1));   // parents first
@@ -1490,12 +1512,15 @@ async function dskMigrate(o) {
       } else {
         W.begin(DSK_T.FILE, ip(r), true); dskMeta(W, { mode: 0o100000 | (mode !== undefined ? mode & 0o7777 : 0o644), uid, gid, mtime, ctime: mtime, atime: mtime, flags: 0 }); W.bytes(data); W.end();
       }
-      files++; bytes += data.length;
+      files++; bytes += data.length; moved.set(ip(r), data.length);
       if (W.size() > 32 * 1024 * 1024) flush();
     }
     flush();
     dskPass('migrate', 'dirty');   // takes the new records in as another kernel's
-    await dskMarker(sd, 'migrated.json', JSON.stringify({ at: Date.now(), files, bytes, failed }));
+    let missing = 0, first = '';
+    for (const [kp, size] of moved) { const e = dsk.saved.get(dsk.under + kp.slice(dsk.iunder.length)); if (!e || (e.k === 'f' && e.size !== size)) { if (!missing++) first = kp; } }   // (dsk.saved: the image's index; 'files' is this job's counter here)
+    if (missing) throw new Error(`EIO: ${missing} migrated files are not in the image as written (${first}); the migration runs again at the next start`);
+    await dskMarker(sd, 'migrated.json', JSON.stringify({ at: Date.now(), from, files, bytes, failed }));
     try { await sd.removeEntry('migrating'); } catch (_) {}
     post(`[host] workspace moved into the disk image: ${files} files, ${(bytes / 1048576).toFixed(1)} MB${failed.length ? `; ${failed.length} could not be read and stay only as plain OPFS files (${failed.slice(0, 3).join(', ')})` : ''}\n`, 2);
     try { self.postMessage({ t: 'disk-migrated', files, bytes, failed }); } catch (_) {}
@@ -1512,7 +1537,20 @@ async function dskMigrate(o) {
 // image no longer has (deleted since the migration) removed. Then the image is emptied and
 // 'legacy.json' says why, so the host keeps the bridge for /root and a later image-enabled
 // start migrates afresh. Runs inside the image lock; the host does it before any chat kernel.
+const DSK_EXPORT_WAIT = 15000;
 async function dskExport(o) {
+  if (dsk.openRel) { dsk.openRel(); dsk.openRel = null; }   // this kernel's own shared hold
+  let res = null;
+  try {
+    // wait a while: a page that just reloaded still holds the lock until its old kernels are gone
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), o.lockWaitMs || DSK_EXPORT_WAIT);
+    try { await navigator.locks.request(dskOpenName(), { mode: 'exclusive', signal: ac.signal }, async () => { clearTimeout(t); res = await dskExportRun(o); }); }
+    catch (e) { if (e && e.name === 'AbortError') res = { ok: false, error: 'EBUSY: another tab or terminal still has the disk image open; the image is kept (the next start tries again)' }; else throw e; }
+  } catch (e) { res = { ok: false, error: 'export failed: ' + String(e && e.message || e) }; }
+  if (!dsk.dead) dskOpenHold();
+  return res || { ok: false, error: 'export did not run' };
+}
+async function dskExportRun(o) {
   const skip = new Set(['sandpie', dsk.store, ...(o.skip || [])]);
   dsk.inflight++;
   let out = null;
@@ -1520,6 +1558,20 @@ async function dskExport(o) {
     await dskAcquire();
     dskPass('export', 'dirty');   // every kernel's last writes are in this kernel's view
     const root = await navigator.storage.getDirectory(), sd = await root.getDirectoryHandle(dsk.store, { create: true });
+    // Plain files changed after the migration began were written by a tab still running the
+    // release before the image: they are kept. One the image also has (different bytes) goes to
+    // <name>.conflict-<stamp> before the image's version takes its name; one the image does not
+    // have stays where it is. (Without a migration time nothing counts as newer.)
+    let since = Infinity;
+    try { const mg = JSON.parse(await dskMarker(sd, 'migrated.json') || 'null'); if (mg && (mg.from || mg.at)) since = mg.from || mg.at; } catch (_) {}
+    const stamp = Date.now().toString(36);
+    const newer = async (h) => { try { return (await h.getFile()).lastModified > since; } catch (_) { return false; } };
+    const newerInside = async (dh) => { for await (const [, h] of dh.entries()) { if (h.kind === 'directory' ? await newerInside(h) : await newer(h)) return true; } return false; };
+    const conflictCopy = async (dh, name, h) => {   // the plain file's bytes beside it, before it is replaced or removed
+      const f = await h.getFile(); const w = await (await dh.getFileHandle(name + '.conflict-' + stamp, { create: true })).createWritable(); await w.write(f); await w.close();
+      kept.push(name + '.conflict-' + stamp);
+    };
+    const kept = [];
     // what the image holds, workspace-relative: [rel, 'd' | 'f' | 's', meta, file]
     const want = [], wantSet = new Set(), stack = [dsk.mount];
     while (stack.length) {
@@ -1543,9 +1595,14 @@ async function dskExport(o) {
       for await (const [name, h] of dh.entries()) {
         if (!rel && skip.has(name)) continue;
         const r = rel ? rel + '/' + name : name;
-        if (wantKind.get(r) !== h.kind) gone.push([dh, name]);
+        if (wantKind.get(r) !== h.kind) {
+          if (!wantKind.has(r)) {   // not in the image: kept if an old-release tab wrote it (or in it)
+            if (h.kind === 'directory' ? await newerInside(h) : await newer(h)) { kept.push(r); if (h.kind === 'directory') walk.push([r, h]); continue; }
+            gone.push([dh, name]);
+          } else gone.push([dh, name, h, r]);   // a file where the image has a folder, or back
+        }
         else if (h.kind === 'directory') walk.push([r, h]);
-        else have.set(r, h);
+        else have.set(r, [h, dh, name]);
       }
     }
     // the files to write: a file whose bytes plain OPFS already has (the original, unchanged since
@@ -1554,11 +1611,15 @@ async function dskExport(o) {
     for (const w of want) {
       if (w[1] === 'd') continue;
       const data = w[1] === 's' ? te.encode(String(w[3].sym)) : dskFileBytes(w[3]);
-      const h = have.get(w[0]);
+      const hv = have.get(w[0]), h = hv ? hv[0] : null;
       if (h) {
         let eq = false;
         try { const f = await h.getFile(); if (f.size === data.length) { const b = new Uint8Array(await f.arrayBuffer()); eq = true; for (let i = 0; i < b.length; i++) if (b[i] !== data[i]) { eq = false; break; } } } catch (_) {}
         if (eq) { w.push(h, null); same++; continue; }
+        if (await newer(h)) {   // an old-release tab changed it after the migration
+          if ((w[2].ctime || 0) <= since) { w.push(h, null); kept.push(w[0]); continue; }   // the image did not: the tab's version stays
+          await conflictCopy(hv[1], hv[2], h);   // both did: the image's version takes the name, the tab's goes beside it
+        }
       }
       w.push(h || null, data); need += data.length; todo.push(w);
     }
@@ -1571,7 +1632,15 @@ async function dskExport(o) {
       }
     } catch (_) {}
     let removed = 0;
-    for (const [dh, n] of gone) { try { await dh.removeEntry(n, { recursive: true }); removed++; } catch (_) {} }
+    for (const [dh, n, h, r] of gone) {
+      try {
+        if (h) {   // a kind change: an old-release tab's newer plain file is copied aside first
+          if (h.kind === 'file' && await newer(h)) await conflictCopy(dh, n, h);
+          else if (h.kind === 'directory' && await newerInside(h)) { kept.push(r); continue; }   // the image's file then cannot take this name: it fails below and the image is kept
+        }
+        await dh.removeEntry(n, { recursive: true }); removed++;
+      } catch (_) {}
+    }
     // write the image's entries; their metadata as the bridge records it
     const dirH = new Map([['', root]]);
     const dirOf = async (r) => {
@@ -1624,11 +1693,12 @@ async function dskExport(o) {
     });
     if (failed.length) { out = { ok: false, error: `EIO: ${failed.length} entries could not be written back (${failed.slice(0, 3).join(', ')}); the image is kept`, files: nf, bytes, failed }; return; }
     // the image emptied (a later migration starts afresh), and why /root is plain OPFS again
-    await dskMarker(sd, 'legacy.json', JSON.stringify({ at: Date.now(), reason: 'rollback', files: nf, bytes, same, removed }));
+    await dskMarker(sd, 'legacy.json', JSON.stringify({ at: Date.now(), reason: 'rollback', files: nf, bytes, same, removed, kept: kept.length }));
     for (const n of ['migrated.json', 'migrating']) { try { await sd.removeEntry(n); } catch (_) {} }
     const hs = dsk.hold; try { hs.ha.truncate(0); hs.ha.flush(); hs.hb.truncate(0); hs.hb.flush(); } catch (_) {}
     dsk.dead = true;   // this kernel never writes the image again
-    out = { ok: true, files: nf, bytes, same, removed };
+    out = { ok: true, files: nf, bytes, same, removed, kept };
+    if (kept.length) post(`[host] kept ${kept.length} plain files written by a tab on the release before the image (${kept.slice(0, 3).join(', ')})\n`, 2);
     post(`[host] workspace moved back to plain OPFS: ${nf} files written (${(bytes / 1048576).toFixed(1)} MB), ${same} unchanged, ${removed} stale entries removed\n`, 2);
   };
   const p = dsk.q.then(job, job); dsk.q = p.catch(() => {});
@@ -1657,7 +1727,7 @@ async function dskFsop(m) {
       if (!dsk) return reply({ ok: true, image: false });
       let legacy = null, mig = null;
       try { const sd = await (await navigator.storage.getDirectory()).getDirectoryHandle(dsk.store, { create: true }); legacy = await dskMarker(sd, 'legacy.json'); mig = await dskMarker(sd, 'migrated.json'); } catch (_) {}
-      return reply({ ok: true, image: !dsk.dead && !legacy, legacy: legacy ? JSON.parse(legacy) : null, migrated: mig ? JSON.parse(mig) : null });
+      return reply({ ok: true, image: !dsk.dead && !legacy && mig !== null, legacy: legacy ? JSON.parse(legacy) : null, migrated: mig ? JSON.parse(mig) : null });
     }
     if (!dsk || dsk.dead) return reply({ ok: false, error: 'EIO: no disk image' });
     await dskSync('fsop-read');
