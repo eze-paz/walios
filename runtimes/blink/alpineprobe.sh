@@ -7,7 +7,7 @@
 set -uo pipefail
 B=$(realpath "$1"); H=$(realpath "$2"); N=$(realpath "$3"); J=$(realpath "$4"); A=$(realpath -m "${5:-/nonexistent}")
 R=$(mktemp -d)/root
-docker run --rm -v "$(dirname "$R"):/o" alpine:edge sh -c "apk add -q --root /o/root --initdb --no-scripts --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories alpine-baselayout busybox busybox-binsh ruby ruby-bigdecimal hugo valgrind lxc delve 2> hugo valgrind lxc delve guile 2>&11 | tail -3; chroot /o/root /bin/busybox --install -s" || true
+docker run --rm -v "$(dirname "$R"):/o" alpine:edge sh -c "apk add -q --root /o/root --initdb --no-scripts --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories alpine-baselayout busybox busybox-binsh ruby ruby-bigdecimal hugo valgrind lxc delve 2>&1 | tail -3; chroot /o/root /bin/busybox --install -s" || true
 sudo chown -R "$(id -u)" "$R" 2>/dev/null
 export BLINK_OVERLAYS="$R:/"
 # glibc's abort dumps the host process's maps: noise here
