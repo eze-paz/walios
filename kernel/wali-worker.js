@@ -6551,6 +6551,9 @@ class Process {
         return BigInt(total); }
       case 'getsockname': case 'getpeername': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         S.refresh();
+        // netlink: a sockaddr_nl (family 16, port id = pid, no groups; 12 bytes) -- kea's interface
+        // detection checks it ("getsockname() returned unexpected data for netlink socket")
+        if (h.sock && h.sock.nl) { S.u8.fill(0, a[1], a[1] + 12); S.dv.setUint16(a[1], 16, true); if (name === 'getsockname') S.dv.setUint32(a[1] + 4, S.pid, true); if (a[2]) S.i32(a[2], 12); return 0n; }
         if (h.spair) { // AF_UNIX pair is unnamed â€” python's socket(fileno=) sniffs the family here (EBADF broke asyncio's self-pipe)
           // ...except the ends of a NAMED unix socket: the accepted end's own name is the
           // listener's path, the connecting end's peer is the path it connected to

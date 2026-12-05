@@ -202,6 +202,10 @@ for (const line of plan) {
       if (!have.has(path.posix.basename(l))) continue;
       sh(`sudo mkdir -p ${path.dirname(dst)} && sudo ln -s /bin/busybox ${dst}`);
     }
+    // absolute symlinks -> relative: Blink's overlay hands /opt/x86_64/<path> to the kernel, which
+    // follows an absolute target ("/bin/sh -> /bin/busybox") into walios's own / -- a walios applet
+    // marker Blink cannot run ("unsupported executable"); a relative one stays in the x86 root
+    sh(`sudo sh -c 'cd ${R} && find . -type l -lname "/*" | while IFS= read -r l; do t=$(readlink "$l"); ln -sfn "$(realpath -m --relative-to="$(dirname "$l")" ".$t")" "$l"; done'`);
     // /proc files the kernel's /proc lacks (the overlay's x86 root is looked in first)
     sh(`sudo mkdir -p ${R}/proc/sys/net/ipv4 ${R}/proc/sys/net/ipv6/conf/all && echo 1 | sudo tee ${R}/proc/sys/net/ipv4/ip_forward >/dev/null && echo 0 | sudo tee ${R}/proc/sys/net/ipv6/conf/all/forwarding >/dev/null`);
   }
