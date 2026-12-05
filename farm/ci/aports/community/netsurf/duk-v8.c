@@ -60,6 +60,7 @@ IMP(call)    int  dv_call(int ctx, int nargs, int mode);   /* 0 call, 1 pcall, 2
 IMP(safecall) int dv_safecall(int ctx, int fp, void *udata, int nargs, int nrets);
 IMP(compile) int  dv_compile(int ctx, const char *src, int len, int flags);
 IMP(proto)   void dv_proto(int ctx, int idx);
+IMP(getproto) void dv_getproto(int ctx, int idx);
 IMP(sequal)  int  dv_sequal(int ctx, int a, int b);
 IMP(concat)  void dv_concat(int ctx, int n);
 IMP(dump)    void dv_dump(int ctx);
@@ -308,6 +309,9 @@ void duk_def_prop(duk_context *ctx, duk_idx_t obj_idx, duk_uint_t flags) { dv_de
 duk_bool_t duk_get_global_string(duk_context *ctx, const char *key) { return dv_gstr(CTX(ctx), 0, key); }
 duk_bool_t duk_put_global_string(duk_context *ctx, const char *key) { return dv_gstr(CTX(ctx), 1, key); }
 void duk_set_prototype(duk_context *ctx, duk_idx_t idx) { dv_proto(CTX(ctx), idx); }
+void duk_get_prototype(duk_context *ctx, duk_idx_t idx) { dv_getproto(CTX(ctx), idx); }
+/* V8 objects are garbage collected by V8: no finalizers (the node refs they would drop leak) */
+void duk_set_finalizer(duk_context *ctx, duk_idx_t idx) { (void)idx; dv_popn(CTX(ctx), 1); }
 void duk_set_global_object(duk_context *ctx) { dv_setglobal(CTX(ctx)); }
 
 /* --- calls --------------------------------------------------------------------------- */
