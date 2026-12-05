@@ -6,7 +6,7 @@
 set -uo pipefail
 B=$(realpath "$1"); H=$(realpath "$2"); N=$(realpath "$3"); J=$(realpath "$4")
 R=$(mktemp -d)/root
-docker run --rm -v "$(dirname "$R"):/o" alpine:edge sh -c "apk add -q --root /o/root --initdb --no-scripts --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories alpine-baselayout busybox busybox-binsh ruby ruby-bigdecimal go-bin hugo 2>&1 | tail -3; chroot /o/root /bin/busybox --install -s" || true
+docker run --rm -v "$(dirname "$R"):/o" alpine:edge sh -c "apk add -q --root /o/root --initdb --no-scripts --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories alpine-baselayout busybox busybox-binsh ruby ruby-bigdecimal hugo 2>&1 | tail -3; chroot /o/root /bin/busybox --install -s" || true
 sudo chown -R "$(id -u)" "$R" 2>/dev/null
 export BLINK_OVERLAYS="$R:/"
 probe() {  # probe <name> <guest argv...>
