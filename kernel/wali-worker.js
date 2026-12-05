@@ -646,16 +646,91 @@ function dskImgRead(h, n, dst, at) {
   }
   h.read(dst, { at }); dskIwLast = at + len;
 }
+// Blob reads: browsers without shared handles (Firefox, Safari -- every iPhone browser) cannot
+// keep a sync access handle open in every kernel, but any worker can read a File taken from the
+// image file (getFile(): no lock), synchronously with FileReaderSync. The log is append-only, so
+// every extent this kernel knows lies inside the File taken at the end of its last pass. Reads go
+// by 256 KB blocks of the image file into a bounded cache (shared by all of this kernel's
+// files: bulk work costs a few blob reads, not one per file); bytes past the verified end of the
+// active file are never cached (another kernel may still cut them as a torn tail). A File that
+// stopped being readable (Chromium and WebKit invalidate a File once its file is modified) or
+// that ends before the range is served by a helper worker -- await getFile() + slice() -- while
+// the kernel waits on Atomics, and a new File is taken after it. While this kernel holds the
+// lock (and so the exclusive handles) it reads through them instead.
+const DSK_BLK = 256 << 10;
+const dskLazy = () => !!(dsk && (dsk.shared || dsk.blob));
+function dskBlobRead(n, dst, at) {
+  let o = 0;
+  while (o < dst.length) {
+    const p = at + o, bi = Math.floor(p / DSK_BLK), off = p - bi * DSK_BLK, need = Math.min(DSK_BLK, off + dst.length - o);
+    const b = dskBlk(n, bi, need);
+    if (b.length < need) throw new Error('image read past its end');
+    dst.set(b.subarray(off, need), o); o += need - off;
+  }
+}
+function dskBlk(n, bi, need) {
+  if (dsk.bgen !== dsk.gen) { dsk.bblk.clear(); dsk.bblkB = 0; dsk.bgen = dsk.gen; }
+  const key = n + ':' + bi, c = dsk.bblk.get(key);
+  if (c && c.length >= need) { dsk.bblk.delete(key); dsk.bblk.set(key, c); dsk.st.blobHits++; return c; }
+  const s = bi * DSK_BLK, lim = n === dsk.name ? dsk.end : Infinity, e = Math.min(s + DSK_BLK, lim);
+  if (e < s + need) return new Uint8Array(0);
+  const b = dskBlobFetch(n, s, e);
+  if (c) { dsk.bblk.delete(key); dsk.bblkB -= c.length; }
+  dsk.bblk.set(key, b); dsk.bblkB += b.length;
+  const cap = Math.max(4 << 20, dsk.resMax >> 1);
+  for (const [k, v] of dsk.bblk) { if (dsk.bblkB <= cap) break; dsk.bblk.delete(k); dsk.bblkB -= v.length; }
+  return b;
+}
+function dskBlobFetch(n, s, e) {   // bytes [s, e) of image file n (fewer only at its end)
+  const F = dsk.bfile[n];
+  dsk.st.blobReads++;
+  if (F && e <= F.size) { try { return new Uint8Array(new FileReaderSync().readAsArrayBuffer(F.slice(s, e))); } catch (_) {} }
+  return dskBlobHelp(n, s, e);
+}
+// (the helper is started ahead, after a pass: Chromium starts a nested worker through its parent's
+// thread, which would be blocked on Atomics)
+let dskHelp = null;
+function dskHelpStart() {
+  if (dskHelp) return dskHelp.ready;
+  const src = 'onmessage = async (ev) => { if (ev.data === "ping") { postMessage("pong"); return; } const { sab, store, n, s, e } = ev.data; const i32 = new Int32Array(sab, 0, 2);' +
+      ' try { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle(store); const f = await (await d.getFileHandle(n)).getFile();' +
+      ' const b = new Uint8Array(await f.slice(s, e).arrayBuffer()); new Uint8Array(sab, 8, b.length).set(b); i32[1] = b.length; } catch (err) { i32[1] = -1; }' +
+      ' Atomics.store(i32, 0, 1); Atomics.notify(i32, 0); };';
+  const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+  dskHelp = { w, sab: null, up: false, ready: new Promise((res) => { w.onmessage = () => { dskHelp.up = true; res(); }; w.postMessage('ping'); }) };
+  return dskHelp.ready;
+}
+function dskBlobHelp(n, s, e) {
+  if (!dskHelp || !dskHelp.up) { dskHelpStart(); throw new Error('image read: helper not up yet'); }
+  const len = e - s;
+  if (!dskHelp.sab || dskHelp.sab.byteLength < 8 + len) dskHelp.sab = new SharedArrayBuffer(8 + Math.max(len, DSK_BLK));
+  const i32 = new Int32Array(dskHelp.sab, 0, 2); Atomics.store(i32, 0, 0);
+  dskHelp.w.postMessage({ sab: dskHelp.sab, store: dsk.store, n, s, e });
+  if (Atomics.wait(i32, 0, 0, 15000) === 'timed-out') throw new Error('image read timed out');
+  const got = i32[1];
+  if (got < 0) throw new Error('image read failed');
+  dsk.st.blobHelp++; dskBlobTakeSoon();
+  return new Uint8Array(dskHelp.sab, 8, got).slice();
+}
+async function dskBlobTake() {
+  if (!dsk || !dsk.blob) return;
+  const d = await (await navigator.storage.getDirectory()).getDirectoryHandle(dsk.store, { create: true });
+  const [fa, fb] = await Promise.all(['a.img', 'b.img'].map(async (n) => (await d.getFileHandle(n, { create: true })).getFile()));
+  dsk.bfile = { 'a.img': fa, 'b.img': fb };
+  await Promise.race([dskHelpStart(), new Promise((r) => setTimeout(r, 3000))]);
+}
+let dskTakeP = null;
+function dskBlobTakeSoon() { if (!dskTakeP) dskTakeP = dskBlobTake().catch(() => {}).finally(() => { dskTakeP = null; }); }
 function dskLzRaw(f, pos, end) {
   const t0 = performance.now();
   const out = new Uint8Array(end - pos), h = dskLzH(f);
-  if (!h) { fileIoError = E.IO; return new Uint8Array(0); }
+  if (!h && !dsk.blob) { fileIoError = E.IO; return new Uint8Array(0); }
   try {
     let o = 0;   // file offset of the extent
     for (const [at, len] of f.lz.x) {
       if (o >= end) break;
       const a = Math.max(pos, o), b = Math.min(end, o + len);
-      if (b > a) dskImgRead(h, f.lz.n, out.subarray(a - pos, b - pos), at + (a - o));
+      if (b > a) { if (h) dskImgRead(h, f.lz.n, out.subarray(a - pos, b - pos), at + (a - o)); else dskBlobRead(f.lz.n, out.subarray(a - pos, b - pos), at + (a - o)); }
       o += len;
     }
     const T = f.lzT;   // the unsaved tail, right after the extents
@@ -774,7 +849,7 @@ function dskCompactShared(oth, on) {
 // Before this kernel rebuilds its tree from a compacted image: files open in a process stay
 // readable (their extents point into the old image file, which the next compaction empties).
 function dskPinOpen() {
-  if (!dsk.shared) return;
+  if (!dskLazy()) return;
   for (const p of procs.values()) for (const h of p.fds.values()) { const f = h && h.file; if (f && f.lzOut) { dskLzIn(f); dskLzDrop(f); } }
 }
 const dskObjIds = new WeakMap(); let dskObjSeq = 0;
@@ -1033,7 +1108,7 @@ function dskReplayH(h, from, to, trust, seen) {
 async function dskOpen() {
   if (dsk.sh) return dsk.sh;
   const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(dsk.store, { create: true });
-  if (dsk.shared !== false && !self.__dskNoShare) {   // shared handles (see "contents on demand"); tried inside the lock, where no exclusive holder is left
+  if (dsk.shared !== false && dsk.share && !self.__dskNoShare) {   // shared handles (see "contents on demand"); tried inside the lock, where no exclusive holder is left
     const fa = await dir.getFileHandle('a.img', { create: true }), fb = await dir.getFileHandle('b.img', { create: true });
     let ha = null, hb = null;
     try {
@@ -1049,10 +1124,15 @@ async function dskOpen() {
       dsk.shared = false;
     }
   }
+  if (!dsk.shared && dsk.blob === null) {   // no shared handles: contents by blob reads (see "blob reads"), else all in RAM
+    dsk.shared = false;
+    dsk.blob = dsk.blobOk && typeof FileReaderSync === 'function' && typeof SharedArrayBuffer === 'function' && typeof Atomics === 'object';
+    if (dsk.blob) dsk.res = dsk.res || new Map();
+  }
   const ha = await (await dir.getFileHandle('a.img', { create: true })).createSyncAccessHandle();
   let hb;
   try { hb = await (await dir.getFileHandle('b.img', { create: true })).createSyncAccessHandle(); } catch (e) { ha.close(); throw e; }
-  return { ha, hb };
+  return (dsk.sh = { ha, hb });   // exclusive: read through them while held (dskRelease drops them)
 }
 // The image stays open between passes while no other kernel wants it: this kernel keeps the
 // Web Lock (and the two sync access handles) until another kernel asks on the BroadcastChannel
@@ -1112,7 +1192,7 @@ function dskSync(why, scan = 'dirty') {
   if (!dsk || dsk.dead) return Promise.resolve(0);
   if (why === 'tick' && (dsk.inflight || dskDirty === dsk.lastDirty)) return Promise.resolve(0);
   dsk.inflight++;
-  const run = async () => { await dskAcquire(); return dskPass(why, scan); };
+  const run = async () => { await dskAcquire(); const r = dskPass(why, scan); if (dsk.blob) await dskBlobTake().catch(() => {}); return r; };
   const p = dsk.q.then(run, run).catch((e) => { dsk.st.errors++; dsk.st.lastErr = String(e && e.message || e); post('[host] disk image ' + why + ' failed: ' + dsk.st.lastErr + '\n', 2); return 5; })
     .finally(() => { dsk.inflight--; if (dsk.wanted && !dsk.inflight) dskRelease(); });
   dsk.q = p.catch(() => {});
@@ -1141,14 +1221,14 @@ function dskPass(why, scan) {
       if (dsk.loaded) { dskPinOpen(); for (const n of [...(dirs.get(dsk.mount) || [])]) { const c = dsk.under + n; if (!dskSkip(c)) dskRmTree(c); } dsk.hidden.clear(); }
       const size = act.getSize(); readB = size; dskLzN = actName;
       let at, n;
-      if (dsk.shared) ({ at, n } = dskReplayH(act, DSK_HDR, size, dskVend(act)));
+      if (dskLazy()) ({ at, n } = dskReplayH(act, DSK_HDR, size, dskVend(act)));
       else { const u8 = new Uint8Array(size); act.read(u8, { at: 0 }); ({ at, n } = dskReplay(u8, DSK_HDR, size)); }
       theirs = n || 1;   // a reload always rescans
       if (at < size) { st.torn += size - at; act.truncate(at); act.flush(); dskVendCut(act, at); post(`[host] disk image: dropped a torn tail (${size - at} bytes)\n`, 2); }
       dsk.end = at;
     } else {
       const size = act.getSize();
-      if (size > dsk.end && dsk.shared) {
+      if (size > dsk.end && dskLazy()) {
         dskLzN = actName; readB = size - dsk.end;
         const seen = P && P.size() ? new Map() : null;
         const { at, n } = dskReplayH(act, dsk.end, size, dskVend(act), seen); theirs = n;
@@ -1174,7 +1254,7 @@ function dskPass(why, scan) {
       const w = act.write(recs, { at: dsk.end });
       if (w !== recs.length) { act.truncate(dsk.end); act.flush(); throw new Error(`short write to the image (${w} of ${recs.length} bytes): storage full?`); }
       act.flush();
-      if (dsk.shared) dskRepoint(P.lz, dsk.end, actName);
+      if (dskLazy()) dskRepoint(P.lz, dsk.end, actName);
       dsk.end += recs.length; wrote = recs.length; st.records += P.count;
     }
     // The saved state is now the RAM tree: this pass's scan if nothing of theirs came in, else a
@@ -1193,7 +1273,7 @@ function dskPass(why, scan) {
     if (P && (P.ch.size || P.rm.size)) dskReport(P);
     const t3 = performance.now();
     // compaction into the other file (not by a multi-folder chat: its RAM holds refused changes)
-    if (!dsk.writable && dsk.end > 16 * 1024 * 1024 && dsk.end > 3 * dskLiveBytes() && dsk.shared) {
+    if (!dsk.writable && dsk.end > 16 * 1024 * 1024 && dsk.end > 3 * dskLiveBytes() && dskLazy()) {
       const c0 = performance.now(), on = actName === 'a.img' ? 'b.img' : 'a.img';
       const end = dskCompactShared(oth, on);
       dskHeader(oth, dsk.gen + 1, true, end); oth.flush();
@@ -1206,7 +1286,7 @@ function dskPass(why, scan) {
       dsk.gen++; dsk.name = actName === 'a.img' ? 'b.img' : 'a.img'; dsk.end = DSK_HDR + W.size();
       st.compactions++; st.compactMs += performance.now() - c0;
     }
-    if (dsk.shared) { dskEvict(); if (dsk.end - dskVend(dsk.name === 'b.img' ? hs.hb : hs.ha) >= DSK_VEND_STEP) dskVendSet(dsk.name === 'b.img' ? hs.hb : hs.ha, dsk.end); }
+    if (dskLazy()) { dskEvict(); if (dsk.end - dskVend(dsk.name === 'b.img' ? hs.hb : hs.ha) >= DSK_VEND_STEP) dskVendSet(dsk.name === 'b.img' ? hs.hb : hs.ha, dsk.end); }
     st.passes++; if (doScan) st.scans++; st.scanMs += t1 - t0; st.readMs += t2 - t1; st.writeMs += t3 - t2;
     st.last = `${why}: ${dsk.saved.size} entries; scan ${doScan ? 'yes' : 'no'}; theirs ${theirs} rec / ${readB} B; mine ${P ? P.count : 0} rec / ${wrote} B; scan ${(t1 - t0).toFixed(1)} read ${(t2 - t1).toFixed(1)} write ${(t3 - t2).toFixed(1)} ms`;
     return 0;
@@ -1241,8 +1321,8 @@ async function dskMount(mount, store, o = {}) {
   mkdirp(mount);
   const prefix = dskNormRel(o.prefix), writable = Array.isArray(o.writable) && o.writable.length ? o.writable.map(dskNormRel) : null;
   const iroot = o.as ? norm(o.as, '/') : mount;
-  dsk = { shared: null, sh: null, res: null, resMax: o.cache > 0 ? o.cache : DSK_RES_MAX, prefix, writable, hidden: new Map(), refusedSeen: new Set(), migrate: o.migrate || null, mount, store, gen: 0, name: '', end: DSK_HDR, saved: new Map(), loaded: false, dead: false, q: Promise.resolve(), inflight: 0, hold: null, wanted: false, bc: null, lastDirty: -1, under: mount === '/' ? '/' : mount + '/', iroot, iunder: iroot === '/' ? '/' : iroot + '/', verify: !!self.__dskVerify,
-    st: { passes: 0, scans: 0, lzReads: 0, lzBytes: 0, lzMs: 0, raHits: 0, conflicts: 0, iwHits: 0, iwFills: 0, resident: 0, evicted: 0, missed: 0, lastMissed: '', opens: 0, handoffs: 0, openMs: 0, scanMs: 0, readMs: 0, writeMs: 0, records: 0, compactions: 0, compactMs: 0, errors: 0, torn: 0, last: '', lastErr: '', loadMs: 0 } };
+  dsk = { shared: null, share: o.share !== false, blob: null, blobOk: o.blob !== false, bfile: {}, bblk: new Map(), bblkB: 0, bgen: -1, sh: null, res: null, resMax: o.cache > 0 ? o.cache : DSK_RES_MAX, prefix, writable, hidden: new Map(), refusedSeen: new Set(), migrate: o.migrate || null, mount, store, gen: 0, name: '', end: DSK_HDR, saved: new Map(), loaded: false, dead: false, q: Promise.resolve(), inflight: 0, hold: null, wanted: false, bc: null, lastDirty: -1, under: mount === '/' ? '/' : mount + '/', iroot, iunder: iroot === '/' ? '/' : iroot + '/', verify: !!self.__dskVerify,
+    st: { passes: 0, scans: 0, lzReads: 0, lzBytes: 0, lzMs: 0, raHits: 0, conflicts: 0, blobReads: 0, blobHelp: 0, blobHits: 0, iwHits: 0, iwFills: 0, resident: 0, evicted: 0, missed: 0, lastMissed: '', opens: 0, handoffs: 0, openMs: 0, scanMs: 0, readMs: 0, writeMs: 0, records: 0, compactions: 0, compactMs: 0, errors: 0, torn: 0, last: '', lastErr: '', loadMs: 0 } };
   if (!(self.navigator && navigator.storage && navigator.storage.getDirectory && navigator.locks)) {
     dsk.dead = true; post(`[host] no OPFS / Web Locks here: ${mount} is RAM-only\n`, 2); return;
   }
@@ -1262,6 +1342,7 @@ async function dskMount(mount, store, o = {}) {
 //    migration that stopped half way, and runs again (records only overwrite).
 //  - A workspace over DSK_MIG_MAX bytes is not migrated: 'legacy.json' tells the host to keep
 //    the bridge for /root in this browser.
+const DSK_EAGER_MAX = 32 << 20;   // the largest workspace moved into the image without shared handles (contents in RAM)
 const DSK_MIG_MAX = 1024 * 1024 * 1024, DSK_BS = '';
 const DSK_MT = '\u0000mt:', DSK_IN = '\u0000in:', DSK_OW = '\u0000ow:';
 function dskLegacyMeta() {   // { modes, mt, ow } from the bridge's IndexedDB, or empty maps
@@ -1321,6 +1402,15 @@ async function dskMigrate(o) {
     if (total > (o.max || DSK_MIG_MAX)) {
       await dskMarker(sd, 'legacy.json', JSON.stringify({ at: Date.now(), bytes: total, entries: list.length }));
       post(`[host] the workspace (${(total / 1048576).toFixed(0)} MB) is too large for the disk image; /root stays on the OPFS bridge in this browser\n`, 2);
+      dsk.dead = true; return;
+    }
+    // Without shared handles and without blob reads every kernel keeps all the image's contents
+    // in its RAM: only a small workspace moves there; a bigger one stays on the bridge, whose
+    // memory does not grow with the workspace (iOS ends a tab long before).
+    if (!dskLazy() && total > (o.eagerMax || DSK_EAGER_MAX)) {
+      await dskMarker(sd, 'legacy.json', JSON.stringify({ at: Date.now(), reason: 'no-shared-handles', bytes: total, entries: list.length, max: o.eagerMax || DSK_EAGER_MAX }));
+      post(`[host] the workspace (${(total / 1048576).toFixed(0)} MB) would be held in RAM by every session in this browser (no shared file handles); /root stays on the OPFS bridge
+`, 2);
       dsk.dead = true; return;
     }
     // room for a second copy? The originals stay in plain OPFS (the way back, dskExport), so the
@@ -1506,7 +1596,7 @@ async function dskExport(o) {
 function dskStatText() {
   if (!dsk) return 'none\n';
   const s = dsk.st;
-  return `mount ${dsk.mount}\nstore ${dsk.store}\nfile ${dsk.name} gen ${dsk.gen}\nbytes ${dsk.end}\nentries ${dsk.saved.size}\nload_ms ${s.loadMs.toFixed(1)}\npasses ${s.passes}\nscans ${s.scans}\nmissed ${s.missed} ${s.lastMissed}\nopens ${s.opens}\nhandoffs ${s.handoffs}\nopen_ms ${s.openMs.toFixed(1)}\nscan_ms ${s.scanMs.toFixed(1)}\nread_ms ${s.readMs.toFixed(1)}\nwrite_ms ${s.writeMs.toFixed(1)}\nrecords ${s.records}\ncompactions ${s.compactions}\ncompact_ms ${s.compactMs.toFixed(1)}\ntorn ${s.torn}\nerrors ${s.errors}\nshared ${dsk.shared ? 1 : 0}\nlazy_reads ${s.lzReads}\nlazy_bytes ${s.lzBytes}\nlazy_ms ${s.lzMs.toFixed(1)}\nreadahead_hits ${s.raHits}\nconflicts ${s.conflicts}\nwindow_hits ${s.iwHits}\nwindow_fills ${s.iwFills}\nresident ${s.resident}\nevicted ${s.evicted}\nresident_max ${dsk.resMax}\nlast ${s.last}\nlast_error ${s.lastErr}\n`;
+  return `mount ${dsk.mount}\nstore ${dsk.store}\nfile ${dsk.name} gen ${dsk.gen}\nbytes ${dsk.end}\nentries ${dsk.saved.size}\nload_ms ${s.loadMs.toFixed(1)}\npasses ${s.passes}\nscans ${s.scans}\nmissed ${s.missed} ${s.lastMissed}\nopens ${s.opens}\nhandoffs ${s.handoffs}\nopen_ms ${s.openMs.toFixed(1)}\nscan_ms ${s.scanMs.toFixed(1)}\nread_ms ${s.readMs.toFixed(1)}\nwrite_ms ${s.writeMs.toFixed(1)}\nrecords ${s.records}\ncompactions ${s.compactions}\ncompact_ms ${s.compactMs.toFixed(1)}\ntorn ${s.torn}\nerrors ${s.errors}\nshared ${dsk.shared ? 1 : 0}\nblob ${dsk.blob ? 1 : 0}\nblob_reads ${s.blobReads}\nblob_help ${s.blobHelp}\nblob_hits ${s.blobHits}\nlazy_reads ${s.lzReads}\nlazy_bytes ${s.lzBytes}\nlazy_ms ${s.lzMs.toFixed(1)}\nreadahead_hits ${s.raHits}\nconflicts ${s.conflicts}\nwindow_hits ${s.iwHits}\nwindow_fills ${s.iwFills}\nresident ${s.resident}\nevicted ${s.evicted}\nresident_max ${dsk.resMax}\nlast ${s.last}\nlast_error ${s.lastErr}\n`;
 }
 // Host file operations on the image ({t:'fsop'}): the app's read_file / write_file for paths
 // outside the bridge mount. Paths are absolute kernel paths.
@@ -1514,7 +1604,7 @@ async function dskFsop(m) {
   const reply = (o) => { try { self.postMessage(Object.assign({ t: 'fsop-r', id: m.id }, o)); } catch (_) {} };
   try {
     if (m.opfs) { opfsMount = norm(m.opfs, '/'); mkdirp(opfsMount); mountSetOpfs(opfsMount); }
-    if (m.disk && !dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate, as: m.diskAs, cache: m.diskCache });
+    if (m.disk && !dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate, as: m.diskAs, cache: m.diskCache, share: m.diskShare, blob: m.diskBlob });
     if (m.op === 'export') {   // the rollback: the image's workspace back into plain OPFS (dskExport)
       if (!dsk || dsk.dead) return reply({ ok: false, error: 'no disk image here' });
       return reply(await dskExport({ skip: m.skip }));
@@ -10415,7 +10505,7 @@ self.onmessage = async (ev) => {
       post((opfsSab || opfsPort) ? `[host] OPFS lazily mounted at ${opfsMount}${opfsPort ? ' (message bridge)' : ''}\n` : `[host] OPFS requested but no opfs bridge; ${opfsMount} is RAM-only\n`, 2);
     }
     if (m.diskVerify) { self.__dskVerify = true; if (dsk) dsk.verify = true; }   // tests: scan every pass, count changes the mutation count missed
-    if (m.disk) { if (!dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate, as: m.diskAs, cache: m.diskCache }); else await dskSync('run-start'); }   // /root in a disk image
+    if (m.disk) { if (!dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate, as: m.diskAs, cache: m.diskCache, share: m.diskShare, blob: m.diskBlob }); else await dskSync('run-start'); }   // /root in a disk image
     // Bind mounts the host asks for (m.binds: [[source, target], ...]), as `mount --bind` makes
     // them (the guest's busybox has no mount applet): the home's ~/.ssh and caches kept out of an
     // rclone /root (sandpie-worker.js _waliosCloudPrefix). Once per kernel; both ends are made.
