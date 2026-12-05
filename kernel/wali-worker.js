@@ -691,6 +691,24 @@ function dskEvict() {   // resident files' RAM copies, oldest saved first, down 
   }
   dsk.st.resident = tot;
 }
+// Two kernels rewrote one file between their passes (each from the version it had): this
+// kernel's goes on top, as the log orders them, and the other's -- which used to be lost
+// silently -- is kept beside it as <name>.conflict-<stamp>, a record added to this pass, and
+// reported. (Appends merge instead: APPEND records; the same bytes are no conflict.)
+function dskConflicts(P, seen, n) {
+  const mine = P.out(), stamp = Date.now().toString(36);
+  for (const L of P.lz.slice()) {
+    if (L[3] !== 0 || !seen.has(L[5])) continue;
+    const t = seen.get(L[5]);
+    const theirs = dskLzRaw({ size: t.k, lz: { x: t.x, n } }, 0, t.k);
+    if (theirs.length !== t.k) continue;
+    if (theirs.length === L[2]) { let eq = true; for (let i = 0; i < L[2]; i++) if (theirs[i] !== mine[L[1] + i]) { eq = false; break; } if (eq) continue; }
+    const cp = L[5] + '.conflict-' + stamp;
+    P.begin(DSK_T.FILE, cp, true); dskMeta(P, t.m); P.bytes(theirs); P.end();
+    dsk.st.conflicts++;
+    post(`[host] ${L[5]} was also changed by another session: this session's version kept, the other's saved as ${cp}\n`, 2);
+  }
+}
 // After a pass wrote this kernel's records at `at` of image file n: the saved files' bytes are
 // those records' (the pass is synchronous: no write came in between).
 function dskRepoint(L, at, n) {
@@ -846,7 +864,7 @@ function dskDiff(cur, saved) {
       const add = e.f.lzOut ? dskLzRead(e.f, s.size, e.size - s.size) : dskFileBytes(e.f).slice(s.size, e.size);
       W.begin(DSK_T.APPEND, p); dskMeta(W, dskFileMeta(e.f)); W.bytes(add); W.lz.push([e.f, W.size() - add.length, add.length, 1, s.size]); W.end(); continue; }
     const fb = dskFileBytes(e.f);
-    W.begin(DSK_T.FILE, p); dskMeta(W, dskFileMeta(e.f)); W.bytes(fb); W.lz.push([e.f, W.size() - fb.length, fb.length, 0, 0]); W.end();
+    W.begin(DSK_T.FILE, p); dskMeta(W, dskFileMeta(e.f)); W.bytes(fb); W.lz.push([e.f, W.size() - fb.length, fb.length, 0, 0, dskOut(p)]); W.end();
   }
   for (const p of gone) {
     if (moved.has(p)) continue;
@@ -891,7 +909,7 @@ function dskInsert(f, at, add) {   // add goes in at offset at (the bytes from a
 // base (shared mode): u8[0] is at this offset of the image file dskLzN, and file contents become
 // extents there instead of copies. dm: directory metadata to apply later (the caller replays in
 // windows). need (with base): the next record runs past `to` -- this many bytes from `at` hold it.
-function dskReplay(u8, from, to, mine, base, dm, trust) {
+function dskReplay(u8, from, to, mine, base, dm, trust, seen) {
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), dirMeta = dm || new Map();
   let at = from, n = 0, need = 0;
   const lazy = base !== undefined;
@@ -921,6 +939,7 @@ function dskReplay(u8, from, to, mine, base, dm, trust) {
       const isF = type === DSK_T.FILE;
       if (isF) { k = dv.getUint32(q, true); q += 4; if (lazy) x = k ? [[base + q, k]] : []; else data = u8.slice(q, q + k); q += k; }
       else { const tl = dv.getUint16(q, true); q += 2; sym = td.decode(u8.subarray(q, q + tl)); q += tl; }
+      if (seen && x && !mine) seen.set(ip, { x, k, m });   // another kernel's whole-file write (dskConflicts)
       const mk = () => { if (x) { const f = {}; dskLzOut(f, x, k); return f; } return isF ? { data, size: data.length } : { data: new Uint8Array(0), size: 0, sym }; };
       if (p === null) { const f = mk(); setF(f, m); H.set(ip, { k: isF ? 'f' : 's', f }); continue; }
       const old = files.get(p);
@@ -987,7 +1006,7 @@ function dskDirMetaApply(dirMeta) {
 // records (absolute), n }.
 let dskWinBuf = null;
 const DSK_WIN = 1 << 20, DSK_RES_MAX = 64 << 20;   // replay window; RAM budget for saved files' copies (m.diskCache)
-function dskReplayH(h, from, to, trust) {
+function dskReplayH(h, from, to, trust, seen) {
   const dm = new Map();
   let at = from, n = 0, want = DSK_WIN;
   while (at < to) {
@@ -996,7 +1015,7 @@ function dskReplayH(h, from, to, trust) {
     const len = Math.min(to - at, Math.max(DSK_WIN, want));
     const u8 = len <= DSK_WIN ? (dskWinBuf ||= new Uint8Array(DSK_WIN)).subarray(0, len) : new Uint8Array(len);
     h.read(u8, { at });
-    const r = dskReplay(u8, 0, len, false, at, dm, trust);
+    const r = dskReplay(u8, 0, len, false, at, dm, trust, seen);
     n += r.n; at += r.at;
     if (r.need) { if (at + r.need > to) break; want = r.need; continue; }   // cut by the window: a bigger one (past the file's end: a torn tail)
     if (r.at < len) break;   // a bad record: the end of the valid ones (past len: a trusted record's bytes skipped)
@@ -1125,9 +1144,11 @@ function dskPass(why, scan) {
       const size = act.getSize();
       if (size > dsk.end && dsk.shared) {
         dskLzN = actName; readB = size - dsk.end;
-        const { at, n } = dskReplayH(act, dsk.end, size, dskVend(act)); theirs = n;
+        const seen = P && P.size() ? new Map() : null;
+        const { at, n } = dskReplayH(act, dsk.end, size, dskVend(act), seen); theirs = n;
         if (at < size) { st.torn += size - at; act.truncate(at); act.flush(); }
         dsk.end = at;
+        if (seen && seen.size) dskConflicts(P, seen, actName);
       } else if (size > dsk.end) {
         const u8 = new Uint8Array(size - dsk.end); act.read(u8, { at: dsk.end }); readB = u8.length;
         const { at, n } = dskReplay(u8, 0, u8.length); theirs = n;
@@ -1213,7 +1234,7 @@ async function dskMount(mount, store, o = {}) {
   const prefix = dskNormRel(o.prefix), writable = Array.isArray(o.writable) && o.writable.length ? o.writable.map(dskNormRel) : null;
   const iroot = o.as ? norm(o.as, '/') : mount;
   dsk = { shared: null, sh: null, res: null, resMax: o.cache > 0 ? o.cache : DSK_RES_MAX, prefix, writable, hidden: new Map(), refusedSeen: new Set(), migrate: o.migrate || null, mount, store, gen: 0, name: '', end: DSK_HDR, saved: new Map(), loaded: false, dead: false, q: Promise.resolve(), inflight: 0, hold: null, wanted: false, bc: null, lastDirty: -1, under: mount === '/' ? '/' : mount + '/', iroot, iunder: iroot === '/' ? '/' : iroot + '/', verify: !!self.__dskVerify,
-    st: { passes: 0, scans: 0, lzReads: 0, lzBytes: 0, lzMs: 0, raHits: 0, iwHits: 0, iwFills: 0, resident: 0, evicted: 0, missed: 0, lastMissed: '', opens: 0, handoffs: 0, openMs: 0, scanMs: 0, readMs: 0, writeMs: 0, records: 0, compactions: 0, compactMs: 0, errors: 0, torn: 0, last: '', lastErr: '', loadMs: 0 } };
+    st: { passes: 0, scans: 0, lzReads: 0, lzBytes: 0, lzMs: 0, raHits: 0, conflicts: 0, iwHits: 0, iwFills: 0, resident: 0, evicted: 0, missed: 0, lastMissed: '', opens: 0, handoffs: 0, openMs: 0, scanMs: 0, readMs: 0, writeMs: 0, records: 0, compactions: 0, compactMs: 0, errors: 0, torn: 0, last: '', lastErr: '', loadMs: 0 } };
   if (!(self.navigator && navigator.storage && navigator.storage.getDirectory && navigator.locks)) {
     dsk.dead = true; post(`[host] no OPFS / Web Locks here: ${mount} is RAM-only\n`, 2); return;
   }
@@ -1477,7 +1498,7 @@ async function dskExport(o) {
 function dskStatText() {
   if (!dsk) return 'none\n';
   const s = dsk.st;
-  return `mount ${dsk.mount}\nstore ${dsk.store}\nfile ${dsk.name} gen ${dsk.gen}\nbytes ${dsk.end}\nentries ${dsk.saved.size}\nload_ms ${s.loadMs.toFixed(1)}\npasses ${s.passes}\nscans ${s.scans}\nmissed ${s.missed} ${s.lastMissed}\nopens ${s.opens}\nhandoffs ${s.handoffs}\nopen_ms ${s.openMs.toFixed(1)}\nscan_ms ${s.scanMs.toFixed(1)}\nread_ms ${s.readMs.toFixed(1)}\nwrite_ms ${s.writeMs.toFixed(1)}\nrecords ${s.records}\ncompactions ${s.compactions}\ncompact_ms ${s.compactMs.toFixed(1)}\ntorn ${s.torn}\nerrors ${s.errors}\nshared ${dsk.shared ? 1 : 0}\nlazy_reads ${s.lzReads}\nlazy_bytes ${s.lzBytes}\nlazy_ms ${s.lzMs.toFixed(1)}\nreadahead_hits ${s.raHits}\nwindow_hits ${s.iwHits}\nwindow_fills ${s.iwFills}\nresident ${s.resident}\nevicted ${s.evicted}\nresident_max ${dsk.resMax}\nlast ${s.last}\nlast_error ${s.lastErr}\n`;
+  return `mount ${dsk.mount}\nstore ${dsk.store}\nfile ${dsk.name} gen ${dsk.gen}\nbytes ${dsk.end}\nentries ${dsk.saved.size}\nload_ms ${s.loadMs.toFixed(1)}\npasses ${s.passes}\nscans ${s.scans}\nmissed ${s.missed} ${s.lastMissed}\nopens ${s.opens}\nhandoffs ${s.handoffs}\nopen_ms ${s.openMs.toFixed(1)}\nscan_ms ${s.scanMs.toFixed(1)}\nread_ms ${s.readMs.toFixed(1)}\nwrite_ms ${s.writeMs.toFixed(1)}\nrecords ${s.records}\ncompactions ${s.compactions}\ncompact_ms ${s.compactMs.toFixed(1)}\ntorn ${s.torn}\nerrors ${s.errors}\nshared ${dsk.shared ? 1 : 0}\nlazy_reads ${s.lzReads}\nlazy_bytes ${s.lzBytes}\nlazy_ms ${s.lzMs.toFixed(1)}\nreadahead_hits ${s.raHits}\nconflicts ${s.conflicts}\nwindow_hits ${s.iwHits}\nwindow_fills ${s.iwFills}\nresident ${s.resident}\nevicted ${s.evicted}\nresident_max ${dsk.resMax}\nlast ${s.last}\nlast_error ${s.lastErr}\n`;
 }
 // Host file operations on the image ({t:'fsop'}): the app's read_file / write_file for paths
 // outside the bridge mount. Paths are absolute kernel paths.
