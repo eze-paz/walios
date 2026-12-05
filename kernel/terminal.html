@@ -269,7 +269,8 @@ function schedule() {
 }
 // A workspace in the disk image (WB.rootImage): the bridge serves only the app's store, at
 // /root/sandpie (WB.runMessage mounts the image at /root). The boot waits on the same promise.
-WB.rootImage().then((img) => opfsWorker.postMessage(Object.assign({ t: 'sab', sab: opfsSab, dbxToken: null, dbxBeta: !!self.SANDPIE_BETA }, img ? { scope: 'sandpie' } : {})));
+// (An app release without the image has no rootImage: plain OPFS, as before.)
+(WB.rootImage ? WB.rootImage() : Promise.resolve(false)).then((img) => opfsWorker.postMessage(Object.assign({ t: 'sab', sab: opfsSab, dbxToken: null, dbxBeta: !!self.SANDPIE_BETA }, img ? { scope: 'sandpie' } : {})));
 pushDbxCreds('boot');
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pushDbxCreds('focus'); });
 
