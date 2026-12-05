@@ -6187,6 +6187,11 @@ class Process {
           // its next syscall entry, so a parked select() returns EINTR as POSIX promises.
           (S.sigQueuedForParent || (S.sigQueuedForParent = [])).push(sig);
           return 0n;
+        } else if (name !== 'kill' && pid >= 2 && pid <= (S._nextTid || 1) && !procs.has(pid)) {
+          // tkill/tgkill of one of this process's own threads (threadSpawn's tids 2..N): the
+          // signal goes to the process (no per-thread delivery here). It was ESRCH, and Blink,
+          // which interrupts its other threads with tkill at exit, aborted (minio: trap)
+          targets.push(S);
         } else {
           const T = procs.get(pid) || (isSelf(pid) ? S : null);
           if (!T) return zombies.has(pid) ? 0n : err(E.SRCH);          // a zombie accepts and ignores signals

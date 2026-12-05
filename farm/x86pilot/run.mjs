@@ -78,7 +78,7 @@ const runMsg = (c) => ({
   t: 'run', wasm: '/rt/busybox.wasm',
   manifest: { busybox: '/rt/busybox.wasm', sh: '/rt/busybox.wasm', hush: '/rt/busybox.wasm', blink: '/rt/blink.wasm' },
   tars: [['/rt/rootfs.tar.gz', '/'], ['/x/' + c.t + '.tar.gz', '/opt/x86_64']],
-  env: ENV, cwd: '/', argv: ['busybox', 'hush', '-c', cmdOf(c)], appletLinks: LINKS,
+  env: ENV, cwd: '/', argv: ['busybox', 'hush', '-c', cmdOf(c)], appletLinks: LINKS, strace: !!process.env.X86_STRACE,
 });
 
 const require = createRequire(import.meta.url);
