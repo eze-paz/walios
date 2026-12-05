@@ -53,7 +53,7 @@
     if (WBk && WBk.rootImage && await WBk.rootImage()) { console.info('[walios-sync] the workspace is in the disk image: Dropbox sync runs in the sandpie app tab'); return; }
     // Same order as sandpie.html: opfs first (core.js's Sandpie.opfs getter reads
     // the `opfs` global), then the host, then the provider.
-    await load('/modules/ws-fs.js?v=3');
+    await load('/modules/ws-fs.js?v=4');
     await load('/modules/opfs.js?v=92-img');
     await load('/modules/core.js?v=23');
     await load('/modules/dropbox.js?v=123');

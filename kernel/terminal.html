@@ -153,7 +153,7 @@
 
 <!-- Shared with sandpie's run_python: same CPython, same package bundles, same env.
      Source of truth is the sandpie repo (modules/walios-backend.js). -->
-<script src="/modules/walios-backend.js?v=138-img8"></script>
+<script src="/modules/walios-backend.js?v=139-img9"></script>
 <!-- Dropbox token read/refresh, the SAME file the app uses (modules/dbx-token.js).
      This page used to read localStorage['dbxfull-tokens'].access_token directly and
      never check expires_at, so after ~4h it handed opfs-worker a dead token -- and a
@@ -166,7 +166,7 @@
 <!-- Runs the app's real sync engine here when this page is standalone, so files the
      shell writes actually reach Dropbox instead of waiting for sandpie to be opened.
      No-op when embedded in the app (window.Sandpie already exists). -->
-<script src="walios-sync.js?v=2"></script>
+<script src="walios-sync.js?v=3"></script>
 <script src="xterm.js"></script>
 <script src="xterm-addon-fit.js"></script>
 <script>
