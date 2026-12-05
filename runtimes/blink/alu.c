@@ -312,7 +312,8 @@ __attribute__((noinline)) static void more2(uint64_t x, uint64_t y) {
   asm volatile("clc\n\tincb %b0\n\tpushfq\n\tpopq %1" : "+q"(a), "=r"(f) : : "cc");
   mix(a), mix(f & FL);
   mv[0] = y;
-  asm volatile("incq %0\n\tpushfq\n\tpopq %1" : "+m"(mv[0]), "=r"(f) : : "cc");
+  asm volatile("stc
+	incq %0\n\tpushfq\n\tpopq %1" : "+m"(mv[0]), "=r"(f) : : "cc");
   mix(mv[0]), mix(f & FL);
   XPART(2);
   // 3: small rep movs/stos, and single movs/stos
