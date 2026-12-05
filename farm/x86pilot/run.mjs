@@ -36,7 +36,9 @@ function judge(c, r) {
   if (/\[host\] trap|RuntimeError|unreachable|memory access out of bounds/.test(out)) return ['trap', (out.match(/\[host\] trap[^\n]*/) || [out.slice(0, 300)])[0]];
   if (c.kind === 'data') return /__checked/.test(out) && !/MISSING/.test(out) ? ['pass', ''] : ['fail', norm(out).slice(0, 250)];
   const rc = Number((/__rc=(\d+)/.exec(out) || [])[1]);
-  const body = out.replace(/^[\s\S]*?__rc=\d+\n?/, '').replace(/\[host\][^\n]*\n?/g, '');
+  const body = out.replace(/^[\s\S]*?__rc=\d+\n?/, '').replace(/\[host\][^\n]*\n?/g, '')
+    // walios libc's debug line when a detached thread exits (stderr noise, not the program's)
+    .replace(/== Detached Thread End: unmapself TBD\s*/g, '');
   // numbers out (times, pids, addresses, durations): the same binary prints the same version
   const nn = (x) => norm(x).replace(/0x[0-9a-f]+/gi, '0x#').replace(/\d+/g, '#');
   const same = () => nn(body).slice(0, 200) === nn(c.native.out).slice(0, 200);
