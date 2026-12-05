@@ -882,6 +882,9 @@ function dskHeader(h, gen, valid, vend) { const b = new Uint8Array(DSK_HDR), v =
 // the header writes 0 (everything checked).
 const DSK_VEND_STEP = 4 << 20;
 function dskVend(h) { const b = new Uint8Array(8); return h.read(b, { at: 16 }) === 8 ? new DataView(b.buffer).getFloat64(0, true) || 0 : 0; }
+// A tail cut below the verified end (bytes lost under it): the records appended at the cut must
+// not be trusted unchecked, so the verified end comes back to the cut.
+function dskVendCut(h, at) { if (dskVend(h) > at) dskVendSet(h, at); }
 function dskVendSet(h, end) { const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, end, true); h.write(b, { at: 16 }); h.flush(); }
 function dskGen(h) { const b = new Uint8Array(DSK_HDR); const n = h.getSize() >= DSK_HDR ? h.read(b, { at: 0 }) : 0; const v = new DataView(b.buffer);
   return n === DSK_HDR && v.getUint32(0, true) === DSK_MAGIC && v.getUint32(12, true) === 1 ? v.getUint32(8, true) : 0; }
@@ -1007,6 +1010,9 @@ function dskDirMetaApply(dirMeta) {
 let dskWinBuf = null;
 const DSK_WIN = 1 << 20, DSK_RES_MAX = 64 << 20;   // replay window; RAM budget for saved files' copies (m.diskCache)
 function dskReplayH(h, from, to, trust, seen) {
+  // never trusted past the file's real end: a verified end left behind by a tail lost under it
+  // would accept a record whose bytes are gone (its extents past the end)
+  if (trust > to) trust = to;
   const dm = new Map();
   let at = from, n = 0, want = DSK_WIN;
   while (at < to) {
@@ -1138,7 +1144,7 @@ function dskPass(why, scan) {
       if (dsk.shared) ({ at, n } = dskReplayH(act, DSK_HDR, size, dskVend(act)));
       else { const u8 = new Uint8Array(size); act.read(u8, { at: 0 }); ({ at, n } = dskReplay(u8, DSK_HDR, size)); }
       theirs = n || 1;   // a reload always rescans
-      if (at < size) { st.torn += size - at; act.truncate(at); act.flush(); post(`[host] disk image: dropped a torn tail (${size - at} bytes)\n`, 2); }
+      if (at < size) { st.torn += size - at; act.truncate(at); act.flush(); dskVendCut(act, at); post(`[host] disk image: dropped a torn tail (${size - at} bytes)\n`, 2); }
       dsk.end = at;
     } else {
       const size = act.getSize();
@@ -1146,14 +1152,14 @@ function dskPass(why, scan) {
         dskLzN = actName; readB = size - dsk.end;
         const seen = P && P.size() ? new Map() : null;
         const { at, n } = dskReplayH(act, dsk.end, size, dskVend(act), seen); theirs = n;
-        if (at < size) { st.torn += size - at; act.truncate(at); act.flush(); }
+        if (at < size) { st.torn += size - at; act.truncate(at); act.flush(); dskVendCut(act, at); }
         dsk.end = at;
         if (seen && seen.size) dskConflicts(P, seen, actName);
       } else if (size > dsk.end) {
         const u8 = new Uint8Array(size - dsk.end); act.read(u8, { at: dsk.end }); readB = u8.length;
         const seen = P && P.size() ? new Map() : null;
         const { at, n } = dskReplay(u8, 0, u8.length, false, undefined, undefined, 0, seen); theirs = n;
-        if (at < u8.length) { st.torn += u8.length - at; act.truncate(dsk.end + at); act.flush(); }
+        if (at < u8.length) { st.torn += u8.length - at; act.truncate(dsk.end + at); act.flush(); dskVendCut(act, dsk.end + at); }
         dsk.end += at;
         if (seen && seen.size) dskConflicts(P, seen, actName);
       }
