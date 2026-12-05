@@ -8206,7 +8206,7 @@ class Process {
         const np = norm(nn, nh && nh.preopen ? nh.preopen : S.cwd.p);
         opfsFault(op); const f = files.get(op); if (!f) return NOENT;
         if (!isAppPath(np) && protectedDelete(S, op)) return 63;   // moving out of the workspace == deleting it
-        const bytes = f.br !== undefined ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+        const bytes = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
         addFile(np, bytes.slice(), f.mode || 0o100644); rmEntry(op); return OK; },
       path_link: (odfd, oflags, optr, olen, ndfd, nptr, nlen) => { S.refresh();
         const on = td.decode(S.u8.slice(optr, optr + olen)), nn = td.decode(S.u8.slice(nptr, nptr + nlen));
@@ -8214,7 +8214,7 @@ class Process {
         const op = norm(on, oh && oh.preopen ? oh.preopen : S.cwd.p);
         const np = norm(nn, nh && nh.preopen ? nh.preopen : S.cwd.p);
         opfsFault(op); const f = files.get(op); if (!f) return NOENT;
-        const bytes = f.br !== undefined ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+        const bytes = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
         addFile(np, bytes.slice(), f.mode || 0o100644); return OK; },
       // LLVM (yowasp's clang, run as a guest) needs these three as well.
       path_symlink: (optr, olen, dirfd, nptr, nlen) => { S.refresh();
@@ -9550,7 +9550,7 @@ function resolveExecKey(p, cwd, selfKey) {
     opfsFault(vp);
     const f = files.get(vp);
     if (f) {
-      const bytes = f.br !== undefined ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+      const bytes = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
       if (bytes[0] === 0 && bytes[1] === 0x61 && bytes[2] === 0x73 && bytes[3] === 0x6d) {
         // Keyed by content identity too: `cc` rewrites /root/hello and the next `./hello`
         // must run the NEW binary, not the cached compile of the old one.
@@ -9596,8 +9596,8 @@ function scriptExecRewrite(p, argv, cwd, given) {
   const name = given || vp;
   opfsFault(vp);
   const f = files.get(vp);
-  if (!f || f.sym !== undefined || f.data === undefined && f.br === undefined) return null;
-  const head = f.br !== undefined ? fileRead(f, 0, 256) : f.data.subarray(0, Math.min(256, f.size));
+  if (!f || f.sym !== undefined || !f.lzOut && f.data === undefined && f.br === undefined) return null;
+  const head = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, 256) : f.data.subarray(0, Math.min(256, f.size));
   if (head.length >= 4 && head[0] === 0 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d) return null; // wasm
   if (head.length >= 2 && head[0] === 0x23 && head[1] === 0x21) { // '#!'
     let nl = head.indexOf(0x0a); if (nl < 0) nl = head.length;
@@ -9672,13 +9672,13 @@ function vfsWasmKey(p, cwd) {
   const vp = vfsFollow(p.startsWith('/') ? norm(p, '/') : norm(p, cwd));
   opfsFault(vp);
   const f = files.get(vp);
-  if (!f || f.sym !== undefined || (f.data === undefined && f.br === undefined) || f.size < 8) return null;
-  const head = f.br !== undefined ? fileRead(f, 0, 4) : f.data.subarray(0, 4);
+  if (!f || f.sym !== undefined || (!f.lzOut && f.data === undefined && f.br === undefined) || f.size < 8) return null;
+  const head = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, 4) : f.data.subarray(0, 4);
   if (!(head[0] === 0 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d)) return null;
   if (!((f.mode ?? 0o100755) & 0o111)) return null;   // not executable: the EACCES path below
   const key = 'vfs:' + vp + '@' + f.size + ':' + Math.floor(f.mtimeMs || 0);
   if (!modCache.has(key)) {
-    try { compileGuest(key, (f.br !== undefined ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size)).slice()); }
+    try { compileGuest(key, ((f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size)).slice()); }
     catch (e) { post(`[host] ${vp}: not a loadable wasm program (${e.message || e}), running the built-in\n`, 2); return null; }
   }
   return key;
@@ -9839,9 +9839,9 @@ function pyReadScript(P, path) {
   const vp = path.startsWith('/') ? norm(path, '/') : norm(path, P.cwd.p);
   opfsFault(vp);
   const f = files.get(vp);
-  if (!f || f.sym !== undefined || (f.data === undefined && f.br === undefined)) return null;
+  if (!f || f.sym !== undefined || (!f.lzOut && f.data === undefined && f.br === undefined)) return null;
   const n = Math.min(f.size, 512 << 10);
-  const b = f.br !== undefined ? fileRead(f, 0, n) : f.data.subarray(0, n);
+  const b = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, n) : f.data.subarray(0, n);
   return td.decode(b);
 }
 // The source of `python3 -` / `python3 <<EOF`: what is in the stdin pipe, without taking it.
@@ -10309,7 +10309,7 @@ self.onmessage = async (ev) => {
   if (m.t === 'stdin-eof') { stdinEOF = true; const w = stdinWaiters; stdinWaiters = []; for (const f of w) f(); return; }
   if (m.t === 'dumpfile') { try { const p = norm(m.path, '/'); const f = files.get(p);
     if (!f) { self.postMessage({ t: 'dumpfile', path: m.path, b64: null }); return; }
-    const bytes = f.br !== undefined ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+    const bytes = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
     let s = ''; for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
     self.postMessage({ t: 'dumpfile', path: m.path, b64: btoa(s) }); } catch (e) { self.postMessage({ t: 'dumpfile', path: m.path, b64: null, err: String(e) }); } return; }
   if (m.t === 'readfile') { try { const p = norm(m.path, '/'); const f = files.get(p); const isdir = dirs.has(p);
@@ -10443,7 +10443,7 @@ self.onmessage = async (ev) => {
       const vp = norm(m.vfsMain, '/'); const f = files.get(vp);
       if (!f) throw new Error('vfsMain not found: ' + vp);
       rootKey = 'vfs:' + vp;
-      const bytes = f.br !== undefined ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+      const bytes = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
       if (!modCache.has(rootKey)) compileGuest(rootKey, bytes.slice());
     }
     let rootFds;
