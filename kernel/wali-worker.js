@@ -1576,6 +1576,8 @@ async function dskExportRun(o) {
     // have stays where it is. (Without a migration time nothing counts as newer.)
     let since = Infinity;
     try { const mg = JSON.parse(await dskMarker(sd, 'migrated.json') || 'null'); if (mg && (mg.from || mg.at)) since = mg.from || mg.at; } catch (_) {}
+    // a plain file the catch-up already took in (dskCatchup, catchup.json 'to') is in the image: not again
+    try { const cu = JSON.parse(await dskMarker(sd, 'catchup.json') || 'null'); if (cu && cu.to > since && since !== Infinity) since = cu.to; } catch (_) {}
     const stamp = Date.now().toString(36);
     const newer = async (h) => { try { return (await h.getFile()).lastModified > since; } catch (_) { return false; } };
     const newerInside = async (dh) => { for await (const [, h] of dh.entries()) { if (h.kind === 'directory' ? await newerInside(h) : await newer(h)) return true; } return false; };
