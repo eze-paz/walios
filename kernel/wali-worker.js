@@ -9861,6 +9861,15 @@ self.onmessage = async (ev) => {
     const kids = isdir ? [...dirs.get(p)].slice(0, 12) : null;
     self.postMessage({ t: 'readfile', path: m.path, size: f ? f.size : -1, isdir, kids }); } catch (e) { self.postMessage({ t: 'readfile', path: m.path, size: -2 }); } return; }
   if (m.t === 'fsop') { dskFsop(m); return; }
+  // The host is about to read what a run wrote, or has just written into the image itself (a
+  // host op called from inside the run: dbx get, soffice, ...): one pass now, so each side sees
+  // the other's files before the run goes on -- as the OPFS bridge's files were seen at once.
+  if (m.t === 'disk-sync') {
+    const done = () => { try { self.postMessage({ t: 'disk-synced', id: m.id }); } catch (_) {} };
+    if (!dsk || dsk.dead) { done(); return; }
+    dskSync('host', 'always').then(done, done);
+    return;
+  }
   if (m.t !== 'run') return;
   try {
     const boot0 = performance.now();
