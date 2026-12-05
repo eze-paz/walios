@@ -222,7 +222,7 @@ if (!crossOriginIsolated && 'serviceWorker' in navigator && !/[?&]noisolation\b/
       if (TRACE) { self.WALIOS_STRACE = true; self.__trace = []; }
       const msg = await WB.runMessage({ kind: 'terminal', base: './', fallback: false, busybox: WB.BUSYBOX, pkgs: pkgIdx, autostart: false,
         manifest,
-        tars: list.tars.map((p) => [p.url + '?v=' + ASSET_V, '/']).concat([['desktop-demo.tar.gz?v=8', '/']]),
+        tars: list.tars.map((p) => [p.url + '?v=' + ASSET_V, '/']).concat([['desktop-demo.tar.gz?v=9', '/']]),
         env: { WALIOS_DESKTOP: '1', PS1: 'walios:$PWD# ' },   // the terminal's shell inherits it (runMessage leaves it empty without a pty)
         argv: ['busybox', 'sh', '-c', SCRIPT] });
       delete msg.opfs;   // a demo: the guest's /root lives in memory, not in this site's storage
