@@ -153,7 +153,7 @@
 
 <!-- Shared with sandpie's run_python: same CPython, same package bundles, same env.
      Source of truth is the sandpie repo (modules/walios-backend.js). -->
-<script src="/modules/walios-backend.js?v=99"></script>
+<script src="/modules/walios-backend.js?v=137-img7"></script>
 <!-- Dropbox token read/refresh, the SAME file the app uses (modules/dbx-token.js).
      This page used to read localStorage['dbxfull-tokens'].access_token directly and
      never check expires_at, so after ~4h it handed opfs-worker a dead token -- and a
@@ -166,7 +166,7 @@
 <!-- Runs the app's real sync engine here when this page is standalone, so files the
      shell writes actually reach Dropbox instead of waiting for sandpie to be opened.
      No-op when embedded in the app (window.Sandpie already exists). -->
-<script src="walios-sync.js?v=1"></script>
+<script src="walios-sync.js?v=2"></script>
 <script src="xterm.js"></script>
 <script src="xterm-addon-fit.js"></script>
 <script>
@@ -203,21 +203,31 @@ function addTombs(rels) { const t = new Set(readTombs()); for (const r of rels) 
 function dropTombs(rels) { const t = new Set(readTombs()); let n = 0; for (const r of rels) if (t.delete(String(r).replace(/^\/+/, ''))) n++; if (n) writeTombs([...t]); }
 opfsWorker.postMessage({ t: 'tombstones', rels: readTombs() });
 
+// What the shell changed (workspace-relative paths): from the bridge (plain OPFS, sandpie/)
+// and from the kernel's disk image (disk-changed, below).
+function shellChanged(ch, rm) {
+  const S = self.SandpieDbxSyncState;
+  if (!S) return;
+  try {
+    if (ch && ch.length) { S.markDirty(ch); dropTombs(ch); }
+    if (rm && rm.length) {
+      S.forget(rm);
+      addTombs(rm);
+      // Propagate to Dropbox through the app's own handshake: it deletes remotely and
+      // trims the cloud index, so the file stops being listed everywhere rather than
+      // only here. Absent (no sync engine in this tab) the tombstone still hides it,
+      // and the next tab that does sync will see the file gone locally.
+      try { if (self.Sandpie && Sandpie.events) for (const r of rm) Sandpie.events.emit('file:deleted', r); } catch (_) {}
+    }
+  } catch (_) {}
+}
 opfsWorker.addEventListener('message', (ev) => {
   const m = ev.data || {};
   const S = self.SandpieDbxSyncState;
   if (!S) return;
   try {
-    if (m.t === 'opfs-changed' && m.rels) { S.markDirty(m.rels); dropTombs(m.rels); }
-    else if (m.t === 'opfs-removed' && m.rels) {
-      S.forget(m.rels);
-      addTombs(m.rels);
-      // Propagate to Dropbox through the app's own handshake: it deletes remotely and
-      // trims the cloud index, so the file stops being listed everywhere rather than
-      // only here. Absent (no sync engine in this tab) the tombstone still hides it,
-      // and the next tab that does sync will see the file gone locally.
-      try { if (self.Sandpie && Sandpie.events) for (const r of m.rels) Sandpie.events.emit('file:deleted', r); } catch (_) {}
-    }
+    if (m.t === 'opfs-changed' && m.rels) shellChanged(m.rels, null);
+    else if (m.t === 'opfs-removed' && m.rels) shellChanged(null, m.rels);
     // A hydrated file arrived FROM Dropbox and already matches it: record it clean,
     // so it is neither re-downloaded nor pushed back as if the shell had edited it.
     else if (m.t === 'hydrated' && m.rel) S.markClean(m.rel, { size: m.size });
@@ -257,7 +267,9 @@ function schedule() {
   // record would otherwise park this timer for hours.
   _dbxTimer = setTimeout(() => pushDbxCreds('timer'), Math.min(Math.max(ms, 30000), 30 * 60000));
 }
-opfsWorker.postMessage({ t: 'sab', sab: opfsSab, dbxToken: null, dbxBeta: !!self.SANDPIE_BETA });
+// A workspace in the disk image (WB.rootImage): the bridge serves only the app's store, at
+// /root/sandpie (WB.runMessage mounts the image at /root). The boot waits on the same promise.
+WB.rootImage().then((img) => opfsWorker.postMessage(Object.assign({ t: 'sab', sab: opfsSab, dbxToken: null, dbxBeta: !!self.SANDPIE_BETA }, img ? { scope: 'sandpie' } : {})));
 pushDbxCreds('boot');
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pushDbxCreds('focus'); });
 
@@ -322,6 +334,7 @@ function boot() {
     const m = ev.data;
     if (m.t === 'tar-mounted') { chan.mounted(m); return; }
     if (m.t === 'hostcall') { chan.hostcall(m); return; }     // a /dev/hostcall request (apk add, soffice, ...)
+    if (m.t === 'disk-changed') { shellChanged(m.ch, m.rm); return; }   // the disk image's report (workspace-relative)
     if (m.t === 'out') { if (m.fd === 2 && /^\[host\]/.test(m.s)) { console.debug(m.s.trim()); return; }
       if (m.fd === 1) { chan.feed(m.s); return; }
       term.write(buildWatch ? consumeBuildSentinels(m.s) : m.s); }
