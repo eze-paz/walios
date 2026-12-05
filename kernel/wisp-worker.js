@@ -208,6 +208,7 @@ async function resolveViaRelay(name) {   // -> real dotted-quad; null if the rel
 }
 async function ipForName(name) {         // real IP if the relay resolves it, else synthetic
   if (nameToIp.has(name)) return nameToIp.get(name);
+  if (HOSTED.test(name)) return synthIp(name);   // answered by the host (see "Host services" below)
   const real = await resolveViaRelay(name);
   if (real) { nameToIp.set(name, real); ipToName.set(real, name); return real; }
   if (real === undefined) return null;   // the relay is down: SERVFAIL, not a made-up address whose connect then fails anyway
@@ -252,9 +253,107 @@ function allowedHost(host) {
   return ok;
 }
 
+// ---- Host services ----
+// A name under .sandpie (dropbox.sandpie, ...) is a service the HOST answers, as plain HTTP/1.1
+// on port 80: the guest's connection never reaches the relay. The host lists the names it
+// serves ({t:'svc', hosts:[...]}); each request goes up whole as {t:'svc-req', rid, host,
+// method, path, headers:[[k,v]], body} and the answer comes back as {t:'svc-res', rid, status,
+// headers}, {t:'svc-data', rid, b} ..., {t:'svc-end', rid, err}. The response is re-framed
+// chunked (or with no body for HEAD/1xx/204/304). Used for Dropbox: the host adds the token,
+// so the guest (rclone) only ever holds a placeholder.
+const HOSTED = /\.sandpie\.?$/i;
+const hostSvc = new Set();
+const svcReqs = new Map();        // rid -> conn
+let nextRid = 1;
+self.addEventListener('message', (ev) => { const d = ev.data; if (!d || typeof d.t !== 'string' || d.t.slice(0, 3) !== 'svc') return;
+  if (d.t === 'svc') { hostSvc.clear(); for (const h of d.hosts || []) hostSvc.add(String(h).toLowerCase()); return; }
+  const c = svcReqs.get(d.rid); if (c) c.reply(d); });
+const enc = new TextEncoder(), dec = new TextDecoder();
+function httpConn(id, s, host) {
+  let buf = new Uint8Array(0), busy = false, closeAfter = false, dead = false, cur = 0;
+  const push = (b) => { if (dead || !b.length) return; s.rxq.push(b); rset(id, 1); };
+  const end = () => { s.closed = true; rset(id, 1); };
+  const cat = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a, 0); o.set(b, a.length); return o; };
+  const find = (b, pat, from) => { outer: for (let i = from || 0; i <= b.length - pat.length; i++) { for (let j = 0; j < pat.length; j++) if (b[i + j] !== pat[j]) continue outer; return i; } return -1; };
+  const CRLF = [13, 10], HEND = [13, 10, 13, 10];
+  // -> {req, used} once a whole request is in buf, null while more is needed, {bad} on garbage
+  function parse() {
+    const he = find(buf, HEND); if (he < 0) return buf.length > 65536 ? { bad: 431 } : null;
+    const lines = dec.decode(buf.subarray(0, he)).split('\r\n');
+    const [method, path, ver] = lines[0].split(' ');
+    if (!method || !path || !/^HTTP\/1\.[01]$/.test(ver || '')) return { bad: 400 };
+    const headers = []; let len = 0, chunked = false, conn = '';
+    for (const l of lines.slice(1)) { const i = l.indexOf(':'); if (i <= 0) continue;
+      const k = l.slice(0, i).trim(), v = l.slice(i + 1).trim(), kl = k.toLowerCase();
+      if (kl === 'content-length') len = +v || 0;
+      else if (kl === 'transfer-encoding') chunked = /chunked/i.test(v);
+      else if (kl === 'connection') conn = v.toLowerCase();
+      else headers.push([k, v]); }
+    let p = he + 4, body;
+    if (chunked) {
+      const parts = [];
+      for (;;) { const le = find(buf, CRLF, p); if (le < 0) return null;
+        const n = parseInt(dec.decode(buf.subarray(p, le)).split(';')[0], 16); if (!(n >= 0)) return { bad: 400 };
+        if (n === 0) { const te = find(buf, HEND, le); if (te < 0) return null; p = te + 4; break; }   // (no trailers expected)
+        if (buf.length < le + 2 + n + 2) return null;
+        parts.push(buf.subarray(le + 2, le + 2 + n)); p = le + 2 + n + 2; }
+      body = new Uint8Array(parts.reduce((a, x) => a + x.length, 0)); let o = 0; for (const x of parts) { body.set(x, o); o += x.length; }
+    } else { if (buf.length < p + len) return null; body = buf.slice(p, p + len); p += len; }
+    return { req: { method, path, headers, body, close: conn === 'close' || ver === 'HTTP/1.0' }, used: p };
+  }
+  function fail(status, text) {
+    push(enc.encode(`HTTP/1.1 ${status} ${text}\r\nContent-Type: text/plain\r\nContent-Length: ${text.length}\r\nConnection: close\r\n\r\n${text}`)); end(); dead = true;
+  }
+  function next() {
+    if (busy || dead) return;
+    const r = parse(); if (!r) return;
+    if (r.bad) return fail(r.bad, r.bad === 431 ? 'Request Header Fields Too Large' : 'Bad Request');
+    buf = buf.slice(r.used); busy = true; closeAfter = r.req.close;
+    const rid = cur = nextRid++, q = r.req, noBody = q.method === 'HEAD';
+    let started = false, chunkedOut = false;
+    svcReqs.set(rid, { reply(d) {
+      if (d.t === 'svc-res') {
+        started = true; chunkedOut = !noBody && !(d.status < 200 || d.status === 204 || d.status === 304);
+        let h = `HTTP/1.1 ${d.status} ${d.statusText || 'OK'}\r\n`;
+        for (const [k, v] of d.headers || []) if (!/^(content-length|transfer-encoding|connection|content-encoding|keep-alive)$/i.test(k)) h += `${k}: ${String(v).replace(/[\r\n]/g, ' ')}\r\n`;
+        if (chunkedOut) h += 'Transfer-Encoding: chunked\r\n';
+        h += (closeAfter ? 'Connection: close\r\n' : '') + '\r\n';
+        push(enc.encode(h));
+      } else if (d.t === 'svc-data') {
+        const b = new Uint8Array(d.b); if (!chunkedOut || !b.length) return;
+        push(cat(enc.encode(b.length.toString(16) + '\r\n'), cat(b, enc.encode('\r\n'))));
+      } else if (d.t === 'svc-end') {
+        svcReqs.delete(rid); cur = 0;
+        if (!started) return fail(502, 'Bad Gateway: ' + (d.err || 'no answer'));
+        if (d.err) { end(); dead = true; return; }   // cut mid-body: the client sees a short read
+        if (chunkedOut) push(enc.encode('0\r\n\r\n'));
+        busy = false;
+        if (closeAfter) { end(); dead = true; } else next();
+      } } });
+    const body = q.body.buffer.slice(q.body.byteOffset, q.body.byteOffset + q.body.length);
+    try { self.postMessage({ t: 'svc-req', rid, host: host.toLowerCase().replace(/\.$/, ''), method: q.method, path: q.path, headers: q.headers, body }, [body]); }
+    catch (e) { svcReqs.get(rid).reply({ t: 'svc-end', err: String(e && e.message || e) }); }
+  }
+  return {
+    feed(b) { buf = cat(buf, b); next(); },
+    close() { dead = true; if (cur) { svcReqs.delete(cur); try { self.postMessage({ t: 'svc-abort', rid: cur }); } catch (_) {} cur = 0; } },   // the guest hung up: stop the host's fetch
+  };
+}
+
 async function handle(op) {
   const a0 = ctl[3], a1 = ctl[4], a2 = ctl[5];
   if (op === OP.CONNECT) {
+    { // a host service (a name under .sandpie): no relay involved, so no waiting for one
+      const [ip, portStr] = new TextDecoder().decode(data.slice(0, a0)).split('|'), host = ipToName.get(ip) || ip;
+      if (HOSTED.test(host)) {   // a host service: plain HTTP served by the host, never the relay
+        if (+portStr !== 80 || !hostSvc.has(host)) return finish(ECONNREFUSED);
+        const id = nextStream++;
+        const s = { rxq: [], closed: false, via: 'l', rx: true, host, spec: null, tx: null, txBytes: 0 };
+        s.http = httpConn(id, s, host);
+        streams.set(id, s); rset(id, 0);
+        return finish(id);
+      }
+    }
     // Straight to the fallback once the local relay has only failed (FB_AFTER times).
     let via = FALLBACK && localFails >= FB_AFTER && !localOk ? 'f' : 'p';
     if (via === 'p') {
@@ -365,6 +464,7 @@ async function handle(op) {
     if (!s || s.closed) return finish(EPIPE);
     if (s.via === 'o' && (!oldWs || oldWs.readyState !== 1)) { s.closed = true; rsync(a0, s); return finish(EPIPE); }
     const b = data.slice(0, Math.min(a1, data.length));
+    if (s.http) { s.http.feed(b); return finish(b.length); }
     if (s.tx) { s.txBytes += b.length; if (s.txBytes > TX_KEEP && !s.replaying) s.tx = null; else s.tx.push(b); }   // kept for a replay
     if (!s.replaying) wispSendData(a0, b, s.via);
     return finish(b.length);
@@ -399,7 +499,8 @@ async function handle(op) {
     data.set(b, 0); ctl[7] = b.length; return finish(b.length);
   }
   if (op === OP.CLOSE) {
-    if (s) { try { if (s.via !== 'f' || (fb && fb.ready)) wispSend(0x04, a0, new Uint8Array([0]), s.via); } catch (_) {} streams.delete(a0); rclear(a0);
+    if (s && s.http) { s.http.close(); streams.delete(a0); rclear(a0); }
+    else if (s) { try { if (s.via !== 'f' || (fb && fb.ready)) wispSend(0x04, a0, new Uint8Array([0]), s.via); } catch (_) {} streams.delete(a0); rclear(a0);
       if (s.via === 'o' && oldWs && ![...streams.values()].some((x) => x.via === 'o')) { try { oldWs.onclose = null; oldWs.close(); } catch (_) {} oldWs = null; } }
     const u = udpSocks.get(a0);
     if (u) { for (const sid of u.dests.values()) { if (streams.delete(sid)) { try { wispSend(0x04, sid, new Uint8Array([0]), 'p'); } catch (_) {} } } udpSocks.delete(a0); rclear(a0); }

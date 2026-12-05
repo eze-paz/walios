@@ -3884,6 +3884,7 @@ async function fusePathSys(S, name, a, m, p, p2, follow) {
       if (!fuseIsDir(w.at)) return err(E.NOTDIR);
       S.cwd.p = p; return 0n; }
     case 'mkdir': case 'mkdirat': {
+      if (p === m.path) return err(E.EXIST);   // the mount point itself exists (Linux: EEXIST, not EBUSY; `mkdir -p /mnt/x` makes it first)
       if (rofs()) return rofs();
       const pp = await fuseParent(ctx, p); if (pp.err) return err(pp.err);
       const ex = await fuseLookup(ctx, pp.nodeid, pp.key, pp.name); if (!ex.err) return err(E.EXIST);
