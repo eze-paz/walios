@@ -5,7 +5,7 @@
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
     "shards": 12,
-    "note": "A/B packed-store: main kernel/ vs feature/packed-store kernel/ (image contents on demand, read-ahead, image window, verified end)",
+    "note": "A/B packed-store 4902578: main kernel/ vs feature/packed-store kernel/ (contents on demand, exec by range, conflict copies, torn tail below the verified end)",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",
