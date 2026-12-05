@@ -1,0 +1,66 @@
+# Self-port: can a user build a native Python module INSIDE walios, with the in-tab clang?
+# (The last rung of the porting ladder: farm build on demand > x86 emulation meanwhile > the
+# user's own build.) host-build.sh makes the kit + CoolProp's build plan on the runner;
+# run.mjs runs the in-tab compiler in the real kernel in headless Chromium. Experimental branch.
+name: selfport
+on:
+  push:
+    branches: [selfport]
+    paths: ['farm/selfport/**', '.github/workflows/selfport.yml']
+  workflow_dispatch:
+    inputs:
+      steps: { description: 'run.mjs --steps', default: 'probe,hello-c,hello-cpp,cp-host,cp-tab' }
+
+permissions:
+  contents: write
+
+concurrency:
+  group: selfport
+  cancel-in-progress: true
+
+jobs:
+  selfport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    env:
+      TC: ${{ github.workspace }}/../wali-tc
+      PKG: https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-03
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.14' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - id: key
+        run: echo "tc=$(sed -n 's/^  TC_KEY: *//p' .github/workflows/farm.yml | head -1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: tc
+        with: { path: '${{ env.TC }}', key: '${{ steps.key.outputs.tc }}' }
+      - if: steps.tc.outputs.cache-hit != 'true'
+        run: sudo apt-get install -y -qq libbsd-dev >/dev/null && bash farm/ci/toolchain.sh "$TC"
+      - name: Host build (kit + CoolProp plan + farm build)
+        run: |
+          sudo apt-get install -y -qq ninja-build >/dev/null
+          bash farm/selfport/host-build.sh "$RUNNER_TEMP/work" 2>&1 | tee host.log
+      - name: Runtimes + Playwright
+        run: |
+          mkdir -p rt kernel
+          for f in python_cxx.wasm pylib.tar.gz walios-ext.tar.gz walios-extras.tar.gz walios-numpy.tar.gz clang.wasm llvm-resources.tar.gz; do
+            curl -fsSL --retry 5 --retry-delay 5 -o rt/$f "$PKG/$f"; done
+          cp browser/busybox.wasm browser/busybox.links browser/rootfs.tar.gz rt/
+          cp browser/wali-worker.js browser/wali-proc-worker.js browser/opfs-worker.js kernel/
+          ls -la rt
+          cd farm/selfport && npm init -y >/dev/null && npm i --no-save playwright@1.63.0 >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+      - name: In-tab builds
+        run: |
+          node farm/selfport/run.mjs --rt rt --kernel kernel --bin browser/bin --work "$RUNNER_TEMP/work" \
+            --steps "${{ github.event.inputs.steps || 'probe,hello-c,hello-cpp,cp-host,cp-tab' }}" 2>&1 | tee tab.log
+      - if: always()
+        name: Publish logs
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          T=selfport-${{ github.run_number }}
+          gh release create "$T" --prerelease --target "${{ github.sha }}" -t "$T" -n "selfport run ${{ github.run_number }}" \
+            host.log tab.log "$RUNNER_TEMP/work/replay.txt" "$RUNNER_TEMP/work/selfport.json" 2>/dev/null ||
+          gh release create "$T" --prerelease --target "${{ github.sha }}" -t "$T" -n "selfport" $(ls host.log tab.log 2>/dev/null) || true

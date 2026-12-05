@@ -1,0 +1,62 @@
+#!/bin/sh
+# wcc / wc++ -- the farm's wali-cc / wali-c++ (farm/ci/toolchain.sh) for the IN-TAB clang.
+# Same flags, same ILP32 target, same side-module link against the runtime's export list,
+# so a package compiled in the browser gets the module the farm would have built.
+# The kit (selfport-kit.tar.gz) is mounted at /k: /k/sysroot (wali32 sysroot + libc++ headers
+# + python3.14 headers + the farm's side-module helper archives) and /k/python-exports.txt.
+# The compile itself goes through /usr/bin/cc (walios bin/cc), which runs clang.wasm's plan
+# step by step as walios processes; with --target given it adds nothing of its own.
+# This is POSIX sh (busybox ash): the farm's driver is bash. (Left out: the farm's
+# -D__builtin_return_address(x)=... -- a define with spaces through bin/cc's cached plan.)
+K=${WALI_KIT:-/k}; S=$K/sysroot; SIDE=${WALI_SIDE:-$K/python-exports.txt}
+cxx=0; case "$0" in *++) cxx=1;; esac
+link=1; shared=0; OPT=-O2
+for a in "$@"; do
+  case "$a" in -c|-E|-S|-M|-MM) link=0;; -shared|--shared) shared=1;; -O|-O[0-9sgz]*|-Ofast) OPT=;; esac
+done
+# the package's own arguments, filtered as the farm's driver filters them
+n=$#; i=0; skip=0
+while [ $i -lt $n ]; do
+  a=$1; shift; i=$((i+1))
+  case "$a" in
+    --shared) set -- "$@" -shared;;
+    -rdynamic|-static|-s|-fPIC|-fpic|-fPIE|-fpie|-pie|-flto|-flto=*|-fstack-protector*|-fstack-clash-protection|-fcommon) ;;
+    -Wl,*)
+      k=; rest=${a#-Wl,}
+      while [ -n "$rest" ]; do
+        x=${rest%%,*}; [ "$x" = "$rest" ] && rest= || rest=${rest#*,}
+        if [ $skip = 1 ]; then skip=0; continue; fi
+        case "$x" in
+          -z|-soname|-h|-rpath|-rpath-link|--version-script|-Map) skip=1;;
+          --start-group|--end-group|--as-needed|--no-as-needed|--gc-sections|-O1|-O2|--hash-style=*|-soname=*|--version-script=*|-Bsymbolic*|--no-undefined|--enable-new-dtags|--disable-new-dtags|-rpath=*|-rpath-link=*|--build-id*|-E|--export-dynamic|--icf=*) ;;
+          *) k=${k:+$k,}$x;;
+        esac
+      done
+      [ -n "$k" ] && set -- "$@" "-Wl,$k";;
+    -lc|-lm|-ldl|-lpthread|-lrt) [ $shared = 1 ] && [ $link = 1 ] || set -- "$@" "$a";;
+    *) set -- "$@" "$a";;
+  esac
+done
+# the farm's flags first (package flags after them win, as on the farm)
+X=
+[ $cxx = 1 ] && X="-isystem $S/include/c++/v1 -D_LIBCPP_ENABLE_CXX17_REMOVED_UNARY_BINARY_FUNCTION -Wno-c++11-narrowing"
+set -- --target=wasm32-unknown-linux-muslwali -Xclang -triple -Xclang wasm32-unknown-linux-musl -fno-pic \
+  --sysroot=$S -nostdlibinc $X -isystem $S/include -D_GNU_SOURCE -DXSIMD_WITH_EMULATED=1 \
+  -D__STDC_ISO_10646__=201206L $OPT \
+  -mllvm -wasm-enable-sjlj -fwasm-exceptions -matomics -mbulk-memory -mexception-handling -msimd128 -pthread \
+  -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types \
+  -Wno-incompatible-function-pointer-types -Wno-unused-command-line-argument -Wno-ignored-optimization-argument \
+  -Wno-unknown-warning-option -Wno-long-long -Wno-macro-redefined -Wno-error=implicit-int-conversion -Wno-error=shorten-64-to-32 \
+  -fPIC -fvisibility=default "$@"
+if [ $link = 1 ] && [ $shared = 1 ]; then
+  # a side module: libc, libm and libc++ come from the runtime (its exports), as on the farm
+  X2=
+  grep -qx pthread_create "$SIDE" || X2="$X2 $S/lib/libwali-sidenothreads.a"
+  grep -qx dladdr "$SIDE" || X2="$X2 $S/lib/libwali-sidedladdr.a"
+  grep -qx getprogname "$SIDE" || X2="$X2 $S/lib/libwali-sideprogname.a"
+  exec cc -L$S/lib "$@" $X2 $S/lib/libwali-sideunwind.a $S/lib/libclang_rt.builtins.a -nostdlib \
+    -Wl,--no-entry,--experimental-pic,--shared-memory,--allow-undefined-file=$SIDE,--export-if-defined=__wasm_call_ctors,--export-if-defined=__wasm_init_tls,--export-if-defined=__tls_size,--export-if-defined=__tls_align \
+    $S/lib/wali-abi-side.o
+fi
+[ $link = 1 ] && { echo "wcc: only compiles and side-module links are wired here" >&2; exit 2; }
+exec cc "$@"
