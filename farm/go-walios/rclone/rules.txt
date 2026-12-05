@@ -37,3 +37,6 @@ mirror github.com/gdamore/tcell/v3@v3.6.0
 mirror github.com/gdamore/tcell/v3@v3.6.0/tty
 # go-nfs (serve nfs): file_unix.go + file_wasm.go both match linux/wasm
 tag    github.com/willscott/go-nfs@v0.0.4/file file_unix.go && !wasm
+# Dropbox through the host (sandpie): WALIOS_DROPBOX_PROXY sends the SDK's calls to a plain-HTTP proxy that adds the token
+add    github.com/dropbox/dropbox-sdk-go-unofficial/v6@v6.6.2/dropbox walios_dropbox_proxy.go
+subst  github.com/dropbox/dropbox-sdk-go-unofficial/v6@v6.6.2/dropbox sdk.go return fmt.Sprintf("https://%s/%d/%s/%s", fqHost, apiVersion, namespace, route) => if waliosProxy != "" { return fmt.Sprintf("%s/%s/%d/%s/%s", waliosProxy, hostType, apiVersion, namespace, route) }; return fmt.Sprintf("https://%s/%d/%s/%s", fqHost, apiVersion, namespace, route)
