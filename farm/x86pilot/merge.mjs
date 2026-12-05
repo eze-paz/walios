@@ -11,7 +11,8 @@ for (const l of fs.readFileSync(targetsFile, 'utf8').split('\n')) { if (l.starts
 const E = ['coi', 'nocoi'];
 const st0 = (r, e) => (r[e] || ['none'])[0];
 // 'same' (printed what a native run printed, which did not work either) counts as farm e2e counts it
-const st = (r, e) => st0(r, e) === 'same' ? 'pass' : st0(r, e);
+// 'empty' (Alpine ships the package with no files: it installs, nothing to run) counts too, apart
+const st = (r, e) => ['same', 'empty'].includes(st0(r, e)) ? 'pass' : st0(r, e);
 const lines = [];
 for (const grp of ['unbuilt', 'failing']) {
   const ks = Object.keys(group).filter((k) => group[k] === grp);
@@ -24,7 +25,8 @@ const all = Object.keys(group);
 const works = all.filter((k) => R[k] && E.every((e) => st(R[k], e) === 'pass'));
 const coiOnly = all.filter((k) => R[k] && st(R[k], 'coi') === 'pass' && st(R[k], 'nocoi') !== 'pass');
 const sameN = works.filter((k) => E.some((e) => st0(R[k], e) === 'same')).length;
-lines.push(`total: ${works.length}/${all.length} work under x86 on both engines (${sameN} of them by printing what a failing native run printed), ${coiOnly.length} more on coi only`, `with farm e2e's 1305: ${1305 + works.length}/1669 (${1305 + works.length - sameN} without those)`, '');
+const emptyN = works.filter((k) => st0(R[k], 'coi') === 'empty').length;
+lines.push(`total: ${works.length}/${all.length} work under x86 on both engines (${sameN} of them by printing what a failing native run printed, ${emptyN} empty packages), ${coiOnly.length} more on coi only`, `with farm e2e's 1305: ${1305 + works.length}/1669 (${1305 + works.length - sameN} without those)`, '');
 lines.push('not working (coi | nocoi):');
 for (const k of all.filter((k) => !works.includes(k)).sort((a, b) => st(R[a] || {}, 'coi').localeCompare(st(R[b] || {}, 'coi')) || a.localeCompare(b))) {
   const r = R[k] || {};

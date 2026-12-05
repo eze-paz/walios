@@ -40,7 +40,7 @@ function loadIndex(arch) {
     for (const block of sh(`tar -xzOf ${f} APKINDEX`).split('\n\n')) {
       const e = {}; for (const l of block.split('\n')) if (l[1] === ':') e[l[0]] = l.slice(2);
       if (!e.P || IDX[e.P]) continue;
-      IDX[e.P] = { o: e.o || e.P, D: (e.D || '').split(' ').filter(Boolean) };
+      IDX[e.P] = { o: e.o || e.P, D: (e.D || '').split(' ').filter(Boolean), I: Number(e.I || 0) };
       (BYORIGIN[e.o || e.P] = BYORIGIN[e.o || e.P] || []).push(e.P);
     }
   }
@@ -76,6 +76,9 @@ const targets = fs.readFileSync(arg('targets'), 'utf8').split('\n').map((l) => l
 const cases = [], plan = [];
 for (const t of targets) {
   let pk = resolve(t, X), arch = 'x86_64';
+  // an x86-64 build with no files (firmware whose files only the ARM build carries): the ARM one
+  const empty = (ix, k) => k.filter((x) => !['python3', 'perl', 'ruby', 'luajit'].includes(x) && !/^lua5.d$/.test(x)).every((x) => (ix.IDX[x] || {}).I <= 1);
+  if (pk && empty(X, pk)) for (const a of FOREIGN) { FIDX[a] = FIDX[a] || loadIndex(a); const f = resolve(t, FIDX[a]); if (f && !empty(FIDX[a], f)) { pk = f; arch = a; break; } }
   if (!pk) for (const a of FOREIGN) { FIDX[a] = FIDX[a] || loadIndex(a); if ((pk = resolve(t, FIDX[a]))) { arch = a; break; } }
   if (!pk) { cases.push({ t, kind: 'none', fail: 'not in Alpine edge (x86_64, aarch64, riscv64)' }); continue; }
   plan.push(`${t} ${arch} ${pk.join(' ')}`);
@@ -131,7 +134,7 @@ const libCand = (R, files) => {
 // a package whose first program has no --version (or whose --version needs a terminal or a
 // config file): the same package's program with its own version flag
 const PREFER = {
-  expect: ['/usr/bin/expect', '-v'], gptfdisk: ['/usr/bin/sgdisk', '--version'], edbrowse: ['/usr/bin/edbrowse', '-v'],
+  expect: ['/usr/bin/expect', '-v'], gptfdisk: ['/usr/bin/gdisk', '--version'], edbrowse: ['/usr/bin/edbrowse', '-v'],
 };
 function native(R, argv) {
   for (const d of ['dev', 'proc', 'tmp']) fs.mkdirSync(path.join(R, d), { recursive: true });
@@ -160,6 +163,8 @@ for (const line of plan) {
   if (arch !== 'x86_64') {
     const progs = ownFiles.filter((f) => BINRE.test(f) && isReal(R, f) && isElf(R, f));
     c = progs.length ? { kind: 'none', fail: `${arch}-only programs (${progs.slice(0, 3).join(' ')}): no x86-64 build exists` } : dataCase();
+    // a meta package (alpine-ipxe): the files of what it pulls in
+    for (const q of Object.keys(fb).filter((q) => !own.includes(q) && !BASEPKG.test(q))) { if (c) break; c = dataCase(fb[q]); if (c) c.via = q; }
     if (c) c.arch = arch;
   } else {
     if (/^py3-/.test(t)) {
@@ -193,7 +198,12 @@ for (const line of plan) {
     }
     // the first candidate that works natively; if none does, the package's files as data (a
     // documentation package's helper script whose interpreter it does not pull in)
-    for (const k of cands) { k.native = native(R, k.argv); if (works(k, k.native)) { c = k; break; } }
+    for (const k of cands) {
+      k.native = native(R, k.argv);
+      // a first run that only set itself up (edbrowse writes its config file and exits 99): the second run's output
+      if (k.native.rc && k.kind !== 'lang') { const n2 = native(R, k.argv); if (n2.rc === 0) k.native = n2; }
+      if (works(k, k.native)) { c = k; break; }
+    }
     const lang = cands.length && cands[0].kind === 'lang';
     if (!c && !lang) c = dataCase();
     // a meta package whose programs do not work natively either: what it pulls in, as data
@@ -201,6 +211,8 @@ for (const line of plan) {
     if (!c && cands.length) c = cands[0];
     if (c && c.native) c.native.broken = !works(c, c.native);
   }
+  // Alpine ships it with no files at all (acf-lib in edge): it installs, there is nothing to run
+  if (!c && !ownFiles.length && own.every((q) => ((arch === 'x86_64' ? IDX : FIDX[arch].IDX)[q] || {}).I <= 1)) { cases.push({ t, pkgs: pk, kind: 'empty' }); console.log(`${t.padEnd(28)} empty (no files in Alpine's package)`); continue; }
   if (!c) { console.log(`${t.padEnd(28)} none  own=${own.join(',')} files=${ownFiles.length} real=${ownFiles.filter((f) => isReal(R, f)).length} listed=${Object.keys(fb).join(',').slice(0, 200)} e.g. ${ownFiles.slice(0, 3).join(' ')}`);
     cases.push({ t, pkgs: pk, kind: 'none', fail: 'nothing to run or check in the package' }); continue; }
   if (c.fail) { cases.push({ t, pkgs: pk, ...c }); console.log(`${t.padEnd(28)} none  ${c.fail}`); continue; }

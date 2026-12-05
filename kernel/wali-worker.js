@@ -773,13 +773,16 @@ function initOpfs() {
 // walios process has, loopback -- link "lo" (index 1, UP|LOOPBACK|RUNNING), 127.0.0.1/8 and
 // ::1/128. Dump requests (RTM_GETLINK, RTM_GETADDR, what musl's getifaddrs/if_nameindex send)
 // get the messages plus NLMSG_DONE in one datagram; anything else an NLMSG_ERROR (EOPNOTSUPP).
-function nlRouteReply(req) {
+function nlRouteReply(req, pid) {
   const rv = new DataView(req.buffer, req.byteOffset, req.byteLength);
   const type = req.length >= 16 ? rv.getUint16(4, true) : 0, seq = req.length >= 16 ? rv.getUint32(8, true) : 0;
   const fam = req.length >= 17 ? req[16] : 0, msgs = [];
   const attr = (t, data) => { const b = new Uint8Array((4 + data.length + 3) & ~3); const v = new DataView(b.buffer); v.setUint16(0, 4 + data.length, true); v.setUint16(2, t, true); b.set(data, 4); return b; };
   const msg = (mtype, body, flags) => { const b = new Uint8Array(16 + body.length); const v = new DataView(b.buffer);
-    v.setUint32(0, b.length, true); v.setUint16(4, mtype, true); v.setUint16(6, flags, true); v.setUint32(8, seq, true); b.set(body, 16); msgs.push(b); };
+    v.setUint32(0, b.length, true); v.setUint16(4, mtype, true); v.setUint16(6, flags, true); v.setUint32(8, seq, true);
+    // nlmsg_pid: the requesting socket's port id (Go's NetlinkRIB rejects a reply whose pid is not
+    // its getsockname port: "netlinkrib: invalid argument")
+    v.setUint32(12, pid >>> 0, true); b.set(body, 16); msgs.push(b); };
   const u32 = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
   const str = (s) => concatU8([te.encode(s), new Uint8Array(1)]);
   if (type === 18) {                    // RTM_GETLINK -> RTM_NEWLINK lo
@@ -6357,7 +6360,9 @@ class Process {
         // NETLINK_ROUTE (AF_NETLINK=16): just enough for musl's getifaddrs/if_nameindex -- a dump
         // of links and addresses (see nlRouteReply). It was ENOSYS: Xvfb, avahi-style tools and
         // anything listing interfaces got none ("getifaddrs returns Function not implemented").
-        if (dom === 16 && proto === 0) { const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, nl: true, nlq: [], nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
+        // Other netlink families (NETLINK_CONNECTOR for v86d, uevents, audit...): a socket that
+        // binds and sends, and on which nothing ever arrives (no kernel subsystem to talk to).
+        if (dom === 16) { const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, nl: true, nlproto: proto, nlq: [], nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
         if (dom !== 2 && dom !== 10) return err(E.NOSYS);
         const br = initWisp();
         // ICMP: SOCK_RAW (rawhdr -> recv includes the IP header) or the unprivileged
@@ -6456,7 +6461,7 @@ class Process {
             for (let i = 0; i < iovn; i++) { const [p, l] = S.iovAt(iov, i); if (l) parts.push(S.u8.slice(p, p + l)); }
             req = concatU8(parts); }
           else req = S.u8.slice(a[1], a[1] + a[2]);
-          h.sock.nlq.push(nlRouteReply(req)); return BigInt(req.length); }
+          if (!h.sock.nlproto) h.sock.nlq.push(nlRouteReply(req, S.pid)); return BigInt(req.length); }
         if (h.sock.unix) return err(h.sock.dgram ? E.CONNREFUSED : 107);   // unconnected AF_UNIX: ENOTCONN
         const br = initWisp(); S.refresh(); let payload, dest = h.sock.dest;
         if (name === 'sendmsg') { const np = S.rP(a[1] + S.msg.name); if (np) dest = readSockaddr(S, np);
@@ -6504,11 +6509,15 @@ class Process {
         if (h.sock.nl) { S.refresh();   // netlink: the queued reply, one datagram per call; nothing queued = EAGAIN
           const q = h.sock.nlq; if (!q.length) return err(E.AGAIN);
           const nla = (p, lp) => { if (!p) return; S.u8.fill(0, p, p + 12); S.dv.setUint16(p, 16, true); if (lp) S.i32(lp, 12); };   // sockaddr_nl, from the kernel (pid 0)
-          if (name === 'recvfrom') { const b = q.shift(); const n = Math.min(b.length, a[2] >>> 0); S.wbytes(a[1], b.subarray(0, n)); nla(a[4], a[5]); return BigInt(n); }
-          const b = q.shift(), iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); let off = 0;
+          // MSG_PEEK (2) leaves the datagram queued, MSG_TRUNC (0x20) returns its full length:
+          // kea/libnl peek first to size the buffer, then read it (the peek used to consume it
+          // and the real read got EAGAIN: "Error 11 while processing reply from netlink socket")
+          const fl = Number(name === 'recvfrom' ? a[3] : a[2]) >>> 0, peek = fl & 2, trunc = fl & 0x20;
+          if (name === 'recvfrom') { const b = peek ? q[0] : q.shift(); const n = Math.min(b.length, a[2] >>> 0); if (a[1]) S.wbytes(a[1], b.subarray(0, n)); nla(a[4], a[5]); return BigInt(trunc ? b.length : n); }
+          const b = peek ? q[0] : q.shift(), iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); let off = 0;
           for (let i = 0; i < iovn && off < b.length; i++) { const [p, l] = S.iovAt(iov, i); const k = Math.min(l, b.length - off); S.wbytes(p, b.subarray(off, off + k)); off += k; }
           nla(S.rP(a[1] + S.msg.name), a[1] + S.msg.namelen); const M = S.msgCtl; if (S.rP(a[1] + M.ctl)) S.wP(a[1] + M.ctllen, 0);
-          return BigInt(off); }
+          return BigInt(trunc ? b.length : off); }
         if (h.sock.unix) return h.nonblock ? err(E.AGAIN) : err(107);      // unconnected AF_UNIX: nothing will ever arrive
         if (h.sock.icmp) { const pg = h.sock.ping;   // reply synthesised locally once the relay confirms
           if (pg && pg.status === null) { const pk = initWisp().call(initWisp().OP.PINGPOLL, pg.id, 0, 0);  // self-drive (nonblock ping via poll)

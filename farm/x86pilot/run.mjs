@@ -28,7 +28,9 @@ const NOSTART = /not found|No such file or directory|can't open|Can't locate|Mod
 function cmdOf(c) {
   if (c.kind === 'data') return c.probe.map((f) => `test -e ${q('/opt/x86_64/' + f)} || echo "MISSING /${f}"`).join('; ') + '; echo __checked';
   const [p, ...a] = c.argv;
-  return `blink -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>&1 </dev/null; echo "__rc=$?"; head -c 3000 /tmp/o`;
+  // X86_BLINK: extra blink flags when debugging (e.g. -s for an strace), X86_TAIL: show the end of the output
+  const show = process.env.X86_TAIL ? `tail -c ${process.env.X86_TAIL} /tmp/o` : 'head -c 3000 /tmp/o';
+  return `${process.env.X86_TO ? "timeout " + process.env.X86_TO + " " : ""}blink ${process.env.X86_BLINK || ''} -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>&1 </dev/null; echo "__rc=$?"; ${show}`;
 }
 function judge(c, r) {
   const out = r.out || '';
@@ -54,8 +56,9 @@ function judge(c, r) {
   const want = words(c.native.out).slice(0, 60);
   if (NOSTART.test(body) && !NOSTART.test(c.native.out)) return ['fail', `rc=${rc} ` + norm(body).slice(0, 250)];
   // the same words in another order (stdout and stderr interleave differently into one file)
-  const bag = new Set(words(body).split(' '));
-  const inBag = want && want.split(' ').slice(0, -1).every((w) => bag.has(w));
+  const strip = (w) => w.replace(/[:,.'"]+$/, '').replace(/^['"]/, '');
+  const bag = new Set(nn(body).split(' ').map(strip));
+  const inBag = want && want.split(' ').slice(0, -1).every((w) => bag.has(strip(w)));
   if (want ? words(body).includes(want) || inBag : nn(body) === nn(c.native.out)) return c.native.broken ? ['same', norm(body).slice(0, 200) + tag] : ['pass', ''];
   return ['differs', `rc=${rc} ` + norm(body).slice(0, 200) + '  [native rc=' + c.native.rc + ': ' + norm(c.native.out).slice(0, 120) + ']'];
 }
@@ -97,10 +100,11 @@ for (const eng of ENGINES) {
   for (const c of cases) {
     const row = results[c.t];
     if (c.fail) { row[eng] = ['fail', c.fail, 0]; continue; }
+    if (c.kind === 'empty') { row[eng] = ['empty', "Alpine's package has no files: it installs, nothing to run", 0]; continue; }
     if (used >= 10) await fresh();
     const t = Date.now();
     let r;
-    try { r = await page.evaluate(([m, ms]) => window.walRun(m, ms), [runMsg(c), c.kind === 'lang' ? 420000 : 300000]); }
+    try { r = await page.evaluate(([m, ms]) => window.walRun(m, ms), [runMsg(c), c.kind === 'lang' ? 420000 : Number(process.env.X86_MS || 300000)]); }
     catch (e) { r = { out: '[harness] ' + e.message, code: -3 }; await fresh(); }
     used++;
     row[eng] = [...judge(c, r), Date.now() - t]; if (process.env.X86_RAW) console.log(r.out);
