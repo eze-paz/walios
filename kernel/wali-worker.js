@@ -1476,11 +1476,11 @@ async function dskMigrate(o) {
 `, 2);
       dsk.dead = true; return;
     }
-    // room for a second copy? The originals stay in plain OPFS (the way back, dskExport), so the
-    // image needs as much again; a workspace that does not fit twice stays on the bridge.
+    // room? The originals stay in plain OPFS (the way back, dskExport) and the image grows to a
+    // few times the workspace between compactions: a workspace that does not fit 4x more stays on the bridge.
     try {
       const e = await navigator.storage.estimate();
-      if (e && e.quota && e.usage + total * 1.1 + 64 * 1048576 > (o.quota || e.quota)) {
+      if (e && e.quota && e.usage + total * 4 + 64 * 1048576 > (o.quota || e.quota)) {   // x4: the originals stay, the log grows to ~3x live before a compaction, which writes the live set again
         await dskMarker(sd, 'legacy.json', JSON.stringify({ at: Date.now(), reason: 'quota', bytes: total, entries: list.length, usage: e.usage, quota: o.quota || e.quota }));
         post(`[host] the workspace (${(total / 1048576).toFixed(0)} MB) does not fit a second time in this browser's storage (${(e.usage / 1048576).toFixed(0)} of ${((o.quota || e.quota) / 1048576).toFixed(0)} MB used); /root stays on the OPFS bridge\n`, 2);
         dsk.dead = true; return;
@@ -1707,6 +1707,57 @@ async function dskExportRun(o) {
   finally { dsk.inflight--; if (dsk.hold && (dsk.wanted || dsk.dead) && !dsk.inflight) dskRelease(); }
   return out || { ok: false, error: 'export did not run' };
 }
+// A tab still running the release before the image keeps writing plain OPFS after this browser
+// moved into the image (nothing makes an open page reload). The host runs this at each start in
+// image mode: plain workspace files changed since the migration began (or since the last catch-up)
+// come into the image -- a file the image does not have is added; one the image has not changed
+// since the migration takes the tab's version; one both changed keeps the image's version and gets
+// the tab's beside it as <name>.conflict-<stamp>. (A file the tab deleted stays in the image.)
+async function dskCatchup(o) {
+  const skip = new Set(['sandpie', dsk.store, ...(o.skip || [])]);
+  const root = await navigator.storage.getDirectory(), sd = await root.getDirectoryHandle(dsk.store, { create: true });
+  let mig = null, cu = null;
+  try { mig = JSON.parse(await dskMarker(sd, 'migrated.json') || 'null'); } catch (_) {}
+  try { cu = JSON.parse(await dskMarker(sd, 'catchup.json') || 'null'); } catch (_) {}
+  const from = mig && (mig.from || mig.at);
+  if (!from || (await dskMarker(sd, 'legacy.json')) !== null) return { ok: true, imported: 0 };
+  const since = Math.max(from, (cu && cu.to) || 0), t0 = Date.now(), stamp = t0.toString(36);
+  const found = [], walk = [['', root]];
+  while (walk.length) {
+    const [rel, dh] = walk.pop();
+    for await (const [name, h] of dh.entries()) {
+      if (!rel && skip.has(name)) continue;
+      if (name.startsWith('.walios-mv-')) continue;
+      const r = rel ? rel + '/' + name : name;
+      if (h.kind === 'directory') { walk.push([r, h]); continue; }
+      let f = null; try { f = await h.getFile(); } catch (_) {}
+      if (f && f.lastModified > since) found.push([r, f]);
+    }
+  }
+  const done = [];
+  for (const [r, file] of found) {
+    const kp = dsk.under + r.split(DSK_BS).join('\\');
+    if (dskSkip(kp)) continue;
+    let data; try { data = new Uint8Array(await file.arrayBuffer()); } catch (_) { continue; }
+    const g = files.get(kp);
+    let to = kp;
+    if (g && g.sym === undefined && g.br === undefined && !g.fnode && !g.dev && !g.sock) {
+      const cur = g.lzOut ? dskLzRead(g, 0, g.size) : dskFileBytes(g);
+      if (cur.length === data.length) { let eq = true; for (let i = 0; i < data.length; i++) if (cur[i] !== data[i]) { eq = false; break; } if (eq) continue; }
+      if ((g.ctimeMs || 0) <= from) { truncFile(g, 0); fileWrite(g, 0, data); g.mtimeMs = file.lastModified; g.dv = (g.dv | 0) + 1; dskDirty++; done.push(r); continue; }
+      to = kp + '.conflict-' + stamp;
+    } else if (g || dirs.has(kp)) to = kp + '.conflict-' + stamp;
+    const i = to.lastIndexOf('/'); if (i > 0) mkdirp(to.slice(0, i));
+    if (files.has(to)) rmEntry(to);
+    dskPlace(to); addFile(to, data, 0o100644);
+    const n = files.get(to); if (n) { n.mtimeMs = file.lastModified; n.dv = (n.dv | 0) + 1; dskDirty++; }
+    done.push(to === kp ? r : r + ' (conflict copy)');
+  }
+  if (done.length) await dskSync('catchup');
+  await dskMarker(sd, 'catchup.json', JSON.stringify({ to: t0, imported: done.length }));
+  if (done.length) post(`[host] took in ${done.length} plain files written by a tab on the release before the image (${done.slice(0, 3).join(', ')})\n`, 2);
+  return { ok: true, imported: done.length, files: done.slice(0, 50) };
+}
 function dskStatText() {
   if (!dsk) return 'none\n';
   const s = dsk.st;
@@ -1731,6 +1782,7 @@ async function dskFsop(m) {
     }
     if (!dsk || dsk.dead) return reply({ ok: false, error: 'EIO: no disk image' });
     await dskSync('fsop-read');
+    if (m.op === 'catchup') return reply(await dskCatchup(m));   // plain files an older-release tab wrote since the migration
     const onImg = (q) => (q === dsk.mount || q.startsWith(dsk.under)) && !dskSkip(q);
     const p = norm(String(m.path || ''), '/');
     if (!onImg(p)) return reply({ ok: false, error: 'EXDEV: not on the disk image' });
