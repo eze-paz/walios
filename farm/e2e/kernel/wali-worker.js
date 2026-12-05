@@ -268,22 +268,56 @@ async function loadTar(url, prefix, onPath) {
 // its thread and hands the plain tar bytes over a SAB; the guest parses them with this,
 // rather than a second copy of the parser.
 function installTar(buf, prefix, onPath) {
-  let off = 0;
+  // ustar, plus the long-path forms GNU tar and pax writers use for paths over 100 bytes:
+  // GNU 'L'/'K' (the next entry's name / link target in this entry's data) and pax 'x'
+  // (path=, linkpath=, size= records for the next entry). Before this, a long path was cut
+  // to its first 100 bytes -- or the 'L' entry itself was dropped and the file landed under
+  // the truncated name (a boost header in CoolProp's tarball, 12-05). 'g' (pax global) is
+  // ignored; '1' (hard link) gets a copy of the target's data; '7' is a regular file.
+  const str = (a, b) => td.decode(hdr.subarray(a, b)).replace(/\0.*$/s, '');
+  let off = 0, hdr, longName = null, longLink = null, paxSize = -1;
   while (off + 512 <= buf.length) {
-    const hdr = buf.subarray(off, off + 512);
+    hdr = buf.subarray(off, off + 512);
     if (hdr.every(b => b === 0)) break;
-    let name = td.decode(hdr.subarray(0, 100)).replace(/\0.*$/, '');
-    const pfx = td.decode(hdr.subarray(345, 500)).replace(/\0.*$/, '');
+    let name = str(0, 100);
+    const magic = td.decode(hdr.subarray(257, 263));
+    const pfx = magic === 'ustar\0' ? str(345, 500) : '';   // GNU format keeps atime/ctime there, not a prefix
     if (pfx) name = pfx + '/' + name;
-    const size = parseInt(td.decode(hdr.subarray(124, 136)).trim(), 8) || 0;
+    let size = parseInt(td.decode(hdr.subarray(124, 136)).replace(/\0.*$/s, '').trim(), 8) || 0;
     const tmode = parseInt(td.decode(hdr.subarray(100, 108)).trim(), 8) || 0o644; // preserve perms (sshd checks host-key 0600)
     const type = String.fromCharCode(hdr[156] || 48);
+    let link = str(157, 257);
     off += 512;
-    if (type === '0' || type === '\0') { const fp = norm(prefix + '/' + name, '/'); addFile(fp, buf.slice(off, off + size), 0o100000 | (tmode & 0o7777)); if (onPath) onPath(fp); }
+    if (type === 'L' || type === 'K') {
+      const v = td.decode(buf.subarray(off, off + size)).replace(/\0.*$/s, '');
+      if (type === 'L') longName = v; else longLink = v;
+      off += Math.ceil(size / 512) * 512; continue;
+    }
+    if (type === 'x' || type === 'g') {
+      if (type === 'x') {
+        const rec = buf.subarray(off, off + size); let i = 0;
+        while (i < rec.length) {                      // "<len> key=value\n", len counts the whole record
+          const sp = rec.indexOf(32, i); if (sp < 0) break;
+          const len = parseInt(td.decode(rec.subarray(i, sp)), 10); if (!(len > 0)) break;
+          const kv = td.decode(rec.subarray(sp + 1, i + len - 1)), eq = kv.indexOf('=');
+          const k = kv.slice(0, eq), v = kv.slice(eq + 1);
+          if (k === 'path') longName = v; else if (k === 'linkpath') longLink = v; else if (k === 'size') paxSize = parseInt(v, 10);
+          i += len;
+        }
+      }
+      off += Math.ceil(size / 512) * 512; continue;
+    }
+    if (longName !== null) { name = longName; longName = null; }
+    if (longLink !== null) { link = longLink; longLink = null; }
+    if (paxSize >= 0) { size = paxSize; paxSize = -1; }
+    if (type === '0' || type === '\0' || type === '7') { const fp = norm(prefix + '/' + name, '/'); addFile(fp, buf.slice(off, off + size), 0o100000 | (tmode & 0o7777)); if (onPath) onPath(fp); }
     else if (type === '5') mkdirp(norm(prefix + '/' + name, '/'));
     else if (type === '2') {
       const lp = norm(prefix + '/' + name, '/');
-      if (!files.has(lp) && !dirs.has(lp)) { addFile(lp, new Uint8Array(0), 0o120777); files.get(lp).sym = td.decode(hdr.subarray(157, 257)).replace(/\0.*$/, ''); }
+      if (!files.has(lp) && !dirs.has(lp)) { addFile(lp, new Uint8Array(0), 0o120777); files.get(lp).sym = link; }
+    } else if (type === '1') {
+      const fp = norm(prefix + '/' + name, '/'), src = files.get(norm(prefix + '/' + link, '/'));
+      if (src && src.data) { addFile(fp, src.data.slice(), src.mode); if (onPath) onPath(fp); }
     }
     off += Math.ceil(size / 512) * 512;
   }
@@ -299,26 +333,36 @@ function vmSnapshot(roots, max) {
   const parts = []; let bytes = 0, nfiles = 0, skipped = 0, tooBig = false;
   const oct = (n, w) => n.toString(8).padStart(w - 1, '0') + '\0';
   const header = (name, size, mode, type, link, mtime) => {
-    let nm = name, pfx = '';
+    let nm = name, pfx = '', pre = [];
     if (te.encode(nm).length > 100) {             // ustar: split into prefix (155) + name (100) at a '/'
       let cut = -1;
       for (let i = nm.indexOf('/'); i > 0; i = nm.indexOf('/', i + 1)) { if (i <= 155 && te.encode(nm.slice(i + 1)).length <= 100) { cut = i; break; } }
-      if (cut < 0) return null;
-      pfx = nm.slice(0, cut); nm = nm.slice(cut + 1);
+      if (cut >= 0) { pfx = nm.slice(0, cut); nm = nm.slice(cut + 1); }
+      else { pre.push(gnuLong('L', name)); nm = te.encode(name).subarray(0, 100); }   // no split fits: a GNU long-name entry first (installTar reads it)
     }
+    if (link && te.encode(link).length > 100) pre.push(gnuLong('K', link));
     const h = new Uint8Array(512);
-    const put = (str, off, len) => { const b = te.encode(str); h.set(b.subarray(0, len), off); };
+    const put = (str, off, len) => { const b = typeof str === 'string' ? te.encode(str) : str; h.set(b.subarray(0, len), off); };
     put(nm, 0, 100); put(oct(mode & 0o7777, 8), 100, 8); put(oct(0, 8), 108, 8); put(oct(0, 8), 116, 8);
     put(oct(size, 12), 124, 12); put(oct(Math.floor((mtime || Date.now()) / 1000), 12), 136, 12);
     h.fill(32, 148, 156); h[156] = type.charCodeAt(0); if (link) put(link, 157, 100);
     put('ustar\0', 257, 6); put('00', 263, 2); if (pfx) put(pfx, 345, 155);
     let sum = 0; for (let i = 0; i < 512; i++) sum += h[i];
     put(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8);
-    return h;
+    if (!pre.length) return h;
+    const all = new Uint8Array(pre.reduce((n, b) => n + b.length, 512)); let o = 0;
+    for (const b of pre) { all.set(b, o); o += b.length; }
+    all.set(h, o); return all;
+  };
+  // GNU 'L' (long name) / 'K' (long link target): a ././@LongLink entry whose data is the string
+  const gnuLong = (type, s) => {
+    const d = te.encode(s + '\0'), blocks = Math.ceil(d.length / 512);
+    const out = header('././@LongLink', d.length, 0o644, type, '', 0);
+    const all = new Uint8Array(512 + blocks * 512); all.set(out); all.set(d, 512); return all;
   };
   const add = (h, data) => {
     if (!h) { skipped++; return; }
-    parts.push(h); bytes += 512;
+    parts.push(h); bytes += h.length;
     if (data && data.length) { parts.push(data); const pad = (512 - (data.length % 512)) % 512; if (pad) parts.push(new Uint8Array(pad)); bytes += data.length + pad; }
   };
   const walk = (dir) => {
