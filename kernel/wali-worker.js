@@ -688,7 +688,8 @@ function dskImgRead(h, n, dst, at) {
     if (h.read(b, { at }) === wl) { dskIw = { n, gen: dsk.gen, s: at, b }; dst.set(b.subarray(0, len)); dskIwLast = at + len; dsk.st.iwFills++; return; }
     dskIw = null;
   }
-  h.read(dst, { at }); dskIwLast = at + len;
+  const got = h.read(dst, { at }); dskIwLast = at + len;
+  if (got !== len) throw new Error(`EIO: short read from the disk image (${got} of ${len} bytes at ${at})`);
 }
 // Blob reads: browsers without shared handles (Firefox, Safari -- every iPhone browser) cannot
 // keep a sync access handle open in every kernel, but any worker can read a File taken from the
@@ -1398,11 +1399,18 @@ async function dskMount(mount, store, o = {}) {
   await dskOpenHold();   // waits while an export holds the image (then the marker says so)
   if (await legacyNow()) { dsk.dead = true; dsk.legacy = true; if (dsk.openRel) { dsk.openRel(); dsk.openRel = null; } post(`[host] the workspace was just moved back out of the disk image: ${mount} is not mounted from it\n`, 2); return; }
   mountAdd({ path: mount, type: 'disk', source: store, fstype: 'ext4', opts: 'rw' });
-  await dskSync('mount');
+  // a few tries: right after a reload the old page's kernels may still hold the image's handles
+  for (let i = 0; i < 5; i++) {
+    await dskSync('mount');
+    if (dsk.loaded || dsk.dead) break;
+    if (await legacyNow()) { dsk.dead = true; dsk.legacy = true; if (dsk.openRel) { dsk.openRel(); dsk.openRel = null; } post(`[host] the workspace was just moved back out of the disk image: ${mount} is not mounted from it\n`, 2); return; }
+    await new Promise((r) => setTimeout(r, 250 << i));
+  }
   dsk.st.loadMs = performance.now() - t0;
   if (!dsk.loaded) { dsk.dead = true; if (dsk.openRel) { dsk.openRel(); dsk.openRel = null; } post(`[host] disk image unavailable: ${mount} is RAM-only\n`, 2); return; }
   if (dsk.migrate) await dskMigrate(dsk.migrate);
 }
+async function dskLegacyNow(store) { try { const sd = await (await navigator.storage.getDirectory()).getDirectoryHandle(store, { create: true }); return (await dskMarker(sd, 'legacy.json')) !== null; } catch (_) { return false; } }
 // Every kernel that has the image mounted (any tab, the terminal page) holds this lock SHARED for
 // its lifetime; dskExport takes it EXCLUSIVE, if available: the workspace moves back out of the
 // image only when no other session could still write to it (or would keep reading an image that
@@ -1631,7 +1639,7 @@ async function dskExportRun(o) {
         if (wantKind.get(r) !== h.kind) {
           if (!wantKind.has(r)) {   // not in the image: kept if an old-release tab wrote it (or in it)
             if (h.kind === 'directory' ? await newerInside(h) : await newer(h)) { kept.push(r); if (h.kind === 'directory') walk.push([r, h]); continue; }
-            gone.push([dh, name]);
+            gone.push([dh, name, null, r]);
           } else gone.push([dh, name, h, r]);   // a file where the image has a folder, or back
         }
         else if (h.kind === 'directory') walk.push([r, h]);
@@ -1664,14 +1672,14 @@ async function dskExportRun(o) {
         return;
       }
     } catch (_) {}
-    let removed = 0;
+    let removed = 0; const removedRel = new Set();
     for (const [dh, n, h, r] of gone) {
       try {
         if (h) {   // a kind change: an old-release tab's newer plain file is copied aside first
           if (h.kind === 'file' && await newer(h)) await conflictCopy(dh, n, h);
           else if (h.kind === 'directory' && await newerInside(h)) { kept.push(r); continue; }   // the image's file then cannot take this name: it fails below and the image is kept
         }
-        await dh.removeEntry(n, { recursive: true }); removed++;
+        await dh.removeEntry(n, { recursive: true }); removed++; if (r) removedRel.add(r);
       } catch (_) {}
     }
     // write the image's entries; their metadata as the bridge records it
@@ -1704,7 +1712,7 @@ async function dskExportRun(o) {
       } catch (e) { failed.push(r); }
     }
     // walios-fsmeta: drop the old records of the exported part, then write the new ones
-    const keptSet = new Set(kept), isKept = (r) => { for (let i = r.length; i > 0; i = r.lastIndexOf('/', i - 1)) if (keptSet.has(r.slice(0, i))) return true; return false; };
+    const keptSet = new Set(kept), isKept = (r) => { for (let i = r.length; i > 0; i = r.lastIndexOf('/', i - 1)) { const q = r.slice(0, i); if (removedRel.has(q)) return false; if (keptSet.has(q)) return true; } return false; };
     const metaErr = await new Promise((resolve) => {
       let req; const fin = (e) => resolve(e || null);
       try { req = indexedDB.open('walios-fsmeta', 1); } catch (e) { return fin('open: ' + (e && e.message || e)); }
@@ -1784,6 +1792,18 @@ async function dskCatchup(o) {
       if ((g.ctimeMs || 0) <= from) { truncFile(g, 0); fileWrite(g, 0, data); g.mtimeMs = file.lastModified; g.dv = (g.dv | 0) + 1; dskDirty++; done.push(r); continue; }
       to = kp + '.conflict-' + stamp;
     } else if (g || dirs.has(kp)) to = kp + '.conflict-' + stamp;
+    if (to !== kp) {   // the same conflict copy from an earlier start (its mark did not move): not again
+      const pi = kp.lastIndexOf('/'), par = pi > 0 ? kp.slice(0, pi) : '/', base = kp.slice(pi + 1) + '.conflict-';
+      let dup = false;
+      for (const nm of dirs.get(par) || []) {
+        if (!nm.startsWith(base)) continue;
+        const c = files.get(par === '/' ? '/' + nm : par + '/' + nm);
+        if (!c || c.size !== data.length || c.sym !== undefined) continue;
+        const cb = c.lzOut ? dskLzRead(c, 0, c.size) : dskFileBytes(c);
+        if (cb.length === data.length) { let eq = true; for (let j = 0; j < data.length; j++) if (cb[j] !== data[j]) { eq = false; break; } if (eq) { dup = true; break; } }
+      }
+      if (dup) continue;
+    }
     const i = to.lastIndexOf('/'); if (i > 0) mkdirp(to.slice(0, i));
     if (files.has(to)) rmEntry(to);
     dskPlace(to); addFile(to, data, 0o100644);
@@ -1808,6 +1828,7 @@ async function dskFsop(m) {
     if (m.opfs) { opfsMount = norm(m.opfs, '/'); mkdirp(opfsMount); mountSetOpfs(opfsMount); }
     if (m.disk && !dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate, as: m.diskAs, cache: m.diskCache, share: m.diskShare, blob: m.diskBlob });
     if (m.op === 'export') {   // the rollback: the image's workspace back into plain OPFS (dskExport)
+      if (dsk && dsk.dead && !dsk.legacy && await dskLegacyNow(dsk.store)) dsk.legacy = true;
       if (dsk && dsk.legacy) return reply({ ok: true, already: true, files: 0, bytes: 0, same: 0, removed: 0, kept: [] });   // moved out already (another tab)
       if (!dsk || dsk.dead) return reply({ ok: false, error: 'no disk image here' });
       return reply(await dskExport({ skip: m.skip }));
@@ -10731,6 +10752,7 @@ self.onmessage = async (ev) => {
     if (m.diskVerify) { self.__dskVerify = true; if (dsk) dsk.verify = true; }   // tests: scan every pass, count changes the mutation count missed
     if (m.disk) { if (!dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate, as: m.diskAs, cache: m.diskCache, share: m.diskShare, blob: m.diskBlob }); else await dskSync('run-start'); }   // /root in a disk image
     if (m.disk && dsk && dsk.dead) {   // never a RAM-only /root that silently loses what is written
+      if (!dsk.legacy && await dskLegacyNow(dsk.store)) dsk.legacy = true;
       try { self.postMessage({ t: 'disk-gone', legacy: !!dsk.legacy }); } catch (_) {}
       throw new Error(dsk.legacy ? 'ESTALE: the workspace was moved back to plain OPFS in another tab: reload this tab' : 'EIO: the disk image (/root) could not be opened: reload this tab');
     }
