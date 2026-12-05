@@ -240,7 +240,7 @@ if (!crossOriginIsolated && 'serviceWorker' in navigator && !/[?&]noisolation\b/
       })();
       if (RELAY_URL) {
         const wispSab = new SharedArrayBuffer(32 + 65536 + 4104);
-        new Worker('wisp-worker.js').postMessage({ t: 'sab', sab: wispSab, url: RELAY_URL });
+        new Worker('wisp-worker.js?v=2').postMessage({ t: 'sab', sab: wispSab, url: RELAY_URL });
         worker.postMessage({ t: 'wisp-sab', sab: wispSab });
       }
       worker.postMessage(msg);
