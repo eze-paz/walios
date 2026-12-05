@@ -75,7 +75,7 @@ void nsw_builder_connect(void *b, void *d);
 	# gdk-3.a's and gtk-3.a's recorded needs leave out the X extensions, epoxy and the
 	# accessibility bridge they call: named here (without them the link fell back to one
 	# without the deps' archives, and GDK's XInput2/XFixes calls were unresolved).
-	export LDFLAGS="$LDFLAGS -lXi -lXfixes -lXcomposite -lXdamage -lXrandr -lXcursor -lXinerama -lXext -lXrender -lX11 -lxcb -lXau -lXdmcp -lepoxy -latk-bridge-2.0 -latspi -ldbus-1"
+	export LDFLAGS="$LDFLAGS -lXi -lXfixes -lXcomposite -lXdamage -lXrandr -lXcursor -lXinerama -lXext -lXrender -lX11 -lxcb -lXau -lXdmcp -lepoxy -latk-bridge-2.0 -latspi -ldbus-1 -Wl,--export=__stack_pointer"   # duk-v8.js restores it after a JS exception unwinds C frames
 	# nsgenbind runs during the build: the all-in-one Makefile would compile it with $CC (the
 	# wasm compiler), so it is built here with the host gcc into the prefix whose bin/ the
 	# Makefile puts on PATH; NSBUILD_TARG= then skips it.
