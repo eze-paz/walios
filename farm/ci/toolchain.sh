@@ -228,8 +228,22 @@ LATE=(\${WALI_LATE_CFLAGS:-})
 # libxml2/libxslt, Pillow libjpeg/libtiff), and wasm-ld links PIC objects into a static
 # program as well (GOT entries become internal globals).
 F+=(-fPIC); [ -n "\${WALI_SIDE:-}" ] && F+=(-fvisibility=default)
-A=(); skip=0
-for a in "\$@"; do case "\$a" in
+# ELF-linker options wasm-ld rejects: ldtok TOKEN fails (drop it) or succeeds (keep it), for
+# -Wl,a,b and -Xlinker a alike. -z/-soname/-rpath/... take the next token as their value (skip).
+ldtok() { case "\$1" in
+  -z|-soname|-h|-rpath|-rpath-link|--version-script|-Map) skip=1; return 1;;
+  --start-group|--end-group|--as-needed|--no-as-needed|--gc-sections|--warn-common|--sort-common|-O1|-O2|--hash-style=*|-soname=*|--version-script=*|-Bsymbolic*|--cref|--no-undefined|--fatal-warnings|--enable-new-dtags|--disable-new-dtags|-rpath=*|-rpath-link=*|--build-id*|-Map=*|-E|--export-dynamic|--icf=*|-znoexecstack|-zrelro|-znow|-zdefs|-warn-common|-stats|--stats|--no-copy-dt-needed-entries|--push-state|--pop-state) return 1;;   # push/pop-state: openssh's "-Wl,--push-state,-Bstatic -lutmps -Wl,--pop-state" (R86: every configure link failed -> "zlib missing")
+  esac; return 0; }
+A=(); skip=0; xl=0
+for a in "\$@"; do
+  # -Xlinker's argument: one linker token, commas and all (CMake links with
+  # "-Xlinker --version-script=..." -- CoolProp's module link stopped at wasm-ld, 12-05)
+  if [ \$xl = 1 ]; then xl=0
+    if [ \$skip = 1 ]; then skip=0; continue; fi
+    ldtok "\$a" && A+=(-Xlinker "\$a"); continue
+  fi
+  case "\$a" in
+  -Xlinker) xl=1;;
   -rdynamic|-static|-s|-fPIC|-fpic|-fPIE|-fpie|-pie|-flto|-flto=*|-fprofile-generate|-fprofile-generate=*|-fprofile-use|-fprofile-use=*|-fprofile-instr-generate*|-fprofile-instr-use*|-fprofile-arcs|-ftest-coverage|--coverage|-ffat-lto-objects|-fuse-linker-plugin|-fstack-protector*|-fstack-clash-protection|-fcommon) ;;   # -fcommon: wasm objects have no common symbols;   # (host perl Config ldflags in Makefile.PL probes)
   # the build host's headers and libraries (Pillow's setup.py adds /usr/include and /usr/lib):
   # a subdirectory means the overlay's copy (lpeg's -I/usr/include/lua5.4), the rest is dropped
@@ -241,17 +255,12 @@ for a in "\$@"; do case "\$a" in
   -I/usr/lib/*/perl/*/CORE|-I/usr/lib/perl5/*/CORE|-I/usr/lib/*/perl5/*/CORE|-I/usr/local/lib/*/perl/*/CORE)
     A+=(-I$TC/perl-core/5.44.0/wasm32-linux/CORE);;
   -Wl,*)
-    # ELF-linker options wasm-ld rejects, filtered token by token: one -Wl, can carry several
-    # (-Wl,-Map=x.map,--cref). -z/-soname/-rpath/... take the next token as their value.
-    # The value may come in the next -Wl, argument (-Wl,-z -Wl,relro), so skip carries over.
+    # filtered token by token (ldtok): one -Wl, can carry several (-Wl,-Map=x.map,--cref).
+    # A value may come in the next -Wl, or -Xlinker argument (-Wl,-z -Wl,relro): skip carries over.
     IFS=, read -ra t <<< "\${a#-Wl,}"; k=()
     for x in "\${t[@]}"; do
       if [ \$skip = 1 ]; then skip=0; continue; fi
-      case "\$x" in
-        -z|-soname|-h|-rpath|-rpath-link|--version-script|-Map) skip=1;;
-        --start-group|--end-group|--as-needed|--no-as-needed|--gc-sections|--warn-common|--sort-common|-O1|-O2|--hash-style=*|-soname=*|--version-script=*|-Bsymbolic*|--cref|--no-undefined|--fatal-warnings|--enable-new-dtags|--disable-new-dtags|-rpath=*|-rpath-link=*|--build-id*|-Map=*|-E|--export-dynamic|--icf=*|-znoexecstack|-zrelro|-znow|-zdefs|-warn-common|-stats|--stats|--no-copy-dt-needed-entries|--push-state|--pop-state) ;;   # push/pop-state: openssh's "-Wl,--push-state,-Bstatic -lutmps -Wl,--pop-state" (R86: every configure link failed -> "zlib missing")
-        *) k+=("\$x");;
-      esac
+      ldtok "\$x" && k+=("\$x")
     done
     [ \${#k[@]} -gt 0 ] && A+=("-Wl,\$(IFS=,; echo "\${k[*]}")");;
   *) A+=("\$a");; esac; done

@@ -64,7 +64,7 @@ function connectWS() {
   let w;
   try { w = ws = new WebSocket(RELAY); } catch (_) { relayDown(); _scheduleReconnect(); return; }
   w.binaryType = 'arraybuffer';
-  w.onopen = () => { if (gen !== wsGen) return; wsReady = true; wsErr = false; _reDelay = 500; relayState = 'up'; relayFails = 0; relayDownSaid = false; };
+  w.onopen = () => { if (gen !== wsGen) return; wsReady = true; wsErr = false; _reDelay = 500; relayState = 'up'; relayFails = 0; relayDownSaid = false; resolveMisses = 0; };
   w.onerror = () => {};                       // onclose fires next → reconnect there
   // The relay went away (restart, proxy timeout): every stream is at EOF. Keep the entries,
   // marked closed, until the kernel closes each fd -- they used to be cleared here, and the
@@ -199,12 +199,24 @@ function synthIp(name) {
   const n = synth++; const ip = `${(n>>>24)&255}.${(n>>>16)&255}.${(n>>>8)&255}.${n&255}`;
   nameToIp.set(name, ip); ipToName.set(ip, name); return ip;
 }
+// A relay that does not answer RESOLVE (0xf6 is our extension: a stock WISP server such as the
+// public wisp.mercurywork.shop ignores it) is not asked again on this connection after
+// RESOLVE_MISSES unanswered tries. The kernel is parked on the DNS reply while this waits --
+// every process stops -- and the wait used to be 200 sleep(2)s, not a time: under load that
+// came to ~10 s per new host name, long enough for a server to drop a TLS handshake already
+// in flight (NetSurf: "Connection timed out", curl error 35, on Wikipedia and DuckDuckGo).
+const RESOLVE_MS = 400, RESOLVE_MISSES = 2;
+let resolveMisses = 0;
 async function resolveViaRelay(name) {   // -> real dotted-quad; null if the relay can't; undefined if there is no relay
   if (!(await relayWait(500))) return relayState === 'down' ? undefined : null;   // ride out a reconnect (~500ms)
+  if (resolveMisses >= RESOLVE_MISSES) return null;
   const id = nextResolve++; const rec = { ip: null, done: false }; resolves.set(id, rec);
   wispSend(0xf6, id, new TextEncoder().encode(name));
-  for (let i = 0; i < 200 && !rec.done; i++) await sleep(2);   // ~400ms budget
-  resolves.delete(id); return rec.done ? rec.ip : null;
+  const end = Date.now() + RESOLVE_MS;
+  while (!rec.done && Date.now() < end) await sleep(2);
+  resolves.delete(id);
+  if (!rec.done) { resolveMisses++; return null; }
+  resolveMisses = 0; return rec.ip;
 }
 async function ipForName(name) {         // real IP if the relay resolves it, else synthetic
   if (nameToIp.has(name)) return nameToIp.get(name);
@@ -358,7 +370,7 @@ async function handle(op) {
   if (op === OP.RECVFROM) { const st = udpSocks.get(a0); if (!st) return finish(EBADF);
     // A real datagram socket blocks until one arrives, as on Linux (callers that want a timeout
     // poll first); the DNS-only one gives up after ~5 s, as before.
-    let n = 0; while (!st.rxq.length) { await sleep(2); if (!st.real && ++n > 2500) return finish(0); }
+    const end = Date.now() + 5000; while (!st.rxq.length) { await sleep(2); if (!st.real && Date.now() > end) return finish(0); }
     const msg = st.rxq.shift(); rset(a0, st.rxq.length ? 1 : 0); const k = Math.min(msg.length, a1, data.length); data.set(msg.subarray(0, k), 0); return finish(k); }
   const s = streams.get(a0);
   if (op === OP.SEND) {
