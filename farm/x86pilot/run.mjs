@@ -28,7 +28,7 @@ const NOSTART = /not found|No such file or directory|can't open|Can't locate|Mod
 function cmdOf(c) {
   if (c.kind === 'data') return c.probe.map((f) => `test -e ${q('/opt/x86_64/' + f)} || echo "MISSING /${f}"`).join('; ') + '; echo __checked';
   const [p, ...a] = c.argv;
-  return `blink -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>&1 </dev/null; echo "__rc=$?"; head -c 600 /tmp/o`;
+  return `blink -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>&1 </dev/null; echo "__rc=$?"; head -c 3000 /tmp/o`;
 }
 function judge(c, r) {
   const out = r.out || '';
@@ -53,7 +53,10 @@ function judge(c, r) {
     return i > 0 && !b.includes('/bin/') && b !== c.t && b !== prog; }).join(' ');
   const want = words(c.native.out).slice(0, 60);
   if (NOSTART.test(body) && !NOSTART.test(c.native.out)) return ['fail', `rc=${rc} ` + norm(body).slice(0, 250)];
-  if (want ? words(body).includes(want) : nn(body) === nn(c.native.out)) return c.native.broken ? ['same', norm(body).slice(0, 200) + tag] : ['pass', ''];
+  // the same words in another order (stdout and stderr interleave differently into one file)
+  const bag = new Set(words(body).split(' '));
+  const inBag = want && want.split(' ').slice(0, -1).every((w) => bag.has(w));
+  if (want ? words(body).includes(want) || inBag : nn(body) === nn(c.native.out)) return c.native.broken ? ['same', norm(body).slice(0, 200) + tag] : ['pass', ''];
   return ['differs', `rc=${rc} ` + norm(body).slice(0, 200) + '  [native rc=' + c.native.rc + ': ' + norm(c.native.out).slice(0, 120) + ']'];
 }
 

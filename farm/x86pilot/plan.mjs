@@ -110,6 +110,10 @@ function exeArgv(R, bin) {   // a program as argv: an ELF itself, a script throu
   const h = readHead(path.join(R, bin), 200).toString('latin1');
   if (!h.startsWith('#!')) return null;
   const [interp, ...rest] = h.slice(2).split('\n')[0].trim().split(/\s+/);
+  // the interpreter must be in the root (a docs package's bash script without bash: not a case)
+  const has = (f) => { try { fs.lstatSync(path.join(R, f)); return true; } catch { return false; } };
+  if (!has(interp)) return null;
+  if (/\/env$/.test(interp) && rest[0] && !rest[0].startsWith('-') && !['usr/local/bin', 'usr/bin', 'bin', 'usr/sbin', 'sbin'].some((d) => has(d + '/' + rest[0]))) return null;
   return [interp, ...rest.slice(0, 1), '/' + bin, '--version'];
 }
 const BINRE = /^(usr\/(local\/)?)?s?bin\/[^/]+$/;
@@ -123,6 +127,11 @@ const binCands = (R, files, names) => {
 const libCand = (R, files) => {
   const so = files.find((f) => /^(usr\/)?lib\/[^/]+\.so(\.\d+)*$/.test(f) && isReal(R, f) && isElf(R, f)) || files.find((f) => /\.so(\.\d+)*$/.test(f) && isReal(R, f) && isElf(R, f));
   return so ? { kind: 'lib', argv: ['/lib/ld-musl-x86_64.so.1', '--list', '/' + so] } : null;
+};
+// a package whose first program has no --version (or whose --version needs a terminal or a
+// config file): the same package's program with its own version flag
+const PREFER = {
+  expect: ['/usr/bin/expect', '-v'], gptfdisk: ['/usr/bin/sgdisk', '--version'], edbrowse: ['/usr/bin/edbrowse', '-v'],
 };
 function native(R, argv) {
   for (const d of ['dev', 'proc', 'tmp']) fs.mkdirSync(path.join(R, d), { recursive: true });
@@ -171,6 +180,7 @@ for (const line of plan) {
       if (rbs.length) { const want = t.replace(/^ruby-/, ''); const main = rbs.find((m) => m === want) || rbs.sort((a, b) => a.length - b.length)[0];
         cands = [{ kind: 'lang', argv: ['/usr/bin/ruby', '-e', `require "${main}"; puts "__ok"`] }]; }
     }
+    if (!cands.length && PREFER[t] && isReal(R, PREFER[t][0].slice(1))) cands = [{ kind: 'exe', bin: PREFER[t][0].slice(1), argv: PREFER[t] }];
     if (!cands.length) cands = binCands(R, ownFiles, [t, ...own]).map((b) => ({ kind: 'exe', ...b }));
     if (!cands.length) { const l = libCand(R, ownFiles); if (l) cands = [l]; }
     let others = [];
@@ -184,13 +194,15 @@ for (const line of plan) {
     // the first candidate that works natively; if none does, the package's files as data (a
     // documentation package's helper script whose interpreter it does not pull in)
     for (const k of cands) { k.native = native(R, k.argv); if (works(k, k.native)) { c = k; break; } }
-    if (!c && cands.length) c = (cands[0].kind !== 'lang' && dataCase()) || cands[0];
-    if (!c) c = dataCase();
+    const lang = cands.length && cands[0].kind === 'lang';
+    if (!c && !lang) c = dataCase();
     // a meta package whose programs do not work natively either: what it pulls in, as data
-    for (const p of others) { if (c) break; c = dataCase(fb[p]); if (c) c.via = p; }
+    if (!lang) for (const p of others) { if (c) break; c = dataCase(fb[p]); if (c) c.via = p; }
+    if (!c && cands.length) c = cands[0];
     if (c && c.native) c.native.broken = !works(c, c.native);
   }
-  if (!c) { cases.push({ t, pkgs: pk, kind: 'none', fail: 'nothing to run or check in the package' }); continue; }
+  if (!c) { console.log(`${t.padEnd(28)} none  own=${own.join(',')} files=${ownFiles.length} real=${ownFiles.filter((f) => isReal(R, f)).length} listed=${Object.keys(fb).join(',').slice(0, 200)} e.g. ${ownFiles.slice(0, 3).join(' ')}`);
+    cases.push({ t, pkgs: pk, kind: 'none', fail: 'nothing to run or check in the package' }); continue; }
   if (c.fail) { cases.push({ t, pkgs: pk, ...c }); console.log(`${t.padEnd(28)} none  ${c.fail}`); continue; }
   if (arch === 'x86_64') {
     // applet links where walios / has an applet marker (see WLINKS)
@@ -206,10 +218,13 @@ for (const line of plan) {
     // follows an absolute target ("/bin/sh -> /bin/busybox") into walios's own / -- a walios applet
     // marker Blink cannot run ("unsupported executable"); a relative one stays in the x86 root
     sh(`sudo sh -c 'cd ${R} && find . -type l -lname "/*" | while IFS= read -r l; do t=$(readlink "$l"); ln -sfn "$(realpath -m --relative-to="$(dirname "$l")" ".$t")" "$l"; done'`);
+    // a /proc/mounts that lists sysfs (dmraid looks for its mount point) and an empty /sys
+    fs.writeFileSync(`${OUT}/mounts`, '/dev/root / ext4 rw 0 0\nproc /proc proc rw 0 0\nsysfs /sys sysfs rw 0 0\ndevtmpfs /dev devtmpfs rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n');
+    sh(`sudo mkdir -p ${R}/proc ${R}/sys/block ${R}/sys/class ${R}/sys/devices && sudo cp ${OUT}/mounts ${R}/proc/mounts`);
     // /proc files the kernel's /proc lacks (the overlay's x86 root is looked in first)
     sh(`sudo mkdir -p ${R}/proc/sys/net/ipv4 ${R}/proc/sys/net/ipv6/conf/all && echo 1 | sudo tee ${R}/proc/sys/net/ipv4/ip_forward >/dev/null && echo 0 | sudo tee ${R}/proc/sys/net/ipv6/conf/all/forwarding >/dev/null`);
   }
-  const ex = c.kind === 'data' ? [] : ['./usr/share/man', './usr/share/doc', './usr/share/info', './usr/share/locale', './usr/include', '*.a', './lib/apk', './var/cache', './usr/share/gtk-doc'];
+  const ex = c.kind === 'data' ? [] : ['./usr/share/man', './usr/share/doc', './usr/share/info', './usr/share/locale', './usr/include', '*.a', './lib/apk', './var/cache'];
   sh(`sudo tar --format=gnu -czf ${OUT}/x/${t}.tar.gz -C ${R} ${ex.map((e) => `--exclude='${e}'`).join(' ')} --exclude=./dev . && sudo chown $(id -u) ${OUT}/x/${t}.tar.gz`);
   c.mb = +(fs.statSync(`${OUT}/x/${t}.tar.gz`).size / 1048576).toFixed(1);
   cases.push({ t, pkgs: pk, ...c });
