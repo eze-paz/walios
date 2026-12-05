@@ -22,7 +22,7 @@ cp "$S"/lib/libwali-side*.a "$S/lib/libclang_rt.builtins.a" "$S/lib/wali-abi-sid
 ls /k/sysroot/include/python3.14/Python.h
 cp "$TC/python/pyconfig.h" /k/sysroot/include/python3.14/pyconfig.h
 cp "$HERE/../ci/python-exports32.txt" /k/python-exports.txt
-(cd /k && tar czf "$OUT/kit.tar.gz" sysroot python-exports.txt)
+(cd /k && tar --format=ustar -czf "$OUT/kit.tar.gz" sysroot python-exports.txt)
 du -sh /k/sysroot "$OUT/kit.tar.gz"
 # host shims: the same command lines run the farm's own driver here
 for d in cc c++; do n=wcc; [ $d = c++ ] && n=wc++
@@ -53,7 +53,7 @@ PY=$(command -v python3)
 cd /w/cp
 t0=$(date +%s)
 cmake -G Ninja -S wrappers/Python -B build -DCMAKE_TOOLCHAIN_FILE=/k/tc.cmake -DCMAKE_BUILD_TYPE=Release \
-  -DCOOLPROP_NANOBIND=OFF -DPython_EXECUTABLE="$PY" -DPython_INCLUDE_DIR=/k/sysroot/include/python3.14 \
+  -DCOOLPROP_NANOBIND=OFF -DCMAKE_CXX_FLAGS=-DCOOLPROP_NO_INCBIN -DPython_EXECUTABLE="$PY" -DPython_INCLUDE_DIR=/k/sysroot/include/python3.14 \
   -DCMAKE_INSTALL_PREFIX=/w/inst 2>&1 | tail -25
 t1=$(date +%s); echo "== cmake configure: $((t1-t0)) s"
 ninja -C build -t commands > "$OUT/all-commands.txt"
@@ -67,7 +67,7 @@ t0=$(date +%s); ninja -C build -j1 -k 0 > "$OUT/ninja.log" 2>&1 || echo "ninja: 
 echo "== farm build (ninja -j1 -k 0, this runner): $((t1-t0)) s"
 grep -n "error:\|PLEASE submit\|Stack dump\|FAILED:\|^[0-9]*\.\s" "$OUT/ninja.log" | head -60 || true
 grep -B2 -A25 "PLEASE submit" "$OUT/ninja.log" | head -80 || true
-cd / && tar czf "$OUT/cp-src.tar.gz" --exclude='*.o' --exclude='*.so' --exclude='*.a' --exclude='.git' w/cp
+cd / && tar --format=ustar -czf "$OUT/cp-src.tar.gz" --exclude='*.o' --exclude='*.so' --exclude='*.a' --exclude='.git' w/cp
 cd /w/cp
 cmake --install build >/dev/null || echo "install failed (build incomplete)"
 find /w/inst -type f 2>/dev/null | sed 's|^/w/inst/||' | head -60 || true
@@ -78,8 +78,8 @@ echo "package root: $root"
 grep -o ' -o [^ ]*\.so' "$OUT/replay.txt" | awk '{print $2}' | while read -r b; do
   echo "build/$b CoolProp/$(basename "$b")"; done > "$OUT/pkgmap.txt"
 cat "$OUT/pkgmap.txt"
-(cd "$root" && tar czf "$OUT/cp-pkg.tar.gz" --exclude='*.so' CoolProp)
+(cd "$root" && tar --format=ustar -czf "$OUT/cp-pkg.tar.gz" --exclude='*.so' CoolProp)
 mkdir -p /w/host/CoolProp && (cd "$root" && tar cf - --exclude='*.so' CoolProp) | tar xf - -C /w/host
 while read -r b rel; do [ -f "/w/cp/$b" ] && cp "/w/cp/$b" "/w/host/$rel" || true; done < "$OUT/pkgmap.txt"
-(cd /w/host && tar czf "$OUT/cp-host.tar.gz" CoolProp)
+(cd /w/host && tar --format=ustar -czf "$OUT/cp-host.tar.gz" CoolProp)
 du -sh "$OUT"/*.tar.gz

@@ -81,7 +81,7 @@ while IFS= read -r line; do
   sh -c "$line" > /tmp/o 2>&1; rc=$?
   t1=$(date +%s); out=$(echo "$line" | grep -o ' -o [^ ]*' | head -1)
   echo "__step $i/$n rc=$rc $((t1-t0))s$out"
-  [ $rc = 0 ] || { head -c 1500 /tmp/o; fail=$((fail+1)); [ $fail -ge 3 ] && break; }
+  [ $rc = 0 ] || { head -c 1500 /tmp/o; fail=$((fail+1)); }
 done < /h/replay.txt
 echo "__replay done in $(( $(date +%s) - T0 )) s, $fail failed"
 `);
@@ -90,7 +90,8 @@ blobs['/h/replay.txt'] = fs.existsSync(path.join(WORK, 'replay.txt')) ? fs.readF
 const CL = '/rt/clang.wasm';
 const ENV = { HOME: '/root', PATH: '/k/bin:/bin:/usr/bin', TERM: 'dumb', LC_ALL: 'C.UTF-8', NO_COLOR: '1',
   PYTHONHOME: '/py', PYTHONPATH: '/site-packages/_shims:/py/Lib:/ext:/site-packages', PYTHONDONTWRITEBYTECODE: '1' };
-const msg = (cmd, tars = []) => ({
+// each case is a script run by ash (hush can't parse $(( $(...) )))
+const msg = (cmd, tars = []) => (blobs['/h/case.sh'] = enc(cmd + String.fromCharCode(10)), {
   t: 'run', wasm: '/rt/busybox.wasm',
   manifest: { busybox: '/rt/busybox.wasm', sh: '/rt/busybox.wasm', hush: '/rt/busybox.wasm',
     python3: '/rt/python_cxx.wasm', python: '/rt/python_cxx.wasm',
@@ -98,7 +99,7 @@ const msg = (cmd, tars = []) => ({
   tars: [['/rt/rootfs.tar.gz', '/'], ['/rt/llvm-resources.tar.gz', '/usr'], ['/w/kit.tar.gz', '/k'], ...tars],
   lazyTars: { '/rt/python_cxx.wasm': [['/rt/pylib.tar.gz', '/py'], ['/rt/walios-ext.tar.gz', '/ext'],
     ['/rt/walios-extras.tar.gz', '/site-packages'], ['/rt/walios-numpy.tar.gz', '/site-packages']] },
-  env: ENV, cwd: '/', argv: ['busybox', 'hush', '-c', cmd], appletLinks: LINKS,
+  env: ENV, cwd: '/', argv: ['busybox', 'sh', '/h/case.sh'], appletLinks: LINKS,
   blobUrls: blobUrls(),
 });
 // seeded files go through the harness's blobUrls (served from <work>/blobs/)
