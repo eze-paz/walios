@@ -1378,11 +1378,18 @@ async function dskMount(mount, store, o = {}) {
   if (!(self.navigator && navigator.storage && navigator.storage.getDirectory && navigator.locks)) {
     dsk.dead = true; post(`[host] no OPFS / Web Locks here: ${mount} is RAM-only\n`, 2); return;
   }
+  // An image moved back out to plain OPFS (legacy.json: rollback, quota, size) is never mounted:
+  // a tab that still thinks it is on the image (its kernel was reaped while idle, so it held no
+  // open lock during the export) must not start a new, orphan image. The host's 'state' reads the
+  // marker itself; every other op answers 'no disk image'.
+  const legacyNow = async () => { try { const sd = await (await navigator.storage.getDirectory()).getDirectoryHandle(store, { create: true }); return (await dskMarker(sd, 'legacy.json')) !== null; } catch (_) { return false; } };
+  if (await legacyNow()) { dsk.dead = true; dsk.legacy = true; post(`[host] the workspace is not in the disk image here (legacy.json): ${mount} is not mounted from it\n`, 2); return; }
+  await dskOpenHold();   // waits while an export holds the image (then the marker says so)
+  if (await legacyNow()) { dsk.dead = true; dsk.legacy = true; if (dsk.openRel) { dsk.openRel(); dsk.openRel = null; } post(`[host] the workspace was just moved back out of the disk image: ${mount} is not mounted from it\n`, 2); return; }
   mountAdd({ path: mount, type: 'disk', source: store, fstype: 'ext4', opts: 'rw' });
   await dskSync('mount');
   dsk.st.loadMs = performance.now() - t0;
-  if (!dsk.loaded) { dsk.dead = true; post(`[host] disk image unavailable: ${mount} is RAM-only\n`, 2); return; }
-  dskOpenHold();
+  if (!dsk.loaded) { dsk.dead = true; if (dsk.openRel) { dsk.openRel(); dsk.openRel = null; } post(`[host] disk image unavailable: ${mount} is RAM-only\n`, 2); return; }
   if (dsk.migrate) await dskMigrate(dsk.migrate);
 }
 // Every kernel that has the image mounted (any tab, the terminal page) holds this lock SHARED for
@@ -1390,9 +1397,13 @@ async function dskMount(mount, store, o = {}) {
 // image only when no other session could still write to it (or would keep reading an image that
 // was emptied under it). A busy export keeps the image and the host tries again at its next start.
 const dskOpenName = () => 'walios-image-open:' + dsk.store;
-function dskOpenHold() {
-  if (dsk.openRel || dsk.dead) return;
-  try { navigator.locks.request(dskOpenName(), { mode: 'shared' }, () => new Promise((res) => { dsk.openRel = res; })).catch(() => {}); } catch (_) {}
+function dskOpenHold() {   // -> resolves once the shared hold is granted
+  if (dsk.openRel || dsk.dead) return Promise.resolve();
+  if (dsk.openP) return dsk.openP;
+  return (dsk.openP = new Promise((granted) => {
+    try { navigator.locks.request(dskOpenName(), { mode: 'shared' }, () => { granted(); return new Promise((res) => { dsk.openRel = res; }); }).catch(() => granted()); }
+    catch (_) { granted(); }
+  }).finally(() => { dsk.openP = null; }));
 }
 // ---- migration: the workspace's plain OPFS files into a new image ----
 // Before the image, /root was plain OPFS (the bridge), with modes, mtimes, owners and symlink
@@ -1539,6 +1550,7 @@ async function dskMigrate(o) {
 // start migrates afresh. Runs inside the image lock; the host does it before any chat kernel.
 const DSK_EXPORT_WAIT = 15000;
 async function dskExport(o) {
+  if (dsk.openP) await dsk.openP;   // (its own grant must land first, or the exclusive request queues behind it)
   if (dsk.openRel) { dsk.openRel(); dsk.openRel = null; }   // this kernel's own shared hold
   let res = null;
   try {
@@ -1807,12 +1819,13 @@ async function dskFsop(m) {
       if (to === p) return reply({ ok: true });
       if (to.startsWith(p + '/')) return reply({ ok: false, error: 'EINVAL: into itself' });
       if (files.has(to) || dirs.has(to)) { if (!m.overwrite) return reply({ ok: false, error: 'EEXIST' }); if (dirs.has(to)) dskRmTree(to); if (dirs.has(to)) rmEntry(to); else if (files.has(to)) rmEntry(to); }
-      if (files.has(p)) { const f = files.get(p); rmEntry(p); dskPlace(to); files.set(to, f); }
+      const now = Date.now();   // ctime, as rename(2): the catch-up and the export see a renamed file as changed here
+      if (files.has(p)) { const f = files.get(p); rmEntry(p); dskPlace(to); files.set(to, f); f.ctimeMs = now; f.dv = (f.dv | 0) + 1; dskDirty++; }
       else {
         const moves = [], ds = [], stack = [p];
         while (stack.length) { const d = stack.pop(); ds.push(d); for (const n of dirs.get(d) || []) { const c = d + '/' + n; if (dirs.has(c)) stack.push(c); else if (files.has(c)) moves.push(c); } }
         for (const d of ds) { const nd = to + d.slice(p.length); mkdirp(nd); if (dirModes.has(d)) dirModes.set(nd, dirModes.get(d)); if (dirOwners.has(d)) dirOwners.set(nd, dirOwners.get(d)); if (dirMtimes.has(d)) dirMtimes.set(nd, dirMtimes.get(d)); }
-        for (const c of moves) { const f = files.get(c), nc = to + c.slice(p.length); rmEntry(c); dskPlace(nc); files.set(nc, f); }
+        for (const c of moves) { const f = files.get(c), nc = to + c.slice(p.length); rmEntry(c); dskPlace(nc); files.set(nc, f); f.ctimeMs = now; f.dv = (f.dv | 0) + 1; dskDirty++; }
         dskRmTree(p); if (dirs.has(p)) rmEntry(p);
       }
       await dskSync('fsop-mv');
