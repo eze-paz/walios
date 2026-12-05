@@ -700,7 +700,7 @@ function dskConflicts(P, seen, n) {
   for (const L of P.lz.slice()) {
     if (L[3] !== 0 || !seen.has(L[5])) continue;
     const t = seen.get(L[5]);
-    const theirs = dskLzRaw({ size: t.k, lz: { x: t.x, n } }, 0, t.k);
+    const theirs = t.data || dskLzRaw({ size: t.k, lz: { x: t.x, n } }, 0, t.k);
     if (theirs.length !== t.k) continue;
     if (theirs.length === L[2]) { let eq = true; for (let i = 0; i < L[2]; i++) if (theirs[i] !== mine[L[1] + i]) { eq = false; break; } if (eq) continue; }
     const cp = L[5] + '.conflict-' + stamp;
@@ -939,7 +939,7 @@ function dskReplay(u8, from, to, mine, base, dm, trust, seen) {
       const isF = type === DSK_T.FILE;
       if (isF) { k = dv.getUint32(q, true); q += 4; if (lazy) x = k ? [[base + q, k]] : []; else data = u8.slice(q, q + k); q += k; }
       else { const tl = dv.getUint16(q, true); q += 2; sym = td.decode(u8.subarray(q, q + tl)); q += tl; }
-      if (seen && x && !mine) seen.set(ip, { x, k, m });   // another kernel's whole-file write (dskConflicts)
+      if (seen && isF && !mine) seen.set(ip, { x, data, k, m });   // another kernel's whole-file write (dskConflicts): extents, or the bytes (no shared handles)
       const mk = () => { if (x) { const f = {}; dskLzOut(f, x, k); return f; } return isF ? { data, size: data.length } : { data: new Uint8Array(0), size: 0, sym }; };
       if (p === null) { const f = mk(); setF(f, m); H.set(ip, { k: isF ? 'f' : 's', f }); continue; }
       const old = files.get(p);
@@ -1151,9 +1151,11 @@ function dskPass(why, scan) {
         if (seen && seen.size) dskConflicts(P, seen, actName);
       } else if (size > dsk.end) {
         const u8 = new Uint8Array(size - dsk.end); act.read(u8, { at: dsk.end }); readB = u8.length;
-        const { at, n } = dskReplay(u8, 0, u8.length); theirs = n;
+        const seen = P && P.size() ? new Map() : null;
+        const { at, n } = dskReplay(u8, 0, u8.length, false, undefined, undefined, 0, seen); theirs = n;
         if (at < u8.length) { st.torn += u8.length - at; act.truncate(dsk.end + at); act.flush(); }
         dsk.end += at;
+        if (seen && seen.size) dskConflicts(P, seen, actName);
       }
     }
     dsk.gen = gen; dsk.name = actName;
