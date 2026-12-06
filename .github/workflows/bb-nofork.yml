@@ -1,0 +1,38 @@
+# A/B for busybox FEATURE_SH_NOFORK: builds busybox.wasm with and without it in one run.
+# Branch bb-nofork only; uploads artifacts, publishes nothing.
+name: bb-nofork
+on:
+  push:
+    branches: [bb-nofork]
+    paths: ['runtimes/busybox/**', '.github/workflows/bb-nofork.yml']
+concurrency: { group: bb-nofork, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        nofork: ['0', '1']
+    env: { WALI_ABI: ilp32, BB_NOFORK: '${{ matrix.nofork }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libbsd-dev libxml2 >/dev/null && bash farm/ci/toolchain.sh "$RUNNER_TEMP/tc"
+      - name: libc env reader
+        run: bash farm/ci/libc-envpatch.sh "$RUNNER_TEMP/tc"
+      - name: Build busybox
+        run: WALI_TC="$RUNNER_TEMP/tc" bash runtimes/busybox/build.sh "$RUNNER_TEMP/out"
+      - name: Logs on failure
+        if: failure()
+        run: for f in "$RUNNER_TEMP"/out/*.log; do [ -f "$f" ] && { echo "== $f"; tail -n 60 "$f"; }; done; true
+      - name: Collect
+        run: |
+          mkdir -p dist && cd "$RUNNER_TEMP/out"
+          cp busybox.wasm busybox.links "$GITHUB_WORKSPACE/dist/"
+          src=$(ls -d busybox-*/ | head -1)
+          grep -rhoE 'APPLET_NOFORK\( *[^, ]+' --include=*.c "$src" | sed -E 's/.*\( *//' | sort -u > "$GITHUB_WORKSPACE/dist/nofork-applets.txt"
+          cp "$src/.config" "$GITHUB_WORKSPACE/dist/busybox.config"
+          ls -la "$GITHUB_WORKSPACE/dist"; tr '\n' ' ' < "$GITHUB_WORKSPACE/dist/nofork-applets.txt"
+      - uses: actions/upload-artifact@v4
+        with: { name: 'busybox-nofork${{ matrix.nofork }}', path: dist/*, retention-days: 7 }

@@ -206,8 +206,13 @@ set_y CONFIG_HUSH_BASH_COMPAT
 # "unimplemented syscall SYS_sendfile" before falling back to read/write (the served binary had it off).
 set_n CONFIG_FEATURE_USE_SENDFILE
 
+# BB_NOFORK=1: ash runs busybox's NOFORK applets (APPLET_NOFORK) as a plain call in the
+# shell process: no fork at all (A/B branch bb-nofork).
+if [ "${BB_NOFORK:-0}" = 1 ]; then set_y CONFIG_FEATURE_PREFER_APPLETS; set_y CONFIG_FEATURE_SH_NOFORK; fi
 unwanted_applets_off
 { yes "" || true; } | make HOSTCC=$HOSTCC oldconfig >"$R/oldcfg.log" 2>&1
+grep -E '^(# )?CONFIG_(FEATURE_PREFER_APPLETS|FEATURE_SH_NOFORK|FEATURE_SH_STANDALONE)[ =]' .config
+if [ "${BB_NOFORK:-0}" = 1 ]; then grep -q '^CONFIG_FEATURE_SH_NOFORK=y' .config || { echo "busybox .config: FEATURE_SH_NOFORK did not stick" >&2; exit 1; }; fi
 for k in ASH SH_IS_ASH FEATURE_EDITING FEATURE_LS_COLOR BASE64; do grep -q "^CONFIG_$k=y" .config || { echo "busybox .config: CONFIG_$k is off" >&2; exit 1; }; done
 ! grep -q '^CONFIG_NOMMU=y' .config || { echo "busybox .config: CONFIG_NOMMU is on" >&2; exit 1; }
 make HOSTCC=$HOSTCC clean >/dev/null 2>&1   # a new libc.a must reach every object: no stale .o from the old link
