@@ -5,7 +5,7 @@
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
     "shards": 12,
-    "note": "A/B coop-threads 1941d58 (threads in the in-process engine without SharedArrayBuffer): main kernel/ (2c5c7da) vs feature/coop-threads kernel/",
+    "note": "A/B hybrid-countdown f531e85: main kernel/ (5e3ddd2) vs feature/hybrid-countdown kernel/",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",
