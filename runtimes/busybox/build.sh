@@ -46,7 +46,18 @@ fi
 WO=$R/binaryen-version_$BINARYEN_VER/bin/wasm-opt
 
 # ---- sources ----
-[ -d busybox-$BB_VER ] || curl -sSfL https://busybox.net/downloads/busybox-$BB_VER.tar.bz2 | tar xj
+# busybox.net is one small host and GitHub's runners sometimes cannot reach it at all (run
+# 47681724245: connect timeout after 135 s), so try it briefly, then buildroot's source mirror;
+# either way the tarball must match the release's sha256.
+BB_SHA256=b8cc24c9574d809e7279c3be349795c5d5ceb6fdf19ca709f80cde50e47de314
+if [ ! -d busybox-$BB_VER ]; then
+  for u in https://busybox.net/downloads/busybox-$BB_VER.tar.bz2 https://sources.buildroot.net/busybox/busybox-$BB_VER.tar.bz2; do
+    curl -sSfL --connect-timeout 20 --max-time 300 --retry 2 -o busybox-$BB_VER.tar.bz2 "$u"       && echo "$BB_SHA256  busybox-$BB_VER.tar.bz2" | sha256sum -c --quiet && break
+    echo "busybox source: $u failed" >&2; rm -f busybox-$BB_VER.tar.bz2
+  done
+  [ -f busybox-$BB_VER.tar.bz2 ] || { echo "busybox source: no mirror worked" >&2; exit 1; }
+  tar xjf busybox-$BB_VER.tar.bz2
+fi
 
 # bb-cc: clang for walios. A link gets libc and compiler-rt's builtins by path (the release
 # LLVM has no wasm builtins in its resource dir) and loses busybox's -Wl,--start-group /
