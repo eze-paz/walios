@@ -1614,6 +1614,13 @@ async function dskMigrate(o) {
     const ip = (r) => dsk.iunder + r.split(DSK_BS).join('\\');
     const own = (r) => { const v = meta.ow.get(r); return v ? [v[0] >>> 0, v[1] >>> 0] : [0, 0]; };
     list.sort((a, b) => (a[0] < b[0] ? -1 : 1));   // parents first
+    // progress for the host (sandpie: the start-up splash's bar): files and bytes moved so far,
+    // at most ~5 times a second, and once at the start and the end of the copy
+    const nf = list.reduce((n, x) => n + (x[2] === 'f' ? 1 : 0), 0);
+    let progAt = 0;
+    const prog = (last, phase) => { const t = Date.now(); if (!last && t - progAt < 200) return; progAt = t;
+      try { self.postMessage({ t: 'disk-migrate-progress', phase: phase || 'copy', files, totalFiles: nf, bytes, totalBytes: total }); } catch (_) {} };
+    prog(true);
     for (const [r, h, kind] of list) {
       const [uid, gid] = own(r), mode = meta.modes.get(r);
       if (kind === 'd') { W.begin(DSK_T.DIR, ip(r), true); dskMeta(W, { mode: mode !== undefined ? mode & 0o7777 : 0o755, uid, gid, mtime: now, ctime: now, atime: now, flags: 0 }); W.end(); continue; }
@@ -1628,9 +1635,11 @@ async function dskMigrate(o) {
         W.begin(DSK_T.FILE, ip(r), true); dskMeta(W, { mode: 0o100000 | (mode !== undefined ? mode & 0o7777 : 0o644), uid, gid, mtime, ctime: mtime, atime: mtime, flags: 0 }); W.bytes(data); W.end();
       }
       files++; bytes += data.length; moved.set(ip(r), data.length);
+      prog(false);
       if (W.size() > 32 * 1024 * 1024) flush();
     }
     flush();
+    prog(true, 'check');   // copied; the image is read back and checked
     dskPass('migrate', 'dirty');   // takes the new records in as another kernel's
     let missing = 0, first = '';
     for (const [kp, size] of moved) { const e = dsk.saved.get(dsk.under + kp.slice(dsk.iunder.length)); if (!e || (e.k === 'f' && e.size !== size)) { if (!missing++) first = kp; } }   // (dsk.saved: the image's index; 'files' is this job's counter here)
