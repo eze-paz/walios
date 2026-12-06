@@ -5,7 +5,7 @@
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
     "shards": 12,
-    "note": "A/B packed-store 4630f4e (idle trim + safe undo + catch-up + legacy re-check + export guards + mount retry) (main merged in: untar fix): main kernel/ vs feature/packed-store kernel/",
+    "note": "A/B packed-store 02eb407 (safe reads across compactions): main kernel/ vs feature/packed-store kernel/",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",
