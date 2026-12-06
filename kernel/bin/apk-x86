@@ -1,0 +1,87 @@
+#!/bin/sh
+# apk-x86 <pkg>... -- Alpine edge's own x86-64 build of <pkg>, with everything it depends on,
+# unpacked into /opt/x86_64: the root the kernel's x86-64 emulator (Blink, the manifest's
+# `blink`) overlays on "/" for x86-64 programs (wali-worker.js x86ExecRewrite). The package's
+# programs get links in /usr/local/bin. For packages with no wasm port: they run, slower.
+# `apk add` falls back to this when a package has no wasm build. No install scripts run
+# (like apk add --no-scripts). APK_X86_MIRROR overrides the Alpine mirror.
+R=/opt/x86_64
+C=/var/cache/apk-x86
+M=${APK_X86_MIRROR:-https://dl-cdn.alpinelinux.org/alpine/edge}
+[ $# -ge 1 ] || { echo "usage: apk-x86 <pkg>..." >&2; exit 2; }
+mkdir -p "$R" "$C" /usr/local/bin || exit 1
+touch "$R/.installed"
+
+# The x86-64 index of main + community, flattened to: repo P V D(deps) p(provides). Refreshed
+# once a day.
+if [ ! -s $C/index.tsv ] || [ -n "$(find $C/index.tsv -mmin +1440 2>/dev/null)" ]; then
+  : > $C/index.new
+  for r in main community; do
+    wget -q -O $C/$r.tgz "$M/$r/x86_64/APKINDEX.tar.gz" || { echo "apk-x86: cannot fetch $M/$r/x86_64/APKINDEX.tar.gz" >&2; rm -f $C/$r.tgz; exit 1; }
+    tar xzf $C/$r.tgz -O APKINDEX | awk -v r=$r '
+      function out() { if (P != "") print r "\t" P "\t" V "\t" D "\t" p; P = V = D = p = "" }
+      /^P:/ { P = substr($0, 3) } /^V:/ { V = substr($0, 3) } /^D:/ { D = substr($0, 3) } /^p:/ { p = substr($0, 3) }
+      /^$/ { out() } END { out() }' >> $C/index.new
+    rm -f $C/$r.tgz
+  done
+  mv $C/index.new $C/index.tsv
+fi
+
+# What to fetch, in order: the packages asked for, then their dependencies all the way.
+# A dependency names a package, or something one provides (so:libc.musl-x86_64.so.1,
+# cmd:sh); "!x" is a conflict and is skipped.
+plan=$(awk -F'\t' -v want="$*" '
+  { repo[$2] = $1; ver[$2] = $3; dep[$2] = $4; prov[$2] = $2
+    n = split($5, a, " "); for (i = 1; i <= n; i++) { x = a[i]; sub(/[=<>~].*/, "", x); if (!(x in prov)) prov[x] = $2 } }
+  END {
+    n = split(want, q, " "); t = 0; for (i = 1; i <= n; i++) Q[++t] = q[i]
+    for (h = 1; h <= t; h++) {
+      x = Q[h]; if (x ~ /^!/) continue; sub(/[=<>~].*/, "", x)
+      if (!(x in prov)) { if (h <= n) print "-\t" x; continue }
+      p = prov[x]; if (p in done) continue; done[p] = 1
+      print repo[p] "\t" p "\t" ver[p] "\t" (h <= n ? "top" : "dep")
+      m = split(dep[p], d, " "); for (j = 1; j <= m; j++) Q[++t] = d[j]
+    }
+  }' $C/index.tsv)
+
+rc=0
+for x in $(printf '%s\n' "$plan" | awk -F'\t' '$1 == "-" { print $2 }'); do
+  echo "apk-x86: $x: not in Alpine edge x86_64" >&2; rc=1
+done
+[ $rc = 0 ] || exit 1
+
+n=0
+printf '%s\n' "$plan" | while IFS="$(printf '\t')" read -r repo p v role; do
+  [ -n "$p" ] || continue
+  if grep -qx "$p $v" "$R/.installed"; then
+    [ "$role" = top ] && echo "$p: already installed (x86-64)"
+    continue
+  fi
+  f=$C/$p-$v.apk
+  wget -q -O "$f" "$M/$repo/x86_64/$p-$v.apk" || { echo "apk-x86: cannot fetch $p-$v.apk" >&2; rm -f "$f"; exit 1; }
+  # unpack; apk's own metadata (.PKGINFO, signatures, scripts) stays out of the root
+  (cd "$R" && tar xzf "$f" 2>/dev/null)
+  rm -f "$R"/.PKGINFO "$R"/.SIGN.* "$R"/.pre-* "$R"/.post-* "$R"/.trigger
+  tar tzf "$f" 2>/dev/null | grep -v '^\.' | grep -v '/$' > $C/files
+  rm -f "$f"
+  # absolute links point into the guest's own root, so make them relative: walios' / is
+  # not that root (/usr/lib/libz.so -> /usr/lib/libz.so.1 must stay inside /opt/x86_64)
+  while read -r l; do
+    [ -L "$R/$l" ] || continue
+    t=$(readlink "$R/$l")
+    case "$t" in /*) up=$(printf %s "$l" | awk -F/ '{ for (i = 1; i < NF; i++) printf "../" }'); ln -sfn "$up${t#/}" "$R/$l";; esac
+  done < $C/files
+  sed -i "/^$p /d" "$R/.installed"; echo "$p $v" >> "$R/.installed"
+  if [ "$role" = top ]; then
+    k=0
+    for l in $(grep -E '^(usr/)?s?bin/[^/]+$' $C/files); do
+      b=${l##*/}
+      if [ -L "/usr/local/bin/$b" ] || ! command -v "$b" >/dev/null 2>&1; then
+        ln -sfn "$R/$l" "/usr/local/bin/$b"; k=$((k+1))
+      else
+        echo "  $b: a wasm $b is already on PATH; run this one as $R/$l"
+      fi
+    done
+    echo "$p $v: installed (Alpine x86-64 build, runs through the x86-64 emulator; $k commands in /usr/local/bin)"
+  fi
+done
