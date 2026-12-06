@@ -239,7 +239,7 @@ make CC="$CC" LD="$LD" HOSTCC=$HOSTCC LDFLAGS="" SKIP_STRIP=y -j"$(nproc)" busyb
 # traps "unreachable" -- tests/walios/e2e-busybox-fork-paths.mjs walks the fork paths.
 "$R/binaryen-version_$BINARYEN_VER/bin/wasm-dis" busybox -o "$R/busybox.wat"
 node "$HERE/fork-entries.mjs" "$R/busybox.wat" > "$R/fork-entries.txt"
-diff "$HERE/fork-entries.txt" "$R/fork-entries.txt" >&2 ||
+diff <(sed -E 's/_[0-9]+$//' "$HERE/fork-entries.txt") <(sed -E 's/_[0-9]+$//' "$R/fork-entries.txt") >&2 ||   # bb-nofork: static-fn suffixes renumber
   { echo "busybox: the functions reachable through a pointer that can fork() changed (< expected, > now):" \
          "give each new one's indirect caller to asyncify-addlist below, then update fork-entries.txt" >&2; exit 1; }
 "$WO" --asyncify --pass-arg=asyncify-imports@wali.SYS_fork --pass-arg=asyncify-ignore-indirect \
