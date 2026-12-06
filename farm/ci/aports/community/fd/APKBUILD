@@ -1,0 +1,26 @@
+# walios farm override of Alpine's community/fd: built by the farm's Rust lane
+# (build-one.sh RUSTPKG: nightly cargo, -Zbuild-std, wasm32-wali-linux-musl). No default
+# features: no jemalloc (a C library to cross-link) and no completions; Alpine's two patches
+# only touch those.
+pkgname=fd
+pkgver=10.5.1
+pkgrel=0
+pkgdesc="Simple, fast, user-friendly alternative to find"
+url="https://github.com/sharkdp/fd"
+arch="all"
+license="MIT OR Apache-2.0"
+makedepends="cargo"
+options="!check net"
+source="https://github.com/sharkdp/fd/archive/v$pkgver/fd-$pkgver.tar.gz"
+
+build() {
+	cargo build --release --locked --no-default-features
+}
+
+package() {
+	install -Dm755 target/wasm32-wali-linux-musl/release/fd "$pkgdir"/usr/bin/fd
+}
+
+sha512sums="
+d7bec7f8e7db06dd01a19c0e2d8cafa3d1002be4df8e95a5f307664b27348b42fc44aff053e90113cb994a43e417b73dd0f5f1000d3746d690d69de42754a59a  fd-10.5.1.tar.gz
+"

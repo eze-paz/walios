@@ -1,0 +1,26 @@
+# walios farm override of Alpine's community/ripgrep: built by the farm's Rust lane
+# (build-one.sh RUSTPKG: nightly cargo, -Zbuild-std, wasm32-wali-linux-musl). No pcre2 feature
+# (no C dependency to cross-link) and no man page/completions: Alpine generates those by
+# running the freshly built rg, which here is a wasm program.
+pkgname=ripgrep
+pkgver=16.0.0
+pkgrel=0
+pkgdesc="ripgrep combines the usability of The Silver Searcher with the raw speed of grep"
+url="https://github.com/BurntSushi/ripgrep"
+arch="all"
+license="MIT OR Unlicense"
+makedepends="cargo"
+options="!check net"
+source="https://github.com/BurntSushi/ripgrep/archive/$pkgver/ripgrep-$pkgver.tar.gz"
+
+build() {
+	cargo build --release --locked
+}
+
+package() {
+	install -Dm755 target/wasm32-wali-linux-musl/release/rg "$pkgdir"/usr/bin/rg
+}
+
+sha512sums="
+306cac6b692f276518cc8a33fa897596a4d340d4c687f20ee06d47cbb978da90e6465f3158534522b14cef14279e7df1f8d7e06d58c6439ce463a7575c3cbcff  ripgrep-16.0.0.tar.gz
+"

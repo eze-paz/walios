@@ -196,7 +196,9 @@ NOARCH=""; [ "$(apk arch)" = noarch ] && NOARCH=1
 # toolchain.sh): dependents
 # link those; Alpine's openssl recipe has no wasm32 target ("Unable to determine architecture").
 case "$pkg" in openssl|musl|libffi) emit skip in-sysroot;; esac
-case " $(apk makedepends) " in *" cargo "*|*" rust "*|*" cargo-auditable "*) emit skip needs-rust;; esac
+# Rust recipes build with the farm's nightly (toolchain.sh's rust/) for wasm32-wali-linux-musl.
+RUSTPKG=""; case " $(apk makedepends) " in *" cargo "*|*" rust "*|*" cargo-auditable "*) RUSTPKG=1;; esac
+[ -n "$RUSTPKG" ] && [ ! -x "$TC/rust/cargo/bin/cargo" ] && emit skip needs-rust
 # Go recipes build with the go-walios toolchain (toolchain.sh's goroot/), not skipped.
 GOPKG=""; case " $(apk makedepends) " in *" go "*) GOPKG=1;; esac
 # A C module must match its interpreter's ABI: under WALI_ABI=ilp32 it links against the
@@ -471,6 +473,16 @@ export CTARGET_ARCH=wasm32 CBUILD_ARCH=x86_64 cross_compiling=${FARM_CROSS:-yes}
 [ -n "${GOPKG:-}" ] && export GOROOT="$TC/goroot" PATH="$GOROOT/bin:$PATH" \
   GOOS=linux GOARCH=wasm CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-buildvcs=false \
   GOCACHE="$BDIR/gocache" GOMODCACHE="$BDIR/gomodcache" GOPATH="$BDIR/gopath"
+# A Rust recipe (RUSTPKG): the farm's nightly (toolchain.sh's $TC/rust) cross-builds for
+# wasm32-wali-linux-musl, building std itself (tier 3: no prebuilt std), linked by
+# wali-rust-cc against WALI's own sysroot. Outputs land in target/wasm32-wali-linux-musl/.
+# CTARGET is the Rust triple here: Alpine's prepare() runs `cargo fetch --target=$CTARGET`.
+[ -n "${RUSTPKG:-}" ] && export RUSTUP_HOME="$TC/rust/rustup" CARGO_HOME="$BDIR/cargo-home" \
+  PATH="$TC/rust/cargo/bin:$TC/rust/shim:$PATH" CTARGET=wasm32-wali-linux-musl \
+  CARGO_BUILD_TARGET=wasm32-wali-linux-musl CARGO_UNSTABLE_BUILD_STD=std,panic_abort \
+  CARGO_TARGET_WASM32_WALI_LINUX_MUSL_LINKER="$TC/bin/wali-rust-cc" \
+  CARGO_TARGET_WASM32_WALI_LINUX_MUSL_RUSTFLAGS="-C linker-flavor=wasm-lld-cc -C target-feature=+atomics,+bulk-memory,+mutable-globals -C panic=abort" \
+  CARGO_TERM_COLOR=never CARGO_NET_RETRY=10
 export CC_FOR_BUILD=/usr/bin/gcc CXX_FOR_BUILD=/usr/bin/g++ BUILD_CC=/usr/bin/gcc BUILD_CXX=/usr/bin/g++ HOSTCC=/usr/bin/gcc HOSTCXX=/usr/bin/g++
 # Shell variables, not environment, as in abuild: tools read some of these names themselves
 # (gtkdocize takes $srcdir as the source tree: "neither configure.ac nor configure.in exist",
@@ -529,7 +541,7 @@ fi
 _t0=$(date +%s)
 # stdin is /dev/null and the perl/test knobs say "no questions": a Makefile.PL prompt used to
 # hang a job until its timeout.
-ABIFLAGS="$ABIFLAGS" LUAMOD="$LUAMOD" LUASUB="$LUASUB" PERLXS="$PERLXS" PERLXS_MAKE="$PERLXS_MAKE" OVERLAY="$OVERLAY" HERE="$HERE" BDIR="$bdir" SRC="$SRC" PKGDIR="$pkgdir" GOPKG="$GOPKG" TC="$TC"   PERL_MM_USE_DEFAULT=1 AUTOMATED_TESTING=1 NONINTERACTIVE_TESTING=1 DEBIAN_FRONTEND=noninteractive   fakeroot -- bash "$bdir/.farm-build.sh" >>"$log" 2>&1 </dev/null
+ABIFLAGS="$ABIFLAGS" LUAMOD="$LUAMOD" LUASUB="$LUASUB" PERLXS="$PERLXS" PERLXS_MAKE="$PERLXS_MAKE" OVERLAY="$OVERLAY" HERE="$HERE" BDIR="$bdir" SRC="$SRC" PKGDIR="$pkgdir" GOPKG="$GOPKG" RUSTPKG="$RUSTPKG" TC="$TC"   PERL_MM_USE_DEFAULT=1 AUTOMATED_TESTING=1 NONINTERACTIVE_TESTING=1 DEBIAN_FRONTEND=noninteractive   fakeroot -- bash "$bdir/.farm-build.sh" >>"$log" 2>&1 </dev/null
 BUILD_SECS=$(( $(date +%s) - _t0 ))
 # A Makefile that asks pkg-config where Lua modules go (lua5.4.pc's INSTALL_LMOD) gets the
 # overlay's path, so DESTDIR held $OVERLAY/usr/... (lua-curl, R85): those files belong at /usr.

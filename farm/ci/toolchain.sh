@@ -75,6 +75,25 @@ if [ ! -x goroot/bin/go ]; then
     else echo "WARNING: go-walios-$GT has no linux-$GO_ARCH goroot; Go packages will fail to build" >&2; fi
   else echo "WARNING: no go-walios release found; Go packages will fail to build" >&2; fi
 fi
+# Rust for walios (build-one.sh's Rust path, makedepends cargo/rust): a pinned nightly on the
+# runner builds std itself (-Zbuild-std, hence rust-src) for rustc's own tier-3 target
+# wasm32-wali-linux-musl. That target follows WALI's ABI -- 64-bit long, the Rust libc crate's
+# "b64" layouts -- so Rust programs link against WALI's own sysroot (sysroot64/, the
+# wali-sysroot of release $TAG), never the ILP32 one the C packages use; the kernel tells the
+# two apart per process (the ILP32 ones carry the wali.abi marker).
+RUST_NIGHTLY=${WALI_RUST_NIGHTLY:-nightly-2026-12-01}
+if [ $HOSTARCH = x64 ] && [ ! -x rust/cargo/bin/cargo ]; then
+  if fetch https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init rustup-init; then
+    chmod +x rustup-init
+    RUSTUP_HOME=$TC/rust/rustup CARGO_HOME=$TC/rust/cargo ./rustup-init -y --no-modify-path --profile minimal \
+      --default-toolchain $RUST_NIGHTLY -c rust-src ||
+      echo "WARNING: rustup could not install $RUST_NIGHTLY; Rust packages will fail to build" >&2
+    rm -f rustup-init
+  else echo "WARNING: no rustup-init; Rust packages will fail to build" >&2; fi
+fi
+if [ ! -f sysroot64/lib/libc.a ]; then
+  mkdir -p sysroot64 && fetch $REL/$TAG/wali-sysroot.tar.gz sr64.tgz && tar xzf sr64.tgz -C sysroot64 && rm sr64.tgz
+fi
 if [ ! -f sysroot/lib/libc.a ]; then
   mkdir -p sysroot
   if [ "$ABI" = ilp32 ]; then fetch $REL/$S32TAG/wali32-sysroot.tar.gz sr.tgz   # musl, libc++, openssl, builtins
@@ -131,6 +150,22 @@ if [ "$ABI" = ilp32 ]; then
 ' > $S/lib/wali-abi-side.s
     $L/clang $TGT -c $S/lib/wali-abi-side.s -o $SIDEOBJ; }
 fi
+# rustc's linker for wasm32-wali-linux-musl (build-one.sh sets linker-flavor wasm-lld-cc):
+# clang for WALI's own ABI against sysroot64, with the program flags wali-cc gives C programs
+# (imported shared memory: a thread is another instance on the same memory).
+S64=$TC/sysroot64
+cat > bin/wali-rust-cc <<EOF
+#!/bin/bash
+exec $L/clang --target=wasm32-unknown-linux-muslwali --sysroot=$S64 "\$@" -L$S64/lib -nodefaultlibs -lc \
+  \$([ -f $S64/lib/libclang_rt.builtins.a ] && echo $S64/lib/libclang_rt.builtins.a) \
+  -Wl,--shared-memory,--import-memory,--export-memory,--max-memory=2147483648,-z,stack-size=8388608,--export-table,--growable-table
+EOF
+chmod +x bin/wali-rust-cc
+# Alpine's Rust recipes run `cargo auditable build`: the audit data is only a section, so a
+# plain cargo build stands in for it.
+mkdir -p rust/shim
+printf '#!/bin/sh\n[ "$1" = auditable ] && shift\nexec cargo "$@"\n' > rust/shim/cargo-auditable
+chmod +x rust/shim/cargo-auditable
 cat > env.sh <<EOF
 export WALI_TC=$TC WALI_LLVM=$L WALI_SYSROOT=$S WALI_ABI=$ABI WALI_TARGET="$TGT" WALI_SIDE_OBJ="$SIDEOBJ"
 export CC=$TC/bin/wali-cc CXX=$TC/bin/wali-c++ LD=$TC/bin/wali-ld
