@@ -2026,7 +2026,11 @@ async function dskFsop(m) {
 // ---- end disk image ------------------------------------------------------------------------
 // every structural change of the RAM filesystem counts as a mutation (dskDirty)
 for (const M of [files, dirs, dirModes, dirOwners, dirMtimes, dirCtimes]) { const s0 = M.set.bind(M), d0 = M.delete.bind(M); M.set = (k, v) => { if (dskUnder(k)) { dskDirty++; if (M === files && v && typeof v === 'object') v.dsk = 1; } return s0(k, v); }; M.delete = (k) => { if (dskUnder(k)) dskDirty++; return d0(k); }; }
-class NeedAsync extends Error { constructor(promise) { super('need-async'); this.promise = promise; } }
+// Control-flow exceptions (NeedAsync, ExitError, ReplacedError) are thrown on every exit and every
+// bridge wait; capturing a stack trace for each one showed up in a spawn-loop profile (ExitError
+// alone ~2.5% of the kernel thread under a 200-spawn loop). No one reads
+// their stacks, so build them with none.
+class NeedAsync extends Error { constructor(promise) { const l = Error.stackTraceLimit; Error.stackTraceLimit = 0; try { super('need-async'); } finally { Error.stackTraceLimit = l; } this.promise = promise; } }
 const bridgeCache = new Map();          // key -> { res, aux, data }, consumed by the retry that finds it
 // Is a re-run waiting to use an answer? An answer no re-run took within REPLAY_MS (the syscall
 // went another way) is dropped here: left in, it would hold opfsLoadDir's refresh off for ever.
@@ -3105,10 +3109,13 @@ const STATELESS = LOWMEM;   // iPhone stateless mode (2026-11-29, user-approved)
 const SPARE_POOL = (lim, key) => (LOWMEM ? 0 : (key && HYBRID && !INPROC && modIrq.has(key)) ? 1 : (!lim || lim.initial <= 160 ? 4 : 1));   // 160 pages = 10MB; iOS: no spare pool
 const SPARE_MAX_PAGES = 512;
 const spares = new Map();          // modKey -> [{ w, ctl, bulk, memory, ready, settle }]
-function takeSpare(modKey) {
+function takeSpare(modKey, readyOnly) {
   poolUsed = Date.now();
   const list = spares.get(modKey);
-  return list && list.length ? list.shift() : null;
+  if (!list || !list.length) return null;
+  if (!readyOnly) return list.shift();
+  const i = list.findIndex((sp) => sp.isReady);
+  return i < 0 ? null : list.splice(i, 1)[0];
 }
 function prepareSpare(modKey, plan) {
   poolUsed = Date.now();
@@ -3131,7 +3138,7 @@ function prepareSpare(modKey, plan) {
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
       // The worker is silent after 'ready' until it is told to run, so buffering one message is enough.
-      w.onmessage = (ev) => { if (ev.data && ev.data.t === 'ready') settle(ev.data); };
+      w.onmessage = (ev) => { if (ev.data && ev.data.t === 'ready') { sp.isReady = !!ev.data.ok; settle(ev.data); } };
       w.onerror = () => { settle({ ok: false, error: 'spare worker failed' }); const i = list.indexOf(sp); if (i >= 0) list.splice(i, 1); };
       w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory });
       list.push(sp);
@@ -3157,6 +3164,7 @@ const oomNote = (s) => /out of memory|cannot allocate wasm memory/i.test(s || ''
 const recycled = new Map();        // modKey -> [{ w, memory, memBytes, clean }]
 const RECYCLE_MAX = 4;
 const RECYCLE_MAX_BYTES = 512 << 20;
+const RECYCLE_CHEAP_BYTES = 8 << 20;   // runInWorker: a recycled worker this close to pristine size beats a ready spare
 let recycleBytes = 0;
 const pristineSnap = new Map();    // modKey -> Uint8Array of memory at first 'ready'
 const pristineGlobals = new Map(); // modKey -> { name: value }
@@ -3167,8 +3175,7 @@ function takeRecycled(modKey) {
   if (!e) return null;
   if (!q.length) recycled.delete(modKey);
   recycleBytes -= e.memBytes || 0;
-  if (!e.clean) { clearDeadStack(e.memory, modKey); e.clean = true; }
-  return e;
+  return e;   // its dead stack is cleared by the worker itself on 'reincarnate' (clearBelow)
 }
 function offerRecycled(modKey, w, memory) {
   poolUsed = Date.now();
@@ -3187,12 +3194,12 @@ function offerRecycled(modKey, w, memory) {
   let q = recycled.get(modKey);
   if (!q) { q = []; recycled.set(modKey, q); }
   while (q.length >= RECYCLE_MAX) { const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} }
-  const e = { w, memory, memBytes: bytes, clean: false };
-  q.push(e);
+  q.push({ w, memory, memBytes: bytes });
   recycleBytes += bytes;
-  // off the exit path: clear the last life's stack below the initial stack pointer, which
-  // neither the fork copy nor the reset rewrite (stack-first layouts; see deadBelow)
-  setTimeout(() => { if (!e.clean) { clearDeadStack(memory, modKey); e.clean = true; } }, 0);
+  // The last life's stack below the initial stack pointer (which neither the fork copy nor the
+  // reset rewrite; stack-first layouts, see deadBelow) is cleared by the WORKER when it is reused:
+  // 'reincarnate' carries clearBelow. Done here it scanned ~8 MB on this thread per reuse (~2-3 ms,
+  // most of it page faults on never-touched memory) while every other process's syscalls waited.
 }
 function dropSpareAny() {                 // free ONE pinned spare (worker + its memory)
   for (const [k, q] of recycled) { const e = q.shift();
@@ -4068,23 +4075,9 @@ function layoutOf(modKey) {
   modLayout.set(modKey, info);
   return info;
 }
-// Hygiene for that skip: a recycled worker's memory below the initial stack pointer still
-// holds its previous process's stack. Zero it (non-zero pages only) before the worker is
-// reused, so a new process never sees another one's data (a fresh Linux process sees zeros).
-function clearDeadStack(memory, modKey) {
-  const L = layoutOf(modKey);
-  if (!L || L.spTop < 0 || !memory) return;
-  try {
-    const hi = Math.min(Math.floor(L.spTop / PAGE) * PAGE, memory.buffer.byteLength);
-    const u8 = new Uint8Array(memory.buffer, 0, hi), d32 = new Int32Array(memory.buffer, 0, hi >>> 2), W = PAGE >>> 2;
-    for (let a = 0; a < hi; a += PAGE) {
-      let i = a >>> 2, nz = false; const e = Math.min(i + W, d32.length);
-      for (const e8 = e - 7; i < e8; i += 8) if (d32[i] | d32[i + 1] | d32[i + 2] | d32[i + 3] | d32[i + 4] | d32[i + 5] | d32[i + 6] | d32[i + 7]) { nz = true; break; }
-      if (!nz) for (; i < e; i++) if (d32[i]) { nz = true; break; }
-      if (nz) u8.fill(0, a, Math.min(a + PAGE, hi));
-    }
-  } catch (_) {}
-}
+// Hygiene for that skip: a recycled worker's memory below the initial stack pointer still holds its
+// previous process's stack; the worker zeroes it when reused (clearBelow in wali-proc-worker.js), so a
+// new process never sees another one's data (a fresh Linux process sees zeros).
 const deadBelow = (modKey, sp) => {
   const L = layoutOf(modKey);
   if (!L || L.spTop < 0 || !(sp > 0) || sp > L.spTop) return 0;
@@ -4669,13 +4662,35 @@ async function fuseSetattr(ctx, nodeid, set) {   // set: { mode, uid, gid, size,
   tset(set.atime, 16, 128, 32, 56); tset(set.mtime, 32, 256, 40, 60);
   if (set.fh !== undefined) { valid |= 64; dv.setBigUint64(8, BigInt(set.fh), true); }
   dv.setUint32(0, valid, true);
+  if (set.size !== undefined) fuseRaDrop(ctx.conn, nodeid);
   const r = await fcall(ctx, FUSE_OP.SETATTR, nodeid, sb.b);
   if (r.err) return r.err;
   if (r.data.length >= 104) { const d = new DataView(r.data.buffer); ctx.conn.attrs.set(nodeid, { at: fuseAttr(d, 16), exp: fuseNow() + fuseValid(d, 0, 8) }); }
   else ctx.conn.attrs.delete(nodeid);
   return 0;
 }
+// Read-ahead per open file (Linux: the page cache, filled FUSE_IO at a time). Every read() was one
+// READ request of exactly its size, a round trip to the daemon process: busybox grep reads 1 KB at a
+// time, so a 6 KB file was 7 trips, and grep -r through an rclone mount ran 5-9x slower than on the
+// same files directly (grep-cloud-bench fuse-local, 400 files: 0.39 s direct, 1.90-3.43 s mounted).
+// Now a small read fetches FUSE_IO and the following reads are served from it. Not for a file the
+// daemon opened with FOPEN_DIRECT_IO (f.direct), and dropped when anything writes or truncates the
+// node (conn.raGen, bumped by fuseWriteAt / fuseSetattr), as the page cache would be.
+function fuseRaDrop(conn, nodeid) { conn.raGen = conn.raGen || new Map(); conn.raGen.set(nodeid, (conn.raGen.get(nodeid) || 0) + 1); }
 async function fuseReadAt(ctx, f, pos, n) {   // -> Uint8Array or errno (number)
+  if (f.direct || n >= FUSE_IO) return fuseReadRaw(ctx, f, pos, n);
+  const gen = (ctx.conn.raGen && ctx.conn.raGen.get(f.nodeid)) || 0, ra = f.ra;
+  if (ra && ra.gen === gen && pos >= ra.pos) {
+    const off = pos - ra.pos, end = ra.b.length;
+    if (off + n <= end) return ra.b.subarray(off, off + n);       // wholly inside the buffer
+    if (ra.eof && off <= end) return ra.b.subarray(off, end);     // runs into EOF: what is there
+  }
+  const b = await fuseReadRaw(ctx, f, pos, FUSE_IO);
+  if (typeof b === 'number') return b;
+  f.ra = { pos, b, eof: b.length < FUSE_IO, gen };
+  return b.length > n ? b.subarray(0, n) : b;
+}
+async function fuseReadRaw(ctx, f, pos, n) {   // -> Uint8Array or errno (number)
   const parts = []; let got = 0;
   while (got < n) {
     const ask = Math.min(n - got, FUSE_IO);
@@ -4699,6 +4714,7 @@ async function fuseWriteAt(ctx, f, pos, bytes) {   // -> count or -errno
     done += w; if (w < n) break;
   }
   ctx.conn.attrs.delete(f.nodeid);            // size / mtime changed
+  fuseRaDrop(ctx.conn, f.nodeid);
   return done;
 }
 // ---- syscall routing ----
@@ -5764,10 +5780,10 @@ const SIGEXIT = 0x1000;
 // an exit status as a byte, as Linux keeps it -- but a death by signal keeps its SIGEXIT mark
 const exitByte = (code) => (code >= SIGEXIT ? code : code & 0xff);
 const exitCodeOf = (code) => (code >= SIGEXIT ? 128 + ((code - SIGEXIT) & 0x7f) : code);
-class ExitError extends Error { constructor(code, group) { super('exit'); this.code = code; this.group = !!group; } }   // group: exit_group/proc_exit -- the whole process, not just the calling thread
+class ExitError extends Error { constructor(code, group) { const l = Error.stackTraceLimit; Error.stackTraceLimit = 0; try { super('exit'); } finally { Error.stackTraceLimit = l; } this.code = code; this.group = !!group; } }   // group: exit_group/proc_exit -- the whole process, not just the calling thread
 // In-process engine, execve: the calling image is unwound by this rejection and `task`
 // is the new image running under the same pid (its exit code is the caller's).
-class ReplacedError extends Error { constructor(task) { super('replaced'); this.task = task; } }
+class ReplacedError extends Error { constructor(task) { const l = Error.stackTraceLimit; Error.stackTraceLimit = 0; try { super('replaced'); } finally { Error.stackTraceLimit = l; } this.task = task; } }
 // A JS exception thrown from an import and crossing wasm frames comes back wrapped in a
 // WebAssembly.Exception carrying the JS tag, so `e instanceof ExitError` is FALSE on the
 // SYNCHRONOUS path: a clean exit(0) was reported as a trap (exit 139). Measured -- even
@@ -8792,7 +8808,9 @@ class Process {
     let ready;
     if (spare) { ready = spare.ready; this._procReady = spare.settle; }
     else ready = new Promise((res) => { this._procReady = res; });
-    if (recw) w.postMessage({ t: 'reincarnate', ctl, names: plan.names, sigs: plan.sigv, bulk, globals: pristineGlobals.get(this.modKey) || {} });
+    if (recw) { const L = layoutOf(this.modKey);
+      w.postMessage({ t: 'reincarnate', ctl, names: plan.names, sigs: plan.sigv, bulk, globals: pristineGlobals.get(this.modKey) || {},
+                      clearBelow: (L && L.spTop > 0) ? Math.floor(L.spTop / PAGE) * PAGE : 0 }); }
     this._ctl = ctl;
     w.onmessage = (ev) => {
       const m = ev.data;
@@ -8803,7 +8821,7 @@ class Process {
       if (m.t === 'warn') { post('[host] ' + m.s + '\n', 2); return; }
       if (m.t === 'trap') { st.trap = true; post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
       if (m.t === 'node-thread') { this.nodeThreadRoute(m, this.pid); return; }
-      if (m.t === 'exit') { st.exit = m.code; st.dl = m.dl; st.exitSelf = true; }   // the guest itself said it is done: its worker is idle
+      if (m.t === 'exit') { st.exit = m.code; st.dl = m.dl; st.exitSelf = true; if (st.onExit) st.onExit(); }   // the guest itself said it is done: its worker is idle
     };
     if (NODE_STUB_RE.test(this.modKey)) this._nodeMain = w;
     w.onerror = (ev) => { if (this._restoreAck) { this._restoreAck({ t: 'restore-failed', error: 'worker failed: ' + (ev.message || ev) }); return; }   // (before the guest ran: start cold)
@@ -8823,9 +8841,18 @@ class Process {
     // Take a spare BEFORE building the plan: for a module that imports its memory,
     // makeImports hands out this.sharedMem, which has to be the memory the spare's
     // instance was built on.
-    const recw = this.sharedMem ? null : takeRecycled(this.modKey);
+    // A recycled worker needs its memory reset to the pristine image (restorePages scans it), a
+    // spare that finished booting costs nothing. So: a recycled one whose memory stayed near the
+    // pristine size (busybox: cheap to reset) first, else a ready spare, else a recycled one.
+    // With fork children recycled too (see execve), always preferring recycled made a git
+    // init/commit/merge/gc script ~20% slower (its workers grow large); always preferring a ready
+    // spare lost the spawn-loop gain (each exec then waited for a new spare). 2026-12-06.
+    const rq = recycled.get(this.modKey), snapLen = (pristineSnap.get(this.modKey) || { length: 0 }).length;
+    const cheapRecycled = !!(rq && rq.length && rq[0].memBytes <= snapLen + RECYCLE_CHEAP_BYTES);
+    const readySpare = (this.sharedMem || cheapRecycled) ? null : takeSpare(this.modKey, true);
+    const recw = (readySpare || this.sharedMem) ? null : takeRecycled(this.modKey);
     if (recw && recw.memory) this.sharedMem = recw.memory;
-    const spare = (recw || this.sharedMem) ? null : takeSpare(this.modKey);
+    const spare = readySpare || ((recw || this.sharedMem) ? null : takeSpare(this.modKey));
     if (spare && spare.memory) this.sharedMem = spare.memory;
     let plan;
     try { plan = this._workerPlan(mod); }
@@ -9425,8 +9452,23 @@ class Process {
         Atomics.store(i32, 3, 0);
         Atomics.store(i32, 0, KCTL.DIE);
         Atomics.notify(i32, 0);
+        // Reuse this worker instead of terminating it. DIE unwinds the guest out of its hostCall
+        // and the worker posts 'exit' (st.exitSelf) within a fraction of a millisecond; then it is
+        // as idle as one whose guest exited, so it goes to the recycle pool -- BEFORE the new image
+        // starts, so that image (or the next fork) can take it instead of booting a new worker.
+        // Terminating it here meant every fork+exec used up two pooled workers: on a hybrid page
+        // busybox keeps one spare, so the exec waited ~10 ms for a cold Worker + instantiate
+        // (2026-12-06, 'busybox true' x200, kernel timeline via tests/walios/prof-syscall.mjs).
+        // Wait for that only when the new image would otherwise boot a worker cold; with a pooled
+        // one ready, start the image now and pool this worker when its 'exit' lands (~1 ms later).
+        const memW = this.memory, keyW = this.modKey;
+        const recycleW = (ok) => { st.onExit = null;
+          if (ok && !st.trap && !st.dl && !(this._threads && this._threads.length) && memW) offerRecycled(keyW, w, memW);
+          else { try { w.terminate(); } catch (_) {} } };
+        const exitW = st.exitSelf ? Promise.resolve(true) : new Promise((res) => { const t = setTimeout(() => res(false), 100); st.onExit = () => { clearTimeout(t); res(true); }; });
+        const pooled = (recycled.get(target.key) || []).length + (spares.get(target.key) || []).length;
+        if (pooled) exitW.then(recycleW); else recycleW(await exitW);
         const code = await startProcess(target, ev, fdsnap, this.cwd.p, this.cred, this.pid, this.umask);
-        w.terminate();
         // NOT retire(): the new image owns this pid now, and retire() does
         // procs.delete(this.pid) -- which would delete the process that just replaced us
         // and leave the parent's wait4 with nothing to reap.

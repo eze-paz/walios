@@ -612,6 +612,9 @@ self.onmessage = async (ev) => {
     i32 = new Int32Array(ctl); i64 = new BigInt64Array(ctl); f64 = new Float64Array(ctl);
     dlHandles.length = 0; asyncifyBuf = 0; forkState = 'none'; forkRet = 0n;
     for (const n in m.globals) { try { inst.exports[n].value = m.globals[n]; } catch (_) {} }
+    // The previous life's stack below the initial stack pointer: zero its dirty pages so the next
+    // process never sees another one's data. Here, on this worker's own thread, not the kernel's.
+    if (m.clearBelow > 0) clearBelow(inst.exports.memory || gMemory, m.clearBelow);
     self.postMessage({ t: 'ready', ok: true, memory: inst.exports.memory });
     return;
   }
@@ -792,6 +795,29 @@ function drive(thread) {
     else { code = 139; self.postMessage({ t: 'trap', error: errText(e).slice(0, 4000) }); }
   }
   finish(code);
+}
+
+// clr.wat (tests/walios/kernel-wasm/clr.wat): zero the dirty 64 KiB pages of a dead stack that grows
+// down from `top`, scanning from the top down, 4x v128 per step, and stopping after 16 clean pages
+// (1 MB) in a row. Scanning all ~8 MB faulted in ~2,000 never-touched pages (~2 ms); a JS loop also
+// runs cold in every new worker (~9 ms). busybox sh children dirty one page here (2026-12-06).
+const CLR_WASM = 'AGFzbQEAAAABBwFgAn9/AX8CCwEBbQFtAgMBgIAEAwIBAAcJAQVjbGVhcgAACpMBAZABAQV/IAAhAgJAA0AgAkGAgARJDQEgBiABTw0BIAJBgIAEayECIAIhAyACQYCABGohBCAGQQFqIQYCQANAIAP9AAQAIAP9AAQQ/VAgA/0ABCAgA/0ABDD9UP1Q/VMEQCACQQBBgIAE/AsAIAVBAWohBUEAIQYMAgsgA0HAAGohAyADIARJDQALCwwACwALIAUL';
+const CLR_GAP = 16;
+let clrMod;
+function clearBelow(memory, top) {
+  if (!memory) return;
+  top = Math.min(top, memory.buffer.byteLength) & ~0xffff;
+  if (clrMod === undefined) { try { clrMod = new WebAssembly.Module(Uint8Array.from(atob(CLR_WASM), (c) => c.charCodeAt(0))); } catch (_) { clrMod = null; } }
+  if (clrMod && memory.buffer instanceof SharedArrayBuffer) {
+    try { new WebAssembly.Instance(clrMod, { m: { m: memory } }).exports.clear(top, CLR_GAP); return; } catch (_) {}
+  }
+  // fallback (no SIMD / no shared memory): the same scan in JS
+  const u8 = new Uint8Array(memory.buffer, 0, top), d32 = new Int32Array(memory.buffer, 0, top >>> 2), W = 16384;
+  for (let a = top - 65536, clean = 0; a >= 0 && clean < CLR_GAP; a -= 65536) {
+    let i = a >>> 2, nz = false; const e = i + W;
+    for (; i < e; i += 8) if (d32[i] | d32[i + 1] | d32[i + 2] | d32[i + 3] | d32[i + 4] | d32[i + 5] | d32[i + 6] | d32[i + 7]) { nz = true; break; }
+    if (nz) { u8.fill(0, a, a + 65536); clean = 0; } else clean++;
+  }
 }
 
 function finish(code) {
