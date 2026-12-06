@@ -3415,7 +3415,9 @@ function walifyModule(bytes) {
 // Compile a guest module and record what the process workers need from its bytes.
 function compileGuest(key, bytes) {
   const b = walifyModule(bytes);
-  modCache.set(key, new WebAssembly.Module(b));
+  // INPROC (no SharedArrayBuffer: every process on this thread) runs the loop-checked copy;
+  // the worker engine the module as built
+  modCache.set(key, new WebAssembly.Module((INPROC && irqSafe(b)) || b));
   // the in-process lane's copy (HYBRID); a thread it starts runs on a worker (threadSpawn)
   if (HYBRID && !INPROC && INPROC_AVAILABLE && !modIrq.has(key)) hybRemember(key, b);
   modSigs.set(key, parseImportSigs(b));
@@ -3505,25 +3507,18 @@ function hybWaitsFor(par, pid) {
   // forked by a parent that did nothing else since, and now waits for any child (fork + exec)
   return w <= 0 && hybForkN0.has(pid) && (par._hybWork || 0) === hybForkN0.get(pid);
 }
-// ---- loop checks for the in-process lane (HYBRID) ----
-// A guest on the in-process lane shares the kernel thread: a loop that makes no syscalls would
+// ---- loop checks (in-process engine and lane) ----
+// A guest on the in-process engine shares the kernel thread: a loop that makes no syscalls would
 // hold it for good (no kill, no timeout, no other conversation work). irqInstrument rewrites a
-// module so that every loop header does `if (irq[0]) sched_yield()`, irq being an
-// imported shared 1-page memory (wali.irq) that a ticker worker sets every IRQ_TICK_MS. The
-// sched_yield then takes the in-process slow path once QUANTUM_MS is up (event-loop turn,
-// signals, kills). The worker engine keeps the module as it was. -> new bytes, or null when the
-// module cannot take it (no SYS_sched_yield import, a memory of its own, an unknown opcode).
-const IRQ_TICK_MS = 10;
-let IRQ_MEMORY = null, IRQ_I32 = null;
-function irqMemory() {
-  if (IRQ_MEMORY) return IRQ_MEMORY;
-  IRQ_MEMORY = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
-  IRQ_I32 = new Int32Array(IRQ_MEMORY.buffer, 0, 1);
-  const src = 'onmessage = (e) => { const f = new Int32Array(e.data, 0, 1); setInterval(() => Atomics.store(f, 0, 1), ' + IRQ_TICK_MS + '); };';
-  const tw = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-  tw.postMessage(IRQ_MEMORY.buffer);
-  return IRQ_MEMORY;
-}
+// module so that every loop header counts down a mutable global of its own and, every
+// IRQ_EVERY iterations, makes a no-argument syscall (sched_yield, else getpid...). Every
+// in-process syscall takes the slow path once QUANTUM_MS is up (event-loop turn, signals,
+// kills). No other thread is involved, so it works without SharedArrayBuffer (Android). The
+// worker engine runs the module as built. -> new bytes, or null when the module cannot take it
+// (no such syscall import, an unknown opcode). Loops only: a recursion without loops is not
+// checked.
+const IRQ_EVERY = 16384;
+function irqSafe(b) { try { return irqInstrument(b); } catch (_) { return null; } }
 function irqInstrument(buf) {
   const rdU = (b, p) => { let r = 0, s = 0, x; do { x = b[p++]; r += (x & 0x7f) * 2 ** s; s += 7; } while (x & 0x80); return [r, p]; };
   const skipLeb = (b, p) => { while (b[p++] & 0x80); return p; };
@@ -3537,14 +3532,13 @@ function irqInstrument(buf) {
   while (p < buf.length) { const id = buf[p]; let len; [len, p] = rdU(buf, p + 1); secs.push({ id, body: buf.subarray(p, p + len) }); p += len; }
   const sec = (id) => secs.find((s) => s.id === id);
   const is = sec(2), cs = sec(10); if (!is || !cs) return null;
-  if (sec(5)) { const [nm] = rdU(sec(5).body, 0); if (nm) return null; }   // a memory of its own: an appended import would take index 0
   // the call at a check: a wali syscall taking no arguments (sched_yield, else getpid...); any
   // syscall reaches the in-process slow path once QUANTUM_MS is up
   const types = []; const ts = sec(1);
   if (ts) { const b = ts.body; let [n, q] = rdU(b, 0);
     for (let i = 0; i < n; i++) { if (b[q++] !== 0x60) return null; let np, nr; [np, q] = rdU(b, q); for (let j = 0; j < np; j++) q = valType(b, q); [nr, q] = rdU(b, q); for (let j = 0; j < nr; j++) q = valType(b, q); types.push([np, nr]); } }
   const PREF = ['SYS_sched_yield', 'SYS_getpid', 'SYS_gettid', 'SYS_getppid', 'SYS_getuid'];
-  let nImpFunc = 0, nImpMem = 0, yieldIdx = -1, yieldRank = 99, yieldRes = 0;
+  let nImpFunc = 0, nImpGlob = 0, yieldIdx = -1, yieldRank = 99, yieldRes = 0;
   { const b = is.body; let [n, q] = rdU(b, 0);
     const str = () => { let l; [l, q] = rdU(b, q); const s = new TextDecoder().decode(b.subarray(q, q + l)); q += l; return s; };
     for (let i = 0; i < n; i++) {
@@ -3553,16 +3547,24 @@ function irqInstrument(buf) {
         if (rk >= 0 && rk < yieldRank && types[ti] && types[ti][0] === 0 && types[ti][1] <= 1) { yieldIdx = nImpFunc; yieldRank = rk; yieldRes = types[ti][1]; }
         nImpFunc++; }
       else if (kind === 1) { q++; const fl = b[q++]; q = skipLeb(b, q); if (fl & 1) q = skipLeb(b, q); }
-      else if (kind === 2) { if (mod === 'wali' && name === 'irq') return null; nImpMem++; const fl = b[q++]; q = skipLeb(b, q); if (fl & 1) q = skipLeb(b, q); }
-      else if (kind === 3) q += 2;
+      else if (kind === 2) { const fl = b[q++]; q = skipLeb(b, q); if (fl & 1) q = skipLeb(b, q); }
+      else if (kind === 3) { q = valType(b, q); q++; nImpGlob++; }
       else if (kind === 4) { q++; q = skipLeb(b, q); }
       else return null;
     } }
   if (yieldIdx < 0) return null;
-  const IRQ_MEM = nImpMem;
-  { const [n, q] = rdU(is.body, 0); const te = new TextEncoder();
-    is.body = cat([new Uint8Array(encU(n + 1)), is.body.subarray(q), new Uint8Array([...encU(4), ...te.encode('wali'), ...encU(3), ...te.encode('irq'), 0x02, 0x03, 0x01, 0x01])]); }
-  const CHECK = new Uint8Array([0x41, 0x00, 0x28, 0x42, ...encU(IRQ_MEM), 0x00, 0x04, 0x40, 0x10, ...encU(yieldIdx), ...(yieldRes ? [0x1a] : []), 0x0b]);
+  // the countdown: a mutable i32 global of the module's own, after its other globals (their
+  // indices do not move), starting at IRQ_EVERY
+  const encS = (n) => { const o = []; for (;;) { const x = n & 0x7f; n >>= 7; if ((n === 0 && !(x & 0x40)) || (n === -1 && (x & 0x40))) { o.push(x); return o; } o.push(x | 0x80); } };
+  const ORDER = [1, 2, 3, 4, 5, 13, 6, 7, 8, 9, 12, 10, 11];   // the known sections' required order
+  let gs = sec(6), nDefGlob = 0;
+  if (gs) [nDefGlob] = rdU(gs.body, 0);
+  else { gs = { id: 6, body: new Uint8Array([0]) }; const at = secs.findIndex((x) => x.id !== 0 && ORDER.indexOf(x.id) > ORDER.indexOf(6)); secs.splice(at < 0 ? secs.length : at, 0, gs); }
+  const G = encU(nImpGlob + nDefGlob), N = encS(IRQ_EVERY);
+  { const [n, q] = rdU(gs.body, 0); gs.body = cat([new Uint8Array(encU(n + 1)), gs.body.subarray(q), new Uint8Array([0x7f, 0x01, 0x41, ...N, 0x0b])]); }
+  // global.get G; i32.const 1; i32.sub; global.set G; global.get G; i32.eqz;
+  // if: i32.const IRQ_EVERY; global.set G; call <syscall>; [drop] end
+  const CHECK = new Uint8Array([0x23, ...G, 0x41, 0x01, 0x6b, 0x24, ...G, 0x23, ...G, 0x45, 0x04, 0x40, 0x41, ...N, 0x24, ...G, 0x10, ...encU(yieldIdx), ...(yieldRes ? [0x1a] : []), 0x0b]);
   const NOIMM = new Set([0x00, 0x01, 0x05, 0x0b, 0x0f, 0x19, 0x1a, 0x1b, 0x0a, 0xd1, 0xd3, 0xd4]);
   const instr = (b, p) => {
     const op = b[p++];
@@ -3654,7 +3656,7 @@ function irqPrepare(key, bytes) {
   if (irqPending.has(key)) return;
   try {
     if (!irqHelper) {
-      const src = irqInstrument.toString() + '\nonmessage = (e) => { let out = null; try { out = irqInstrument(e.data.b); } catch (_) {} postMessage({ id: e.data.id, out }, out ? [out.buffer] : []); };';
+      const src = 'const IRQ_EVERY = ' + IRQ_EVERY + ';\n' + irqInstrument.toString() + '\nonmessage = (e) => { let out = null; try { out = irqInstrument(e.data.b); } catch (_) {} postMessage({ id: e.data.id, out }, out ? [out.buffer] : []); };';
       irqHelper = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
       irqHelper.onmessage = (e) => { const cb = irqCbs.get(e.data.id); irqCbs.delete(e.data.id); if (cb) cb(e.data.out); };
     }
@@ -9538,7 +9540,6 @@ class Process {
     const who = () => { if ((S._threads && S._threads.length) || (S._ithreads && S._ithreads.size)) S.curTid = tid; };
     const imp = this.makeImports(mod);           // the handler table, exactly what a worker-proxied instance gets
     const wali = imp.wali;
-    if (WebAssembly.Module.imports(mod).some((i) => i.module === 'wali' && i.name === 'irq')) wali.irq = irqMemory();
     const asyncifyCap = WebAssembly.Module.exports(mod).some((e) => e.name === 'asyncify_start_unwind');
     for (const im of WebAssembly.Module.imports(mod)) {
       if (im.module !== 'wali' || !im.name.startsWith('SYS_')) continue;
@@ -9596,7 +9597,6 @@ class Process {
       };
       const pipeOk = HYB_PIPE_OK.has(sysname);
       wali[name] = new WebAssembly.Suspending((...a2) => {
-        if (IRQ_I32) Atomics.store(IRQ_I32, 0, 0);
         if (!pipeOk) { S._hybWork = (S._hybWork || 0) + 1; if (S._hybW && S._hybW.length) for (const f of S._hybW.slice()) f(false); }
         who();
         S.syscalls++; syscallTotal++;
