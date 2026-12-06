@@ -2,9 +2,11 @@
 # apk-x86 <pkg>... -- Alpine edge's own x86-64 build of <pkg>, with everything it depends on,
 # unpacked into /opt/x86_64: the root the kernel's x86-64 emulator (Blink, the manifest's
 # `blink`) overlays on "/" for x86-64 programs (wali-worker.js x86ExecRewrite). The package's
-# programs get links in /usr/local/bin. For packages with no wasm port: they run, slower.
-# `apk add` falls back to this when a package has no wasm build. No install scripts run
-# (like apk add --no-scripts). APK_X86_MIRROR overrides the Alpine mirror.
+# programs get links in /usr/local/bin. For packages with no (working) wasm build: they run,
+# slower. `apk add` falls back to this. No install scripts run (like apk add --no-scripts).
+# The root is set up the way the x86 pilot's roots were (walios farm/x86pilot, 346/364 working):
+# Alpine's base, busybox applet links, the /proc and /sys files the kernel lacks.
+# APK_X86_MIRROR overrides the Alpine mirror.
 R=/opt/x86_64
 C=/var/cache/apk-x86
 M=${APK_X86_MIRROR:-https://dl-cdn.alpinelinux.org/alpine/edge}
@@ -29,12 +31,18 @@ fi
 
 # What to fetch, in order: the packages asked for, then their dependencies all the way.
 # A dependency names a package, or something one provides (so:libc.musl-x86_64.so.1,
-# cmd:sh); "!x" is a conflict and is skipped.
-plan=$(awk -F'\t' -v want="$*" '
+# cmd:sh); "!x" is a conflict and is skipped. The first install also brings the base every
+# Alpine system has (alpine-baselayout, busybox, /bin/sh): x86 programs and their scripts
+# then run the x86 busybox's applets, not walios' wasm ones (Blink cannot run those).
+BASE=
+[ -e "$R/bin/busybox" ] || BASE="alpine-baselayout busybox busybox-binsh"
+plan=$(awk -F'\t' -v want="$*" -v base="$BASE" '
+  BEGIN { nw = split(want " " base, w, " "); for (i = 1; i <= nw; i++) W[w[i]] = 1 }
   { repo[$2] = $1; ver[$2] = $3; dep[$2] = $4; prov[$2] = $2
-    n = split($5, a, " "); for (i = 1; i <= n; i++) { x = a[i]; sub(/[=<>~].*/, "", x); if (!(x in prov)) prov[x] = $2 } }
+    n = split($5, a, " "); for (i = 1; i <= n; i++) { x = a[i]; sub(/[=<>~].*/, "", x); if (!(x in prov) || (($2 in W) && !(prov[x] in W) && prov[x] != x)) prov[x] = $2 } }
   END {
     n = split(want, q, " "); t = 0; for (i = 1; i <= n; i++) Q[++t] = q[i]
+    nb = split(base, bq, " "); for (i = 1; i <= nb; i++) Q[++t] = bq[i]
     for (h = 1; h <= t; h++) {
       x = Q[h]; if (x ~ /^!/) continue; sub(/[=<>~].*/, "", x)
       if (!(x in prov)) { if (h <= n) print "-\t" x; continue }
@@ -50,7 +58,7 @@ for x in $(printf '%s\n' "$plan" | awk -F'\t' '$1 == "-" { print $2 }'); do
 done
 [ $rc = 0 ] || exit 1
 
-n=0
+rm -f $C/linked
 printf '%s\n' "$plan" | while IFS="$(printf '\t')" read -r repo p v role; do
   [ -n "$p" ] || continue
   if grep -qx "$p $v" "$R/.installed"; then
@@ -72,16 +80,66 @@ printf '%s\n' "$plan" | while IFS="$(printf '\t')" read -r repo p v role; do
     case "$t" in /*) up=$(printf %s "$l" | awk -F/ '{ for (i = 1; i < NF; i++) printf "../" }'); ln -sfn "$up${t#/}" "$R/$l";; esac
   done < $C/files
   sed -i "/^$p /d" "$R/.installed"; echo "$p $v" >> "$R/.installed"
-  if [ "$role" = top ]; then
-    k=0
+  # programs on PATH (/usr/local/bin), the package's and its dependencies' (iproute2's ip is
+  # in iproute2-minimal, bats needs bash): never over a command walios already has. Not the
+  # base's (busybox applets: walios has its own).
+  case " $BASE " in *" $p "*) ;; *)
     for l in $(grep -E '^(usr/)?s?bin/[^/]+$' $C/files); do
       b=${l##*/}
-      if [ -L "/usr/local/bin/$b" ] || ! command -v "$b" >/dev/null 2>&1; then
-        ln -sfn "$R/$l" "/usr/local/bin/$b"; k=$((k+1))
-      else
-        echo "  $b: a wasm $b is already on PATH; run this one as $R/$l"
+      if [ -L "/usr/local/bin/$b" ] || grep -qs "^exec $R/" "/usr/local/bin/$b" || ! command -v "$b" >/dev/null 2>&1; then
+        # an ELF program: a link (the kernel runs it as /usr/bin/x inside the root); a script: a
+        # wrapper that runs it by its real path, so one that finds its own files from its path
+        # (bats: $0/../libexec) looks next to itself
+        rm -f "/usr/local/bin/$b"
+        if [ "$(head -c 4 "$R/$l" 2>/dev/null | tail -c 3)" = ELF ]; then ln -s "$R/$l" "/usr/local/bin/$b"
+        else
+          # run it the way the x86 world does: its #! interpreter from the root, on its path
+          # inside the root (/usr/bin/env bash /usr/bin/bats). Started by its /opt/x86_64 path,
+          # the scripts it runs in turn lost their output.
+          hb=$(head -n 1 "$R/$l" 2>/dev/null); ip=; ia=
+          case "$hb" in "#!"/*) set -- ${hb#??}; ip=$1; shift; ia="$*";; esac
+          if [ -n "$ip" ]; then
+            printf '#!/bin/sh\nexec %s %s %s "$@"\n' "$R$ip" "$ia" "/$l" > "/usr/local/bin/$b"
+          else
+            printf '#!/bin/sh\nexec %s "$@"\n' "$R/$l" > "/usr/local/bin/$b"
+          fi
+          chmod 755 "/usr/local/bin/$b"
+        fi
+        echo "$b" >> $C/linked
+      elif [ "$role" = top ]; then
+        echo "  $b: walios already has a $b; run this one as $R/$l"
       fi
-    done
-    echo "$p $v: installed (Alpine x86-64 build, runs through the x86-64 emulator; $k commands in /usr/local/bin)"
-  fi
+    done;;
+  esac
+  if [ "$role" = top ]; then echo "$p $v: installed (Alpine x86-64 build, runs through the x86-64 emulator)"; fi
+done || exit 1
+[ -s $C/linked ] && echo "  on PATH: $(sort -u $C/linked | tr '\n' ' ')"
+rm -f $C/linked
+
+# The root's busybox applets as links (what its --install would make; install scripts don't
+# run here), relative so they stay inside the root. Also at walios' own applet paths that the
+# root has no file for: PATH finds those wasm applet markers first, and Blink cannot run them.
+if [ -n "$BASE" ] && [ -x "$R/bin/busybox" ]; then
+  "$R/bin/busybox" --list > $C/applets 2>/dev/null
+  { "$R/bin/busybox" --list-full 2>/dev/null; for d in bin sbin usr/bin usr/sbin; do while read -r a; do [ -e "/$d/$a" ] && echo "$d/$a"; done < $C/applets; done; } | sort -u | while read -r l; do
+    grep -Fqx "${l##*/}" $C/applets || continue
+    { [ -e "$R/$l" ] || [ -L "$R/$l" ]; } && continue
+    up=$(printf %s "$l" | awk -F/ '{ for (i = 1; i < NF; i++) printf "../" }')
+    mkdir -p "$R/${l%/*}" && ln -s "${up}bin/busybox" "$R/$l"
+  done
+  # files the kernel's /proc and /sys lack (the root is looked in first): a mount table that
+  # lists sysfs, empty sysfs class dirs, the forwarding switches network tools read
+  mkdir -p "$R/proc/sys/net/ipv4" "$R/proc/sys/net/ipv6/conf/all" "$R/sys/block" "$R/sys/class" "$R/sys/devices"
+  printf '/dev/root / ext4 rw 0 0\nproc /proc proc rw 0 0\nsysfs /sys sysfs rw 0 0\ndevtmpfs /dev devtmpfs rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n' > "$R/proc/mounts"
+  echo 1 > "$R/proc/sys/net/ipv4/ip_forward"
+  echo 0 > "$R/proc/sys/net/ipv6/conf/all/forwarding"
+fi
+
+# a language module (py3-x, perl-x, lua-x, ruby-x) loads in Alpine's x86-64 interpreter only
+for p in "$@"; do
+  case "$p" in
+    py3-*) i=python3;; perl-*) i=perl;; ruby-*) i=ruby;; lua-*|lua5.*) i=lua5.4;; *) continue;;
+  esac
+  echo "  $p is a module for Alpine's x86-64 $i: run it with $R/usr/bin/$i (walios' own $i cannot load it)"
 done
+exit 0

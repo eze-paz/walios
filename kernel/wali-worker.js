@@ -6422,6 +6422,10 @@ class Process {
     else if ((dirfd | 0) === -100) p = norm(s, this.cwd.p);
     else { const h = this.fds.get(dirfd); p = norm(s, h && h.path && (dirs.has(h.path) || (h.fuse && h.fuse.dir)) ? h.path : this.cwd.p); }
     if (bindLive) p = bindXlate(p);
+    // /dev/fd is Linux's symlink to /proc/self/fd: bash's process substitution hands the
+    // command /dev/fd/63 (bats: `done < <(...)`), and `cat /dev/fd/0` is an old idiom. It
+    // did not exist (ENOENT).
+    if (p === '/dev/fd' || p.startsWith('/dev/fd/')) p = '/proc/self' + p.slice(4);
     // A trailing slash names the DIRECTORY, so a final symlink is followed even by lstat
     // (POSIX path resolution): `stat link/`, `ls -ld link/` see the directory.
     if (s.length > 1 && s.endsWith('/')) return this.follow(p);
@@ -6827,6 +6831,12 @@ class Process {
       return err(E.NXIO); }
     { const m = path2.match(/^\/dev\/pts\/(\d+)$/); if (m) { const id = +m[1]; if (!ptys.has(id)) return err(E.NOENT); ptys.get(id).fg = this; const g = this.allocFd(); this.fds.set(g, { pty: id, master: false, cloexec: ce }); return BigInt(g); } }
     if (isProcPath(path2)) {      // read-only, generated now (see procNode)
+      // /proc/self/fd/N of a pipe or socket (process substitution's /dev/fd/63): Linux opens the
+      // same pipe again; here, a dup of it (a pipe has no offset to keep apart). A file or a
+      // device still opens anew by its path, below.
+      { const m = path2.match(/^\/proc\/(?:self|thread-self|(\d+))\/fd\/(\d+)$/);
+        if (m && (!m[1] || +m[1] === this.pid)) { const src = this.fds.get(+m[2]);
+          if (src && !procFdTarget(src).startsWith('/')) { const g = this.allocFd(); this.fds.set(g, { ...src, cloexec: ce }); this.bumpFifo(src); return BigInt(g); } } }
       const n = procNode(this, path2, true);
       if (!n) return err((flags & O_CREAT) ? E.ACCES : E.NOENT);
       if (n.kind === 'redirect') return this.openAt(n.path, flags, mode);
