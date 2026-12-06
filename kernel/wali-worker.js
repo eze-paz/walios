@@ -897,7 +897,18 @@ function dskCompactShared(oth, on) {
 // readable (their extents point into the old image file, which the next compaction empties).
 function dskPinOpen() {
   if (!dskLazy()) return;
-  for (const p of procs.values()) for (const h of p.fds.values()) { const f = h && h.file; if (f && f.lzOut) { dskLzIn(f); dskLzDrop(f); } }
+  for (const p of procs.values()) for (const h of p.fds.values()) { const f = h && h.file; if (!f) continue; if (f.lzOut) dskLzIn(f); if (f.lz) dskLzDrop(f); }
+}
+// Files under the mount that a process holds open (path -> object). A reload rebuilds the tree
+// with new objects; these are put back at their paths instead (dskReplay), so a write through the
+// descriptor after the reload lands in the file the tree and the image know, not in an orphan.
+function dskHeldOpen() {
+  const objs = new Set();
+  for (const pr of procs.values()) for (const h of pr.fds.values()) { const f = h && h.file; if (f) objs.add(f); }
+  if (!objs.size) return null;
+  const m = new Map();
+  for (const [p, f] of files) if (f && objs.has(f) && dskUnder(p) && f.sym === undefined && !f.fnode && !f.dev && !f.sock && f.br === undefined) m.set(p, f);
+  return m.size ? m : null;
 }
 // Files whose bytes still come from the image but that the image no longer lists here: moved or
 // hard-linked out of the mount (a rename within the RAM filesystem keeps the object and its
@@ -1092,7 +1103,12 @@ function dskReplay(u8, from, to, mine, base, dm, trust, seen) {
       if (seen && isF && !mine) seen.set(ip, { x, data, k, m });   // another kernel's whole-file write (dskConflicts): extents, or the bytes (no shared handles)
       const mk = () => { if (x) { const f = {}; dskLzOut(f, x, k); return f; } return isF ? { data, size: data.length } : { data: new Uint8Array(0), size: 0, sym }; };
       if (p === null) { const f = mk(); setF(f, m); H.set(ip, { k: isF ? 'f' : 's', f }); continue; }
-      const old = files.get(p);
+      let old = files.get(p);
+      if (!old && isF && dsk.reseat && dsk.reseat.has(p)) {   // a reload: the object a descriptor holds, back at its path
+        old = dsk.reseat.get(p); dsk.reseat.delete(p);
+        if (dirs.has(p)) dskRmTree(p);
+        dskPlace(p); files.set(p, old);
+      }
       if (old && isF && old.sym === undefined && !old.fnode && !old.dev && !old.sock && old.br === undefined) {
         // in place: a descriptor open on this file sees the new bytes
         old.dv = (old.dv | 0) + 1;
@@ -1319,11 +1335,13 @@ function dskPass(why, scan) {
       dsk.end = DSK_HDR;
     } else if (!dsk.loaded || gen !== dsk.gen) {   // first load, or another kernel compacted: the whole image
       dskIw = null;
-      if (dsk.loaded) { dskPinStray(); for (const n of [...(dirs.get(dsk.mount) || [])]) { const c = dsk.under + n; if (!dskSkip(c)) dskRmTree(c); } dsk.hidden.clear(); }
+      if (dsk.loaded) { dskPinStray(); dsk.reseat = dskHeldOpen(); for (const n of [...(dirs.get(dsk.mount) || [])]) { const c = dsk.under + n; if (!dskSkip(c)) dskRmTree(c); } dsk.hidden.clear(); }
       const size = act.getSize(); readB = size; dskLzN = actName;
       let at, n;
-      if (dskLazy()) ({ at, n } = dskReplayH(act, DSK_HDR, size, dskVend(act)));
-      else { const u8 = new Uint8Array(size); act.read(u8, { at: 0 }); ({ at, n } = dskReplay(u8, DSK_HDR, size)); }
+      try {
+        if (dskLazy()) ({ at, n } = dskReplayH(act, DSK_HDR, size, dskVend(act)));
+        else { const u8 = new Uint8Array(size); act.read(u8, { at: 0 }); ({ at, n } = dskReplay(u8, DSK_HDR, size)); }
+      } finally { dsk.reseat = null; }   // (one not in the image any more: gone, as a file unlinked while open)
       theirs = n || 1;   // a reload always rescans
       if (at < size) { st.torn += size - at; act.truncate(at); act.flush(); dskVendCut(act, at); post(`[host] disk image: dropped a torn tail (${size - at} bytes)\n`, 2); }
       dsk.end = at;
