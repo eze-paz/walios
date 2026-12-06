@@ -5,7 +5,7 @@
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
     "shards": 12,
-    "note": "e2e: main after the farm/xfce merge + browser/ signal fix (r112 index; pylib from the CDN)",
+    "note": "A/B x86: A = main kernel/ minus the x86 merge (ea617b9: Blink binfmt, netlink, tkill), B = main kernel/ (8ffea8b)",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",
