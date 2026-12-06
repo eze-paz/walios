@@ -957,8 +957,8 @@ function dskWriter() {
     str(s) { const b = te.encode(s); W.u16(b.length); need(b.length); buf.set(b, n); n += b.length; },
     // path: this kernel's path (raw: already an image path). ch / rm: image paths this writer
     // changed / removed (the change report after a pass).
-    begin(type, path, raw) { const ip = raw ? path : dskOut(path); need(8); start = n; n += 8; W.u8(type); W.str(ip); (type === DSK_T.DEL ? W.rm : W.ch).add(ip); },
-    ch: new Set(), rm: new Set(), refused: [],
+    begin(type, path, raw) { const ip = raw ? path : dskOut(path); need(8); start = n; n += 8; W.u8(type); W.str(ip); if (type === DSK_T.DEL) W.rm.add(ip); else { W.ch.add(ip); W.kd.set(ip, type); } },
+    ch: new Set(), rm: new Set(), refused: [], kd: new Map(),   // kd: image path -> its last record's type
     end() { const len = n - start - 8; dv.setUint32(start, len, true); dv.setUint32(start + 4, dskCrc(buf, start + 8, n), true); W.count++; },
     out() { return buf.subarray(0, n); }, size() { return n; }, count: 0,
     lz: [],   // [f, offset of its bytes in out(), length, kind 0 FILE | 1 APPEND, base size]: where a pass's saved bytes land (shared mode)
@@ -1038,7 +1038,7 @@ function dskDiff(cur, saved) {
 function dskJoin(A, B) {
   if (!B || !B.size()) return A; if (!A || !A.size()) return B;
   const a = A.out(), b = B.out(), u = new Uint8Array(a.length + b.length); u.set(a); u.set(b, a.length);
-  return { out: () => u, size: () => u.length, count: A.count + B.count, ch: new Set([...A.ch, ...B.ch]), rm: new Set([...A.rm, ...B.rm]), refused: [...A.refused, ...B.refused],
+  return { out: () => u, size: () => u.length, count: A.count + B.count, ch: new Set([...A.ch, ...B.ch]), rm: new Set([...A.rm, ...B.rm]), refused: [...A.refused, ...B.refused], kd: new Map([...(A.kd || []), ...(B.kd || [])]),
     lz: [...A.lz, ...B.lz.map((e) => { const c = e.slice(); c[1] += a.length; return c; })] };
 }
 function dskHeader(h, gen, valid, vend) { const b = new Uint8Array(DSK_HDR), v = new DataView(b.buffer); v.setUint32(0, DSK_MAGIC, true); v.setUint32(4, 1, true); v.setUint32(8, gen, true); v.setUint32(12, valid ? 1 : 0, true); v.setFloat64(16, vend || 0, true); h.write(b, { at: 0 }); }
@@ -1456,10 +1456,20 @@ function dskEmitHidden(W) {   // what a chat's kernel keeps aside, as it is in t
 }
 // Tell the host what this kernel changed (workspace-relative paths): the app's file list,
 // touched-file cards and cloud sync follow the image through it, as they did the bridge's reports.
+// Files only, as the bridge reported them: a folder (its own record, or a metadata change on it:
+// any file made or deleted in it changes its mtime) is no file write. Every path is reported, in
+// messages of at most DSK_REPORT_MAX each (a clone of 10,000 files is 5 messages): a path left out
+// would have no sync ledger entry, and a later sync could take the file for an orphan.
+const DSK_REPORT_MAX = 2000;
 function dskReport(P) {
-  const rel = (ip) => dskIRel(ip), MAX = 2000;
-  const ch = [...P.ch].map(rel).filter((r) => r !== null), rm = [...P.rm].map(rel).filter((r) => r !== null);
-  try { self.postMessage({ t: 'disk-changed', ch: ch.slice(0, MAX), rm: rm.slice(0, MAX), more: ch.length > MAX || rm.length > MAX }); } catch (_) {}
+  const rel = (ip) => dskIRel(ip);
+  const isDir = (ip) => { const t = P.kd && P.kd.get(ip); if (t === DSK_T.DIR) return true; if (t !== DSK_T.META && t !== DSK_T.MOVE) return false; const kp = dskIn(ip); return kp !== null && dirs.has(kp); };
+  // a moved folder: the files now under it (each one's path changed)
+  const moved = [];
+  for (const ip of P.ch) if (P.kd && P.kd.get(ip) === DSK_T.MOVE) { const kp = dskIn(ip); if (kp !== null && dirs.has(kp)) for (const f of files.keys()) if (f.startsWith(kp + '/')) moved.push(dskOut(f)); }
+  const ch = [...new Set([...P.ch, ...moved])].filter((ip) => !isDir(ip)).map(rel).filter((r) => r !== null && r !== ''), rm = [...P.rm].map(rel).filter((r) => r !== null && r !== '');
+  for (let i = 0; i < Math.max(ch.length, rm.length); i += DSK_REPORT_MAX)
+    try { self.postMessage({ t: 'disk-changed', ch: ch.slice(i, i + DSK_REPORT_MAX), rm: rm.slice(i, i + DSK_REPORT_MAX) }); } catch (_) {}
 }
 // o.prefix: the chat's folder (its /root); o.writable: the only folders whose changes are saved;
 // o.migrate: bring the workspace's plain OPFS files into a new image ({ skip: top-level names }).
