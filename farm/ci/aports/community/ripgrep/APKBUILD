@@ -18,7 +18,7 @@ build() {
 }
 
 package() {
-	install -Dm755 target/wasm32-wali-linux-musl/release/rg "$pkgdir"/usr/bin/rg
+	install -Dm755 target/wasm32-wali-linux-musl/release/rg.wasm "$pkgdir"/usr/bin/rg
 }
 
 sha512sums="

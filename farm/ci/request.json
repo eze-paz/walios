@@ -1,1 +1,1 @@
-{"pkgs":"ripgrep fd","max":2,"chunk":2,"publish":true,"note":"R113e canary (empty libunwind.a for rg, fd without clap wrap_help)"}
+{"pkgs":"ripgrep fd","max":2,"chunk":2,"publish":true,"note":"R113f canary (install the .wasm the wasm target writes)"}
