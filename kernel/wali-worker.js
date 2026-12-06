@@ -908,6 +908,9 @@ function dskHeldOpen() {
   if (!objs.size) return null;
   const m = new Map();
   for (const [p, f] of files) if (f && objs.has(f) && dskUnder(p) && f.sym === undefined && !f.fnode && !f.dev && !f.sock && f.br === undefined) m.set(p, f);
+  // renamed since the last pass: the image still lists it at its old path (then this kernel's MOVE
+  // moves it), unless something else is at that path now
+  for (const [p, e] of dsk.saved) if (e.k === 'f' && objs.has(e.f) && !m.has(p) && !files.has(p) && e.f.br === undefined && !e.f.dev && !e.f.sock && !e.f.fnode) m.set(p, e.f);
   return m.size ? m : null;
 }
 // Files whose bytes still come from the image but that the image no longer lists here: moved or
@@ -1032,6 +1035,12 @@ function dskDiff(cur, saved) {
   }
   return W;
 }
+function dskJoin(A, B) {
+  if (!B || !B.size()) return A; if (!A || !A.size()) return B;
+  const a = A.out(), b = B.out(), u = new Uint8Array(a.length + b.length); u.set(a); u.set(b, a.length);
+  return { out: () => u, size: () => u.length, count: A.count + B.count, ch: new Set([...A.ch, ...B.ch]), rm: new Set([...A.rm, ...B.rm]), refused: [...A.refused, ...B.refused],
+    lz: [...A.lz, ...B.lz.map((e) => { const c = e.slice(); c[1] += a.length; return c; })] };
+}
 function dskHeader(h, gen, valid, vend) { const b = new Uint8Array(DSK_HDR), v = new DataView(b.buffer); v.setUint32(0, DSK_MAGIC, true); v.setUint32(4, 1, true); v.setUint32(8, gen, true); v.setUint32(12, valid ? 1 : 0, true); v.setFloat64(16, vend || 0, true); h.write(b, { at: 0 }); }
 // The verified end (header bytes 16-23): every record before it was flushed, then checked, before
 // this was written; a replay skips their CRCs (and, for a file record bigger than the window,
@@ -1088,6 +1097,7 @@ function dskReplay(u8, from, to, mine, base, dm, trust, seen) {
     const rdMeta = () => { const m = { mode: dv.getUint32(q, true), uid: dv.getUint32(q + 4, true), gid: dv.getUint32(q + 8, true), mtime: dv.getFloat64(q + 12, true), ctime: dv.getFloat64(q + 20, true), atime: dv.getFloat64(q + 28, true), flags: dv.getUint32(q + 36, true) }; q += 40; return m; };
     const setF = (f, m) => { f.mode = m.mode; f.uid = m.uid; f.gid = m.gid; f.mtimeMs = m.mtime; f.ctimeMs = m.ctime; f.atimeMs = m.atime; if (m.flags) f.flags = m.flags; else delete f.flags; };
     at += 8 + len; n++;
+    if (dsk.failAt && --dsk.failAt === 0) throw new Error('test: the reload failed midway');
     if (!under(ip)) continue;   // never outside the mount
     const p = dskIn(ip), H = dsk.hidden;   // p null: outside this kernel's folder (kept aside in H)
     if (p !== null && dskSkip(p)) continue;   // never into the bridge mount
@@ -1314,11 +1324,16 @@ function dskPass(why, scan) {
     let act = hs.ha, oth = hs.hb, actName = 'a.img', gen = ga;
     if (gb > ga) { act = hs.hb; oth = hs.ha; actName = 'b.img'; gen = gb; }
     // 1. this kernel's changes since its last pass
-    const dirty = dskDirty !== dsk.lastDirty, doScan = dsk.loaded && (scan === 'always' || dirty || dsk.verify);
+    // A reload that failed midway (dsk.reload) left a half-built tree: a diff against the saved
+    // state would delete from the image everything not rebuilt yet. Then the changes are the failed
+    // pass's (dsk.reload.P) and those made since, against the half tree as it was left (.half);
+    // the reload is done again with the files held open then (.held).
+    const retry = !!dsk.reload;
+    const dirty = dskDirty !== dsk.lastDirty, doScan = dsk.loaded && (retry || scan === 'always' || dirty || dsk.verify);
     const cur0 = doScan ? dskScan() : null;
-    const P = cur0 ? dskDiff(cur0, dsk.saved) : null;
+    const P = retry ? dskJoin(dsk.reload.P, cur0 && dsk.reload.half ? dskDiff(cur0, dsk.reload.half) : null) : cur0 ? dskDiff(cur0, dsk.saved) : null;
     const t1 = performance.now();
-    if (P && !dirty && scan !== 'always' && P.size()) { st.missed++; st.lastMissed = why + ': ' + P.count + ' rec'; post('[host] disk image MISSED ' + st.lastMissed + '\n', 2); }   // verify mode: a change the mutation count did not see
+    if (P && !retry && !dirty && scan !== 'always' && P.size()) { st.missed++; st.lastMissed = why + ': ' + P.count + ' rec'; post('[host] disk image MISSED ' + st.lastMissed + '\n', 2); }   // verify mode: a change the mutation count did not see
     // 2. other kernels' changes
     let theirs = 0, readB = 0;
     if (!gen && dsk.loaded && dsk.gen) {
@@ -1333,15 +1348,22 @@ function dskPass(why, scan) {
       act = hs.ha; oth = hs.hb; actName = 'a.img';
       act.truncate(0); dskHeader(act, 1, true); act.flush(); gen = 1;
       dsk.end = DSK_HDR;
-    } else if (!dsk.loaded || gen !== dsk.gen) {   // first load, or another kernel compacted: the whole image
+    } else if (!dsk.loaded || gen !== dsk.gen || retry) {   // first load, another kernel compacted, or a failed reload: the whole image
       dskIw = null;
-      if (dsk.loaded) { dskPinStray(); dsk.reseat = dskHeldOpen(); for (const n of [...(dirs.get(dsk.mount) || [])]) { const c = dsk.under + n; if (!dskSkip(c)) dskRmTree(c); } dsk.hidden.clear(); }
+      dsk.failAt = self.__dskFailReload | 0; self.__dskFailReload = 0;
+      if (dsk.loaded) {
+        dskPinStray();
+        let held = dskHeldOpen();
+        if (retry && dsk.reload.held) { held = held || new Map(); for (const [p, f] of dsk.reload.held) if (!held.has(p)) held.set(p, f); }
+        dsk.reseat = held; dsk.reload = { P, held, half: null };   // cleared once this pass has written
+        for (const n of [...(dirs.get(dsk.mount) || [])]) { const c = dsk.under + n; if (!dskSkip(c)) dskRmTree(c); } dsk.hidden.clear();
+      }
       const size = act.getSize(); readB = size; dskLzN = actName;
       let at, n;
       try {
         if (dskLazy()) ({ at, n } = dskReplayH(act, DSK_HDR, size, dskVend(act)));
         else { const u8 = new Uint8Array(size); act.read(u8, { at: 0 }); ({ at, n } = dskReplay(u8, DSK_HDR, size)); }
-      } finally { dsk.reseat = null; }   // (one not in the image any more: gone, as a file unlinked while open)
+      } finally { dsk.failAt = 0; }
       theirs = n || 1;   // a reload always rescans
       if (at < size) { st.torn += size - at; act.truncate(at); act.flush(); dskVendCut(act, at); post(`[host] disk image: dropped a torn tail (${size - at} bytes)\n`, 2); }
       dsk.end = at;
@@ -1376,11 +1398,15 @@ function dskPass(why, scan) {
       if (dskLazy()) dskRepoint(P.lz, dsk.end, actName);
       dsk.end += recs.length; wrote = recs.length; st.records += P.count;
     }
+    // (a held file the image and this kernel's records no longer have: gone, as one unlinked while open)
+    const reHeld = retry && dsk.reload && dsk.reload.held ? new Set(dsk.reload.held.values()) : null;
+    dsk.reseat = null; dsk.reload = null;
     // The saved state is now the RAM tree: this pass's scan if nothing of theirs came in, else a
     // fresh one. (No local mutation can be pending unscanned here: a pass scans whenever the
     // mutation count moved, and the mount pass runs before anything exists.)
     const saved0 = dsk.saved;
     if (theirs || !dsk.loaded) dsk.saved = dskScan(); else if (cur0) dsk.saved = cur0;
+    if (reHeld) for (const [p, e] of [...dsk.saved]) if (e.k === 'f' && reHeld.has(e.f)) dsk.saved.delete(p);   // after a failed reload: written whole by the next pass (a write between the two passes)
     if (P && P.refused.length) {   // refused changes stay out of the saved state (it is the image's state)
       for (const p of P.refused) { if (saved0.has(p)) dsk.saved.set(p, saved0.get(p)); else dsk.saved.delete(p); }
       const fresh = P.refused.filter((p) => !dsk.refusedSeen.has(p)); for (const p of fresh) dsk.refusedSeen.add(p);
@@ -1414,6 +1440,8 @@ function dskPass(why, scan) {
   } catch (e) {
     st.errors++; st.lastErr = String(e && e.message || e);
     post('[host] disk image ' + why + ' failed: ' + st.lastErr + '\n', 2);
+    dsk.reseat = null; dsk.failAt = 0;
+    if (dsk.reload && !dsk.reload.half) { try { dsk.reload.half = dskScan(); } catch (_) {} }   // the tree as the failed reload left it
     dskRelease(true);   // reopen on the next pass
     return 5;
   }
@@ -10808,6 +10836,7 @@ self.onmessage = async (ev) => {
       }
       post((opfsSab || opfsPort) ? `[host] OPFS lazily mounted at ${opfsMount}${opfsPort ? ' (message bridge)' : ''}\n` : `[host] OPFS requested but no opfs bridge; ${opfsMount} is RAM-only\n`, 2);
     }
+    if (m.diskFailReload) self.__dskFailReload = m.diskFailReload | 0;   // tests: the next reload throws after this many records (a read failing midway)
     if (m.diskVerify) { self.__dskVerify = true; if (dsk) dsk.verify = true; }   // tests: scan every pass, count changes the mutation count missed
     if (m.disk) { if (!dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate, as: m.diskAs, cache: m.diskCache, share: m.diskShare, blob: m.diskBlob }); else await dskSync('run-start'); }   // /root in a disk image
     if (m.disk && dsk && dsk.dead) {   // never a RAM-only /root that silently loses what is written
