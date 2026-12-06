@@ -351,7 +351,6 @@ async function loadTar(url, prefix, onPath) {
   if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
   const ds = new DecompressionStream('gzip');
   installTar(new Uint8Array(await new Response(resp.body.pipeThrough(ds)).arrayBuffer()), prefix, onPath);
-  mountedTars.set(url, prefix);
 }
 // Split out of loadTar so a bundle that arrived by another route can be installed too. (The
 // guest is parked in Atomics.wait ON THIS THREAD, so this thread can no longer run its own
@@ -3109,7 +3108,7 @@ const modBytes = new Map();   // key -> wasm bytes compiled (stats: /proc/walios
 // it every time; with four it waits 0, and the command got 8-25% faster in paired runs).
 // A module with a big initial memory (clang) gets none: an idle spare would pin it.
 const LOWMEM = /iP(hone|od|ad)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); // iOS: jetsam kills the tab on big wasm footprints
-const STATELESS = LOWMEM;   // iPhone stateless mode (2026-11-29, user-approved): every command boots cold - no VM or python snapshots are saved, restored or built, so an OOM can never poison the next boot
+const STATELESS = LOWMEM;   // iPhone stateless mode (2026-11-29, user-approved): every command boots cold - no VM snapshot is saved or restored, so an OOM can never poison the next boot
 const SPARE_POOL = (lim, key) => (LOWMEM ? 0 : (key && HYBRID && !INPROC && modIrq.has(key)) ? 1 : (!lim || lim.initial <= 160 ? 4 : 1));   // 160 pages = 10MB; iOS: no spare pool
 const SPARE_MAX_PAGES = 512;
 const spares = new Map();          // modKey -> [{ w, ctl, bulk, memory, ready, settle }]
@@ -3137,7 +3136,7 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('wali-proc-worker.js?v=tfork8');
+      const w = new Worker('wali-proc-worker.js?v=tfork9');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
@@ -3230,7 +3229,6 @@ function memStatText() {
   let pb = 0; for (const v of pristineSnap.values()) pb += v.byteLength || v.length || 0;
   let sn = 0, sb = 0; for (const q of spares.values()) for (const sp of q) { sn++; try { sb += sp.memory ? sp.memory.buffer.byteLength : 0; } catch (_) {} }
   let rn = 0; for (const q of recycled.values()) rn += q.length;
-  let yb = 0; for (const v of pySnaps.values()) yb += v.len || 0;
   let pm = 0; for (const P of procs.values()) { try { pm += P.memory ? P.memory.buffer.byteLength : 0; } catch (_) {} }
   return `files ${fn} ${MB(fb)}
 cz ${zn} ${MB(zb)} out ${zo} ins ${czIns} ${czInMs.toFixed(0)}ms
@@ -3241,7 +3239,6 @@ hyb_bytes ${hybBytes.size} ${MB(hybBytesTotal)}
 pristine ${pristineSnap.size} ${MB(pb)}
 spares ${sn} ${MB(sb)}
 recycled ${rn} ${MB(recycleBytes)}
-pysnaps ${pySnaps.size} ${MB(yb)}
 procs ${procs.size} ${MB(pm)}
 `;
 }
@@ -5392,7 +5389,6 @@ async function fuseGetdents(ctx, h, a) {
 }
 // unlink / rmdir on a resolved path (the bodies of the syscalls; unlinkat shares them).
 function unlinkPath(S, p) {
-  pyTreeTouch(p);
   if (isProcPath(p)) return err(E.ACCES);
   // Linux: unlink() of a directory is EISDIR, not ENOENT (Python's os.remove, Git's
   // remove-or-rmdir fallbacks all branch on it).
@@ -5442,7 +5438,6 @@ function unlinkPath(S, p) {
 }
 const ORPHAN_MAX = 256 << 20;
 function rmdirPath(S, p) {
-  pyTreeTouch(p);
   if (isProcPath(p)) return err(E.ACCES);
   opfsFault(p); if (!dirs.has(p) && !files.has(p)) return err(E.NOENT);
   { const pe = mayDeleteIn(S, parentOf(p), nodeAt(p)); if (pe) return err(pe); }
@@ -6647,7 +6642,7 @@ class Process {
       // run after this returns, on a promising stack of their own (the __wali_dlopen import).
       if (inst.exports.__wasm_call_ctors) { if (this._inproc) (this._ctorsQ = this._ctorsQ || []).push(inst.exports.__wasm_call_ctors); else inst.exports.__wasm_call_ctors(); }
       this.refresh();
-      { const gf = {}; for (const k in gotFunc) gf[k] = gotFunc[k].value;   // for a python snapshot (pySnapCapture)
+      { const gf = {}; for (const k in gotFunc) gf[k] = gotFunc[k].value;   // side modules a thread re-links (dl-state)
         (this.dlRecs = this.dlRecs || []).push({ mod, memBase, memSize: info.memsize || 0, tableBase, tlsBase, tlsSize, gotFunc: gf }); }
       this.dlHandles.push({ inst, symCache: new Map() });
       return this.dlHandles.length - 1;
@@ -6672,13 +6667,12 @@ class Process {
     const idx = this.funcIdx(fn, { h: handle, name: sym }); h.symCache.set(sym, idx); return idx;
   }
   // Install a funcref into the shared table, return its index (dlsym / GOT.func). `desc` says
-  // which export it is, so a python snapshot can refill the slot; a slot of unknown origin
-  // makes the process unsnapshotable.
+  // which export it is, so a thread can refill the slot (dl-state).
   funcIdx(fn, desc) {
     if (typeof fn !== 'function') return 0;
     const table = this.inst.exports.__indirect_function_table;
     const idx = table.length; table.grow(1); table.set(idx, fn);
-    if (desc) (this.tableLog = this.tableLog || new Map()).set(idx, desc); else this.snapUnsafe = this.snapUnsafe || 'table slot of unknown origin';
+    if (desc) (this.tableLog = this.tableLog || new Map()).set(idx, desc);
     return idx;
   }
   putStat(p, o) {
@@ -6731,7 +6725,6 @@ class Process {
   statPath(path2, sp, followLinks = true) {
     if (path2 === '/proc/self/exe') { this.putStat(sp, { size: 1, mode: 0o100755 }); return 0n; }
     if (path2 === '/dev/hostcall') { this.putStat(sp, { size: 0, mode: 0o020666 }); return 0n; }   // so `[ -e /dev/hostcall ]` and os.path.exists() say yes
-    if (path2 === '/dev/walios-snapshot') { this.putStat(sp, { size: 0, mode: 0o020222 }); return 0n; }
     if (path2 === '/dev/fuse') { this.putStat(sp, { size: 0, mode: 0o020666, rdev: (10 << 8) | 229 }); return 0n; }
     { const com = serialDevOf(path2); if (com) { if (!serialHas(com)) return err(E.NOENT); this.putStat(sp, { size: 0, mode: 0o020660 }); return 0n; } }
     if (isProcPath(path2)) {
@@ -6755,7 +6748,6 @@ class Process {
   openAt(path2, flags, mode) {
     const O_CREAT = 0o100, O_TRUNC = 0o1000, O_APPEND = 0o2000, O_DIRECTORY = 0o200000, O_EXCL = 0o200;
     const ce = !!(flags & 0o2000000); // O_CLOEXEC: dropped from the fd table at execve
-    if ((flags & 3) || (flags & (O_CREAT | O_TRUNC))) pyTreeTouch(path2);
     if (path2 === '/proc/self/exe') { const g = this.allocFd(); this.fds.set(g, { exe: true, cloexec: ce }); return BigInt(g); }
     opfsFault(path2);
     // O_NONBLOCK honoured: vte opens the master non-blocking and reads it from GTK's main loop
@@ -6800,8 +6792,6 @@ class Process {
     // pipe and waited for a reply on stdin that went to the shell. Each open() is an
     // independent channel; write one request per line, read one reply line back.
     if (path2 === '/dev/hostcall') { const g = this.allocFd(); this.fds.set(g, { hostcall: { inbuf: '', chunks: [], waiters: [] }, cloexec: ce }); return BigInt(g); }
-    // A snapshot builder writes here to be copied (see pySnapCapture).
-    if (path2 === '/dev/walios-snapshot') { const g = this.allocFd(); this.fds.set(g, { snapdev: true, cloexec: ce }); return BigInt(g); }
     if (path2 === '/dev/urandom' || path2 === '/dev/random' || path2 === '/dev/hwrng') { const g = this.allocFd(); this.fds.set(g, { devrandom: true, cloexec: ce }); return BigInt(g); }
     // /dev/tty = the process's CONTROLLING terminal. ssh (and sudo, passwd, git) read
     // prompts here, NOT from stdin â€” so without this an unknown-host "yes/no" or a
@@ -6987,7 +6977,6 @@ class Process {
           h.tfd.count += v; if (v) { const w = h.tfd.waiters; h.tfd.waiters = []; for (const f of w) f('ev'); }
           return 8n; }
         if (h.std !== undefined) { const sfd = h.std === 0 ? 1 : h.std; post(stdDec(sfd).decode(S.u8.slice(a[1], a[1] + a[2]), { stream: true }), sfd); return BigInt(a[2]); }
-        if (h.snapdev) { const why = pySnapCapture(S, a[0], td.decode(S.u8.slice(a[1], a[1] + a[2]))); if (why) { if (pySnapDebug(S)) post('[snapshot] refused: ' + why + '\n', 2); return err(E.INVAL); } return BigInt(a[2]); }
         if (h.fifo) { if (fifoNoReader(h.fifo)) { postSignal(S, SIG.PIPE); return err(E.PIPE); } // no reader will ever come back: SIGPIPE (dfl kills) + EPIPE
           // POSIX: a 0-length write to a pipe transfers nothing and has no effect.
           // Pushing an empty chunk woke the reader, which read 0 bytes and took it
@@ -7230,7 +7219,7 @@ class Process {
         const pb = name === 'rename' ? S.atPath(-100, rb) : S.atPath(a[2], rb);
         const rflags = name === 'renameat2' ? (a[4] | 0) : 0;   // RENAME_NOREPLACE 1 (RENAME_EXCHANGE 2: not supported)
         if (rflags & ~1) return err(E.INVAL);
-        opfsFault(pa); opfsFault(pb); pyTreeTouch(pa); pyTreeTouch(pb);
+        opfsFault(pa); opfsFault(pb);
         linkFlushPath(pa); linkFlushPath(pb);   // pending link() copies (see pendingLinks)
         // Linux's checks, in its order: the source exists, the target's directory exists; a
         // source that is an ancestor of the target is EINVAL, a target that is an ancestor of
@@ -8991,7 +8980,7 @@ class Process {
   async _bootProcWorker(mod, plan, bulk, spare, st, recw) {
     this._bulk = bulk;
     const ctl = spare ? spare.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block (offerRecycled keeps none)
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork8');
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork9');
     this.procWorker = w;
     // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
     // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
@@ -9006,16 +8995,14 @@ class Process {
     w.onmessage = (ev) => {
       const m = ev.data;
       if (m.t === 'ready') { this._procReady(m); return; }
-      if (m.t === 'snap-dl') { pySnapLoaderLog(this, m); return; }
       if (m.t === 'dl-state') { this.dlState = m; return; }   // its side modules, for the threads it starts (threadSpawn)
-      if (m.t === 'restored' || m.t === 'restore-failed') { if (this._restoreAck) this._restoreAck(m); return; }
       if (m.t === 'warn') { post('[host] ' + m.s + '\n', 2); return; }
       if (m.t === 'trap') { st.trap = true; post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
       if (m.t === 'node-thread') { this.nodeThreadRoute(m, this.pid); return; }
       if (m.t === 'exit') { st.exit = m.code; st.dl = m.dl; st.exitSelf = true; if (st.onExit) st.onExit(); }   // the guest itself said it is done: its worker is idle
     };
     if (NODE_STUB_RE.test(this.modKey)) this._nodeMain = w;
-    w.onerror = (ev) => { if (this._restoreAck) { this._restoreAck({ t: 'restore-failed', error: 'worker failed: ' + (ev.message || ev) }); return; }   // (before the guest ran: start cold)
+    w.onerror = (ev) => {
                           post(`[host] process worker for pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           if (st.exit === null) st.exit = 139; Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
     if (!spare && !recw) w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory });
@@ -9024,8 +9011,6 @@ class Process {
   }
 
   async runInWorker(opts) {
-    // A python3 that can start from a snapshot (decided before anything is built for it).
-    const pick = opts ? null : await pySnapPick(this).catch((e) => { if (pySnapDebug(this)) post('[snapshot] cold: ' + ((e && e.message) || e) + '\n', 2); return null; });
     procCount++;
     const mod = modCache.get(this.modKey);
     if (!mod) { post(`[host] no module for ${this.modKey}\n`, 2); return 127; }
@@ -9153,41 +9138,11 @@ class Process {
       forkCopyPages(dst8, src, hw, deadBelow(this.modKey, opts.sp));
       if (opts.onForkReady) opts.onForkReady();
       w.postMessage({ t: 'rewind', asyncifyBuf: opts.asyncifyBuf, sp: opts.sp, tls: opts.tls, thread: opts.thread || null });
-    } else if (pick) {
-      // Start from a Python snapshot (see pySnapPick): the guest half in the worker
-      // (driveRestore in wali-proc-worker.js), then the kernel half here -- only once the
-      // worker says the copy is in place, so a failed restore leaves nothing to undo.
-      const s = pick.snap, t0 = performance.now();
-      const ack = new Promise((res) => { this._restoreAck = res; });
-      w.postMessage({ t: 'restore', snap: { mem: s.mem, len: s.len, ranges: s.ranges, dl: s.dl, table: s.table, tableLen: s.tableLen },
-                      code: pyResumeCode(this.argv, this.env),
-                      // e2e-python-snapshot.mjs: make this restore fail, to see the cold fallback work
-                      testFail: (this.env || []).includes('WALIOS_SNAPSHOT_TEST_FAIL=1') });
-      const r2 = await ack;
-      this._restoreAck = null;
-      if (r2.t !== 'restored') {
-        // Nothing of the copy ran: start this same process cold, and stop using the layer.
-        pySnaps.delete(s.layer); pySnapDead.add(s.layer);
-        self.postMessage({ t: 'py-snap-failed', layer: s.layer, why: 'restore: ' + r2.error, drop: true });
-        if (pySnapDebug(this)) post('[snapshot] restore failed, starting cold: ' + r2.error + '\n', 2);
-        try { w.terminate(); } catch (_) {}
-        this.procWorker = null; this.memory = null; this.membuf = null; this.sharedMem = null; procCount--;
-        return this.runInWorker({ cold: true });
-      }
-      this.heapBrk = s.k.heapBrk;
-      this.mmapFree = s.k.mmapFree.map((x) => ({ ...x }));
-      this.mmapLive = new Map(s.k.mmapLive);
-      for (const [sg, h] of s.k.sig) this.sig.handlers.set(sg, { ...h });
-      for (const k of s.hostcallFds || []) if (!this.fds.has(k)) { this.fds.set(k, { hostcall: { inbuf: '', chunks: [], waiters: [] }, cloexec: false }); this.nextFd = Math.max(this.nextFd, k + 1); }
-      if (pySnapDebug(this)) post(`[snapshot] '${s.layer}' (${pick.mode}): mount ${pick.mountMs.toFixed(0)}ms, restore ${(performance.now() - t0).toFixed(0)}ms ${JSON.stringify(r2.ms)}, ${(s.stat.kept / 1048576).toFixed(0)} of ${(s.len / 1048576).toFixed(0)}MB, built in ${s.stat.buildMs}ms\n`, 2);
     } else {
       w.postMessage({ t: 'run' });
     }
     const res = await this._serve(w, ctl, plan, bulk, st, true, this.pid);
     for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
-    // This run wanted a snapshot nobody had: ask for it now that it is done, so the build
-    // (if this kernel gets to do it) runs while the result is being read.
-    if (this.pySnapWant) { try { pySnapWant(this.pySnapWant); } catch (_) {} this.pySnapWant = null; }
     if (res.replaced !== undefined) return res.replaced;   // execve: the new image owns this pid; it retires itself
     this.retire();
     return res.code;
@@ -9232,7 +9187,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork8');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork9');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
@@ -9875,8 +9830,7 @@ class Process {
     }
     // libffi (walios/build/libffi): calls and closures through this instance's table, on JSPI
     // stacks of their own so a callee's syscall can still suspend.
-    if (envI) { const ffi = waliFfiImports(() => I().exports, true); for (const k of Object.keys(ffi)) if (k in envI) envI[k] = ffi[k];
-      if ('__wali_ffi_table_alloc' in envI) envI.__wali_ffi_table_alloc = (...a) => { S.snapUnsafe = S.snapUnsafe || 'libffi closure'; return ffi.__wali_ffi_table_alloc(...a); }; }
+    if (envI) { const ffi = waliFfiImports(() => I().exports, true); for (const k of Object.keys(ffi)) if (k in envI) envI[k] = ffi[k]; }
     // wali.__stackhop (farm/ci/stackhop.mjs; the worker engine's twin is wali-proc-worker.js
     // stackHop): continue a deep recursion on a fresh JSPI stack. Here the guest itself runs on
     // a promising stack and its syscalls may suspend, so the hop is a Suspending import that
@@ -9910,7 +9864,6 @@ class Process {
   }
 
   async runInProc() {
-    const pick = await pySnapPick(this).catch((e) => { if (pySnapDebug(this)) post('[snapshot] cold: ' + ((e && e.message) || e) + '\n', 2); return null; });
     procCount++;
     const mod = inprocMod(this.modKey);
     if (!mod) { post(`[host] no module for ${this.modKey}\n`, 2); this.retire(); return 127; }
@@ -9922,117 +9875,12 @@ class Process {
       if (oom && HYBRID && !INPROC && !this._hybRetried) { this._hybRetried = true; this.inst = null; procCount--; hybStats.oomW = (hybStats.oomW | 0) + 1; return this.runInWorker(); } post(`[host] pid ${this.pid} failed to start: ${s}${oom}\n`, 2); this.retire(); return oom ? 137 : 127; }
     this._inprocInit();
     let res = null;
-    if (pick) {
-      // Start from a Python snapshot (see pySnapPick). Everything before the guest runs is
-      // synchronous here; if it fails, a fresh instance starts cold and the layer is retired.
-      const t0 = performance.now();
-      let ms = null, why = '';
-      try { ms = this._restoreInProc(pick.snap); } catch (e) { why = String((e && e.message) || e); }
-      if (why) {
-        pySnaps.delete(pick.snap.layer); pySnapDead.add(pick.snap.layer);
-        self.postMessage({ t: 'py-snap-failed', layer: pick.snap.layer, why: 'restore: ' + why });   // (its own copy: nothing for the host to drop)
-        if (pySnapDebug(this)) post('[snapshot] restore failed, starting cold: ' + why + '\n', 2);
-        this.sharedMem = null; this.dlHandles = []; this.dlRecs = []; this.tableLog = new Map(); this.snapUnsafe = '';
-        try { this.inst = new WebAssembly.Instance(mod, this._makeInProcImports(mod)); }
-        catch (e) { const s = String((e && e.message) || e); const oom = oomNote(s); post(`[host] pid ${this.pid} failed to start: ${s}${oom}\n`, 2); this.retire(); return oom ? 137 : 127; }
-        this._inprocInit();
-      } else {
-        if (pySnapDebug(this)) post(`[snapshot] '${pick.snap.layer}' (${pick.mode}, in-process): mount ${pick.mountMs.toFixed(0)}ms, restore ${(performance.now() - t0).toFixed(0)}ms ${JSON.stringify(ms)}, ${(pick.snap.stat.kept / 1048576).toFixed(0)} of ${(pick.snap.len / 1048576).toFixed(0)}MB, built in ${pick.snap.stat.buildMs}ms\n`, 2);
-        res = await this._driveRestoreInProc(pyResumeCode(this.argv, this.env));
-      }
-    }
     if (!res) res = await this._driveInProc(false);
     // the main thread is done: its turn-taking threads stop at their next syscall (a parked one at once)
     if (this._ithreads && this._ithreads.size && this._dead === undefined) { this._dead = res.replaced !== undefined ? 0 : exitByte(res.code); if (this._goneRes) this._goneRes(); }
-    if (this.pySnapWant) { try { pySnapWant(this.pySnapWant); } catch (_) {} this.pySnapWant = null; }
     if (res.replaced !== undefined) return res.replaced;   // execve: the new image owns this pid; it retires itself
     this.retire();
     return res.code;
-  }
-
-  // The in-process half of a Python snapshot restore (the worker engine's is driveRestore in
-  // wali-proc-worker.js): re-link the side modules at their recorded bases, refill the table,
-  // copy the memory in, then the kernel's own state for the process. Throws before touching
-  // anything the caller cannot throw away.
-  _restoreInProc(snap) {
-    const t0 = performance.now();
-    const exp = this.inst.exports, table = exp.__indirect_function_table, mem = this.memory;
-    const initLen = mem.buffer.byteLength;
-    if (snap.len > initLen) mem.grow(Math.ceil((snap.len - initLen) / PAGE));
-    if (table.length < snap.tableLen) table.grow(snap.tableLen - table.length);
-    const Gi = (v) => new WebAssembly.Global({ value: 'i32', mutable: false }, v >>> 0);
-    const BASE = new Set(['memory', '__indirect_function_table', '__stack_pointer', '__memory_base', '__table_base']);
-    this.dlRecs = []; this.tableLog = new Map();
-    for (const r of snap.dl) {
-      const env = { memory: mem, __indirect_function_table: table, __stack_pointer: exp.__stack_pointer,
-                    __memory_base: Gi(r.memBase), __table_base: Gi(r.tableBase) };
-      const gotMem = {}, gotFunc = {};
-      let inst = null;
-      for (const im of WebAssembly.Module.imports(r.mod)) {
-        if (im.module === 'env') {
-          if (BASE.has(im.name)) continue;
-          const sym = exp[im.name];
-          env[im.name] = (sym !== undefined) ? sym : ((...a) => {
-            const own = inst && inst.exports[im.name];
-            if (typeof own === 'function') return own(...a);
-            const alt = this.dlHandles.map((h) => h.inst.exports[im.name]).find((f) => typeof f === 'function');
-            if (alt) return alt(...a);
-            throw new Error('[host] unresolved dynamic fn: ' + im.name);
-          });
-        } else if (im.module === 'GOT.mem') {
-          const sym = exp[im.name];
-          gotMem[im.name] = new WebAssembly.Global({ value: 'i32', mutable: true }, (sym && sym.value !== undefined) ? sym.value : Number(sym || 0));
-        } else if (im.module === 'GOT.func') {
-          gotFunc[im.name] = new WebAssembly.Global({ value: 'i32', mutable: true }, (r.gotFunc[im.name] || 0) >>> 0);
-        }
-      }
-      const waliProxy = new Proxy(this.wali || {}, { get: (t, n) => t[n] || (typeof n !== 'string' ? undefined : (() => { throw new Error('[host] unresolved wali import from side module: ' + n); })) });
-      inst = new WebAssembly.Instance(r.mod, { env, wali: waliProxy, 'GOT.mem': gotMem, 'GOT.func': gotFunc });
-      for (const k in gotMem) { const e = inst.exports[k]; if (e && e.value !== undefined) gotMem[k].value = r.memBase + e.value; }
-      if (r.tlsBase >= 0 && typeof inst.exports.__wasm_init_tls === 'function') inst.exports.__wasm_init_tls(r.tlsBase);
-      this.dlHandles.push({ inst, symCache: new Map() });
-      this.dlRecs.push(r);
-    }
-    for (const [idx, d] of snap.table) {
-      const fn = d.h < 0 ? exp[d.name] : this.dlHandles[d.h].inst.exports[d.name];
-      if (typeof fn !== 'function') throw new Error('table slot ' + idx + ': no export ' + d.name);
-      table.set(idx, fn); this.tableLog.set(idx, d);
-    }
-    const tLink = performance.now() - t0;
-    if ((this.env || []).includes('WALIOS_SNAPSHOT_TEST_FAIL=1')) throw new Error('test failure (WALIOS_SNAPSHOT_TEST_FAIL)');
-    const src = new Uint8Array(snap.mem, 0, snap.len), dst = new Uint8Array(mem.buffer);
-    const put = (a, b) => { a = Math.max(0, a); b = Math.min(b, snap.len); if (b > a) dst.set(src.subarray(a, b), a); };
-    put(0, initLen);
-    for (const r of snap.dl) { put(r.memBase, r.memBase + (r.memSize || 0)); if (r.tlsBase >= 0) put(r.tlsBase, r.tlsBase + (r.tlsSize || 0)); }
-    for (const [a, b] of snap.ranges) put(a, b);
-    this.membuf = null; this.refresh();
-    this.heapBrk = snap.k.heapBrk;
-    this.mmapFree = snap.k.mmapFree.map((x) => ({ ...x }));
-    this.mmapLive = new Map(snap.k.mmapLive);
-    for (const [sg, h] of snap.k.sig) this.sig.handlers.set(sg, { ...h });
-    for (const k of snap.hostcallFds || []) if (!this.fds.has(k)) { this.fds.set(k, { hostcall: { inbuf: '', chunks: [], waiters: [] }, cloexec: false }); this.nextFd = Math.max(this.nextFd, k + 1); }
-    return { link: Math.round(tLink), copy: Math.round(performance.now() - t0 - tLink) };
-  }
-
-  // Run a restored Python: through its C API, each call on a JSPI stack of its own so the
-  // syscalls it makes can suspend. The resume code ends in sys.exit (ExitError).
-  async _driveRestoreInProc(code) {
-    const exp = this.inst.exports, P = (f) => WebAssembly.promising(f);
-    try {
-      const bytes = te.encode(code);
-      const p = await P(exp.malloc)(bytes.length + 1);
-      this.membuf = null; this.refresh(); this.u8.set(bytes, p); this.u8[p + bytes.length] = 0;
-      await P(exp.PyGILState_Ensure)();
-      const r = await P(exp.PyRun_SimpleString)(p);
-      await P(exp.exit)(r === 0 ? 0 : 1);
-      return { code: this._dead !== undefined ? this._dead : (r === 0 ? 0 : 1) };
-    } catch (e0) {
-      const e = unwrapJS(e0);
-      if (e instanceof ReplacedError) { const c = await e.task; return { replaced: exitByte(c === null ? 127 : c) }; }
-      if (e instanceof ExitError) return { code: exitByte(e.code) };
-      post(`[host] trap in pid ${this.pid} (restored python): ${(e && e.stack) || e}\n`, 2);
-      return { code: 139 };
-    }
   }
 
   // Run the guest until it exits, building a fork child at every Asyncify unwind.
@@ -10598,422 +10446,6 @@ function spawnFdTable(parentFds, spec) {
   return out;
 }
 
-// ---- Python snapshots --------------------------------------------------------------------
-// python3 is slow to START here: booting the interpreter is ~0.4s, and importing the packages
-// people actually use costs seconds (prod binary, 2026-11-08: requests 2.6s, openpyxl 4.1s,
-// pandas 6-7s, the eight most used together 10-12s). A snapshot is a python3 that has already
-// imported them, copied at that moment. A later `python3 -c CODE`, `python3 SCRIPT` or
-// `python3 - <<EOF` whose source imports one of those packages starts as a copy of it.
-//
-// An accelerator only. Every run it does not cover starts cold, exactly as before: the
-// in-process (JSPI) engine, interpreter flags, -m, a program that imports none of the
-// packages, a layer not built yet, a different PYTHON*/package environment, a failed restore.
-//
-//   layers   the HOST names them (run message `pySnap`), smallest first, each a superset of
-//            the one before: e.g. office (requests, openpyxl, pypdf, docx, PIL, reportlab),
-//            then data (office + pandas, numpy). A run uses the smallest one covering its
-//            imports, so a docx script does not pay pandas' memory.
-//   build    the first run that needs a layer starts cold; when it exits the kernel asks the
-//            host for the layer ('py-snap-need'), and the host either hands over one another
-//            kernel built or lets this one build it ('py-snap-build'): a hidden python3
-//            (pySnapBuild, its own pid range, immune to killall/stopall) imports the layer and
-//            writes /dev/walios-snapshot. It runs while the model reads the result.
-//   capture  that write copies the process's memory (non-zero pages only) and the kernel's
-//            state for it (brk, mmap lists, signal dispositions, /dev/hostcall fds, the bundles
-//            mounted so far); the process's worker then sends what only it knows: its side
-//            modules (numpy, lxml, PIL, ...) with their memory/table/TLS bases and every
-//            function-table slot it filled (wali-proc-worker.js sendSnapLog).
-//   share    a finished snapshot goes to the host, which gives it to every kernel of the tab.
-//            Nothing is copied: the memory is a SharedArrayBuffer and the side modules are
-//            compiled modules. The host drops them when the tab's last kernel goes.
-//   restore  the bundles the snapshot had mounted are mounted here first; the worker re-links
-//            the side modules at their recorded bases, copies the memory in and runs the
-//            program through Python's C API (driveRestore, pyResumeCode). If anything before
-//            the program fails, the process starts cold instead and the layer is dropped.
-let pySnapCfg = null;              // { layers: [{ name, pkgs: ['pandas', 'PIL.Image', ...] }] }; null = off
-const pySnaps = new Map();         // layer -> ready snapshot (built here or handed over by the host)
-const pySnapCapture0 = new Map();  // pid -> snapshot being captured (waiting for its worker's 'snap-dl')
-const pySnapAsked = new Set();     // layers asked of the host, not answered yet
-const pySnapDead = new Set();      // layers that failed in this kernel: not asked for again
-let pySnapNextPid = 1 << 20;       // builders' pids: a run resets nextPid, and a builder outlives runs
-const mountedTars = new Map();     // url -> prefix: every bundle this kernel has unpacked
-// Top-level module names changed in Python's import roots by something other than python's own
-// bundles: a write, delete or rename by a program, or an `apk add`ed module (the farm has its
-// own requests, lxml, urllib3, ... that land over the bundle's). A snapshot holding one of
-// them would run the OLD code where a cold start imports the new: such runs start cold, and
-// this kernel builds no snapshot that holds one. (__pycache__ writes are Python's own.)
-const pyTouched = new Set();
-const PY_TREES = ['/site-packages/_shims/', '/site-packages/', '/py/Lib/', '/ext/'];
-function pyTreeTouch(p) {
-  if (typeof p !== 'string' || p.includes('/__pycache__/')) return;
-  for (const t of PY_TREES) if (p.startsWith(t)) {
-    const name = p.slice(t.length).split('/')[0].split('.')[0].split('-')[0];
-    if (name) pyTouched.add(name);
-    return;
-  }
-}
-// Environment a package may read AT IMPORT (so a snapshot made under other values would
-// behave differently from a cold start): it must be the same as the builder's, or start cold.
-const PY_SNAP_ENV = (k) => /^(PYTHON|SANDPIE_LAZY_PKGS$|SANDPIE_HOST_RPC$|SANDPIE_ASYNCIO$|NUMPY|NPY_|OMP_|OPENBLAS|MKL_|PANDAS|MPL|MATPLOTLIB|SSL_|REQUESTS_|CURL_CA|LANG$|LC_)/.test(k);
-// What the builder's environment keeps. Never secrets or the session token: the snapshot's
-// memory is shared by every conversation of the tab.
-const PY_SNAP_BUILD_ENV = (k) => PY_SNAP_ENV(k) || /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|NO_COLOR|CONFIG_SITE|TMPDIR|TZ)$/.test(k);
-const envMap = (env) => { const o = {}; for (const kv of env || []) { const i = kv.indexOf('='); if (i > 0) o[kv.slice(0, i)] = kv.slice(i + 1); } return o; };
-const pyEngine = () => (INPROC ? 'inproc' : 'worker');
-const pyIsPython = (key) => !!(pySnapCfg && key && (key === manifest.python3 || key === manifest.python));
-const pySnapDebug = (P) => STRACE || (P && (P.env || []).includes('WALIOS_SNAPSHOT_DEBUG=1'));
-const topOf = (n) => String(n).split('.')[0];
-// What a layer offers: what it asks for, plus the non-stdlib modules its snapshot turned out
-// to hold (lxml under docx, dateutil under pandas, ...).
-const pyLayerOffer = (L) => { const s = pySnaps.get(L.name); return new Set([...L.pkgs.map(topOf), ...(s ? s.mods : [])]); };
-
-// Top-level modules a program imports, read from its source. A heuristic, and allowed to be:
-// a name it misses only costs the speed-up, an extra one only picks a bigger layer.
-function pyImportsOf(src) {
-  const out = new Set();
-  const re = /^[ \t]*(?:from[ \t]+([A-Za-z_]\w*)[\w.]*[ \t]+import\b|import[ \t]+([^\n#]+))/gm;
-  for (const m of String(src).replace(/;/g, '\n').matchAll(re)) {
-    if (m[1]) { out.add(m[1]); continue; }
-    for (const part of m[2].split(',')) { const n = part.trim().split(/[\s.]/)[0]; if (/^[A-Za-z_]\w*$/.test(n)) out.add(n); }
-  }
-  return out;
-}
-// The source of `python3 SCRIPT` (its first 512KB is plenty to see the imports).
-function pyReadScript(P, path) {
-  const vp = path.startsWith('/') ? norm(path, '/') : norm(path, P.cwd.p);
-  opfsFault(vp);
-  const f = files.get(vp);
-  if (!f || f.sym !== undefined || (!f.lzOut && f.data === undefined && f.br === undefined)) return null;
-  const n = Math.min(f.size, 512 << 10);
-  const b = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, n) : f.data.subarray(0, n);
-  return td.decode(b);
-}
-// The source of `python3 -` / `python3 <<EOF`: what is in the stdin pipe, without taking it.
-// A here-document is written by the shell before (or right as) python starts, so wait a moment
-// for the writer to finish; a pipe from a long-running producer just gets what is there.
-async function pyPeekStdin(P) {
-  const h = P.fds.get(0);
-  if (!h || !h.fifo || h.end !== 'r') return null;
-  for (let i = 0; i < 60 && h.fifo.writers > 0; i++) await new Promise((r) => setTimeout(r, 5));
-  let n = 0; for (const c of h.fifo.chunks) n += c.length;
-  const all = new Uint8Array(n); let o = 0;
-  for (const c of h.fifo.chunks) { all.set(c, o); o += c.length; }
-  return td.decode(all);
-}
-
-// A synchronous VFS step that may need the file bridge: in the in-process engine a bridge call
-// that has to wait throws NeedAsync instead; wait for it and run the step again (as the
-// syscalls do).
-async function pySync(fn) {
-  for (;;) { try { return fn(); } catch (e) { if (!(e instanceof NeedAsync)) throw e; await e.promise; } }
-}
-// Which snapshot this process should start from, or null (= cold). Async: it may read the
-// script, peek stdin and mount the bundles the snapshot needs.
-async function pySnapPick(P) { if (STATELESS) return null;   // stateless: python always starts cold
-  if (!pySnapCfg || P.pySnapLayer || !pyIsPython(P.modKey)) return null;
-  const e = envMap(P.env);
-  if (e.WALIOS_NO_SNAPSHOT) return null;
-  const a = P.argv || [];
-  let src = null, mode = '';
-  if (a[1] === '-c' && a.length >= 3) { mode = 'c'; src = a[2]; }
-  else if (a[1] === '-' || (a.length === 1 && P.fds.get(0) && P.fds.get(0).fifo)) { mode = 'stdin'; src = await pyPeekStdin(P); }
-  else if (a[1] && !a[1].startsWith('-')) { mode = 'script'; src = await pySync(() => pyReadScript(P, a[1])); }
-  if (src === null) return null;
-  const layers = pySnapCfg.layers;
-  const want = pyImportsOf(src);
-  const offers = layers.map(pyLayerOffer);
-  const need = [...want].filter((n) => offers.some((o) => o.has(n)));
-  // A program that imports none of them: only a layer meant for any program ('any', the
-  // stdlib one) -- a big layer would cost it memory for nothing.
-  if (!need.length && !layers[0].any) return null;
-  // The smallest layer that has everything needed (else the biggest), and the smallest READY
-  // one from there up -- a bigger layer holds everything a smaller one does.
-  let target = need.length ? layers.findIndex((L, i) => need.every((n) => offers[i].has(n))) : 0;
-  if (target < 0) target = layers.length - 1;
-  const top = need.length ? layers.length : 1;
-  const envOk = (s) => { for (const k of new Set([...Object.keys(e), ...Object.keys(s.env)])) if (PY_SNAP_ENV(k) && e[k] !== s.env[k]) return false; return true; };
-  let snap = null;
-  let at = -1, other = false;
-  for (let i = target; i < top && !snap; i++) {
-    const s = pySnaps.get(layers[i].name);
-    if (s && s.modKey === P.modKey && s.engine === pyEngine() && envOk(s)) { snap = s; at = i; } else if (s) other = true;
-  }
-  if (snap) {
-    const changed = (snap.loaded || snap.mods).filter((n) => pyTouched.has(n));
-    if (changed.length) { if (pySnapDebug(P)) post(`[snapshot] cold: changed here since the snapshot: ${changed.join(', ')}\n`, 2); return null; }
-  }
-  // A file next to the program (or in the current directory, for -c and stdin) that has the
-  // name of a module the snapshot holds would be imported INSTEAD of it by a cold start.
-  if (snap) {
-    let dir = P.cwd.p;
-    if (mode === 'script') { const vp = a[1].startsWith('/') ? norm(a[1], '/') : norm(a[1], P.cwd.p); dir = vp.slice(0, vp.lastIndexOf('/')) || '/'; }
-    for (const n of (snap.loaded || snap.mods)) {
-      const base = (dir === '/' ? '' : dir) + '/' + n;
-      await pySync(() => { opfsFault(base + '.py'); opfsFault(base); });
-      if (files.has(base + '.py') || dirs.has(base)) {
-        if (pySnapDebug(P)) post(`[snapshot] cold: ${base} would shadow the snapshot's ${n}\n`, 2);
-        return null;
-      }
-    }
-  }
-  // The layer this run should have had is asked for when the run exits (runInWorker) --
-  // also when a bigger one served it, so the next such run costs less memory.
-  if (at !== target && !(other && !snap)) P.pySnapWant = { layer: layers[target], modKey: P.modKey, env: P.env };
-  if (!snap) {
-    if (pySnapDebug(P)) post(`[snapshot] cold: no '${layers[target].name}' snapshot yet (imports ${need.join(', ') || 'nothing heavy'})\n`, 2);
-    return null;
-  }
-  // The bundles it was built with (numpy, docs, ...) must be here too: the restored Python
-  // already believes they are mounted, and its packages read more of their files later.
-  const t0 = performance.now();
-  for (const [url, prefix] of snap.tars) if (!mountedTars.has(url)) {
-    try { await loadTar(url, prefix); } catch (err) { if (pySnapDebug(P)) post(`[snapshot] cold: bundle ${url}: ${err.message || err}\n`, 2); return null; }
-  }
-  return { snap, mode, mountMs: performance.now() - t0 };
-}
-
-// A run needed a layer nobody has: ask the host (once). It answers with a snapshot another
-// kernel built, or tells this kernel to build it.
-function pySnapWant(w) { if (STATELESS) return;   // stateless: never ask the host for a layer
-  const L = w.layer;
-  if (!pySnapCfg || pySnapDead.has(L.name) || pySnapAsked.has(L.name)) return;
-  pySnapAsked.add(L.name);
-  pySnapCfg.want = pySnapCfg.want || new Map();
-  pySnapCfg.want.set(L.name, w);
-  self.postMessage({ t: 'py-snap-need', layer: L.name, local: INPROC || undefined });   // (in-process: this kernel's own copy)
-}
-function pySnapBuild(name) { if (STATELESS) { self.postMessage({ t: 'py-snap-failed', layer: name, why: 'stateless device' }); return; }
-  const w = pySnapCfg && pySnapCfg.want && pySnapCfg.want.get(name);
-  if (!w) { self.postMessage({ t: 'py-snap-failed', layer: name, why: 'nothing to build from' }); return; }
-  const L = w.layer;
-  const code = [
-    'import os, sys, json, gc',
-    "base = {m.split('.')[0] for m in sys.modules}",
-    'ok = []',
-    'for n in ' + JSON.stringify(L.pkgs) + ':',
-    '    try:',
-    '        __import__(n)',
-    '        ok.append(n)',
-    '    except Exception:',
-    '        pass',
-    "loaded = sorted({m.split('.')[0] for m in sys.modules} - base)",
-    "mods = sorted(set(loaded) - set(sys.stdlib_module_names))",
-    // Only what the shipped bundles provide: a package installed in THIS conversation (pip,
-    // apk) is not in the other conversations the snapshot is shared with.
-    "home = ('/py/', '/ext/', '/site-packages/')",
-    "own = [n for n, m in list(sys.modules.items()) if getattr(m, '__file__', None) and not m.__file__.startswith(home)]",
-    'if own:',
-    "    sys.exit('not from the bundles: ' + ', '.join(own[:5]))",
-    // Everything imported so far lives as long as the process: keep the cyclic GC of every
-    // restored run from walking it again and again.
-    'gc.collect()',
-    'gc.freeze()',
-    "fd = os.open('/dev/walios-snapshot', os.O_WRONLY)",
-    'try:',
-    '    os.write(fd, json.dumps({"layer": ' + JSON.stringify(L.name) + ', "mods": mods, "loaded": loaded, "ok": ok}).encode())',
-    'finally:',
-    '    os.close(fd)',
-  ].join('\n');
-  const env = (w.env || []).filter((kv) => PY_SNAP_BUILD_ENV(kv.slice(0, kv.indexOf('='))));
-  const fds = new Map([[0, { devnull: true }], [1, { devnull: true }], [2, { devnull: true }]]);
-  const P = new Process(w.modKey, ['python3', '-c', code], env, fds, '/tmp');
-  procs.delete(P.pid); P.pid = pySnapNextPid++; P.pgid = P.sid = P.pid; P.ppid = 0; procs.set(P.pid, P);
-  P.pySnapLayer = L.name; P.daemon = true;
-  const t0 = P.pySnapT0 = performance.now();
-  P.run().then((rc) => setTimeout(() => {   // (its worker's 'snap-dl' may still be on the way)
-    if (pySnaps.has(L.name) && pySnaps.get(L.name).builtBy === P.pid) return;
-    pySnapCapture0.delete(P.pid);
-    pySnapDead.add(L.name);
-    self.postMessage({ t: 'py-snap-failed', layer: L.name, why: 'builder exited ' + rc + ' after ' + Math.round(performance.now() - t0) + 'ms without a snapshot' });
-  }, 1000), (err) => {
-    pySnapDead.add(L.name);
-    self.postMessage({ t: 'py-snap-failed', layer: L.name, why: String((err && err.message) || err) });
-  });
-}
-// The host handed over a snapshot (built by another kernel of the tab, or by this one).
-function pySnapAccept(s) {
-  if (!s || !s.layer) return;
-  pySnaps.set(s.layer, s);
-  pySnapAsked.delete(s.layer);
-}
-
-// The bundles a snapshot needs mounted: python's own (stdlib, extras) and the lazy package
-// bundles it pulled in -- never anything else this kernel unpacked (a conversation's saved VM
-// state, apk packages): those belong to this conversation, not to the tab.
-function pyBundlesMounted(S) {
-  const ok = new Set((lazyTars[S.modKey] || []).map((x) => x[0]));
-  try { for (const v of Object.values(JSON.parse(envMap(S.env).SANDPIE_LAZY_PKGS || '{}'))) if (Array.isArray(v)) ok.add(v[0]); } catch (_) {}
-  return [...mountedTars].filter(([u]) => ok.has(u));
-}
-// A builder wrote /dev/walios-snapshot. Returns '' or why it was refused.
-function pySnapCapture(S, fd, payload) { if (STATELESS) return 'stateless device: snapshots off';
-  if (!S.pySnapLayer) return 'only a snapshot builder can write here';
-  if (!INPROC && (!S.procWorker || !S._ctl)) return 'no process worker';
-  if (S._threads && S._threads.length) return 'the process has threads';
-  let info; try { info = JSON.parse(payload); } catch (_) { return 'bad request'; }
-  { const mine = (info.loaded || []).filter((n) => pyTouched.has(n)); if (mine.length) return 'changed in this kernel: ' + mine.join(', '); }
-  // /dev/hostcall channels (sitecustomize's bundle mounts) are re-created at the same numbers
-  // in each restored process; any other open file would be a dangling handle in the copy.
-  const hostcallFds = [], extra = [];
-  for (const [k, h] of S.fds) { if (k <= 2 || k === fd) continue; if (h && h.hostcall) hostcallFds.push(k); else extra.push(k); }
-  if (extra.length) return 'open files: fds ' + extra.join(',');
-  S.refresh();
-  const t0 = performance.now();
-  const len = S.memory.buffer.byteLength;
-  const src = new Uint8Array(S.memory.buffer, 0, len);
-  const mem = INPROC ? new ArrayBuffer(len) : new SharedArrayBuffer(len);
-  const dst = new Uint8Array(mem);
-  // Only non-zero pages are copied, and only they are copied back on restore: a fresh
-  // process's memory is already zero there (the parts instantiation writes are handled in
-  // driveRestore).
-  const ranges = [];
-  const w64 = new BigUint64Array(S.memory.buffer, 0, len >> 3);
-  const P8 = PAGE >> 3;
-  for (let pg = 0, npg = Math.ceil(len / PAGE); pg < npg; pg++) {
-    let nz = false;
-    for (let i = pg * P8, e = Math.min((pg + 1) * P8, w64.length); i < e; i++) if (w64[i] !== 0n) { nz = true; break; }
-    if (!nz) continue;
-    const a = pg * PAGE, b = Math.min(a + PAGE, len);
-    const last = ranges[ranges.length - 1];
-    if (last && last[1] === a) last[1] = b; else ranges.push([a, b]);
-  }
-  for (const [a, b] of ranges) dst.set(src.subarray(a, b), a);
-  const kept = ranges.reduce((t, [a, b]) => t + b - a, 0);
-  pySnapCapture0.set(S.pid, {
-    layer: S.pySnapLayer, engine: pyEngine(), modKey: S.modKey, builtBy: S.pid, mem, len, ranges, mods: info.mods || [], loaded: info.loaded || [],
-    env: envMap(S.env), hostcallFds, tars: pyBundlesMounted(S),
-    k: { heapBrk: S.heapBrk, mmapFree: S.mmapFree.map((x) => ({ ...x })), mmapLive: [...S.mmapLive],
-         sig: [...S.sig.handlers].map(([s, h]) => [s, { ...h }]) },
-    stat: { captureMs: Math.round(performance.now() - t0), buildMs: Math.round(performance.now() - (S.pySnapT0 || t0)), bytes: len, kept },
-  });
-  // The side modules and table slots: in-process they are right here; a process worker sends
-  // its own after this reply (wali-proc-worker.js KSNAP).
-  if (INPROC) {
-    const table = S.inst.exports.__indirect_function_table;
-    pySnapLoaderLog(S, { unsafe: S.snapUnsafe || '', dl: (S.dlRecs || []).slice(), table: [...(S.tableLog || new Map())], tableLen: table ? table.length : 0 });
-  } else Atomics.store(new Int32Array(S._ctl), 8, 1);
-  return '';
-}
-// The builder's worker sent its side modules and table slots ('snap-dl'): the snapshot is whole.
-function pySnapLoaderLog(P, m) {
-  const s = pySnapCapture0.get(P.pid);
-  if (!s) return;
-  pySnapCapture0.delete(P.pid);
-  if (m.unsafe) { pySnapDead.add(s.layer); self.postMessage({ t: 'py-snap-failed', layer: s.layer, why: m.unsafe }); return; }
-  Object.assign(s, { dl: m.dl, table: m.table, tableLen: m.tableLen, at: Date.now() });
-  s.stat.sideModules = m.dl.length; s.stat.tableSlots = m.table.length;
-  pySnaps.set(s.layer, s);
-  pySnapAsked.delete(s.layer);
-  // In-process snapshots stay in this kernel: without SharedArrayBuffer, handing one to the
-  // host (and on to other kernels) would COPY it each time. The host only learns it is built.
-  if (s.engine === 'inproc') self.postMessage({ t: 'py-snap-ready', layer: s.layer, local: true });
-  else self.postMessage({ t: 'py-snap-ready', snap: s });
-}
-
-// Run by PyRun_SimpleString in the restored interpreter: make it THIS process (environment,
-// argv, fresh random state, timezone, stdio buffering, import caches, a new __main__) and run
-// the program the way `python3 -c` / `python3 SCRIPT` / `python3 -` would, ending in sys.exit
-// so Python finalizes and exits normally.
-function pyResumeCode(argv, env) {
-  const body = `
-def _walios_resume(argv, env):
-    import os, sys, types, builtins, importlib
-    for k in list(os.environ):
-        if k not in env:
-            del os.environ[k]
-    for k, v in env.items():
-        if os.environ.get(k) != v:
-            os.environ[k] = v
-    sys.orig_argv = list(argv)
-    import random
-    random.seed()
-    np = sys.modules.get('numpy')
-    if np is not None:
-        try:
-            np.random.seed()
-        except Exception:
-            pass
-    import time
-    try:
-        time.tzset()
-    except Exception:
-        pass
-    unbuf = bool(os.environ.get('PYTHONUNBUFFERED'))
-    for f in (sys.stdout, sys.stderr):
-        try:
-            f.reconfigure(line_buffering=(f is sys.stderr) or f.isatty(), write_through=unbuf)
-        except Exception:
-            pass
-    # Relative sys.path entries ('' = the current directory) were resolved to the builder's
-    # directory when their finders were made: drop them so they are made again here.
-    for k in list(sys.path_importer_cache):
-        if not k or not os.path.isabs(k):
-            del sys.path_importer_cache[k]
-    # site-packages directories that appeared after the snapshot was made (apk add, pip
-    # install): a cold start's site.py would have put them on sys.path, .pth files included.
-    try:
-        import site
-        dirs = list(site.getsitepackages())
-        if site.ENABLE_USER_SITE:
-            dirs.insert(0, site.getusersitepackages())
-        for d in dirs:
-            if d not in sys.path and os.path.isdir(d):
-                site.addsitedir(d)
-        # A cold start's sitecustomize runs AFTER site.py added those, so what it appends
-        # (/usr/lib/sandpie, the app's own modules) comes last there too.
-        if '/usr/lib/sandpie' in sys.path:
-            sys.path.remove('/usr/lib/sandpie')
-            sys.path.append('/usr/lib/sandpie')
-    except Exception:
-        pass
-    importlib.invalidate_caches()
-    main = types.ModuleType('__main__')
-    main.__builtins__ = builtins
-    if len(argv) == 1 or argv[1] == '-':
-        sys.argv = list(argv[1:]) or ['']
-        src, fname = sys.stdin.buffer.read(), '<stdin>'
-    elif argv[1] == '-c':
-        sys.argv = ['-c'] + list(argv[3:])
-        src, fname = argv[2], '<string>'
-    else:
-        path = argv[1]
-        sys.argv = list(argv[1:])
-        sys.path[0] = os.path.dirname(os.path.realpath(path))
-        with open(path, 'rb') as fh:
-            src = fh.read()
-        fname = os.path.abspath(path)
-        main.__file__ = fname
-        main.__cached__ = None
-    sys.modules['__main__'] = main
-    import linecache
-    linecache.clearcache()
-    code = None
-    try:
-        code = compile(src, fname, 'exec')
-        # python3 -c shows its source in tracebacks (keyed by the code object, which is
-        # how CPython registers it: warnings, which look up by file name, do not see it).
-        if fname == '<string>':
-            reg = getattr(linecache, '_register_code', None)
-            if reg is not None:
-                reg(code, src, fname)
-            else:
-                linecache.cache[fname] = (len(src), None, src.splitlines(True), fname)
-        exec(code, main.__dict__)
-    except SystemExit:
-        raise
-    except BaseException as e:
-        import traceback
-        tb = e.__traceback__
-        while tb is not None and tb.tb_frame.f_code is not code:
-            tb = tb.tb_next
-        traceback.print_exception(type(e), e, tb)
-        sys.exit(130 if isinstance(e, KeyboardInterrupt) else 1)
-    sys.exit(0)
-`;
-  return 'exec(compile(' + JSON.stringify(body) + ", '<walios-resume>', 'exec'))\n"
-    + '_walios_resume(__import__("json").loads(' + JSON.stringify(JSON.stringify(argv)) + '), __import__("json").loads(' + JSON.stringify(JSON.stringify(envMap(env))) + '))\n';
-}
-
 // Start a resolved program as a process on its own worker. `asPid` is the pid of the
 // image it replaces -- execve keeps pid, pgid and ppid -- otherwise it gets a fresh one.
 // Returns a promise of the exit code (null = could not start).
@@ -11069,11 +10501,6 @@ self.onmessage = async (ev) => {
   // a host call may have written files under /root (dbx get, soffice, look's renders): re-read
   // listings from now on, or the very next command misses them for OPFS_LIST_TTL (2026-11-10)
   if (m.t === 'hostcall-reply') { opfsEpoch = Date.now(); hostcallReply(m.id, m.reply); return; }
-  // Python snapshots (see pySnapPick): one built by another kernel of the tab, the go-ahead
-  // to build one here, or the host dropping one.
-  if (m.t === 'py-snap') { pySnapAccept(m.snap); return; }
-  if (m.t === 'py-snap-build') { if (pySnapCfg) pySnapBuild(m.layer); else self.postMessage({ t: 'py-snap-failed', layer: m.layer, why: 'snapshots are off here' }); return; }
-  if (m.t === 'py-snap-drop') { pySnaps.delete(m.layer); return; }   // the host answered a /dev/hostcall request
   if (m.t === 'vm-snapshot') { if (STATELESS) { self.postMessage({ t: 'vm-snapshot', id: m.id, files: 0, skipped: 0, bytes: 0, pkgs: [] }); return; }   // stateless: reply empty - the host then DELETES the stored entry (see _waliosVmSave)   // per-conversation VM state; see vmSnapshot
     let r;
     try { r = vmSnapshot(m.roots || ['/tmp', '/usr/local', '/opt'], m.max || (128 << 20)); }
@@ -11082,7 +10509,7 @@ self.onmessage = async (ev) => {
     self.postMessage(Object.assign({ t: 'vm-snapshot', id: m.id }, r), r.buf ? [r.buf.buffer] : []);
     return; }
   if (m.t === 'mount-tar') {   // lazy package bundle, requested by the guest on an import miss
-    loadTar(m.url, m.prefix, pyTreeTouch).then(() => self.postMessage({ t: 'tar-mounted', url: m.url, ok: true }),
+    loadTar(m.url, m.prefix).then(() => self.postMessage({ t: 'tar-mounted', url: m.url, ok: true }),
                                   (e) => self.postMessage({ t: 'tar-mounted', url: m.url, ok: false, err: String(e && e.message || e) }));
     return; }
   // Which loopback ports have a guest server listening (the X display pane asks before it
@@ -11111,7 +10538,7 @@ self.onmessage = async (ev) => {
     // had already done, every time. groupExit() is the same teardown exit_group uses, so a
     // parked wait4 or a blocked read is released rather than left hanging.
     // 137 = 128 + SIGKILL, what a shell reports for a killed job.
-    for (const P of [...procs.values()]) { if (isDaemon(P)) continue; try { P.groupExit(137); } catch (_) {} }   // (a snapshot builder is the kernel's, not the run's)
+    for (const P of [...procs.values()]) { if (isDaemon(P)) continue; try { P.groupExit(137); } catch (_) {} }
     self.postMessage({ t: 'killed-all' });
     return; }
   // SUSPEND / RESUME. killall preserves the FILESYSTEM but destroys the RUN: a ./configure
@@ -11181,7 +10608,6 @@ self.onmessage = async (ev) => {
     STRACE = !!m.strace;
     opfsEpoch = Date.now();   // listings from earlier runs are refreshed on first use (see opfsLoadDir)
     if (m.engine === 'inproc') INPROC = true;
-    pySnapCfg = (m.pySnap && Array.isArray(m.pySnap.layers) && m.pySnap.layers.length) ? { layers: m.pySnap.layers, want: pySnapCfg && pySnapCfg.want } : null;
     if (INPROC && !INPROC_AVAILABLE) throw new Error('this browser has neither SharedArrayBuffer (cross-origin isolation) nor JSPI (WebAssembly.Suspending); walios cannot run here');
     if (INPROC) post(`[host] engine: in-process (JSPI${typeof SharedArrayBuffer === 'function' ? ', forced' : ', no SharedArrayBuffer'})\n`, 2);
     artFallback = m.artFallback || {};   // CDN url -> this server's copy (see fetchArt); before the first tar
@@ -11207,7 +10633,7 @@ self.onmessage = async (ev) => {
     _bootTars.forEach(([url, prefix], i) => {
       const b = _bootBytes[i];
       if (b instanceof Error) { post(`[host] bundle ${url} failed: ${b.message || b}\n`, 2); if (!_bootErr) _bootErr = b; return; }
-      installTar(b, prefix); mountedTars.set(url, prefix);
+      installTar(b, prefix);
     });
     if (_bootErr) throw _bootErr;
     for (const [url, prefix] of _bootBlobs) {
