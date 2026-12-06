@@ -401,7 +401,7 @@ function installTar(buf, prefix, onPath) {
     if (longName !== null) { name = longName; longName = null; }
     if (longLink !== null) { link = longLink; longLink = null; }
     if (paxSize >= 0) { size = paxSize; paxSize = -1; }
-    if (type === '0' || type === '\0' || type === '7') { const fp = norm(prefix + '/' + name, '/'); addFile(fp, buf.slice(off, off + size), 0o100000 | (tmode & 0o7777)); if (onPath) onPath(fp); }
+    if (type === '0' || type === '\0' || type === '7') { const fp = norm(prefix + '/' + name, '/'); addFile(fp, buf.slice(off, off + size), 0o100000 | (tmode & 0o7777)); files.get(fp).pkg = 1; if (onPath) onPath(fp); }
     else if (type === '5') mkdirp(norm(prefix + '/' + name, '/'));
     else if (type === '2') {
       const lp = norm(prefix + '/' + name, '/');
@@ -3047,7 +3047,7 @@ const nowEpoch = () => performance.timeOrigin + performance.now();
 function cpuOfRec(r) { const since = r.f64[KCPU_SINCE]; return r.f64[KCPU_ACC] + (since > 0 ? Math.max(0, nowEpoch() - since) : 0); }
 function vfsBytes() {
   if (Date.now() - vfsBytesAt < 5000) return vfsBytesCache;
-  let n = 0; for (const f of files.values()) { if (f.lzOut) continue; const d = f.data; if (d && d.byteLength) n += d.byteLength; }
+  let n = 0; for (const f of files.values()) { if (f.lzOut) continue; const d = czPlain(f); if (d && d.byteLength) n += d.byteLength; if (f.cz) n += f.cz.byteLength; }
   vfsBytesAt = Date.now(); return (vfsBytesCache = n);
 }
 function statsSnapshot(t0) {
@@ -3091,6 +3091,7 @@ const unknownSyscalls = new Set();
 const __waliWarned = new Set();
 function WARN(m) { if (__waliWarned.has(m)) return; __waliWarned.add(m); post('[host] ' + m + '\n', 2); }
 const modCache = new Map();   // key -> WebAssembly.Module
+const modBytes = new Map();   // key -> wasm bytes compiled (stats: /proc/walios-mem)
 // WARM SPARES per module. Measured (2026-11-03): starting a process costs 8-13ms, and
 // nearly all of it is the WORKER starting -- instantiating busybox inside it is 0.1-0.2ms.
 // A spare is a worker already past `init`: created, module instantiated, sitting on its
@@ -3221,6 +3222,29 @@ function dropSpareAny() {                 // free ONE pinned spare (worker + its
 // background shrink. The next command starts one worker cold and the pools refill behind it.
 const POOL_IDLE_MS = 15000;
 let poolUsed = Date.now(), poolTrims = 0;
+// /proc/walios-mem: where this kernel's memory sits (MB). For the memory A/Bs (bench/mem-diet).
+function memStatText() {
+  const MB = (n) => (n / 1048576).toFixed(1);
+  let fb = 0, fn = 0, zb = 0, zn = 0, zo = 0; for (const f of files.values()) { if (!f) continue; const d = czPlain(f); if (d) { fb += d.byteLength || 0; fn++; } if (f.cz) { zb += f.cz.byteLength; zn++; if (!d) zo++; } }
+  let mb = 0; for (const k of modCache.keys()) mb += modBytes.get(k) || 0;
+  let pb = 0; for (const v of pristineSnap.values()) pb += v.byteLength || v.length || 0;
+  let sn = 0, sb = 0; for (const q of spares.values()) for (const sp of q) { sn++; try { sb += sp.memory ? sp.memory.buffer.byteLength : 0; } catch (_) {} }
+  let rn = 0; for (const q of recycled.values()) rn += q.length;
+  let yb = 0; for (const v of pySnaps.values()) yb += v.len || 0;
+  let pm = 0; for (const P of procs.values()) { try { pm += P.memory ? P.memory.buffer.byteLength : 0; } catch (_) {} }
+  return `files ${fn} ${MB(fb)}
+cz ${zn} ${MB(zb)} out ${zo} ins ${czIns} ${czInMs.toFixed(0)}ms
+mod_evicts ${modEvicts}
+modules ${modCache.size} ${MB(mb)}
+modules_irq ${modIrq.size}
+hyb_bytes ${hybBytes.size} ${MB(hybBytesTotal)}
+pristine ${pristineSnap.size} ${MB(pb)}
+spares ${sn} ${MB(sb)}
+recycled ${rn} ${MB(recycleBytes)}
+pysnaps ${pySnaps.size} ${MB(yb)}
+procs ${procs.size} ${MB(pm)}
+`;
+}
 function poolStatText() { let n = 0; for (const q of spares.values()) n += q.length; for (const q of recycled.values()) n += q.length; return `pool_workers ${n}\npool_trims ${poolTrims}\n`; }
 function trimPoolsIfIdle() {
   if (Date.now() - poolUsed < POOL_IDLE_MS || (!spares.size && !recycled.size)) return;
@@ -3228,6 +3252,154 @@ function trimPoolsIfIdle() {
   if (n) poolTrims++;
 }
 { const t = setInterval(trimPoolsIfIdle, 5000); if (t && t.unref) t.unref(); }
+// MEMORY DIET (2026-12-06, bench/mem-diet/ab.mjs). Nothing a kernel loaded was ever let go: every
+// program it ever ran kept its compiled module (plus the in-process lane's instrumented copy, its
+// raw bytes and its pristine memory snapshot), and every package file stayed in RAM uncompressed.
+// (1) a program not started for MOD_IDLE_MS, with no live process, drops all of those; its next
+//     start fetches (browser HTTP cache) and compiles it again, as a first start does.
+// (2) package files (installed from a bundle tar: f.pkg) are deflated in the background once no
+//     program has started for PKG_IDLE_MS; f.data becomes an accessor that inflates them on the next
+//     read (czInflate, synchronous: the syscall path cannot await) and keeps them in RAM again,
+//     the deflated copy kept too, so the next idle period puts them out for free.
+// (Warm spares stay: the idle trim above already frees them after POOL_IDLE_MS, and the spawn path
+// leans on them -- turning them off saved nothing at idle in the A/B and cost ~5% while busy.)
+const MOD_IDLE_MS = 60000, PKG_IDLE_MS = 60000;
+const modUsed = new Map();          // modKey -> last start/compile
+let lastStartAt = Date.now(), modEvicts = 0, czIns = 0, czInMs = 0, czOuts = 0;
+function modTouch(k) { lastStartAt = Date.now(); if (k) modUsed.set(k, lastStartAt); }
+function evictIdleModules() {
+  const now = Date.now(), live = new Set();
+  for (const P of procs.values()) live.add(P.modKey);
+  for (const k of [...modCache.keys()]) {
+    if (live.has(k) || now - (modUsed.get(k) || 0) < MOD_IDLE_MS) continue;
+    if (irqPending.has(k) || lazyTarsBusy.has(k)) continue;
+    modCache.delete(k); modBytes.delete(k); modIrq.delete(k);
+    const hb = hybBytes.get(k); if (hb) { hybBytes.delete(k); hybBytesTotal -= (hb.byteLength || hb.length || 0); }
+    pristineSnap.delete(k); pristineGlobals.delete(k);
+    const sl = spares.get(k); if (sl) { for (const sp of sl) { try { sp.w.terminate(); } catch (_) {} } spares.delete(k); }
+    const rq = recycled.get(k); if (rq) { for (const e of rq) { recycleBytes -= e.memBytes || 0; try { e.w.terminate(); } catch (_) {} } recycled.delete(k); }
+    modEvicts++;
+  }
+}
+const czInflate = (() => {
+  const LB = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+  const LE = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+  const DB = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+  const DE = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+  const ORD = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+  // table: count[len] and symbols sorted by code; plus a 9-bit fast lookup (sym << 4 | len, 0 = slow path)
+  function build(lens, n) {
+    const count = new Uint16Array(16), sym = new Uint16Array(n), offs = new Uint16Array(16), fast = new Uint16Array(512);
+    for (let i = 0; i < n; i++) count[lens[i]]++;
+    count[0] = 0;
+    for (let i = 1; i < 16; i++) offs[i] = offs[i - 1] + count[i - 1];
+    for (let i = 0; i < n; i++) if (lens[i]) sym[offs[lens[i]]++] = i;
+    // fast table: walk codes in canonical order; codes up to 9 bits, stored bit-reversed (LSB-first stream)
+    let code = 0, k = 0;
+    for (let len = 1; len <= 9; len++) {
+      for (let c = 0; c < count[len]; c++, k++) {
+        let r = 0; for (let b = 0; b < len; b++) r |= ((code >> b) & 1) << (len - 1 - b);
+        for (let x = r; x < 512; x += 1 << len) fast[x] = (sym[k] << 4) | len;
+        code++;
+      }
+      code <<= 1;
+    }
+    return { count, sym, fast };
+  }
+  const fl = new Uint8Array(288); fl.fill(8, 0, 144); fl.fill(9, 144, 256); fl.fill(7, 256, 280); fl.fill(8, 280, 288);
+  const FIXL = build(fl, 288), FIXD = build(new Uint8Array(30).fill(5), 30);
+  return function czInflate(src, outLen) {
+    const out = new Uint8Array(outLen);
+    let pos = 0, bb = 0, bc = 0, op = 0;
+    const need = (n) => { while (bc < n) { bb |= (src[pos++] | 0) << bc; bc += 8; } };
+    const bits = (n) => { need(n); const v = bb & ((1 << n) - 1); bb >>>= n; bc -= n; return v; };
+    const decode = (h) => {
+      need(9);
+      const e = h.fast[bb & 511];
+      if (e) { const l = e & 15; bb >>>= l; bc -= l; return e >> 4; }
+      let code = 0, first = 0, index = 0;
+      for (let len = 1; len < 16; len++) {
+        code |= bits(1);
+        const c = h.count[len];
+        if (code - c < first) return h.sym[index + (code - first)];
+        index += c; first += c; first <<= 1; code <<= 1;
+      }
+      throw new Error('inflate: bad code');
+    };
+    let last = 0;
+    do {
+      last = bits(1);
+      const type = bits(2);
+      if (type === 0) {
+        bb = 0; bc = 0;   // to the byte boundary (bits() only ever holds the current byte's rest here)
+        const len = src[pos] | (src[pos + 1] << 8); pos += 4;
+        out.set(src.subarray(pos, pos + len), op); pos += len; op += len;
+        continue;
+      }
+      let L, D;
+      if (type === 1) { L = FIXL; D = FIXD; }
+      else if (type === 2) {
+        const nl = bits(5) + 257, nd = bits(5) + 1, nc = bits(4) + 4;
+        const cl = new Uint8Array(19);
+        for (let i = 0; i < nc; i++) cl[ORD[i]] = bits(3);
+        const C = build(cl, 19);
+        const lens = new Uint8Array(nl + nd);
+        for (let i = 0; i < nl + nd;) {
+          const s = decode(C);
+          if (s < 16) lens[i++] = s;
+          else { let v = 0, r; if (s === 16) { v = lens[i - 1]; r = 3 + bits(2); } else if (s === 17) r = 3 + bits(3); else r = 11 + bits(7); while (r--) lens[i++] = v; }
+        }
+        L = build(lens.subarray(0, nl), nl); D = build(lens.subarray(nl), nd);
+      } else throw new Error('inflate: bad block type');
+      for (;;) {
+        const s = decode(L);
+        if (s < 256) { out[op++] = s; continue; }
+        if (s === 256) break;
+        const len = LB[s - 257] + bits(LE[s - 257]);
+        const ds = decode(D);
+        const dist = DB[ds] + bits(DE[ds]);
+        let from = op - dist;
+        for (let i = 0; i < len; i++) out[op++] = out[from++];
+      }
+    } while (!last);
+    if (op !== outLen) throw new Error('inflate: ' + op + ' bytes, expected ' + outLen);
+    return out;
+  };
+})();
+const czPlain = (f) => { const d = Object.getOwnPropertyDescriptor(f, 'data'); return d && 'value' in d ? d.value : undefined; };
+const CZ_DATA = { configurable: true, enumerable: true,
+  get() { return czIn(this); },
+  set(v) { delete this.cz; Object.defineProperty(this, 'data', { configurable: true, enumerable: true, writable: true, value: v }); } };
+function czIn(f) {
+  const t0 = performance.now();
+  const d = czInflate(f.cz, f.czS);
+  Object.defineProperty(f, 'data', { configurable: true, enumerable: true, writable: true, value: d });
+  czIns++; czInMs += performance.now() - t0;
+  return d;
+}
+let czBusy = false;
+async function czSweep() {
+  if (czBusy || Date.now() - lastStartAt < PKG_IDLE_MS) return;
+  czBusy = true;
+  try {
+    for (const f of [...files.values()]) {
+      if (Date.now() - lastStartAt < PKG_IDLE_MS) break;          // a program started: stop
+      if (!f || !f.pkg || f.czSkip || f.lzOut || f.br !== undefined || f.sym !== undefined) continue;
+      const plain = czPlain(f);
+      if (!plain || f.size < 1024) continue;                      // out already, or too small to pay
+      if (f.cz && f.czM === f.mtimeMs && f.czS === f.size) { Object.defineProperty(f, 'data', CZ_DATA); czOuts++; continue; }
+      const src = plain.subarray(0, f.size);
+      let c;
+      try { c = new Uint8Array(await new Response(new Blob([src]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); }
+      catch (_) { return; }                                       // no CompressionStream: stay as is
+      if (czPlain(f) !== plain || f.size !== src.length) continue;  // written while we deflated
+      if (c.length > f.size * 0.85) { f.czSkip = 1; continue; }   // barely compresses (already compressed data)
+      f.cz = c; f.czM = f.mtimeMs; f.czS = f.size;
+      Object.defineProperty(f, 'data', CZ_DATA); czOuts++;
+    }
+  } finally { czBusy = false; }
+}
+{ const t = setInterval(() => { try { evictIdleModules(); } catch (_) {} czSweep(); }, 5000); if (t && t.unref) t.unref(); }
 function waitForMemRoom(ms) {             // resolve early when a process exits, else at ms
   const before = procs.size;
   return new Promise((res) => { if (procs.size < before) return res();
@@ -3428,6 +3600,8 @@ function compileGuest(key, bytes) {
   // INPROC (no SharedArrayBuffer: every process on this thread) runs the loop-checked copy;
   // the worker engine the module as built
   modCache.set(key, new WebAssembly.Module((INPROC && irqSafe(b)) || b));
+  modBytes.set(key, b.length || b.byteLength || 0);
+  modTouch(key);
   // the in-process lane's copy (HYBRID); a thread it starts runs on a worker (threadSpawn)
   if (HYBRID && !INPROC && INPROC_AVAILABLE && !modIrq.has(key)) hybRemember(key, b);
   modSigs.set(key, parseImportSigs(b));
@@ -4132,7 +4306,7 @@ function forkCopyPages(dst8, src8, hw, lo = 0) {
   }
   if (run >= 0) dst8.set(src8.subarray(run, hw), run);
 }
-const PROC_FILES = ['walios-disk', 'cpuinfo', 'loadavg', 'meminfo', 'mounts', 'stat', 'uptime', 'version'];
+const PROC_FILES = ['walios-disk', 'walios-mem', 'cpuinfo', 'loadavg', 'meminfo', 'mounts', 'stat', 'uptime', 'version'];
 const procComm = (P) => P.comm || String((P.argv && P.argv[0]) || '?').split('/').pop().slice(0, 15);   // comm: prctl(PR_SET_NAME)
 // The CPU count is what sched_getaffinity reports (1), so nproc, os.cpu_count() and
 // /proc/cpuinfo agree. Raising it would make `make -j$(nproc)` start one clang per core.
@@ -4160,7 +4334,7 @@ function procText(S, P, name) {
   }
   return '';
 }
-function procGlobalText(name) { if (name === 'walios-disk') return dskStatText() + poolStatText();
+function procGlobalText(name) { if (name === 'walios-disk') return dskStatText() + poolStatText(); if (name === 'walios-mem') return memStatText();
   const up = (Date.now() - KSTART) / 1000, n = procs.size, cpus = PROC_CPUS;
   switch (name) {
     case 'uptime': return `${up.toFixed(2)} ${(up * cpus).toFixed(2)}\n`;
@@ -5830,7 +6004,7 @@ class Process {
   // The pid the RUNNING context has: the child's inside a vfork window.
   get selfPid() { const c = this._win(); return c ? c.pid : this.pid; }
   constructor(modKey, argv, env, fdTable, cwd) {
-    this.modKey = modKey;
+    this.modKey = modKey; modTouch(modKey);
     this.argv = argv; this.env = env;   // env: array of "K=V"
     this.fds = fdTable;
     this.nextFd = Math.max(3, ...[...fdTable.keys()].map(k => k + 1));
@@ -10080,6 +10254,7 @@ const lazyTarsBusy = new Map();     // moduleKey -> the companion mount in fligh
 // program needs (e.g. python.wasm -> pylib.tar.gz at /py). Returns whether the
 // key is (now) compiled. VFS keys are compiled at resolve time.
 async function ensureModule(key) {
+  modTouch(key);
   if (!key || key.startsWith('vfs:')) return !!modCache.has(key);
   if (!modCache.has(key)) {
     try {
