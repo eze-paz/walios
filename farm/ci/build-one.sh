@@ -481,7 +481,7 @@ export CTARGET_ARCH=wasm32 CBUILD_ARCH=x86_64 cross_compiling=${FARM_CROSS:-yes}
   PATH="$TC/rust/cargo/bin:$TC/rust/shim:$PATH" CTARGET=wasm32-wali-linux-musl \
   CARGO_BUILD_TARGET=wasm32-wali-linux-musl CARGO_UNSTABLE_BUILD_STD=std,panic_abort \
   CARGO_TARGET_WASM32_WALI_LINUX_MUSL_LINKER="$TC/bin/wali-rust-cc" \
-  CARGO_TARGET_WASM32_WALI_LINUX_MUSL_RUSTFLAGS="-C linker-flavor=wasm-lld-cc -C target-feature=+atomics,+bulk-memory,+mutable-globals -C panic=abort" \
+  CARGO_TARGET_WASM32_WALI_LINUX_MUSL_RUSTFLAGS="-Z unstable-options -C linker-flavor=wasm-lld-cc -C target-feature=+atomics,+bulk-memory,+mutable-globals -C panic=abort" \
   CARGO_TERM_COLOR=never CARGO_NET_RETRY=10
 export CC_FOR_BUILD=/usr/bin/gcc CXX_FOR_BUILD=/usr/bin/g++ BUILD_CC=/usr/bin/gcc BUILD_CXX=/usr/bin/g++ HOSTCC=/usr/bin/gcc HOSTCXX=/usr/bin/g++
 # Shell variables, not environment, as in abuild: tools read some of these names themselves
