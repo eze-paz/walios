@@ -4,8 +4,8 @@
     "python": "runtimes-ilp32-2026-11-22-18",
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
-    "shards": 12,
-    "note": "A/B x86: A = main kernel/ minus the x86 merge (ea617b9: Blink binfmt, netlink, tkill), B = main kernel/ (8ffea8b)",
+    "shards": 2,
+    "note": "A/B x86 recheck: B = main kernel with netlink limited to route+connector",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",
@@ -14,5 +14,6 @@
         "farm-2026-11-30-130",
         "farm-2026-11-30-133",
         "farm-2026-11-30-134"
-    ]
+    ],
+    "only": "libnl3,iptables,conntrack-tools,gcompat,kea,libmnl,nftables"
 }
