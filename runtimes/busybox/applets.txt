@@ -8,8 +8,10 @@ adjtimex
 arch
 arp
 arping
+ascii
 ash
 awk
+base32
 base64
 basename
 bbconfig
@@ -30,6 +32,7 @@ chmod
 chown
 chpasswd
 chroot
+chrt
 chvt
 cksum
 clear
@@ -37,6 +40,7 @@ cmp
 comm
 cp
 cpio
+crc32
 crond
 crontab
 cryptpw
@@ -58,6 +62,7 @@ dos2unix
 du
 dumpkmap
 echo
+ed
 egrep
 eject
 env
@@ -81,6 +86,8 @@ free
 fsck
 fstrim
 fsync
+ftpget
+ftpput
 fuser
 getopt
 getty
@@ -92,6 +99,7 @@ halt
 hd
 head
 hexdump
+hexedit
 hostid
 hostname
 hush
@@ -169,6 +177,7 @@ nanddump
 nandwrite
 nbd-client
 nc
+netcat
 netstat
 nice
 nl
@@ -223,6 +232,7 @@ run-parts
 sed
 sendmail
 seq
+setarch
 setconsole
 setfont
 setkeycodes
@@ -256,9 +266,11 @@ syslogd
 tac
 tail
 tar
+taskset
 tee
 telnet
 test
+tftp
 time
 timeout
 top
@@ -269,6 +281,7 @@ traceroute6
 tree
 true
 truncate
+ts
 tsort
 tty
 ttysize
@@ -277,6 +290,7 @@ udhcpc
 udhcpc6
 umount
 uname
+uncompress
 unexpand
 uniq
 unix2dos
@@ -287,6 +301,7 @@ unshare
 unxz
 unzip
 uptime
+users
 usleep
 uudecode
 uuencode
@@ -294,6 +309,7 @@ vconfig
 vi
 vlock
 volname
+w
 watch
 watchdog
 wc
