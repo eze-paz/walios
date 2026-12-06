@@ -10144,6 +10144,79 @@ function resolveExecKey(p, cwd, selfKey) {
   return key;
 }
 
+// ---- x86-64 programs (binfmt) ----
+// An x86-64 Linux ELF runs through Blink, the x86-64 emulator built as wasm, the way Linux's
+// binfmt_misc hands a foreign binary to qemu-user. The x86-64 root (Debian/Ubuntu files) sits
+// at X86_ROOT and Blink overlays it on "/", so the guest sees its own /usr/bin/python3 and libc
+// first and walios' files for everything else (/root, /tmp, the user's projects).
+// Blink is the VFS wasm at BLINK_PATH, or the manifest's "blink" when a host provides one.
+const X86_ROOT = '/opt/x86_64';
+const BLINK_PATH = '/usr/libexec/blink';
+// walios' own Python setup (PY_ENV) points at the wasm CPython's stdlib; an x86 python3 given
+// those dies "No module named 'encodings'" or loads wasm-only shims. Dropped for x86 guests
+// only when they are still walios' values, so a user's own PYTHONPATH reaches the guest.
+const X86_ENV_DROP = [
+  ['PYTHONHOME', (v) => v === '/py'],
+  ['PYTHONPATH', (v) => v.split(':').some((d) => d === '/py/Lib' || d.startsWith('/site-packages'))],
+];
+function x86Env(envp) {
+  const out = envp.filter((kv) => {
+    const i = kv.indexOf('='); const k = i < 0 ? kv : kv.slice(0, i);
+    const d = X86_ENV_DROP.find(([n]) => n === k);
+    return !(d && d[1](kv.slice(i + 1)));
+  });
+  if (!out.some((kv) => kv.startsWith('BLINK_OVERLAYS='))) out.push('BLINK_OVERLAYS=' + X86_ROOT + ':/');
+  return out;
+}
+// vfsFollow, except that an absolute link INSIDE the x86 root points into the root (Debian's
+// /usr/bin/x -> /etc/alternatives/x), as it does for the guest.
+function x86Follow(vp) {
+  for (let hop = 0; hop < 16; hop++) {
+    const inRoot = vp.startsWith(X86_ROOT + '/');
+    const segs = vp.split('/').filter(Boolean); let cur = '', moved = false;
+    for (let i = 0; i < segs.length; i++) {
+      cur += '/' + segs[i];
+      if (inOpfs(cur)) opfsFault(cur);
+      const f = files.get(cur);
+      if (f && f.sym !== undefined) {
+        const tgt = f.sym.startsWith('/') ? (inRoot ? X86_ROOT + f.sym : f.sym) : cur.slice(0, cur.lastIndexOf('/') + 1) + f.sym;
+        vp = norm(tgt + '/' + segs.slice(i + 1).join('/'), '/'); moved = true; break;
+      }
+    }
+    if (!moved) return vp;
+  }
+  return vp;
+}
+function blinkAvailable() {
+  if (manifest['blink']) return true;
+  opfsFault(BLINK_PATH);
+  return files.has(BLINK_PATH);
+}
+// p names an x86-64 ELF -> run Blink on it. `blink -0 PROG ARGV0 ARGS...` keeps the
+// program's own argv[0]. PROG is the path as the GUEST sees it (the x86 root stripped), so
+// python3 finds its prefix /usr and its stdlib in the root. null = not an x86-64 ELF.
+function x86ExecRewrite(p, argv, cwd) {
+  if (!p.includes('/')) return null;
+  const vp0 = p.startsWith('/') ? norm(p, '/') : norm(p, cwd);
+  const vp = x86Follow(vp0);
+  opfsFault(vp);
+  const f = files.get(vp);
+  if (!f || f.sym !== undefined || (f.data === undefined && f.br === undefined) || f.size < 64) return null;
+  const h = f.br !== undefined ? fileRead(f, 0, 20) : f.data.subarray(0, 20);
+  if (!(h[0] === 0x7f && h[1] === 0x45 && h[2] === 0x4c && h[3] === 0x46)) return null;
+  if (h[4] !== 2 || h[5] !== 1 || (h[18] | (h[19] << 8)) !== 62) {
+    return { enoexec: true, why: `${vp0}: not an x86-64 program (ELF class ${h[4]}, machine ${h[18] | (h[19] << 8)})` };
+  }
+  if (!((f.mode ?? 0o100755) & 0o111)) return { eacces: true };
+  if (!blinkAvailable()) return { enoexec: true, why: `${vp0}: x86-64 program, but the x86-64 emulator is not installed (${BLINK_PATH})` };
+  const gp = vp0.startsWith(X86_ROOT + '/') ? vp0.slice(X86_ROOT.length) : vp0;
+  // argv[0] as given, but a path into the root is the guest's path too (the shell passes the
+  // full path, and python3 derives sys.prefix from it).
+  let a0 = argv && argv.length ? String(argv[0]) : gp;
+  if (a0.startsWith(X86_ROOT + '/')) a0 = a0.slice(X86_ROOT.length);
+  return { path: manifest['blink'] ? 'blink' : BLINK_PATH, argv: ['blink', '-0', gp, a0, ...argv.slice(1)] };
+}
+
 // execve of a NON-wasm file: "#!" scripts run their interpreter with the script
 // path appended (what make/configure/libtool need); an executable file without a
 // shebang runs as a shell script (the kernel-ENOEXEC fallback shells implement).
@@ -10254,9 +10327,29 @@ async function resolveExec(p, argv, cwd, selfKey, depth) {
     const vp = vfsFollow(p.startsWith('/') ? norm(p, '/') : norm(p, cwd));
     if (vp !== (p.startsWith('/') ? norm(p, '/') : norm(p, cwd))) p = vp;
   }
+  // An x86-64 ELF at an explicit path runs through Blink even when its name is a manifest
+  // program's: /opt/x86_64/usr/bin/python3 is NOT walios' python3.
+  if ((depth || 0) < 4) {
+    const x = x86ExecRewrite(p, argv, cwd);
+    if (x && (x.eacces || x.enoexec)) { if (x.why) post(`[host] execve: ${x.why}\n`, 2); return x; }
+    if (x) {
+      const t = await resolveExec(x.path, x.argv, cwd, selfKey, (depth || 0) + 1);
+      if (t && !t.eacces && !t.enoexec) t.x86 = true;
+      return t;
+    }
+  }
   if (!resolveModuleKey(p, selfKey)) {
     const onPath = pathSearch(p, cwd);
     if (onPath) { p = onPath; given = onPath; }
+  }
+  if (!resolveModuleKey(p, selfKey) && p.includes('/') && (depth || 0) < 4) {
+    const x = x86ExecRewrite(p, argv, cwd);   // a bare name found on $PATH
+    if (x && (x.eacces || x.enoexec)) { if (x.why) post(`[host] execve: ${x.why}\n`, 2); return x; }
+    if (x) {
+      const t = await resolveExec(x.path, x.argv, cwd, selfKey, (depth || 0) + 1);
+      if (t && !t.eacces && !t.enoexec) t.x86 = true;
+      return t;
+    }
   }
   if (!resolveModuleKey(p, selfKey)) {
     // A file with no execute bit at all is EACCES, as on Linux -- it ran anyway (git's
@@ -10733,6 +10826,7 @@ def _walios_resume(argv, env):
 // image it replaces -- execve keeps pid, pgid and ppid -- otherwise it gets a fresh one.
 // Returns a promise of the exit code (null = could not start).
 function startProcess(target, envp, fdTable, cwd, cred, asPid, umask) {
+  if (target.x86) envp = x86Env(envp || []);
   const proc = new Process(target.key, target.argv, envp, fdTable, cwd);
   if (umask !== undefined) proc.umask = umask;
   if (STRACE) stracePost(`[strace ${asPid || proc.pid}] exec ${target.key} ${JSON.stringify(target.argv.slice(0, 8))}\n`, 2);

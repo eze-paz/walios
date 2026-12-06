@@ -1,0 +1,107 @@
+# blink.wasm: the x86-64 user-mode emulator (runtimes/blink) for walios' "any Linux binary"
+# fallback. Builds it with the farm toolchain, then runs real x86-64 programs under it on the
+# runner (wasm through host/host.js) and publishes a blink-wali-<run> release.
+name: blink
+on:
+  push:
+    branches: [blink-x86_64]
+    paths: ['runtimes/blink/**', '.github/workflows/blink.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: blink
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Toolchain
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libbsd-dev libxml2 >/dev/null && bash farm/ci/toolchain.sh "$RUNNER_TEMP/tc"
+      - name: libc env reader
+        run: bash farm/ci/libc-envpatch.sh "$RUNNER_TEMP/tc"
+      - name: Run wasm through binfmt (configure runs its probe programs)
+        run: |
+          printf '#!/bin/sh\nWALI_HOST_ENV=1 exec timeout -k 5 120 node %s "$@"\n' "$PWD/host/host.js" | sudo tee /usr/local/bin/wali-run >/dev/null
+          sudo chmod +x /usr/local/bin/wali-run
+          [ -e /proc/sys/fs/binfmt_misc/register ] || sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+          echo ':wasm:M::\x00asm::/usr/local/bin/wali-run:' | sudo tee /proc/sys/fs/binfmt_misc/register >/dev/null || true
+      - name: Build blink.wasm
+        run: WALI_TC="$RUNNER_TEMP/tc" bash runtimes/blink/build.sh "$RUNNER_TEMP/out"
+      - name: Native Blink (control, same configure flags)
+        run: |
+          cd "$RUNNER_TEMP/out/blink" && git clean -qfdx
+          ./configure --disable-jit --disable-fork --disable-metal --disable-bmi2 >/dev/null 2>&1
+          make -j"$(nproc)" o//blink/blink >/tmp/nat.log 2>&1 || { grep -E "error|Error" /tmp/nat.log | head -20 | sed "s/^/::error::/"; exit 1; }
+          cp o//blink/blink "$RUNNER_TEMP/out/blink-native"
+          git clean -qfdx && ./configure >/dev/null 2>&1 && make -j"$(nproc)" o//blink/blink >/dev/null 2>&1 && cp o//blink/blink "$RUNNER_TEMP/out/blink-native-jit"
+          # ASAN build (blink.wasm's flags): where Blink corrupts its own heap (Alpine ruby: glibc abort natively, wasm trap "unreachable")
+          git clean -qfdx && CFLAGS="-g -O1 -fsanitize=address -fno-omit-frame-pointer" LDFLAGS="-fsanitize=address" ./configure --disable-jit --disable-fork --disable-metal --disable-bmi2 >/dev/null 2>&1             && make -j"$(nproc)" o//blink/blink >/dev/null 2>&1 && cp o//blink/blink "$RUNNER_TEMP/out/blink-native-asan" || echo "::warning::ASAN build failed"
+      - name: x86-64 programs under blink.wasm (on the runner, through host.js)
+        continue-on-error: true
+        run: bash runtimes/blink/smoke.sh "$RUNNER_TEMP/out/blink.wasm" "$PWD/host/host.js" "$RUNNER_TEMP/out/blink-native" 2>&1 | tee "$RUNNER_TEMP/out/smoke.log"
+      - name: Correctness probes (SSE bits, CoolProp step by step)
+        continue-on-error: true
+        run: bash runtimes/blink/probes.sh "$RUNNER_TEMP/out/blink.wasm" "$PWD/host/host.js" "$RUNNER_TEMP/out/blink-native-jit" 2>&1 | tee "$RUNNER_TEMP/out/probes.log"
+      - name: Alpine (musl) programs from the x86 pilot under every Blink mode
+        continue-on-error: true
+        timeout-minutes: 40
+        run: bash runtimes/blink/alpineprobe.sh "$RUNNER_TEMP/out/blink.wasm" "$PWD/host/host.js" "$RUNNER_TEMP/out/blink-native" "$RUNNER_TEMP/out/blink-native-jit" "$RUNNER_TEMP/out/blink-native-asan" 2>&1 | tee "$RUNNER_TEMP/out/alpineprobe.log"
+      - name: pip install CoolProp offline under every Blink mode
+        # only when the commit message asks for it with [pipprobe]
+        if: contains(github.event.head_commit.message, '[pipprobe]')
+        continue-on-error: true
+        timeout-minutes: 75
+        run: PIPPROBE_OUT="$RUNNER_TEMP/out" bash runtimes/blink/pipprobe.sh "$RUNNER_TEMP/out/blink.wasm" "$PWD/host/host.js" "$RUNNER_TEMP/out/blink-native" "$RUNNER_TEMP/out/blink-native-jit" 2>&1 | tee "$RUNNER_TEMP/out/pipprobe.log"
+      - name: Speed bench + blink.wasm CPU profile
+        # ~30 min: only when the commit message asks for it with [bench]
+        if: contains(github.event.head_commit.message, '[bench]')
+        continue-on-error: true
+        timeout-minutes: 140
+        # BENCH_VARIANTS: name=extra-cflags;... built as blink-<name>.wasm and benched beside blink.wasm
+        env: { BENCH_VARIANTS: 'old=-DBLINK_WASMJIT -DBLINK_WINDOW -DBLINK_JITCHAIN -DBLINK_OLDOPS;new=-DBLINK_WASMJIT -DBLINK_WINDOW -DBLINK_JITCHAIN;newstats=-DBLINK_WASMJIT -DBLINK_WINDOW -DBLINK_JITCHAIN -DBLINK_JITSTATS' }
+        run: |
+          vs=(); IFS=';' read -ra VA <<< "$BENCH_VARIANTS"
+          for v in "${VA[@]}"; do n=${v%%=*}; WALI_TC="$RUNNER_TEMP/tc" BLINK_XCFLAGS="${v#*=}" BLINK_OUT="blink-$n.wasm" bash runtimes/blink/build.sh "$RUNNER_TEMP/var" >"$RUNNER_TEMP/var-$n.log" 2>&1 && vs+=("$RUNNER_TEMP/var/blink-$n.wasm") || { echo "variant $n failed to build:"; tail -n 40 "$RUNNER_TEMP/var-$n.log"; }; done
+          bash runtimes/blink/bench.sh "$RUNNER_TEMP/out/blink.wasm" "$PWD/host/host.js" "$RUNNER_TEMP/out/blink-native" "$RUNNER_TEMP/out/blink-native-jit" "${vs[@]}" 2>&1 | tee "$RUNNER_TEMP/out/bench.log"
+      - name: CPython test parity (native vs native Blink JIT)
+        # ~26 min: only when the commit message asks for it with [cpytest]
+        if: contains(github.event.head_commit.message, '[cpytest]')
+        continue-on-error: true
+        timeout-minutes: 60
+        run: sudo apt-get install -y -qq libpython3.12-testsuite >/dev/null; CPYTEST_OUT="$RUNNER_TEMP/out" bash runtimes/blink/cpytest.sh "$RUNNER_TEMP/out/blink-native-jit" 2>&1 | tee "$RUNNER_TEMP/out/cpytest.log"
+      - name: CoolProp under native Blink modes (which mode breaks it)
+        # ~22 min: only when the commit message asks for it with [cpdiag]
+        if: contains(github.event.head_commit.message, '[cpdiag]')
+        continue-on-error: true
+        run: bash runtimes/blink/cpdiag.sh "$RUNNER_TEMP/out/blink-native-jit" "$RUNNER_TEMP/out/blink-native" 2>&1 | tee "$RUNNER_TEMP/out/cpdiag.log"
+      - name: x86-64 test root for walios (hello binaries + their glibc)
+        run: |
+          set -e; R="$RUNNER_TEMP/x86root"; mkdir -p "$R/bin"
+          cp runtimes/blink/hello.c "$RUNNER_TEMP/h.c"
+          gcc -O2 -static -o "$R/bin/hello-static" "$RUNNER_TEMP/h.c"; gcc -O2 -o "$R/bin/hello-dyn" "$RUNNER_TEMP/h.c"
+          for b in "$R/bin/hello-dyn" /usr/bin/sha256sum /bin/echo /bin/ls; do
+            [ "$b" = "$R/bin/hello-dyn" ] || cp "$b" "$R/bin/"
+            ldd "$b" | grep -o '/[^ ]*' | while read -r l; do mkdir -p "$R$(dirname "$l")"; cp -L "$l" "$R$l"; done
+          done
+          tar czf "$RUNNER_TEMP/out/x86root.tar.gz" -C "$R" .; tar tzf "$RUNNER_TEMP/out/x86root.tar.gz"
+      - name: x86-64 python3 + CoolProp root for walios
+        run: bash runtimes/blink/mkpyroot.sh "$RUNNER_TEMP/out/pyroot.tar.gz"
+      - name: Logs on failure
+        if: failure()
+        run: for f in "$RUNNER_TEMP"/out/*.log; do [ -f "$f" ] && { echo "== $f"; tail -n 80 "$f"; }; done; true
+      - name: Release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          tag=blink-wali-${{ github.run_number }}
+          cd "$RUNNER_TEMP/out"
+          gh release create "$tag" -R "${{ github.repository }}" --prerelease --title "$tag" \
+            --notes "blink.wasm from ${{ github.sha }} (runtimes/blink)" \
+            blink.wasm smoke.log probes.log configure.log $( [ -f alpineprobe.log ] && echo alpineprobe.log ) x86root.tar.gz pyroot.tar.gz $( [ -f cpdiag.log ] && echo cpdiag.log ) $( [ -f cpytest.log ] && echo cpytest.log ) $(ls cpytest-*.log 2>/dev/null) $( [ -f pipprobe.log ] && echo pipprobe.log ) $( [ -f bench.log ] && echo bench.log ) $(ls pipprobe-*.log 2>/dev/null)

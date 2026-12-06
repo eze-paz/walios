@@ -403,6 +403,14 @@ class Process {
   }
   syncShm() { for (const [base, at] of this.shmAt) this.syncShmOne(base, at); }
   retire() {                         // process is gone: unregister + disarm timers
+    if (this._jitN && process.env.WALI_JIT_STATS) process.stderr.write(`[walijit] pid ${this.pid}: ${this._jitN} blocks in ${this._jitMods} modules (${((this._jitBytes || 0) / 1e6).toFixed(1)} MB), ${(this._jitMs || 0).toFixed(0)} ms compiling, ${this._jitErr || 0} failed\n`);
+    if (this._jst && process.env.WALI_JIT_STATS) {   // -DBLINK_JITSTATS counters (blockcache.h JitStat)
+      const J = this._jst, g = (k) => J.get(k) || 0, top = (b) => [...J].filter(([k]) => k >= b && k < b + 0x1000)
+        .sort((x, y) => y[1] - x[1]).slice(0, 25).map(([k, v]) => `${(k - b).toString(16)}:${v}`).join(' ');
+      process.stderr.write(`[walijit] pid ${this.pid}: dispatch ${g(0)} jitrun ${g(1)} blockrun ${g(2)} interp-insns ${g(3)} icache-resets ${g(4)} tlb-resets ${g(5)} block-builds ${g(6)}\n`
+        + `[walijit]   exits: other-page ${g(7)} same-page ${g(8)} ret ${g(9)} indirect ${g(10)} after-handler ${g(11)}; in-region jumps ${g(12)} (abandoned ${g(13)}); tail calls ${g(14)}, direct calls ${g(15)}, chained ${g(16)}\n`
+        + `[walijit]   interpreted ops: ${top(0x1000)}\n[walijit]   fallback ops: ${top(0x2000)}\n`);
+    }
     try { fs.unlinkSync(path.join(require('os').tmpdir(), `wali_env_${process.pid}_${this.pid}`)); } catch {} // env files accumulate otherwise
     for (const [base, m] of this.maps) this.msyncMap(base, m);            // flush shared file mappings
     try { this.syncShm(); } catch {}                                      // flush shm
@@ -1610,6 +1618,59 @@ class Process {
     } catch (e) { return sysErr(e); }
   }
 
+  // blink.wasm's x86-64 translator (-DBLINK_WASMJIT, Blink fork blink/wasmjit.c):
+  //  walijit.reserve(count): grow this instance's function table by count slots, return
+  //    the first (the guest hands them out to translated blocks);
+  //  walijit.compile(ptr, len, n, base): the guest-generated module at ptr (imports e.m =
+  //    this memory and e.o/e.l/e.s/e.c = blink.wasm's walijit_op/load/store/stash exports,
+  //    never the table: V8 would keep every table-importing instance alive; exports
+  //    "0".."n-1") goes into slots base..base+n-1.
+  //    Returns 0, or -1 (the guest then keeps interpreting those blocks).
+  jitReserve(count) {
+    try { return this.inst.exports.__indirect_function_table.grow(count >>> 0); }
+    catch (e) { process.stderr.write(`[wali-host] walijit.reserve: ${e}\n`); return -1; }
+  }
+
+  // e.j(m, slot) for generated modules: return_call_indirect through blink's table. Only
+  // this one instance imports the table (V8 keeps table importers alive, and instantiating
+  // them is slow), the generated modules import j.
+  jitJump() {
+    if (!this._jitJ) {
+      const b = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+        1, 0x0a, 2, 0x60, 1, 0x7f, 0, 0x60, 2, 0x7f, 0x7f, 0,          // types
+        2, 9, 1, 1, 0x65, 1, 0x74, 1, 0x70, 0, 0,                    // import e.t
+        3, 2, 1, 1,                                                  // func: type 1
+        7, 5, 1, 1, 0x6a, 0, 0,                                      // export j
+        10, 11, 1, 9, 0, 0x20, 0, 0x20, 1, 0x13, 0, 0, 0x0b]);       // return_call_indirect
+      this._jitJ = new WebAssembly.Instance(new WebAssembly.Module(b),
+        { e: { t: this.inst.exports.__indirect_function_table } }).exports.j;
+    }
+    return this._jitJ;
+  }
+
+  jitCompile(p, len, n, base) {
+    try {
+      const t0 = performance.now();
+      const bytes = new Uint8Array(this.memory.buffer, p >>> 0, len >>> 0).slice();
+      const X = this.inst.exports, t = X.__indirect_function_table;
+      const x = new WebAssembly.Instance(new WebAssembly.Module(bytes),
+        { e: { m: this.memory, o: X.walijit_op, l: X.walijit_load, s: X.walijit_store, c: X.walijit_stash, f: X.walijit_touch, j: this.jitJump() } }).exports;
+      for (let i = 0; i < n; i++) t.set(base + i, x[i]);
+      this._jitN = (this._jitN || 0) + n;
+      this._jitMods = (this._jitMods || 0) + 1;
+      this._jitBytes = (this._jitBytes || 0) + len;
+      this._jitMs = (this._jitMs || 0) + performance.now() - t0;
+      if (process.env.WALI_JIT_STATS && !(this._jitMods % 2000)) process.stderr.write(`[walijit] pid ${this.pid}: ${this._jitMods} modules, heap ${(process.memoryUsage().heapUsed / 1e6).toFixed(0)} MB\n`);
+      return 0;
+    } catch (e) {
+      if ((this._jitErr = (this._jitErr || 0) + 1) <= 3) {
+        process.stderr.write(`[wali-host] walijit.compile: ${e}\n`);
+        if (process.env.WALI_JIT_DUMP) { const f = `${process.env.WALI_JIT_DUMP}/bad-${this.pid}-${this._jitErr}.wasm`; try { fs.writeFileSync(f, new Uint8Array(this.memory.buffer, p >>> 0, len >>> 0)); process.stderr.write(`[wali-host] saved ${f}\n`); } catch {} }
+      }
+      return -1;
+    }
+  }
+
   makeImports(mod) {
     const wali = {};
     const S = this;
@@ -1631,6 +1692,14 @@ class Process {
       if (im.module === 'env' && im.name.startsWith('__wali_ffi_')) {   // libffi (walios/build/libffi)
         S._ffi = S._ffi || waliFfiImports(() => S.inst.exports, JSPI);
         (extra.env = extra.env || {})[im.name] = S._ffi[im.name];
+        continue;
+      }
+      if (im.module === 'walijit') {   // blink.wasm -DBLINK_WASMJIT
+        (extra.walijit = extra.walijit || {})[im.name] =
+          im.name === 'reserve' ? (count) => S.jitReserve(count)
+          : im.name === 'compile' ? (p, len, n, base) => S.jitCompile(p, len, n, base)
+          : im.name === 'stat' ? (k, v) => { const J = S._jst || (S._jst = new Map()); J.set(k, (J.get(k) || 0) + Number(v)); }
+          : () => -1;
         continue;
       }
       if (im.module !== 'wali') {
