@@ -23,22 +23,27 @@ jobs:
       - name: libc env reader
         run: bash farm/ci/libc-envpatch.sh "$RUNNER_TEMP/tc"
       - name: Build busybox
-        run: WALI_TC="$RUNNER_TEMP/tc" bash runtimes/busybox/build.sh "$RUNNER_TEMP/out"
+        run: WALI_TC="$RUNNER_TEMP/tc" bash runtimes/busybox/build.sh "$RUNNER_TEMP/out" 2>&1 | tee "$RUNNER_TEMP/build-stdout.txt"; exit ${PIPESTATUS[0]}
+        shell: bash
       - name: Logs on failure
         if: failure()
         run: for f in "$RUNNER_TEMP"/out/*.log; do [ -f "$f" ] && { echo "== $f"; tail -n 60 "$f"; }; done; true
       - name: Collect
+        if: always()
         run: |
-          mkdir -p dist && cd "$RUNNER_TEMP/out"
-          cp busybox.wasm busybox.links "$GITHUB_WORKSPACE/dist/"
+          mkdir -p dist && cp "$RUNNER_TEMP/build-stdout.txt" dist/ 2>/dev/null; cd "$RUNNER_TEMP/out"
+          for f in *.log; do [ -f "$f" ] && tail -n 80 "$f" > "$GITHUB_WORKSPACE/dist/tail-$f.txt"; done; true
+          cp busybox.wasm busybox.links "$GITHUB_WORKSPACE/dist/" || true
           src=$(ls -d busybox-*/ | head -1)
           grep -rhoE 'APPLET_NOFORK\( *[^, ]+' --include=*.c "$src" | sed -E 's/.*\( *//' | sort -u > "$GITHUB_WORKSPACE/dist/nofork-applets.txt"
           cp "$src/.config" "$GITHUB_WORKSPACE/dist/busybox.config"
           ls -la "$GITHUB_WORKSPACE/dist"; tr '\n' ' ' < "$GITHUB_WORKSPACE/dist/nofork-applets.txt"
       - uses: actions/upload-artifact@v4
+        if: always()
         with: { name: 'busybox-nofork${{ matrix.nofork }}', path: dist/*, retention-days: 7 }
   out:
     needs: build
+    if: always()
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
