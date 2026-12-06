@@ -3062,7 +3062,7 @@ function statsSnapshot(t0) {
   }
   let cpuLiveMs = 0; for (const r of cpuLive) cpuLiveMs += cpuOfRec(r);
   return { t: 'stats', mem, procs: procs.size, syscalls: syscallTotal, ms: performance.now() - t0,
-           engine: INPROC ? 'inproc' : 'workers', thr: thrStats, cores: (self.navigator && navigator.hardwareConcurrency) || 0,
+           engine: INPROC ? 'inproc' : 'workers', hyb: hybStats, cores: (self.navigator && navigator.hardwareConcurrency) || 0,
            cpuMs: cpuDoneMs + cpuLiveMs, kBusyMs, running, threads, vfs: vfsBytes(), list };
 }
 let cpuDoneMs = 0;
@@ -3102,7 +3102,7 @@ const modCache = new Map();   // key -> WebAssembly.Module
 // A module with a big initial memory (clang) gets none: an idle spare would pin it.
 const LOWMEM = /iP(hone|od|ad)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); // iOS: jetsam kills the tab on big wasm footprints
 const STATELESS = LOWMEM;   // iPhone stateless mode (2026-11-29, user-approved): every command boots cold - no VM or python snapshots are saved, restored or built, so an OOM can never poison the next boot
-const SPARE_POOL = (lim, key) => (LOWMEM ? 0 : (!lim || lim.initial <= 160 ? 4 : 1));   // 160 pages = 10MB; iOS: no spare pool
+const SPARE_POOL = (lim, key) => (LOWMEM ? 0 : (key && HYBRID && !INPROC && modIrq.has(key)) ? 1 : (!lim || lim.initial <= 160 ? 4 : 1));   // 160 pages = 10MB; iOS: no spare pool
 const SPARE_MAX_PAGES = 512;
 const spares = new Map();          // modKey -> [{ w, ctl, bulk, memory, ready, settle }]
 function takeSpare(modKey) {
@@ -3415,19 +3415,21 @@ function walifyModule(bytes) {
 // Compile a guest module and record what the process workers need from its bytes.
 function compileGuest(key, bytes) {
   const b = walifyModule(bytes);
-  // the in-process engine runs the loop-checked copy (irqInstrument); the worker engine the module as built
-  modCache.set(key, new WebAssembly.Module((INPROC && irqSafe(b)) || b));
+  modCache.set(key, new WebAssembly.Module(b));
+  // the in-process lane's copy (HYBRID); a thread it starts runs on a worker (threadSpawn)
+  if (HYBRID && !INPROC && INPROC_AVAILABLE && !modIrq.has(key)) hybRemember(key, b);
   modSigs.set(key, parseImportSigs(b));
   const sm = parseSharedMemImport(b); if (sm) modSharedMem.set(key, sm);
 }
 
 // ---- process model ----
-// Two engines, one per page, chosen once (see INPROC): in-process (every process on this
-// thread, JSPI suspending a guest at a blocking syscall: Process.runInProc) wherever the
-// browser has JSPI; otherwise a worker per process (wali-proc-worker.js) proxying each host
-// import to this kernel over a SharedArrayBuffer (iPhones without JSPI). Names in BLOCKING
-// may park the caller: they run through the async implementations in sysAsync while the
-// kernel keeps serving everyone else.
+// Every process runs on its OWN worker (wali-proc-worker.js) and proxies each host
+// import to this kernel over a SharedArrayBuffer; this thread is a never-blocked
+// syscall server, so a parked guest blocks nothing else and pipelines run in parallel.
+// Names in BLOCKING may park the caller: they run through the async implementations in
+// sysAsync while the kernel keeps serving everyone else. (This used to be one of three
+// engines; the other two -- and the SAB bridges that existed only to feed a parked
+// kernel -- are gone.)
 const KSPIN_MS = 0.02;   // _serve: poll this long for a process's next request before waitAsync (see there)
 const BLOCKING = new Set(['read', 'readv', 'wait4', 'poll', 'ppoll', 'select', 'pselect6', 'epoll_wait', 'epoll_pwait', 'nanosleep', 'clock_nanosleep', 'execve', 'recvmsg', 'recvfrom', 'pause', 'sigsuspend', 'rt_sigsuspend', 'accept', 'accept4', 'futex', 'connect']);
 // fcntl/flock park only when they wait for a lock (F_SETLKW / F_OFD_SETLKW, flock without
@@ -3453,25 +3455,75 @@ const inflight = new Set();   // live child task promises
 const KCTL = { BYTES: 512, ARGS: 64, RET: 192, MAXARGS: 16, IDLE: 0, REQ: 1, REPLY: 2, DONE: 3, DIE: 4, FORKED: 5,
                SIGNAL: 6, SIGDONE: 7 };
 // ---- engine selection ----
-// In-process wherever JSPI exists (fastest: no worker start, no syscall round trips; threads
-// take turns on this thread: _threadSpawnInProc). Per-process workers only where it does not:
-// they need SharedArrayBuffer, i.e. a cross-origin isolated page (iPhones before JSPI). The
-// boot message's `engine` forces one ('inproc' / 'workers': how the tests exercise both).
+// Per-process workers need SharedArrayBuffer, i.e. a cross-origin isolated page. Without
+// it (the Android system WebView never grants isolation, whatever headers it gets) every
+// process runs on this thread instead, with JSPI suspending the guest at blocking
+// syscalls: Process.runInProc. The run message's `engine: 'inproc'` forces that engine on
+// an isolated page too (how the tests exercise it).
 const INPROC_AVAILABLE = typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
-let INPROC = INPROC_AVAILABLE || typeof SharedArrayBuffer !== 'function';
-let thrStats = { thrCoop: 0 };
-// ---- loop checks (in-process engine) ----
-// A guest on the in-process engine shares the kernel thread: a loop that makes no syscalls would
+let INPROC = typeof SharedArrayBuffer !== 'function';
+// HYBRID (COI pages): each new program picks its engine when it starts. In-process (no worker
+// start, no syscall round trips: about half the time of a worker for short commands) only when
+// nothing could need the CPU beside it: no live process outside its own line (itself, its
+// parent, theirs...), its parent blocked in wait4 for it (a foreground command, not `cmd &`),
+// and no threads (thread-capable modules always get a worker; git copes with EAGAIN). A
+// program that spins without syscalls holds the kernel thread; with no one else to serve and
+// its waiter parked, only kills/timeouts are late (see the notes on the branch).
+const HYBRID = !(self.WALI_HYBRID === 0);
+const HYB_DECIDE_MS = 15;   // how long a new program waits for its parent to block in wait4
+let hybStats = { inproc: 0, worker: 0, forkW: 0, why: '' };
+function laneIdle(pid) {
+  const line = new Set(); for (let q = pid, n = 0; q && n < 64 && !line.has(q); n++) { line.add(q); const P = procs.get(q); q = P ? P.ppid : 0; }
+  for (const P of procs.values()) {
+    if (line.has(P.pid) || P._dead !== undefined || !P._inproc) continue;
+    hybStats.why = P.pid + ':' + (P.modKey || '?'); return false;
+  }
+  return true;
+}
+const hybWorkerOnly = (P) => !modIrq.has(P.modKey);
+// syscalls a shell makes between the forks of one pipeline and its wait: they do not mean the
+// parent went on to other work
+const HYB_PIPE_OK = new Set(['fork', 'vfork', 'clone', 'close', 'pipe', 'pipe2', 'dup', 'dup2', 'dup3', 'fcntl',
+  'rt_sigprocmask', 'rt_sigaction', 'sigprocmask', 'sigaction', 'getpid', 'getppid', 'gettid', 'setpgid', 'getpgid', 'getpgrp',
+  'wait4', 'close_range', 'sched_yield', 'clock_gettime', 'ioctl']);
+// laneIdle for a fork child: its siblings (other stages of the same pipeline) do not count
+function laneIdleFork(pid) {
+  const C = procs.get(pid); const par = C ? C.ppid : 0;
+  const line = new Set(); for (let q = pid, n = 0; q && n < 64 && !line.has(q); n++) { line.add(q); const P = procs.get(q); q = P ? P.ppid : 0; }
+  for (const P of procs.values()) {
+    if (line.has(P.pid) || P._dead !== undefined || !P._inproc || (par && P.ppid === par)) continue;
+    hybStats.why = P.pid + ':' + (P.modKey || '?'); return false;
+  }
+  return true;
+}
+// is par parked in a wait4 that this child's exit ends?
+// pid -> the parent's work count when that pid was forked (see _hybDecideFork)
+const hybForkN0 = new Map();
+function hybWaitsFor(par, pid) {
+  const w = par._w4t; if (w === undefined) return false;
+  if (w === pid || (w <= 0 && par.childTasks && par.childTasks.size === 1 && par.childTasks.has(pid))) return true;
+  // forked by a parent that did nothing else since, and now waits for any child (fork + exec)
+  return w <= 0 && hybForkN0.has(pid) && (par._hybWork || 0) === hybForkN0.get(pid);
+}
+// ---- loop checks for the in-process lane (HYBRID) ----
+// A guest on the in-process lane shares the kernel thread: a loop that makes no syscalls would
 // hold it for good (no kill, no timeout, no other conversation work). irqInstrument rewrites a
-// module so that every loop header counts down a mutable global of its own and, every
-// IRQ_EVERY iterations, makes a no-argument syscall (sched_yield, else getpid...). Every
-// in-process syscall takes the slow path once QUANTUM_MS is up (event-loop turn, signals,
-// kills). No other thread is involved, so it works without SharedArrayBuffer (Android). The
-// worker engine runs the module as built. -> new bytes, or null when the module cannot take it
-// (no such syscall import, an unknown opcode). Loops only: a recursion without loops is not
-// checked.
-const IRQ_EVERY = 16384;
-function irqSafe(b) { try { return irqInstrument(b); } catch (_) { return null; } }
+// module so that every loop header does `if (irq[0]) sched_yield()`, irq being an
+// imported shared 1-page memory (wali.irq) that a ticker worker sets every IRQ_TICK_MS. The
+// sched_yield then takes the in-process slow path once QUANTUM_MS is up (event-loop turn,
+// signals, kills). The worker engine keeps the module as it was. -> new bytes, or null when the
+// module cannot take it (no SYS_sched_yield import, a memory of its own, an unknown opcode).
+const IRQ_TICK_MS = 10;
+let IRQ_MEMORY = null, IRQ_I32 = null;
+function irqMemory() {
+  if (IRQ_MEMORY) return IRQ_MEMORY;
+  IRQ_MEMORY = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
+  IRQ_I32 = new Int32Array(IRQ_MEMORY.buffer, 0, 1);
+  const src = 'onmessage = (e) => { const f = new Int32Array(e.data, 0, 1); setInterval(() => Atomics.store(f, 0, 1), ' + IRQ_TICK_MS + '); };';
+  const tw = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+  tw.postMessage(IRQ_MEMORY.buffer);
+  return IRQ_MEMORY;
+}
 function irqInstrument(buf) {
   const rdU = (b, p) => { let r = 0, s = 0, x; do { x = b[p++]; r += (x & 0x7f) * 2 ** s; s += 7; } while (x & 0x80); return [r, p]; };
   const skipLeb = (b, p) => { while (b[p++] & 0x80); return p; };
@@ -3485,13 +3537,14 @@ function irqInstrument(buf) {
   while (p < buf.length) { const id = buf[p]; let len; [len, p] = rdU(buf, p + 1); secs.push({ id, body: buf.subarray(p, p + len) }); p += len; }
   const sec = (id) => secs.find((s) => s.id === id);
   const is = sec(2), cs = sec(10); if (!is || !cs) return null;
+  if (sec(5)) { const [nm] = rdU(sec(5).body, 0); if (nm) return null; }   // a memory of its own: an appended import would take index 0
   // the call at a check: a wali syscall taking no arguments (sched_yield, else getpid...); any
   // syscall reaches the in-process slow path once QUANTUM_MS is up
   const types = []; const ts = sec(1);
   if (ts) { const b = ts.body; let [n, q] = rdU(b, 0);
     for (let i = 0; i < n; i++) { if (b[q++] !== 0x60) return null; let np, nr; [np, q] = rdU(b, q); for (let j = 0; j < np; j++) q = valType(b, q); [nr, q] = rdU(b, q); for (let j = 0; j < nr; j++) q = valType(b, q); types.push([np, nr]); } }
   const PREF = ['SYS_sched_yield', 'SYS_getpid', 'SYS_gettid', 'SYS_getppid', 'SYS_getuid'];
-  let nImpFunc = 0, nImpGlob = 0, yieldIdx = -1, yieldRank = 99, yieldRes = 0;
+  let nImpFunc = 0, nImpMem = 0, yieldIdx = -1, yieldRank = 99, yieldRes = 0;
   { const b = is.body; let [n, q] = rdU(b, 0);
     const str = () => { let l; [l, q] = rdU(b, q); const s = new TextDecoder().decode(b.subarray(q, q + l)); q += l; return s; };
     for (let i = 0; i < n; i++) {
@@ -3500,24 +3553,16 @@ function irqInstrument(buf) {
         if (rk >= 0 && rk < yieldRank && types[ti] && types[ti][0] === 0 && types[ti][1] <= 1) { yieldIdx = nImpFunc; yieldRank = rk; yieldRes = types[ti][1]; }
         nImpFunc++; }
       else if (kind === 1) { q++; const fl = b[q++]; q = skipLeb(b, q); if (fl & 1) q = skipLeb(b, q); }
-      else if (kind === 2) { const fl = b[q++]; q = skipLeb(b, q); if (fl & 1) q = skipLeb(b, q); }
-      else if (kind === 3) { q = valType(b, q); q++; nImpGlob++; }
+      else if (kind === 2) { if (mod === 'wali' && name === 'irq') return null; nImpMem++; const fl = b[q++]; q = skipLeb(b, q); if (fl & 1) q = skipLeb(b, q); }
+      else if (kind === 3) q += 2;
       else if (kind === 4) { q++; q = skipLeb(b, q); }
       else return null;
     } }
   if (yieldIdx < 0) return null;
-  // the countdown: a mutable i32 global of the module's own, after its other globals (their
-  // indices do not move), starting at IRQ_EVERY
-  const encS = (n) => { const o = []; for (;;) { const x = n & 0x7f; n >>= 7; if ((n === 0 && !(x & 0x40)) || (n === -1 && (x & 0x40))) { o.push(x); return o; } o.push(x | 0x80); } };
-  const ORDER = [1, 2, 3, 4, 5, 13, 6, 7, 8, 9, 12, 10, 11];   // the known sections' required order
-  let gs = sec(6), nDefGlob = 0;
-  if (gs) [nDefGlob] = rdU(gs.body, 0);
-  else { gs = { id: 6, body: new Uint8Array([0]) }; const at = secs.findIndex((x) => x.id !== 0 && ORDER.indexOf(x.id) > ORDER.indexOf(6)); secs.splice(at < 0 ? secs.length : at, 0, gs); }
-  const G = encU(nImpGlob + nDefGlob), N = encS(IRQ_EVERY);
-  { const [n, q] = rdU(gs.body, 0); gs.body = cat([new Uint8Array(encU(n + 1)), gs.body.subarray(q), new Uint8Array([0x7f, 0x01, 0x41, ...N, 0x0b])]); }
-  // global.get G; i32.const 1; i32.sub; global.set G; global.get G; i32.eqz;
-  // if: i32.const IRQ_EVERY; global.set G; call <syscall>; [drop] end
-  const CHECK = new Uint8Array([0x23, ...G, 0x41, 0x01, 0x6b, 0x24, ...G, 0x23, ...G, 0x45, 0x04, 0x40, 0x41, ...N, 0x24, ...G, 0x10, ...encU(yieldIdx), ...(yieldRes ? [0x1a] : []), 0x0b]);
+  const IRQ_MEM = nImpMem;
+  { const [n, q] = rdU(is.body, 0); const te = new TextEncoder();
+    is.body = cat([new Uint8Array(encU(n + 1)), is.body.subarray(q), new Uint8Array([...encU(4), ...te.encode('wali'), ...encU(3), ...te.encode('irq'), 0x02, 0x03, 0x01, 0x01])]); }
+  const CHECK = new Uint8Array([0x41, 0x00, 0x28, 0x42, ...encU(IRQ_MEM), 0x00, 0x04, 0x40, 0x10, ...encU(yieldIdx), ...(yieldRes ? [0x1a] : []), 0x0b]);
   const NOIMM = new Set([0x00, 0x01, 0x05, 0x0b, 0x0f, 0x19, 0x1a, 0x1b, 0x0a, 0xd1, 0xd3, 0xd4]);
   const instr = (b, p) => {
     const op = b[p++];
@@ -3579,6 +3624,52 @@ function irqInstrument(buf) {
   return WebAssembly.validate(outBuf) ? outBuf : null;
 }
 const DEAD_MEM = { buffer: new ArrayBuffer(0) };
+// the loop-checked copies are made by a helper worker (irqInstrument's own source) and compiled
+// off-thread, so the kernel thread never waits for them
+let irqHelper = null, irqSeq = 0;
+const irqPending = new Set(), irqCbs = new Map();
+// a module's bytes, kept until its second run asks for the loop-checked copy (LRU, capped)
+const HYB_BYTES_MAX = 96 * 1024 * 1024;
+const hybBytes = new Map(), hybRunN = new Map(); let hybBytesTotal = 0;
+function hybRemember(key, b) {
+  if (hybBytes.has(key) || modIrq.has(key) || irqPending.has(key)) return;
+  const n = b.byteLength || b.length || 0;
+  if (n > HYB_BYTES_MAX) return;
+  hybBytes.set(key, b); hybBytesTotal += n;
+  for (const [k, v] of hybBytes) { if (hybBytesTotal <= HYB_BYTES_MAX) break; hybBytes.delete(k); hybBytesTotal -= (v.byteLength || v.length || 0); }
+  if ((hybRunN.get(key) || 0) >= 2) hybBuild(key);
+}
+// a program starts: on its second start, build its copy (this run still goes to a worker)
+function hybNoteRun(key) {
+  if (!key || modIrq.has(key) || irqPending.has(key)) return;
+  const n = (hybRunN.get(key) || 0) + 1; hybRunN.set(key, n);
+  if (n >= 2) hybBuild(key);
+}
+function hybBuild(key) {
+  const b = hybBytes.get(key); if (!b) return;
+  hybBytes.delete(key); hybBytesTotal -= (b.byteLength || b.length || 0);
+  irqPrepare(key, b);
+}
+function irqPrepare(key, bytes) {
+  if (irqPending.has(key)) return;
+  try {
+    if (!irqHelper) {
+      const src = irqInstrument.toString() + '\nonmessage = (e) => { let out = null; try { out = irqInstrument(e.data.b); } catch (_) {} postMessage({ id: e.data.id, out }, out ? [out.buffer] : []); };';
+      irqHelper = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+      irqHelper.onmessage = (e) => { const cb = irqCbs.get(e.data.id); irqCbs.delete(e.data.id); if (cb) cb(e.data.out); };
+    }
+    irqPending.add(key);
+    const id = ++irqSeq;
+    irqCbs.set(id, (out) => {
+      if (!out) { irqPending.delete(key); return; }
+      WebAssembly.compile(out).then((m) => { modIrq.set(key, m); }, () => {}).finally(() => irqPending.delete(key));
+    });
+    const copy = bytes instanceof Uint8Array ? bytes.slice() : new Uint8Array(bytes).slice();
+    irqHelper.postMessage({ id, b: copy }, [copy.buffer]);
+  } catch (_) { irqPending.delete(key); }
+}
+const modIrq = new Map();   // key -> the loop-checked module the in-process lane runs (HYBRID)
+const inprocMod = (key) => (!INPROC && modIrq.get(key)) || modCache.get(key);
 const QUANTUM_MS = 10;          // in-process engine: longest run between event-loop yields
 // One event-loop turn, without setTimeout(0): browsers stretch a nested zero timer to 4 ms or
 // more, and the in-process engine yields every QUANTUM_MS -- 3000 stat calls spent half their
@@ -8021,6 +8112,7 @@ class Process {
   // ---- async syscall path: the BLOCKING names (the rest delegate to sys) ----
   async sysAsync(name, a) {
     const S = this;
+    if (S._hybW && S._hybW.length && name !== 'wait4') for (const f of S._hybW.slice()) f(false);
     // Another thread's syscall may be served while this one is parked, and curTid is what
     // inChild()/fds key on -- so put the caller back before anything that consults them.
     const tid = S.curTid; const back = () => { S.curTid = tid; };
@@ -8266,7 +8358,8 @@ class Process {
       const stillRunning = want > 0 ? S.childTasks.has(want) : S.childTasks.size > 0;
       if (!stillRunning) return err(E.CHILD);
       if (a[2] & 1) return 0n; // WNOHANG
-      const w = await S.sigRace(res => S.waitWaiters.push(() => res('ev')));
+      S._w4t = want; if (S._hybW && S._hybW.length) for (const f of S._hybW.slice()) f();
+      let w; try { w = await S.sigRace(res => S.waitWaiters.push(() => res('ev'))); } finally { S._w4t = undefined; }
       if (w === 'sig') { const v = await S.onSigWakeAsync(true); if (v !== null) return v; }
     }
   }
@@ -8886,9 +8979,22 @@ class Process {
   // futex right after spawning cannot deadlock the start. Returns the tid.
   threadSpawn(startArg, entry) {
     entry = entry || 'wasi_thread_start';
-    const plan = this._plan;
-    // In-process: the thread runs HERE, taking turns with the process's other threads (_threadSpawnInProc).
-    if (this._inproc) return this._threadSpawnInProc(startArg, entry);
+    // HYBRID: an in-process process on a COI page starts its threads on workers over its shared
+    // memory, exactly as a worker process does; only its main thread stays on the lane.
+    let plan = this._plan;
+    if (this._inproc && !INPROC && HYBRID && this.memory && this.memory.buffer instanceof SharedArrayBuffer) {
+      if (!this._thrPlan) { try { this._thrPlan = this._workerPlan(modCache.get(this.modKey)); } catch (_) { this._thrPlan = null; } }
+      if (this._thrPlan && this._thrPlan.memory === this.memory) {
+        plan = this._thrPlan;
+        if (!this._bulk) { try { this._bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); } catch (_) { this._bulk = new SharedArrayBuffer(32 << 20); } }
+        const table = this.inst && this.inst.exports.__indirect_function_table;
+        if (this.dlRecs && this.dlRecs.length) this.dlState = { t: 'dl-state', tableLen: table ? table.length : 0, dl: this.dlRecs.slice(), table: [...(this.tableLog || new Map())] };
+        hybStats.thrInproc = (hybStats.thrInproc | 0) + 1;
+      }
+    }
+    // No worker can share this memory (no SharedArrayBuffer to post: a page without isolation):
+    // the thread runs HERE, taking turns with the process's other threads (_threadSpawnInProc).
+    if (this._inproc && plan === this._plan) return this._threadSpawnInProc(startArg, entry);
     const mod = modCache.get(this.modKey);
     if (!plan || !mod || !this.memory) return -1;
     // A node process's thread (worker_threads): another node worker on the same process --
@@ -8967,7 +9073,7 @@ class Process {
         post(`[host] pid ${this.pid}: no thread in the in-process engine (${why}) -> pthread_create EAGAIN\n`, 2); }
       return -1;
     };
-    const mod = modCache.get(this.modKey);
+    const mod = inprocMod(this.modKey);
     if (!mod || !this.memory) return no('no module');
     if (!INPROC_AVAILABLE) return no('no JSPI');
     if (!WebAssembly.Module.imports(mod).some((i) => i.kind === 'memory')) return no('the binary defines its own memory');
@@ -8977,7 +9083,7 @@ class Process {
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const thr = { tid, inst: null };
     (this._ithreads = this._ithreads || new Map()).set(tid, thr);
-    thrStats.thrCoop++;
+    hybStats.thrCoop = (hybStats.thrCoop | 0) + 1;
     (async () => {
       await nextTurn();   // a clean JS stack: pthread_create got here from inside a guest syscall
       if (this._dead !== undefined) return;
@@ -9364,8 +9470,49 @@ class Process {
     return { code: exitByte(code) };
   }
 
-  // Run this process on the page's engine (see INPROC).
-  run() { return INPROC ? this.runInProc() : this.runInWorker(); }
+  // Run this process on whichever engine the page allows (see INPROC).
+  run() {
+    if (INPROC) return this.runInProc();
+    if (HYBRID && INPROC_AVAILABLE) hybNoteRun(this.modKey);
+    if (!HYBRID || !INPROC_AVAILABLE || hybWorkerOnly(this)) { hybStats.worker++; return this.runInWorker(); }
+    return this._hybPlace();
+  }
+  async _hybPlace() {
+    await null;   // startProcess may still be setting ppid
+    const inproc = await this._hybDecide();
+    if (inproc && laneIdle(this.pid)) { hybStats.inproc++; return this.runInProc(); }
+    hybStats.worker++; return this.runInWorker();
+  }
+  // a fork child: in-process if the parent did no other work since the fork and waits for it
+  // (or for any child: a pipeline's stages)
+  _hybDecideFork(n0) {
+    const par = this.ppid ? procs.get(this.ppid) : null;
+    const ok = () => par && (par._hybWork || 0) === n0 && laneIdleFork(this.pid) && par._w4t !== undefined && (par._w4t === this.pid || par._w4t <= 0);
+    if (!par || (par._hybWork || 0) !== n0 || !laneIdleFork(this.pid)) return false;
+    if (ok()) return true;
+    return new Promise((res) => {
+      let done = false;
+      const fin = (v) => { if (done) return; done = true; clearTimeout(t);
+        const i = par._hybW.indexOf(fin); if (i >= 0) par._hybW.splice(i, 1);
+        res(v === false ? false : ok()); };
+      (par._hybW || (par._hybW = [])).push(fin);
+      const t = setTimeout(() => fin(false), HYB_DECIDE_MS);
+    });
+  }
+  _hybDecide() {
+    if (!laneIdle(this.pid)) return false;
+    const par = this.ppid ? procs.get(this.ppid) : null;
+    if (!par || par === this) return true;          // a top-level command: the kernel waits for it
+    if (hybWaitsFor(par, this.pid)) return true;
+    return new Promise((res) => {
+      let done = false;
+      const fin = (v) => { if (done) return; done = true; clearTimeout(t);
+        const i = par._hybW.indexOf(fin); if (i >= 0) par._hybW.splice(i, 1);
+        res(v === false ? false : hybWaitsFor(par, this.pid)); };
+      (par._hybW || (par._hybW = [])).push(fin);
+      const t = setTimeout(() => fin(false), HYB_DECIDE_MS);
+    });
+  }
 
   // ---- in-process engine (JSPI) ----
   // No SharedArrayBuffer (a page without cross-origin isolation: the Android system
@@ -9391,6 +9538,7 @@ class Process {
     const who = () => { if ((S._threads && S._threads.length) || (S._ithreads && S._ithreads.size)) S.curTid = tid; };
     const imp = this.makeImports(mod);           // the handler table, exactly what a worker-proxied instance gets
     const wali = imp.wali;
+    if (WebAssembly.Module.imports(mod).some((i) => i.module === 'wali' && i.name === 'irq')) wali.irq = irqMemory();
     const asyncifyCap = WebAssembly.Module.exports(mod).some((e) => e.name === 'asyncify_start_unwind');
     for (const im of WebAssembly.Module.imports(mod)) {
       if (im.module !== 'wali' || !im.name.startsWith('SYS_')) continue;
@@ -9446,7 +9594,10 @@ class Process {
         if (STRACE) stracePost(`[strace ${S.pid}] ${sysname}(${map(a2).join(', ')}) = ${v}\n`, 2);
         return v;
       };
+      const pipeOk = HYB_PIPE_OK.has(sysname);
       wali[name] = new WebAssembly.Suspending((...a2) => {
+        if (IRQ_I32) Atomics.store(IRQ_I32, 0, 0);
+        if (!pipeOk) { S._hybWork = (S._hybWork || 0) + 1; if (S._hybW && S._hybW.length) for (const f of S._hybW.slice()) f(false); }
         who();
         S.syscalls++; syscallTotal++;
         S.pollTimers();
@@ -9528,14 +9679,14 @@ class Process {
   async runInProc() {
     const pick = await pySnapPick(this).catch((e) => { if (pySnapDebug(this)) post('[snapshot] cold: ' + ((e && e.message) || e) + '\n', 2); return null; });
     procCount++;
-    const mod = modCache.get(this.modKey);
+    const mod = inprocMod(this.modKey);
     if (!mod) { post(`[host] no module for ${this.modKey}\n`, 2); this.retire(); return 127; }
     // A clean JS stack: a promising export must not start inside another guest's
     // suspending import (execve and posix_spawn get here from one).
     await nextTurn();
     try { this.inst = new WebAssembly.Instance(mod, this._makeInProcImports(mod)); }
     catch (e) { const s = String((e && e.message) || e); const oom = oomNote(s);
-      post(`[host] pid ${this.pid} failed to start: ${s}${oom}\n`, 2); this.retire(); return oom ? 137 : 127; }
+      if (oom && HYBRID && !INPROC && !this._hybRetried) { this._hybRetried = true; this.inst = null; procCount--; hybStats.oomW = (hybStats.oomW | 0) + 1; return this.runInWorker(); } post(`[host] pid ${this.pid} failed to start: ${s}${oom}\n`, 2); this.retire(); return oom ? 137 : 127; }
     this._inprocInit();
     let res = null;
     if (pick) {
@@ -9671,6 +9822,65 @@ class Process {
       // fork rather than a race. The child then runs as a concurrent task.
       this.inst.exports.asyncify_stop_unwind();
       const childPid = allocPid();
+      if (HYBRID && !INPROC && !laneIdle(this.pid)) {
+        // something else is live: this child runs on a worker, in parallel
+        hybStats.forkW++;
+        const child = this.spawnForkChildMeta(childPid);
+        const spg = this.inst.exports.__stack_pointer, tlsg = this.inst.exports.__tls_base;
+        let started; const boot = new Promise((res) => { started = res; });
+        const wtask = child.runInWorker({ forkFrom: this, asyncifyBuf: this.asyncifyBuf, sp: spg ? spg.value : -1, tls: tlsg ? tlsg.value : -1, thread: null, onForkReady: started })
+          .then((code) => {
+            this.reaped.set(childPid, code);
+            releaseFds(child.fds);
+            this.childTasks.delete(childPid);
+            postSignal(this, SIG.CHLD); wakeWaiters(this);
+            return code;
+          });
+        inflight.add(wtask); wtask.finally(() => inflight.delete(wtask));
+        this.childTasks.set(childPid, wtask);
+        await Promise.race([boot, wtask]);
+        this.forkRet = BigInt(childPid); this.forkState = 'rewinding';
+        this.inst.exports.asyncify_start_rewind(this.asyncifyBuf);
+        continue;
+      }
+      if (HYBRID && !INPROC) {
+        // the lane is free right now: the child is built in-process over a copy of this memory
+        // taken now (the parent runs on as soon as it rewinds), then placed like an exec'd
+        // program (_hybDecide). A worker child starts from that copy and the instance is dropped.
+        const spg = this.inst.exports.__stack_pointer, tlsg = this.inst.exports.__tls_base;
+        const sp = spg ? spg.value : -1, tls = tlsg ? tlsg.value : -1, abuf = this.asyncifyBuf;
+        const child = this._spawnForkChildInProc(childPid);
+        const n0 = this._hybWork || 0;
+        hybForkN0.set(childPid, n0);
+        const placed = (async () => {
+          await null;
+          const ip = await child._hybDecideFork(n0);
+          if (ip && laneIdleFork(childPid)) {
+            hybStats.inproc++;
+            const r = await child._driveInProc(true);
+            const code = r.replaced !== undefined ? r.replaced : r.code;
+            if (r.replaced === undefined) child.retire();
+            return code;
+          }
+          hybStats.forkW++;
+          const m = child.memory;
+          child._inproc = false; child.inst = null; child.memory = null; child.sharedMem = null; child.membuf = null; child.u8 = null; child.dv = null;
+          child._plan = null; child.forkState = 'none'; child.callGuest = undefined;
+          return child.runInWorker({ forkFrom: { memory: m }, asyncifyBuf: abuf, sp, tls, thread: null });
+        })();
+        const ctask = placed.finally(() => hybForkN0.delete(childPid)).then((code) => {
+          this.reaped.set(childPid, code);
+          releaseFds(child.fds);
+          this.childTasks.delete(childPid);
+          postSignal(this, SIG.CHLD); wakeWaiters(this);
+          return code;
+        });
+        inflight.add(ctask); ctask.finally(() => inflight.delete(ctask));
+        this.childTasks.set(childPid, ctask);
+        this.forkRet = BigInt(childPid); this.forkState = 'rewinding';
+        this.inst.exports.asyncify_start_rewind(this.asyncifyBuf);
+        continue;
+      }
       const child = this._spawnForkChildInProc(childPid);
       const ctask = child._driveInProc(true).then((r) => {
         const code = r.replaced !== undefined ? r.replaced : r.code;
@@ -9690,7 +9900,7 @@ class Process {
   }
 
   _spawnForkChildInProc(childPid) {
-    const mod = modCache.get(this.modKey);
+    const mod = inprocMod(this.modKey);
     const child = this.spawnForkChildMeta(childPid);
     child.inst = new WebAssembly.Instance(mod, child._makeInProcImports(mod));
     child._inprocInit();
@@ -10643,10 +10853,9 @@ self.onmessage = async (ev) => {
     STRACE = !!m.strace;
     opfsEpoch = Date.now();   // listings from earlier runs are refreshed on first use (see opfsLoadDir)
     if (m.engine === 'inproc') INPROC = true;
-    else if (m.engine === 'workers' && typeof SharedArrayBuffer === 'function') INPROC = false;
     pySnapCfg = (m.pySnap && Array.isArray(m.pySnap.layers) && m.pySnap.layers.length) ? { layers: m.pySnap.layers, want: pySnapCfg && pySnapCfg.want } : null;
     if (INPROC && !INPROC_AVAILABLE) throw new Error('this browser has neither SharedArrayBuffer (cross-origin isolation) nor JSPI (WebAssembly.Suspending); walios cannot run here');
-    if (INPROC) post(`[host] engine: in-process (JSPI${typeof SharedArrayBuffer === 'function' ? '' : ', no SharedArrayBuffer'})\n`, 2);
+    if (INPROC) post(`[host] engine: in-process (JSPI${typeof SharedArrayBuffer === 'function' ? ', forced' : ', no SharedArrayBuffer'})\n`, 2);
     artFallback = m.artFallback || {};   // CDN url -> this server's copy (see fetchArt); before the first tar
     // Blob: tars are the saved-kernel snapshot (host IndexedDB handback, _waliosVmRestore).
     // A corrupt or evicted one (iOS evicts IndexedDB under memory pressure) must not throw
