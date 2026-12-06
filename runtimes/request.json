@@ -1,1 +1,1 @@
-{ "abi": "ilp32", "only": "cpython", "why": "python3-dev: python-embed.tar.gz (libpython3.14.a + headers) for programs that embed walios Python (samba's waf pyembed)", "try": 1 }
+{ "abi": "ilp32", "only": "busybox", "why": "busybox time applet: rebuild from the current recipe (applets.txt has time since 1bf9825); live box still serves net15 without it", "try": 1 }
