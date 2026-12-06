@@ -8,6 +8,7 @@ builtin_source
 builtin_wait
 bunzip2_main
 bzip2_main
+chrt_main
 commandcmd
 cpio_main
 crond_main
@@ -23,7 +24,7 @@ evalpipe
 evalsubshell
 evaltree
 fbsplash_main
-fileAction_1631
+fileAction_1684
 find_main
 flock_main
 fsck_main
@@ -65,6 +66,7 @@ traceroute_main
 typecmd
 udhcpc6_main
 udhcpc_main
+uncompress_main
 unlzma_main
 unshare_main
 unxz_main
