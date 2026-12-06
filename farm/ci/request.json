@@ -1,1 +1,1 @@
-{"pkgs":"ripgrep fd","max":2,"chunk":2,"publish":true,"note":"R113d canary (crt1-command.o from sysroot64, rustix_use_libc)"}
+{"pkgs":"ripgrep fd","max":2,"chunk":2,"publish":true,"note":"R113e canary (empty libunwind.a for rg, fd without clap wrap_help)"}

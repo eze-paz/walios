@@ -156,6 +156,9 @@ fi
 # start file as a bare "crt1-command.o" (its self-contained crt dir), so that one is the
 # sysroot's.
 S64=$TC/sysroot64
+# std's unwind crate asks for -lunwind on musl even under panic=abort, where nothing unwinds:
+# an empty archive answers it.
+[ -f $S64/lib/libunwind.a ] || $L/llvm-ar rcs $S64/lib/libunwind.a
 cat > bin/wali-rust-cc <<EOF
 #!/bin/bash
 A=(); for a in "\$@"; do case "\$a" in crt1-command.o|crt1.o) A+=("$S64/lib/\$a");; *) A+=("\$a");; esac; done

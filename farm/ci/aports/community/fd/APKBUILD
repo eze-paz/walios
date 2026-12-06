@@ -1,7 +1,8 @@
 # walios farm override of Alpine's community/fd: built by the farm's Rust lane
 # (build-one.sh RUSTPKG: nightly cargo, -Zbuild-std, wasm32-wali-linux-musl). No default
 # features: no jemalloc (a C library to cross-link) and no completions; Alpine's two patches
-# only touch those.
+# only touch those. clap without wrap_help: that feature pulls terminal_size -> rustix ->
+# linux-raw-sys, which has no wasm32 definitions (help text is just not re-wrapped).
 pkgname=fd
 pkgver=10.5.1
 pkgrel=0
@@ -13,8 +14,13 @@ makedepends="cargo"
 options="!check net"
 source="https://github.com/sharkdp/fd/archive/v$pkgver/fd-$pkgver.tar.gz"
 
+prepare() {
+	default_prepare
+	sed -i 's/"wrap_help", //' Cargo.toml
+}
+
 build() {
-	cargo build --release --locked --no-default-features
+	cargo build --release --no-default-features
 }
 
 package() {
