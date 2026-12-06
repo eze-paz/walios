@@ -899,6 +899,20 @@ function dskPinOpen() {
   if (!dskLazy()) return;
   for (const p of procs.values()) for (const h of p.fds.values()) { const f = h && h.file; if (f && f.lzOut) { dskLzIn(f); dskLzDrop(f); } }
 }
+// Files whose bytes still come from the image but that the image no longer lists here: moved or
+// hard-linked out of the mount (a rename within the RAM filesystem keeps the object and its
+// extents), or unlinked while open. No compaction repoints them and a reload drops them from the
+// tree, so the image file they point into is emptied by a later compaction (this kernel's or
+// another's once this kernel moved on). Before that can happen -- a reload, this kernel's own
+// compaction -- their bytes come into RAM; a read that fails throws and the pass does not proceed.
+function dskPinStray() {
+  dskPinOpen();
+  for (const [p, f] of files) {
+    if (!f || dskUnder(p)) continue;
+    if (f.lzOut) dskLzIn(f);
+    if (f.lz) dskLzDrop(f);
+  }
+}
 const dskObjIds = new WeakMap(); let dskObjSeq = 0;
 const dskOid = (f) => { let n = dskObjIds.get(f); if (!n) dskObjIds.set(f, n = ++dskObjSeq); return n; };
 const dskSkip = (p) => inOpfs(p);   // the bridge mount inside the image mount is not ours
@@ -1305,7 +1319,7 @@ function dskPass(why, scan) {
       dsk.end = DSK_HDR;
     } else if (!dsk.loaded || gen !== dsk.gen) {   // first load, or another kernel compacted: the whole image
       dskIw = null;
-      if (dsk.loaded) { dskPinOpen(); for (const n of [...(dirs.get(dsk.mount) || [])]) { const c = dsk.under + n; if (!dskSkip(c)) dskRmTree(c); } dsk.hidden.clear(); }
+      if (dsk.loaded) { dskPinStray(); for (const n of [...(dirs.get(dsk.mount) || [])]) { const c = dsk.under + n; if (!dskSkip(c)) dskRmTree(c); } dsk.hidden.clear(); }
       const size = act.getSize(); readB = size; dskLzN = actName;
       let at, n;
       if (dskLazy()) ({ at, n } = dskReplayH(act, DSK_HDR, size, dskVend(act)));
@@ -1362,6 +1376,7 @@ function dskPass(why, scan) {
     // compaction into the other file (not by a multi-folder chat: its RAM holds refused changes)
     if (!dsk.writable && dsk.end > 16 * 1024 * 1024 && dsk.end > 3 * dskLiveBytes() && dskLazy() && dsk.fOther && dsk.fOther[actName === 'a.img' ? 'b.img' : 'a.img'] === 0) {
       const c0 = performance.now(), on = actName === 'a.img' ? 'b.img' : 'a.img';
+      dskPinStray();   // (open files and files outside the tree: not repointed by the compaction)
       const end = dskCompactShared(oth, on);
       dskHeader(oth, dsk.gen + 1, true, end); oth.flush();
       dsk.gen++; dsk.name = on; dsk.end = end;
