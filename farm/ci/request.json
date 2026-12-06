@@ -1,1 +1,1 @@
-{"pkgs":"ripgrep fd","max":2,"chunk":2,"publish":true,"note":"R113b canary (-Z unstable-options for wasm-lld-cc): Rust lane (nightly -Zbuild-std wasm32-wali-linux-musl, WALI 64-bit sysroot) for ripgrep + fd"}
+{"pkgs":"ripgrep fd","max":2,"chunk":2,"publish":true,"note":"R113c canary (host links: CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc)"}
