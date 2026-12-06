@@ -1,0 +1,9 @@
+curl: (28) Failed to connect to busybox.net port 443 after 20002 ms: Timeout was reached
+curl: (28) Failed to connect to busybox.net port 443 after 20002 ms: Timeout was reached
+curl: (28) Failed to connect to busybox.net port 443 after 20002 ms: Timeout was reached
+busybox source: https://busybox.net/downloads/busybox-1.36.1.tar.bz2 failed
+yes: standard output: Broken pipe
+# CONFIG_FEATURE_PREFER_APPLETS is not set
+CONFIG_FEATURE_SH_STANDALONE=y
+# CONFIG_FEATURE_SH_NOFORK is not set
+built /home/runner/work/_temp/out/busybox.wasm (1560456 bytes), 326 applets

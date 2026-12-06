@@ -1,0 +1,5 @@
+yes: standard output: Broken pipe
+CONFIG_FEATURE_PREFER_APPLETS=y
+CONFIG_FEATURE_SH_STANDALONE=y
+CONFIG_FEATURE_SH_NOFORK=y
+built /home/runner/work/_temp/out/busybox.wasm (1562817 bytes), 326 applets

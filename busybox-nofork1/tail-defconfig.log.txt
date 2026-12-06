@@ -1,0 +1,80 @@
+  Idle timeout variable $TMOUT (ASH_IDLE_TIMEOUT) [Y/n/?] (NEW) y
+  Check for new mail in interactive shell (ASH_MAIL) [Y/n/?] (NEW) y
+  echo builtin (ASH_ECHO) [Y/n] (NEW) y
+  printf builtin (ASH_PRINTF) [Y/n] (NEW) y
+  test builtin (ASH_TEST) [Y/n] (NEW) y
+  sleep builtin (ASH_SLEEP) [Y/n] (NEW) y
+  help builtin (ASH_HELP) [Y/n] (NEW) y
+  getopts builtin (ASH_GETOPTS) [Y/n] (NEW) y
+  command builtin (ASH_CMDCMD) [Y/n/?] (NEW) y
+cttyhack (2.4 kb) (CTTYHACK) [Y/n/?] (NEW) y
+hush (68 kb) (HUSH) [Y/n/?] (NEW) y
+Internal shell for embedded script support (SHELL_HUSH) [Y] (NEW) y
+  bash-compatible extensions (HUSH_BASH_COMPAT) [Y/n] (NEW) y
+    Brace expansion (HUSH_BRACE_EXPANSION) [Y/n/?] (NEW) y
+    'source' and '.' builtins search current directory after $PATH (HUSH_BASH_SOURCE_CURDIR) [N/y/?] (NEW) n
+  $LINENO variable (bashism) (HUSH_LINENO_VAR) [Y/n] (NEW) y
+  Interactive mode (HUSH_INTERACTIVE) [Y/n/?] (NEW) y
+    Save command history to .hush_history (HUSH_SAVEHISTORY) [Y/n] (NEW) y
+    Job control (HUSH_JOB) [Y/n/?] (NEW) y
+  Support command substitution (HUSH_TICK) [Y/n/?] (NEW) y
+  Support if/then/elif/else/fi (HUSH_IF) [Y/n] (NEW) y
+  Support for, while and until loops (HUSH_LOOPS) [Y/n] (NEW) y
+  Support case ... esac statement (HUSH_CASE) [Y/n/?] (NEW) y
+  Support funcname() { commands; } syntax (HUSH_FUNCTIONS) [Y/n/?] (NEW) y
+    local builtin (HUSH_LOCAL) [Y/n/?] (NEW) y
+  Pseudorandom generator and $RANDOM variable (HUSH_RANDOM_SUPPORT) [Y/n/?] (NEW) y
+  Support 'hush -x' option and 'set -x' command (HUSH_MODE_X) [Y/n/?] (NEW) y
+  echo builtin (HUSH_ECHO) [Y/n] (NEW) y
+  printf builtin (HUSH_PRINTF) [Y/n] (NEW) y
+  test builtin (HUSH_TEST) [Y/n] (NEW) y
+  help builtin (HUSH_HELP) [Y/n] (NEW) y
+  export builtin (HUSH_EXPORT) [Y/n] (NEW) y
+    Support 'export -n' option (HUSH_EXPORT_N) [Y/n/?] (NEW) y
+  readonly builtin (HUSH_READONLY) [Y/n/?] (NEW) y
+  kill builtin (supports kill %jobspec) (HUSH_KILL) [Y/n] (NEW) y
+  wait builtin (HUSH_WAIT) [Y/n] (NEW) y
+  command builtin (HUSH_COMMAND) [Y/n] (NEW) y
+  trap builtin (HUSH_TRAP) [Y/n] (NEW) y
+  type builtin (HUSH_TYPE) [Y/n] (NEW) y
+  times builtin (HUSH_TIMES) [Y/n] (NEW) y
+  read builtin (HUSH_READ) [Y/n] (NEW) y
+  set builtin (HUSH_SET) [Y/n] (NEW) y
+  unset builtin (HUSH_UNSET) [Y/n] (NEW) y
+  ulimit builtin (HUSH_ULIMIT) [Y/n] (NEW) y
+  umask builtin (HUSH_UMASK) [Y/n] (NEW) y
+  getopts builtin (HUSH_GETOPTS) [Y/n] (NEW) y
+  memleak builtin (debugging) (HUSH_MEMLEAK) [N/y] (NEW) n
+*
+* Options common to all shells
+*
+POSIX math support (FEATURE_SH_MATH) [Y/n/?] (NEW) y
+  Extend POSIX math support to 64 bit (FEATURE_SH_MATH_64) [Y/n/?] (NEW) y
+  Support BASE#nnnn literals (FEATURE_SH_MATH_BASE) [Y/n] (NEW) y
+Hide message on interactive shell startup (FEATURE_SH_EXTRA_QUIET) [Y/n/?] (NEW) y
+Standalone shell (FEATURE_SH_STANDALONE) [N/y/?] (NEW) n
+Run 'nofork' applets directly (FEATURE_SH_NOFORK) [N/y/?] (NEW) n
+read -t N.NNN support (+110 bytes) (FEATURE_SH_READ_FRAC) [Y/n/?] (NEW) y
+Use $HISTFILESIZE (FEATURE_SH_HISTFILESIZE) [Y/n/?] (NEW) y
+Embed scripts in the binary (FEATURE_SH_EMBEDDED_SCRIPTS) [Y/n/?] (NEW) y
+*
+* System Logging Utilities
+*
+klogd (5.7 kb) (KLOGD) [Y/n/?] (NEW) y
+  *
+  * klogd should not be used together with syslog to kernel printk buffer
+  *
+  Use the klogctl() interface (FEATURE_KLOGD_KLOGCTL) [Y/n/?] (NEW) y
+logger (6.3 kb) (LOGGER) [Y/n/?] (NEW) y
+logread (4.8 kb) (LOGREAD) [Y/n/?] (NEW) y
+  Double buffering (FEATURE_LOGREAD_REDUCED_LOCKING) [Y/n/?] (NEW) y
+syslogd (13 kb) (SYSLOGD) [Y/n/?] (NEW) y
+  Rotate message files (FEATURE_ROTATE_LOGFILE) [Y/n/?] (NEW) y
+  Remote Log support (FEATURE_REMOTE_LOG) [Y/n/?] (NEW) y
+  Support -D (drop dups) option (FEATURE_SYSLOGD_DUP) [Y/n/?] (NEW) y
+  Support syslog.conf (FEATURE_SYSLOGD_CFG) [Y/n/?] (NEW) y
+  Include milliseconds in timestamps (FEATURE_SYSLOGD_PRECISE_TIMESTAMPS) [N/y/?] (NEW) n
+  Read buffer size in bytes (FEATURE_SYSLOGD_READ_BUFFER_SIZE) [256] (NEW) 256
+  Circular Buffer support (FEATURE_IPC_SYSLOG) [Y/n/?] (NEW) y
+    Circular buffer size in Kbytes (minimum 4KB) (FEATURE_IPC_SYSLOG_BUFFER_SIZE) [16] (NEW) 16
+  Linux kernel printk buffer support (FEATURE_KMSG_SYSLOG) [Y/n/?] (NEW) y

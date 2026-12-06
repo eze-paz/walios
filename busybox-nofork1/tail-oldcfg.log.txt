@@ -1,0 +1,80 @@
+  Idle timeout variable $TMOUT (ASH_IDLE_TIMEOUT) [Y/n/?] y
+  Check for new mail in interactive shell (ASH_MAIL) [Y/n/?] y
+  echo builtin (ASH_ECHO) [Y/n] y
+  printf builtin (ASH_PRINTF) [Y/n] y
+  test builtin (ASH_TEST) [Y/n] y
+  sleep builtin (ASH_SLEEP) [Y/n] y
+  help builtin (ASH_HELP) [Y/n] y
+  getopts builtin (ASH_GETOPTS) [Y/n] y
+  command builtin (ASH_CMDCMD) [Y/n/?] y
+cttyhack (2.4 kb) (CTTYHACK) [Y/n/?] y
+hush (68 kb) (HUSH) [Y/n/?] y
+Internal shell for embedded script support (SHELL_HUSH) [Y] y
+  bash-compatible extensions (HUSH_BASH_COMPAT) [Y/n] y
+    Brace expansion (HUSH_BRACE_EXPANSION) [Y/n/?] y
+    'source' and '.' builtins search current directory after $PATH (HUSH_BASH_SOURCE_CURDIR) [N/y/?] n
+  $LINENO variable (bashism) (HUSH_LINENO_VAR) [Y/n] y
+  Interactive mode (HUSH_INTERACTIVE) [Y/n/?] y
+    Save command history to .hush_history (HUSH_SAVEHISTORY) [Y/n] y
+    Job control (HUSH_JOB) [Y/n/?] y
+  Support command substitution (HUSH_TICK) [Y/n/?] y
+  Support if/then/elif/else/fi (HUSH_IF) [Y/n] y
+  Support for, while and until loops (HUSH_LOOPS) [Y/n] y
+  Support case ... esac statement (HUSH_CASE) [Y/n/?] y
+  Support funcname() { commands; } syntax (HUSH_FUNCTIONS) [Y/n/?] y
+    local builtin (HUSH_LOCAL) [Y/n/?] y
+  Pseudorandom generator and $RANDOM variable (HUSH_RANDOM_SUPPORT) [Y/n/?] y
+  Support 'hush -x' option and 'set -x' command (HUSH_MODE_X) [Y/n/?] y
+  echo builtin (HUSH_ECHO) [Y/n] y
+  printf builtin (HUSH_PRINTF) [Y/n] y
+  test builtin (HUSH_TEST) [Y/n] y
+  help builtin (HUSH_HELP) [Y/n] y
+  export builtin (HUSH_EXPORT) [Y/n] y
+    Support 'export -n' option (HUSH_EXPORT_N) [Y/n/?] y
+  readonly builtin (HUSH_READONLY) [Y/n/?] y
+  kill builtin (supports kill %jobspec) (HUSH_KILL) [Y/n] y
+  wait builtin (HUSH_WAIT) [Y/n] y
+  command builtin (HUSH_COMMAND) [Y/n] y
+  trap builtin (HUSH_TRAP) [Y/n] y
+  type builtin (HUSH_TYPE) [Y/n] y
+  times builtin (HUSH_TIMES) [Y/n] y
+  read builtin (HUSH_READ) [Y/n] y
+  set builtin (HUSH_SET) [Y/n] y
+  unset builtin (HUSH_UNSET) [Y/n] y
+  ulimit builtin (HUSH_ULIMIT) [Y/n] y
+  umask builtin (HUSH_UMASK) [Y/n] y
+  getopts builtin (HUSH_GETOPTS) [Y/n] y
+  memleak builtin (debugging) (HUSH_MEMLEAK) [N/y] n
+*
+* Options common to all shells
+*
+POSIX math support (FEATURE_SH_MATH) [Y/n/?] y
+  Extend POSIX math support to 64 bit (FEATURE_SH_MATH_64) [Y/n/?] y
+  Support BASE#nnnn literals (FEATURE_SH_MATH_BASE) [Y/n] y
+Hide message on interactive shell startup (FEATURE_SH_EXTRA_QUIET) [Y/n/?] y
+Standalone shell (FEATURE_SH_STANDALONE) [Y/n/?] y
+Run 'nofork' applets directly (FEATURE_SH_NOFORK) [Y/n/?] y
+read -t N.NNN support (+110 bytes) (FEATURE_SH_READ_FRAC) [Y/n/?] y
+Use $HISTFILESIZE (FEATURE_SH_HISTFILESIZE) [Y/n/?] y
+Embed scripts in the binary (FEATURE_SH_EMBEDDED_SCRIPTS) [Y/n/?] y
+*
+* System Logging Utilities
+*
+klogd (5.7 kb) (KLOGD) [Y/n/?] y
+  *
+  * klogd should not be used together with syslog to kernel printk buffer
+  *
+  Use the klogctl() interface (FEATURE_KLOGD_KLOGCTL) [Y/n/?] y
+logger (6.3 kb) (LOGGER) [Y/n/?] y
+logread (4.8 kb) (LOGREAD) [Y/n/?] y
+  Double buffering (FEATURE_LOGREAD_REDUCED_LOCKING) [Y/n/?] y
+syslogd (13 kb) (SYSLOGD) [Y/n/?] y
+  Rotate message files (FEATURE_ROTATE_LOGFILE) [Y/n/?] y
+  Remote Log support (FEATURE_REMOTE_LOG) [Y/n/?] y
+  Support -D (drop dups) option (FEATURE_SYSLOGD_DUP) [Y/n/?] y
+  Support syslog.conf (FEATURE_SYSLOGD_CFG) [Y/n/?] y
+  Include milliseconds in timestamps (FEATURE_SYSLOGD_PRECISE_TIMESTAMPS) [N/y/?] n
+  Read buffer size in bytes (FEATURE_SYSLOGD_READ_BUFFER_SIZE) [256] 256
+  Circular Buffer support (FEATURE_IPC_SYSLOG) [Y/n/?] y
+    Circular buffer size in Kbytes (minimum 4KB) (FEATURE_IPC_SYSLOG_BUFFER_SIZE) [16] 16
+  Linux kernel printk buffer support (FEATURE_KMSG_SYSLOG) [Y/n/?] y

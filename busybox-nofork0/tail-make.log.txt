@@ -1,0 +1,80 @@
+      |                                                                        ^  
+      |                                                  &                     [  ]
+  AR      util-linux/volume_id/lib.a
+4 warnings generated.
+  CC      libbb/trim.o
+  CC      util-linux/rdate.o
+  CC      libbb/u_signal_names.o
+  CC      util-linux/rdev.o
+  CC      util-linux/renice.o
+  CC      util-linux/rev.o
+  CC      libbb/ubi.o
+  CC      util-linux/setarch.o
+  CC      libbb/udp_io.o
+  CC      libbb/unicode.o
+  CC      util-linux/setpriv.o
+  CC      libbb/update_passwd.o
+util-linux/setpriv.c:223:15: warning: adding 'int' to a string does not append to the string [-Wstring-plus-int]
+  223 |                 fmt = ",%u" + 1;
+      |                       ~~~~~~^~~
+util-linux/setpriv.c:223:15: note: use array indexing to silence this warning
+  223 |                 fmt = ",%u" + 1;
+      |                             ^  
+      |                       &     [  ]
+  CC      util-linux/setsid.o
+1 warning generated.
+  CC      util-linux/swaponoff.o
+  CC      util-linux/switch_root.o
+  CC      libbb/utmp.o
+  CC      libbb/uuencode.o
+  CC      util-linux/taskset.o
+  CC      libbb/verror_msg.o
+  CC      libbb/vfork_daemon_rexec.o
+  CC      util-linux/umount.o
+libbb/vfork_daemon_rexec.c:186:8: warning: call to undeclared library function 'vfork' with type 'int (void)'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+  186 |         pid = vfork();
+      |               ^
+libbb/vfork_daemon_rexec.c:186:8: note: include the header <unistd.h> or explicitly provide a declaration for 'vfork'
+  CC      libbb/warn_ignoring_args.o
+1 warning generated.
+  CC      util-linux/unshare.o
+  CC      libbb/wfopen.o
+  CC      libbb/wfopen_input.o
+  CC      libbb/write.o
+  CC      libbb/xatonum.o
+  AR      util-linux/lib.a
+  CC      libbb/xconnect.o
+  CC      libbb/xfunc_die.o
+  CC      libbb/xfuncs.o
+  CC      libbb/xfuncs_printf.o
+  CC      libbb/xgetcwd.o
+  CC      libbb/xgethostbyname.o
+libbb/xfuncs_printf.c:694:39: warning: adding 'int' to a string does not append to the string [-Wstring-plus-int]
+  694 |                 bb_simple_perror_msg_and_die("vfork"+1);
+      |                                              ~~~~~~~^~
+libbb/xfuncs_printf.c:694:39: note: use array indexing to silence this warning
+  694 |                 bb_simple_perror_msg_and_die("vfork"+1);
+      |                                                     ^ 
+      |                                              &      [ ]
+libbb/xfuncs_printf.c:704:8: warning: call to undeclared library function 'vfork' with type 'int (void)'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+  704 |         pid = xvfork();
+      |               ^
+include/libbb.h:1234:25: note: expanded from macro 'xvfork'
+ 1234 |         pid_t bb__xvfork_pid = vfork(); \
+      |                                ^
+libbb/xfuncs_printf.c:704:8: note: include the header <unistd.h> or explicitly provide a declaration for 'vfork'
+include/libbb.h:1234:25: note: expanded from macro 'xvfork'
+ 1234 |         pid_t bb__xvfork_pid = vfork(); \
+      |                                ^
+  CC      libbb/xreadlink.o
+  CC      libbb/xrealloc_vector.o
+  CC      libbb/xregcomp.o
+2 warnings generated.
+  AR      libbb/lib.a
+  LINK    busybox_unstripped
+Your linker does not support --sort-section,alignment
+Trying libraries: crypt m rt
+ Library crypt is not needed, excluding it
+ Library m is not needed, excluding it
+ Library rt is not needed, excluding it
+Final link with: <none>
