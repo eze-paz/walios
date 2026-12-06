@@ -478,13 +478,16 @@ export CTARGET_ARCH=wasm32 CBUILD_ARCH=x86_64 cross_compiling=${FARM_CROSS:-yes}
 # wali-rust-cc against WALI's own sysroot. Outputs land in target/wasm32-wali-linux-musl/.
 # Build scripts and proc macros run on the runner: their link and host C compiles use the
 # real gcc, not the farm's cc (the wasm wrapper on PATH).
+# rustix has no raw-Linux backend for wasm32: --cfg rustix_use_libc takes its libc one (fd).
 # CTARGET is the Rust triple here: Alpine's prepare() runs `cargo fetch --target=$CTARGET`.
 [ -n "${RUSTPKG:-}" ] && export RUSTUP_HOME="$TC/rust/rustup" CARGO_HOME="$BDIR/cargo-home" \
   PATH="$TC/rust/cargo/bin:$TC/rust/shim:$PATH" CTARGET=wasm32-wali-linux-musl \
   CARGO_BUILD_TARGET=wasm32-wali-linux-musl CARGO_UNSTABLE_BUILD_STD=std,panic_abort \
   CARGO_TARGET_WASM32_WALI_LINUX_MUSL_LINKER="$TC/bin/wali-rust-cc" \
-  CARGO_TARGET_WASM32_WALI_LINUX_MUSL_RUSTFLAGS="-Z unstable-options -C linker-flavor=wasm-lld-cc -C target-feature=+atomics,+bulk-memory,+mutable-globals -C panic=abort" \
-  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/gcc CC_x86_64_unknown_linux_gnu=/usr/bin/gcc \n  CXX_x86_64_unknown_linux_gnu=/usr/bin/g++ AR_x86_64_unknown_linux_gnu=/usr/bin/ar HOST_CC=/usr/bin/gcc HOST_CXX=/usr/bin/g++ \n  CARGO_TERM_COLOR=never CARGO_NET_RETRY=10
+  CARGO_TARGET_WASM32_WALI_LINUX_MUSL_RUSTFLAGS="-Z unstable-options -C linker-flavor=wasm-lld-cc -C target-feature=+atomics,+bulk-memory,+mutable-globals -C panic=abort --cfg rustix_use_libc" \
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/gcc CC_x86_64_unknown_linux_gnu=/usr/bin/gcc \
+  CXX_x86_64_unknown_linux_gnu=/usr/bin/g++ AR_x86_64_unknown_linux_gnu=/usr/bin/ar HOST_CC=/usr/bin/gcc HOST_CXX=/usr/bin/g++ \
+  CARGO_TERM_COLOR=never CARGO_NET_RETRY=10
 export CC_FOR_BUILD=/usr/bin/gcc CXX_FOR_BUILD=/usr/bin/g++ BUILD_CC=/usr/bin/gcc BUILD_CXX=/usr/bin/g++ HOSTCC=/usr/bin/gcc HOSTCXX=/usr/bin/g++
 # Shell variables, not environment, as in abuild: tools read some of these names themselves
 # (gtkdocize takes $srcdir as the source tree: "neither configure.ac nor configure.in exist",

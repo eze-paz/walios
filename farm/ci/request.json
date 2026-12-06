@@ -1,1 +1,1 @@
-{"pkgs":"ripgrep fd","max":2,"chunk":2,"publish":true,"note":"R113c canary (host links: CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc)"}
+{"pkgs":"ripgrep fd","max":2,"chunk":2,"publish":true,"note":"R113d canary (crt1-command.o from sysroot64, rustix_use_libc)"}

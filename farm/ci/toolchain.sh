@@ -152,11 +152,14 @@ if [ "$ABI" = ilp32 ]; then
 fi
 # rustc's linker for wasm32-wali-linux-musl (build-one.sh sets linker-flavor wasm-lld-cc):
 # clang for WALI's own ABI against sysroot64, with the program flags wali-cc gives C programs
-# (imported shared memory: a thread is another instance on the same memory).
+# (imported shared memory: a thread is another instance on the same memory). rustc names the
+# start file as a bare "crt1-command.o" (its self-contained crt dir), so that one is the
+# sysroot's.
 S64=$TC/sysroot64
 cat > bin/wali-rust-cc <<EOF
 #!/bin/bash
-exec $L/clang --target=wasm32-unknown-linux-muslwali --sysroot=$S64 "\$@" -L$S64/lib -nodefaultlibs -lc \
+A=(); for a in "\$@"; do case "\$a" in crt1-command.o|crt1.o) A+=("$S64/lib/\$a");; *) A+=("\$a");; esac; done
+exec $L/clang --target=wasm32-unknown-linux-muslwali --sysroot=$S64 "\${A[@]}" -L$S64/lib -nodefaultlibs -lc \
   \$([ -f $S64/lib/libclang_rt.builtins.a ] && echo $S64/lib/libclang_rt.builtins.a) \
   -Wl,--shared-memory,--import-memory,--export-memory,--max-memory=2147483648,-z,stack-size=8388608,--export-table,--growable-table
 EOF
