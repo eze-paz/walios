@@ -8992,13 +8992,9 @@ class Process {
         hybStats.thrInproc = (hybStats.thrInproc | 0) + 1;
       }
     }
-    if (this._inproc && plan === this._plan) {
-      // A thread is a second instance on the same memory served by another worker, and
-      // there are no workers here (no SharedArrayBuffer). EAGAIN: Python raises RuntimeError.
-      if (!unknownSyscalls.has('threads:inproc')) { unknownSyscalls.add('threads:inproc');
-        post(`[host] pid ${this.pid}: threads are unavailable in the in-process engine (no SharedArrayBuffer) -> pthread_create EAGAIN\n`, 2); }
-      return -1;
-    }
+    // No worker can share this memory (no SharedArrayBuffer to post: a page without isolation):
+    // the thread runs HERE, taking turns with the process's other threads (_threadSpawnInProc).
+    if (this._inproc && plan === this._plan) return this._threadSpawnInProc(startArg, entry);
     const mod = modCache.get(this.modKey);
     if (!plan || !mod || !this.memory) return -1;
     // A node process's thread (worker_threads): another node worker on the same process --
@@ -9057,6 +9053,49 @@ class Process {
         // listeners). Its {t:'exit'} is its very last message: end the worker once that arrived.
         if (isNode && !w._gotExit) { const t = setTimeout(end, 1000); w._exitSeen = () => { clearTimeout(t); end(); }; }
         else end(); });
+    return tid;
+  }
+
+  // Threads of an in-process process, taking turns (a page without cross-origin isolation:
+  // the Android app's WebView). Shared wasm memory can still be made there; it just cannot
+  // be posted to a worker. So a thread is a second instance of the module over the SAME
+  // memory on this kernel thread, its entry run on a JSPI stack of its own: every syscall
+  // import of that instance suspends like the main thread's, so the threads interleave at
+  // syscall boundaries (futex waits are the kernel's promise-based ones: wali-musl waits
+  // through SYS_futex, never memory.atomic.wait). Concurrency, not parallelism: a thread
+  // computing without syscalls holds the others until its next one (QUANTUM_MS yields at
+  // syscalls keep a busy one fair). Not here (EAGAIN, as before): processes with dlopen()ed
+  // side modules (a thread instance would lack their table slots) and modules that define
+  // their own memory. A fork from such a thread answers ENOSYS. Returns the tid.
+  _threadSpawnInProc(startArg, entry) {
+    const no = (why) => {
+      if (!unknownSyscalls.has('threads:inproc:' + why)) { unknownSyscalls.add('threads:inproc:' + why);
+        post(`[host] pid ${this.pid}: no thread in the in-process engine (${why}) -> pthread_create EAGAIN\n`, 2); }
+      return -1;
+    };
+    const mod = inprocMod(this.modKey);
+    if (!mod || !this.memory) return no('no module');
+    if (!INPROC_AVAILABLE) return no('no JSPI');
+    if (!WebAssembly.Module.imports(mod).some((i) => i.kind === 'memory')) return no('the binary defines its own memory');
+    if (!WebAssembly.Module.exports(mod).some((e) => e.name === entry)) return no('no ' + entry + ' export');
+    if (this.dlRecs && this.dlRecs.length) return no('dlopen()ed side modules');
+    const tid = this._nextTid = (this._nextTid || 1) + 1;
+    if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
+    const thr = { tid, inst: null };
+    (this._ithreads = this._ithreads || new Map()).set(tid, thr);
+    hybStats.thrCoop = (hybStats.thrCoop | 0) + 1;
+    (async () => {
+      await nextTurn();   // a clean JS stack: pthread_create got here from inside a guest syscall
+      if (this._dead !== undefined) return;
+      try { thr.inst = new WebAssembly.Instance(mod, this._makeInProcImports(mod, thr)); }
+      catch (e) { post(`[host] thread ${tid} of pid ${this.pid} failed to start: ${(e && e.message) || e}${oomNote(String((e && e.message) || e))}\n`, 2); return; }
+      try { await WebAssembly.promising(thr.inst.exports[entry])(tid, Number(startArg)); }
+      catch (e0) {
+        const e = unwrapJS(e0);
+        if (e instanceof ExitError) { if (e.group && this._dead === undefined) this.groupExit(e.code); }
+        else if (this._dead === undefined) { post(`[host] trap in thread ${tid} of pid ${this.pid}: ${(e && e.stack) || e}\n`, 2); this.groupExit(139); }
+      }
+    })().finally(() => { this._ithreads.delete(tid); if (this.sig.masks) this.sig.masks.delete(tid); });
     return tid;
   }
 
@@ -9491,8 +9530,12 @@ class Process {
   // never makes a syscall. fork() still works through Asyncify: busybox unwinds, the child
   // is a second instance over a copy of the memory, and both rewind as concurrent
   // promising tasks. The JSPI engine deleted in sandpie-server 1ff7abf is this code's ancestor.
-  _makeInProcImports(mod) {
+  _makeInProcImports(mod, thr) {
     const S = this;
+    // thr: a thread of this process (_threadSpawnInProc): its tid is the caller of every syscall
+    // made through these imports, and its own instance is the one ffi/stackhop work on.
+    const tid = thr ? thr.tid : 0, I = () => (thr ? thr.inst : S.inst);
+    const who = () => { if ((S._threads && S._threads.length) || (S._ithreads && S._ithreads.size)) S.curTid = tid; };
     const imp = this.makeImports(mod);           // the handler table, exactly what a worker-proxied instance gets
     const wali = imp.wali;
     if (WebAssembly.Module.imports(mod).some((i) => i.module === 'wali' && i.name === 'irq')) wali.irq = irqMemory();
@@ -9500,6 +9543,7 @@ class Process {
     for (const im of WebAssembly.Module.imports(mod)) {
       if (im.module !== 'wali' || !im.name.startsWith('SYS_')) continue;
       const name = im.name, sysname = name.slice(4);
+      if (sysname === 'fork' && thr) { wali[name] = () => BigInt(-38); continue; }   // ENOSYS (see _threadSpawnInProc)
       if (sysname === 'fork' && asyncifyCap) {
         // Asyncify fork, as wali-proc-worker.js does it locally: unwind the guest's stack
         // into a buffer at the end of linear memory; _driveInProc builds the child from it.
@@ -9534,10 +9578,11 @@ class Process {
         let v;
         for (;;) {
           if (needed) { await needed.promise; needed = null; if (S._dead !== undefined) throw new ExitError(S._dead, true); }
+          who();
           try {
             if (sysname === 'execve') v = await S._execveInProc(map(a2));
             else if (sysname === 'posix_spawn') v = await S._posixSpawnInProc(map(a2));
-            else if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2))) { v = await Promise.race([S_await(S, sysname, map(a2)), S._goneP]); if (S._threads && S._threads.length) S.curTid = 0; }
+            else if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2))) { v = await Promise.race([S_await(S, sysname, map(a2)), S._goneP]); who(); }
             else v = S.sys(sysname, map(a2));
             break;
           } catch (e) {
@@ -9553,7 +9598,7 @@ class Process {
       wali[name] = new WebAssembly.Suspending((...a2) => {
         if (IRQ_I32) Atomics.store(IRQ_I32, 0, 0);
         if (!pipeOk) { S._hybWork = (S._hybWork || 0) + 1; if (S._hybW && S._hybW.length) for (const f of S._hybW.slice()) f(false); }
-        if (S._threads && S._threads.length) S.curTid = 0;
+        who();
         S.syscalls++; syscallTotal++;
         S.pollTimers();
         if (S.shmAt.size) S.syncShm();
@@ -9597,7 +9642,7 @@ class Process {
     }
     // libffi (walios/build/libffi): calls and closures through this instance's table, on JSPI
     // stacks of their own so a callee's syscall can still suspend.
-    if (envI) { const ffi = waliFfiImports(() => S.inst.exports, true); for (const k of Object.keys(ffi)) if (k in envI) envI[k] = ffi[k];
+    if (envI) { const ffi = waliFfiImports(() => I().exports, true); for (const k of Object.keys(ffi)) if (k in envI) envI[k] = ffi[k];
       if ('__wali_ffi_table_alloc' in envI) envI.__wali_ffi_table_alloc = (...a) => { S.snapUnsafe = S.snapUnsafe || 'libffi closure'; return ffi.__wali_ffi_table_alloc(...a); }; }
     // wali.__stackhop (farm/ci/stackhop.mjs; the worker engine's twin is wali-proc-worker.js
     // stackHop): continue a deep recursion on a fresh JSPI stack. Here the guest itself runs on
@@ -9606,7 +9651,7 @@ class Process {
     // arrives through the await. A fork() unwinding inside returns early with
     // __stackhop_done 0 and Asyncify carries on unwinding the outer frames.
     if ('__stackhop' in wali) wali.__stackhop = new WebAssembly.Suspending(() => {
-      const ex = S.inst.exports;
+      const ex = I().exports;
       // JS frames below (dlopen running constructors): no suspension possible -- run on here
       if (S._sync) { ex.__stackhop_enter(); ex.__stackhop_done.value = 0; return; }
       return WebAssembly.promising(ex.__stackhop_enter)().then(() => { ex.__stackhop_done.value = 0; });
@@ -9664,6 +9709,8 @@ class Process {
       }
     }
     if (!res) res = await this._driveInProc(false);
+    // the main thread is done: its turn-taking threads stop at their next syscall (a parked one at once)
+    if (this._ithreads && this._ithreads.size && this._dead === undefined) { this._dead = res.replaced !== undefined ? 0 : exitByte(res.code); if (this._goneRes) this._goneRes(); }
     if (this.pySnapWant) { try { pySnapWant(this.pySnapWant); } catch (_) {} this.pySnapWant = null; }
     if (res.replaced !== undefined) return res.replaced;   // execve: the new image owns this pid; it retires itself
     this.retire();
