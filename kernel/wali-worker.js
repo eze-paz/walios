@@ -784,7 +784,9 @@ function dskLzRaw(f, pos, end) {
   if (dsk.st) { dsk.st.lzReads++; dsk.st.lzBytes += out.length; dsk.st.lzMs += performance.now() - t0; }
   return out;   // (past the extents, up to f.size: zeros -- a file grown by truncate)
 }
-function dskLzGet(f) { const d = dskLzRead(f, 0, f.size); return d.length === f.size ? d : new Uint8Array(f.size); }
+// A file's whole bytes from the image. A failed read throws (EIO), never zeros: a write that brought
+// zeros into RAM, or a pass that saved them, would replace the file's real bytes on disk.
+function dskLzGet(f) { const d = dskLzRead(f, 0, f.size); if (d.length !== f.size || fileIoError) { fileIoError = E.IO; throw new Error('EIO: the disk image could not be read'); } return d; }
 function dskLzIn(f) {   // into RAM (to be written); f.lz stays, to know later whether it is still valid
   const d = dskLzGet(f);
   Object.defineProperty(f, 'data', { configurable: true, enumerable: true, writable: true, value: d });
@@ -1200,6 +1202,27 @@ function dskChan() {
   dsk.bc.onmessage = (ev) => { if (ev.data !== 'want' || !dsk.hold) return; dsk.wanted = true; if (!dsk.inflight) dskRelease(); };
   return dsk.bc;
 }
+// Each kernel holds a SHARED Web Lock on the image file its on-demand extents point into
+// (walios-image-file:<store>:<a.img|b.img>), from the pass that moved it there until its next
+// move (or its end). A kernel that writes nothing runs no pass, so it can stay on a file across
+// another kernel's compactions: the first compaction leaves that file alone, the second would
+// empty and rewrite it under its extents (reads of other files' bytes). So a compaction into a
+// file is done only when no other kernel holds or waits for that file's lock (dskCompactCheck,
+// inside the image lock); otherwise the image just grows until they move on or end.
+function dskFileHold() {
+  const n = dsk && dsk.name; if (!n || dsk.fh === n || dsk.dead) return;
+  const prev = dsk.fhRel; dsk.fh = n; dsk.fhRel = null;
+  try { navigator.locks.request(`walios-image-file:${dsk.store}:${n}`, { mode: 'shared' }, () => new Promise((res) => { if (dsk.fh === n && !dsk.fhRel) dsk.fhRel = res; else res(); })).catch(() => {}); } catch (_) {}
+  if (prev) prev();
+}
+async function dskCompactCheck() {
+  dsk.fOther = null;
+  try {
+    const q = await navigator.locks.query(), all = [...(q.held || []), ...(q.pending || [])];
+    const cnt = (n) => all.filter((l) => l.name === `walios-image-file:${dsk.store}:${n}`).length - (dsk.fh === n ? 1 : 0);
+    dsk.fOther = { 'a.img': cnt('a.img'), 'b.img': cnt('b.img') };
+  } catch (_) { dsk.fOther = null; }
+}
 function dskRelease(bad) {
   const h = dsk.hold; if (!h) return;
   dsk.hold = null; dsk.wanted = false;
@@ -1248,7 +1271,7 @@ function dskSync(why, scan = 'dirty') {
   if (!dsk || dsk.dead) return Promise.resolve(0);
   if (why === 'tick' && (dsk.inflight || dskDirty === dsk.lastDirty)) return Promise.resolve(0);
   dsk.inflight++;
-  const run = async () => { await dskAcquire(); const r = dskPass(why, scan); if (dsk.blob) await dskBlobTake().catch(() => {}); return r; };
+  const run = async () => { await dskAcquire(); if (dskLazy()) await dskCompactCheck(); let r; try { r = dskPass(why, scan); } finally { dsk.fOther = null; } if (dsk.blob) await dskBlobTake().catch(() => {}); return r; };
   const p = dsk.q.then(run, run).catch((e) => { dsk.st.errors++; dsk.st.lastErr = String(e && e.message || e); post('[host] disk image ' + why + ' failed: ' + dsk.st.lastErr + '\n', 2); return 5; })
     .finally(() => { dsk.inflight--; if (dsk.wanted && !dsk.inflight) dskRelease(); });
   dsk.q = p.catch(() => {});
@@ -1337,13 +1360,13 @@ function dskPass(why, scan) {
     if (P && (P.ch.size || P.rm.size)) dskReport(P);
     const t3 = performance.now();
     // compaction into the other file (not by a multi-folder chat: its RAM holds refused changes)
-    if (!dsk.writable && dsk.end > 16 * 1024 * 1024 && dsk.end > 3 * dskLiveBytes() && dskLazy()) {
+    if (!dsk.writable && dsk.end > 16 * 1024 * 1024 && dsk.end > 3 * dskLiveBytes() && dskLazy() && dsk.fOther && dsk.fOther[actName === 'a.img' ? 'b.img' : 'a.img'] === 0) {
       const c0 = performance.now(), on = actName === 'a.img' ? 'b.img' : 'a.img';
       const end = dskCompactShared(oth, on);
       dskHeader(oth, dsk.gen + 1, true, end); oth.flush();
       dsk.gen++; dsk.name = on; dsk.end = end;
       st.compactions++; st.compactMs += performance.now() - c0;
-    } else if (!dsk.writable && dsk.end > 16 * 1024 * 1024 && dsk.end > 3 * dskLiveBytes()) {
+    } else if (!dskLazy() && !dsk.writable && dsk.end > 16 * 1024 * 1024 && dsk.end > 3 * dskLiveBytes()) {
       const c0 = performance.now(), W = dskWriter(); dskEmitFull(W, dsk.saved); dskEmitHidden(W);
       oth.truncate(0); dskHeader(oth, 0, false); oth.write(W.out(), { at: DSK_HDR }); oth.flush();
       dskHeader(oth, dsk.gen + 1, true); oth.flush();
@@ -1351,6 +1374,7 @@ function dskPass(why, scan) {
       st.compactions++; st.compactMs += performance.now() - c0;
     }
     if (dskLazy()) { dskEvict(); if (dsk.end - dskVend(dsk.name === 'b.img' ? hs.hb : hs.ha) >= DSK_VEND_STEP) dskVendSet(dsk.name === 'b.img' ? hs.hb : hs.ha, dsk.end); }
+    if (dskLazy()) dskFileHold();   // this kernel's extents point into dsk.name now
     st.passes++; if (doScan) st.scans++; st.scanMs += t1 - t0; st.readMs += t2 - t1; st.writeMs += t3 - t2;
     st.last = `${why}: ${dsk.saved.size} entries; scan ${doScan ? 'yes' : 'no'}; theirs ${theirs} rec / ${readB} B; mine ${P ? P.count : 0} rec / ${wrote} B; scan ${(t1 - t0).toFixed(1)} read ${(t2 - t1).toFixed(1)} write ${(t3 - t2).toFixed(1)} ms`;
     return 0;
@@ -1875,7 +1899,7 @@ async function dskFsop(m) {
         for (const c of moves) { const f = files.get(c), nc = to + c.slice(p.length); rmEntry(c); dskPlace(nc); files.set(nc, f); f.ctimeMs = now; f.dv = (f.dv | 0) + 1; dskDirty++; }
         dskRmTree(p); if (dirs.has(p)) rmEntry(p);
       }
-      await dskSync('fsop-mv');
+      if (await dskSync('fsop-mv') || dsk.dead) return reply({ ok: false, error: dsk.dead ? 'EIO: the disk image is gone' : 'EIO: the disk image could not be saved (' + (dsk.st.lastErr || 'pass failed') + ')' });
       return reply({ ok: true });
     }
     if (m.op === 'stat') {
@@ -1892,7 +1916,9 @@ async function dskFsop(m) {
       while (f && f.sym !== undefined && hops++ < 8) { const t = norm(f.sym, p.slice(0, p.lastIndexOf('/')) || '/'); f = files.get(t); }
       if (!f) return reply({ ok: false, error: dirs.has(p) ? 'EISDIR' : 'ENOENT' });
       const sz = f.size, a = Math.max(0, Math.min(sz, +m.offset || 0)), e = m.length === undefined ? sz : Math.min(sz, a + Math.max(0, +m.length || 0));
-      const b = f.lzOut ? dskLzRead(f, a, e - a) : dskFileBytes(f).slice(a, e); return reply({ ok: true, data: b.buffer, size: f.size, mtime: f.mtimeMs });
+      const b = f.lzOut ? dskLzRead(f, a, e - a) : dskFileBytes(f).slice(a, e);
+      if (b.length !== e - a || (f.lzOut && fileIoError)) { fileIoError = 0; return reply({ ok: false, error: 'EIO: the disk image could not be read' }); }   // never an empty file as if it were the content
+      return reply({ ok: true, data: b.buffer, size: f.size, mtime: f.mtimeMs });
     }
     if (m.op === 'write' || m.op === 'append') {
       if (dirs.has(p)) return reply({ ok: false, error: 'EISDIR' });
@@ -1904,15 +1930,15 @@ async function dskFsop(m) {
         fileWrite(f, m.op === 'append' ? f.size : 0, u);
       } else { if (f) rmEntry(p); dskPlace(p); addFile(p, u.slice(), m.mode || 0o100644); }
       const g = files.get(p); if (m.mtime) { g.mtimeMs = +m.mtime; g.dv = (g.dv | 0) + 1; dskDirty++; }
-      await dskSync('fsop-write');
+      if (await dskSync('fsop-write') || dsk.dead) return reply({ ok: false, error: dsk.dead ? 'EIO: the disk image is gone' : 'EIO: the disk image could not be saved (' + (dsk.st.lastErr || 'pass failed') + ')' });
       return reply({ ok: true, size: g.size, mtime: g.mtimeMs });
     }
-    if (m.op === 'mkdir') { if (files.has(p)) return reply({ ok: false, error: 'EEXIST' }); mkdirp(p); await dskSync('fsop-mkdir'); return reply({ ok: true }); }
+    if (m.op === 'mkdir') { if (files.has(p)) return reply({ ok: false, error: 'EEXIST' }); mkdirp(p); if (await dskSync('fsop-mkdir') || dsk.dead) return reply({ ok: false, error: dsk.dead ? 'EIO: the disk image is gone' : 'EIO: the disk image could not be saved (' + (dsk.st.lastErr || 'pass failed') + ')' }); return reply({ ok: true }); }
     if (m.op === 'rm') {
       if (p === dsk.mount) return reply({ ok: false, error: 'EPERM: the workspace itself' });
       if (!files.has(p) && !dirs.has(p)) return reply({ ok: false, error: 'ENOENT' });
       if (dirs.has(p)) { if (!m.recursive && (dirs.get(p) || new Set()).size) return reply({ ok: false, error: 'ENOTEMPTY' }); dskRmTree(p); if (dirs.has(p)) rmEntry(p); } else rmEntry(p);
-      await dskSync('fsop-rm'); return reply({ ok: true });
+      if (await dskSync('fsop-rm') || dsk.dead) return reply({ ok: false, error: dsk.dead ? 'EIO: the disk image is gone' : 'EIO: the disk image could not be saved (' + (dsk.st.lastErr || 'pass failed') + ')' }); return reply({ ok: true });
     }
     return reply({ ok: false, error: 'EINVAL: op' });
   } catch (e) { reply({ ok: false, error: String(e && e.message || e) }); }
