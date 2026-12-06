@@ -1,0 +1,31 @@
+# x86 pilot, debugging aid: plan.mjs for the targets in farm/x86pilot/only.txt only, the cases
+# (cases.json, x/<target>.tar.gz x86 roots, the plan log) published as release x86cases-<run>
+# so run.mjs can be run against them elsewhere (another kernel, another blink.wasm).
+name: x86cases
+on:
+  push:
+    branches: [x86-pilot]
+    paths: ['farm/x86pilot/only.txt']
+permissions:
+  contents: write
+jobs:
+  cases:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Plan
+        run: |
+          mkdir -p dl
+          curl -fsSL --retry 5 -o dl/busybox.links "https://github.com/${{ github.repository }}/releases/download/$(node -e "console.log(require('./farm/e2e/request.json').busybox)")/busybox.links"
+          docker pull -q alpine:edge
+          node farm/x86pilot/plan.mjs --targets farm/x86pilot/targets.txt --shard 0/1 --links dl/busybox.links \
+            --only "$(grep -v '^#' farm/x86pilot/only.txt | tr -s ' \n' ',' | sed 's/,$//')" --out "$RUNNER_TEMP/x86" 2>&1 | tee plan.log
+      - name: Publish
+        run: |
+          R=x86cases-${{ github.run_number }}
+          gh release create "$R" --prerelease --target "${{ github.sha }}" --title "$R" --notes "x86 pilot cases for: $(tr '\n' ' ' < farm/x86pilot/only.txt)" \
+            "$RUNNER_TEMP/x86/cases.json" plan.log "$RUNNER_TEMP"/x86/x/*.tar.gz

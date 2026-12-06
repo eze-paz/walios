@@ -1,0 +1,76 @@
+# x86 pilot: the catalog packages walios has no working port of (farm/x86pilot/targets.txt),
+# run as Alpine edge's own x86-64 builds through Blink (blink.wasm) in the real walios kernel
+# (headless Chromium, both engines). How far "every package, some emulated" would get.
+# Results: release x86pilot-<run> (summary.txt, x86pilot.json) and the job summary.
+name: x86pilot
+on:
+  push:
+    branches: [x86-pilot]
+    paths: ['farm/x86pilot/**', '.github/workflows/x86pilot.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: x86pilot
+  cancel-in-progress: true
+
+env:
+  BLINK_RELEASE: blink-wali-67
+  SHARDS: 12
+
+jobs:
+  shard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Playwright
+        run: |
+          cd farm/x86pilot && npm init -y >/dev/null && npm i --no-save playwright@1.63.0 >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+      - name: Inputs (busybox + rootfs from main's e2e request, kernel/, blink.wasm)
+        run: |
+          get() { tag=$1 dir=$2; shift 2; for f in "$@"; do
+            curl -fsSL --retry 5 --retry-delay 5 -o "$dir/$f" "https://github.com/${{ github.repository }}/releases/download/$tag/$f" || return 1; done; }
+          mkdir -p dl/rt dl/kernel
+          get "$(node -e "console.log(require('./farm/e2e/request.json').busybox)")" dl/rt busybox.wasm busybox.links
+          get "$BLINK_RELEASE" dl/rt blink.wasm
+          cp browser/rootfs.tar.gz dl/rt/
+          cp kernel/wali-worker.js kernel/wali-proc-worker.js kernel/opfs-worker.js dl/kernel/
+          ls -la dl/rt dl/kernel
+          docker pull -q alpine:edge
+      - name: Plan (x86 roots + native runs)
+        run: node farm/x86pilot/plan.mjs --targets farm/x86pilot/targets.txt --shard ${{ matrix.shard }}/$SHARDS --links dl/rt/busybox.links --out "$RUNNER_TEMP/x86"
+      - name: Run under Blink in walios
+        run: node farm/x86pilot/run.mjs --cases "$RUNNER_TEMP/x86" --rt dl/rt --kernel dl/kernel --out x86-${{ matrix.shard }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'x86-${{ matrix.shard }}', path: 'x86-${{ matrix.shard }}.json', if-no-files-found: ignore, retention-days: 14 }
+
+  merge:
+    needs: shard
+    if: always()
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: farm }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'x86-*', path: res, merge-multiple: true }
+      - name: Merge + publish
+        run: |
+          node farm/x86pilot/merge.mjs res farm/x86pilot/targets.txt x86pilot.json | tee summary.txt
+          { echo '```'; head -c 60000 summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          R=x86pilot-${{ github.run_number }}
+          gh release create "$R" --prerelease --target "${{ github.sha }}" --title "$R" \
+            --notes "x86 pilot: catalog packages without a working port, run as Alpine edge x86-64 builds under Blink ($BLINK_RELEASE) in walios kernel/" \
+            x86pilot.json summary.txt
