@@ -66,7 +66,7 @@
 <script>
 self.WALIOS_PKG_BASE = "https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-03/";
 </script>
-<script src="xfce-walios-backend.js?v=xfce1"></script>   <!-- pinned with the xfce-* kernel: the stack this demo was tested on -->
+<script src="walios-backend.js?v=img37-nosnap"></script>
 <script src="walios-x11.js?v=1"></script>
 <script>
 // Cross-origin isolation (SharedArrayBuffer): the same service-worker shim terminal.html uses.
@@ -84,9 +84,8 @@ if (!crossOriginIsolated && 'serviceWorker' in navigator && !/[?&]noisolation\b/
   'use strict';
   const $ = (id) => document.getElementById(id);
   const WB = self.WALIOS_BACKEND;
-  // The kernel this demo runs on is xfce-wali-worker.js (from walios farm/xfce: the pty fixes xfce4-terminal
-  // needs), apart from the one terminal.html loads, until those fixes reach the main kernel.
-  const KERNEL_V = 'xfce3';
+  // The main walios kernel (browser/wali-worker.js = a copy of kernel/), the same one terminal.html loads.
+  const KERNEL_V = WB.WORKER_V;
   const ASSET_V = 'xfce1';          // ?v= puts the packages in the kernel's Cache Storage (walios-assets-v1)
   const ASSET_CACHE = 'walios-assets-v1';
   const TRACE = /[?&]trace\b/.test(location.search);
@@ -193,7 +192,7 @@ if (!crossOriginIsolated && 'serviceWorker' in navigator && !/[?&]noisolation\b/
       await fetchAll(list.tars);
       bar(1);
       stage('Booting the walios kernel…');
-      worker = new Worker('xfce-wali-worker.js?v=' + KERNEL_V);
+      worker = new Worker('wali-worker.js?v=' + KERNEL_V);
       self.__desktopWorker = worker;
       let lineBuf = '';
       const onText = (s) => {

@@ -1,4 +1,5 @@
 // One walios process, running on its own thread.
+Error.stackTraceLimit = 40;   // traps: enough frames to see past libc (free -> get_meta -> a_crash)
 //
 // This is the guest half of the worker-per-process model. The kernel (wali-worker.js)
 // keeps every syscall implementation, the VFS, the process table and the ptys; this file
@@ -25,7 +26,6 @@
 //   i32[1]  import index into `names`
 //   i32[2]  argc
 //   i32[3]  exit code, when state is 3
-//   i32[8]  set by the kernel when it has just snapshotted this process (KSNAP)
 //   i64[ARGS/8 + k]  argument k  (byte offset 64, 16 slots -- WASI path_open takes 9)
 //   i64[RET/8]       return value (byte offset 192)
 'use strict';
@@ -120,7 +120,7 @@ function waliFfiImports(exp, jspi) {
   };
   return {
     __wali_ffi_call: call,
-    __wali_ffi_table_alloc: () => { snapUnsafe = snapUnsafe || 'libffi closure'; return freeIdx.length ? freeIdx.pop() : tbl().grow(1); },
+    __wali_ffi_table_alloc: () => { return freeIdx.length ? freeIdx.pop() : tbl().grow(1); },
     __wali_ffi_closure: closure,
     __wali_ffi_closure_free: (idx) => { tbl().set(idx, null); freeIdx.push(idx); },
   };
@@ -128,6 +128,28 @@ function waliFfiImports(exp, jspi) {
 
 const dlHandles = [];
 let forkState = 'none', forkRet = 0n, asyncifyBuf = 0;
+// The vfork protocol (a binary without Asyncify: fork() is wali-musl's macro, the child branch
+// runs in place and execve/_exit answer CHILD_DONE, which longjmps back to the fork site) shares
+// the parent's memory with the child branch, so a child that wrote to its stack frame -- glib's
+// gspawn closes its ends of the report pipes with close_and_invalidate(&fd), which sets the
+// PARENT's variable to -1 -- left the parent reading fd -1 (EBADF: "Failed to read from child
+// pipe", every GIO app launch: xfdesktop, exo-open, Open With). Linux's fork gives the parent its
+// own copy, so here the calling thread's stack (stack pointer at fork .. stack top) is saved at
+// fork and put back when the child branch ends. Main thread only (a thread's stack top is not
+// known here); jmp_bufs are static in libc and wasm SJLJ uses only a frame slot's ADDRESS.
+let mainStackTop = 0;
+const vforkStacks = [];
+const CHILD_DONE_SYS = new Set(['SYS_execve', 'SYS_execveat', 'SYS_exit', 'SYS_exit_group']);
+function vforkSave() {
+  const spg = inst && inst.exports.__stack_pointer; if (!spg || !mainStackTop) return null;
+  const lo = spg.value >>> 0, mem = inst.exports.memory || gMemory;
+  if (!(lo < mainStackTop) || mainStackTop - lo > (16 << 20) || mainStackTop > mem.buffer.byteLength) return null;
+  return { lo, bytes: new Uint8Array(mem.buffer, lo, mainStackTop - lo).slice() };
+}
+function vforkRestore() {
+  const sv = vforkStacks.pop(); if (!sv) return;
+  new Uint8Array((inst.exports.memory || gMemory).buffer, sv.lo, sv.bytes.length).set(sv.bytes);
+}
 
 // wali.__stackhop: a deep recursion continues on a FRESH stack. A browser gives a thread about
 // 1 MB of native stack (a worker less than a page), Linux gives a process 8 MB; git fast-import
@@ -155,16 +177,12 @@ function stackHop() {
   throw new HopTrap('trap on a hopped stack segment (deep recursion)');
 }
 
-// ---- process snapshot (python3 starts from a saved, already-imported interpreter) ----
-// What the loader did, so a restored instance can be re-linked to the SAME addresses:
-// each side module with its memory/table/TLS bases and GOT.func slots, and every table slot
-// funcIdx() handed out (GOT.func, dlsym) with the export it holds. A libffi closure puts a
-// JS function in the table that cannot be re-created, so it makes the process unsnapshotable.
+// What the loader did, so a thread worker can re-link the same side modules at the SAME
+// addresses (postDlState): each side module with its memory/table/TLS bases and GOT.func
+// slots, and every table slot funcIdx() handed out (GOT.func, dlsym) with the export it holds.
 const dlRecs = [];                 // [{ mod, memBase, tableBase, tlsBase, gotFunc: {name: idx} }]
 const tableLog = new Map();        // idx -> { h: side handle (-1 = main), name }
-let snapUnsafe = '';
 let gMemory = null;                // the imported shared memory (init's m.memory)
-const KSNAP = 8;                   // ctl i32 slot: the kernel sets it when it captured this process
 
 // Thrown when the kernel says this process is finished; unwinds the guest out of _start.
 class ProcExit { constructor(code) { this.code = code; } }
@@ -235,18 +253,7 @@ function hostCall(idx, args) {
   const ret = i64[RET >> 3];
   Atomics.store(i32, 0, ST_IDLE);
   cpuGo();
-  // The kernel just copied this process's memory (a write to /dev/walios-snapshot): send what
-  // only this thread knows -- the side modules and table slots -- as of that same moment.
-  if (Atomics.load(i32, KSNAP)) { Atomics.store(i32, KSNAP, 0); sendSnapLog(); }
   return ret;
-}
-function sendSnapLog() {
-  try {
-    const table = inst.exports.__indirect_function_table;
-    self.postMessage({ t: 'snap-dl', unsafe: snapUnsafe, tableLen: table ? table.length : 0,
-      dl: dlRecs.map((r) => ({ mod: r.mod, memBase: r.memBase, memSize: r.memSize, tableBase: r.tableBase, tlsBase: r.tlsBase, tlsSize: r.tlsSize, gotFunc: r.gotFunc })),
-      table: [...tableLog] });
-  } catch (e) { self.postMessage({ t: 'snap-dl', unsafe: 'log: ' + ((e && e.message) || e) }); }
 }
 
 // dlopen has to run HERE. It reaches into the instance for the memory, the indirect
@@ -280,7 +287,7 @@ function funcIdx(fn, desc) {
   if (typeof fn !== 'function') return 0;
   const table = inst.exports.__indirect_function_table;
   const idx = table.length; table.grow(1); table.set(idx, fn);
-  if (desc) tableLog.set(idx, desc); else snapUnsafe = snapUnsafe || 'table slot of unknown origin';
+  if (desc) tableLog.set(idx, desc);
   if (!dlDepth) postDlState();   // a dlsym()'d function: a later thread needs that slot too
   return idx;
 }
@@ -528,6 +535,10 @@ self.onmessage = async (ev) => {
       }
       if (nm === '__proc_exit') {
         imports[mod][nm] = (code) => { hostCall(idx, [code]); throw (hopThrown = new ProcExit(Number(code) & 0xff)); };
+      } else if (sig === 1 && (nm === 'SYS_fork' || nm === 'SYS_vfork')) {
+        imports[mod][nm] = (...a) => { const sv = vforkSave(); const r = hostCall(idx, a); if (r > 0n) vforkStacks.push(sv); return r; };
+      } else if (sig === 1 && CHILD_DONE_SYS.has(nm)) {
+        imports[mod][nm] = (...a) => { const r = hostCall(idx, a); if (r === 0x7e57n && vforkStacks.length) vforkRestore(); return r; };
       } else if (sig === 1) {
         imports[mod][nm] = (...a) => hostCall(idx, a);
       } else {
@@ -585,6 +596,9 @@ self.onmessage = async (ev) => {
     i32 = new Int32Array(ctl); i64 = new BigInt64Array(ctl); f64 = new Float64Array(ctl);
     dlHandles.length = 0; asyncifyBuf = 0; forkState = 'none'; forkRet = 0n;
     for (const n in m.globals) { try { inst.exports[n].value = m.globals[n]; } catch (_) {} }
+    // The previous life's stack below the initial stack pointer: zero its dirty pages so the next
+    // process never sees another one's data. Here, on this worker's own thread, not the kernel's.
+    if (m.clearBelow > 0) clearBelow(inst.exports.memory || gMemory, m.clearBelow);
     self.postMessage({ t: 'ready', ok: true, memory: inst.exports.memory });
     return;
   }
@@ -603,108 +617,7 @@ self.onmessage = async (ev) => {
 
   if (m.t === 'run') { if (m.mode === 'thread') driveThread(m.entry || 'wasi_thread_start', m.tid, m.startArg); else drive(); }
 
-  if (m.t === 'restore') { driveRestore(m.snap, m.code, m.testFail); return; }
 };
-
-// Start this (never-run) instance as a copy of a snapshotted python3 (the kernel's pySnapPick).
-// The instance was built on a fresh memory. The snapshot's side modules are re-linked at their
-// recorded bases -- their data segments and TLS images land in memory, and then the snapshot
-// is copied over them, so neither __wasm_apply_data_relocs nor any constructor runs again:
-// their effects ARE the snapshot. The table slots funcIdx handed out are refilled with the
-// same exports. Then the guest continues through the C API, not _start: Python is already
-// initialized in that memory.
-//
-// Only the snapshot's non-zero pages are copied (the rest of a fresh memory is zero already),
-// plus everything instantiation itself wrote: the main module's initial memory and each side
-// module's data and TLS blocks.
-//
-// 'restored' goes to the kernel BEFORE the guest runs (its first syscall needs the kernel
-// serving it); a failure before that point is 'restore-failed' and the kernel starts the
-// process cold instead -- this worker is then thrown away.
-function driveRestore(snap, code, testFail) {
-  let rc = 0;
-  const t0 = performance.now();
-  let tLink = 0, tCopy = 0, started = false;
-  try {
-    const exp = inst.exports, table = exp.__indirect_function_table;
-    const mem = gMemory || exp.memory;
-    const initLen = mem.buffer.byteLength;
-    const need = snap.len - initLen;
-    if (need > 0) mem.grow(Math.ceil(need / PAGE));
-    if (table.length < snap.tableLen) table.grow(snap.tableLen - table.length);
-    const Gi = (v) => new WebAssembly.Global({ value: 'i32', mutable: false }, v >>> 0);
-    const BASE = new Set(['memory', '__indirect_function_table', '__stack_pointer', '__memory_base', '__table_base']);
-    for (const r of snap.dl) {
-      const env = { memory: mem, __indirect_function_table: table, __stack_pointer: exp.__stack_pointer,
-                    __memory_base: Gi(r.memBase), __table_base: Gi(r.tableBase) };
-      const gotMem = {}, gotFunc = {};
-      let sideInst = null;
-      for (const im of WebAssembly.Module.imports(r.mod)) {
-        if (im.module === 'env') {
-          if (BASE.has(im.name)) continue;
-          const sym = exp[im.name];
-          env[im.name] = (sym !== undefined) ? sym : ((...a) => {
-            const own = sideInst && sideInst.exports[im.name];
-            if (typeof own === 'function') return own(...a);
-            const alt = dlHandles.map((h) => h.inst.exports[im.name]).find((f) => typeof f === 'function');
-            if (alt) return alt(...a);
-            throw new Error('unresolved dynamic fn: ' + im.name);
-          });
-        } else if (im.module === 'GOT.mem') {
-          const sym = exp[im.name];
-          gotMem[im.name] = new WebAssembly.Global({ value: 'i32', mutable: true }, (sym && sym.value !== undefined) ? sym.value : Number(sym || 0));
-        } else if (im.module === 'GOT.func') {
-          gotFunc[im.name] = new WebAssembly.Global({ value: 'i32', mutable: true }, (r.gotFunc[im.name] || 0) >>> 0);
-        }
-      }
-      const waliProxy = new Proxy(waliBag || {}, { get: (t, n) => t[n] || (typeof n !== 'string' ? undefined
-                                  : (() => { throw new Error('unresolved wali import from side module: ' + n); })) });
-      sideInst = new WebAssembly.Instance(r.mod, { env, wali: waliProxy, 'GOT.mem': gotMem, 'GOT.func': gotFunc });
-      for (const k in gotMem) { const e = sideInst.exports[k]; if (e && e.value !== undefined) gotMem[k].value = r.memBase + e.value; }
-      if (r.tlsBase >= 0 && typeof sideInst.exports.__wasm_init_tls === 'function') sideInst.exports.__wasm_init_tls(r.tlsBase);
-      dlHandles.push({ inst: sideInst, symCache: new Map() });
-      dlRecs.push(r);
-    }
-    for (const [idx, d] of snap.table) {
-      const fn = d.h < 0 ? exp[d.name] : dlHandles[d.h].inst.exports[d.name];
-      if (typeof fn !== 'function') throw new Error('table slot ' + idx + ': no export ' + d.name);
-      table.set(idx, fn); tableLog.set(idx, d);
-    }
-    postDlState();   // the threads this restored process starts need these modules too
-    tLink = performance.now() - t0;
-    if (testFail) throw new Error('test failure (WALIOS_SNAPSHOT_TEST_FAIL)');
-    const src = new Uint8Array(snap.mem, 0, snap.len), dst = new Uint8Array(mem.buffer);
-    const put = (a, b) => { a = Math.max(0, a); b = Math.min(b, snap.len); if (b > a) dst.set(src.subarray(a, b), a); };
-    put(0, initLen);
-    for (const r of snap.dl) { put(r.memBase, r.memBase + (r.memSize || 0)); if (r.tlsBase >= 0) put(r.tlsBase, r.tlsBase + (r.tlsSize || 0)); }
-    for (const [a, b] of snap.ranges) put(a, b);
-    tCopy = performance.now() - t0 - tLink;
-  } catch (e) {
-    self.postMessage({ t: 'restore-failed', error: String((e && e.message) || e).slice(0, 300) });
-    return;
-  }
-  try {
-    started = true;
-    cpuGo();
-    self.postMessage({ t: 'restored', ms: { link: Math.round(tLink), copy: Math.round(tCopy) } });
-    const exp = inst.exports, mem = gMemory || exp.memory;
-    // The snapshot was taken inside os.write, which had released the GIL: take it back for
-    // this thread (its thread state is found through the TSS key in that memory) and run.
-    const bytes = new TextEncoder().encode(code);
-    const p = exp.malloc(bytes.length + 1);
-    const u8 = new Uint8Array(mem.buffer); u8.set(bytes, p); u8[p + bytes.length] = 0;
-    exp.PyGILState_Ensure();
-    const r = exp.PyRun_SimpleString(p);
-    // The resume code ends in sys.exit(), which finalizes and exits (ProcExit); landing here
-    // means it could not even start.
-    rc = r === 0 ? 0 : 1;
-    exp.exit(rc);
-  } catch (e) {
-    if (e instanceof ProcExit) rc = e.code;
-    else { rc = 139; self.postMessage({ t: 'trap', error: 'restored python: ' + errText(e).slice(0, 600) }); }
-  }
-  if (started) finish(rc);
-}
 
 // This worker is ONE THREAD of a process whose main thread runs on another worker over
 // the same shared memory. `entry` is the module's thread trampoline -- wasi-threads
@@ -722,6 +635,7 @@ function driveThread(entry, tid, startArg) { drive({ entry, tid, startArg }); }
 // worker runs a thread (or a child forked from one): enter through its entry, not _start.
 function drive(thread) {
   let code = 0;
+  mainStackTop = !thread && forkState !== 'rewinding' && inst.exports.__stack_pointer ? inst.exports.__stack_pointer.value >>> 0 : 0;
   cpuGo();
   try {
     for (;;) {
@@ -761,9 +675,32 @@ function drive(thread) {
     }
   } catch (e) {
     if (e instanceof ProcExit) code = e.code;
-    else { code = 139; self.postMessage({ t: 'trap', error: errText(e).slice(0, 400) }); }
+    else { code = 139; self.postMessage({ t: 'trap', error: errText(e).slice(0, 4000) }); }
   }
   finish(code);
+}
+
+// clr.wat (tests/walios/kernel-wasm/clr.wat): zero the dirty 64 KiB pages of a dead stack that grows
+// down from `top`, scanning from the top down, 4x v128 per step, and stopping after 16 clean pages
+// (1 MB) in a row. Scanning all ~8 MB faulted in ~2,000 never-touched pages (~2 ms); a JS loop also
+// runs cold in every new worker (~9 ms). busybox sh children dirty one page here (2026-12-06).
+const CLR_WASM = 'AGFzbQEAAAABBwFgAn9/AX8CCwEBbQFtAgMBgIAEAwIBAAcJAQVjbGVhcgAACpMBAZABAQV/IAAhAgJAA0AgAkGAgARJDQEgBiABTw0BIAJBgIAEayECIAIhAyACQYCABGohBCAGQQFqIQYCQANAIAP9AAQAIAP9AAQQ/VAgA/0ABCAgA/0ABDD9UP1Q/VMEQCACQQBBgIAE/AsAIAVBAWohBUEAIQYMAgsgA0HAAGohAyADIARJDQALCwwACwALIAUL';
+const CLR_GAP = 16;
+let clrMod;
+function clearBelow(memory, top) {
+  if (!memory) return;
+  top = Math.min(top, memory.buffer.byteLength) & ~0xffff;
+  if (clrMod === undefined) { try { clrMod = new WebAssembly.Module(Uint8Array.from(atob(CLR_WASM), (c) => c.charCodeAt(0))); } catch (_) { clrMod = null; } }
+  if (clrMod && memory.buffer instanceof SharedArrayBuffer) {
+    try { new WebAssembly.Instance(clrMod, { m: { m: memory } }).exports.clear(top, CLR_GAP); return; } catch (_) {}
+  }
+  // fallback (no SIMD / no shared memory): the same scan in JS
+  const u8 = new Uint8Array(memory.buffer, 0, top), d32 = new Int32Array(memory.buffer, 0, top >>> 2), W = 16384;
+  for (let a = top - 65536, clean = 0; a >= 0 && clean < CLR_GAP; a -= 65536) {
+    let i = a >>> 2, nz = false; const e = i + W;
+    for (; i < e; i += 8) if (d32[i] | d32[i + 1] | d32[i + 2] | d32[i + 3] | d32[i + 4] | d32[i + 5] | d32[i + 6] | d32[i + 7]) { nz = true; break; }
+    if (nz) { u8.fill(0, a, a + 65536); clean = 0; } else clean++;
+  }
 }
 
 function finish(code) {

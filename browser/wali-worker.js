@@ -9,7 +9,7 @@ const CHILD_DONE = 0x7e57n;
 try { self.addEventListener('unhandledrejection', (e) => { try { self.postMessage({ t: 'out', fd: 2, s: '[host] UNHANDLED: ' + ((e.reason && e.reason.stack) || e.reason) + '\n' }); } catch {} }); } catch {}
 // (NXIO: open("/dev/tty") with no controlling terminal -- it was missing, so err(undefined)
 // trapped every program that probes /dev/tty first: bash in the in-process engine.)
-const E = { PERM:1, NOENT:2, SRCH:3, INTR:4, IO:5, NXIO:6, BADF:9, CHILD:10, AGAIN:11, NOMEM:12, ACCES:13, EXIST:17, XDEV:18, NOTDIR:20, ISDIR:21, INVAL:22, NOTTY:25, SPIPE:29, PIPE:32, NOSPC:28, NOSYS:38, NOTEMPTY:39,
+const E = { PERM:1, NOENT:2, SRCH:3, INTR:4, IO:5, NXIO:6, BADF:9, CHILD:10, AGAIN:11, NOMEM:12, ACCES:13, EXIST:17, XDEV:18, NOTDIR:20, ISDIR:21, INVAL:22, NOEXEC:8, NOTTY:25, SPIPE:29, PIPE:32, NOSPC:28, NOSYS:38, NOTEMPTY:39,
             ADDRINUSE:98, ADDRNOTAVAIL:99, CONNREFUSED:111, TIMEDOUT:110 };
 
 // LOOPBACK TCP, entirely inside this kernel.
@@ -351,7 +351,6 @@ async function loadTar(url, prefix, onPath) {
   if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
   const ds = new DecompressionStream('gzip');
   installTar(new Uint8Array(await new Response(resp.body.pipeThrough(ds)).arrayBuffer()), prefix, onPath);
-  mountedTars.set(url, prefix);
 }
 // Split out of loadTar so a bundle that arrived by another route can be installed too. (The
 // guest is parked in Atomics.wait ON THIS THREAD, so this thread can no longer run its own
@@ -401,7 +400,7 @@ function installTar(buf, prefix, onPath) {
     if (longName !== null) { name = longName; longName = null; }
     if (longLink !== null) { link = longLink; longLink = null; }
     if (paxSize >= 0) { size = paxSize; paxSize = -1; }
-    if (type === '0' || type === '\0' || type === '7') { const fp = norm(prefix + '/' + name, '/'); addFile(fp, buf.slice(off, off + size), 0o100000 | (tmode & 0o7777)); if (onPath) onPath(fp); }
+    if (type === '0' || type === '\0' || type === '7') { const fp = norm(prefix + '/' + name, '/'); addFile(fp, buf.slice(off, off + size), 0o100000 | (tmode & 0o7777)); files.get(fp).pkg = 1; if (onPath) onPath(fp); }
     else if (type === '5') mkdirp(norm(prefix + '/' + name, '/'));
     else if (type === '2') {
       const lp = norm(prefix + '/' + name, '/');
@@ -531,7 +530,7 @@ function protectedDelete(S, p) {
   }
   return true;
 }
-const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20, SETOWNER: 21 };
+const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20, SETOWNER: 21, APPEND: 22 };
 // ---- bridges without SharedArrayBuffer (in-process engine) ----
 // The OPFS and WISP workers answer over a MessagePort here (sandpie-worker.js wires
 // one when the page has no SAB; the 'opfs-port' / 'wisp-port' messages). The VFS and
@@ -549,7 +548,1488 @@ const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK
 // argument rides alongside it, a size answer's high word comes back as auxh.
 const hi32 = (v) => (typeof v === 'number' && v >= 2147483648) ? Math.floor(v / 4294967296) : 0;
 const auxBig = (r) => r.auxh ? (r.aux >>> 0) + r.auxh * 4294967296 : r.aux;
-class NeedAsync extends Error { constructor(promise) { super('need-async'); this.promise = promise; } }
+// ---- /root in a disk image -----------------------------------------------------------------
+// The run message's `disk` (e.g. '/root') is a mount whose files live in this kernel's RAM
+// filesystem and are kept in one OPFS image (folder m.diskStore, default '.walios-image', at
+// the OPFS root), shared by every kernel of this origin: other conversations, other tabs.
+// The OPFS bridge mount (m.opfs, e.g. /root/sandpie: the app's own files) stays inside it and
+// is never saved in the image.
+// Image: two files a.img / b.img, each a 64-byte header (magic, version, generation, valid)
+// plus records (DIR, FILE, META, SYM, DEL, MOVE), each with its length and a CRC32. The valid
+// file with the higher generation is the image; the other is the next compaction target.
+// Sharing: the image is only opened inside a Web Lock, for one sync at a time. A sync
+//  1. encodes what this kernel changed since its last sync (a scan of the mount against the
+//     saved state: new, changed, renamed, removed entries),
+//  2. replays what other kernels appended since this kernel last looked (or the whole image,
+//     when another kernel compacted it),
+//  3. replays its own records again if others' were applied (so a path both changed ends as
+//     this kernel's, the order of the log), then appends them, flushes, and closes the image.
+// A file another kernel changed is updated in place, so an open descriptor sees the new bytes.
+// When: before every run (catch up), at the end of every run, every DSK_TICK_MS during a run,
+// on fsync / fdatasync / sync / syncfs of a mount file, and around a host file operation.
+// A crash loses at most the unsynced tail; a torn record is dropped at load.
+const DSK_HDR = 64, DSK_MAGIC = 0x4b534457 /* 'WDSK' */, DSK_TICK_MS = 2000;
+const DSK_T = { DIR: 1, FILE: 2, META: 3, SYM: 4, DEL: 5, MOVE: 6, APPEND: 7 };
+// APPEND: bytes added at the end of a file. A file this kernel only appended to since its last
+// pass (f.dskAO, f.dskBase = its size then) is saved as its new tail, not whole: two kernels
+// appending to one log at once both keep their lines (a whole-file FILE record would let the
+// last pass win). Replayed from another kernel, the tail goes in before this kernel's own
+// unsaved tail, which is where the image will have it once this kernel's APPEND follows.
+let dsk = null;
+// A chat's kernel (m.diskPrefix: its folder, workspace-relative) sees only that folder as
+// /root, as the OPFS bridge's folder scope did: image paths are workspace paths under the
+// mount (the whole workspace), kernel paths are the chat's view. The home's dotfolders
+// (DSK_HOME) stay the workspace root's in every view. Entries outside the folder are kept
+// aside (dsk.hidden: image path -> {k:'d', m} | {k:'f'|'s', f}) so a move into the folder
+// still has its bytes and a compaction by this kernel keeps them.
+// m.diskWritable (multi-folder chats): the whole workspace is visible, but only changes
+// inside those folders are saved; others stay in this kernel's RAM (refused, reported).
+const DSK_HOME = ['.ssh'];
+const dskHomeRel = (r) => DSK_HOME.some((h) => r === h || r.startsWith(h + '/'));
+// Image paths are absolute: every record names a path under the image root (dsk.iroot), which
+// is the mount, except in a kernel that mounts the image elsewhere (m.diskAs: an rclone chat
+// shows the workspace's ~/.ssh from /.sphome while its records stay /root/.ssh, as every other
+// kernel names them).
+function dskRelOf(p) { return p === dsk.mount ? '' : p.startsWith(dsk.under) ? p.slice(dsk.under.length) : null; }   // kernel path -> rel
+function dskIRel(ip) { return ip === dsk.iroot ? '' : ip.startsWith(dsk.iunder) ? ip.slice(dsk.iunder.length) : null; }   // image path -> rel
+const dskK = (r) => r ? dsk.under + r : dsk.mount, dskI = (r) => r ? dsk.iunder + r : dsk.iroot;
+function dskIn(ip) {   // image path -> this kernel's path, or null (outside its folder)
+  const r = dskIRel(ip); if (r === null) return null;
+  if (!dsk.prefix || dskHomeRel(r)) return dskK(r);
+  const P = dsk.prefix;
+  if (r === P) return dsk.mount;
+  if (!r.startsWith(P + '/')) return null;
+  const k = r.slice(P.length + 1);
+  return dskHomeRel(k) ? null : dsk.under + k;   // <folder>/.ssh is shadowed by the home's
+}
+function dskOut(kp) {   // this kernel's path -> image path
+  const r = dskRelOf(kp); if (r === null) return kp;
+  if (!dsk.prefix || dskHomeRel(r)) return dskI(r);
+  return dsk.iunder + dsk.prefix + (r ? '/' + r : '');
+}
+function dskMayWrite(ip) {
+  if (!dsk.writable) return true;
+  const r = dskIRel(ip); if (r === null) return false;
+  return dsk.writable.some((w) => r === w || r.startsWith(w + '/'));
+}
+const dskCrcT = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function dskCrcU(c, u8, a, b) { for (let i = a; i < b; i++) c = dskCrcT[(c ^ u8[i]) & 0xff] ^ (c >>> 8); return c; }   // running (start 0xffffffff, finish ^ 0xffffffff)
+function dskCrc(u8, a, b) { return (dskCrcU(0xffffffff, u8, a, b) ^ 0xffffffff) >>> 0; }
+// ---- contents on demand (shared image handles) ----
+// Where the browser lets several workers hold one file's sync access handle at once
+// (createSyncAccessHandle({mode:'readwrite-unsafe'}): Chromium), every kernel keeps both image
+// files open for its whole life, holds the Web Lock only for a pass, and keeps NO file contents
+// in RAM: a file replayed from the image is its extents in the active image file (f.lz.x, [[offset,
+// length], ...]); read() reads those ranges straight from the handle (measured: 6 us per 4 KB read,
+// against 2-8 ms to open a plain OPFS file). f.lzOut marks a file whose bytes are not in RAM; its
+// f.data is an accessor that reads them (a fresh copy each time, nothing kept). A write brings the
+// file into RAM (dskLzIn); once a pass has saved it, f.lz points at the saved bytes again and the
+// file is "resident": its RAM copy may be dropped (dskEvict) when resident files pass the budget
+// (dsk.resMax). A resident file's copy is valid while f.lz.dv === f.dv (no write since).
+// An append to such a file (a log) does not read it in: the new bytes wait in f.lzT ({ b, n }),
+// right after the extents, until a pass saves them as one more extent.
+// Elsewhere (Safari, Firefox: exclusive handles only) the image works as before: contents in RAM.
+let dskLzN = 'a.img';   // the image file being replayed (the extents' file)
+function dskLzH(f) { const s = dsk && dsk.sh; return s ? (f.lz.n === 'b.img' ? s.hb : s.ha) : null; }
+function dskLzLen(lz) { let n = 0; for (const e of lz.x) n += e[1]; return n; }
+// (one descriptor for every such file: per-file get/set closures were ~10% of a kernel's heap)
+const DSK_LZ_DATA = { configurable: true, enumerable: true, get() { return dskLzGet(this); },
+  set(v) { dskLzDrop(this); Object.defineProperty(this, 'data', { configurable: true, enumerable: true, writable: true, value: v }); } };
+function dskLzOut(f, x, size) {   // f's bytes are the extents x (of dskLzN); none in RAM
+  if (dsk.res) dsk.res.delete(f);
+  delete f.pages; delete f.lzT; f.size = size; f.lz = { x, n: dskLzN, dv: f.dv | 0 }; f.lzOut = true;
+  Object.defineProperty(f, 'data', DSK_LZ_DATA);
+}
+function dskLzDrop(f) { delete f.lz; delete f.lzOut; delete f.lzT; if (dsk && dsk.res) dsk.res.delete(f); }
+function dskLzAppend(f, bytes) {   // true: taken as tail bytes
+  const t = f.lzT;
+  if (dskLzLen(f.lz) + (t ? t.n : 0) !== f.size) return false;   // (a file grown by truncate: its zeros are neither)
+  if (!t) f.lzT = { b: new Uint8Array(Math.max(4096, bytes.length * 2)), n: 0 };
+  const T = f.lzT;
+  if (T.n + bytes.length > T.b.length) { const nb = new Uint8Array(Math.max(T.n + bytes.length, T.b.length * 2)); nb.set(T.b.subarray(0, T.n)); T.b = nb; }
+  T.b.set(bytes, T.n); T.n += bytes.length; f.size += bytes.length;
+  return true;
+}
+// Read-ahead: programs read in small pieces (grep: four reads per 4 KB file, tar: 512 bytes), and
+// every piece would be its own read of the image. A file up to DSK_RA_SMALL is read whole on its
+// first read; a bigger one read sequentially gets DSK_RA ahead. The last DSK_RA_N blocks are kept
+// (dskRa: f -> { dv, lz, s, e, b }), valid while the file has neither been written (dv) nor
+// pointed elsewhere (lz); a hit hands out a copy.
+const DSK_RA_SMALL = 64 << 10, DSK_RA = 256 << 10, DSK_RA_N = 32, dskRa = new Map();
+function dskLzRead(f, pos, n) {
+  fileIoError = 0;
+  const end = Math.min(pos + n, f.size); if (end <= pos) return new Uint8Array(0);
+  if (f.lzT) return dskLzRaw(f, pos, end);   // being appended to: straight
+  const c = dskRa.get(f), ok = c && c.dv === (f.dv | 0) && c.lz === f.lz;
+  if (ok && c.b && pos >= c.s && end <= c.s + c.b.length) { dskRa.delete(f); dskRa.set(f, c); if (dsk.st) dsk.st.raHits++; return c.b.slice(pos - c.s, end - c.s); }
+  let s0 = pos, e0 = end;
+  if (f.size <= DSK_RA_SMALL) { s0 = 0; e0 = f.size; }
+  else if (ok && pos === c.e) e0 = Math.min(f.size, Math.max(end, pos + DSK_RA));   // sequential
+  const out = dskLzRaw(f, s0, e0);
+  if (out.length !== e0 - s0) return out;   // failed
+  dskRa.delete(f); dskRa.set(f, { dv: f.dv | 0, lz: f.lz, s: s0, e: end, b: e0 - s0 > end - pos ? out : null });
+  if (dskRa.size > DSK_RA_N) dskRa.delete(dskRa.keys().next().value);
+  return e0 - s0 > end - pos ? out.slice(pos - s0, end - s0) : out;
+}
+// The image window: files written together sit together in the image, so a tree walk (grep -r,
+// cat, a build reading its sources) reads the image nearly in order. A read that starts close
+// after the previous one fills a DSK_IW window from there in one read; the next files come out
+// of it. Only bytes below dsk.end (complete records, which never change until a compaction
+// empties the file) go in, and the window belongs to one file and generation.
+const DSK_IW = 512 << 10, DSK_IW_GAP = 64 << 10;
+let dskIw = null, dskIwLast = -1, dskIwBuf = null;   // { n, gen, s, b } ; the end of the last image read
+function dskImgRead(h, n, dst, at) {
+  const len = dst.length;
+  const w = dskIw;
+  if (w && w.n === n && w.gen === dsk.gen && at >= w.s && at + len <= w.s + w.b.length) { dst.set(w.b.subarray(at - w.s, at - w.s + len)); dskIwLast = at + len; dsk.st.iwHits++; return; }
+  if (n === dsk.name && len < DSK_IW && dskIwLast >= 0 && at >= dskIwLast && at - dskIwLast <= DSK_IW_GAP && at + len <= dsk.end) {
+    const wl = Math.min(DSK_IW, dsk.end - at), b = (dskIwBuf ||= new Uint8Array(DSK_IW)).subarray(0, wl);
+    if (h.read(b, { at }) === wl) { dskIw = { n, gen: dsk.gen, s: at, b }; dst.set(b.subarray(0, len)); dskIwLast = at + len; dsk.st.iwFills++; return; }
+    dskIw = null;
+  }
+  const got = h.read(dst, { at }); dskIwLast = at + len;
+  if (got !== len) throw new Error(`EIO: short read from the disk image (${got} of ${len} bytes at ${at})`);
+}
+// Blob reads: browsers without shared handles (Firefox, Safari -- every iPhone browser) cannot
+// keep a sync access handle open in every kernel, but any worker can read a File taken from the
+// image file (getFile(): no lock), synchronously with FileReaderSync. The log is append-only, so
+// every extent this kernel knows lies inside the File taken at the end of its last pass. Reads go
+// by 256 KB blocks of the image file into a bounded cache (shared by all of this kernel's
+// files: bulk work costs a few blob reads, not one per file); bytes past the verified end of the
+// active file are never cached (another kernel may still cut them as a torn tail). A File that
+// stopped being readable (Chromium and WebKit invalidate a File once its file is modified) or
+// that ends before the range is served by a helper worker -- await getFile() + slice() -- while
+// the kernel waits on Atomics, and a new File is taken after it. While this kernel holds the
+// lock (and so the exclusive handles) it reads through them instead.
+const DSK_BLK = 256 << 10;
+const dskLazy = () => !!(dsk && (dsk.shared || dsk.blob));
+function dskBlobRead(n, dst, at) {
+  let o = 0;
+  while (o < dst.length) {
+    const p = at + o, bi = Math.floor(p / DSK_BLK), off = p - bi * DSK_BLK, need = Math.min(DSK_BLK, off + dst.length - o);
+    const b = dskBlk(n, bi, need);
+    if (b.length < need) throw new Error('image read past its end');
+    dst.set(b.subarray(off, need), o); o += need - off;
+  }
+}
+function dskBlk(n, bi, need) {
+  if (dsk.bgen !== dsk.gen) { dsk.bblk.clear(); dsk.bblkB = 0; dsk.bgen = dsk.gen; }
+  const key = n + ':' + bi, c = dsk.bblk.get(key);
+  if (c && c.length >= need) { dsk.bblk.delete(key); dsk.bblk.set(key, c); dsk.st.blobHits++; return c; }
+  const s = bi * DSK_BLK, lim = n === dsk.name ? dsk.end : Infinity, e = Math.min(s + DSK_BLK, lim);
+  if (e < s + need) return new Uint8Array(0);
+  const b = dskBlobFetch(n, s, e);
+  if (c) { dsk.bblk.delete(key); dsk.bblkB -= c.length; }
+  dsk.bblk.set(key, b); dsk.bblkB += b.length;
+  const cap = Math.max(4 << 20, dsk.resMax >> 1);
+  for (const [k, v] of dsk.bblk) { if (dsk.bblkB <= cap) break; dsk.bblk.delete(k); dsk.bblkB -= v.length; }
+  return b;
+}
+function dskBlobFetch(n, s, e) {   // bytes [s, e) of image file n (fewer only at its end)
+  const F = dsk.bfile[n];
+  dsk.st.blobReads++;
+  if (F && e <= F.size) { try { return new Uint8Array(new FileReaderSync().readAsArrayBuffer(F.slice(s, e))); } catch (_) {} }
+  return dskBlobHelp(n, s, e);
+}
+// (the helper is started ahead, after a pass: Chromium starts a nested worker through its parent's
+// thread, which would be blocked on Atomics)
+let dskHelp = null;
+function dskHelpStart() {
+  if (dskHelp) return dskHelp.ready;
+  const src = 'onmessage = async (ev) => { if (ev.data === "ping") { postMessage("pong"); return; } const { sab, store, n, s, e } = ev.data; const i32 = new Int32Array(sab, 0, 2);' +
+      ' try { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle(store); const f = await (await d.getFileHandle(n)).getFile();' +
+      ' const b = new Uint8Array(await f.slice(s, e).arrayBuffer()); new Uint8Array(sab, 8, b.length).set(b); i32[1] = b.length; } catch (err) { i32[1] = -1; }' +
+      ' Atomics.store(i32, 0, 1); Atomics.notify(i32, 0); };';
+  const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+  dskHelp = { w, sab: null, up: false, ready: new Promise((res) => { w.onmessage = () => { dskHelp.up = true; res(); }; w.postMessage('ping'); }) };
+  return dskHelp.ready;
+}
+function dskBlobHelp(n, s, e) {
+  if (!dskHelp || !dskHelp.up) { dskHelpStart(); throw new Error('image read: helper not up yet'); }
+  const len = e - s;
+  if (!dskHelp.sab || dskHelp.sab.byteLength < 8 + len) dskHelp.sab = new SharedArrayBuffer(8 + Math.max(len, DSK_BLK));
+  const i32 = new Int32Array(dskHelp.sab, 0, 2); Atomics.store(i32, 0, 0);
+  dskHelp.w.postMessage({ sab: dskHelp.sab, store: dsk.store, n, s, e });
+  if (Atomics.wait(i32, 0, 0, 15000) === 'timed-out') throw new Error('image read timed out');
+  const got = i32[1];
+  if (got < 0) throw new Error('image read failed');
+  dsk.st.blobHelp++; dskBlobTakeSoon();
+  return new Uint8Array(dskHelp.sab, 8, got).slice();
+}
+async function dskBlobTake() {
+  if (!dsk || !dsk.blob) return;
+  const d = await (await navigator.storage.getDirectory()).getDirectoryHandle(dsk.store, { create: true });
+  const [fa, fb] = await Promise.all(['a.img', 'b.img'].map(async (n) => (await d.getFileHandle(n, { create: true })).getFile()));
+  dsk.bfile = { 'a.img': fa, 'b.img': fb };
+  await Promise.race([dskHelpStart(), new Promise((r) => setTimeout(r, 3000))]);
+}
+let dskTakeP = null;
+function dskBlobTakeSoon() { if (!dskTakeP) dskTakeP = dskBlobTake().catch(() => {}).finally(() => { dskTakeP = null; }); }
+function dskLzRaw(f, pos, end) {
+  const t0 = performance.now();
+  const out = new Uint8Array(end - pos), h = dskLzH(f);
+  if (!h && !dsk.blob) { fileIoError = E.IO; return new Uint8Array(0); }
+  try {
+    let o = 0;   // file offset of the extent
+    for (const [at, len] of f.lz.x) {
+      if (o >= end) break;
+      const a = Math.max(pos, o), b = Math.min(end, o + len);
+      if (b > a) { if (h) dskImgRead(h, f.lz.n, out.subarray(a - pos, b - pos), at + (a - o)); else dskBlobRead(f.lz.n, out.subarray(a - pos, b - pos), at + (a - o)); }
+      o += len;
+    }
+    const T = f.lzT;   // the unsaved tail, right after the extents
+    if (T) { const a = Math.max(pos, o), b = Math.min(end, o + T.n); if (b > a) out.set(T.b.subarray(a - o, b - o), a - pos); }
+  } catch (e) { fileIoError = E.IO; return new Uint8Array(0); }
+  if (dsk.st) { dsk.st.lzReads++; dsk.st.lzBytes += out.length; dsk.st.lzMs += performance.now() - t0; }
+  return out;   // (past the extents, up to f.size: zeros -- a file grown by truncate)
+}
+// A file's whole bytes from the image. A failed read throws (EIO), never zeros: a write that brought
+// zeros into RAM, or a pass that saved them, would replace the file's real bytes on disk.
+function dskLzGet(f) { const d = dskLzRead(f, 0, f.size); if (d.length !== f.size || fileIoError) { fileIoError = E.IO; throw new Error('EIO: the disk image could not be read'); } return d; }
+function dskLzIn(f) {   // into RAM (to be written); f.lz stays, to know later whether it is still valid
+  const d = dskLzGet(f);
+  Object.defineProperty(f, 'data', { configurable: true, enumerable: true, writable: true, value: d });
+  delete f.lzOut; delete f.lzT; if (dsk && dsk.res) dsk.res.set(f, d.length);
+}
+function dskLzTrunc(f, n) {   // a truncation of a file not in RAM: its extents end at n
+  if (n >= f.size) return;
+  if (f.lzT) { const xl = f.size - f.lzT.n; if (n >= xl) { f.lzT.n = n - xl; return; } delete f.lzT; }
+  const x = []; let o = 0;
+  for (const [at, len] of f.lz.x) { if (o >= n) break; x.push([at, Math.min(len, n - o)]); o += len; }
+  f.lz.x = x;
+}
+function dskEvict() {   // resident files' RAM copies, oldest saved first, down to the budget
+  const R = dsk.res; if (!R) return;
+  let tot = 0; for (const [f] of R) { if (f.lzOut || !f.lz) R.delete(f); else tot += f.size; }
+  dsk.st.resident = tot;
+  if (tot <= dsk.resMax) return;
+  for (const [f] of R) {
+    if (tot <= dsk.resMax) break;
+    if (f.pages || !f.lz || f.lz.dv !== (f.dv | 0)) continue;   // written since it was saved
+    const sz = f.size, x = f.lz.x, n = f.lz.n, keep = dskLzN;
+    dskLzN = n; dskLzOut(f, x, sz); dskLzN = keep; f.lz.dv = f.dv | 0;
+    tot -= sz; dsk.st.evicted++;
+  }
+  dsk.st.resident = tot;
+}
+// Two kernels rewrote one file between their passes (each from the version it had): this
+// kernel's goes on top, as the log orders them, and the other's -- which used to be lost
+// silently -- is kept beside it as <name>.conflict-<stamp>, a record added to this pass, and
+// reported. (Appends merge instead: APPEND records; the same bytes are no conflict.)
+function dskConflicts(P, seen, n) {
+  const mine = P.out(), stamp = Date.now().toString(36);
+  for (const L of P.lz.slice()) {
+    if (L[3] !== 0 || !seen.has(L[5])) continue;
+    const t = seen.get(L[5]);
+    const theirs = t.data || dskLzRaw({ size: t.k, lz: { x: t.x, n } }, 0, t.k);
+    if (theirs.length !== t.k) continue;
+    if (theirs.length === L[2]) { let eq = true; for (let i = 0; i < L[2]; i++) if (theirs[i] !== mine[L[1] + i]) { eq = false; break; } if (eq) continue; }
+    const cp = L[5] + '.conflict-' + stamp;
+    P.begin(DSK_T.FILE, cp, true); dskMeta(P, t.m); P.bytes(theirs); P.end();
+    dsk.st.conflicts++;
+    post(`[host] ${L[5]} was also changed by another session: this session's version kept, the other's saved as ${cp}\n`, 2);
+  }
+}
+// After a pass wrote this kernel's records at `at` of image file n: the saved files' bytes are
+// those records' (the pass is synchronous: no write came in between).
+function dskRepoint(L, at, n) {
+  for (const [f, pos, len, kind, base] of L) {
+    if (!kind) {
+      delete f.lzT;
+      f.lz = { x: len ? [[at + pos, len]] : [], n, dv: f.dv | 0 };
+      if (!f.lzOut) dsk.res.set(f, f.size);
+    } else if (f.lz && f.lz.n === n && dskLzLen(f.lz) === base && f.size === base + len) {
+      f.lz.x.push([at + pos, len]); f.lz.dv = f.dv | 0; delete f.lzT;
+      if (!f.lzOut) dsk.res.set(f, f.size);
+    }
+  }
+}
+// Shared-mode compaction: every live entry into the empty file `oth` (named on), streamed -- a
+// file's bytes go from the old image file (or its RAM copy) to the new one in 1 MB pieces, never
+// the whole image in RAM -- and every file's extents then point into `oth`. Returns its end.
+function dskCompactShared(oth, on) {
+  dskIw = null;
+  oth.truncate(0); dskHeader(oth, 0, false);
+  let at = DSK_HDR, W = dskWriter();
+  const L = [], buf = new Uint8Array(1 << 20);
+  const put = (b) => { const w = oth.write(b, { at }); if (w !== b.length) throw new Error(`short write while compacting the image (${w} of ${b.length} bytes): storage full?`); at += b.length; };
+  const flushW = () => { if (W.size()) put(W.out()); W = dskWriter(); };
+  const file = (path, raw, f) => {
+    const ip = raw ? path : dskOut(path), H = dskWriter();
+    H.u32(0); H.u32(0); H.u8(DSK_T.FILE); H.str(ip); dskMeta(H, dskFileMeta(f)); H.u32(f.size);
+    const hb = H.out(); let c = dskCrcU(0xffffffff, hb, 8, hb.length);
+    flushW(); const recAt = at; put(hb); const dataAt = at;
+    if (f.lzOut) {
+      const h = dskLzH(f); let o = 0;
+      for (const [xa, xl] of f.lz.x) for (let d = 0; d < xl && o < f.size;) {
+        const k = Math.min(buf.length, xl - d, f.size - o), b = buf.subarray(0, k);
+        if (h.read(b, { at: xa + d }) !== k) throw new Error('short read while compacting the image');
+        c = dskCrcU(c, b, 0, k); put(b); d += k; o += k;
+      }
+      if (o < f.size) { const z = dskLzRead(f, o, f.size - o); c = dskCrcU(c, z, 0, z.length); put(z); }   // its unsaved tail, or zeros (grown by truncate)
+    } else { const d = dskFileBytes(f); c = dskCrcU(c, d, 0, d.length); put(d); }
+    const hd = new Uint8Array(8), v = new DataView(hd.buffer);
+    v.setUint32(0, at - recAt - 8, true); v.setUint32(4, (c ^ 0xffffffff) >>> 0, true); oth.write(hd, { at: recAt });
+    L.push([f, dataAt]);
+  };
+  for (const [p, e] of dsk.saved) {
+    if (e.k === 'd') { W.begin(DSK_T.DIR, p); dskMeta(W, dskDirMeta(p)); W.end(); }
+    else if (e.k === 's') { W.begin(DSK_T.SYM, p); dskMeta(W, dskFileMeta(e.f)); W.str(String(e.f.sym)); W.end(); }
+    else file(p, false, e.f);
+    if (W.size() > (1 << 20)) flushW();
+  }
+  for (const [ip, h] of dsk.hidden) {
+    if (h.k === 'd') { W.begin(DSK_T.DIR, ip, true); dskMeta(W, h.m); W.end(); }
+    else if (h.k === 's') { W.begin(DSK_T.SYM, ip, true); dskMeta(W, dskFileMeta(h.f)); W.str(String(h.f.sym)); W.end(); }
+    else file(ip, true, h.f);
+    if (W.size() > (1 << 20)) flushW();
+  }
+  flushW(); oth.flush();
+  for (const [f, dataAt] of L) {   // now in `oth`
+    const lzOut = f.lzOut; delete f.lzT;
+    f.lz = { x: f.size ? [[dataAt, f.size]] : [], n: on, dv: f.dv | 0 };
+    if (!lzOut) dsk.res.set(f, f.size);
+  }
+  return at;
+}
+// Before this kernel rebuilds its tree from a compacted image: files open in a process stay
+// readable (their extents point into the old image file, which the next compaction empties).
+function dskPinOpen() {
+  if (!dskLazy()) return;
+  for (const p of procs.values()) for (const h of p.fds.values()) { const f = h && h.file; if (!f) continue; if (f.lzOut) dskLzIn(f); if (f.lz) dskLzDrop(f); }
+}
+// Files under the mount that a process holds open (path -> object). A reload rebuilds the tree
+// with new objects; these are put back at their paths instead (dskReplay), so a write through the
+// descriptor after the reload lands in the file the tree and the image know, not in an orphan.
+function dskHeldOpen() {
+  const objs = new Set();
+  for (const pr of procs.values()) for (const h of pr.fds.values()) { const f = h && h.file; if (f) objs.add(f); }
+  if (!objs.size) return null;
+  const m = new Map();
+  for (const [p, f] of files) if (f && objs.has(f) && dskUnder(p) && f.sym === undefined && !f.fnode && !f.dev && !f.sock && f.br === undefined) m.set(p, f);
+  // renamed since the last pass: the image still lists it at its old path (then this kernel's MOVE
+  // moves it), unless something else is at that path now
+  for (const [p, e] of dsk.saved) if (e.k === 'f' && objs.has(e.f) && !m.has(p) && !files.has(p) && e.f.br === undefined && !e.f.dev && !e.f.sock && !e.f.fnode) m.set(p, e.f);
+  return m.size ? m : null;
+}
+// Files whose bytes still come from the image but that the image no longer lists here: moved or
+// hard-linked out of the mount (a rename within the RAM filesystem keeps the object and its
+// extents), or unlinked while open. No compaction repoints them and a reload drops them from the
+// tree, so the image file they point into is emptied by a later compaction (this kernel's or
+// another's once this kernel moved on). Before that can happen -- a reload, this kernel's own
+// compaction -- their bytes come into RAM; a read that fails throws and the pass does not proceed.
+function dskPinStray() {
+  dskPinOpen();
+  for (const [p, f] of files) {
+    if (!f || dskUnder(p)) continue;
+    if (f.lzOut) dskLzIn(f);
+    if (f.lz) dskLzDrop(f);
+  }
+}
+const dskObjIds = new WeakMap(); let dskObjSeq = 0;
+const dskOid = (f) => { let n = dskObjIds.get(f); if (!n) dskObjIds.set(f, n = ++dskObjSeq); return n; };
+const dskSkip = (p) => inOpfs(p);   // the bridge mount inside the image mount is not ours
+// The export's read: a file whose bytes the image cannot give whole fails the export (the image
+// is kept) -- never the zeros a lazy read hands out when the image is unreadable.
+function dskExportBytes(f, r) {
+  const d0 = Object.getOwnPropertyDescriptor(f, 'data');
+  if (d0 && d0.get === DSK_LZ_DATA.get) {
+    const d = dskLzRead(f, 0, f.size);
+    if (fileIoError || d.length !== f.size) { fileIoError = 0; throw new Error(`EIO: ${r} could not be read from the disk image`); }
+    return d;
+  }
+  return dskFileBytes(f);
+}
+function dskFileBytes(f) {
+  if (f.pages) return sparseRead(f, 0, f.size);
+  const d = f.data || new Uint8Array(0);
+  if (d.length >= f.size) return d.subarray(0, f.size);
+  const o = new Uint8Array(f.size); o.set(d); return o;
+}
+function dskWriter() {
+  let buf = new Uint8Array(1 << 16), dv = new DataView(buf.buffer), n = 0, start = 0;
+  const need = (k) => { if (n + k <= buf.length) return; let L = buf.length * 2; while (L < n + k) L *= 2; const nb = new Uint8Array(L); nb.set(buf.subarray(0, n)); buf = nb; dv = new DataView(buf.buffer); };
+  const W = {
+    u8(v) { need(1); buf[n++] = v; }, u16(v) { need(2); dv.setUint16(n, v, true); n += 2; }, u32(v) { need(4); dv.setUint32(n, v >>> 0, true); n += 4; },
+    f64(v) { need(8); dv.setFloat64(n, +v || 0, true); n += 8; },
+    bytes(b) { W.u32(b.length); need(b.length); buf.set(b, n); n += b.length; },
+    str(s) { const b = te.encode(s); W.u16(b.length); need(b.length); buf.set(b, n); n += b.length; },
+    // path: this kernel's path (raw: already an image path). ch / rm: image paths this writer
+    // changed / removed (the change report after a pass).
+    begin(type, path, raw) { const ip = raw ? path : dskOut(path); need(8); start = n; n += 8; W.u8(type); W.str(ip); if (type === DSK_T.DEL) W.rm.add(ip); else { W.ch.add(ip); W.kd.set(ip, type); } },
+    ch: new Set(), rm: new Set(), refused: [], kd: new Map(),   // kd: image path -> its last record's type
+    end() { const len = n - start - 8; dv.setUint32(start, len, true); dv.setUint32(start + 4, dskCrc(buf, start + 8, n), true); W.count++; },
+    out() { return buf.subarray(0, n); }, size() { return n; }, count: 0,
+    lz: [],   // [f, offset of its bytes in out(), length, kind 0 FILE | 1 APPEND, base size]: where a pass's saved bytes land (shared mode)
+  };
+  return W;
+}
+const dskMeta = (W, o) => { W.u32(o.mode); W.u32(o.uid); W.u32(o.gid); W.f64(o.mtime); W.f64(o.ctime); W.f64(o.atime); W.u32(o.flags); };
+function dskFileMeta(f) { return { mode: f.mode >>> 0, uid: f.uid | 0, gid: f.gid | 0, mtime: f.mtimeMs, ctime: f.ctimeMs, atime: f.atimeMs, flags: f.flags | 0 }; }
+function dskDirMeta(p) { const o = dirOwners.get(p); return { mode: dirModes.has(p) ? dirModes.get(p) : 0o755, uid: o ? o.uid | 0 : 0, gid: o ? o.gid | 0 : 0, mtime: dirMtimes.get(p) || 0, ctime: dirCtimes.get(p) || 0, atime: dirAtimes.get(p) || 0, flags: 0 }; }
+// The RAM tree under the mount: path -> { k: 'd'|'f'|'s', f, oid, dv, size, mt, ct, mode, uid, gid, fl, sym }
+// (plain fields, compared by dskSame: a signature string per entry was ~a third of a kernel's heap)
+function dskSame(a, b) {
+  if (a.k !== b.k || a.mode !== b.mode || a.uid !== b.uid || a.gid !== b.gid || a.mt !== b.mt) return false;
+  if (a.k === 'd') return a.ct === b.ct;
+  if (a.k === 's') return a.oid === b.oid && a.sym === b.sym;
+  return a.oid === b.oid && a.dv === b.dv && a.size === b.size && a.ct === b.ct && a.fl === b.fl;
+}
+function dskScan() {
+  const cur = new Map(), root = dsk.mount, stack = [root];
+  while (stack.length) {
+    const p = stack.pop(), kids = dirs.get(p); if (!kids) continue;
+    { const m = dskDirMeta(p); cur.set(p, { k: 'd', mode: m.mode, uid: m.uid, gid: m.gid, mt: m.mtime, ct: m.ctime }); }
+    for (const name of kids) {
+      const c = p === '/' ? '/' + name : p + '/' + name;
+      if (dskSkip(c)) continue;
+      if (dirs.has(c)) { stack.push(c); continue; }
+      const f = files.get(c); if (!f || f.fnode || f.dev || f.sock || f.br !== undefined) continue;
+      f.dsk = 1;
+      const oid = dskOid(f), dv = f.dv | 0;
+      if (f.sym !== undefined) cur.set(c, { k: 's', f, oid, sym: f.sym, mode: f.mode, uid: f.uid | 0, gid: f.gid | 0, mt: f.mtimeMs });
+      else cur.set(c, { k: 'f', f, oid, dv, size: f.size, mt: f.mtimeMs, ct: f.ctimeMs, mode: f.mode, uid: f.uid | 0, gid: f.gid | 0, fl: f.flags | 0 });
+    }
+  }
+  return cur;
+}
+function dskEmitFull(W, cur) {
+  for (const [p, e] of cur) {
+    if (e.k === 'd') { W.begin(DSK_T.DIR, p); dskMeta(W, dskDirMeta(p)); W.end(); }
+    else if (e.k === 's') { W.begin(DSK_T.SYM, p); dskMeta(W, dskFileMeta(e.f)); W.str(String(e.f.sym)); W.end(); }
+    else { W.begin(DSK_T.FILE, p); dskMeta(W, dskFileMeta(e.f)); W.bytes(dskFileBytes(e.f)); W.end(); }
+  }
+}
+// The records that bring the saved state up to `cur`. MOVEs and puts first, then DELs (a DEL
+// never names a MOVE's source; only the top of each removed subtree).
+function dskDiff(cur, saved) {
+  const W = dskWriter(), gone = new Set();
+  const may = (p) => dskMayWrite(dskOut(p));   // multi-folder chats: a change outside its folders is refused
+  for (const p of saved.keys()) if (!cur.has(p)) { if (may(p)) gone.add(p); else W.refused.push(p); }
+  const byOid = new Map(); for (const p of gone) { const e = saved.get(p); if (e.k === 'f') byOid.set(e.oid, p); }
+  const moved = new Set();
+  for (const [p, e] of cur) {
+    const s = saved.get(p); if (s && dskSame(s, e)) continue;
+    if (!may(p)) { W.refused.push(p); continue; }
+    if (e.k === 'd') { W.begin(DSK_T.DIR, p); dskMeta(W, dskDirMeta(p)); W.end(); continue; }
+    if (e.k === 's') { W.begin(DSK_T.SYM, p); dskMeta(W, dskFileMeta(e.f)); W.str(String(e.f.sym)); W.end(); continue; }
+    const from = !s ? byOid.get(e.oid) : null, fs0 = from ? saved.get(from) : null;
+    if (fs0 && fs0.dv === e.dv && fs0.size === e.size && !moved.has(from)) {   // a rename: no data rewritten
+      moved.add(from); W.begin(DSK_T.MOVE, p); W.str(dskOut(from)); W.rm.add(dskOut(from)); W.end();
+      W.begin(DSK_T.META, p); dskMeta(W, dskFileMeta(e.f)); W.end(); continue;
+    }
+    if (s && s.k === 'f' && s.oid === e.oid && s.dv === e.dv && s.size === e.size && s.mt === e.mt) {
+      W.begin(DSK_T.META, p); dskMeta(W, dskFileMeta(e.f)); W.end(); continue; }   // chmod/chown only
+    if (s && s.k === 'f' && s.oid === e.oid && e.f.dskAO === true && e.f.dskBase === s.size && e.size > s.size) {   // only appended to
+      const add = e.f.lzOut ? dskLzRead(e.f, s.size, e.size - s.size) : dskFileBytes(e.f).slice(s.size, e.size);
+      W.begin(DSK_T.APPEND, p); dskMeta(W, dskFileMeta(e.f)); W.bytes(add); W.lz.push([e.f, W.size() - add.length, add.length, 1, s.size]); W.end(); continue; }
+    const fb = dskFileBytes(e.f);
+    W.begin(DSK_T.FILE, p); dskMeta(W, dskFileMeta(e.f)); W.bytes(fb); W.lz.push([e.f, W.size() - fb.length, fb.length, 0, 0, dskOut(p)]); W.end();
+  }
+  for (const p of gone) {
+    if (moved.has(p)) continue;
+    const par = p.slice(0, p.lastIndexOf('/')) || '/';
+    if (gone.has(par) && !moved.has(par)) continue;
+    W.begin(DSK_T.DEL, p); W.end();
+  }
+  return W;
+}
+function dskJoin(A, B) {
+  if (!B || !B.size()) return A; if (!A || !A.size()) return B;
+  const a = A.out(), b = B.out(), u = new Uint8Array(a.length + b.length); u.set(a); u.set(b, a.length);
+  return { out: () => u, size: () => u.length, count: A.count + B.count, ch: new Set([...A.ch, ...B.ch]), rm: new Set([...A.rm, ...B.rm]), refused: [...A.refused, ...B.refused], kd: new Map([...(A.kd || []), ...(B.kd || [])]),
+    lz: [...A.lz, ...B.lz.map((e) => { const c = e.slice(); c[1] += a.length; return c; })] };
+}
+function dskHeader(h, gen, valid, vend) { const b = new Uint8Array(DSK_HDR), v = new DataView(b.buffer); v.setUint32(0, DSK_MAGIC, true); v.setUint32(4, 1, true); v.setUint32(8, gen, true); v.setUint32(12, valid ? 1 : 0, true); v.setFloat64(16, vend || 0, true); h.write(b, { at: 0 }); }
+// The verified end (header bytes 16-23): every record before it was flushed, then checked, before
+// this was written; a replay skips their CRCs (and, for a file record bigger than the window,
+// its bytes: only the header is read). Records after it are checked as always -- a torn tail can
+// only be there. Moved forward by a pass every DSK_VEND_STEP bytes; an older kernel that rewrites
+// the header writes 0 (everything checked).
+const DSK_VEND_STEP = 4 << 20;
+function dskVend(h) { const b = new Uint8Array(8); return h.read(b, { at: 16 }) === 8 ? new DataView(b.buffer).getFloat64(0, true) || 0 : 0; }
+// A tail cut below the verified end (bytes lost under it): the records appended at the cut must
+// not be trusted unchecked, so the verified end comes back to the cut.
+function dskVendCut(h, at) { if (dskVend(h) > at) dskVendSet(h, at); }
+function dskVendSet(h, end) { const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, end, true); h.write(b, { at: 16 }); h.flush(); }
+function dskGen(h) { const b = new Uint8Array(DSK_HDR); const n = h.getSize() >= DSK_HDR ? h.read(b, { at: 0 }) : 0; const v = new DataView(b.buffer);
+  return n === DSK_HDR && v.getUint32(0, true) === DSK_MAGIC && v.getUint32(12, true) === 1 ? v.getUint32(8, true) : 0; }
+function dskRmTree(p) {
+  const kids = dirs.get(p);
+  if (kids) for (const n of [...kids]) { const c = p === '/' ? '/' + n : p + '/' + n; if (!dskSkip(c)) dskRmTree(c); }
+  if (p !== dsk.mount && !(dirs.get(p) && dirs.get(p).size)) rmEntry(p);
+}
+function dskClearView() {   // everything this kernel shows under the mount, but the home's dotfolders and the bridge
+  for (const n of [...(dirs.get(dsk.mount) || [])]) { const c = dsk.under + n; if (!dskSkip(c) && !(dsk.prefix && dskHomeRel(n))) { if (dirs.has(c)) dskRmTree(c); if (dirs.has(c)) rmEntry(c); else if (files.has(c)) rmEntry(c); } }
+}
+function dskPlace(p) {   // parent directories exist, nothing of another kind is in the way
+  const par = p.slice(0, p.lastIndexOf('/')) || '/';
+  if (files.has(par)) rmEntry(par);
+  mkdirp(par); dirs.get(par).add(p.slice(p.lastIndexOf('/') + 1));
+}
+// Replay records [from, to) of u8 into the RAM tree. Directory metadata is applied at the end
+// (adding entries touches their parents' times). Returns the end of the valid records.
+function dskInsert(f, at, add) {   // add goes in at offset at (the bytes from at move up)
+  const old = dskFileBytes(f), nd = new Uint8Array(old.length + add.length);
+  nd.set(old.subarray(0, at), 0); nd.set(add, at); nd.set(old.subarray(at), at + add.length);
+  delete f.pages; f.data = nd; f.size = nd.length; f.dv = (f.dv | 0) + 1;
+}
+// mine: this kernel's own records, put back on top after other kernels' were replayed
+// base (shared mode): u8[0] is at this offset of the image file dskLzN, and file contents become
+// extents there instead of copies. dm: directory metadata to apply later (the caller replays in
+// windows). need (with base): the next record runs past `to` -- this many bytes from `at` hold it.
+function dskReplay(u8, from, to, mine, base, dm, trust, seen) {
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), dirMeta = dm || new Map();
+  let at = from, n = 0, need = 0;
+  const lazy = base !== undefined;
+  const under = (p) => p === dsk.iroot || p.startsWith(dsk.iunder);
+  while (at < to) {
+    if (at + 8 > to) { need = 8; break; }
+    const len = dv.getUint32(at, true), crc = dv.getUint32(at + 4, true);
+    const trusted = lazy && trust > 0 && base + at + 8 + len <= trust;   // before the verified end
+    if (len !== 0 && at + 8 + len > to) {   // runs past the window: a bigger one, unless it is a trusted file record whose header is here
+      if (!(trusted && at + 11 <= to && u8[at + 8] === DSK_T.FILE && at + 11 + dv.getUint16(at + 9, true) + 44 <= to)) { need = 8 + len; break; }
+    } else if (len === 0 || (!trusted && dskCrc(u8, at + 8, at + 8 + len) !== crc)) break;
+    let q = at + 8;
+    const type = u8[q++], pl = dv.getUint16(q, true); q += 2;
+    const ip = td.decode(u8.subarray(q, q + pl)); q += pl;
+    const rdMeta = () => { const m = { mode: dv.getUint32(q, true), uid: dv.getUint32(q + 4, true), gid: dv.getUint32(q + 8, true), mtime: dv.getFloat64(q + 12, true), ctime: dv.getFloat64(q + 20, true), atime: dv.getFloat64(q + 28, true), flags: dv.getUint32(q + 36, true) }; q += 40; return m; };
+    const setF = (f, m) => { f.mode = m.mode; f.uid = m.uid; f.gid = m.gid; f.mtimeMs = m.mtime; f.ctimeMs = m.ctime; f.atimeMs = m.atime; if (m.flags) f.flags = m.flags; else delete f.flags; };
+    at += 8 + len; n++;
+    if (dsk.failAt && --dsk.failAt === 0) throw new Error('test: the reload failed midway');
+    if (!under(ip)) continue;   // never outside the mount
+    const p = dskIn(ip), H = dsk.hidden;   // p null: outside this kernel's folder (kept aside in H)
+    if (p !== null && dskSkip(p)) continue;   // never into the bridge mount
+    if (type === DSK_T.DIR) {
+      const m = rdMeta();
+      if (p === null) { H.set(ip, { k: 'd', m }); continue; }
+      if (files.has(p)) rmEntry(p); mkdirp(p); dirMeta.set(p, m);
+    } else if (type === DSK_T.FILE || type === DSK_T.SYM) {
+      const m = rdMeta(); let data = null, sym, x = null, k = 0;
+      const isF = type === DSK_T.FILE;
+      if (isF) { k = dv.getUint32(q, true); q += 4; if (lazy) x = k ? [[base + q, k]] : []; else data = u8.slice(q, q + k); q += k; }
+      else { const tl = dv.getUint16(q, true); q += 2; sym = td.decode(u8.subarray(q, q + tl)); q += tl; }
+      if (seen && isF && !mine) seen.set(ip, { x, data, k, m });   // another kernel's whole-file write (dskConflicts): extents, or the bytes (no shared handles)
+      const mk = () => { if (x) { const f = {}; dskLzOut(f, x, k); return f; } return isF ? { data, size: data.length } : { data: new Uint8Array(0), size: 0, sym }; };
+      if (p === null) { const f = mk(); setF(f, m); H.set(ip, { k: isF ? 'f' : 's', f }); continue; }
+      let old = files.get(p);
+      if (!old && isF && dsk.reseat && dsk.reseat.has(p)) {   // a reload: the object a descriptor holds, back at its path
+        old = dsk.reseat.get(p); dsk.reseat.delete(p);
+        if (dirs.has(p)) dskRmTree(p);
+        dskPlace(p); files.set(p, old);
+      }
+      if (old && isF && old.sym === undefined && !old.fnode && !old.dev && !old.sock && old.br === undefined) {
+        // in place: a descriptor open on this file sees the new bytes
+        old.dv = (old.dv | 0) + 1;
+        if (x) dskLzOut(old, x, k); else { if (old.lz) dskLzDrop(old); delete old.pages; old.data = data; old.size = data.length; }
+        setF(old, m); old.dskBase = old.size; old.dskAO = true;
+      } else {
+        if (dirs.has(p)) dskRmTree(p);
+        const f = mk();
+        dskPlace(p); setF(f, m); files.set(p, f); f.dskBase = f.size; f.dskAO = true;
+      }
+    } else if (type === DSK_T.APPEND) {
+      const m = rdMeta(), k = dv.getUint32(q, true); q += 4; const aq = q; q += k;
+      // a file whose saved bytes are extents (in RAM or not) and that has no unsaved tail: one more extent
+      const ext = (f) => lazy && f.lz && f.lz.n === dskLzN && (f.lzOut || f.lz.dv === (f.dv | 0)) && dskLzLen(f.lz) === f.size;
+      if (p === null) { const h = H.get(ip); if (h && h.k === 'f') { if (ext(h.f)) { h.f.lz.x.push([base + aq, k]); h.f.size += k; h.f.dv = (h.f.dv | 0) + 1; h.f.lz.dv = h.f.dv; if (!h.f.lzOut) dskLzOut(h.f, h.f.lz.x, h.f.size); } else dskInsert(h.f, h.f.size, u8.slice(aq, aq + k)); setF(h.f, m); } continue; }
+      const f = files.get(p);
+      const pend0 = f && f.dskAO === true && f.dskBase !== undefined && f.size > f.dskBase;
+      if (f && !mine && !pend0 && f.sym === undefined && !f.fnode && !f.dev && !f.sock && f.br === undefined && ext(f)) {
+        const x = f.lz.x; x.push([base + aq, k]); f.dv = (f.dv | 0) + 1; dskLzOut(f, x, f.size + k); setF(f, m); if (f.dskAO === true) f.dskBase = f.size;
+        continue;
+      }
+      const add = u8.slice(aq, aq + k);
+      if (f && f.sym === undefined && !f.fnode && !f.dev && !f.sock && f.br === undefined) {
+        const pend = f.dskAO === true && f.dskBase !== undefined && f.size > f.dskBase ? f.size - f.dskBase : 0;
+        if (mine) { if (pend < k) dskInsert(f, f.size, add); }   // still in RAM, unless another kernel's FILE replaced the file
+        else if (pend) { dskInsert(f, f.dskBase, add); f.dskBase += k; }   // before this kernel's unsaved tail
+        else { dskInsert(f, f.size, add); setF(f, m); if (f.dskAO === true) f.dskBase = f.size; }
+      }
+    } else if (type === DSK_T.META) {
+      const m = rdMeta();
+      if (p === null) { const h = H.get(ip); if (h) { if (h.f) setF(h.f, m); else h.m = m; } continue; }
+      const f = files.get(p); if (f) setF(f, m);
+    } else if (type === DSK_T.MOVE) {
+      const sl = dv.getUint16(q, true); q += 2; const src = td.decode(u8.subarray(q, q + sl)); q += sl;
+      if (!under(src)) continue;
+      const ps = dskIn(src); let f = null;
+      if (ps === null) { const h = H.get(src); if (h && h.f) { f = h.f; H.delete(src); } }   // into this kernel's folder from outside it
+      else if (!dskSkip(ps)) { f = files.get(ps); if (f) rmEntry(ps); }
+      if (!f) continue;
+      if (p === null) H.set(ip, { k: f.sym !== undefined ? 's' : 'f', f });   // out of the folder
+      else { if (dirs.has(p)) dskRmTree(p); dskPlace(p); files.set(p, f); }
+    } else if (type === DSK_T.DEL) {
+      if (p === null) {
+        for (const k of [...H.keys()]) if (k === ip || k.startsWith(ip + '/')) H.delete(k);
+        const r = dskIRel(ip);   // the folder this kernel shows was inside what went: its view empties
+        if (dsk.prefix && r !== null && (r === '' || dsk.prefix === r || dsk.prefix.startsWith(r + '/'))) { dskClearView(); dirMeta.clear(); }
+        continue;
+      }
+      if (dirs.has(p)) dskRmTree(p); else if (files.has(p)) rmEntry(p);
+      for (const k of [...dirMeta.keys()]) if (k === p || k.startsWith(p + '/')) dirMeta.delete(k);
+    } else { at -= 8 + len; n--; break; }
+  }
+  if (!dm) dskDirMetaApply(dirMeta);
+  return { at, n, need };
+}
+function dskDirMetaApply(dirMeta) {
+  for (const [p, m] of dirMeta) if (dirs.has(p)) { dirModes.set(p, m.mode & 0o7777); dirOwners.set(p, { uid: m.uid, gid: m.gid }); dirMtimes.set(p, m.mtime); dirCtimes.set(p, m.ctime); if (m.atime) dirAtimes.set(p, m.atime); }
+}
+// Shared mode: replay [from, to) of image file h (named dskLzN) in windows -- RAM holds one
+// window (or one record bigger than that), never the image. Returns { at: end of the valid
+// records (absolute), n }.
+let dskWinBuf = null;
+const DSK_WIN = 1 << 20, DSK_RES_MAX = 64 << 20;   // replay window; RAM budget for saved files' copies (m.diskCache)
+function dskReplayH(h, from, to, trust, seen) {
+  // never trusted past the file's real end: a verified end left behind by a tail lost under it
+  // would accept a record whose bytes are gone (its extents past the end)
+  if (trust > to) trust = to;
+  const dm = new Map();
+  let at = from, n = 0, want = DSK_WIN;
+  while (at < to) {
+    // one buffer for every window (nothing replayed keeps a view of it: names are decoded, bytes
+    // copied or left in the image) -- a fresh 1 MB per window left the image's size in garbage
+    const len = Math.min(to - at, Math.max(DSK_WIN, want));
+    const u8 = len <= DSK_WIN ? (dskWinBuf ||= new Uint8Array(DSK_WIN)).subarray(0, len) : new Uint8Array(len);
+    h.read(u8, { at });
+    const r = dskReplay(u8, 0, len, false, at, dm, trust, seen);
+    n += r.n; at += r.at;
+    if (r.need) { if (at + r.need > to) break; want = r.need; continue; }   // cut by the window: a bigger one (past the file's end: a torn tail)
+    if (r.at < len) break;   // a bad record: the end of the valid ones (past len: a trusted record's bytes skipped)
+    want = DSK_WIN;
+  }
+  dskDirMetaApply(dm);
+  return { at, n };
+}
+async function dskOpen() {
+  if (dsk.sh) return dsk.sh;
+  const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(dsk.store, { create: true });
+  if (dsk.shared !== false && dsk.share && !self.__dskNoShare) {   // shared handles (see "contents on demand"); tried inside the lock, where no exclusive holder is left
+    const fa = await dir.getFileHandle('a.img', { create: true }), fb = await dir.getFileHandle('b.img', { create: true });
+    let ha = null, hb = null;
+    try {
+      ha = await fa.createSyncAccessHandle({ mode: 'readwrite-unsafe' });
+      const probe = await fa.createSyncAccessHandle({ mode: 'readwrite-unsafe' }); probe.close();   // a browser that ignores the mode refuses this one
+      hb = await fb.createSyncAccessHandle({ mode: 'readwrite-unsafe' });
+      dsk.shared = true; dsk.res = dsk.res || new Map();
+      return (dsk.sh = { ha, hb });
+    } catch (e) {
+      try { ha && ha.close(); } catch (_) {}
+      try { hb && hb.close(); } catch (_) {}
+      if (dsk.shared) throw e;   // was shared: a real failure (the pass reports it)
+      dsk.shared = false;
+    }
+  }
+  if (!dsk.shared && dsk.blob === null) {   // no shared handles: contents by blob reads (see "blob reads"), else all in RAM
+    dsk.shared = false;
+    dsk.blob = dsk.blobOk && typeof FileReaderSync === 'function' && typeof SharedArrayBuffer === 'function' && typeof Atomics === 'object';
+    if (dsk.blob) dsk.res = dsk.res || new Map();
+  }
+  const ha = await (await dir.getFileHandle('a.img', { create: true })).createSyncAccessHandle();
+  let hb;
+  try { hb = await (await dir.getFileHandle('b.img', { create: true })).createSyncAccessHandle(); } catch (e) { ha.close(); throw e; }
+  return (dsk.sh = { ha, hb });   // exclusive: read through them while held (dskRelease drops them)
+}
+// The image stays open between passes while no other kernel wants it: this kernel keeps the
+// Web Lock (and the two sync access handles) until another kernel asks on the BroadcastChannel
+// 'walios-image:<store>'; it lets go as soon as it is idle (at once, or after the pass in
+// flight). A terminated kernel's lock and handles are released by the browser.
+function dskChan() {
+  if (dsk.bc || typeof BroadcastChannel !== 'function') return dsk.bc;
+  dsk.bc = new BroadcastChannel('walios-image:' + dsk.store);
+  dsk.bc.onmessage = (ev) => { if (ev.data !== 'want' || !dsk.hold) return; dsk.wanted = true; if (!dsk.inflight) dskRelease(); };
+  return dsk.bc;
+}
+// Each kernel holds a SHARED Web Lock on the image file its on-demand extents point into
+// (walios-image-file:<store>:<a.img|b.img>), from the pass that moved it there until its next
+// move (or its end). A kernel that writes nothing runs no pass, so it can stay on a file across
+// another kernel's compactions: the first compaction leaves that file alone, the second would
+// empty and rewrite it under its extents (reads of other files' bytes). So a compaction into a
+// file is done only when no other kernel holds or waits for that file's lock (dskCompactCheck,
+// inside the image lock); otherwise the image just grows until they move on or end.
+function dskFileHold() {
+  const n = dsk && dsk.name; if (!n || dsk.fh === n || dsk.dead) return;
+  const prev = dsk.fhRel; dsk.fh = n; dsk.fhRel = null;
+  try { navigator.locks.request(`walios-image-file:${dsk.store}:${n}`, { mode: 'shared' }, () => new Promise((res) => { if (dsk.fh === n && !dsk.fhRel) dsk.fhRel = res; else res(); })).catch(() => {}); } catch (_) {}
+  if (prev) prev();
+}
+async function dskCompactCheck() {
+  dsk.fOther = null;
+  try {
+    const q = await navigator.locks.query(), all = [...(q.held || []), ...(q.pending || [])];
+    const cnt = (n) => all.filter((l) => l.name === `walios-image-file:${dsk.store}:${n}`).length - (dsk.fh === n ? 1 : 0);
+    dsk.fOther = { 'a.img': cnt('a.img'), 'b.img': cnt('b.img') };
+  } catch (_) { dsk.fOther = null; }
+}
+function dskRelease(bad) {
+  const h = dsk.hold; if (!h) return;
+  dsk.hold = null; dsk.wanted = false;
+  if (!dsk.shared || bad || dsk.dead) {   // shared handles stay open for reads, unless they failed
+    try { h.ha.close(); } catch (_) {}
+    try { h.hb.close(); } catch (_) {}
+    dsk.sh = null;
+  }
+  h.rel(); dsk.st.handoffs++;
+}
+function dskAcquire() {
+  if (dsk.hold) return Promise.resolve();
+  // A waiter keeps asking until it has the lock: a 'want' reaches only the kernel holding the lock
+  // at that moment, and the lock may go to another waiter first, which never heard it.
+  // (shared handles: the lock is held for a pass only, so no one needs asking)
+  const name = 'walios-image:' + dsk.store, bc = dsk.shared ? null : dskChan();
+  const want = () => { if (bc) { try { bc.postMessage('want'); } catch (_) {} } };
+  let iv = 0; if (bc) { want(); iv = setInterval(want, 50); }
+  const t0 = performance.now();
+  return new Promise((resolve, reject) => {
+    navigator.locks.request(name, { mode: 'exclusive' }, async () => {
+      clearInterval(iv);
+      let hs;
+      try { hs = await dskOpen(); } catch (e) { reject(e); return; }
+      await new Promise((rel) => {
+        dsk.hold = { ha: hs.ha, hb: hs.hb, rel }; dsk.st.openMs += performance.now() - t0; dsk.st.opens++;
+        if (dsk.shared) dsk.wanted = true;   // given back as soon as the pass is done
+        resolve();
+        // others already queued for the lock: give it back after this pass
+        if (navigator.locks.query) navigator.locks.query().then((q) => { if (dsk.hold && dsk.hold.rel === rel && (q.pending || []).some((p) => p.name === name)) { dsk.wanted = true; if (!dsk.inflight) dskRelease(); } }, () => {});
+      });
+    }).catch((e) => { clearInterval(iv); reject(e); });
+  });
+}
+// Mutations of the RAM filesystem (file writes and truncations, entries added or removed,
+// directory modes and owners): a pass that sees none since the last one skips its scan. The
+// pass at the end of a run always scans (that also catches a chmod or utimes on a file).
+let dskDirty = 0;
+const dskUnder = (k) => dsk && typeof k === 'string' && (k === dsk.mount || k.startsWith(dsk.under));
+const DSK_META_SC = new Set(['chmod', 'fchmod', 'fchmodat', 'fchmodat2', 'chown', 'fchown', 'lchown', 'fchownat', 'utimes', 'utimensat', 'futimesat', 'futimens',
+  'setxattr', 'lsetxattr', 'fsetxattr', 'removexattr', 'lremovexattr', 'fremovexattr']);
+function dskSysHook(name, a) { if (DSK_META_SC.has(name) || (name === 'ioctl' && ((a[1] >>> 0) & 0xffff) === 0x6602)) dskDirty++; }   // FS_IOC_SETFLAGS
+// One pass over the image: catch up with other kernels, then append this kernel's changes.
+// scan: 'always' | 'dirty' (only if something changed). Serialized per kernel (dsk.q).
+function dskSync(why, scan = 'dirty') {
+  if (!dsk || dsk.dead) return Promise.resolve(0);
+  if (why === 'tick' && (dsk.inflight || dskDirty === dsk.lastDirty)) return Promise.resolve(0);
+  dsk.inflight++;
+  const run = async () => { await dskAcquire(); if (dskLazy()) await dskCompactCheck(); let r; try { r = dskPass(why, scan); } finally { dsk.fOther = null; } if (dsk.blob) await dskBlobTake().catch(() => {}); return r; };
+  const p = dsk.q.then(run, run).catch((e) => { dsk.st.errors++; dsk.st.lastErr = String(e && e.message || e); post('[host] disk image ' + why + ' failed: ' + dsk.st.lastErr + '\n', 2); return 5; })
+    .finally(() => { dsk.inflight--; if (dsk.wanted && !dsk.inflight) dskRelease(); });
+  dsk.q = p.catch(() => {});
+  return p;
+}
+function dskPass(why, scan) {
+  const st = dsk.st, t0 = performance.now(), hs = dsk.hold;
+  try {
+    const ga = dskGen(hs.ha), gb = dskGen(hs.hb);
+    let act = hs.ha, oth = hs.hb, actName = 'a.img', gen = ga;
+    if (gb > ga) { act = hs.hb; oth = hs.ha; actName = 'b.img'; gen = gb; }
+    // 1. this kernel's changes since its last pass
+    // A reload that failed midway (dsk.reload) left a half-built tree: a diff against the saved
+    // state would delete from the image everything not rebuilt yet. Then the changes are the failed
+    // pass's (dsk.reload.P) and those made since, against the half tree as it was left (.half);
+    // the reload is done again with the files held open then (.held).
+    const retry = !!dsk.reload;
+    const dirty = dskDirty !== dsk.lastDirty, doScan = dsk.loaded && (retry || scan === 'always' || dirty || dsk.verify);
+    const cur0 = doScan ? dskScan() : null;
+    const P = retry ? dskJoin(dsk.reload.P, cur0 && dsk.reload.half ? dskDiff(cur0, dsk.reload.half) : null) : cur0 ? dskDiff(cur0, dsk.saved) : null;
+    const t1 = performance.now();
+    if (P && !retry && !dirty && scan !== 'always' && P.size()) { st.missed++; st.lastMissed = why + ': ' + P.count + ' rec'; post('[host] disk image MISSED ' + st.lastMissed + '\n', 2); }   // verify mode: a change the mutation count did not see
+    // 2. other kernels' changes
+    let theirs = 0, readB = 0;
+    if (!gen && dsk.loaded && dsk.gen) {
+      // Both image files are empty although this kernel had loaded the image: another tab moved
+      // the workspace back to plain OPFS (dskExport) or the site's storage was cleared. Starting a
+      // new image here would orphan this session's writes in an image nobody reads: stop instead.
+      dsk.dead = true;
+      post('[host] the disk image was moved back to plain OPFS by another tab: reload this page. Changes this session made since its last save are not on disk.\n', 2);
+      throw new Error('EXPORTED: the disk image is gone');
+    }
+    if (!gen) {   // a new image
+      act = hs.ha; oth = hs.hb; actName = 'a.img';
+      act.truncate(0); dskHeader(act, 1, true); act.flush(); gen = 1;
+      dsk.end = DSK_HDR;
+    } else if (!dsk.loaded || gen !== dsk.gen || retry) {   // first load, another kernel compacted, or a failed reload: the whole image
+      dskIw = null;
+      dsk.failAt = self.__dskFailReload | 0; self.__dskFailReload = 0;
+      if (dsk.loaded) {
+        dskPinStray();
+        let held = dskHeldOpen();
+        if (retry && dsk.reload.held) { held = held || new Map(); for (const [p, f] of dsk.reload.held) if (!held.has(p)) held.set(p, f); }
+        dsk.reseat = held; dsk.reload = { P, held, half: null };   // cleared once this pass has written
+        for (const n of [...(dirs.get(dsk.mount) || [])]) { const c = dsk.under + n; if (!dskSkip(c)) dskRmTree(c); } dsk.hidden.clear();
+      }
+      const size = act.getSize(); readB = size; dskLzN = actName;
+      let at, n;
+      try {
+        if (dskLazy()) ({ at, n } = dskReplayH(act, DSK_HDR, size, dskVend(act)));
+        else { const u8 = new Uint8Array(size); act.read(u8, { at: 0 }); ({ at, n } = dskReplay(u8, DSK_HDR, size)); }
+      } finally { dsk.failAt = 0; }
+      theirs = n || 1;   // a reload always rescans
+      if (at < size) { st.torn += size - at; act.truncate(at); act.flush(); dskVendCut(act, at); post(`[host] disk image: dropped a torn tail (${size - at} bytes)\n`, 2); }
+      dsk.end = at;
+    } else {
+      const size = act.getSize();
+      if (size > dsk.end && dskLazy()) {
+        dskLzN = actName; readB = size - dsk.end;
+        const seen = P && P.size() ? new Map() : null;
+        const { at, n } = dskReplayH(act, dsk.end, size, dskVend(act), seen); theirs = n;
+        if (at < size) { st.torn += size - at; act.truncate(at); act.flush(); dskVendCut(act, at); }
+        dsk.end = at;
+        if (seen && seen.size) dskConflicts(P, seen, actName);
+      } else if (size > dsk.end) {
+        const u8 = new Uint8Array(size - dsk.end); act.read(u8, { at: dsk.end }); readB = u8.length;
+        const seen = P && P.size() ? new Map() : null;
+        const { at, n } = dskReplay(u8, 0, u8.length, false, undefined, undefined, 0, seen); theirs = n;
+        if (at < u8.length) { st.torn += u8.length - at; act.truncate(dsk.end + at); act.flush(); dskVendCut(act, dsk.end + at); }
+        dsk.end += at;
+        if (seen && seen.size) dskConflicts(P, seen, actName);
+      }
+    }
+    dsk.gen = gen; dsk.name = actName;
+    const t2 = performance.now();
+    // 3. this kernel's changes on top, then into the image
+    let wrote = 0;
+    if (P && P.size()) {
+      const recs = P.out();
+      if (theirs) dskReplay(recs, 0, recs.length, true);
+      const w = act.write(recs, { at: dsk.end });
+      if (w !== recs.length) { act.truncate(dsk.end); act.flush(); throw new Error(`short write to the image (${w} of ${recs.length} bytes): storage full?`); }
+      act.flush();
+      if (dskLazy()) dskRepoint(P.lz, dsk.end, actName);
+      dsk.end += recs.length; wrote = recs.length; st.records += P.count;
+    }
+    // (a held file the image and this kernel's records no longer have: gone, as one unlinked while open)
+    const reHeld = retry && dsk.reload && dsk.reload.held ? new Set(dsk.reload.held.values()) : null;
+    dsk.reseat = null; dsk.reload = null;
+    // The saved state is now the RAM tree: this pass's scan if nothing of theirs came in, else a
+    // fresh one. (No local mutation can be pending unscanned here: a pass scans whenever the
+    // mutation count moved, and the mount pass runs before anything exists.)
+    const saved0 = dsk.saved;
+    if (theirs || !dsk.loaded) dsk.saved = dskScan(); else if (cur0) dsk.saved = cur0;
+    if (reHeld) for (const [p, e] of [...dsk.saved]) if (e.k === 'f' && reHeld.has(e.f)) dsk.saved.delete(p);   // after a failed reload: written whole by the next pass (a write between the two passes)
+    if (P && P.refused.length) {   // refused changes stay out of the saved state (it is the image's state)
+      for (const p of P.refused) { if (saved0.has(p)) dsk.saved.set(p, saved0.get(p)); else dsk.saved.delete(p); }
+      const fresh = P.refused.filter((p) => !dsk.refusedSeen.has(p)); for (const p of fresh) dsk.refusedSeen.add(p);
+      if (fresh.length) post(`[host] not saved: ${fresh.length} change${fresh.length > 1 ? 's' : ''} outside the folders this chat may write in (${fresh.slice(0, 3).map(dskOut).join(', ')}${fresh.length > 3 ? ', ...' : ''}); they stay in this session only\n`, 2);
+    }
+    if (theirs || cur0 || !dsk.loaded) for (const e of dsk.saved.values()) if (e.k === 'f') { e.f.dskBase = e.size; e.f.dskAO = true; }   // appends from here on are tails
+    dsk.lastDirty = dskDirty;   // after the replays, which count as mutations too
+    dsk.loaded = true;
+    if (P && (P.ch.size || P.rm.size)) dskReport(P);
+    const t3 = performance.now();
+    // compaction into the other file (not by a multi-folder chat: its RAM holds refused changes)
+    if (!dsk.writable && dsk.end > 16 * 1024 * 1024 && dsk.end > 3 * dskLiveBytes() && dskLazy() && dsk.fOther && dsk.fOther[actName === 'a.img' ? 'b.img' : 'a.img'] === 0) {
+      const c0 = performance.now(), on = actName === 'a.img' ? 'b.img' : 'a.img';
+      dskPinStray();   // (open files and files outside the tree: not repointed by the compaction)
+      const end = dskCompactShared(oth, on);
+      dskHeader(oth, dsk.gen + 1, true, end); oth.flush();
+      dsk.gen++; dsk.name = on; dsk.end = end;
+      st.compactions++; st.compactMs += performance.now() - c0;
+    } else if (!dskLazy() && !dsk.writable && dsk.end > 16 * 1024 * 1024 && dsk.end > 3 * dskLiveBytes()) {
+      const c0 = performance.now(), W = dskWriter(); dskEmitFull(W, dsk.saved); dskEmitHidden(W);
+      oth.truncate(0); dskHeader(oth, 0, false); oth.write(W.out(), { at: DSK_HDR }); oth.flush();
+      dskHeader(oth, dsk.gen + 1, true); oth.flush();
+      dsk.gen++; dsk.name = actName === 'a.img' ? 'b.img' : 'a.img'; dsk.end = DSK_HDR + W.size();
+      st.compactions++; st.compactMs += performance.now() - c0;
+    }
+    if (dskLazy()) { dskEvict(); if (dsk.end - dskVend(dsk.name === 'b.img' ? hs.hb : hs.ha) >= DSK_VEND_STEP) dskVendSet(dsk.name === 'b.img' ? hs.hb : hs.ha, dsk.end); }
+    if (dskLazy()) dskFileHold();   // this kernel's extents point into dsk.name now
+    st.passes++; if (doScan) st.scans++; st.scanMs += t1 - t0; st.readMs += t2 - t1; st.writeMs += t3 - t2;
+    st.last = `${why}: ${dsk.saved.size} entries; scan ${doScan ? 'yes' : 'no'}; theirs ${theirs} rec / ${readB} B; mine ${P ? P.count : 0} rec / ${wrote} B; scan ${(t1 - t0).toFixed(1)} read ${(t2 - t1).toFixed(1)} write ${(t3 - t2).toFixed(1)} ms`;
+    return 0;
+  } catch (e) {
+    st.errors++; st.lastErr = String(e && e.message || e);
+    post('[host] disk image ' + why + ' failed: ' + st.lastErr + '\n', 2);
+    dsk.reseat = null; dsk.failAt = 0;
+    if (dsk.reload && !dsk.reload.half) { try { dsk.reload.half = dskScan(); } catch (_) {} }   // the tree as the failed reload left it
+    dskRelease(true);   // reopen on the next pass
+    return 5;
+  }
+}
+function dskLiveBytes() { let n = 0; for (const e of dsk.saved.values()) n += (e.k === 'f' ? e.size : 0) + 64; for (const h of dsk.hidden.values()) n += (h.k === 'f' ? h.f.size : 0) + 64; return n; }
+function dskEmitHidden(W) {   // what a chat's kernel keeps aside, as it is in the image
+  for (const [ip, h] of dsk.hidden) {
+    if (h.k === 'd') { W.begin(DSK_T.DIR, ip, true); dskMeta(W, h.m); W.end(); }
+    else if (h.k === 's') { W.begin(DSK_T.SYM, ip, true); dskMeta(W, dskFileMeta(h.f)); W.str(String(h.f.sym)); W.end(); }
+    else { W.begin(DSK_T.FILE, ip, true); dskMeta(W, dskFileMeta(h.f)); W.bytes(dskFileBytes(h.f)); W.end(); }
+  }
+}
+// Tell the host what this kernel changed (workspace-relative paths): the app's file list,
+// touched-file cards and cloud sync follow the image through it, as they did the bridge's reports.
+// Files only, as the bridge reported them: a folder (its own record, or a metadata change on it:
+// any file made or deleted in it changes its mtime) is no file write. Every path is reported, in
+// messages of at most DSK_REPORT_MAX each (a clone of 10,000 files is 5 messages): a path left out
+// would have no sync ledger entry, and a later sync could take the file for an orphan.
+const DSK_REPORT_MAX = 2000;
+function dskReport(P) {
+  const rel = (ip) => dskIRel(ip);
+  const isDir = (ip) => { const t = P.kd && P.kd.get(ip); if (t === DSK_T.DIR) return true; if (t !== DSK_T.META && t !== DSK_T.MOVE) return false; const kp = dskIn(ip); return kp !== null && dirs.has(kp); };
+  // a moved folder: the files now under it (each one's path changed)
+  const moved = [];
+  for (const ip of P.ch) if (P.kd && P.kd.get(ip) === DSK_T.MOVE) { const kp = dskIn(ip); if (kp !== null && dirs.has(kp)) for (const f of files.keys()) if (f.startsWith(kp + '/')) moved.push(dskOut(f)); }
+  const ch = [...new Set([...P.ch, ...moved])].filter((ip) => !isDir(ip)).map(rel).filter((r) => r !== null && r !== ''), rm = [...P.rm].map(rel).filter((r) => r !== null && r !== '');
+  for (let i = 0; i < Math.max(ch.length, rm.length); i += DSK_REPORT_MAX)
+    try { self.postMessage({ t: 'disk-changed', ch: ch.slice(i, i + DSK_REPORT_MAX), rm: rm.slice(i, i + DSK_REPORT_MAX) }); } catch (_) {}
+}
+// o.prefix: the chat's folder (its /root); o.writable: the only folders whose changes are saved;
+// o.migrate: bring the workspace's plain OPFS files into a new image ({ skip: top-level names }).
+const dskNormRel = (r) => String(r || '').replace(/\\/g, '/').split('/').filter((s) => s && s !== '.').join('/');
+async function dskMount(mount, store, o = {}) {
+  if (dsk) return;
+  const t0 = performance.now();
+  mkdirp(mount);
+  const prefix = dskNormRel(o.prefix), writable = Array.isArray(o.writable) && o.writable.length ? o.writable.map(dskNormRel) : null;
+  const iroot = o.as ? norm(o.as, '/') : mount;
+  dsk = { shared: null, share: o.share !== false, blob: null, blobOk: o.blob !== false, bfile: {}, bblk: new Map(), bblkB: 0, bgen: -1, sh: null, res: null, resMax: o.cache > 0 ? o.cache : DSK_RES_MAX, prefix, writable, hidden: new Map(), refusedSeen: new Set(), migrate: o.migrate || null, mount, store, gen: 0, name: '', end: DSK_HDR, saved: new Map(), loaded: false, dead: false, q: Promise.resolve(), inflight: 0, hold: null, wanted: false, bc: null, lastDirty: -1, under: mount === '/' ? '/' : mount + '/', iroot, iunder: iroot === '/' ? '/' : iroot + '/', verify: !!self.__dskVerify,
+    st: { passes: 0, scans: 0, lzReads: 0, lzBytes: 0, lzMs: 0, raHits: 0, conflicts: 0, blobReads: 0, blobHelp: 0, blobHits: 0, iwHits: 0, iwFills: 0, resident: 0, evicted: 0, missed: 0, lastMissed: '', opens: 0, handoffs: 0, openMs: 0, scanMs: 0, readMs: 0, writeMs: 0, records: 0, compactions: 0, compactMs: 0, errors: 0, torn: 0, last: '', lastErr: '', loadMs: 0 } };
+  if (!(self.navigator && navigator.storage && navigator.storage.getDirectory && navigator.locks)) {
+    dsk.dead = true; post(`[host] no OPFS / Web Locks here: ${mount} is RAM-only\n`, 2); return;
+  }
+  // An image moved back out to plain OPFS (legacy.json: rollback, quota, size) is never mounted:
+  // a tab that still thinks it is on the image (its kernel was reaped while idle, so it held no
+  // open lock during the export) must not start a new, orphan image. The host's 'state' reads the
+  // marker itself; every other op answers 'no disk image'.
+  const legacyNow = async () => { try { const sd = await (await navigator.storage.getDirectory()).getDirectoryHandle(store, { create: true }); return (await dskMarker(sd, 'legacy.json')) !== null; } catch (_) { return false; } };
+  if (await legacyNow()) { dsk.dead = true; dsk.legacy = true; post(`[host] the workspace is not in the disk image here (legacy.json): ${mount} is not mounted from it\n`, 2); return; }
+  await dskOpenHold();   // waits while an export holds the image (then the marker says so)
+  if (await legacyNow()) { dsk.dead = true; dsk.legacy = true; if (dsk.openRel) { dsk.openRel(); dsk.openRel = null; } post(`[host] the workspace was just moved back out of the disk image: ${mount} is not mounted from it\n`, 2); return; }
+  mountAdd({ path: mount, type: 'disk', source: store, fstype: 'ext4', opts: 'rw' });
+  // a few tries: right after a reload the old page's kernels may still hold the image's handles
+  for (let i = 0; i < 5; i++) {
+    await dskSync('mount');
+    if (dsk.loaded || dsk.dead) break;
+    if (await legacyNow()) { dsk.dead = true; dsk.legacy = true; if (dsk.openRel) { dsk.openRel(); dsk.openRel = null; } post(`[host] the workspace was just moved back out of the disk image: ${mount} is not mounted from it\n`, 2); return; }
+    await new Promise((r) => setTimeout(r, 250 << i));
+  }
+  dsk.st.loadMs = performance.now() - t0;
+  if (!dsk.loaded) { dsk.dead = true; if (dsk.openRel) { dsk.openRel(); dsk.openRel = null; } post(`[host] disk image unavailable: ${mount} is RAM-only\n`, 2); return; }
+  if (dsk.migrate) await dskMigrate(dsk.migrate);
+}
+async function dskLegacyNow(store) { try { const sd = await (await navigator.storage.getDirectory()).getDirectoryHandle(store, { create: true }); return (await dskMarker(sd, 'legacy.json')) !== null; } catch (_) { return false; } }
+// Every kernel that has the image mounted (any tab, the terminal page) holds this lock SHARED for
+// its lifetime; dskExport takes it EXCLUSIVE, if available: the workspace moves back out of the
+// image only when no other session could still write to it (or would keep reading an image that
+// was emptied under it). A busy export keeps the image and the host tries again at its next start.
+const dskOpenName = () => 'walios-image-open:' + dsk.store;
+function dskOpenHold() {   // -> resolves once the shared hold is granted
+  if (dsk.openRel || dsk.dead) return Promise.resolve();
+  if (dsk.openP) return dsk.openP;
+  return (dsk.openP = new Promise((granted) => {
+    try { navigator.locks.request(dskOpenName(), { mode: 'shared' }, () => { granted(); return new Promise((res) => { dsk.openRel = res; }); }).catch(() => granted()); }
+    catch (_) { granted(); }
+  }).finally(() => { dsk.openP = null; }));
+}
+// ---- migration: the workspace's plain OPFS files into a new image ----
+// Before the image, /root was plain OPFS (the bridge), with modes, mtimes, owners and symlink
+// marks in IndexedDB (walios-fsmeta). The first kernel that mounts an image with no
+// 'migrated.json' beside it appends every workspace file as image records, inside the image
+// lock, then writes the marker. Originals stay where they are (nothing is deleted).
+//  - 'migrating' is written first: an image with records but neither marker predates the
+//    migration (a test profile) and is left alone; a 'migrating' without 'migrated.json' is a
+//    migration that stopped half way, and runs again (records only overwrite).
+//  - A workspace over DSK_MIG_MAX bytes is not migrated: 'legacy.json' tells the host to keep
+//    the bridge for /root in this browser.
+const DSK_EAGER_MAX = 32 << 20;   // the largest workspace moved into the image without shared handles (contents in RAM)
+const DSK_MIG_MAX = 1024 * 1024 * 1024, DSK_BS = '';
+const DSK_MT = '\u0000mt:', DSK_IN = '\u0000in:', DSK_OW = '\u0000ow:';
+function dskLegacyMeta() {   // { modes, mt, ow } from the bridge's IndexedDB, or empty maps
+  const out = { modes: new Map(), mt: new Map(), ow: new Map() };
+  if (typeof indexedDB === 'undefined') return Promise.resolve(out);
+  return new Promise((resolve) => {
+    let req, done = false; const fin = () => { if (!done) { done = true; resolve(out); } };
+    setTimeout(fin, 8000);
+    try { req = indexedDB.open('walios-fsmeta', 1); } catch (_) { return fin(); }
+    req.onupgradeneeded = () => { try { req.result.createObjectStore('modes'); } catch (_) {} };   // as the bridge makes it
+    req.onerror = fin;
+    req.onsuccess = () => {
+      const db = req.result; let tx;
+      try { tx = db.transaction('modes', 'readonly'); } catch (_) { db.close(); return fin(); }
+      const st = tx.objectStore('modes'), rk = st.getAllKeys(), rv = st.getAll();
+      tx.oncomplete = () => {
+        const ks = rk.result || [], vs = rv.result || [];
+        for (let i = 0; i < ks.length; i++) {
+          const k = ks[i]; if (typeof k !== 'string') continue;
+          if (k.startsWith(DSK_MT)) { if (Array.isArray(vs[i])) out.mt.set(k.slice(DSK_MT.length), vs[i]); }
+          else if (k.startsWith(DSK_OW)) { if (Array.isArray(vs[i])) out.ow.set(k.slice(DSK_OW.length), vs[i]); }
+          else if (!k.startsWith(DSK_IN)) out.modes.set(k, vs[i] | 0);
+        }
+        db.close(); fin();
+      };
+      tx.onerror = tx.onabort = () => { db.close(); fin(); };
+    };
+  });
+}
+async function dskMarker(dir, name, body) {
+  if (body === undefined) { try { const f = await (await dir.getFileHandle(name)).getFile(); return await f.text(); } catch (_) { return null; } }
+  const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(body); await w.close();
+}
+async function dskMigrate(o) {
+  const skip = new Set(['sandpie', dsk.store, ...(o.skip || [])]);
+  dsk.inflight++;   // the lock stays here for the whole walk
+  const job = async () => {
+    await dskAcquire();
+    const from = Date.now();   // plain files changed after this were not (or not surely) moved in
+    const root = await navigator.storage.getDirectory(), sd = await root.getDirectoryHandle(dsk.store, { create: true });
+    if (await dskMarker(sd, 'migrated.json') !== null || await dskMarker(sd, 'legacy.json') !== null) return;
+    dskPass('migrate-check', 'dirty');   // the image as it is now
+    const rerun = await dskMarker(sd, 'migrating') !== null;
+    if (!rerun && dsk.end > DSK_HDR) { await dskMarker(sd, 'migrated.json', JSON.stringify({ at: Date.now(), from, skipped: 'the image already had entries' })); return; }
+    // what is there: [opfs rel, handle, kind]
+    const list = [], stack = [['', root]];
+    let total = 0;
+    while (stack.length) {
+      const [rel, dh] = stack.pop();
+      for await (const [name, h] of dh.entries()) {
+        if (!rel && skip.has(name)) continue;
+        if (name.startsWith('.walios-mv-')) continue;   // a bridge rename's leftover
+        const r = rel ? rel + '/' + name : name;
+        if (h.kind === 'directory') { list.push([r, h, 'd']); stack.push([r, h]); }
+        else { let size = 0; try { size = (await h.getFile()).size; } catch (_) {} total += size; list.push([r, h, 'f']); }
+      }
+    }
+    if (total > (o.max || DSK_MIG_MAX)) {
+      await dskMarker(sd, 'legacy.json', JSON.stringify({ at: Date.now(), bytes: total, entries: list.length }));
+      post(`[host] the workspace (${(total / 1048576).toFixed(0)} MB) is too large for the disk image; /root stays on the OPFS bridge in this browser\n`, 2);
+      dsk.dead = true; return;
+    }
+    // Without shared handles and without blob reads every kernel keeps all the image's contents
+    // in its RAM: only a small workspace moves there; a bigger one stays on the bridge, whose
+    // memory does not grow with the workspace (iOS ends a tab long before).
+    if (!dskLazy() && total > (o.eagerMax || DSK_EAGER_MAX)) {
+      await dskMarker(sd, 'legacy.json', JSON.stringify({ at: Date.now(), reason: 'no-shared-handles', bytes: total, entries: list.length, max: o.eagerMax || DSK_EAGER_MAX }));
+      post(`[host] the workspace (${(total / 1048576).toFixed(0)} MB) would be held in RAM by every session in this browser (no shared file handles); /root stays on the OPFS bridge
+`, 2);
+      dsk.dead = true; return;
+    }
+    // room? The originals stay in plain OPFS (the way back, dskExport) and the image grows to a
+    // few times the workspace between compactions: a workspace that does not fit 4x more stays on the bridge.
+    try {
+      const e = await navigator.storage.estimate();
+      if (e && e.quota && e.usage + total * 4 + 64 * 1048576 > (o.quota || e.quota)) {   // x4: the originals stay, the log grows to ~3x live before a compaction, which writes the live set again
+        await dskMarker(sd, 'legacy.json', JSON.stringify({ at: Date.now(), reason: 'quota', bytes: total, entries: list.length, usage: e.usage, quota: o.quota || e.quota }));
+        post(`[host] the workspace (${(total / 1048576).toFixed(0)} MB) does not fit a second time in this browser's storage (${(e.usage / 1048576).toFixed(0)} of ${((o.quota || e.quota) / 1048576).toFixed(0)} MB used); /root stays on the OPFS bridge\n`, 2);
+        dsk.dead = true; return;
+      }
+    } catch (_) {}
+    await dskMarker(sd, 'migrating', String(Date.now()));
+    const meta = await dskLegacyMeta();
+    const hs = dsk.hold, act = dskGen(hs.hb) > dskGen(hs.ha) ? hs.hb : hs.ha;
+    if (!dskGen(act)) { act.truncate(0); dskHeader(act, 1, true); act.flush(); }
+    let at = act.getSize(), W = dskWriter(), files = 0, bytes = 0;
+    const failed = [], now = Date.now();
+    const flush = () => { if (!W.count) return; const recs = W.out(); const n = act.write(recs, { at }); act.flush();
+      if (n !== recs.length) throw new Error(`ENOSPC: the migration wrote ${n} of ${recs.length} bytes; it runs again at the next start`);
+      at += recs.length; W = dskWriter(); };
+    const moved = new Map();   // kernel path -> size, checked in the image before migrated.json
+    const ip = (r) => dsk.iunder + r.split(DSK_BS).join('\\');
+    const own = (r) => { const v = meta.ow.get(r); return v ? [v[0] >>> 0, v[1] >>> 0] : [0, 0]; };
+    list.sort((a, b) => (a[0] < b[0] ? -1 : 1));   // parents first
+    // progress for the host (sandpie: the start-up splash's bar): files and bytes moved so far,
+    // at most ~5 times a second, and once at the start and the end of the copy
+    const nf = list.reduce((n, x) => n + (x[2] === 'f' ? 1 : 0), 0);
+    let progAt = 0;
+    const prog = (last, phase) => { const t = Date.now(); if (!last && t - progAt < 200) return; progAt = t;
+      try { self.postMessage({ t: 'disk-migrate-progress', phase: phase || 'copy', files, totalFiles: nf, bytes, totalBytes: total }); } catch (_) {} };
+    prog(true);
+    for (const [r, h, kind] of list) {
+      const [uid, gid] = own(r), mode = meta.modes.get(r);
+      if (kind === 'd') { W.begin(DSK_T.DIR, ip(r), true); dskMeta(W, { mode: mode !== undefined ? mode & 0o7777 : 0o755, uid, gid, mtime: now, ctime: now, atime: now, flags: 0 }); W.end(); continue; }
+      let file = null;
+      for (let i = 0; i < 3 && !file; i++) { try { file = await h.getFile(); } catch (_) { await new Promise((res) => setTimeout(res, 200)); } }
+      let data = null; if (file) { try { data = new Uint8Array(await file.arrayBuffer()); } catch (_) {} }
+      if (!data) { failed.push(r); continue; }
+      const mt = meta.mt.get(r), mtime = mt && mt[1] === file.lastModified ? mt[0] : file.lastModified;
+      if (mode !== undefined && (mode & 0o170000) === 0o120000) {   // a symlink: the file holds its target
+        W.begin(DSK_T.SYM, ip(r), true); dskMeta(W, { mode: mode & 0o177777, uid, gid, mtime, ctime: mtime, atime: mtime, flags: 0 }); W.str(td.decode(data)); W.end();
+      } else {
+        W.begin(DSK_T.FILE, ip(r), true); dskMeta(W, { mode: 0o100000 | (mode !== undefined ? mode & 0o7777 : 0o644), uid, gid, mtime, ctime: mtime, atime: mtime, flags: 0 }); W.bytes(data); W.end();
+      }
+      files++; bytes += data.length; moved.set(ip(r), data.length);
+      prog(false);
+      if (W.size() > 32 * 1024 * 1024) flush();
+    }
+    flush();
+    prog(true, 'check');   // copied; the image is read back and checked
+    dskPass('migrate', 'dirty');   // takes the new records in as another kernel's
+    let missing = 0, first = '';
+    for (const [kp, size] of moved) { const e = dsk.saved.get(dsk.under + kp.slice(dsk.iunder.length)); if (!e || (e.k === 'f' && e.size !== size)) { if (!missing++) first = kp; } }   // (dsk.saved: the image's index; 'files' is this job's counter here)
+    if (missing) throw new Error(`EIO: ${missing} migrated files are not in the image as written (${first}); the migration runs again at the next start`);
+    await dskMarker(sd, 'migrated.json', JSON.stringify({ at: Date.now(), from, files, bytes, failed }));
+    try { await sd.removeEntry('migrating'); } catch (_) {}
+    post(`[host] workspace moved into the disk image: ${files} files, ${(bytes / 1048576).toFixed(1)} MB${failed.length ? `; ${failed.length} could not be read and stay only as plain OPFS files (${failed.slice(0, 3).join(', ')})` : ''}\n`, 2);
+    try { self.postMessage({ t: 'disk-migrated', files, bytes, failed }); } catch (_) {}
+  };
+  const p = dsk.q.then(job, job); dsk.q = p.catch(() => {});
+  try { await p; }
+  catch (e) { dsk.st.errors++; dsk.st.lastErr = String(e && e.message || e); post('[host] disk image migration failed: ' + dsk.st.lastErr + '\n', 2); }
+  finally { dsk.inflight--; if (dsk.wanted && !dsk.inflight) dskRelease(); }
+}
+// ---- the way back: the image's workspace into plain OPFS again ----
+// The rollback of the disk image (the host's fsop 'export'): plain OPFS becomes what the image
+// holds -- every file, directory and symlink written as the OPFS bridge keeps them (a symlink
+// is a small file holding its target; modes, mtimes and owners in walios-fsmeta), and what the
+// image no longer has (deleted since the migration) removed. Then the image is emptied and
+// 'legacy.json' says why, so the host keeps the bridge for /root and a later image-enabled
+// start migrates afresh. Runs inside the image lock; the host does it before any chat kernel.
+const DSK_EXPORT_WAIT = 15000;
+async function dskExport(o) {
+  if (dsk.openP) await dsk.openP;   // (its own grant must land first, or the exclusive request queues behind it)
+  if (dsk.openRel) { dsk.openRel(); dsk.openRel = null; }   // this kernel's own shared hold
+  let res = null;
+  try {
+    // wait a while: a page that just reloaded still holds the lock until its old kernels are gone
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), o.lockWaitMs || DSK_EXPORT_WAIT);
+    try { await navigator.locks.request(dskOpenName(), { mode: 'exclusive', signal: ac.signal }, async () => { clearTimeout(t); res = await dskExportRun(o); }); }
+    catch (e) { if (e && e.name === 'AbortError') res = { ok: false, error: 'EBUSY: another tab or terminal still has the disk image open; the image is kept (the next start tries again)' }; else throw e; }
+  } catch (e) { res = { ok: false, error: 'export failed: ' + String(e && e.message || e) }; }
+  if (!dsk.dead) dskOpenHold();
+  return res || { ok: false, error: 'export did not run' };
+}
+async function dskExportRun(o) {
+  const skip = new Set(['sandpie', dsk.store, ...(o.skip || [])]);
+  dsk.inflight++;
+  let out = null;
+  const job = async () => {
+    await dskAcquire();
+    const root = await navigator.storage.getDirectory(), sd = await root.getDirectoryHandle(dsk.store, { create: true });
+    // Another tab may have moved the workspace out while this one waited for the lock: then the
+    // image is empty and this kernel's view is stale -- nothing to do (never write it out again).
+    if ((await dskMarker(sd, 'legacy.json')) !== null || (await dskMarker(sd, 'migrated.json')) === null) {
+      dsk.dead = true; dsk.legacy = true;
+      out = { ok: true, already: true, files: 0, bytes: 0, same: 0, removed: 0, kept: [] };
+      post('[host] the workspace was already moved back to plain OPFS (another tab)\n', 2); return;
+    }
+    const pr = dskPass('export', 'dirty');   // every kernel's last writes are in this kernel's view
+    if (pr || dsk.dead) { out = { ok: false, error: `EIO: the disk image could not be read for the export (${dsk.st.lastErr || 'pass ' + pr}); the image is kept` }; return; }
+    // Plain files changed after the migration began were written by a tab still running the
+    // release before the image: they are kept. One the image also has (different bytes) goes to
+    // <name>.conflict-<stamp> before the image's version takes its name; one the image does not
+    // have stays where it is. (Without a migration time nothing counts as newer.)
+    let since = Infinity;
+    try { const mg = JSON.parse(await dskMarker(sd, 'migrated.json') || 'null'); if (mg && (mg.from || mg.at)) since = mg.from || mg.at; } catch (_) {}
+    // a plain file the catch-up already took in (dskCatchup, catchup.json 'to') is in the image: not again
+    try { const cu = JSON.parse(await dskMarker(sd, 'catchup.json') || 'null'); if (cu && cu.to > since && since !== Infinity) since = cu.to; } catch (_) {}
+    const stamp = Date.now().toString(36);
+    const newer = async (h) => { try { return (await h.getFile()).lastModified > since; } catch (_) { return false; } };
+    const newerInside = async (dh) => { for await (const [, h] of dh.entries()) { if (h.kind === 'directory' ? await newerInside(h) : await newer(h)) return true; } return false; };
+    const conflictCopy = async (dh, name, h) => {   // the plain file's bytes beside it, before it is replaced or removed
+      const f = await h.getFile(); const w = await (await dh.getFileHandle(name + '.conflict-' + stamp, { create: true })).createWritable(); await w.write(f); await w.close();
+      kept.push(name + '.conflict-' + stamp);
+    };
+    const kept = [];
+    // what the image holds, workspace-relative: [rel, 'd' | 'f' | 's', meta, file]
+    const want = [], wantSet = new Set(), stack = [dsk.mount];
+    while (stack.length) {
+      const p = stack.pop(), kids = dirs.get(p); if (!kids) continue;
+      for (const name of kids) {
+        const c = p === '/' ? '/' + name : p + '/' + name, r = dskRelOf(c);
+        if (r === null || dskSkip(c) || skip.has(r.split('/')[0])) continue;
+        const or = r.split('\\').join(DSK_BS);   // OPFS refuses '\' (opfs-worker S)
+        if (dirs.has(c)) { want.push([or, 'd', dskDirMeta(c)]); wantSet.add(or); stack.push(c); continue; }
+        const f = files.get(c); if (!f || f.fnode || f.dev || f.sock || f.br !== undefined) continue;
+        want.push([or, f.sym !== undefined ? 's' : 'f', dskFileMeta(f), f]); wantSet.add(or);
+      }
+    }
+    want.sort((a, b) => (a[0] < b[0] ? -1 : 1));   // parents first
+    const wantKind = new Map(want.map((w) => [w[0], w[1] === 'd' ? 'directory' : 'file']));
+    // plain OPFS as it is: what goes (not in the image, or a file where the image has a folder
+    // and back), and the files that are there
+    const gone = [], have = new Map(), walk = [['', root]];
+    while (walk.length) {
+      const [rel, dh] = walk.pop();
+      for await (const [name, h] of dh.entries()) {
+        if (!rel && skip.has(name)) continue;
+        const r = rel ? rel + '/' + name : name;
+        if (wantKind.get(r) !== h.kind) {
+          if (!wantKind.has(r)) {   // not in the image: kept if an old-release tab wrote it (or in it)
+            if (h.kind === 'directory' ? await newerInside(h) : await newer(h)) { kept.push(r); if (h.kind === 'directory') walk.push([r, h]); continue; }
+            gone.push([dh, name, null, r]);
+          } else gone.push([dh, name, h, r]);   // a file where the image has a folder, or back
+        }
+        else if (h.kind === 'directory') walk.push([r, h]);
+        else have.set(r, [h, dh, name]);
+      }
+    }
+    // the files to write: a file whose bytes plain OPFS already has (the original, unchanged since
+    // the migration) is not written again -- a rollback soon after the migration writes little
+    const todo = []; let need = 0, same = 0;
+    for (const w of want) {
+      if (w[1] === 'd') continue;
+      const data = w[1] === 's' ? te.encode(String(w[3].sym)) : dskExportBytes(w[3], w[0]);
+      const hv = have.get(w[0]), h = hv ? hv[0] : null;
+      if (h) {
+        let eq = false;
+        try { const f = await h.getFile(); if (f.size === data.length) { const b = new Uint8Array(await f.arrayBuffer()); eq = true; for (let i = 0; i < b.length; i++) if (b[i] !== data[i]) { eq = false; break; } } } catch (_) {}
+        if (eq) { w.push(h, null); same++; continue; }
+        if (await newer(h)) {   // an old-release tab changed it after the migration
+          if ((w[2].ctime || 0) <= since) { w.push(h, null); kept.push(w[0]); continue; }   // the image did not: the tab's version stays
+          await conflictCopy(hv[1], hv[2], h);   // both did: the image's version takes the name, the tab's goes beside it
+        }
+      }
+      w.push(h || null, data); need += data.length; todo.push(w);
+    }
+    // room for it? (OPFS writes a file to a temporary copy first)
+    try {
+      const e = await navigator.storage.estimate();
+      if (e && e.quota && e.usage + need * 1.1 + 64 * 1048576 > e.quota) {
+        out = { ok: false, error: `ENOSPC: writing ${(need / 1048576).toFixed(0)} MB back needs more storage than this browser allows (${(e.usage / 1048576).toFixed(0)} of ${(e.quota / 1048576).toFixed(0)} MB used); the image is kept`, need };
+        return;
+      }
+    } catch (_) {}
+    let removed = 0; const removedRel = new Set();
+    for (const [dh, n, h, r] of gone) {
+      try {
+        if (h) {   // a kind change: an old-release tab's newer plain file is copied aside first
+          if (h.kind === 'file' && await newer(h)) await conflictCopy(dh, n, h);
+          else if (h.kind === 'directory' && await newerInside(h)) { kept.push(r); continue; }   // the image's file then cannot take this name: it fails below and the image is kept
+        }
+        await dh.removeEntry(n, { recursive: true }); removed++; if (r) removedRel.add(r);
+      } catch (_) {}
+    }
+    // write the image's entries; their metadata as the bridge records it
+    const dirH = new Map([['', root]]);
+    const dirOf = async (r) => {
+      if (dirH.has(r)) return dirH.get(r);
+      const i = r.lastIndexOf('/'), par = await dirOf(i < 0 ? '' : r.slice(0, i));
+      const h = await par.getDirectoryHandle(i < 0 ? r : r.slice(i + 1), { create: true }); dirH.set(r, h); return h;
+    };
+    const rec = [];   // [key, value | undefined (delete)]
+    let nf = 0, bytes = 0; const failed = [];
+    for (const [r, k, m, , h0, data] of want) {
+      try {
+        if (k === 'd') {
+          await dirOf(r);
+          rec.push([r, (m.mode & 0o7777) !== 0o755 ? m.mode & 0o7777 : undefined]);
+        } else {
+          let fh = h0;
+          if (data) {
+            const i = r.lastIndexOf('/'), dh = await dirOf(i < 0 ? '' : r.slice(0, i));
+            fh = await dh.getFileHandle(i < 0 ? r : r.slice(i + 1), { create: true });
+            const w = await fh.createWritable(); await w.write(data); await w.close();
+            nf++; bytes += data.length;
+          }
+          const lm = (await fh.getFile()).lastModified;
+          rec.push([r, k === 's' ? ((m.mode & 0o7777) | 0o120000) : ((m.mode & 0o7777) !== 0o644 ? m.mode & 0o7777 : undefined)]);
+          rec.push([DSK_MT + r, [m.mtime, lm]]);
+        }
+        rec.push([DSK_OW + r, (m.uid || m.gid) ? [m.uid >>> 0, m.gid >>> 0] : undefined]);
+      } catch (e) { failed.push(r); }
+    }
+    // walios-fsmeta: drop the old records of the exported part, then write the new ones
+    const keptSet = new Set(kept), isKept = (r) => { for (let i = r.length; i > 0; i = r.lastIndexOf('/', i - 1)) { const q = r.slice(0, i); if (removedRel.has(q)) return false; if (keptSet.has(q)) return true; } return false; };
+    const metaErr = await new Promise((resolve) => {
+      let req; const fin = (e) => resolve(e || null);
+      try { req = indexedDB.open('walios-fsmeta', 1); } catch (e) { return fin('open: ' + (e && e.message || e)); }
+      req.onupgradeneeded = () => { try { req.result.createObjectStore('modes'); } catch (_) {} };
+      req.onerror = () => fin('open: ' + (req.error && req.error.message || 'error'));
+      req.onblocked = () => fin('open: blocked');
+      req.onsuccess = () => {
+        const db = req.result; let tx;
+        try { tx = db.transaction('modes', 'readwrite'); } catch (e) { db.close(); return fin('transaction: ' + (e && e.message || e)); }
+        const st = tx.objectStore('modes'), kq = st.getAllKeys();
+        kq.onsuccess = () => {
+          for (const key of kq.result || []) {
+            if (typeof key !== 'string') continue;
+            const r = key.startsWith(DSK_MT) ? key.slice(DSK_MT.length) : key.startsWith(DSK_OW) ? key.slice(DSK_OW.length) : key.startsWith(DSK_IN) ? key.slice(DSK_IN.length) : key;
+            if (!skip.has(r.split('/')[0]) && !isKept(r)) st.delete(key);
+          }
+          for (const [key, v] of rec) if (v !== undefined) st.put(v, key);
+        };
+        tx.oncomplete = () => { db.close(); fin(null); };
+        tx.onerror = tx.onabort = () => { const e = tx.error; db.close(); fin('write: ' + (e && e.message || 'aborted')); };
+      };
+    });
+    if (metaErr) { out = { ok: false, error: `EIO: the files' modes and owners (walios-fsmeta) could not be written (${metaErr}); the image is kept`, files: nf, bytes }; return; }
+    if (failed.length) { out = { ok: false, error: `EIO: ${failed.length} entries could not be written back (${failed.slice(0, 3).join(', ')}); the image is kept`, files: nf, bytes, failed }; return; }
+    // the image emptied (a later migration starts afresh), and why /root is plain OPFS again
+    await dskMarker(sd, 'legacy.json', JSON.stringify({ at: Date.now(), reason: 'rollback', files: nf, bytes, same, removed, kept: kept.length }));
+    for (const n of ['migrated.json', 'migrating']) { try { await sd.removeEntry(n); } catch (_) {} }
+    const hs = dsk.hold; try { hs.ha.truncate(0); hs.ha.flush(); hs.hb.truncate(0); hs.hb.flush(); } catch (e) { post('[host] emptying the disk image failed (it stays unused: legacy.json): ' + (e && e.message || e) + '\n', 2); }
+    dsk.dead = true;   // this kernel never writes the image again
+    out = { ok: true, files: nf, bytes, same, removed, kept };
+    if (kept.length) post(`[host] kept ${kept.length} plain files written by a tab on the release before the image (${kept.slice(0, 3).join(', ')})\n`, 2);
+    post(`[host] workspace moved back to plain OPFS: ${nf} files written (${(bytes / 1048576).toFixed(1)} MB), ${same} unchanged, ${removed} stale entries removed\n`, 2);
+  };
+  const p = dsk.q.then(job, job); dsk.q = p.catch(() => {});
+  try { await p; }
+  catch (e) { dsk.st.errors++; dsk.st.lastErr = String(e && e.message || e); out = { ok: false, error: 'export failed: ' + dsk.st.lastErr }; }
+  finally { dsk.inflight--; if (dsk.hold && (dsk.wanted || dsk.dead) && !dsk.inflight) dskRelease(); }
+  return out || { ok: false, error: 'export did not run' };
+}
+// A tab still running the release before the image keeps writing plain OPFS after this browser
+// moved into the image (nothing makes an open page reload). The host runs this at each start in
+// image mode: plain workspace files changed since the migration began (or since the last catch-up)
+// come into the image -- a file the image does not have is added; one the image has not changed
+// since the migration takes the tab's version; one both changed keeps the image's version and gets
+// the tab's beside it as <name>.conflict-<stamp>. (A file the tab deleted stays in the image.)
+async function dskCatchup(o) {
+  const skip = new Set(['sandpie', dsk.store, ...(o.skip || [])]);
+  const root = await navigator.storage.getDirectory(), sd = await root.getDirectoryHandle(dsk.store, { create: true });
+  let mig = null, cu = null;
+  try { mig = JSON.parse(await dskMarker(sd, 'migrated.json') || 'null'); } catch (_) {}
+  try { cu = JSON.parse(await dskMarker(sd, 'catchup.json') || 'null'); } catch (_) {}
+  const from = mig && (mig.from || mig.at);
+  if (!from || (await dskMarker(sd, 'legacy.json')) !== null) return { ok: true, imported: 0 };
+  const since = Math.max(from, (cu && cu.to) || 0), t0 = Date.now(), stamp = t0.toString(36);
+  const found = [], walk = [['', root]]; let unread = 0;
+  while (walk.length) {
+    const [rel, dh] = walk.pop();
+    for await (const [name, h] of dh.entries()) {
+      if (!rel && skip.has(name)) continue;
+      if (name.startsWith('.walios-mv-')) continue;
+      const r = rel ? rel + '/' + name : name;
+      if (h.kind === 'directory') { walk.push([r, h]); continue; }
+      let f = null; try { f = await h.getFile(); } catch (_) { unread++; }
+      if (f && f.lastModified > since) found.push([r, f]);
+    }
+  }
+  const done = [];
+  for (const [r, file] of found) {
+    const kp = dsk.under + r.split(DSK_BS).join('\\');
+    if (dskSkip(kp)) continue;
+    let data; try { data = new Uint8Array(await file.arrayBuffer()); } catch (_) { unread++; continue; }
+    const g = files.get(kp);
+    let to = kp;
+    if (g && g.sym === undefined && g.br === undefined && !g.fnode && !g.dev && !g.sock) {
+      const cur = g.lzOut ? dskLzRead(g, 0, g.size) : dskFileBytes(g);
+      if (cur.length === data.length) { let eq = true; for (let i = 0; i < data.length; i++) if (cur[i] !== data[i]) { eq = false; break; } if (eq) continue; }
+      if ((g.ctimeMs || 0) <= from) { truncFile(g, 0); fileWrite(g, 0, data); g.mtimeMs = file.lastModified; g.dv = (g.dv | 0) + 1; dskDirty++; done.push(r); continue; }
+      to = kp + '.conflict-' + stamp;
+    } else if (g || dirs.has(kp)) to = kp + '.conflict-' + stamp;
+    if (to !== kp) {   // the same conflict copy from an earlier start (its mark did not move): not again
+      const pi = kp.lastIndexOf('/'), par = pi > 0 ? kp.slice(0, pi) : '/', base = kp.slice(pi + 1) + '.conflict-';
+      let dup = false;
+      for (const nm of dirs.get(par) || []) {
+        if (!nm.startsWith(base)) continue;
+        const c = files.get(par === '/' ? '/' + nm : par + '/' + nm);
+        if (!c || c.size !== data.length || c.sym !== undefined) continue;
+        const cb = c.lzOut ? dskLzRead(c, 0, c.size) : dskFileBytes(c);
+        if (cb.length === data.length) { let eq = true; for (let j = 0; j < data.length; j++) if (cb[j] !== data[j]) { eq = false; break; } if (eq) { dup = true; break; } }
+      }
+      if (dup) continue;
+    }
+    const i = to.lastIndexOf('/'); if (i > 0) mkdirp(to.slice(0, i));
+    if (files.has(to)) rmEntry(to);
+    dskPlace(to); addFile(to, data, 0o100644);
+    const n = files.get(to); if (n) { n.mtimeMs = file.lastModified; n.dv = (n.dv | 0) + 1; dskDirty++; }
+    done.push(to === kp ? r : r + ' (conflict copy)');
+  }
+  const sr = done.length ? await dskSync('catchup') : 0;
+  if (!sr && !unread && !dsk.dead) await dskMarker(sd, 'catchup.json', JSON.stringify({ to: t0, imported: done.length }));   // (else the next start looks again from the old mark)
+  if (done.length) post(`[host] took in ${done.length} plain files written by a tab on the release before the image (${done.slice(0, 3).join(', ')})\n`, 2);
+  return { ok: true, imported: done.length, files: done.slice(0, 50) };
+}
+function dskStatText() {
+  if (!dsk) return 'none\n';
+  const s = dsk.st;
+  return `mount ${dsk.mount}\nstore ${dsk.store}\nfile ${dsk.name} gen ${dsk.gen}\nbytes ${dsk.end}\nentries ${dsk.saved.size}\nload_ms ${s.loadMs.toFixed(1)}\npasses ${s.passes}\nscans ${s.scans}\nmissed ${s.missed} ${s.lastMissed}\nopens ${s.opens}\nhandoffs ${s.handoffs}\nopen_ms ${s.openMs.toFixed(1)}\nscan_ms ${s.scanMs.toFixed(1)}\nread_ms ${s.readMs.toFixed(1)}\nwrite_ms ${s.writeMs.toFixed(1)}\nrecords ${s.records}\ncompactions ${s.compactions}\ncompact_ms ${s.compactMs.toFixed(1)}\ntorn ${s.torn}\nerrors ${s.errors}\nshared ${dsk.shared ? 1 : 0}\nblob ${dsk.blob ? 1 : 0}\nblob_reads ${s.blobReads}\nblob_help ${s.blobHelp}\nblob_hits ${s.blobHits}\nlazy_reads ${s.lzReads}\nlazy_bytes ${s.lzBytes}\nlazy_ms ${s.lzMs.toFixed(1)}\nreadahead_hits ${s.raHits}\nconflicts ${s.conflicts}\nwindow_hits ${s.iwHits}\nwindow_fills ${s.iwFills}\nresident ${s.resident}\nevicted ${s.evicted}\nresident_max ${dsk.resMax}\nlast ${s.last}\nlast_error ${s.lastErr}\n`;
+}
+// Host file operations on the image ({t:'fsop'}): the app's read_file / write_file for paths
+// outside the bridge mount. Paths are absolute kernel paths.
+async function dskFsop(m) {
+  const reply = (o) => { try { self.postMessage(Object.assign({ t: 'fsop-r', id: m.id }, o)); } catch (_) {} };
+  try {
+    if (m.opfs) { opfsMount = norm(m.opfs, '/'); mkdirp(opfsMount); mountSetOpfs(opfsMount); }
+    if (m.disk && !dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate, as: m.diskAs, cache: m.diskCache, share: m.diskShare, blob: m.diskBlob });
+    if (m.op === 'export') {   // the rollback: the image's workspace back into plain OPFS (dskExport)
+      if (dsk && dsk.dead && !dsk.legacy && await dskLegacyNow(dsk.store)) dsk.legacy = true;
+      if (dsk && dsk.legacy) return reply({ ok: true, already: true, files: 0, bytes: 0, same: 0, removed: 0, kept: [] });   // moved out already (another tab)
+      if (!dsk || dsk.dead) return reply({ ok: false, error: 'no disk image here' });
+      return reply(await dskExport({ skip: m.skip }));
+    }
+    if (m.op === 'state') {   // the host's start-up check: is /root the image here (after any migration)?
+      if (!dsk) return reply({ ok: true, image: false });
+      let legacy = null, mig = null;
+      try { const sd = await (await navigator.storage.getDirectory()).getDirectoryHandle(dsk.store, { create: true }); legacy = await dskMarker(sd, 'legacy.json'); mig = await dskMarker(sd, 'migrated.json'); } catch (_) {}
+      return reply({ ok: true, image: !dsk.dead && !legacy && mig !== null, broken: !!(dsk.dead && !legacy && mig !== null && !dsk.legacy), legacy: legacy ? JSON.parse(legacy) : null, migrated: mig ? JSON.parse(mig) : null });
+    }
+    if (!dsk || dsk.dead) return reply({ ok: false, error: 'EIO: no disk image' });
+    await dskSync('fsop-read');
+    if (m.op === 'catchup') return reply(await dskCatchup(m));   // plain files an older-release tab wrote since the migration
+    const onImg = (q) => (q === dsk.mount || q.startsWith(dsk.under)) && !dskSkip(q);
+    const p = norm(String(m.path || ''), '/');
+    if (!onImg(p)) return reply({ ok: false, error: 'EXDEV: not on the disk image' });
+    if (m.op === 'walk') {   // everything under p: [{ path (relative to p), type, size, mtime }]
+      if (!dirs.has(p)) return reply({ ok: false, error: files.has(p) ? 'ENOTDIR' : 'ENOENT' });
+      const out = [], stack = [p], MAX = 500000;
+      while (stack.length && out.length < MAX) {
+        const d = stack.pop();
+        for (const n of dirs.get(d) || []) {
+          const c = d === '/' ? '/' + n : d + '/' + n; if (dskSkip(c)) continue;
+          const f = files.get(c), r = c.slice(p.length + 1);
+          if (dirs.has(c)) { out.push({ path: r, type: 'dir', size: 0, mtime: dirMtimes.get(c) || 0 }); stack.push(c); }
+          else if (f) out.push({ path: r, type: f.sym !== undefined ? 'link' : 'file', size: f.size, mtime: f.mtimeMs });
+        }
+      }
+      return reply({ ok: true, entries: out, more: stack.length > 0 });
+    }
+    if (m.op === 'mv') {   // rename a file or a folder within the image
+      const to = norm(String(m.to || ''), '/');
+      if (!onImg(to) || to === dsk.mount || p === dsk.mount) return reply({ ok: false, error: 'EXDEV: not on the disk image' });
+      if (!files.has(p) && !dirs.has(p)) return reply({ ok: false, error: 'ENOENT' });
+      if (to === p) return reply({ ok: true });
+      if (to.startsWith(p + '/')) return reply({ ok: false, error: 'EINVAL: into itself' });
+      if (files.has(to) || dirs.has(to)) { if (!m.overwrite) return reply({ ok: false, error: 'EEXIST' }); if (dirs.has(to)) dskRmTree(to); if (dirs.has(to)) rmEntry(to); else if (files.has(to)) rmEntry(to); }
+      const now = Date.now();   // ctime, as rename(2): the catch-up and the export see a renamed file as changed here
+      if (files.has(p)) { const f = files.get(p); rmEntry(p); dskPlace(to); files.set(to, f); f.ctimeMs = now; f.dv = (f.dv | 0) + 1; dskDirty++; }
+      else {
+        const moves = [], ds = [], stack = [p];
+        while (stack.length) { const d = stack.pop(); ds.push(d); for (const n of dirs.get(d) || []) { const c = d + '/' + n; if (dirs.has(c)) stack.push(c); else if (files.has(c)) moves.push(c); } }
+        for (const d of ds) { const nd = to + d.slice(p.length); mkdirp(nd); if (dirModes.has(d)) dirModes.set(nd, dirModes.get(d)); if (dirOwners.has(d)) dirOwners.set(nd, dirOwners.get(d)); if (dirMtimes.has(d)) dirMtimes.set(nd, dirMtimes.get(d)); }
+        for (const c of moves) { const f = files.get(c), nc = to + c.slice(p.length); rmEntry(c); dskPlace(nc); files.set(nc, f); f.ctimeMs = now; f.dv = (f.dv | 0) + 1; dskDirty++; }
+        dskRmTree(p); if (dirs.has(p)) rmEntry(p);
+      }
+      if (await dskSync('fsop-mv') || dsk.dead) return reply({ ok: false, error: dsk.dead ? 'EIO: the disk image is gone' : 'EIO: the disk image could not be saved (' + (dsk.st.lastErr || 'pass failed') + ')' });
+      return reply({ ok: true });
+    }
+    if (m.op === 'stat') {
+      if (dirs.has(p)) return reply({ ok: true, type: 'dir', size: 0, mtime: dirMtimes.get(p) || 0 });
+      const f = files.get(p); if (!f) return reply({ ok: false, error: 'ENOENT' });
+      return reply({ ok: true, type: f.sym !== undefined ? 'link' : 'file', size: f.size, mtime: f.mtimeMs });
+    }
+    if (m.op === 'list') {
+      const kids = dirs.get(p); if (!kids) return reply({ ok: false, error: dirs.has(p) ? 'EIO' : 'ENOENT' });
+      return reply({ ok: true, entries: [...kids].map((n) => { const c = p + '/' + n, f = files.get(c); return { name: n, type: dirs.has(c) ? 'dir' : f && f.sym !== undefined ? 'link' : 'file', size: f ? f.size : 0, mtime: f ? f.mtimeMs : (dirMtimes.get(c) || 0) }; }) });
+    }
+    if (m.op === 'read') {
+      let f = files.get(p), hops = 0;
+      while (f && f.sym !== undefined && hops++ < 8) { const t = norm(f.sym, p.slice(0, p.lastIndexOf('/')) || '/'); f = files.get(t); }
+      if (!f) return reply({ ok: false, error: dirs.has(p) ? 'EISDIR' : 'ENOENT' });
+      const sz = f.size, a = Math.max(0, Math.min(sz, +m.offset || 0)), e = m.length === undefined ? sz : Math.min(sz, a + Math.max(0, +m.length || 0));
+      const b = f.lzOut ? dskLzRead(f, a, e - a) : dskFileBytes(f).slice(a, e);
+      if (b.length !== e - a || (f.lzOut && fileIoError)) { fileIoError = 0; return reply({ ok: false, error: 'EIO: the disk image could not be read' }); }   // never an empty file as if it were the content
+      return reply({ ok: true, data: b.buffer, size: f.size, mtime: f.mtimeMs });
+    }
+    if (m.op === 'write' || m.op === 'append') {
+      if (dirs.has(p)) return reply({ ok: false, error: 'EISDIR' });
+      if (p === dsk.mount) return reply({ ok: false, error: 'EISDIR' });
+      const u = new Uint8Array(m.data || new ArrayBuffer(0));
+      const f = files.get(p);
+      if (f && f.sym === undefined && f.br === undefined && !f.fnode && !f.dev && !f.sock) {
+        if (m.op === 'write') { truncFile(f, 0); }
+        fileWrite(f, m.op === 'append' ? f.size : 0, u);
+      } else { if (f) rmEntry(p); dskPlace(p); addFile(p, u.slice(), m.mode || 0o100644); }
+      const g = files.get(p); if (m.mtime) { g.mtimeMs = +m.mtime; g.dv = (g.dv | 0) + 1; dskDirty++; }
+      if (await dskSync('fsop-write') || dsk.dead) return reply({ ok: false, error: dsk.dead ? 'EIO: the disk image is gone' : 'EIO: the disk image could not be saved (' + (dsk.st.lastErr || 'pass failed') + ')' });
+      return reply({ ok: true, size: g.size, mtime: g.mtimeMs });
+    }
+    if (m.op === 'mkdir') { if (files.has(p)) return reply({ ok: false, error: 'EEXIST' }); mkdirp(p); if (await dskSync('fsop-mkdir') || dsk.dead) return reply({ ok: false, error: dsk.dead ? 'EIO: the disk image is gone' : 'EIO: the disk image could not be saved (' + (dsk.st.lastErr || 'pass failed') + ')' }); return reply({ ok: true }); }
+    if (m.op === 'rm') {
+      if (p === dsk.mount) return reply({ ok: false, error: 'EPERM: the workspace itself' });
+      if (!files.has(p) && !dirs.has(p)) return reply({ ok: false, error: 'ENOENT' });
+      if (dirs.has(p)) { if (!m.recursive && (dirs.get(p) || new Set()).size) return reply({ ok: false, error: 'ENOTEMPTY' }); dskRmTree(p); if (dirs.has(p)) rmEntry(p); } else rmEntry(p);
+      if (await dskSync('fsop-rm') || dsk.dead) return reply({ ok: false, error: dsk.dead ? 'EIO: the disk image is gone' : 'EIO: the disk image could not be saved (' + (dsk.st.lastErr || 'pass failed') + ')' }); return reply({ ok: true });
+    }
+    return reply({ ok: false, error: 'EINVAL: op' });
+  } catch (e) { reply({ ok: false, error: String(e && e.message || e) }); }
+}
+// ---- end disk image ------------------------------------------------------------------------
+// every structural change of the RAM filesystem counts as a mutation (dskDirty)
+for (const M of [files, dirs, dirModes, dirOwners, dirMtimes, dirCtimes]) { const s0 = M.set.bind(M), d0 = M.delete.bind(M); M.set = (k, v) => { if (dskUnder(k)) { dskDirty++; if (M === files && v && typeof v === 'object') v.dsk = 1; } return s0(k, v); }; M.delete = (k) => { if (dskUnder(k)) dskDirty++; return d0(k); }; }
+// Control-flow exceptions (NeedAsync, ExitError, ReplacedError) are thrown on every exit and every
+// bridge wait; capturing a stack trace for each one showed up in a spawn-loop profile (ExitError
+// alone ~2.5% of the kernel thread under a 200-spawn loop). No one reads
+// their stacks, so build them with none.
+class NeedAsync extends Error { constructor(promise) { const l = Error.stackTraceLimit; Error.stackTraceLimit = 0; try { super('need-async'); } finally { Error.stackTraceLimit = l; } this.promise = promise; } }
 const bridgeCache = new Map();          // key -> { res, aux, data }, consumed by the retry that finds it
 // Is a re-run waiting to use an answer? An answer no re-run took within REPLAY_MS (the syscall
 // went another way) is dropped here: left in, it would hold opfsLoadDir's refresh off for ever.
@@ -598,7 +2078,7 @@ function portBridge(port, name, fireAndForget, probes) {
       // Now a failed reply is remembered per open file: the next write/truncate/close on that
       // file returns the error (close() reporting a deferred write error is what Linux does on
       // network filesystems), and the guest's stderr gets one loud line at once.
-      const handleOp = name === 'opfs' && (op === OFS.WRITE || op === OFS.TRUNC || op === OFS.CLOSE);
+      const handleOp = name === 'opfs' && (op === OFS.WRITE || op === OFS.APPEND || op === OFS.TRUNC || op === OFS.CLOSE);
       if (handleOp && ffErr.has(a0)) { const e = ffErr.get(a0); ffErr.delete(a0); return { res: e, aux: 0, data: EMPTY_U8 }; }
       send(op, a0, a1, a2, bytes).then((m) => {
         const r = m.res | 0;
@@ -645,7 +2125,7 @@ function ffFailed(op, a0, r) {
   if (ffWarned.has(key)) return; ffWarned.add(key);
   post('[host] ' + what + ' ' + (where || 'the workspace') + ' FAILED (' + (ERRNO_NAME[r] || ('errno ' + (-r))) + '): the data was NOT saved\n', 2);
 }
-const OPFS_FF = { [OFS.WRITE]: (a0, a1, a2) => a2, [OFS.TRUNC]: 0, [OFS.CLOSE]: 0, [OFS.UNLINK]: 0, [OFS.MKDIR]: 0,
+const OPFS_FF = { [OFS.WRITE]: (a0, a1, a2) => a2, [OFS.APPEND]: (a0, a1, a2) => a2, [OFS.TRUNC]: 0, [OFS.CLOSE]: 0, [OFS.UNLINK]: 0, [OFS.MKDIR]: 0,
                   [OFS.RMDIR]: 0, [OFS.RENAME]: 0, [OFS.RELEASE]: 0, [OFS.SETMODE]: 0, [OFS.UNLOCK]: 0, [OFS.SETOWNER]: 0 };
 // ---- modes for OPFS-backed files ------------------------------------------
 // OPFS has no modes. The bridge (opfs-worker.js) keeps a sidecar of the ones the
@@ -714,8 +2194,9 @@ function wbFlush(f) {                     // -> 0, or the failure (negative errn
   try {
     for (let done = 0; done < data.length;) {
       const chunk = Math.min(data.length - done, br.max);
-      const r = call(OFS.WRITE, b.id, b.pos + done, chunk, data.subarray(done, done + chunk));
-      if (r.res < 0) { f.wbErr = r.res; ffFailed(OFS.WRITE, b.id, r.res); return r.res; }
+      const r = b.app ? call(OFS.APPEND, b.id, 0, chunk, data.subarray(done, done + chunk)) : call(OFS.WRITE, b.id, b.pos + done, chunk, data.subarray(done, done + chunk));
+      if (r.res < 0) { f.wbErr = r.res; ffFailed(b.app ? OFS.APPEND : OFS.WRITE, b.id, r.res); return r.res; }
+      if (b.app) { const end = auxBig(r); if (end > f.size) f.size = end; }
       if (r.res === 0) { f.wbErr = -E.IO; return f.wbErr; }
       done += r.res;
     }
@@ -772,13 +2253,16 @@ function initOpfs() {
 // walios process has, loopback -- link "lo" (index 1, UP|LOOPBACK|RUNNING), 127.0.0.1/8 and
 // ::1/128. Dump requests (RTM_GETLINK, RTM_GETADDR, what musl's getifaddrs/if_nameindex send)
 // get the messages plus NLMSG_DONE in one datagram; anything else an NLMSG_ERROR (EOPNOTSUPP).
-function nlRouteReply(req) {
+function nlRouteReply(req, pid) {
   const rv = new DataView(req.buffer, req.byteOffset, req.byteLength);
   const type = req.length >= 16 ? rv.getUint16(4, true) : 0, seq = req.length >= 16 ? rv.getUint32(8, true) : 0;
   const fam = req.length >= 17 ? req[16] : 0, msgs = [];
   const attr = (t, data) => { const b = new Uint8Array((4 + data.length + 3) & ~3); const v = new DataView(b.buffer); v.setUint16(0, 4 + data.length, true); v.setUint16(2, t, true); b.set(data, 4); return b; };
   const msg = (mtype, body, flags) => { const b = new Uint8Array(16 + body.length); const v = new DataView(b.buffer);
-    v.setUint32(0, b.length, true); v.setUint16(4, mtype, true); v.setUint16(6, flags, true); v.setUint32(8, seq, true); b.set(body, 16); msgs.push(b); };
+    v.setUint32(0, b.length, true); v.setUint16(4, mtype, true); v.setUint16(6, flags, true); v.setUint32(8, seq, true);
+    // nlmsg_pid: the requesting socket's port id (Go's NetlinkRIB rejects a reply whose pid is not
+    // its getsockname port: "netlinkrib: invalid argument")
+    v.setUint32(12, pid >>> 0, true); b.set(body, 16); msgs.push(b); };
   const u32 = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
   const str = (s) => concatU8([te.encode(s), new Uint8Array(1)]);
   if (type === 18) {                    // RTM_GETLINK -> RTM_NEWLINK lo
@@ -1435,6 +2919,7 @@ function fileRead(f, pos, n) {
     if (size >= 0) f.size = size;
     return out ? out.subarray(0, got) : new Uint8Array(0);
   }
+  if (f.lzOut) return dskLzRead(f, pos, n);   // the disk image's bytes, not in RAM
   if (f.pages) return sparseRead(f, pos, n);
   // (a file grown by truncate holds fewer bytes than its size: the rest reads as zeros)
   const end = Math.min(pos + n, f.size);
@@ -1449,6 +2934,8 @@ function fileRead(f, pos, n) {
 const SPARSE_AT = 256 * 1024 * 1024, PAGE_SZ = 1 << 20;
 function sparseOn(f) {
   if (f.pages) return;
+  if (f.lzOut) dskLzIn(f);
+  if (f.lz) dskLzDrop(f);
   const pages = new Map(), d = f.data || new Uint8Array(0), n = Math.min(d.length, f.size);
   for (let o = 0; o < n; o += PAGE_SZ) { const c = d.subarray(o, Math.min(n, o + PAGE_SZ)); if (c.some((x) => x)) { const pg = new Uint8Array(PAGE_SZ); pg.set(c); pages.set(o / PAGE_SZ, pg); } }
   f.pages = pages;
@@ -1457,6 +2944,7 @@ function sparseOn(f) {
     set(v) { delete this.pages; Object.defineProperty(this, 'data', { configurable: true, enumerable: true, writable: true, value: v }); } });
 }
 function sparseWrite(f, pos, bytes) {
+  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; if (!(pos >= f.dskBase)) f.dskAO = false;
   sparseOn(f);
   for (let done = 0; done < bytes.length;) {
     const i = Math.floor((pos + done) / PAGE_SZ), o = (pos + done) - i * PAGE_SZ, k = Math.min(PAGE_SZ - o, bytes.length - done);
@@ -1478,7 +2966,9 @@ function sparseRead(f, pos, n) {
 function sparseTrunc(f, n) {
   for (const i of [...f.pages.keys()]) { if (i * PAGE_SZ >= n) f.pages.delete(i); else if ((i + 1) * PAGE_SZ > n) f.pages.get(i).fill(0, n - i * PAGE_SZ); }
 }
-function fileWrite(f, pos, bytes) {
+// app: an O_APPEND write. On the OPFS bridge it goes at the file's real end (OFS.APPEND), which
+// another kernel may have moved; pos (this kernel's f.size) is only a guess there.
+function fileWrite(f, pos, bytes, app) {
   if (f.br !== undefined) {
     fileIoError = 0;
     { const late = wbTake(f); if (late < 0) { fileIoError = ioErrno(late); return 0; } }   // an earlier held write failed
@@ -1488,10 +2978,10 @@ function fileWrite(f, pos, bytes) {
     // -- `echo x >> f` exits 1 -- and only a stream of writes is held (see write-behind above).
     if (bytes.length < WB_MAX && f.wbOk === id) {
       const b = f.wb;
-      if (b && b.id === id && pos === b.pos + b.len && b.len + bytes.length <= WB_MAX) { b.parts.push(bytes.slice()); b.len += bytes.length; }
+      if (b && b.id === id && !!b.app === !!app && (app || pos === b.pos + b.len) && b.len + bytes.length <= WB_MAX) { b.parts.push(bytes.slice()); b.len += bytes.length; }
       else {
         if (b) { const e = wbFlush(f); if (e < 0) { f.wbErr = 0; fileIoError = ioErrno(e); return 0; } }
-        f.wb = { id, pos, len: bytes.length, parts: [bytes.slice()] }; wbFiles.add(f);
+        f.wb = { id, pos, len: bytes.length, parts: [bytes.slice()], app: !!app }; wbFiles.add(f);
       }
       if (!wbTimer) wbTimer = setTimeout(() => { wbTimer = 0; wbFlushAll(); }, WB_IDLE_MS);
       f.size = Math.max(f.size, pos + bytes.length); f.mtimeMs = f.ctimeMs = Date.now(); f.ownWrite = true;
@@ -1500,10 +2990,11 @@ function fileWrite(f, pos, bytes) {
     let done = 0;
     while (done < bytes.length) {
       const chunk = Math.min(bytes.length - done, br.max);
-      const r = br.call(OFS.WRITE, id, pos + done, chunk, bytes.subarray(done, done + chunk));
+      const r = app ? br.call(OFS.APPEND, id, 0, chunk, bytes.subarray(done, done + chunk)) : br.call(OFS.WRITE, id, pos + done, chunk, bytes.subarray(done, done + chunk));
       if (r.res < 0) { if (!done) fileIoError = ioErrno(r.res); break; }   // was: a silent 0-byte write
       if (r.res === 0) break;
       done += r.res;
+      if (app) { const end = auxBig(r); if (end > pos + done) pos = end - done; }   // the real end (0 from the port bridge: answered before it ran)
     }
     // (No 'settle to OPFS lastModified' afterwards: a stat that changes with no write in between
     // breaks git -- rm/checkout compare stat data WITHOUT re-reading content, so `git add f &&
@@ -1512,6 +3003,11 @@ function fileWrite(f, pos, bytes) {
     f.size = Math.max(f.size, pos + done); f.mtimeMs = f.ctimeMs = Date.now(); f.ownWrite = true;
     if (done > 0 && !fileIoError) f.wbOk = id;
     return done;
+  }
+  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; if (!(pos >= f.dskBase)) f.dskAO = false;   // the disk image's change test (dskScan); a write before the saved end is not an append
+  if (f.lzOut) {   // a disk image file: an append waits as its tail; anything else brings it into RAM
+    if (!f.pages && pos === f.size && pos + bytes.length <= SPARSE_AT && dskLzAppend(f, bytes)) { f.mtimeMs = f.ctimeMs = Date.now(); return bytes.length; }
+    dskLzIn(f);
   }
   if (f.pages || pos + bytes.length > SPARSE_AT) return sparseWrite(f, pos, bytes);
   if (pos + bytes.length > f.data.length) {
@@ -1550,7 +3046,7 @@ const nowEpoch = () => performance.timeOrigin + performance.now();
 function cpuOfRec(r) { const since = r.f64[KCPU_SINCE]; return r.f64[KCPU_ACC] + (since > 0 ? Math.max(0, nowEpoch() - since) : 0); }
 function vfsBytes() {
   if (Date.now() - vfsBytesAt < 5000) return vfsBytesCache;
-  let n = 0; for (const f of files.values()) { const d = f.data; if (d && d.byteLength) n += d.byteLength; }
+  let n = 0; for (const f of files.values()) { if (f.lzOut) continue; const d = czPlain(f); if (d && d.byteLength) n += d.byteLength; if (f.cz) n += f.cz.byteLength; }
   vfsBytesAt = Date.now(); return (vfsBytesCache = n);
 }
 function statsSnapshot(t0) {
@@ -1572,7 +3068,7 @@ function statsSnapshot(t0) {
   }
   let cpuLiveMs = 0; for (const r of cpuLive) cpuLiveMs += cpuOfRec(r);
   return { t: 'stats', mem, procs: procs.size, syscalls: syscallTotal, ms: performance.now() - t0,
-           engine: INPROC ? 'inproc' : 'workers', cores: (self.navigator && navigator.hardwareConcurrency) || 0,
+           engine: INPROC ? 'inproc' : 'workers', hyb: hybStats, cores: (self.navigator && navigator.hardwareConcurrency) || 0,
            cpuMs: cpuDoneMs + cpuLiveMs, kBusyMs, running, threads, vfs: vfsBytes(), list };
 }
 let cpuDoneMs = 0;
@@ -1594,6 +3090,7 @@ const unknownSyscalls = new Set();
 const __waliWarned = new Set();
 function WARN(m) { if (__waliWarned.has(m)) return; __waliWarned.add(m); post('[host] ' + m + '\n', 2); }
 const modCache = new Map();   // key -> WebAssembly.Module
+const modBytes = new Map();   // key -> wasm bytes compiled (stats: /proc/walios-mem)
 // WARM SPARES per module. Measured (2026-11-03): starting a process costs 8-13ms, and
 // nearly all of it is the WORKER starting -- instantiating busybox inside it is 0.1-0.2ms.
 // A spare is a worker already past `init`: created, module instantiated, sitting on its
@@ -1611,15 +3108,20 @@ const modCache = new Map();   // key -> WebAssembly.Module
 // it every time; with four it waits 0, and the command got 8-25% faster in paired runs).
 // A module with a big initial memory (clang) gets none: an idle spare would pin it.
 const LOWMEM = /iP(hone|od|ad)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); // iOS: jetsam kills the tab on big wasm footprints
-const STATELESS = LOWMEM;   // iPhone stateless mode (2026-11-29, user-approved): every command boots cold - no VM or python snapshots are saved, restored or built, so an OOM can never poison the next boot
-const SPARE_POOL = (lim) => (LOWMEM ? 0 : (!lim || lim.initial <= 160 ? 4 : 1));   // 160 pages = 10MB; iOS: no spare pool
+const STATELESS = LOWMEM;   // iPhone stateless mode (2026-11-29, user-approved): every command boots cold - no VM snapshot is saved or restored, so an OOM can never poison the next boot
+const SPARE_POOL = (lim, key) => (LOWMEM ? 0 : (key && HYBRID && !INPROC && modIrq.has(key)) ? 1 : (!lim || lim.initial <= 160 ? 4 : 1));   // 160 pages = 10MB; iOS: no spare pool
 const SPARE_MAX_PAGES = 512;
 const spares = new Map();          // modKey -> [{ w, ctl, bulk, memory, ready, settle }]
-function takeSpare(modKey) {
+function takeSpare(modKey, readyOnly) {
+  poolUsed = Date.now();
   const list = spares.get(modKey);
-  return list && list.length ? list.shift() : null;
+  if (!list || !list.length) return null;
+  if (!readyOnly) return list.shift();
+  const i = list.findIndex((sp) => sp.isReady);
+  return i < 0 ? null : list.splice(i, 1)[0];
 }
 function prepareSpare(modKey, plan) {
+  poolUsed = Date.now();
   if (!plan || NODE_STUB_RE.test(modKey)) return;
   const mod = modCache.get(modKey);
   if (!mod) return;
@@ -1627,19 +3129,19 @@ function prepareSpare(modKey, plan) {
   if (lim && lim.initial > SPARE_MAX_PAGES) return;
   const list = spares.get(modKey) || [];
   spares.set(modKey, list);
-  while (list.length < SPARE_POOL(lim)) {
+  while (list.length < SPARE_POOL(lim, modKey)) {
     try {
       const memory = lim ? new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true }) : null;
       let bulk;
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('wali-proc-worker.js?v=tfork7');
+      const w = new Worker('wali-proc-worker.js?v=tfork9');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
       // The worker is silent after 'ready' until it is told to run, so buffering one message is enough.
-      w.onmessage = (ev) => { if (ev.data && ev.data.t === 'ready') settle(ev.data); };
+      w.onmessage = (ev) => { if (ev.data && ev.data.t === 'ready') { sp.isReady = !!ev.data.ok; settle(ev.data); } };
       w.onerror = () => { settle({ ok: false, error: 'spare worker failed' }); const i = list.indexOf(sp); if (i >= 0) list.splice(i, 1); };
       w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory });
       list.push(sp);
@@ -1662,21 +3164,24 @@ const oomNote = (s) => /out of memory|cannot allocate wasm memory/i.test(s || ''
 // a pooled worker pins everything its last life grew to. A worker whose last life grew
 // past pristine+128MB is terminated outright, and the pool pins at most 512MB total;
 // dropSpareAny frees recycled workers too when a start hits the wasm budget.
-const recycled = new Map();        // modKey -> [{ w, ctl, memory }]
+const recycled = new Map();        // modKey -> [{ w, memory, memBytes, clean }]
 const RECYCLE_MAX = 4;
 const RECYCLE_MAX_BYTES = 512 << 20;
+const RECYCLE_CHEAP_BYTES = 8 << 20;   // runInWorker: a recycled worker this close to pristine size beats a ready spare
 let recycleBytes = 0;
 const pristineSnap = new Map();    // modKey -> Uint8Array of memory at first 'ready'
 const pristineGlobals = new Map(); // modKey -> { name: value }
 function takeRecycled(modKey) {
+  poolUsed = Date.now();
   const q = recycled.get(modKey);
   const e = q && q.shift();
   if (!e) return null;
   if (!q.length) recycled.delete(modKey);
   recycleBytes -= e.memBytes || 0;
-  return e;
+  return e;   // its dead stack is cleared by the worker itself on 'reincarnate' (clearBelow)
 }
 function offerRecycled(modKey, w, memory) {
+  poolUsed = Date.now();
   let bytes = 0; try { bytes = memory ? memory.buffer.byteLength : 0; } catch (_) {}
   const snap = pristineSnap.get(modKey);
   if (bytes > (snap ? snap.length : 0) + (128 << 20)) { try { w.terminate(); } catch (_) {} return; }
@@ -1694,6 +3199,10 @@ function offerRecycled(modKey, w, memory) {
   while (q.length >= RECYCLE_MAX) { const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} }
   q.push({ w, memory, memBytes: bytes });
   recycleBytes += bytes;
+  // The last life's stack below the initial stack pointer (which neither the fork copy nor the
+  // reset rewrite; stack-first layouts, see deadBelow) is cleared by the WORKER when it is reused:
+  // 'reincarnate' carries clearBelow. Done here it scanned ~8 MB on this thread per reuse (~2-3 ms,
+  // most of it page faults on never-touched memory) while every other process's syscalls waited.
 }
 function dropSpareAny() {                 // free ONE pinned spare (worker + its memory)
   for (const [k, q] of recycled) { const e = q.shift();
@@ -1704,6 +3213,190 @@ function dropSpareAny() {                 // free ONE pinned spare (worker + its
     if (sp) { try { sp.w.terminate(); } catch (_) {} return true; } }
   return false;
 }
+// IDLE TRIM (2026-12-05): the spare and recycled pools are each a process worker with its own
+// wasm memory -- about half of an idle kernel (5,000-file bench: an idle kernel 86-102 MB with
+// them, 39-45 MB without). They pay off while commands run back to back; a kernel that has started
+// no process for POOL_IDLE_MS frees them (a shell idle at its prompt counts as idle: dropping a
+// pooled worker is safe at any time, the out-of-memory path does it), so kernels in the
+// background shrink. The next command starts one worker cold and the pools refill behind it.
+const POOL_IDLE_MS = 15000;
+let poolUsed = Date.now(), poolTrims = 0;
+// /proc/walios-mem: where this kernel's memory sits (MB). For the memory A/Bs (bench/mem-diet).
+function memStatText() {
+  const MB = (n) => (n / 1048576).toFixed(1);
+  let fb = 0, fn = 0, zb = 0, zn = 0, zo = 0; for (const f of files.values()) { if (!f) continue; const d = czPlain(f); if (d) { fb += d.byteLength || 0; fn++; } if (f.cz) { zb += f.cz.byteLength; zn++; if (!d) zo++; } }
+  let mb = 0; for (const k of modCache.keys()) mb += modBytes.get(k) || 0;
+  let pb = 0; for (const v of pristineSnap.values()) pb += v.byteLength || v.length || 0;
+  let sn = 0, sb = 0; for (const q of spares.values()) for (const sp of q) { sn++; try { sb += sp.memory ? sp.memory.buffer.byteLength : 0; } catch (_) {} }
+  let rn = 0; for (const q of recycled.values()) rn += q.length;
+  let pm = 0; for (const P of procs.values()) { try { pm += P.memory ? P.memory.buffer.byteLength : 0; } catch (_) {} }
+  return `files ${fn} ${MB(fb)}
+cz ${zn} ${MB(zb)} out ${zo} ins ${czIns} ${czInMs.toFixed(0)}ms
+mod_evicts ${modEvicts}
+modules ${modCache.size} ${MB(mb)}
+modules_irq ${modIrq.size}
+hyb_bytes ${hybBytes.size} ${MB(hybBytesTotal)}
+pristine ${pristineSnap.size} ${MB(pb)}
+spares ${sn} ${MB(sb)}
+recycled ${rn} ${MB(recycleBytes)}
+procs ${procs.size} ${MB(pm)}
+`;
+}
+function poolStatText() { let n = 0; for (const q of spares.values()) n += q.length; for (const q of recycled.values()) n += q.length; return `pool_workers ${n}\npool_trims ${poolTrims}\n`; }
+function trimPoolsIfIdle() {
+  if (Date.now() - poolUsed < POOL_IDLE_MS || (!spares.size && !recycled.size)) return;
+  let n = 0; while (dropSpareAny()) n++;
+  if (n) poolTrims++;
+}
+{ const t = setInterval(trimPoolsIfIdle, 5000); if (t && t.unref) t.unref(); }
+// MEMORY DIET (2026-12-06, bench/mem-diet/ab.mjs). Nothing a kernel loaded was ever let go: every
+// program it ever ran kept its compiled module (plus the in-process lane's instrumented copy, its
+// raw bytes and its pristine memory snapshot), and every package file stayed in RAM uncompressed.
+// (1) a program not started for MOD_IDLE_MS, with no live process, drops all of those; its next
+//     start fetches (browser HTTP cache) and compiles it again, as a first start does.
+// (2) package files (installed from a bundle tar: f.pkg) are deflated in the background once no
+//     program has started for PKG_IDLE_MS; f.data becomes an accessor that inflates them on the next
+//     read (czInflate, synchronous: the syscall path cannot await) and keeps them in RAM again,
+//     the deflated copy kept too, so the next idle period puts them out for free.
+// (Warm spares stay: the idle trim above already frees them after POOL_IDLE_MS, and the spawn path
+// leans on them -- turning them off saved nothing at idle in the A/B and cost ~5% while busy.)
+const MOD_IDLE_MS = 60000, PKG_IDLE_MS = 60000;
+const modUsed = new Map();          // modKey -> last start/compile
+let lastStartAt = Date.now(), modEvicts = 0, czIns = 0, czInMs = 0, czOuts = 0;
+function modTouch(k) { lastStartAt = Date.now(); if (k) modUsed.set(k, lastStartAt); }
+function evictIdleModules() {
+  const now = Date.now(), live = new Set();
+  for (const P of procs.values()) live.add(P.modKey);
+  for (const k of [...modCache.keys()]) {
+    if (live.has(k) || now - (modUsed.get(k) || 0) < MOD_IDLE_MS) continue;
+    if (irqPending.has(k) || lazyTarsBusy.has(k)) continue;
+    modCache.delete(k); modBytes.delete(k); modIrq.delete(k);
+    const hb = hybBytes.get(k); if (hb) { hybBytes.delete(k); hybBytesTotal -= (hb.byteLength || hb.length || 0); }
+    pristineSnap.delete(k); pristineGlobals.delete(k);
+    const sl = spares.get(k); if (sl) { for (const sp of sl) { try { sp.w.terminate(); } catch (_) {} } spares.delete(k); }
+    const rq = recycled.get(k); if (rq) { for (const e of rq) { recycleBytes -= e.memBytes || 0; try { e.w.terminate(); } catch (_) {} } recycled.delete(k); }
+    modEvicts++;
+  }
+}
+const czInflate = (() => {
+  const LB = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+  const LE = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+  const DB = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+  const DE = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+  const ORD = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+  // table: count[len] and symbols sorted by code; plus a 9-bit fast lookup (sym << 4 | len, 0 = slow path)
+  function build(lens, n) {
+    const count = new Uint16Array(16), sym = new Uint16Array(n), offs = new Uint16Array(16), fast = new Uint16Array(512);
+    for (let i = 0; i < n; i++) count[lens[i]]++;
+    count[0] = 0;
+    for (let i = 1; i < 16; i++) offs[i] = offs[i - 1] + count[i - 1];
+    for (let i = 0; i < n; i++) if (lens[i]) sym[offs[lens[i]]++] = i;
+    // fast table: walk codes in canonical order; codes up to 9 bits, stored bit-reversed (LSB-first stream)
+    let code = 0, k = 0;
+    for (let len = 1; len <= 9; len++) {
+      for (let c = 0; c < count[len]; c++, k++) {
+        let r = 0; for (let b = 0; b < len; b++) r |= ((code >> b) & 1) << (len - 1 - b);
+        for (let x = r; x < 512; x += 1 << len) fast[x] = (sym[k] << 4) | len;
+        code++;
+      }
+      code <<= 1;
+    }
+    return { count, sym, fast };
+  }
+  const fl = new Uint8Array(288); fl.fill(8, 0, 144); fl.fill(9, 144, 256); fl.fill(7, 256, 280); fl.fill(8, 280, 288);
+  const FIXL = build(fl, 288), FIXD = build(new Uint8Array(30).fill(5), 30);
+  return function czInflate(src, outLen) {
+    const out = new Uint8Array(outLen);
+    let pos = 0, bb = 0, bc = 0, op = 0;
+    const need = (n) => { while (bc < n) { bb |= (src[pos++] | 0) << bc; bc += 8; } };
+    const bits = (n) => { need(n); const v = bb & ((1 << n) - 1); bb >>>= n; bc -= n; return v; };
+    const decode = (h) => {
+      need(9);
+      const e = h.fast[bb & 511];
+      if (e) { const l = e & 15; bb >>>= l; bc -= l; return e >> 4; }
+      let code = 0, first = 0, index = 0;
+      for (let len = 1; len < 16; len++) {
+        code |= bits(1);
+        const c = h.count[len];
+        if (code - c < first) return h.sym[index + (code - first)];
+        index += c; first += c; first <<= 1; code <<= 1;
+      }
+      throw new Error('inflate: bad code');
+    };
+    let last = 0;
+    do {
+      last = bits(1);
+      const type = bits(2);
+      if (type === 0) {
+        bb = 0; bc = 0;   // to the byte boundary (bits() only ever holds the current byte's rest here)
+        const len = src[pos] | (src[pos + 1] << 8); pos += 4;
+        out.set(src.subarray(pos, pos + len), op); pos += len; op += len;
+        continue;
+      }
+      let L, D;
+      if (type === 1) { L = FIXL; D = FIXD; }
+      else if (type === 2) {
+        const nl = bits(5) + 257, nd = bits(5) + 1, nc = bits(4) + 4;
+        const cl = new Uint8Array(19);
+        for (let i = 0; i < nc; i++) cl[ORD[i]] = bits(3);
+        const C = build(cl, 19);
+        const lens = new Uint8Array(nl + nd);
+        for (let i = 0; i < nl + nd;) {
+          const s = decode(C);
+          if (s < 16) lens[i++] = s;
+          else { let v = 0, r; if (s === 16) { v = lens[i - 1]; r = 3 + bits(2); } else if (s === 17) r = 3 + bits(3); else r = 11 + bits(7); while (r--) lens[i++] = v; }
+        }
+        L = build(lens.subarray(0, nl), nl); D = build(lens.subarray(nl), nd);
+      } else throw new Error('inflate: bad block type');
+      for (;;) {
+        const s = decode(L);
+        if (s < 256) { out[op++] = s; continue; }
+        if (s === 256) break;
+        const len = LB[s - 257] + bits(LE[s - 257]);
+        const ds = decode(D);
+        const dist = DB[ds] + bits(DE[ds]);
+        let from = op - dist;
+        for (let i = 0; i < len; i++) out[op++] = out[from++];
+      }
+    } while (!last);
+    if (op !== outLen) throw new Error('inflate: ' + op + ' bytes, expected ' + outLen);
+    return out;
+  };
+})();
+const czPlain = (f) => { const d = Object.getOwnPropertyDescriptor(f, 'data'); return d && 'value' in d ? d.value : undefined; };
+const CZ_DATA = { configurable: true, enumerable: true,
+  get() { return czIn(this); },
+  set(v) { delete this.cz; Object.defineProperty(this, 'data', { configurable: true, enumerable: true, writable: true, value: v }); } };
+function czIn(f) {
+  const t0 = performance.now();
+  const d = czInflate(f.cz, f.czS);
+  Object.defineProperty(f, 'data', { configurable: true, enumerable: true, writable: true, value: d });
+  czIns++; czInMs += performance.now() - t0;
+  return d;
+}
+let czBusy = false;
+async function czSweep() {
+  if (czBusy || Date.now() - lastStartAt < PKG_IDLE_MS) return;
+  czBusy = true;
+  try {
+    for (const f of [...files.values()]) {
+      if (Date.now() - lastStartAt < PKG_IDLE_MS) break;          // a program started: stop
+      if (!f || !f.pkg || f.czSkip || f.lzOut || f.br !== undefined || f.sym !== undefined) continue;
+      const plain = czPlain(f);
+      if (!plain || f.size < 1024) continue;                      // out already, or too small to pay
+      if (f.cz && f.czM === f.mtimeMs && f.czS === f.size) { Object.defineProperty(f, 'data', CZ_DATA); czOuts++; continue; }
+      const src = plain.subarray(0, f.size);
+      let c;
+      try { c = new Uint8Array(await new Response(new Blob([src]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); }
+      catch (_) { return; }                                       // no CompressionStream: stay as is
+      if (czPlain(f) !== plain || f.size !== src.length) continue;  // written while we deflated
+      if (c.length > f.size * 0.85) { f.czSkip = 1; continue; }   // barely compresses (already compressed data)
+      f.cz = c; f.czM = f.mtimeMs; f.czS = f.size;
+      Object.defineProperty(f, 'data', CZ_DATA); czOuts++;
+    }
+  } finally { czBusy = false; }
+}
+{ const t = setInterval(() => { try { evictIdleModules(); } catch (_) {} czSweep(); }, 5000); if (t && t.unref) t.unref(); }
 function waitForMemRoom(ms) {             // resolve early when a process exits, else at ms
   const before = procs.size;
   return new Promise((res) => { if (procs.size < before) return res();
@@ -1901,7 +3594,13 @@ function walifyModule(bytes) {
 // Compile a guest module and record what the process workers need from its bytes.
 function compileGuest(key, bytes) {
   const b = walifyModule(bytes);
-  modCache.set(key, new WebAssembly.Module(b));
+  // INPROC (no SharedArrayBuffer: every process on this thread) runs the loop-checked copy;
+  // the worker engine the module as built
+  modCache.set(key, new WebAssembly.Module((INPROC && irqSafe(b)) || b));
+  modBytes.set(key, b.length || b.byteLength || 0);
+  modTouch(key);
+  // the in-process lane's copy (HYBRID); a thread it starts runs on a worker (threadSpawn)
+  if (HYBRID && !INPROC && INPROC_AVAILABLE && !modIrq.has(key)) hybRemember(key, b);
   modSigs.set(key, parseImportSigs(b));
   const sm = parseSharedMemImport(b); if (sm) modSharedMem.set(key, sm);
 }
@@ -1946,6 +3645,214 @@ const KCTL = { BYTES: 512, ARGS: 64, RET: 192, MAXARGS: 16, IDLE: 0, REQ: 1, REP
 // an isolated page too (how the tests exercise it).
 const INPROC_AVAILABLE = typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
 let INPROC = typeof SharedArrayBuffer !== 'function';
+// HYBRID (COI pages): each new program picks its engine when it starts. In-process (no worker
+// start, no syscall round trips: about half the time of a worker for short commands) only when
+// nothing could need the CPU beside it: no live process outside its own line (itself, its
+// parent, theirs...), its parent blocked in wait4 for it (a foreground command, not `cmd &`),
+// and no threads (thread-capable modules always get a worker; git copes with EAGAIN). A
+// program that spins without syscalls holds the kernel thread; with no one else to serve and
+// its waiter parked, only kills/timeouts are late (see the notes on the branch).
+const HYBRID = !(self.WALI_HYBRID === 0);
+const HYB_DECIDE_MS = 15;   // how long a new program waits for its parent to block in wait4
+let hybStats = { inproc: 0, worker: 0, forkW: 0, why: '' };
+function laneIdle(pid) {
+  const line = new Set(); for (let q = pid, n = 0; q && n < 64 && !line.has(q); n++) { line.add(q); const P = procs.get(q); q = P ? P.ppid : 0; }
+  for (const P of procs.values()) {
+    if (line.has(P.pid) || P._dead !== undefined || !P._inproc) continue;
+    hybStats.why = P.pid + ':' + (P.modKey || '?'); return false;
+  }
+  return true;
+}
+const hybWorkerOnly = (P) => !modIrq.has(P.modKey);
+// syscalls a shell makes between the forks of one pipeline and its wait: they do not mean the
+// parent went on to other work
+const HYB_PIPE_OK = new Set(['fork', 'vfork', 'clone', 'close', 'pipe', 'pipe2', 'dup', 'dup2', 'dup3', 'fcntl',
+  'rt_sigprocmask', 'rt_sigaction', 'sigprocmask', 'sigaction', 'getpid', 'getppid', 'gettid', 'setpgid', 'getpgid', 'getpgrp',
+  'wait4', 'close_range', 'sched_yield', 'clock_gettime', 'ioctl']);
+// laneIdle for a fork child: its siblings (other stages of the same pipeline) do not count
+function laneIdleFork(pid) {
+  const C = procs.get(pid); const par = C ? C.ppid : 0;
+  const line = new Set(); for (let q = pid, n = 0; q && n < 64 && !line.has(q); n++) { line.add(q); const P = procs.get(q); q = P ? P.ppid : 0; }
+  for (const P of procs.values()) {
+    if (line.has(P.pid) || P._dead !== undefined || !P._inproc || (par && P.ppid === par)) continue;
+    hybStats.why = P.pid + ':' + (P.modKey || '?'); return false;
+  }
+  return true;
+}
+// is par parked in a wait4 that this child's exit ends?
+// pid -> the parent's work count when that pid was forked (see _hybDecideFork)
+const hybForkN0 = new Map();
+function hybWaitsFor(par, pid) {
+  const w = par._w4t; if (w === undefined) return false;
+  if (w === pid || (w <= 0 && par.childTasks && par.childTasks.size === 1 && par.childTasks.has(pid))) return true;
+  // forked by a parent that did nothing else since, and now waits for any child (fork + exec)
+  return w <= 0 && hybForkN0.has(pid) && (par._hybWork || 0) === hybForkN0.get(pid);
+}
+// ---- loop checks (in-process engine and lane) ----
+// A guest on the in-process engine shares the kernel thread: a loop that makes no syscalls would
+// hold it for good (no kill, no timeout, no other conversation work). irqInstrument rewrites a
+// module so that every loop header counts down a mutable global of its own and, every
+// IRQ_EVERY iterations, makes a no-argument syscall (sched_yield, else getpid...). Every
+// in-process syscall takes the slow path once QUANTUM_MS is up (event-loop turn, signals,
+// kills). No other thread is involved, so it works without SharedArrayBuffer (Android). The
+// worker engine runs the module as built. -> new bytes, or null when the module cannot take it
+// (no such syscall import, an unknown opcode). Loops only: a recursion without loops is not
+// checked.
+const IRQ_EVERY = 16384;
+function irqSafe(b) { try { return irqInstrument(b); } catch (_) { return null; } }
+function irqInstrument(buf) {
+  const rdU = (b, p) => { let r = 0, s = 0, x; do { x = b[p++]; r += (x & 0x7f) * 2 ** s; s += 7; } while (x & 0x80); return [r, p]; };
+  const skipLeb = (b, p) => { while (b[p++] & 0x80); return p; };
+  const encU = (n) => { const o = []; do { let x = n % 128; n = Math.floor(n / 128); if (n) x |= 0x80; o.push(x); } while (n); return o; };
+  const cat = (arr) => { let n = 0; for (const a of arr) n += a.length; const o = new Uint8Array(n); let i = 0; for (const a of arr) { o.set(a, i); i += a.length; } return o; };
+  const blockType = (b, p) => { const x = b[p]; if (x === 0x40 || (x >= 0x6f && x <= 0x7f)) return p + 1; return skipLeb(b, p); };
+  const memarg = (b, p) => { let a; [a, p] = rdU(b, p); if (a & 0x40) p = skipLeb(b, p); return skipLeb(b, p); };
+  const valType = (b, p) => { const x = b[p]; if (x === 0x63 || x === 0x64) return skipLeb(b, p + 1); return p + 1; };
+  if (buf[0] !== 0 || buf[1] !== 0x61 || buf[2] !== 0x73 || buf[3] !== 0x6d) return null;
+  const secs = []; let p = 8;
+  while (p < buf.length) { const id = buf[p]; let len; [len, p] = rdU(buf, p + 1); secs.push({ id, body: buf.subarray(p, p + len) }); p += len; }
+  const sec = (id) => secs.find((s) => s.id === id);
+  const is = sec(2), cs = sec(10); if (!is || !cs) return null;
+  // the call at a check: a wali syscall taking no arguments (sched_yield, else getpid...); any
+  // syscall reaches the in-process slow path once QUANTUM_MS is up
+  const types = []; const ts = sec(1);
+  if (ts) { const b = ts.body; let [n, q] = rdU(b, 0);
+    for (let i = 0; i < n; i++) { if (b[q++] !== 0x60) return null; let np, nr; [np, q] = rdU(b, q); for (let j = 0; j < np; j++) q = valType(b, q); [nr, q] = rdU(b, q); for (let j = 0; j < nr; j++) q = valType(b, q); types.push([np, nr]); } }
+  const PREF = ['SYS_sched_yield', 'SYS_getpid', 'SYS_gettid', 'SYS_getppid', 'SYS_getuid'];
+  let nImpFunc = 0, nImpGlob = 0, yieldIdx = -1, yieldRank = 99, yieldRes = 0;
+  { const b = is.body; let [n, q] = rdU(b, 0);
+    const str = () => { let l; [l, q] = rdU(b, q); const s = new TextDecoder().decode(b.subarray(q, q + l)); q += l; return s; };
+    for (let i = 0; i < n; i++) {
+      const mod = str(), name = str(), kind = b[q++];
+      if (kind === 0) { let ti; [ti, q] = rdU(b, q); const rk = mod === 'wali' ? PREF.indexOf(name) : -1;
+        if (rk >= 0 && rk < yieldRank && types[ti] && types[ti][0] === 0 && types[ti][1] <= 1) { yieldIdx = nImpFunc; yieldRank = rk; yieldRes = types[ti][1]; }
+        nImpFunc++; }
+      else if (kind === 1) { q++; const fl = b[q++]; q = skipLeb(b, q); if (fl & 1) q = skipLeb(b, q); }
+      else if (kind === 2) { const fl = b[q++]; q = skipLeb(b, q); if (fl & 1) q = skipLeb(b, q); }
+      else if (kind === 3) { q = valType(b, q); q++; nImpGlob++; }
+      else if (kind === 4) { q++; q = skipLeb(b, q); }
+      else return null;
+    } }
+  if (yieldIdx < 0) return null;
+  // the countdown: a mutable i32 global of the module's own, after its other globals (their
+  // indices do not move), starting at IRQ_EVERY
+  const encS = (n) => { const o = []; for (;;) { const x = n & 0x7f; n >>= 7; if ((n === 0 && !(x & 0x40)) || (n === -1 && (x & 0x40))) { o.push(x); return o; } o.push(x | 0x80); } };
+  const ORDER = [1, 2, 3, 4, 5, 13, 6, 7, 8, 9, 12, 10, 11];   // the known sections' required order
+  let gs = sec(6), nDefGlob = 0;
+  if (gs) [nDefGlob] = rdU(gs.body, 0);
+  else { gs = { id: 6, body: new Uint8Array([0]) }; const at = secs.findIndex((x) => x.id !== 0 && ORDER.indexOf(x.id) > ORDER.indexOf(6)); secs.splice(at < 0 ? secs.length : at, 0, gs); }
+  const G = encU(nImpGlob + nDefGlob), N = encS(IRQ_EVERY);
+  { const [n, q] = rdU(gs.body, 0); gs.body = cat([new Uint8Array(encU(n + 1)), gs.body.subarray(q), new Uint8Array([0x7f, 0x01, 0x41, ...N, 0x0b])]); }
+  // global.get G; i32.const 1; i32.sub; global.set G; global.get G; i32.eqz;
+  // if: i32.const IRQ_EVERY; global.set G; call <syscall>; [drop] end
+  const CHECK = new Uint8Array([0x23, ...G, 0x41, 0x01, 0x6b, 0x24, ...G, 0x23, ...G, 0x45, 0x04, 0x40, 0x41, ...N, 0x24, ...G, 0x10, ...encU(yieldIdx), ...(yieldRes ? [0x1a] : []), 0x0b]);
+  const NOIMM = new Set([0x00, 0x01, 0x05, 0x0b, 0x0f, 0x19, 0x1a, 0x1b, 0x0a, 0xd1, 0xd3, 0xd4]);
+  const instr = (b, p) => {
+    const op = b[p++];
+    if (NOIMM.has(op) || (op >= 0x45 && op <= 0xc4)) return p;
+    switch (op) {
+      case 0x02: case 0x03: case 0x04: case 0x06: return blockType(b, p);
+      case 0x07: case 0x08: case 0x09: case 0x18: case 0x0c: case 0x0d: case 0x10: case 0x12: case 0x14: case 0x15:
+      case 0x20: case 0x21: case 0x22: case 0x23: case 0x24: case 0x25: case 0x26: case 0xd2: case 0xd5: case 0xd6:
+        return skipLeb(b, p);
+      case 0x0e: { let n; [n, p] = rdU(b, p); for (let i = 0; i <= n; i++) p = skipLeb(b, p); return p; }
+      case 0x11: case 0x13: return skipLeb(b, skipLeb(b, p));
+      case 0x1c: { let n; [n, p] = rdU(b, p); for (let i = 0; i < n; i++) p = valType(b, p); return p; }
+      case 0x1f: { p = blockType(b, p); let n; [n, p] = rdU(b, p); for (let i = 0; i < n; i++) { const k = b[p++]; if (k < 2) p = skipLeb(b, p); p = skipLeb(b, p); } return p; }
+      case 0x3f: case 0x40: case 0x41: case 0x42: return skipLeb(b, p);
+      case 0x43: return p + 4;
+      case 0x44: return p + 8;
+      case 0xd0: return skipLeb(b, p);
+      case 0xfc: { let s; [s, p] = rdU(b, p);
+        if (s <= 7) return p;
+        if (s === 8 || s === 12 || s === 14 || s === 10) return skipLeb(b, skipLeb(b, p));
+        if (s === 9 || s === 11 || s === 13 || s === 15 || s === 16 || s === 17) return skipLeb(b, p);
+        throw new Error('0xfc ' + s); }
+      case 0xfd: { let s; [s, p] = rdU(b, p);
+        if (s <= 11 || s === 92 || s === 93) return memarg(b, p);
+        if (s === 12 || s === 13) return p + 16;
+        if (s >= 21 && s <= 34) return p + 1;
+        if (s >= 84 && s <= 91) return memarg(b, p) + 1;
+        return p; }
+      case 0xfb: { let s; [s, p] = rdU(b, p);   // GC
+        if (s === 15 || (s >= 26 && s <= 30)) return p;
+        if ((s >= 2 && s <= 5) || s === 8 || s === 9 || s === 10 || s === 17 || s === 18 || s === 19) return skipLeb(b, skipLeb(b, p));
+        if (s <= 1 || s === 6 || s === 7 || (s >= 11 && s <= 14) || s === 16 || (s >= 20 && s <= 23)) return skipLeb(b, p);
+        if (s === 24 || s === 25) return skipLeb(b, skipLeb(b, skipLeb(b, p + 1)));
+        throw new Error('0xfb ' + s); }
+      case 0xfe: { let s; [s, p] = rdU(b, p); if (s === 3) return p + 1; return memarg(b, p); }
+      default: if (op >= 0x28 && op <= 0x3e) return memarg(b, p);
+        throw new Error('opcode 0x' + op.toString(16));
+    }
+  };
+  try {
+    const b = cs.body; let [n, q] = rdU(b, 0); const out = [new Uint8Array(encU(n))];
+    for (let f = 0; f < n; f++) {
+      let size; [size, q] = rdU(b, q); const end = q + size; let r = q;
+      let nl; [nl, r] = rdU(b, r); for (let i = 0; i < nl; i++) { r = skipLeb(b, r); r = valType(b, r); }
+      const parts = [b.subarray(q, r)]; let last = r; const stk = [];
+      while (r < end) { const op = b[r]; const nr = instr(b, r);
+        if (op === 0x03) { parts.push(b.subarray(last, nr), CHECK); last = nr; stk.push('L'); }
+        else if (op === 0x02 || op === 0x04 || op === 0x06 || op === 0x1f) stk.push('B');
+        else if (op === 0x0b || op === 0x18) stk.pop();
+        r = nr; }
+      if (r !== end) return null;
+      parts.push(b.subarray(last, end));
+      const body = cat(parts);
+      out.push(new Uint8Array(encU(body.length)), body); q = end;
+    }
+    cs.body = cat(out);
+  } catch (_) { return null; }
+  const outBuf = cat([buf.subarray(0, 8), ...secs.flatMap((s) => [new Uint8Array([s.id, ...encU(s.body.length)]), s.body])]);
+  return WebAssembly.validate(outBuf) ? outBuf : null;
+}
+const DEAD_MEM = { buffer: new ArrayBuffer(0) };
+// the loop-checked copies are made by a helper worker (irqInstrument's own source) and compiled
+// off-thread, so the kernel thread never waits for them
+let irqHelper = null, irqSeq = 0;
+const irqPending = new Set(), irqCbs = new Map();
+// a module's bytes, kept until its second run asks for the loop-checked copy (LRU, capped)
+const HYB_BYTES_MAX = 96 * 1024 * 1024;
+const hybBytes = new Map(), hybRunN = new Map(); let hybBytesTotal = 0;
+function hybRemember(key, b) {
+  if (hybBytes.has(key) || modIrq.has(key) || irqPending.has(key)) return;
+  const n = b.byteLength || b.length || 0;
+  if (n > HYB_BYTES_MAX) return;
+  hybBytes.set(key, b); hybBytesTotal += n;
+  for (const [k, v] of hybBytes) { if (hybBytesTotal <= HYB_BYTES_MAX) break; hybBytes.delete(k); hybBytesTotal -= (v.byteLength || v.length || 0); }
+  if ((hybRunN.get(key) || 0) >= 2) hybBuild(key);
+}
+// a program starts: on its second start, build its copy (this run still goes to a worker)
+function hybNoteRun(key) {
+  if (!key || modIrq.has(key) || irqPending.has(key)) return;
+  const n = (hybRunN.get(key) || 0) + 1; hybRunN.set(key, n);
+  if (n >= 2) hybBuild(key);
+}
+function hybBuild(key) {
+  const b = hybBytes.get(key); if (!b) return;
+  hybBytes.delete(key); hybBytesTotal -= (b.byteLength || b.length || 0);
+  irqPrepare(key, b);
+}
+function irqPrepare(key, bytes) {
+  if (irqPending.has(key)) return;
+  try {
+    if (!irqHelper) {
+      const src = 'const IRQ_EVERY = ' + IRQ_EVERY + ';\n' + irqInstrument.toString() + '\nonmessage = (e) => { let out = null; try { out = irqInstrument(e.data.b); } catch (_) {} postMessage({ id: e.data.id, out }, out ? [out.buffer] : []); };';
+      irqHelper = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+      irqHelper.onmessage = (e) => { const cb = irqCbs.get(e.data.id); irqCbs.delete(e.data.id); if (cb) cb(e.data.out); };
+    }
+    irqPending.add(key);
+    const id = ++irqSeq;
+    irqCbs.set(id, (out) => {
+      if (!out) { irqPending.delete(key); return; }
+      WebAssembly.compile(out).then((m) => { modIrq.set(key, m); }, () => {}).finally(() => irqPending.delete(key));
+    });
+    const copy = bytes instanceof Uint8Array ? bytes.slice() : new Uint8Array(bytes).slice();
+    irqHelper.postMessage({ id, b: copy }, [copy.buffer]);
+  } catch (_) { irqPending.delete(key); }
+}
+const modIrq = new Map();   // key -> the loop-checked module the in-process lane runs (HYBRID)
+const inprocMod = (key) => (!INPROC && modIrq.get(key)) || modCache.get(key);
 const QUANTUM_MS = 10;          // in-process engine: longest run between event-loop yields
 // One event-loop turn, without setTimeout(0): browsers stretch a nested zero timer to 4 ms or
 // more, and the in-process engine yields every QUANTUM_MS -- 3000 stat calls spent half their
@@ -2313,7 +4220,90 @@ const zombies = new Map();
 const KSTART = Date.now();                    // kernel boot (uptime, process start times)
 const isProcPath = (p) => p === '/proc' || p.startsWith('/proc/');
 const PROC_PID_FILES = ['cmdline', 'comm', 'environ', 'mountinfo', 'mounts', 'stat', 'statm', 'status'];
-const PROC_FILES = ['cpuinfo', 'loadavg', 'meminfo', 'mounts', 'stat', 'uptime', 'version'];
+// Stack-first layout (wasm-ld --stack-first, busybox's): the C stack is [0, initial
+// __stack_pointer) and grows down, the data starts above it. Memory below a process's stack
+// pointer is then dead stack -- nothing reads it before writing it -- so a fork does not copy
+// it and a reset does not clear it (a real fork copies the parent's dead stack garbage too).
+// Only when the layout is proven: the initial stack pointer is exported and lies at or below
+// the pristine image's first non-zero page. Otherwise lo = 0: the full path.
+const modLayout = new Map();   // modKey -> { spTop, snapRuns: [[from, to)...], snapHW } | null
+function layoutOf(modKey) {
+  if (modLayout.has(modKey)) return modLayout.get(modKey);
+  const snap = pristineSnap.get(modKey), g = pristineGlobals.get(modKey);
+  if (!snap || !g) return null;                       // not known yet: ask again next time
+  let info = null;
+  try {
+    const s32 = new Int32Array(snap.buffer, snap.byteOffset, snap.length >>> 2), W = PAGE >>> 2;
+    const runs = []; let first = -1, hw = 0;
+    for (let a = 0; a < snap.length; a += PAGE) {
+      let nz = false; const e = Math.min((a >>> 2) + W, s32.length);
+      for (let i = a >>> 2; i < e; i++) if (s32[i]) { nz = true; break; }
+      if (!nz) continue;
+      if (first < 0) first = a;
+      hw = Math.min(a + PAGE, snap.length);
+      if (runs.length && runs[runs.length - 1][1] === a) runs[runs.length - 1][1] = hw; else runs.push([a, hw]);
+    }
+    const spTop = typeof g.__stack_pointer === 'number' ? g.__stack_pointer : -1;
+    info = { spTop: (spTop > 0 && first >= 0 && spTop <= first) ? spTop : -1, snapRuns: runs, snapHW: hw };
+  } catch (_) { info = null; }
+  modLayout.set(modKey, info);
+  return info;
+}
+// Hygiene for that skip: a recycled worker's memory below the initial stack pointer still holds its
+// previous process's stack; the worker zeroes it when reused (clearBelow in wali-proc-worker.js), so a
+// new process never sees another one's data (a fresh Linux process sees zeros).
+const deadBelow = (modKey, sp) => {
+  const L = layoutOf(modKey);
+  if (!L || L.spTop < 0 || !(sp > 0) || sp > L.spTop) return 0;
+  return Math.floor(sp / PAGE) * PAGE;
+};
+// A reincarnated worker's reset to the pristine image, page-sparse: copy the image's
+// non-zero runs, clear the pages the previous life left non-zero elsewhere; below the
+// initial stack pointer (stack-first) nothing, as at a fresh start that stack is dead too.
+function restorePages(u8, snap, L) {
+  const lo = L.spTop > 0 ? Math.floor(L.spTop / PAGE) * PAGE : 0;
+  const d32 = new Int32Array(u8.buffer, u8.byteOffset, u8.length >>> 2), W = PAGE >>> 2;
+  const pageNZ = (w0) => { const e = Math.min(w0 + W, d32.length);
+    let i = w0; for (const e8 = e - 7; i < e8; i += 8) if (d32[i] | d32[i + 1] | d32[i + 2] | d32[i + 3] | d32[i + 4] | d32[i + 5] | d32[i + 6] | d32[i + 7]) return true;
+    for (; i < e; i++) if (d32[i]) return true; return false; };
+  let dhw = u8.length;
+  for (let a = Math.floor((u8.length - 1) / PAGE) * PAGE; a >= lo; a -= PAGE) { if (pageNZ(a >>> 2)) break; dhw = a; }
+  let r = 0; const runs = L.snapRuns;
+  for (let a = lo; a < Math.max(dhw, L.snapHW); a += PAGE) {
+    while (r < runs.length && runs[r][1] <= a) r++;
+    if (r < runs.length && runs[r][0] <= a) continue;            // inside an image run: copied below
+    if (a < dhw && pageNZ(a >>> 2)) u8.fill(0, a, Math.min(a + PAGE, u8.length));
+  }
+  for (const [x, y] of runs) if (y > lo) { const f = Math.max(x, lo); u8.set(snap.subarray(f, y), f); }
+}
+
+// Fork's memory copy, page-sparse. A busybox shell's memory is mostly zero: the reserved stack
+// area below its data (~8 MB, only its top used), the data, then a heap chunk that can sit
+// several MB higher. Copying [0, high-water) moved 10-35 MB per fork to carry ~0.6 MB of
+// state (2026-12-03, OPFS rig: 70-83% of a spawn loop's time). Now: copy the source pages
+// that hold anything, and clear the destination pages that still hold something (a
+// reincarnated worker's previous life) where the source is zero. Same result as
+// fill(0) + set(src[0..hw)), byte for byte.
+function forkCopyPages(dst8, src8, hw, lo = 0) {
+  const s32 = new Int32Array(src8.buffer, src8.byteOffset, src8.length >>> 2);
+  const d32 = new Int32Array(dst8.buffer, dst8.byteOffset, dst8.length >>> 2);
+  const W = PAGE >>> 2;
+  // 8 words per step, OR-accumulated: 1.7x the plain loop's speed on all-zero pages (node 24).
+  const pageNZ = (a32, w0) => { const e = Math.min(w0 + W, a32.length);
+    let i = w0; for (const e8 = e - 7; i < e8; i += 8) if (a32[i] | a32[i + 1] | a32[i + 2] | a32[i + 3] | a32[i + 4] | a32[i + 5] | a32[i + 6] | a32[i + 7]) return true;
+    for (; i < e; i++) if (a32[i]) return true; return false; };
+  let dhw = dst8.length;                         // the destination's own high-water (top-down, cheap)
+  for (let a = Math.floor((dst8.length - 1) / PAGE) * PAGE; a >= 0; a -= PAGE) { if (pageNZ(d32, a >>> 2)) break; dhw = a; }
+  const end = Math.max(hw, dhw);
+  let run = -1;
+  for (let a = lo; a < end; a += PAGE) {
+    if (a < hw && pageNZ(s32, a >>> 2)) { if (run < 0) run = a; continue; }
+    if (run >= 0) { dst8.set(src8.subarray(run, a), run); run = -1; }
+    if (a < dhw && pageNZ(d32, a >>> 2)) dst8.fill(0, a, Math.min(a + PAGE, dst8.length));
+  }
+  if (run >= 0) dst8.set(src8.subarray(run, hw), run);
+}
+const PROC_FILES = ['walios-disk', 'walios-mem', 'cpuinfo', 'loadavg', 'meminfo', 'mounts', 'stat', 'uptime', 'version'];
 const procComm = (P) => P.comm || String((P.argv && P.argv[0]) || '?').split('/').pop().slice(0, 15);   // comm: prctl(PR_SET_NAME)
 // The CPU count is what sched_getaffinity reports (1), so nproc, os.cpu_count() and
 // /proc/cpuinfo agree. Raising it would make `make -j$(nproc)` start one clang per core.
@@ -2341,7 +4331,7 @@ function procText(S, P, name) {
   }
   return '';
 }
-function procGlobalText(name) {
+function procGlobalText(name) { if (name === 'walios-disk') return dskStatText() + poolStatText(); if (name === 'walios-mem') return memStatText();
   const up = (Date.now() - KSTART) / 1000, n = procs.size, cpus = PROC_CPUS;
   switch (name) {
     case 'uptime': return `${up.toFixed(2)} ${(up * cpus).toFixed(2)}\n`;
@@ -2846,13 +4836,35 @@ async function fuseSetattr(ctx, nodeid, set) {   // set: { mode, uid, gid, size,
   tset(set.atime, 16, 128, 32, 56); tset(set.mtime, 32, 256, 40, 60);
   if (set.fh !== undefined) { valid |= 64; dv.setBigUint64(8, BigInt(set.fh), true); }
   dv.setUint32(0, valid, true);
+  if (set.size !== undefined) fuseRaDrop(ctx.conn, nodeid);
   const r = await fcall(ctx, FUSE_OP.SETATTR, nodeid, sb.b);
   if (r.err) return r.err;
   if (r.data.length >= 104) { const d = new DataView(r.data.buffer); ctx.conn.attrs.set(nodeid, { at: fuseAttr(d, 16), exp: fuseNow() + fuseValid(d, 0, 8) }); }
   else ctx.conn.attrs.delete(nodeid);
   return 0;
 }
+// Read-ahead per open file (Linux: the page cache, filled FUSE_IO at a time). Every read() was one
+// READ request of exactly its size, a round trip to the daemon process: busybox grep reads 1 KB at a
+// time, so a 6 KB file was 7 trips, and grep -r through an rclone mount ran 5-9x slower than on the
+// same files directly (grep-cloud-bench fuse-local, 400 files: 0.39 s direct, 1.90-3.43 s mounted).
+// Now a small read fetches FUSE_IO and the following reads are served from it. Not for a file the
+// daemon opened with FOPEN_DIRECT_IO (f.direct), and dropped when anything writes or truncates the
+// node (conn.raGen, bumped by fuseWriteAt / fuseSetattr), as the page cache would be.
+function fuseRaDrop(conn, nodeid) { conn.raGen = conn.raGen || new Map(); conn.raGen.set(nodeid, (conn.raGen.get(nodeid) || 0) + 1); }
 async function fuseReadAt(ctx, f, pos, n) {   // -> Uint8Array or errno (number)
+  if (f.direct || n >= FUSE_IO) return fuseReadRaw(ctx, f, pos, n);
+  const gen = (ctx.conn.raGen && ctx.conn.raGen.get(f.nodeid)) || 0, ra = f.ra;
+  if (ra && ra.gen === gen && pos >= ra.pos) {
+    const off = pos - ra.pos, end = ra.b.length;
+    if (off + n <= end) return ra.b.subarray(off, off + n);       // wholly inside the buffer
+    if (ra.eof && off <= end) return ra.b.subarray(off, end);     // runs into EOF: what is there
+  }
+  const b = await fuseReadRaw(ctx, f, pos, FUSE_IO);
+  if (typeof b === 'number') return b;
+  f.ra = { pos, b, eof: b.length < FUSE_IO, gen };
+  return b.length > n ? b.subarray(0, n) : b;
+}
+async function fuseReadRaw(ctx, f, pos, n) {   // -> Uint8Array or errno (number)
   const parts = []; let got = 0;
   while (got < n) {
     const ask = Math.min(n - got, FUSE_IO);
@@ -2876,6 +4888,7 @@ async function fuseWriteAt(ctx, f, pos, bytes) {   // -> count or -errno
     done += w; if (w < n) break;
   }
   ctx.conn.attrs.delete(f.nodeid);            // size / mtime changed
+  fuseRaDrop(ctx.conn, f.nodeid);
   return done;
 }
 // ---- syscall routing ----
@@ -2987,6 +5000,7 @@ async function fusePathSys(S, name, a, m, p, p2, follow) {
       if (!fuseIsDir(w.at)) return err(E.NOTDIR);
       S.cwd.p = p; return 0n; }
     case 'mkdir': case 'mkdirat': {
+      if (p === m.path) return err(E.EXIST);   // the mount point itself exists (Linux: EEXIST, not EBUSY; `mkdir -p /mnt/x` makes it first)
       if (rofs()) return rofs();
       const pp = await fuseParent(ctx, p); if (pp.err) return err(pp.err);
       const ex = await fuseLookup(ctx, pp.nodeid, pp.key, pp.name); if (!ex.err) return err(E.EXIST);
@@ -3375,7 +5389,6 @@ async function fuseGetdents(ctx, h, a) {
 }
 // unlink / rmdir on a resolved path (the bodies of the syscalls; unlinkat shares them).
 function unlinkPath(S, p) {
-  pyTreeTouch(p);
   if (isProcPath(p)) return err(E.ACCES);
   // Linux: unlink() of a directory is EISDIR, not ENOENT (Python's os.remove, Git's
   // remove-or-rmdir fallbacks all branch on it).
@@ -3425,7 +5438,6 @@ function unlinkPath(S, p) {
 }
 const ORPHAN_MAX = 256 << 20;
 function rmdirPath(S, p) {
-  pyTreeTouch(p);
   if (isProcPath(p)) return err(E.ACCES);
   opfsFault(p); if (!dirs.has(p) && !files.has(p)) return err(E.NOENT);
   { const pe = mayDeleteIn(S, parentOf(p), nodeAt(p)); if (pe) return err(pe); }
@@ -3563,10 +5575,12 @@ function killPriv(f) {
   if (m !== f.mode) { for (const g of linkPeers(f)) { g.mode = m; opfsSaveMode(g); } linkCtime(f); }
 }
 function truncFile(f, n) {
+  f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; f.dskAO = false;
   if (n < 0) return err(E.INVAL);
   if (n > MAX_FILE_SIZE) return err(E2.FBIG);
   if (f.fnode || f.dev || f.sock) return err(E.INVAL);
   if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, n, 0, null); f.ownWrite = true; }
+  else if (f.lzOut) dskLzTrunc(f, n);
   else if (f.pages) sparseTrunc(f, n);
   else if (f.data && n < f.size) f.data.fill(0, n, Math.min(f.size, f.data.length));
   f.mtimeMs = f.ctimeMs = Date.now();
@@ -3739,6 +5753,21 @@ function postSignal(P, sig) {
   if ((!h || !h.ptr) && SIG_DFL_IGNORE.has(sig)) return;       // default-ignore
   P.sig.pending.add(sig);
   const w = P.sig.waiters; P.sig.waiters = []; for (const f of w) f('sig');
+  // A signal whose action is to kill (SIGKILL, or a default-terminate one with no handler)
+  // is otherwise only acted on at the target's next syscall. A process spinning in pure
+  // computation (node's `for(;;){}`, a JS-heavy test) never makes one, so `timeout`'s
+  // SIGTERM -- even kill -9 -- never landed. On Linux it does: end it from outside.
+  // The grace lets a process that is in or near a syscall die through the normal path.
+  const fatal = sig === SIG.KILL || (!(h && isSigHandler(h.ptr)) && !SIG_STOPPERS.has(sig));
+  if (fatal && !P._inproc) setTimeout(() => {
+    if (procs.get(P.pid) !== P || !P._main || !P.sig.pending.has(sig)) return;
+    if (sig !== SIG.KILL && ((P.sig.mask >> BigInt(sig - 1)) & 1n)) return;   // blocked stays pending
+    const h2 = P.sig.handlers.get(sig);
+    if (sig !== SIG.KILL && h2 && (isSigHandler(h2.ptr) || isSigIgn(h2.ptr))) return;   // handled/ignored meanwhile
+    if (P.inChild && P.inChild()) return;
+    P.sig.pending.delete(sig);
+    P.groupExit(SIGEXIT + sig);
+  }, 200);
 }
 function signalPgrp(pgid, sig) { let n = 0; for (const P of procs.values()) if (P.pgid === pgid) { postSignal(P, sig); n++; } return n; }
 // a child just STOPPED (job control): the parent must learn about it â€” SIGCHLD plus a
@@ -3923,10 +5952,10 @@ const SIGEXIT = 0x1000;
 // an exit status as a byte, as Linux keeps it -- but a death by signal keeps its SIGEXIT mark
 const exitByte = (code) => (code >= SIGEXIT ? code : code & 0xff);
 const exitCodeOf = (code) => (code >= SIGEXIT ? 128 + ((code - SIGEXIT) & 0x7f) : code);
-class ExitError extends Error { constructor(code, group) { super('exit'); this.code = code; this.group = !!group; } }   // group: exit_group/proc_exit -- the whole process, not just the calling thread
+class ExitError extends Error { constructor(code, group) { const l = Error.stackTraceLimit; Error.stackTraceLimit = 0; try { super('exit'); } finally { Error.stackTraceLimit = l; } this.code = code; this.group = !!group; } }   // group: exit_group/proc_exit -- the whole process, not just the calling thread
 // In-process engine, execve: the calling image is unwound by this rejection and `task`
 // is the new image running under the same pid (its exit code is the caller's).
-class ReplacedError extends Error { constructor(task) { super('replaced'); this.task = task; } }
+class ReplacedError extends Error { constructor(task) { const l = Error.stackTraceLimit; Error.stackTraceLimit = 0; try { super('replaced'); } finally { Error.stackTraceLimit = l; } this.task = task; } }
 // A JS exception thrown from an import and crossing wasm frames comes back wrapped in a
 // WebAssembly.Exception carrying the JS tag, so `e instanceof ExitError` is FALSE on the
 // SYNCHRONOUS path: a clean exit(0) was reported as a trap (exit 139). Measured -- even
@@ -3970,7 +5999,7 @@ class Process {
   // The pid the RUNNING context has: the child's inside a vfork window.
   get selfPid() { const c = this._win(); return c ? c.pid : this.pid; }
   constructor(modKey, argv, env, fdTable, cwd) {
-    this.modKey = modKey;
+    this.modKey = modKey; modTouch(modKey);
     this.argv = argv; this.env = env;   // env: array of "K=V"
     this.fds = fdTable;
     this.nextFd = Math.max(3, ...[...fdTable.keys()].map(k => k + 1));
@@ -4026,7 +6055,13 @@ class Process {
     this.umask = 0o22;
     procs.set(this.pid, this);
   }
+  _inprocRelease() {   // drop this image's memory (the address space comes back at the next GC)
+    if (!this._inproc) return;
+    for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
+    this.inst = null; this.sharedMem = null; this.memory = DEAD_MEM; this.membuf = null; this.u8 = null; this.dv = null; this.refresh();
+  }
   retire() {
+    this._inprocRelease();
     if (lockTab.size) { const me = this.pid; procs.delete(this.pid);
       lockDrop((f, l) => (l.kind === 'posix' && l.owner === me) || (l.kind !== 'posix' && !ofdLive(l.owner))); }
     rmEntry(`/.wali_env_${this.pid}`); // else one env file per exec'd process accumulates in / forever
@@ -4246,6 +6281,7 @@ class Process {
     if (h.pty !== undefined) { const p = ptys.get(h.pty); return h.master ? p.toMaster.length > 0 : (p.toSlave.length > 0 || !!p.slaveEof); }
     if (h.tfd) { this.pollTfd(h.tfd); return h.tfd.count > 0; }
     if (h.fusedev) return h.fusedev.q.length > 0 || h.fusedev.ended;
+    if (h.ep) return this.epollPeek(h.ep);                // epoll fd: readable when epoll_wait would report
     if (h.sock && h.sock.icmp) { const pg = h.sock.ping;
       if (pg && pg.status === null) { const pk = initWisp().call(initWisp().OP.PINGPOLL, pg.id, 0, 0);
         if (pk.res === 0) pg.status = 0; else if (pk.res !== -11) pg.status = pk.res; }
@@ -4253,17 +6289,53 @@ class Process {
     if (h.sock && h.sock.id) { const pk = initWisp().call(initWisp().OP.POLL, h.sock.id, 0, 0); return pk.res !== 0; }
     return true;
   }
+  // An fd whose readiness never changes here: regular and /proc files, directories.
+  fdStatic(h) { return !!h && !(h.std === 0 || h.fifo || h.spair || h.sock || h.pty !== undefined || h.tfd || h.fusedev || h.ep); }
+  // The events one epoll item reports now; `commit` records what EPOLLET/EPOLLONESHOT consumed.
+  epollItem(fd, it, commit) {
+    let re = 0;
+    if (!this.fds.has(fd)) re |= 0x10;                                   // EPOLLHUP for a closed fd
+    else { if ((it.events & 1) && this.selectReady(fd, false)) re |= 1;  // EPOLLIN
+           if (it.events & 4) re |= 4; }                                 // EPOLLOUT: always writable here
+    // EPOLLET: a static fd and EPOLLOUT (always writable) are reported once, not on every wait.
+    // Level reporting spun libmount's monitor (glib's GUnixMountMonitor): it drains
+    // /proc/self/mountinfo with `while (epoll_wait(fd, ev, 1, 0) > 0)`, so thunar and xfdesktop's
+    // icons never started. Fifos/sockets/ptys keep level reporting (an ET reader drains to EAGAIN).
+    if (it.events & 0x80000000) {
+      const edge = this.fdStatic(this.fds.get(fd)) ? re : (re & 4), fresh = edge & ~(it.etSeen || 0);
+      if (commit) it.etSeen = edge;
+      if (edge && !fresh) re &= ~edge;
+    }
+    if (it.events & 0x40000000) { if (it.fired) re = 0; else if (re && commit) it.fired = true; } // EPOLLONESHOT: off until EPOLL_CTL_MOD
+    return re;
+  }
   epollEval(ep, evp, maxev) { // write ready epoll_events (x86_64 PACKED layout: events u32 @0, data u64 @4, stride 12)
     this.refresh(); let n = 0;
     for (const [fd, it] of ep) {
       if (n >= maxev) break;
-      let re = 0;
-      if (!this.fds.has(fd)) re |= 0x10;                                   // EPOLLHUP for a closed fd
-      else { if ((it.events & 1) && this.selectReady(fd, false)) re |= 1;  // EPOLLIN
-             if (it.events & 4) re |= 4; }                                 // EPOLLOUT: always writable here
+      const re = this.epollItem(fd, it, true);
       if (re) { this.i32(evp + n * 12, re); this.i64(evp + n * 12 + 4, it.data); n++; }
     }
     return n;
+  }
+  // poll()/select() on an epoll fd: readable when epoll_wait would report something. It was
+  // "always ready": glib polls libmount's monitor fd (mountinfo + an inotify fd) at default
+  // priority, so the main loop spun and starved GTK's redraws (thunar mapped a window and never
+  // painted it). `wait` (poll's wait lists) gets the waiters of nested fds that are not ready.
+  epollPeek(ep, wait) {
+    let ready = false;
+    for (const [fd, it] of ep) {
+      if (this.epollItem(fd, it, false)) { ready = true; continue; }
+      const h = wait && (it.events & 1) && this.fds.get(fd); if (!h) continue;
+      if (h.std === 0) wait.stdin = true;
+      else if (h.fifo) wait.fifos.push(h.fifo);
+      else if (h.spair) wait.fifos.push(h.spair.rd);
+      else if (h.tfd) wait.ptys.push(h.tfd.waiters);
+      else if (h.pty !== undefined) { const p = ptys.get(h.pty); if (p) wait.ptys.push(h.master ? p.masterWaiters : p.slaveWaiters); }
+      else if (h.fusedev) wait.fifos.push(h.fusedev);
+      else if (h.sock || h.ep) wait.sock = true;                       // ticker
+    }
+    return ready;
   }
   selectParse(name, a) { // shared select/pselect6 decode: fd lists + timeout ms (-1 = infinite)
     this.refresh();
@@ -4565,9 +6637,12 @@ class Process {
         tlsBase = tb; tlsSize = ts;
       }
       _ph = 'call_ctors';
-      if (inst.exports.__wasm_call_ctors) inst.exports.__wasm_call_ctors();
+      // In-process: V8 refuses any suspending import called from wasm that JS entered directly
+      // ("trying to suspend JS frames": the constructor's first syscall), so the constructors
+      // run after this returns, on a promising stack of their own (the __wali_dlopen import).
+      if (inst.exports.__wasm_call_ctors) { if (this._inproc) (this._ctorsQ = this._ctorsQ || []).push(inst.exports.__wasm_call_ctors); else inst.exports.__wasm_call_ctors(); }
       this.refresh();
-      { const gf = {}; for (const k in gotFunc) gf[k] = gotFunc[k].value;   // for a python snapshot (pySnapCapture)
+      { const gf = {}; for (const k in gotFunc) gf[k] = gotFunc[k].value;   // side modules a thread re-links (dl-state)
         (this.dlRecs = this.dlRecs || []).push({ mod, memBase, memSize: info.memsize || 0, tableBase, tlsBase, tlsSize, gotFunc: gf }); }
       this.dlHandles.push({ inst, symCache: new Map() });
       return this.dlHandles.length - 1;
@@ -4592,13 +6667,12 @@ class Process {
     const idx = this.funcIdx(fn, { h: handle, name: sym }); h.symCache.set(sym, idx); return idx;
   }
   // Install a funcref into the shared table, return its index (dlsym / GOT.func). `desc` says
-  // which export it is, so a python snapshot can refill the slot; a slot of unknown origin
-  // makes the process unsnapshotable.
+  // which export it is, so a thread can refill the slot (dl-state).
   funcIdx(fn, desc) {
     if (typeof fn !== 'function') return 0;
     const table = this.inst.exports.__indirect_function_table;
     const idx = table.length; table.grow(1); table.set(idx, fn);
-    if (desc) (this.tableLog = this.tableLog || new Map()).set(idx, desc); else this.snapUnsafe = this.snapUnsafe || 'table slot of unknown origin';
+    if (desc) (this.tableLog = this.tableLog || new Map()).set(idx, desc);
     return idx;
   }
   putStat(p, o) {
@@ -4651,7 +6725,6 @@ class Process {
   statPath(path2, sp, followLinks = true) {
     if (path2 === '/proc/self/exe') { this.putStat(sp, { size: 1, mode: 0o100755 }); return 0n; }
     if (path2 === '/dev/hostcall') { this.putStat(sp, { size: 0, mode: 0o020666 }); return 0n; }   // so `[ -e /dev/hostcall ]` and os.path.exists() say yes
-    if (path2 === '/dev/walios-snapshot') { this.putStat(sp, { size: 0, mode: 0o020222 }); return 0n; }
     if (path2 === '/dev/fuse') { this.putStat(sp, { size: 0, mode: 0o020666, rdev: (10 << 8) | 229 }); return 0n; }
     { const com = serialDevOf(path2); if (com) { if (!serialHas(com)) return err(E.NOENT); this.putStat(sp, { size: 0, mode: 0o020660 }); return 0n; } }
     if (isProcPath(path2)) {
@@ -4675,10 +6748,10 @@ class Process {
   openAt(path2, flags, mode) {
     const O_CREAT = 0o100, O_TRUNC = 0o1000, O_APPEND = 0o2000, O_DIRECTORY = 0o200000, O_EXCL = 0o200;
     const ce = !!(flags & 0o2000000); // O_CLOEXEC: dropped from the fd table at execve
-    if ((flags & 3) || (flags & (O_CREAT | O_TRUNC))) pyTreeTouch(path2);
     if (path2 === '/proc/self/exe') { const g = this.allocFd(); this.fds.set(g, { exe: true, cloexec: ce }); return BigInt(g); }
     opfsFault(path2);
-    if (path2 === '/dev/ptmx') { const id = newPty(); const g = this.allocFd(); this.fds.set(g, { pty: id, master: true, cloexec: ce }); return BigInt(g); }
+    // O_NONBLOCK honoured: vte opens the master non-blocking and reads it from GTK's main loop
+    if (path2 === '/dev/ptmx') { const id = newPty(); const g = this.allocFd(); this.fds.set(g, { pty: id, master: true, cloexec: ce, nonblock: !!(flags & 0o4000) }); return BigInt(g); }
     if (path2 === '/dev/null') { const g = this.allocFd(); this.fds.set(g, { devnull: true, cloexec: ce }); return BigInt(g); }
     // /dev/fuse: each open is a new FUSE connection, handed to mount(2) as fd=N (see FUSE)
     if (path2 === '/dev/fuse') { const g = this.allocFd(); this.fds.set(g, { fusedev: new FuseConn(), cloexec: ce, nonblock: !!(flags & 0o4000) }); return BigInt(g); }
@@ -4719,8 +6792,6 @@ class Process {
     // pipe and waited for a reply on stdin that went to the shell. Each open() is an
     // independent channel; write one request per line, read one reply line back.
     if (path2 === '/dev/hostcall') { const g = this.allocFd(); this.fds.set(g, { hostcall: { inbuf: '', chunks: [], waiters: [] }, cloexec: ce }); return BigInt(g); }
-    // A snapshot builder writes here to be copied (see pySnapCapture).
-    if (path2 === '/dev/walios-snapshot') { const g = this.allocFd(); this.fds.set(g, { snapdev: true, cloexec: ce }); return BigInt(g); }
     if (path2 === '/dev/urandom' || path2 === '/dev/random' || path2 === '/dev/hwrng') { const g = this.allocFd(); this.fds.set(g, { devrandom: true, cloexec: ce }); return BigInt(g); }
     // /dev/tty = the process's CONTROLLING terminal. ssh (and sudo, passwd, git) read
     // prompts here, NOT from stdin â€” so without this an unknown-host "yes/no" or a
@@ -4812,7 +6883,7 @@ class Process {
     if (flags & O_TRUNC) {
       if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, 0, 0, null); f.ownWrite = true; f.mtimeMs = f.ctimeMs = Date.now(); }
       else { f.data = new Uint8Array(0); f.mtimeMs = f.ctimeMs = Date.now(); }
-      f.size = 0;
+      f.size = 0; f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; f.dskAO = false;
     }
     const g = this.allocFd();
     // `off` is a shared cell (the POSIX "open file description" offset). dup/dup2/F_DUPFD and
@@ -4858,6 +6929,7 @@ class Process {
   sys(name, a) { return inoLive ? inoSys(this, name, a) : this.sys0(name, a); }   // inotify: events of the calls that change files
   sys0(name, a) {
     const S = this;
+    if (dsk) dskSysHook(name, a);
     if (PATH_ARGS[name]) { const pe = sysPathCheck(S, name, a); if (pe) return err(pe); }
     // FUSE: a syscall on a FUSE mount or file is answered with a promise (fuseRoute)
     if (fuseLive) { const fr = fuseRoute(S, name, a); if (fr !== undefined) return fr; }
@@ -4883,6 +6955,9 @@ class Process {
           if (!q.length) {
             if (!h.master && p.slaveEof) { p.slaveEof--; return 0n; } // ^D on an empty line = EOF
             return S.sigDelivered ? err(E.INTR) : err(E.AGAIN); } // ^C at this boundary reads as EINTR
+          // TIOCPKT (vte): every master read starts with a status byte; 0 = plain data follows
+          if (h.master && p.pkt) { if (a[2] < 2) return err(E.INVAL); const k = Math.min(q.length, a[2] - 1);
+            S.wbytes(a[1], Uint8Array.from([0, ...q.splice(0, k)])); return BigInt(k + 1); }
           const k = Math.min(q.length, a[2]); S.wbytes(a[1], Uint8Array.from(q.splice(0, k))); return BigInt(k); }
         if (h.sock && h.sock.udp && h.sock.lq && (h.sock.lq.pkts.length || !h.sock.wispUsed)) { const d = h.sock.lq.pkts.shift(); if (!d) return err(E.AGAIN);
           const k = Math.min(d.data.length, a[2]); S.wbytes(a[1], d.data.subarray(0, k)); return BigInt(k); }
@@ -4902,7 +6977,6 @@ class Process {
           h.tfd.count += v; if (v) { const w = h.tfd.waiters; h.tfd.waiters = []; for (const f of w) f('ev'); }
           return 8n; }
         if (h.std !== undefined) { const sfd = h.std === 0 ? 1 : h.std; post(stdDec(sfd).decode(S.u8.slice(a[1], a[1] + a[2]), { stream: true }), sfd); return BigInt(a[2]); }
-        if (h.snapdev) { const why = pySnapCapture(S, a[0], td.decode(S.u8.slice(a[1], a[1] + a[2]))); if (why) { if (pySnapDebug(S)) post('[snapshot] refused: ' + why + '\n', 2); return err(E.INVAL); } return BigInt(a[2]); }
         if (h.fifo) { if (fifoNoReader(h.fifo)) { postSignal(S, SIG.PIPE); return err(E.PIPE); } // no reader will ever come back: SIGPIPE (dfl kills) + EPIPE
           // POSIX: a 0-length write to a pipe transfers nothing and has no effect.
           // Pushing an empty chunk woke the reader, which read 0 bytes and took it
@@ -4928,7 +7002,7 @@ class Process {
         if (h.sock) { const br = initWisp(); const r = br.call(br.OP.SEND, h.sock.id, a[2], 0, S.u8.slice(a[1], a[1] + a[2])); return BigInt(r.res); }
         if (!h.file) return err(E.BADF);
         if (S.cred.euid !== 0) killPriv(h.file);
-        const w = fileWrite(h.file, h.append ? h.file.size : h.off.v, S.u8.slice(a[1], a[1] + a[2])); { const ie = ioFailed(); if (ie) return err(ie); } h.off.v += w; return BigInt(w);
+        const w = fileWrite(h.file, h.append ? h.file.size : h.off.v, S.u8.slice(a[1], a[1] + a[2]), h.append); { const ie = ioFailed(); if (ie) return err(ie); } if (h.append) h.off.v = h.file.size; else h.off.v += w; return BigInt(w);
       }
       case 'writev': {
         { const h = S.fds.get(a[0]); if (h && h.fusedev) {   // one reply, gathered from the iovecs (libfuse writes header + payload); iovAt keeps it correct for LP64 Go daemons (rclone) too
@@ -5019,6 +7093,8 @@ class Process {
         // An open RAM file: stat THE FILE, not its path -- renamed or unlinked since, the path
         // names something else or nothing (an unlinked file reports st_nlink 0).
         if (h.file && !h.dir && h.file.br === undefined && !isProcPath(h.path || '')) { S.putStat(a[1], fileStatObj(h.file)); return 0n; }
+        // no path: an anonymous inode (eventfd, epoll, timerfd, inotify, signalfd) -- Linux says mode 0600, no type
+        if (typeof h.path !== 'string') { S.putStat(a[1], { size: 0, mode: 0o600 }); return 0n; }
         return S.statPath(h.path, a[1]); }
       case 'stat': case 'lstat': { const p = S.atPath(-100, S.cstr(a[0])); let m;
         if (p === '/dev/ptmx') { S.putStat(a[1], ptyStatObj(0, true)); return 0n; }
@@ -5143,7 +7219,7 @@ class Process {
         const pb = name === 'rename' ? S.atPath(-100, rb) : S.atPath(a[2], rb);
         const rflags = name === 'renameat2' ? (a[4] | 0) : 0;   // RENAME_NOREPLACE 1 (RENAME_EXCHANGE 2: not supported)
         if (rflags & ~1) return err(E.INVAL);
-        opfsFault(pa); opfsFault(pb); pyTreeTouch(pa); pyTreeTouch(pb);
+        opfsFault(pa); opfsFault(pb);
         linkFlushPath(pa); linkFlushPath(pb);   // pending link() copies (see pendingLinks)
         // Linux's checks, in its order: the source exists, the target's directory exists; a
         // source that is an ancestor of the target is EINVAL, a target that is an ancestor of
@@ -5334,7 +7410,7 @@ class Process {
         // before they land) is reported here too. RAM files have nothing to make durable.
         const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         const f = h.file;
-        if (!f || f.br === undefined || !f.brId) return 0n;
+        if (!f || f.br === undefined || !f.brId) { if (dsk && h.path && underPath(h.path, dsk.mount)) dskSync('fsync', 'always'); return 0n; }
         const br = initOpfs(); if (!br) return err(E.IO);
         { wbFlush(f); const held = wbTake(f); if (held < 0) return err(ioErrno(held)); }   // held writes first (write-behind)
         const r = br.call(OFS.FSYNC, f.brId, 0, 0, null);
@@ -5578,9 +7654,13 @@ class Process {
             case 0x80045430: S.i32(a[2], h.pty); return 0n;
             case 0x40045431: return 0n;
             case 0x540e: S.ctty = h.pty; return 0n;
+            case 0x5420: if (h.master) p.pkt = S.r32(a[2]) !== 0; return 0n;   // TIOCPKT (packet mode on the master)
             case 0x540f: S.i32(a[2], p.pgrp || S.pid); return 0n;
             case 0x5410: p.pgrp = S.r32(a[2]); return 0n;
-            case 0x40045441: { const p2 = ptys.get(h.pty); if (p2) p2.fg = S; const g = S.allocFd(); S.fds.set(g, { pty: h.pty, master: false }); return BigInt(g); }
+            // TIOCGPTPEER: Linux's value is _IO('T', 0x41) = 0x5441 (vte asks with that; the arg is
+            // the open flags: O_CLOEXEC 0x80000, O_NONBLOCK 0x800); 0x40045441 kept for older callers
+            case 0x5441: case 0x40045441: { const p2 = ptys.get(h.pty); if (p2) p2.fg = S; const fl = Number(BigInt.asUintN(32, BigInt(a[2] || 0)));
+              const g = S.allocFd(); S.fds.set(g, { pty: h.pty, master: false, cloexec: req === 0x5441 && !!(fl & 0x80000), nonblock: req === 0x5441 && !!(fl & 0x800) }); return BigInt(g); }
             default: return 0n;
           } }
         if (h.sock && h.sock.serial) { const sk = h.sock, br = initWisp();
@@ -5797,6 +7877,11 @@ class Process {
           // its next syscall entry, so a parked select() returns EINTR as POSIX promises.
           (S.sigQueuedForParent || (S.sigQueuedForParent = [])).push(sig);
           return 0n;
+        } else if (name !== 'kill' && pid >= 2 && pid <= (S._nextTid || 1) && !procs.has(pid)) {
+          // tkill/tgkill of one of this process's own threads (threadSpawn's tids 2..N): the
+          // signal goes to the process (no per-thread delivery here). It was ESRCH, and Blink,
+          // which interrupts its other threads with tkill at exit, aborted (minio: trap)
+          targets.push(S);
         } else {
           const T = procs.get(pid) || (isSelf(pid) ? S : null);
           if (!T) return zombies.has(pid) ? 0n : err(E.SRCH);          // a zombie accepts and ignores signals
@@ -5899,8 +7984,8 @@ class Process {
       case 'getpriority': return 20n;                                         // the kernel's 20 - nice, nice 0
       case 'setpriority': return 0n;
       case 'getcpu': { if (a[0]) S.i32(a[0], 0); if (a[1]) S.i32(a[1], 0); return 0n; }
-      case 'sync': return 0n;
-      case 'syncfs': return S.fds.has(a[0]) ? 0n : err(E.BADF);
+      case 'sync': if (dsk) dskSync('sync', 'always'); return 0n;
+      case 'syncfs': if (!S.fds.has(a[0])) return err(E.BADF); if (dsk) dskSync('syncfs', 'always'); return 0n;
       case 'personality': return 0n;                                          // PER_LINUX (a query and a set both answer the old one)
       case 'time': { const t = BigInt(Math.floor(nowEpoch() / 1000)); if (a[0]) S.i64(a[0], t); return t; }
       // memfd_create: an anonymous RAM file with no name in the tree; /proc/self/fd/N reads
@@ -5927,6 +8012,10 @@ class Process {
       case 'getrlimit': { const res = a[0] | 0, v = res === 7 ? 1024n : 0x800000n; S.i64(a[1], v); S.i64(a[1] + 8, v); return 0n; }
       case 'setrlimit': return 0n;
       case 'close_range': { const first = a[0] >>> 0, last = a[1] >>> 0;  // close only the OPEN fds in range (O(open), not O(range))
+        // CLOSE_RANGE_CLOEXEC (4): only mark them close-on-exec (vte's spawn child: it then dup2s
+        // the pty onto 0-2; closing here took the pty away -> TIOCSCTTY EBADF -> abort).
+        // CLOSE_RANGE_UNSHARE (2): the fd table is already this process's own.
+        if ((a[2] >>> 0) & 4) { for (const [fd, h] of S.fds) if (fd >= first && fd <= last && h) h.cloexec = true; return 0n; }
         for (const fd of [...S.fds.keys()]) if (fd >= first && fd <= last) S.sys('close', [fd]); return 0n; }
       // the kernel's rusage = long[18] (two timevals as long pairs, then 14 counters); musl
       // converts the ILP32 one into its 64-bit-time struct
@@ -5966,7 +8055,9 @@ class Process {
         // NETLINK_ROUTE (AF_NETLINK=16): just enough for musl's getifaddrs/if_nameindex -- a dump
         // of links and addresses (see nlRouteReply). It was ENOSYS: Xvfb, avahi-style tools and
         // anything listing interfaces got none ("getifaddrs returns Function not implemented").
-        if (dom === 16 && proto === 0) { const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, nl: true, nlq: [], nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
+        // Other netlink families (NETLINK_CONNECTOR for v86d, uevents, audit...): a socket that
+        // binds and sends, and on which nothing ever arrives (no kernel subsystem to talk to).
+        if (dom === 16) { const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, nl: true, nlproto: proto, nlq: [], nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
         if (dom !== 2 && dom !== 10) return err(E.NOSYS);
         const br = initWisp();
         // ICMP: SOCK_RAW (rawhdr -> recv includes the IP header) or the unprivileged
@@ -6065,7 +8156,7 @@ class Process {
             for (let i = 0; i < iovn; i++) { const [p, l] = S.iovAt(iov, i); if (l) parts.push(S.u8.slice(p, p + l)); }
             req = concatU8(parts); }
           else req = S.u8.slice(a[1], a[1] + a[2]);
-          h.sock.nlq.push(nlRouteReply(req)); return BigInt(req.length); }
+          if (!h.sock.nlproto) h.sock.nlq.push(nlRouteReply(req, S.pid)); return BigInt(req.length); }
         if (h.sock.unix) return err(h.sock.dgram ? E.CONNREFUSED : 107);   // unconnected AF_UNIX: ENOTCONN
         const br = initWisp(); S.refresh(); let payload, dest = h.sock.dest;
         if (name === 'sendmsg') { const np = S.rP(a[1] + S.msg.name); if (np) dest = readSockaddr(S, np);
@@ -6113,11 +8204,15 @@ class Process {
         if (h.sock.nl) { S.refresh();   // netlink: the queued reply, one datagram per call; nothing queued = EAGAIN
           const q = h.sock.nlq; if (!q.length) return err(E.AGAIN);
           const nla = (p, lp) => { if (!p) return; S.u8.fill(0, p, p + 12); S.dv.setUint16(p, 16, true); if (lp) S.i32(lp, 12); };   // sockaddr_nl, from the kernel (pid 0)
-          if (name === 'recvfrom') { const b = q.shift(); const n = Math.min(b.length, a[2] >>> 0); S.wbytes(a[1], b.subarray(0, n)); nla(a[4], a[5]); return BigInt(n); }
-          const b = q.shift(), iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); let off = 0;
+          // MSG_PEEK (2) leaves the datagram queued, MSG_TRUNC (0x20) returns its full length:
+          // kea/libnl peek first to size the buffer, then read it (the peek used to consume it
+          // and the real read got EAGAIN: "Error 11 while processing reply from netlink socket")
+          const fl = Number(name === 'recvfrom' ? a[3] : a[2]) >>> 0, peek = fl & 2, trunc = fl & 0x20;
+          if (name === 'recvfrom') { const b = peek ? q[0] : q.shift(); const n = Math.min(b.length, a[2] >>> 0); if (a[1]) S.wbytes(a[1], b.subarray(0, n)); nla(a[4], a[5]); return BigInt(trunc ? b.length : n); }
+          const b = peek ? q[0] : q.shift(), iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); let off = 0;
           for (let i = 0; i < iovn && off < b.length; i++) { const [p, l] = S.iovAt(iov, i); const k = Math.min(l, b.length - off); S.wbytes(p, b.subarray(off, off + k)); off += k; }
           nla(S.rP(a[1] + S.msg.name), a[1] + S.msg.namelen); const M = S.msgCtl; if (S.rP(a[1] + M.ctl)) S.wP(a[1] + M.ctllen, 0);
-          return BigInt(off); }
+          return BigInt(trunc ? b.length : off); }
         if (h.sock.unix) return h.nonblock ? err(E.AGAIN) : err(107);      // unconnected AF_UNIX: nothing will ever arrive
         if (h.sock.icmp) { const pg = h.sock.ping;   // reply synthesised locally once the relay confirms
           if (pg && pg.status === null) { const pk = initWisp().call(initWisp().OP.PINGPOLL, pg.id, 0, 0);  // self-drive (nonblock ping via poll)
@@ -6160,6 +8255,9 @@ class Process {
         return BigInt(total); }
       case 'getsockname': case 'getpeername': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         S.refresh();
+        // netlink: a sockaddr_nl (family 16, port id = pid, no groups; 12 bytes) -- kea's interface
+        // detection checks it ("getsockname() returned unexpected data for netlink socket")
+        if (h.sock && h.sock.nl) { S.u8.fill(0, a[1], a[1] + 12); S.dv.setUint16(a[1], 16, true); if (name === 'getsockname') S.dv.setUint32(a[1] + 4, S.pid, true); if (a[2]) S.i32(a[2], 12); return 0n; }
         if (h.spair) { // AF_UNIX pair is unnamed â€” python's socket(fileno=) sniffs the family here (EBADF broke asyncio's self-pipe)
           // ...except the ends of a NAMED unix socket: the accepted end's own name is the
           // listener's path, the connecting end's peer is the path it connected to
@@ -6212,6 +8310,7 @@ class Process {
   // ---- async syscall path: the BLOCKING names (the rest delegate to sys) ----
   async sysAsync(name, a) {
     const S = this;
+    if (S._hybW && S._hybW.length && name !== 'wait4') for (const f of S._hybW.slice()) f(false);
     // Another thread's syscall may be served while this one is parked, and curTid is what
     // inChild()/fds key on -- so put the caller back before anything that consults them.
     const tid = S.curTid; const back = () => { S.curTid = tid; };
@@ -6332,7 +8431,12 @@ class Process {
         const end = Date.now() + S.sleepMs(name, a);
         while (Date.now() < end) {
           const w = await S.sigRace(res => setTimeout(() => res('t'), Math.min(end - Date.now(), 3600000)));
-          if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(false); if (v !== null) return v; }
+          if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(false);
+            if (v !== null) {   // EINTR: a relative sleep reports the unslept time in *rem (POSIX)
+              const rem = name === 'nanosleep' ? a[1] : (a[1] & 1) ? 0 : a[3];
+              if (rem) { S.refresh(); S.wrTs(rem, Math.max(0, end - Date.now())); }
+              return v;
+            } }
         }
         return 0n;
       }
@@ -6452,7 +8556,8 @@ class Process {
       const stillRunning = want > 0 ? S.childTasks.has(want) : S.childTasks.size > 0;
       if (!stillRunning) return err(E.CHILD);
       if (a[2] & 1) return 0n; // WNOHANG
-      const w = await S.sigRace(res => S.waitWaiters.push(() => res('ev')));
+      S._w4t = want; if (S._hybW && S._hybW.length) for (const f of S._hybW.slice()) f();
+      let w; try { w = await S.sigRace(res => S.waitWaiters.push(() => res('ev'))); } finally { S._w4t = undefined; }
       if (w === 'sig') { const v = await S.onSigWakeAsync(true); if (v !== null) return v; }
     }
   }
@@ -6477,6 +8582,8 @@ class Process {
         else if (h && h.pty !== undefined) { const p = ptys.get(h.pty); const q = h.master ? p.toMaster : p.toSlave; const rdy = q.length || (!h.master && p.slaveEof); if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitPtys.push(h.master ? p.masterWaiters : p.slaveWaiters); }
         else if (h && h.tfd) { S.pollTfd(h.tfd); if ((ev & 1) && h.tfd.count > 0) re |= 1; if (!h.tfd.count) waitPtys.push(h.tfd.waiters); }
         else if (h && h.fusedev) { const c = h.fusedev, rdy = c.q.length || c.ended; if ((ev & 1) && rdy) re |= 1; if (c.ended) re |= 8; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(c); }   // POLLERR once unmounted (libfuse's fuse_kern_unmount asks)
+        else if (h && h.ep) { const w = { fifos: waitFifos, ptys: waitPtys, stdin: false, sock: false };   // epoll fd: see epollPeek
+          if ((ev & 1) && S.epollPeek(h.ep, w)) re |= 1; if (ev & 4) re |= 4; if (w.stdin) waitStdin = true; if (w.sock) waitSock = true; }
         else if (fd < 0) re = 0; else if (!h) re = 0x20; else re = ev & 5;
         S.dv.setInt16(a[0] + i * 8 + 6, re, true); if (re) ready++;
       }
@@ -6767,7 +8874,7 @@ class Process {
         const np = norm(nn, nh && nh.preopen ? nh.preopen : S.cwd.p);
         opfsFault(op); const f = files.get(op); if (!f) return NOENT;
         if (!isAppPath(np) && protectedDelete(S, op)) return 63;   // moving out of the workspace == deleting it
-        const bytes = f.br !== undefined ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+        const bytes = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
         addFile(np, bytes.slice(), f.mode || 0o100644); rmEntry(op); return OK; },
       path_link: (odfd, oflags, optr, olen, ndfd, nptr, nlen) => { S.refresh();
         const on = td.decode(S.u8.slice(optr, optr + olen)), nn = td.decode(S.u8.slice(nptr, nptr + nlen));
@@ -6775,7 +8882,7 @@ class Process {
         const op = norm(on, oh && oh.preopen ? oh.preopen : S.cwd.p);
         const np = norm(nn, nh && nh.preopen ? nh.preopen : S.cwd.p);
         opfsFault(op); const f = files.get(op); if (!f) return NOENT;
-        const bytes = f.br !== undefined ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+        const bytes = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
         addFile(np, bytes.slice(), f.mode || 0o100644); return OK; },
       // LLVM (yowasp's clang, run as a guest) needs these three as well.
       path_symlink: (optr, olen, dirfd, nptr, nlen) => { S.refresh();
@@ -6873,7 +8980,7 @@ class Process {
   async _bootProcWorker(mod, plan, bulk, spare, st, recw) {
     this._bulk = bulk;
     const ctl = spare ? spare.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block (offerRecycled keeps none)
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork7');
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork9');
     this.procWorker = w;
     // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
     // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
@@ -6881,21 +8988,21 @@ class Process {
     let ready;
     if (spare) { ready = spare.ready; this._procReady = spare.settle; }
     else ready = new Promise((res) => { this._procReady = res; });
-    if (recw) w.postMessage({ t: 'reincarnate', ctl, names: plan.names, sigs: plan.sigv, bulk, globals: pristineGlobals.get(this.modKey) || {} });
+    if (recw) { const L = layoutOf(this.modKey);
+      w.postMessage({ t: 'reincarnate', ctl, names: plan.names, sigs: plan.sigv, bulk, globals: pristineGlobals.get(this.modKey) || {},
+                      clearBelow: (L && L.spTop > 0) ? Math.floor(L.spTop / PAGE) * PAGE : 0 }); }
     this._ctl = ctl;
     w.onmessage = (ev) => {
       const m = ev.data;
       if (m.t === 'ready') { this._procReady(m); return; }
-      if (m.t === 'snap-dl') { pySnapLoaderLog(this, m); return; }
       if (m.t === 'dl-state') { this.dlState = m; return; }   // its side modules, for the threads it starts (threadSpawn)
-      if (m.t === 'restored' || m.t === 'restore-failed') { if (this._restoreAck) this._restoreAck(m); return; }
       if (m.t === 'warn') { post('[host] ' + m.s + '\n', 2); return; }
       if (m.t === 'trap') { st.trap = true; post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
       if (m.t === 'node-thread') { this.nodeThreadRoute(m, this.pid); return; }
-      if (m.t === 'exit') { st.exit = m.code; st.dl = m.dl; st.exitSelf = true; }   // the guest itself said it is done: its worker is idle
+      if (m.t === 'exit') { st.exit = m.code; st.dl = m.dl; st.exitSelf = true; if (st.onExit) st.onExit(); }   // the guest itself said it is done: its worker is idle
     };
     if (NODE_STUB_RE.test(this.modKey)) this._nodeMain = w;
-    w.onerror = (ev) => { if (this._restoreAck) { this._restoreAck({ t: 'restore-failed', error: 'worker failed: ' + (ev.message || ev) }); return; }   // (before the guest ran: start cold)
+    w.onerror = (ev) => {
                           post(`[host] process worker for pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           if (st.exit === null) st.exit = 139; Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
     if (!spare && !recw) w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory });
@@ -6904,17 +9011,24 @@ class Process {
   }
 
   async runInWorker(opts) {
-    // A python3 that can start from a snapshot (decided before anything is built for it).
-    const pick = opts ? null : await pySnapPick(this).catch((e) => { if (pySnapDebug(this)) post('[snapshot] cold: ' + ((e && e.message) || e) + '\n', 2); return null; });
     procCount++;
     const mod = modCache.get(this.modKey);
     if (!mod) { post(`[host] no module for ${this.modKey}\n`, 2); return 127; }
     // Take a spare BEFORE building the plan: for a module that imports its memory,
     // makeImports hands out this.sharedMem, which has to be the memory the spare's
     // instance was built on.
-    const recw = this.sharedMem ? null : takeRecycled(this.modKey);
+    // A recycled worker needs its memory reset to the pristine image (restorePages scans it), a
+    // spare that finished booting costs nothing. So: a recycled one whose memory stayed near the
+    // pristine size (busybox: cheap to reset) first, else a ready spare, else a recycled one.
+    // With fork children recycled too (see execve), always preferring recycled made a git
+    // init/commit/merge/gc script ~20% slower (its workers grow large); always preferring a ready
+    // spare lost the spawn-loop gain (each exec then waited for a new spare). 2026-12-06.
+    const rq = recycled.get(this.modKey), snapLen = (pristineSnap.get(this.modKey) || { length: 0 }).length;
+    const cheapRecycled = !!(rq && rq.length && rq[0].memBytes <= snapLen + RECYCLE_CHEAP_BYTES);
+    const readySpare = (this.sharedMem || cheapRecycled) ? null : takeSpare(this.modKey, true);
+    const recw = (readySpare || this.sharedMem) ? null : takeRecycled(this.modKey);
     if (recw && recw.memory) this.sharedMem = recw.memory;
-    const spare = (recw || this.sharedMem) ? null : takeSpare(this.modKey);
+    const spare = readySpare || ((recw || this.sharedMem) ? null : takeSpare(this.modKey));
     if (spare && spare.memory) this.sharedMem = spare.memory;
     let plan;
     try { plan = this._workerPlan(mod); }
@@ -6997,7 +9111,8 @@ class Process {
     } else if (recw && !(opts && opts.forkFrom)) {
       // Reincarnated worker: wipe the previous life's memory back to the pristine image.
       try { const u8 = new Uint8Array(this.memory.buffer), snap = pristineSnap.get(this.modKey);
-        u8.set(snap); if (u8.length > snap.length) u8.fill(0, snap.length);
+        const L = layoutOf(this.modKey);
+        if (L) restorePages(u8, snap, L); else { u8.set(snap); if (u8.length > snap.length) u8.fill(0, snap.length); }
         this.membuf = null; this.refresh(); } catch (_) {}
     }
 
@@ -7020,45 +9135,14 @@ class Process {
         hw = a;
       }
       const dst8 = new Uint8Array(this.memory.buffer);
-      if (recw) dst8.fill(0);   // a reincarnated worker carries its previous life in memory
-      dst8.set(src.subarray(0, hw));
+      forkCopyPages(dst8, src, hw, deadBelow(this.modKey, opts.sp));
       if (opts.onForkReady) opts.onForkReady();
       w.postMessage({ t: 'rewind', asyncifyBuf: opts.asyncifyBuf, sp: opts.sp, tls: opts.tls, thread: opts.thread || null });
-    } else if (pick) {
-      // Start from a Python snapshot (see pySnapPick): the guest half in the worker
-      // (driveRestore in wali-proc-worker.js), then the kernel half here -- only once the
-      // worker says the copy is in place, so a failed restore leaves nothing to undo.
-      const s = pick.snap, t0 = performance.now();
-      const ack = new Promise((res) => { this._restoreAck = res; });
-      w.postMessage({ t: 'restore', snap: { mem: s.mem, len: s.len, ranges: s.ranges, dl: s.dl, table: s.table, tableLen: s.tableLen },
-                      code: pyResumeCode(this.argv, this.env),
-                      // e2e-python-snapshot.mjs: make this restore fail, to see the cold fallback work
-                      testFail: (this.env || []).includes('WALIOS_SNAPSHOT_TEST_FAIL=1') });
-      const r2 = await ack;
-      this._restoreAck = null;
-      if (r2.t !== 'restored') {
-        // Nothing of the copy ran: start this same process cold, and stop using the layer.
-        pySnaps.delete(s.layer); pySnapDead.add(s.layer);
-        self.postMessage({ t: 'py-snap-failed', layer: s.layer, why: 'restore: ' + r2.error, drop: true });
-        if (pySnapDebug(this)) post('[snapshot] restore failed, starting cold: ' + r2.error + '\n', 2);
-        try { w.terminate(); } catch (_) {}
-        this.procWorker = null; this.memory = null; this.membuf = null; this.sharedMem = null; procCount--;
-        return this.runInWorker({ cold: true });
-      }
-      this.heapBrk = s.k.heapBrk;
-      this.mmapFree = s.k.mmapFree.map((x) => ({ ...x }));
-      this.mmapLive = new Map(s.k.mmapLive);
-      for (const [sg, h] of s.k.sig) this.sig.handlers.set(sg, { ...h });
-      for (const k of s.hostcallFds || []) if (!this.fds.has(k)) { this.fds.set(k, { hostcall: { inbuf: '', chunks: [], waiters: [] }, cloexec: false }); this.nextFd = Math.max(this.nextFd, k + 1); }
-      if (pySnapDebug(this)) post(`[snapshot] '${s.layer}' (${pick.mode}): mount ${pick.mountMs.toFixed(0)}ms, restore ${(performance.now() - t0).toFixed(0)}ms ${JSON.stringify(r2.ms)}, ${(s.stat.kept / 1048576).toFixed(0)} of ${(s.len / 1048576).toFixed(0)}MB, built in ${s.stat.buildMs}ms\n`, 2);
     } else {
       w.postMessage({ t: 'run' });
     }
     const res = await this._serve(w, ctl, plan, bulk, st, true, this.pid);
     for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
-    // This run wanted a snapshot nobody had: ask for it now that it is done, so the build
-    // (if this kernel gets to do it) runs while the result is being read.
-    if (this.pySnapWant) { try { pySnapWant(this.pySnapWant); } catch (_) {} this.pySnapWant = null; }
     if (res.replaced !== undefined) return res.replaced;   // execve: the new image owns this pid; it retires itself
     this.retire();
     return res.code;
@@ -7070,14 +9154,23 @@ class Process {
   // futex right after spawning cannot deadlock the start. Returns the tid.
   threadSpawn(startArg, entry) {
     entry = entry || 'wasi_thread_start';
-    if (this._inproc) {
-      // A thread is a second instance on the same memory served by another worker, and
-      // there are no workers here (no SharedArrayBuffer). EAGAIN: Python raises RuntimeError.
-      if (!unknownSyscalls.has('threads:inproc')) { unknownSyscalls.add('threads:inproc');
-        post(`[host] pid ${this.pid}: threads are unavailable in the in-process engine (no SharedArrayBuffer) -> pthread_create EAGAIN\n`, 2); }
-      return -1;
+    // HYBRID: an in-process process on a COI page starts its threads on workers over its shared
+    // memory, exactly as a worker process does; only its main thread stays on the lane.
+    let plan = this._plan;
+    if (this._inproc && !INPROC && HYBRID && this.memory && this.memory.buffer instanceof SharedArrayBuffer) {
+      if (!this._thrPlan) { try { this._thrPlan = this._workerPlan(modCache.get(this.modKey)); } catch (_) { this._thrPlan = null; } }
+      if (this._thrPlan && this._thrPlan.memory === this.memory) {
+        plan = this._thrPlan;
+        if (!this._bulk) { try { this._bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); } catch (_) { this._bulk = new SharedArrayBuffer(32 << 20); } }
+        const table = this.inst && this.inst.exports.__indirect_function_table;
+        if (this.dlRecs && this.dlRecs.length) this.dlState = { t: 'dl-state', tableLen: table ? table.length : 0, dl: this.dlRecs.slice(), table: [...(this.tableLog || new Map())] };
+        hybStats.thrInproc = (hybStats.thrInproc | 0) + 1;
+      }
     }
-    const plan = this._plan, mod = modCache.get(this.modKey);
+    // No worker can share this memory (no SharedArrayBuffer to post: a page without isolation):
+    // the thread runs HERE, taking turns with the process's other threads (_threadSpawnInProc).
+    if (this._inproc && plan === this._plan) return this._threadSpawnInProc(startArg, entry);
+    const mod = modCache.get(this.modKey);
     if (!plan || !mod || !this.memory) return -1;
     // A node process's thread (worker_threads): another node worker on the same process --
     // same pid, fds and memory, its own control block -- which boots a node realm in thread
@@ -7094,9 +9187,9 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork7');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork9');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
-    w._tid = tid;
+    w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
     (this._threads = this._threads || []).push(w);
     const st = { exit: null };
@@ -7106,7 +9199,8 @@ class Process {
         else if (m.t === 'warn') post('[host] ' + m.s + '\n', 2);
         else if (m.t === 'dl-state') this.dlState = m;
         else if (m.t === 'trap') post(`[host] thread ${tid} of pid ${this.pid}: ${m.error}\n`, 2);
-        else if (m.t === 'node-thread') this.nodeThreadRoute(m, tid); };
+        else if (m.t === 'node-thread') this.nodeThreadRoute(m, tid)
+        else if (m.t === 'exit') { w._gotExit = true; if (w._exitSeen) w._exitSeen(); } };
     });
     w.onerror = (ev) => { post(`[host] thread ${tid} of pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
@@ -7120,8 +9214,63 @@ class Process {
       w._ph = 'run'; w.postMessage({ t: 'run', mode: 'thread', entry, tid, startArg: Number(startArg) });
       return this._serve(w, ctl, plan, this._bulk, st, false, tid);
     }).catch((e) => post(`[host] thread ${tid} of pid ${this.pid}: ${(e && e.stack) || e}\n`, 2))
-      .finally(() => { try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1);
-        if (this._nodeThreads) this._nodeThreads.delete(tid); });
+      .finally(() => {
+        const end = () => {
+          // Its own {kind:'exit'} to the parent can still be lost (not dispatched here before
+          // the worker ended); the parent's Worker would wait for 'exit' forever. Report it.
+          if (isNode && !w._exitRouted && w._parentTid !== undefined) { w._exitRouted = true;
+            this.nodeThreadRoute({ to: w._parentTid, data: { kind: 'exit', code: Atomics.load(new Int32Array(ctl), 3) | 0 } }, tid); }
+          try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1);
+          if (this._nodeThreads && this._nodeThreads.get(tid) === w) this._nodeThreads.delete(tid); };
+        // A node thread reports its end to its parent in a message ({kind:'exit'}) posted just
+        // before it sets DONE; terminate() drops messages not yet dispatched here, and then the
+        // parent's Worker never saw 'exit' (one of ten workers hung, test-worker-console-
+        // listeners). Its {t:'exit'} is its very last message: end the worker once that arrived.
+        if (isNode && !w._gotExit) { const t = setTimeout(end, 1000); w._exitSeen = () => { clearTimeout(t); end(); }; }
+        else end(); });
+    return tid;
+  }
+
+  // Threads of an in-process process, taking turns (a page without cross-origin isolation:
+  // the Android app's WebView). Shared wasm memory can still be made there; it just cannot
+  // be posted to a worker. So a thread is a second instance of the module over the SAME
+  // memory on this kernel thread, its entry run on a JSPI stack of its own: every syscall
+  // import of that instance suspends like the main thread's, so the threads interleave at
+  // syscall boundaries (futex waits are the kernel's promise-based ones: wali-musl waits
+  // through SYS_futex, never memory.atomic.wait). Concurrency, not parallelism: a thread
+  // computing without syscalls holds the others until its next one (QUANTUM_MS yields at
+  // syscalls keep a busy one fair). Not here (EAGAIN, as before): processes with dlopen()ed
+  // side modules (a thread instance would lack their table slots) and modules that define
+  // their own memory. A fork from such a thread answers ENOSYS. Returns the tid.
+  _threadSpawnInProc(startArg, entry) {
+    const no = (why) => {
+      if (!unknownSyscalls.has('threads:inproc:' + why)) { unknownSyscalls.add('threads:inproc:' + why);
+        post(`[host] pid ${this.pid}: no thread in the in-process engine (${why}) -> pthread_create EAGAIN\n`, 2); }
+      return -1;
+    };
+    const mod = inprocMod(this.modKey);
+    if (!mod || !this.memory) return no('no module');
+    if (!INPROC_AVAILABLE) return no('no JSPI');
+    if (!WebAssembly.Module.imports(mod).some((i) => i.kind === 'memory')) return no('the binary defines its own memory');
+    if (!WebAssembly.Module.exports(mod).some((e) => e.name === entry)) return no('no ' + entry + ' export');
+    if (this.dlRecs && this.dlRecs.length) return no('dlopen()ed side modules');
+    const tid = this._nextTid = (this._nextTid || 1) + 1;
+    if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
+    const thr = { tid, inst: null };
+    (this._ithreads = this._ithreads || new Map()).set(tid, thr);
+    hybStats.thrCoop = (hybStats.thrCoop | 0) + 1;
+    (async () => {
+      await nextTurn();   // a clean JS stack: pthread_create got here from inside a guest syscall
+      if (this._dead !== undefined) return;
+      try { thr.inst = new WebAssembly.Instance(mod, this._makeInProcImports(mod, thr)); }
+      catch (e) { post(`[host] thread ${tid} of pid ${this.pid} failed to start: ${(e && e.message) || e}${oomNote(String((e && e.message) || e))}\n`, 2); return; }
+      try { await WebAssembly.promising(thr.inst.exports[entry])(tid, Number(startArg)); }
+      catch (e0) {
+        const e = unwrapJS(e0);
+        if (e instanceof ExitError) { if (e.group && this._dead === undefined) this.groupExit(e.code); }
+        else if (this._dead === undefined) { post(`[host] trap in thread ${tid} of pid ${this.pid}: ${(e && e.stack) || e}\n`, 2); this.groupExit(139); }
+      }
+    })().finally(() => { this._ithreads.delete(tid); if (this.sig.masks) this.sig.masks.delete(tid); });
     return tid;
   }
 
@@ -7132,13 +9281,31 @@ class Process {
     const to = m.to | 0;
     const target = (to === 0 || to === this.pid) ? this._nodeMain : (this._nodeThreads && this._nodeThreads.get(to));
     if (!target) return;
+    // who started a thread, and whether its end was reported (see threadSpawn's finally)
+    if (m.data && m.data.kind === 'setup' && target !== this._nodeMain) target._parentTid = fromTid === this.pid ? 0 : fromTid;
+    if (m.data && m.data.kind === 'exit') { const src = this._nodeThreads && this._nodeThreads.get(fromTid); if (src) src._exitRouted = true; }
     try { target.postMessage({ t: 'node-thread', from: (fromTid === this.pid ? 0 : fromTid), data: m.data }); } catch (e) { post(`[host] node-thread message from ${fromTid} to ${to}: ${e}\n`, 2); }
+    // worker.terminate() is a request the thread handles on its own loop -- one spinning in
+    // JS (a microtask or timer storm, `for(;;)`) never gets to it. Node stops it regardless
+    // (V8 TerminateExecution). Here: if it is still running shortly after, end its worker
+    // and tell the thread that asked, as the thread itself would have (exit code 1).
+    if (m.data && m.data.kind === 'terminate' && target !== this._nodeMain) {
+      const back = fromTid === this.pid ? 0 : fromTid;
+      setTimeout(() => {
+        if (!this._nodeThreads || this._nodeThreads.get(to) !== target) return;   // it ended on its own
+        this._nodeThreads.delete(to); target._exitRouted = true;
+        try { target.terminate(); } catch (_) {}
+        if (target._ctl) { const c = new Int32Array(target._ctl); Atomics.store(c, 0, KCTL.DONE); Atomics.notify(c, 0); }
+        this.nodeThreadRoute({ to: back, data: { kind: 'exit', code: 1 } }, to);
+      }, 100);
+    }
   }
 
   // exit_group from any thread: the whole process ends with that code -- every thread
   // worker and the main worker are terminated, and the main serve loop is released.
   groupExit(code) {
     if (this._inproc) {
+      for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
       // No worker to terminate: the guest unwinds at its next syscall boundary (a parked
       // one right away, through the race in its Suspending import). Pure computation
       // cannot be stopped from here, as in the worker model's SIGSTOP note above.
@@ -7236,6 +9403,13 @@ class Process {
           Atomics.store(i32, 3, st.exit | 0);
           Atomics.store(i32, 0, KCTL.DIE);
           Atomics.notify(i32, 0);
+          // DIE asks the guest to unwind; a JS guest (node) turns it into an exception that
+          // its own code can catch and swallow, then makes its next syscall as if alive --
+          // `timeout`'s SIGTERM, even kill -9, then never ended it. An exit does not need the
+          // process's cooperation on Linux: if it is not gone shortly, end it from here.
+          if (isMain) { const code = e.code; setTimeout(() => {
+            if (!exited && procs.get(this.pid) === this && Atomics.load(i32, 0) !== KCTL.DONE) this.groupExit(code);
+          }, 300); }
           return;
         }
         post(`[host] pid ${this.pid} syscall ${names[idx]}: ${e.stack || e}\n`, 2); ret = -1n;
@@ -7353,7 +9527,7 @@ class Process {
         // The await let other threads run and they move curTid, which is what fds keys
         // on (see the execve handler for what that cost the last time).
         this.curTid = tid;
-        if (!target || target.eacces) { reply(BigInt(-(target ? E.ACCES : E.NOENT))); continue; }
+        if (!target || target.eacces || target.enoexec) { reply(BigInt(-execErrno(target))); continue; }
         let childFds;
         try { childFds = spawnFdTable(this.fds, spec); }
         catch (e) { reply(BigInt(-(e && e.badf ? E.BADF : E.INVAL))); continue; }
@@ -7397,7 +9571,7 @@ class Process {
         // is: with a sideband thread busy during index-pack's spawn, the vfork child's exec
         // was taken for the parent's and git fetch turned into index-pack.
         this.curTid = tid;
-        if (!target || target.eacces) { reply(BigInt(-(target ? E.ACCES : E.NOENT))); continue; }
+        if (!target || target.eacces || target.enoexec) { reply(BigInt(-execErrno(target))); continue; }
         const fdsnap = execDropCloexec(this.fds);
         if (this.inChild()) {
           // vfork protocol (see sys 'fork'): the guest is in the child branch, so this
@@ -7424,8 +9598,23 @@ class Process {
         Atomics.store(i32, 3, 0);
         Atomics.store(i32, 0, KCTL.DIE);
         Atomics.notify(i32, 0);
+        // Reuse this worker instead of terminating it. DIE unwinds the guest out of its hostCall
+        // and the worker posts 'exit' (st.exitSelf) within a fraction of a millisecond; then it is
+        // as idle as one whose guest exited, so it goes to the recycle pool -- BEFORE the new image
+        // starts, so that image (or the next fork) can take it instead of booting a new worker.
+        // Terminating it here meant every fork+exec used up two pooled workers: on a hybrid page
+        // busybox keeps one spare, so the exec waited ~10 ms for a cold Worker + instantiate
+        // (2026-12-06, 'busybox true' x200, kernel timeline via tests/walios/prof-syscall.mjs).
+        // Wait for that only when the new image would otherwise boot a worker cold; with a pooled
+        // one ready, start the image now and pool this worker when its 'exit' lands (~1 ms later).
+        const memW = this.memory, keyW = this.modKey;
+        const recycleW = (ok) => { st.onExit = null;
+          if (ok && !st.trap && !st.dl && !(this._threads && this._threads.length) && memW) offerRecycled(keyW, w, memW);
+          else { try { w.terminate(); } catch (_) {} } };
+        const exitW = st.exitSelf ? Promise.resolve(true) : new Promise((res) => { const t = setTimeout(() => res(false), 100); st.onExit = () => { clearTimeout(t); res(true); }; });
+        const pooled = (recycled.get(target.key) || []).length + (spares.get(target.key) || []).length;
+        if (pooled) exitW.then(recycleW); else recycleW(await exitW);
         const code = await startProcess(target, ev, fdsnap, this.cwd.p, this.cred, this.pid, this.umask);
-        w.terminate();
         // NOT retire(): the new image owns this pid now, and retire() does
         // procs.delete(this.pid) -- which would delete the process that just replaced us
         // and leave the parent's wait4 with nothing to reap.
@@ -7459,17 +9648,61 @@ class Process {
       post(`[host] pid ${this.pid} died before main: ${WALI_FAIL[code] || 'wali startup code ' + code}\n`, 2);
     }
     try { w.__waliMemBytes = this.memory ? this.memory.buffer.byteLength : 0; } catch (_) {}
-    // Only a worker whose guest posted its own 'exit' is idle and reusable. One ended from
+    // Only a MAIN worker whose guest posted its own 'exit' is idle and reusable. One ended from
     // outside -- groupExit (killall at a tool deadline, the OOM killer, a thread's exit_group)
     // -- is already terminated, or may still sit in Atomics.wait: reused, the next process of
     // this module never got 'ready' and hung until its own deadline.
-    if (st.exitSelf && !st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256) offerRecycled(this.modKey, w, this.memory);
-    else { try { w.terminate(); } catch (_) {} }
+    if (isMain && st.exitSelf && !st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256) offerRecycled(this.modKey, w, this.memory);
+    // A node THREAD posts its exit report to its parent just before DONE; terminate() here
+    // dropped it whenever it was not dispatched yet, and the parent's Worker never fired
+    // 'exit'. threadSpawn ends that worker once its last message ({t:'exit'}) has arrived.
+    else if (isMain || !NODE_STUB_RE.test(this.modKey)) { try { w.terminate(); } catch (_) {} }
     return { code: exitByte(code) };
   }
 
   // Run this process on whichever engine the page allows (see INPROC).
-  run() { return INPROC ? this.runInProc() : this.runInWorker(); }
+  run() {
+    if (INPROC) return this.runInProc();
+    if (HYBRID && INPROC_AVAILABLE) hybNoteRun(this.modKey);
+    if (!HYBRID || !INPROC_AVAILABLE || hybWorkerOnly(this)) { hybStats.worker++; return this.runInWorker(); }
+    return this._hybPlace();
+  }
+  async _hybPlace() {
+    await null;   // startProcess may still be setting ppid
+    const inproc = await this._hybDecide();
+    if (inproc && laneIdle(this.pid)) { hybStats.inproc++; return this.runInProc(); }
+    hybStats.worker++; return this.runInWorker();
+  }
+  // a fork child: in-process if the parent did no other work since the fork and waits for it
+  // (or for any child: a pipeline's stages)
+  _hybDecideFork(n0) {
+    const par = this.ppid ? procs.get(this.ppid) : null;
+    const ok = () => par && (par._hybWork || 0) === n0 && laneIdleFork(this.pid) && par._w4t !== undefined && (par._w4t === this.pid || par._w4t <= 0);
+    if (!par || (par._hybWork || 0) !== n0 || !laneIdleFork(this.pid)) return false;
+    if (ok()) return true;
+    return new Promise((res) => {
+      let done = false;
+      const fin = (v) => { if (done) return; done = true; clearTimeout(t);
+        const i = par._hybW.indexOf(fin); if (i >= 0) par._hybW.splice(i, 1);
+        res(v === false ? false : ok()); };
+      (par._hybW || (par._hybW = [])).push(fin);
+      const t = setTimeout(() => fin(false), HYB_DECIDE_MS);
+    });
+  }
+  _hybDecide() {
+    if (!laneIdle(this.pid)) return false;
+    const par = this.ppid ? procs.get(this.ppid) : null;
+    if (!par || par === this) return true;          // a top-level command: the kernel waits for it
+    if (hybWaitsFor(par, this.pid)) return true;
+    return new Promise((res) => {
+      let done = false;
+      const fin = (v) => { if (done) return; done = true; clearTimeout(t);
+        const i = par._hybW.indexOf(fin); if (i >= 0) par._hybW.splice(i, 1);
+        res(v === false ? false : hybWaitsFor(par, this.pid)); };
+      (par._hybW || (par._hybW = [])).push(fin);
+      const t = setTimeout(() => fin(false), HYB_DECIDE_MS);
+    });
+  }
 
   // ---- in-process engine (JSPI) ----
   // No SharedArrayBuffer (a page without cross-origin isolation: the Android system
@@ -7487,14 +9720,19 @@ class Process {
   // never makes a syscall. fork() still works through Asyncify: busybox unwinds, the child
   // is a second instance over a copy of the memory, and both rewind as concurrent
   // promising tasks. The JSPI engine deleted in sandpie-server 1ff7abf is this code's ancestor.
-  _makeInProcImports(mod) {
+  _makeInProcImports(mod, thr) {
     const S = this;
+    // thr: a thread of this process (_threadSpawnInProc): its tid is the caller of every syscall
+    // made through these imports, and its own instance is the one ffi/stackhop work on.
+    const tid = thr ? thr.tid : 0, I = () => (thr ? thr.inst : S.inst);
+    const who = () => { if ((S._threads && S._threads.length) || (S._ithreads && S._ithreads.size)) S.curTid = tid; };
     const imp = this.makeImports(mod);           // the handler table, exactly what a worker-proxied instance gets
     const wali = imp.wali;
     const asyncifyCap = WebAssembly.Module.exports(mod).some((e) => e.name === 'asyncify_start_unwind');
     for (const im of WebAssembly.Module.imports(mod)) {
       if (im.module !== 'wali' || !im.name.startsWith('SYS_')) continue;
       const name = im.name, sysname = name.slice(4);
+      if (sysname === 'fork' && thr) { wali[name] = () => BigInt(-38); continue; }   // ENOSYS (see _threadSpawnInProc)
       if (sysname === 'fork' && asyncifyCap) {
         // Asyncify fork, as wali-proc-worker.js does it locally: unwind the guest's stack
         // into a buffer at the end of linear memory; _driveInProc builds the child from it.
@@ -7529,10 +9767,11 @@ class Process {
         let v;
         for (;;) {
           if (needed) { await needed.promise; needed = null; if (S._dead !== undefined) throw new ExitError(S._dead, true); }
+          who();
           try {
             if (sysname === 'execve') v = await S._execveInProc(map(a2));
             else if (sysname === 'posix_spawn') v = await S._posixSpawnInProc(map(a2));
-            else if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2))) v = await Promise.race([S_await(S, sysname, map(a2)), S._goneP]);
+            else if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2))) { v = await Promise.race([S_await(S, sysname, map(a2)), S._goneP]); who(); }
             else v = S.sys(sysname, map(a2));
             break;
           } catch (e) {
@@ -7544,7 +9783,10 @@ class Process {
         if (STRACE) stracePost(`[strace ${S.pid}] ${sysname}(${map(a2).join(', ')}) = ${v}\n`, 2);
         return v;
       };
+      const pipeOk = HYB_PIPE_OK.has(sysname);
       wali[name] = new WebAssembly.Suspending((...a2) => {
+        if (!pipeOk) { S._hybWork = (S._hybWork || 0) + 1; if (S._hybW && S._hybW.length) for (const f of S._hybW.slice()) f(false); }
+        who();
         S.syscalls++; syscallTotal++;
         S.pollTimers();
         if (S.shmAt.size) S.syncShm();
@@ -7553,7 +9795,7 @@ class Process {
         // an EINTR from a signal delivered first, an err() -- trapped the caller (Python's os.system /
         // subprocess on the in-process engine: "Cannot convert a BigInt value to a number").
         if (sysname === 'posix_spawn') return slow(a2).then((x) => typeof x === 'bigint' ? Number(x) : x);
-        if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2)) || special || S.sig.pending.size || S.stopped || S._dead !== undefined || Date.now() - S.lastYield >= QUANTUM_MS) return slow(a2);
+        if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2)) || special || (!S._sync && (S.sig.pending.size || S.stopped || Date.now() - S.lastYield >= QUANTUM_MS)) || S._dead !== undefined) return slow(a2);
         let v;
         try { v = S.sys(sysname, map(a2)); }         // a value, not a promise: the guest is not suspended
         catch (e) { if (e instanceof NeedAsync) return slow(a2, e); throw e; }
@@ -7566,28 +9808,40 @@ class Process {
     const envI = imp.env;
     if (envI && envI.__wali_dlopen) {
       const dl = envI.__wali_dlopen;
+      // the constructors dlopen queued (see dlopen) run here, each on its own promising stack
+      const ctors = (h) => {
+        const q = S._ctorsQ; if (!q || !q.length) return h;
+        S._ctorsQ = [];
+        return (async () => {
+          try { for (const f of q) await WebAssembly.promising(f)(); }
+          catch (e) { if (e instanceof ExitError) throw e; post('[host] dlopen(' + S.cstr(p0) + ') failed at [call_ctors]: ' + ((e && e.message) || e) + '\n', 2); return -1; }
+          S.refresh(); return h;
+        })();
+      };
+      let p0 = 0;
       envI.__wali_dlopen = new WebAssembly.Suspending((p, fl) => {
-        try { return dl(p, fl); }
+        p0 = p;
+        try { return ctors(dl(p, fl)); }
         catch (e) {
           if (!(e instanceof NeedAsync)) throw e;
-          return (async () => { let ne = e; for (;;) { await ne.promise; try { return dl(p, fl); } catch (e2) { if (!(e2 instanceof NeedAsync)) throw e2; ne = e2; } } })();
+          return (async () => { let ne = e; for (;;) { await ne.promise; try { return await ctors(dl(p, fl)); } catch (e2) { if (!(e2 instanceof NeedAsync)) throw e2; ne = e2; } } })();
         }
       });
     }
     // libffi (walios/build/libffi): calls and closures through this instance's table, on JSPI
     // stacks of their own so a callee's syscall can still suspend.
-    if (envI) { const ffi = waliFfiImports(() => S.inst.exports, true); for (const k of Object.keys(ffi)) if (k in envI) envI[k] = ffi[k];
-      if ('__wali_ffi_table_alloc' in envI) envI.__wali_ffi_table_alloc = (...a) => { S.snapUnsafe = S.snapUnsafe || 'libffi closure'; return ffi.__wali_ffi_table_alloc(...a); }; }
+    if (envI) { const ffi = waliFfiImports(() => I().exports, true); for (const k of Object.keys(ffi)) if (k in envI) envI[k] = ffi[k]; }
     // wali.__stackhop (farm/ci/stackhop.mjs; the worker engine's twin is wali-proc-worker.js
     // stackHop): continue a deep recursion on a fresh JSPI stack. Here the guest itself runs on
     // a promising stack and its syscalls may suspend, so the hop is a Suspending import that
     // awaits the new stack: a suspension inside suspends the outer one too, and an exit or trap
     // arrives through the await. A fork() unwinding inside returns early with
     // __stackhop_done 0 and Asyncify carries on unwinding the outer frames.
-    if ('__stackhop' in wali) wali.__stackhop = new WebAssembly.Suspending(async () => {
-      const ex = S.inst.exports;
-      await WebAssembly.promising(ex.__stackhop_enter)();
-      ex.__stackhop_done.value = 0;
+    if ('__stackhop' in wali) wali.__stackhop = new WebAssembly.Suspending(() => {
+      const ex = I().exports;
+      // JS frames below (dlopen running constructors): no suspension possible -- run on here
+      if (S._sync) { ex.__stackhop_enter(); ex.__stackhop_done.value = 0; return; }
+      return WebAssembly.promising(ex.__stackhop_enter)().then(() => { ex.__stackhop_done.value = 0; });
     });
     // WASI: fd_read blocks BEFORE the sync shim runs (the worker loop parks in waitReadable).
     const wasi = imp.wasi_snapshot_preview1;
@@ -7610,126 +9864,23 @@ class Process {
   }
 
   async runInProc() {
-    const pick = await pySnapPick(this).catch((e) => { if (pySnapDebug(this)) post('[snapshot] cold: ' + ((e && e.message) || e) + '\n', 2); return null; });
     procCount++;
-    const mod = modCache.get(this.modKey);
+    const mod = inprocMod(this.modKey);
     if (!mod) { post(`[host] no module for ${this.modKey}\n`, 2); this.retire(); return 127; }
     // A clean JS stack: a promising export must not start inside another guest's
     // suspending import (execve and posix_spawn get here from one).
     await nextTurn();
     try { this.inst = new WebAssembly.Instance(mod, this._makeInProcImports(mod)); }
-    catch (e) { const s = String((e && e.message) || e); const oom = oomNote(s); post(`[host] pid ${this.pid} failed to start: ${s}${oom}\n`, 2); this.retire(); return oom ? 137 : 127; }
+    catch (e) { const s = String((e && e.message) || e); const oom = oomNote(s);
+      if (oom && HYBRID && !INPROC && !this._hybRetried) { this._hybRetried = true; this.inst = null; procCount--; hybStats.oomW = (hybStats.oomW | 0) + 1; return this.runInWorker(); } post(`[host] pid ${this.pid} failed to start: ${s}${oom}\n`, 2); this.retire(); return oom ? 137 : 127; }
     this._inprocInit();
     let res = null;
-    if (pick) {
-      // Start from a Python snapshot (see pySnapPick). Everything before the guest runs is
-      // synchronous here; if it fails, a fresh instance starts cold and the layer is retired.
-      const t0 = performance.now();
-      let ms = null, why = '';
-      try { ms = this._restoreInProc(pick.snap); } catch (e) { why = String((e && e.message) || e); }
-      if (why) {
-        pySnaps.delete(pick.snap.layer); pySnapDead.add(pick.snap.layer);
-        self.postMessage({ t: 'py-snap-failed', layer: pick.snap.layer, why: 'restore: ' + why });   // (its own copy: nothing for the host to drop)
-        if (pySnapDebug(this)) post('[snapshot] restore failed, starting cold: ' + why + '\n', 2);
-        this.sharedMem = null; this.dlHandles = []; this.dlRecs = []; this.tableLog = new Map(); this.snapUnsafe = '';
-        try { this.inst = new WebAssembly.Instance(mod, this._makeInProcImports(mod)); }
-        catch (e) { const s = String((e && e.message) || e); const oom = oomNote(s); post(`[host] pid ${this.pid} failed to start: ${s}${oom}\n`, 2); this.retire(); return oom ? 137 : 127; }
-        this._inprocInit();
-      } else {
-        if (pySnapDebug(this)) post(`[snapshot] '${pick.snap.layer}' (${pick.mode}, in-process): mount ${pick.mountMs.toFixed(0)}ms, restore ${(performance.now() - t0).toFixed(0)}ms ${JSON.stringify(ms)}, ${(pick.snap.stat.kept / 1048576).toFixed(0)} of ${(pick.snap.len / 1048576).toFixed(0)}MB, built in ${pick.snap.stat.buildMs}ms\n`, 2);
-        res = await this._driveRestoreInProc(pyResumeCode(this.argv, this.env));
-      }
-    }
     if (!res) res = await this._driveInProc(false);
-    if (this.pySnapWant) { try { pySnapWant(this.pySnapWant); } catch (_) {} this.pySnapWant = null; }
+    // the main thread is done: its turn-taking threads stop at their next syscall (a parked one at once)
+    if (this._ithreads && this._ithreads.size && this._dead === undefined) { this._dead = res.replaced !== undefined ? 0 : exitByte(res.code); if (this._goneRes) this._goneRes(); }
     if (res.replaced !== undefined) return res.replaced;   // execve: the new image owns this pid; it retires itself
     this.retire();
     return res.code;
-  }
-
-  // The in-process half of a Python snapshot restore (the worker engine's is driveRestore in
-  // wali-proc-worker.js): re-link the side modules at their recorded bases, refill the table,
-  // copy the memory in, then the kernel's own state for the process. Throws before touching
-  // anything the caller cannot throw away.
-  _restoreInProc(snap) {
-    const t0 = performance.now();
-    const exp = this.inst.exports, table = exp.__indirect_function_table, mem = this.memory;
-    const initLen = mem.buffer.byteLength;
-    if (snap.len > initLen) mem.grow(Math.ceil((snap.len - initLen) / PAGE));
-    if (table.length < snap.tableLen) table.grow(snap.tableLen - table.length);
-    const Gi = (v) => new WebAssembly.Global({ value: 'i32', mutable: false }, v >>> 0);
-    const BASE = new Set(['memory', '__indirect_function_table', '__stack_pointer', '__memory_base', '__table_base']);
-    this.dlRecs = []; this.tableLog = new Map();
-    for (const r of snap.dl) {
-      const env = { memory: mem, __indirect_function_table: table, __stack_pointer: exp.__stack_pointer,
-                    __memory_base: Gi(r.memBase), __table_base: Gi(r.tableBase) };
-      const gotMem = {}, gotFunc = {};
-      let inst = null;
-      for (const im of WebAssembly.Module.imports(r.mod)) {
-        if (im.module === 'env') {
-          if (BASE.has(im.name)) continue;
-          const sym = exp[im.name];
-          env[im.name] = (sym !== undefined) ? sym : ((...a) => {
-            const own = inst && inst.exports[im.name];
-            if (typeof own === 'function') return own(...a);
-            const alt = this.dlHandles.map((h) => h.inst.exports[im.name]).find((f) => typeof f === 'function');
-            if (alt) return alt(...a);
-            throw new Error('[host] unresolved dynamic fn: ' + im.name);
-          });
-        } else if (im.module === 'GOT.mem') {
-          const sym = exp[im.name];
-          gotMem[im.name] = new WebAssembly.Global({ value: 'i32', mutable: true }, (sym && sym.value !== undefined) ? sym.value : Number(sym || 0));
-        } else if (im.module === 'GOT.func') {
-          gotFunc[im.name] = new WebAssembly.Global({ value: 'i32', mutable: true }, (r.gotFunc[im.name] || 0) >>> 0);
-        }
-      }
-      const waliProxy = new Proxy(this.wali || {}, { get: (t, n) => t[n] || (typeof n !== 'string' ? undefined : (() => { throw new Error('[host] unresolved wali import from side module: ' + n); })) });
-      inst = new WebAssembly.Instance(r.mod, { env, wali: waliProxy, 'GOT.mem': gotMem, 'GOT.func': gotFunc });
-      for (const k in gotMem) { const e = inst.exports[k]; if (e && e.value !== undefined) gotMem[k].value = r.memBase + e.value; }
-      if (r.tlsBase >= 0 && typeof inst.exports.__wasm_init_tls === 'function') inst.exports.__wasm_init_tls(r.tlsBase);
-      this.dlHandles.push({ inst, symCache: new Map() });
-      this.dlRecs.push(r);
-    }
-    for (const [idx, d] of snap.table) {
-      const fn = d.h < 0 ? exp[d.name] : this.dlHandles[d.h].inst.exports[d.name];
-      if (typeof fn !== 'function') throw new Error('table slot ' + idx + ': no export ' + d.name);
-      table.set(idx, fn); this.tableLog.set(idx, d);
-    }
-    const tLink = performance.now() - t0;
-    if ((this.env || []).includes('WALIOS_SNAPSHOT_TEST_FAIL=1')) throw new Error('test failure (WALIOS_SNAPSHOT_TEST_FAIL)');
-    const src = new Uint8Array(snap.mem, 0, snap.len), dst = new Uint8Array(mem.buffer);
-    const put = (a, b) => { a = Math.max(0, a); b = Math.min(b, snap.len); if (b > a) dst.set(src.subarray(a, b), a); };
-    put(0, initLen);
-    for (const r of snap.dl) { put(r.memBase, r.memBase + (r.memSize || 0)); if (r.tlsBase >= 0) put(r.tlsBase, r.tlsBase + (r.tlsSize || 0)); }
-    for (const [a, b] of snap.ranges) put(a, b);
-    this.membuf = null; this.refresh();
-    this.heapBrk = snap.k.heapBrk;
-    this.mmapFree = snap.k.mmapFree.map((x) => ({ ...x }));
-    this.mmapLive = new Map(snap.k.mmapLive);
-    for (const [sg, h] of snap.k.sig) this.sig.handlers.set(sg, { ...h });
-    for (const k of snap.hostcallFds || []) if (!this.fds.has(k)) { this.fds.set(k, { hostcall: { inbuf: '', chunks: [], waiters: [] }, cloexec: false }); this.nextFd = Math.max(this.nextFd, k + 1); }
-    return { link: Math.round(tLink), copy: Math.round(performance.now() - t0 - tLink) };
-  }
-
-  // Run a restored Python: through its C API, each call on a JSPI stack of its own so the
-  // syscalls it makes can suspend. The resume code ends in sys.exit (ExitError).
-  async _driveRestoreInProc(code) {
-    const exp = this.inst.exports, P = (f) => WebAssembly.promising(f);
-    try {
-      const bytes = te.encode(code);
-      const p = await P(exp.malloc)(bytes.length + 1);
-      this.membuf = null; this.refresh(); this.u8.set(bytes, p); this.u8[p + bytes.length] = 0;
-      await P(exp.PyGILState_Ensure)();
-      const r = await P(exp.PyRun_SimpleString)(p);
-      await P(exp.exit)(r === 0 ? 0 : 1);
-      return { code: this._dead !== undefined ? this._dead : (r === 0 ? 0 : 1) };
-    } catch (e0) {
-      const e = unwrapJS(e0);
-      if (e instanceof ReplacedError) { const c = await e.task; return { replaced: exitByte(c === null ? 127 : c) }; }
-      if (e instanceof ExitError) return { code: exitByte(e.code) };
-      post(`[host] trap in pid ${this.pid} (restored python): ${(e && e.stack) || e}\n`, 2);
-      return { code: 139 };
-    }
   }
 
   // Run the guest until it exits, building a fork child at every Asyncify unwind.
@@ -7740,7 +9891,7 @@ class Process {
       try { await start(); }
       catch (e0) {
         const e = unwrapJS(e0);
-        if (e instanceof ReplacedError) { const code = await e.task; return { replaced: exitByte(code === null ? 127 : code) }; }
+        if (e instanceof ReplacedError) { this._inprocRelease(); const code = await e.task; return { replaced: exitByte(code === null ? 127 : code) }; }
         if (e instanceof ExitError) return { code: exitByte(e.code) };
         if (typeof WebAssembly.Exception !== 'undefined' && e instanceof WebAssembly.Exception) { post(`[host] trap in pid ${this.pid}: WebAssembly.Exception (wasm-tag)\n`, 2); return { code: 139 }; }
         post(`[host] trap in pid ${this.pid}: ${(e && e.stack) || e}\n`, 2);
@@ -7752,6 +9903,65 @@ class Process {
       // fork rather than a race. The child then runs as a concurrent task.
       this.inst.exports.asyncify_stop_unwind();
       const childPid = allocPid();
+      if (HYBRID && !INPROC && !laneIdle(this.pid)) {
+        // something else is live: this child runs on a worker, in parallel
+        hybStats.forkW++;
+        const child = this.spawnForkChildMeta(childPid);
+        const spg = this.inst.exports.__stack_pointer, tlsg = this.inst.exports.__tls_base;
+        let started; const boot = new Promise((res) => { started = res; });
+        const wtask = child.runInWorker({ forkFrom: this, asyncifyBuf: this.asyncifyBuf, sp: spg ? spg.value : -1, tls: tlsg ? tlsg.value : -1, thread: null, onForkReady: started })
+          .then((code) => {
+            this.reaped.set(childPid, code);
+            releaseFds(child.fds);
+            this.childTasks.delete(childPid);
+            postSignal(this, SIG.CHLD); wakeWaiters(this);
+            return code;
+          });
+        inflight.add(wtask); wtask.finally(() => inflight.delete(wtask));
+        this.childTasks.set(childPid, wtask);
+        await Promise.race([boot, wtask]);
+        this.forkRet = BigInt(childPid); this.forkState = 'rewinding';
+        this.inst.exports.asyncify_start_rewind(this.asyncifyBuf);
+        continue;
+      }
+      if (HYBRID && !INPROC) {
+        // the lane is free right now: the child is built in-process over a copy of this memory
+        // taken now (the parent runs on as soon as it rewinds), then placed like an exec'd
+        // program (_hybDecide). A worker child starts from that copy and the instance is dropped.
+        const spg = this.inst.exports.__stack_pointer, tlsg = this.inst.exports.__tls_base;
+        const sp = spg ? spg.value : -1, tls = tlsg ? tlsg.value : -1, abuf = this.asyncifyBuf;
+        const child = this._spawnForkChildInProc(childPid);
+        const n0 = this._hybWork || 0;
+        hybForkN0.set(childPid, n0);
+        const placed = (async () => {
+          await null;
+          const ip = await child._hybDecideFork(n0);
+          if (ip && laneIdleFork(childPid)) {
+            hybStats.inproc++;
+            const r = await child._driveInProc(true);
+            const code = r.replaced !== undefined ? r.replaced : r.code;
+            if (r.replaced === undefined) child.retire();
+            return code;
+          }
+          hybStats.forkW++;
+          const m = child.memory;
+          child._inproc = false; child.inst = null; child.memory = null; child.sharedMem = null; child.membuf = null; child.u8 = null; child.dv = null;
+          child._plan = null; child.forkState = 'none'; child.callGuest = undefined;
+          return child.runInWorker({ forkFrom: { memory: m }, asyncifyBuf: abuf, sp, tls, thread: null });
+        })();
+        const ctask = placed.finally(() => hybForkN0.delete(childPid)).then((code) => {
+          this.reaped.set(childPid, code);
+          releaseFds(child.fds);
+          this.childTasks.delete(childPid);
+          postSignal(this, SIG.CHLD); wakeWaiters(this);
+          return code;
+        });
+        inflight.add(ctask); ctask.finally(() => inflight.delete(ctask));
+        this.childTasks.set(childPid, ctask);
+        this.forkRet = BigInt(childPid); this.forkState = 'rewinding';
+        this.inst.exports.asyncify_start_rewind(this.asyncifyBuf);
+        continue;
+      }
       const child = this._spawnForkChildInProc(childPid);
       const ctask = child._driveInProc(true).then((r) => {
         const code = r.replaced !== undefined ? r.replaced : r.code;
@@ -7771,7 +9981,7 @@ class Process {
   }
 
   _spawnForkChildInProc(childPid) {
-    const mod = modCache.get(this.modKey);
+    const mod = inprocMod(this.modKey);
     const child = this.spawnForkChildMeta(childPid);
     child.inst = new WebAssembly.Instance(mod, child._makeInProcImports(mod));
     child._inprocInit();
@@ -7809,7 +10019,7 @@ class Process {
     try { path = this.cstr(a0); av = this.rPtrArray(a1); ev = a2 ? this.rPtrArray(a2) : []; } catch (_) {}
     if (STRACE) stracePost(`[strace ${this.pid}${this.inChild() ? '>' + this.childStack[this.childStack.length - 1].pid : ''}] execve(${JSON.stringify(path)}) ...\n`, 2);
     const target = await resolveExec(path, av, this.cwd.p, this.modKey, 0);
-    if (!target || target.eacces) return err(target ? E.ACCES : E.NOENT);
+    if (!target || target.eacces || target.enoexec) return err(execErrno(target));
     const fdsnap = execDropCloexec(this.fds);
     if (this.inChild()) {
       // vfork protocol (see sys 'fork'): the guest is in the child branch, so this execve
@@ -7843,7 +10053,7 @@ class Process {
       for (let k = 0; k < (a4 & 0xffff); k++) spec.push([this.r32(a3 + k * 8), this.r32(a3 + k * 8 + 4)]);
     } catch (_) { return err(E.INVAL); }
     const target = await resolveExec(path, av, this.cwd.p, this.modKey, 0);
-    if (!target || target.eacces) return err(target ? E.ACCES : E.NOENT);
+    if (!target || target.eacces || target.enoexec) return err(execErrno(target));
     let childFds;
     try { childFds = spawnFdTable(this.fds, spec); }
     catch (e) { return err(e && e.badf ? E.BADF : E.INVAL); }
@@ -7892,6 +10102,7 @@ const lazyTarsBusy = new Map();     // moduleKey -> the companion mount in fligh
 // program needs (e.g. python.wasm -> pylib.tar.gz at /py). Returns whether the
 // key is (now) compiled. VFS keys are compiled at resolve time.
 async function ensureModule(key) {
+  modTouch(key);
   if (!key || key.startsWith('vfs:')) return !!modCache.has(key);
   if (!modCache.has(key)) {
     try {
@@ -7938,7 +10149,7 @@ function resolveExecKey(p, cwd, selfKey) {
     opfsFault(vp);
     const f = files.get(vp);
     if (f) {
-      const bytes = f.br !== undefined ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+      const bytes = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
       if (bytes[0] === 0 && bytes[1] === 0x61 && bytes[2] === 0x73 && bytes[3] === 0x6d) {
         // Keyed by content identity too: `cc` rewrites /root/hello and the next `./hello`
         // must run the NEW binary, not the cached compile of the old one.
@@ -7973,6 +10184,79 @@ function resolveExecKey(p, cwd, selfKey) {
   return key;
 }
 
+// ---- x86-64 programs (binfmt) ----
+// An x86-64 Linux ELF runs through Blink, the x86-64 emulator built as wasm, the way Linux's
+// binfmt_misc hands a foreign binary to qemu-user. The x86-64 root (Debian/Ubuntu files) sits
+// at X86_ROOT and Blink overlays it on "/", so the guest sees its own /usr/bin/python3 and libc
+// first and walios' files for everything else (/root, /tmp, the user's projects).
+// Blink is the VFS wasm at BLINK_PATH, or the manifest's "blink" when a host provides one.
+const X86_ROOT = '/opt/x86_64';
+const BLINK_PATH = '/usr/libexec/blink';
+// walios' own Python setup (PY_ENV) points at the wasm CPython's stdlib; an x86 python3 given
+// those dies "No module named 'encodings'" or loads wasm-only shims. Dropped for x86 guests
+// only when they are still walios' values, so a user's own PYTHONPATH reaches the guest.
+const X86_ENV_DROP = [
+  ['PYTHONHOME', (v) => v === '/py'],
+  ['PYTHONPATH', (v) => v.split(':').some((d) => d === '/py/Lib' || d.startsWith('/site-packages'))],
+];
+function x86Env(envp) {
+  const out = envp.filter((kv) => {
+    const i = kv.indexOf('='); const k = i < 0 ? kv : kv.slice(0, i);
+    const d = X86_ENV_DROP.find(([n]) => n === k);
+    return !(d && d[1](kv.slice(i + 1)));
+  });
+  if (!out.some((kv) => kv.startsWith('BLINK_OVERLAYS='))) out.push('BLINK_OVERLAYS=' + X86_ROOT + ':/');
+  return out;
+}
+// vfsFollow, except that an absolute link INSIDE the x86 root points into the root (Debian's
+// /usr/bin/x -> /etc/alternatives/x), as it does for the guest.
+function x86Follow(vp) {
+  for (let hop = 0; hop < 16; hop++) {
+    const inRoot = vp.startsWith(X86_ROOT + '/');
+    const segs = vp.split('/').filter(Boolean); let cur = '', moved = false;
+    for (let i = 0; i < segs.length; i++) {
+      cur += '/' + segs[i];
+      if (inOpfs(cur)) opfsFault(cur);
+      const f = files.get(cur);
+      if (f && f.sym !== undefined) {
+        const tgt = f.sym.startsWith('/') ? (inRoot ? X86_ROOT + f.sym : f.sym) : cur.slice(0, cur.lastIndexOf('/') + 1) + f.sym;
+        vp = norm(tgt + '/' + segs.slice(i + 1).join('/'), '/'); moved = true; break;
+      }
+    }
+    if (!moved) return vp;
+  }
+  return vp;
+}
+function blinkAvailable() {
+  if (manifest['blink']) return true;
+  opfsFault(BLINK_PATH);
+  return files.has(BLINK_PATH);
+}
+// p names an x86-64 ELF -> run Blink on it. `blink -0 PROG ARGV0 ARGS...` keeps the
+// program's own argv[0]. PROG is the path as the GUEST sees it (the x86 root stripped), so
+// python3 finds its prefix /usr and its stdlib in the root. null = not an x86-64 ELF.
+function x86ExecRewrite(p, argv, cwd) {
+  if (!p.includes('/')) return null;
+  const vp0 = p.startsWith('/') ? norm(p, '/') : norm(p, cwd);
+  const vp = x86Follow(vp0);
+  opfsFault(vp);
+  const f = files.get(vp);
+  if (!f || f.sym !== undefined || (f.data === undefined && f.br === undefined) || f.size < 64) return null;
+  const h = f.br !== undefined ? fileRead(f, 0, 20) : f.data.subarray(0, 20);
+  if (!(h[0] === 0x7f && h[1] === 0x45 && h[2] === 0x4c && h[3] === 0x46)) return null;
+  if (h[4] !== 2 || h[5] !== 1 || (h[18] | (h[19] << 8)) !== 62) {
+    return { enoexec: true, why: `${vp0}: not an x86-64 program (ELF class ${h[4]}, machine ${h[18] | (h[19] << 8)})` };
+  }
+  if (!((f.mode ?? 0o100755) & 0o111)) return { eacces: true };
+  if (!blinkAvailable()) return { enoexec: true, why: `${vp0}: x86-64 program, but the x86-64 emulator is not installed (${BLINK_PATH})` };
+  const gp = vp0.startsWith(X86_ROOT + '/') ? vp0.slice(X86_ROOT.length) : vp0;
+  // argv[0] as given, but a path into the root is the guest's path too (the shell passes the
+  // full path, and python3 derives sys.prefix from it).
+  let a0 = argv && argv.length ? String(argv[0]) : gp;
+  if (a0.startsWith(X86_ROOT + '/')) a0 = a0.slice(X86_ROOT.length);
+  return { path: manifest['blink'] ? 'blink' : BLINK_PATH, argv: ['blink', '-0', gp, a0, ...argv.slice(1)] };
+}
+
 // execve of a NON-wasm file: "#!" scripts run their interpreter with the script
 // path appended (what make/configure/libtool need); an executable file without a
 // shebang runs as a shell script (the kernel-ENOEXEC fallback shells implement).
@@ -7984,10 +10268,9 @@ function scriptExecRewrite(p, argv, cwd, given) {
   const name = given || vp;
   opfsFault(vp);
   const f = files.get(vp);
-  if (!f || f.sym !== undefined || f.data === undefined && f.br === undefined) return null;
-  const head = f.br !== undefined ? fileRead(f, 0, 256) : f.data.subarray(0, Math.min(256, f.size));
+  if (!f || f.sym !== undefined || !f.lzOut && f.data === undefined && f.br === undefined) return null;
+  const head = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, 256) : f.data.subarray(0, Math.min(256, f.size));
   if (head.length >= 4 && head[0] === 0 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d) return null; // wasm
-  if (head.includes(0)) return null; // binary data â€” not a script
   if (head.length >= 2 && head[0] === 0x23 && head[1] === 0x21) { // '#!'
     let nl = head.indexOf(0x0a); if (nl < 0) nl = head.length;
     const line = td.decode(head.subarray(2, nl)).trim();
@@ -7997,6 +10280,10 @@ function scriptExecRewrite(p, argv, cwd, given) {
     const arg = sp < 0 ? '' : line.slice(sp + 1).trim();
     return { path: interp, argv: [interp.split('/').pop(), ...(arg ? [arg] : []), name, ...argv.slice(1)] };
   }
+  // Not a script and not wasm: a binary this kernel cannot run (an ELF, say) is ENOEXEC, as on
+  // Linux. The NUL test comes AFTER the '#!' check: Linux runs any file that starts with '#!',
+  // whatever bytes follow (a git fsmonitor hook that prints a NUL was turned away here).
+  if (head.includes(0)) return { enoexec: true };
   if (f.mode & 0o111) return { path: '/bin/sh', argv: ['sh', name, ...argv.slice(1)] }; // ENOEXEC fallback
   return null;
 }
@@ -8057,17 +10344,19 @@ function vfsWasmKey(p, cwd) {
   const vp = vfsFollow(p.startsWith('/') ? norm(p, '/') : norm(p, cwd));
   opfsFault(vp);
   const f = files.get(vp);
-  if (!f || f.sym !== undefined || (f.data === undefined && f.br === undefined) || f.size < 8) return null;
-  const head = f.br !== undefined ? fileRead(f, 0, 4) : f.data.subarray(0, 4);
+  if (!f || f.sym !== undefined || (!f.lzOut && f.data === undefined && f.br === undefined) || f.size < 8) return null;
+  const head = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, 4) : f.data.subarray(0, 4);
   if (!(head[0] === 0 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d)) return null;
   if (!((f.mode ?? 0o100755) & 0o111)) return null;   // not executable: the EACCES path below
   const key = 'vfs:' + vp + '@' + f.size + ':' + Math.floor(f.mtimeMs || 0);
   if (!modCache.has(key)) {
-    try { compileGuest(key, (f.br !== undefined ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size)).slice()); }
+    try { compileGuest(key, ((f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size)).slice()); }
     catch (e) { post(`[host] ${vp}: not a loadable wasm program (${e.message || e}), running the built-in\n`, 2); return null; }
   }
   return key;
 }
+// resolveExec's refusals as an errno: null = ENOENT, {eacces} = EACCES, {enoexec} = ENOEXEC
+const execErrno = (t) => (!t ? E.NOENT : t.eacces ? E.ACCES : E.NOEXEC);
 async function resolveExec(p, argv, cwd, selfKey, depth) {
   let given = p;   // the name a "#!" interpreter receives: the path as execve got it (Linux)
   if (resolveModuleKey(p, selfKey)) {
@@ -8078,9 +10367,29 @@ async function resolveExec(p, argv, cwd, selfKey, depth) {
     const vp = vfsFollow(p.startsWith('/') ? norm(p, '/') : norm(p, cwd));
     if (vp !== (p.startsWith('/') ? norm(p, '/') : norm(p, cwd))) p = vp;
   }
+  // An x86-64 ELF at an explicit path runs through Blink even when its name is a manifest
+  // program's: /opt/x86_64/usr/bin/python3 is NOT walios' python3.
+  if ((depth || 0) < 4) {
+    const x = x86ExecRewrite(p, argv, cwd);
+    if (x && (x.eacces || x.enoexec)) { if (x.why) post(`[host] execve: ${x.why}\n`, 2); return x; }
+    if (x) {
+      const t = await resolveExec(x.path, x.argv, cwd, selfKey, (depth || 0) + 1);
+      if (t && !t.eacces && !t.enoexec) t.x86 = true;
+      return t;
+    }
+  }
   if (!resolveModuleKey(p, selfKey)) {
     const onPath = pathSearch(p, cwd);
     if (onPath) { p = onPath; given = onPath; }
+  }
+  if (!resolveModuleKey(p, selfKey) && p.includes('/') && (depth || 0) < 4) {
+    const x = x86ExecRewrite(p, argv, cwd);   // a bare name found on $PATH
+    if (x && (x.eacces || x.enoexec)) { if (x.why) post(`[host] execve: ${x.why}\n`, 2); return x; }
+    if (x) {
+      const t = await resolveExec(x.path, x.argv, cwd, selfKey, (depth || 0) + 1);
+      if (t && !t.eacces && !t.enoexec) t.x86 = true;
+      return t;
+    }
   }
   if (!resolveModuleKey(p, selfKey)) {
     // A file with no execute bit at all is EACCES, as on Linux -- it ran anyway (git's
@@ -8092,6 +10401,7 @@ async function resolveExec(p, argv, cwd, selfKey, depth) {
   }
   if (!resolveModuleKey(p, selfKey) && (depth || 0) < 4) {
     const sc = scriptExecRewrite(p, argv, cwd, given);
+    if (sc && sc.enoexec) return sc;
     if (sc) return resolveExec(sc.path, sc.argv, cwd, selfKey, (depth || 0) + 1);
   }
   let key = resolveExecKey(p, cwd, selfKey);
@@ -8136,426 +10446,11 @@ function spawnFdTable(parentFds, spec) {
   return out;
 }
 
-// ---- Python snapshots --------------------------------------------------------------------
-// python3 is slow to START here: booting the interpreter is ~0.4s, and importing the packages
-// people actually use costs seconds (prod binary, 2026-11-08: requests 2.6s, openpyxl 4.1s,
-// pandas 6-7s, the eight most used together 10-12s). A snapshot is a python3 that has already
-// imported them, copied at that moment. A later `python3 -c CODE`, `python3 SCRIPT` or
-// `python3 - <<EOF` whose source imports one of those packages starts as a copy of it.
-//
-// An accelerator only. Every run it does not cover starts cold, exactly as before: the
-// in-process (JSPI) engine, interpreter flags, -m, a program that imports none of the
-// packages, a layer not built yet, a different PYTHON*/package environment, a failed restore.
-//
-//   layers   the HOST names them (run message `pySnap`), smallest first, each a superset of
-//            the one before: e.g. office (requests, openpyxl, pypdf, docx, PIL, reportlab),
-//            then data (office + pandas, numpy). A run uses the smallest one covering its
-//            imports, so a docx script does not pay pandas' memory.
-//   build    the first run that needs a layer starts cold; when it exits the kernel asks the
-//            host for the layer ('py-snap-need'), and the host either hands over one another
-//            kernel built or lets this one build it ('py-snap-build'): a hidden python3
-//            (pySnapBuild, its own pid range, immune to killall/stopall) imports the layer and
-//            writes /dev/walios-snapshot. It runs while the model reads the result.
-//   capture  that write copies the process's memory (non-zero pages only) and the kernel's
-//            state for it (brk, mmap lists, signal dispositions, /dev/hostcall fds, the bundles
-//            mounted so far); the process's worker then sends what only it knows: its side
-//            modules (numpy, lxml, PIL, ...) with their memory/table/TLS bases and every
-//            function-table slot it filled (wali-proc-worker.js sendSnapLog).
-//   share    a finished snapshot goes to the host, which gives it to every kernel of the tab.
-//            Nothing is copied: the memory is a SharedArrayBuffer and the side modules are
-//            compiled modules. The host drops them when the tab's last kernel goes.
-//   restore  the bundles the snapshot had mounted are mounted here first; the worker re-links
-//            the side modules at their recorded bases, copies the memory in and runs the
-//            program through Python's C API (driveRestore, pyResumeCode). If anything before
-//            the program fails, the process starts cold instead and the layer is dropped.
-let pySnapCfg = null;              // { layers: [{ name, pkgs: ['pandas', 'PIL.Image', ...] }] }; null = off
-const pySnaps = new Map();         // layer -> ready snapshot (built here or handed over by the host)
-const pySnapCapture0 = new Map();  // pid -> snapshot being captured (waiting for its worker's 'snap-dl')
-const pySnapAsked = new Set();     // layers asked of the host, not answered yet
-const pySnapDead = new Set();      // layers that failed in this kernel: not asked for again
-let pySnapNextPid = 1 << 20;       // builders' pids: a run resets nextPid, and a builder outlives runs
-const mountedTars = new Map();     // url -> prefix: every bundle this kernel has unpacked
-// Top-level module names changed in Python's import roots by something other than python's own
-// bundles: a write, delete or rename by a program, or an `apk add`ed module (the farm has its
-// own requests, lxml, urllib3, ... that land over the bundle's). A snapshot holding one of
-// them would run the OLD code where a cold start imports the new: such runs start cold, and
-// this kernel builds no snapshot that holds one. (__pycache__ writes are Python's own.)
-const pyTouched = new Set();
-const PY_TREES = ['/site-packages/_shims/', '/site-packages/', '/py/Lib/', '/ext/'];
-function pyTreeTouch(p) {
-  if (typeof p !== 'string' || p.includes('/__pycache__/')) return;
-  for (const t of PY_TREES) if (p.startsWith(t)) {
-    const name = p.slice(t.length).split('/')[0].split('.')[0].split('-')[0];
-    if (name) pyTouched.add(name);
-    return;
-  }
-}
-// Environment a package may read AT IMPORT (so a snapshot made under other values would
-// behave differently from a cold start): it must be the same as the builder's, or start cold.
-const PY_SNAP_ENV = (k) => /^(PYTHON|SANDPIE_LAZY_PKGS$|SANDPIE_HOST_RPC$|SANDPIE_ASYNCIO$|NUMPY|NPY_|OMP_|OPENBLAS|MKL_|PANDAS|MPL|MATPLOTLIB|SSL_|REQUESTS_|CURL_CA|LANG$|LC_)/.test(k);
-// What the builder's environment keeps. Never secrets or the session token: the snapshot's
-// memory is shared by every conversation of the tab.
-const PY_SNAP_BUILD_ENV = (k) => PY_SNAP_ENV(k) || /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|NO_COLOR|CONFIG_SITE|TMPDIR|TZ)$/.test(k);
-const envMap = (env) => { const o = {}; for (const kv of env || []) { const i = kv.indexOf('='); if (i > 0) o[kv.slice(0, i)] = kv.slice(i + 1); } return o; };
-const pyEngine = () => (INPROC ? 'inproc' : 'worker');
-const pyIsPython = (key) => !!(pySnapCfg && key && (key === manifest.python3 || key === manifest.python));
-const pySnapDebug = (P) => STRACE || (P && (P.env || []).includes('WALIOS_SNAPSHOT_DEBUG=1'));
-const topOf = (n) => String(n).split('.')[0];
-// What a layer offers: what it asks for, plus the non-stdlib modules its snapshot turned out
-// to hold (lxml under docx, dateutil under pandas, ...).
-const pyLayerOffer = (L) => { const s = pySnaps.get(L.name); return new Set([...L.pkgs.map(topOf), ...(s ? s.mods : [])]); };
-
-// Top-level modules a program imports, read from its source. A heuristic, and allowed to be:
-// a name it misses only costs the speed-up, an extra one only picks a bigger layer.
-function pyImportsOf(src) {
-  const out = new Set();
-  const re = /^[ \t]*(?:from[ \t]+([A-Za-z_]\w*)[\w.]*[ \t]+import\b|import[ \t]+([^\n#]+))/gm;
-  for (const m of String(src).replace(/;/g, '\n').matchAll(re)) {
-    if (m[1]) { out.add(m[1]); continue; }
-    for (const part of m[2].split(',')) { const n = part.trim().split(/[\s.]/)[0]; if (/^[A-Za-z_]\w*$/.test(n)) out.add(n); }
-  }
-  return out;
-}
-// The source of `python3 SCRIPT` (its first 512KB is plenty to see the imports).
-function pyReadScript(P, path) {
-  const vp = path.startsWith('/') ? norm(path, '/') : norm(path, P.cwd.p);
-  opfsFault(vp);
-  const f = files.get(vp);
-  if (!f || f.sym !== undefined || (f.data === undefined && f.br === undefined)) return null;
-  const n = Math.min(f.size, 512 << 10);
-  const b = f.br !== undefined ? fileRead(f, 0, n) : f.data.subarray(0, n);
-  return td.decode(b);
-}
-// The source of `python3 -` / `python3 <<EOF`: what is in the stdin pipe, without taking it.
-// A here-document is written by the shell before (or right as) python starts, so wait a moment
-// for the writer to finish; a pipe from a long-running producer just gets what is there.
-async function pyPeekStdin(P) {
-  const h = P.fds.get(0);
-  if (!h || !h.fifo || h.end !== 'r') return null;
-  for (let i = 0; i < 60 && h.fifo.writers > 0; i++) await new Promise((r) => setTimeout(r, 5));
-  let n = 0; for (const c of h.fifo.chunks) n += c.length;
-  const all = new Uint8Array(n); let o = 0;
-  for (const c of h.fifo.chunks) { all.set(c, o); o += c.length; }
-  return td.decode(all);
-}
-
-// A synchronous VFS step that may need the file bridge: in the in-process engine a bridge call
-// that has to wait throws NeedAsync instead; wait for it and run the step again (as the
-// syscalls do).
-async function pySync(fn) {
-  for (;;) { try { return fn(); } catch (e) { if (!(e instanceof NeedAsync)) throw e; await e.promise; } }
-}
-// Which snapshot this process should start from, or null (= cold). Async: it may read the
-// script, peek stdin and mount the bundles the snapshot needs.
-async function pySnapPick(P) { if (STATELESS) return null;   // stateless: python always starts cold
-  if (!pySnapCfg || P.pySnapLayer || !pyIsPython(P.modKey)) return null;
-  const e = envMap(P.env);
-  if (e.WALIOS_NO_SNAPSHOT) return null;
-  const a = P.argv || [];
-  let src = null, mode = '';
-  if (a[1] === '-c' && a.length >= 3) { mode = 'c'; src = a[2]; }
-  else if (a[1] === '-' || (a.length === 1 && P.fds.get(0) && P.fds.get(0).fifo)) { mode = 'stdin'; src = await pyPeekStdin(P); }
-  else if (a[1] && !a[1].startsWith('-')) { mode = 'script'; src = await pySync(() => pyReadScript(P, a[1])); }
-  if (src === null) return null;
-  const layers = pySnapCfg.layers;
-  const want = pyImportsOf(src);
-  const offers = layers.map(pyLayerOffer);
-  const need = [...want].filter((n) => offers.some((o) => o.has(n)));
-  // A program that imports none of them: only a layer meant for any program ('any', the
-  // stdlib one) -- a big layer would cost it memory for nothing.
-  if (!need.length && !layers[0].any) return null;
-  // The smallest layer that has everything needed (else the biggest), and the smallest READY
-  // one from there up -- a bigger layer holds everything a smaller one does.
-  let target = need.length ? layers.findIndex((L, i) => need.every((n) => offers[i].has(n))) : 0;
-  if (target < 0) target = layers.length - 1;
-  const top = need.length ? layers.length : 1;
-  const envOk = (s) => { for (const k of new Set([...Object.keys(e), ...Object.keys(s.env)])) if (PY_SNAP_ENV(k) && e[k] !== s.env[k]) return false; return true; };
-  let snap = null;
-  let at = -1, other = false;
-  for (let i = target; i < top && !snap; i++) {
-    const s = pySnaps.get(layers[i].name);
-    if (s && s.modKey === P.modKey && s.engine === pyEngine() && envOk(s)) { snap = s; at = i; } else if (s) other = true;
-  }
-  if (snap) {
-    const changed = (snap.loaded || snap.mods).filter((n) => pyTouched.has(n));
-    if (changed.length) { if (pySnapDebug(P)) post(`[snapshot] cold: changed here since the snapshot: ${changed.join(', ')}\n`, 2); return null; }
-  }
-  // A file next to the program (or in the current directory, for -c and stdin) that has the
-  // name of a module the snapshot holds would be imported INSTEAD of it by a cold start.
-  if (snap) {
-    let dir = P.cwd.p;
-    if (mode === 'script') { const vp = a[1].startsWith('/') ? norm(a[1], '/') : norm(a[1], P.cwd.p); dir = vp.slice(0, vp.lastIndexOf('/')) || '/'; }
-    for (const n of (snap.loaded || snap.mods)) {
-      const base = (dir === '/' ? '' : dir) + '/' + n;
-      await pySync(() => { opfsFault(base + '.py'); opfsFault(base); });
-      if (files.has(base + '.py') || dirs.has(base)) {
-        if (pySnapDebug(P)) post(`[snapshot] cold: ${base} would shadow the snapshot's ${n}\n`, 2);
-        return null;
-      }
-    }
-  }
-  // The layer this run should have had is asked for when the run exits (runInWorker) --
-  // also when a bigger one served it, so the next such run costs less memory.
-  if (at !== target && !(other && !snap)) P.pySnapWant = { layer: layers[target], modKey: P.modKey, env: P.env };
-  if (!snap) {
-    if (pySnapDebug(P)) post(`[snapshot] cold: no '${layers[target].name}' snapshot yet (imports ${need.join(', ') || 'nothing heavy'})\n`, 2);
-    return null;
-  }
-  // The bundles it was built with (numpy, docs, ...) must be here too: the restored Python
-  // already believes they are mounted, and its packages read more of their files later.
-  const t0 = performance.now();
-  for (const [url, prefix] of snap.tars) if (!mountedTars.has(url)) {
-    try { await loadTar(url, prefix); } catch (err) { if (pySnapDebug(P)) post(`[snapshot] cold: bundle ${url}: ${err.message || err}\n`, 2); return null; }
-  }
-  return { snap, mode, mountMs: performance.now() - t0 };
-}
-
-// A run needed a layer nobody has: ask the host (once). It answers with a snapshot another
-// kernel built, or tells this kernel to build it.
-function pySnapWant(w) { if (STATELESS) return;   // stateless: never ask the host for a layer
-  const L = w.layer;
-  if (!pySnapCfg || pySnapDead.has(L.name) || pySnapAsked.has(L.name)) return;
-  pySnapAsked.add(L.name);
-  pySnapCfg.want = pySnapCfg.want || new Map();
-  pySnapCfg.want.set(L.name, w);
-  self.postMessage({ t: 'py-snap-need', layer: L.name, local: INPROC || undefined });   // (in-process: this kernel's own copy)
-}
-function pySnapBuild(name) { if (STATELESS) { self.postMessage({ t: 'py-snap-failed', layer: name, why: 'stateless device' }); return; }
-  const w = pySnapCfg && pySnapCfg.want && pySnapCfg.want.get(name);
-  if (!w) { self.postMessage({ t: 'py-snap-failed', layer: name, why: 'nothing to build from' }); return; }
-  const L = w.layer;
-  const code = [
-    'import os, sys, json, gc',
-    "base = {m.split('.')[0] for m in sys.modules}",
-    'ok = []',
-    'for n in ' + JSON.stringify(L.pkgs) + ':',
-    '    try:',
-    '        __import__(n)',
-    '        ok.append(n)',
-    '    except Exception:',
-    '        pass',
-    "loaded = sorted({m.split('.')[0] for m in sys.modules} - base)",
-    "mods = sorted(set(loaded) - set(sys.stdlib_module_names))",
-    // Only what the shipped bundles provide: a package installed in THIS conversation (pip,
-    // apk) is not in the other conversations the snapshot is shared with.
-    "home = ('/py/', '/ext/', '/site-packages/')",
-    "own = [n for n, m in list(sys.modules.items()) if getattr(m, '__file__', None) and not m.__file__.startswith(home)]",
-    'if own:',
-    "    sys.exit('not from the bundles: ' + ', '.join(own[:5]))",
-    // Everything imported so far lives as long as the process: keep the cyclic GC of every
-    // restored run from walking it again and again.
-    'gc.collect()',
-    'gc.freeze()',
-    "fd = os.open('/dev/walios-snapshot', os.O_WRONLY)",
-    'try:',
-    '    os.write(fd, json.dumps({"layer": ' + JSON.stringify(L.name) + ', "mods": mods, "loaded": loaded, "ok": ok}).encode())',
-    'finally:',
-    '    os.close(fd)',
-  ].join('\n');
-  const env = (w.env || []).filter((kv) => PY_SNAP_BUILD_ENV(kv.slice(0, kv.indexOf('='))));
-  const fds = new Map([[0, { devnull: true }], [1, { devnull: true }], [2, { devnull: true }]]);
-  const P = new Process(w.modKey, ['python3', '-c', code], env, fds, '/tmp');
-  procs.delete(P.pid); P.pid = pySnapNextPid++; P.pgid = P.sid = P.pid; P.ppid = 0; procs.set(P.pid, P);
-  P.pySnapLayer = L.name; P.daemon = true;
-  const t0 = P.pySnapT0 = performance.now();
-  P.run().then((rc) => setTimeout(() => {   // (its worker's 'snap-dl' may still be on the way)
-    if (pySnaps.has(L.name) && pySnaps.get(L.name).builtBy === P.pid) return;
-    pySnapCapture0.delete(P.pid);
-    pySnapDead.add(L.name);
-    self.postMessage({ t: 'py-snap-failed', layer: L.name, why: 'builder exited ' + rc + ' after ' + Math.round(performance.now() - t0) + 'ms without a snapshot' });
-  }, 1000), (err) => {
-    pySnapDead.add(L.name);
-    self.postMessage({ t: 'py-snap-failed', layer: L.name, why: String((err && err.message) || err) });
-  });
-}
-// The host handed over a snapshot (built by another kernel of the tab, or by this one).
-function pySnapAccept(s) {
-  if (!s || !s.layer) return;
-  pySnaps.set(s.layer, s);
-  pySnapAsked.delete(s.layer);
-}
-
-// The bundles a snapshot needs mounted: python's own (stdlib, extras) and the lazy package
-// bundles it pulled in -- never anything else this kernel unpacked (a conversation's saved VM
-// state, apk packages): those belong to this conversation, not to the tab.
-function pyBundlesMounted(S) {
-  const ok = new Set((lazyTars[S.modKey] || []).map((x) => x[0]));
-  try { for (const v of Object.values(JSON.parse(envMap(S.env).SANDPIE_LAZY_PKGS || '{}'))) if (Array.isArray(v)) ok.add(v[0]); } catch (_) {}
-  return [...mountedTars].filter(([u]) => ok.has(u));
-}
-// A builder wrote /dev/walios-snapshot. Returns '' or why it was refused.
-function pySnapCapture(S, fd, payload) { if (STATELESS) return 'stateless device: snapshots off';
-  if (!S.pySnapLayer) return 'only a snapshot builder can write here';
-  if (!INPROC && (!S.procWorker || !S._ctl)) return 'no process worker';
-  if (S._threads && S._threads.length) return 'the process has threads';
-  let info; try { info = JSON.parse(payload); } catch (_) { return 'bad request'; }
-  { const mine = (info.loaded || []).filter((n) => pyTouched.has(n)); if (mine.length) return 'changed in this kernel: ' + mine.join(', '); }
-  // /dev/hostcall channels (sitecustomize's bundle mounts) are re-created at the same numbers
-  // in each restored process; any other open file would be a dangling handle in the copy.
-  const hostcallFds = [], extra = [];
-  for (const [k, h] of S.fds) { if (k <= 2 || k === fd) continue; if (h && h.hostcall) hostcallFds.push(k); else extra.push(k); }
-  if (extra.length) return 'open files: fds ' + extra.join(',');
-  S.refresh();
-  const t0 = performance.now();
-  const len = S.memory.buffer.byteLength;
-  const src = new Uint8Array(S.memory.buffer, 0, len);
-  const mem = INPROC ? new ArrayBuffer(len) : new SharedArrayBuffer(len);
-  const dst = new Uint8Array(mem);
-  // Only non-zero pages are copied, and only they are copied back on restore: a fresh
-  // process's memory is already zero there (the parts instantiation writes are handled in
-  // driveRestore).
-  const ranges = [];
-  const w64 = new BigUint64Array(S.memory.buffer, 0, len >> 3);
-  const P8 = PAGE >> 3;
-  for (let pg = 0, npg = Math.ceil(len / PAGE); pg < npg; pg++) {
-    let nz = false;
-    for (let i = pg * P8, e = Math.min((pg + 1) * P8, w64.length); i < e; i++) if (w64[i] !== 0n) { nz = true; break; }
-    if (!nz) continue;
-    const a = pg * PAGE, b = Math.min(a + PAGE, len);
-    const last = ranges[ranges.length - 1];
-    if (last && last[1] === a) last[1] = b; else ranges.push([a, b]);
-  }
-  for (const [a, b] of ranges) dst.set(src.subarray(a, b), a);
-  const kept = ranges.reduce((t, [a, b]) => t + b - a, 0);
-  pySnapCapture0.set(S.pid, {
-    layer: S.pySnapLayer, engine: pyEngine(), modKey: S.modKey, builtBy: S.pid, mem, len, ranges, mods: info.mods || [], loaded: info.loaded || [],
-    env: envMap(S.env), hostcallFds, tars: pyBundlesMounted(S),
-    k: { heapBrk: S.heapBrk, mmapFree: S.mmapFree.map((x) => ({ ...x })), mmapLive: [...S.mmapLive],
-         sig: [...S.sig.handlers].map(([s, h]) => [s, { ...h }]) },
-    stat: { captureMs: Math.round(performance.now() - t0), buildMs: Math.round(performance.now() - (S.pySnapT0 || t0)), bytes: len, kept },
-  });
-  // The side modules and table slots: in-process they are right here; a process worker sends
-  // its own after this reply (wali-proc-worker.js KSNAP).
-  if (INPROC) {
-    const table = S.inst.exports.__indirect_function_table;
-    pySnapLoaderLog(S, { unsafe: S.snapUnsafe || '', dl: (S.dlRecs || []).slice(), table: [...(S.tableLog || new Map())], tableLen: table ? table.length : 0 });
-  } else Atomics.store(new Int32Array(S._ctl), 8, 1);
-  return '';
-}
-// The builder's worker sent its side modules and table slots ('snap-dl'): the snapshot is whole.
-function pySnapLoaderLog(P, m) {
-  const s = pySnapCapture0.get(P.pid);
-  if (!s) return;
-  pySnapCapture0.delete(P.pid);
-  if (m.unsafe) { pySnapDead.add(s.layer); self.postMessage({ t: 'py-snap-failed', layer: s.layer, why: m.unsafe }); return; }
-  Object.assign(s, { dl: m.dl, table: m.table, tableLen: m.tableLen, at: Date.now() });
-  s.stat.sideModules = m.dl.length; s.stat.tableSlots = m.table.length;
-  pySnaps.set(s.layer, s);
-  pySnapAsked.delete(s.layer);
-  // In-process snapshots stay in this kernel: without SharedArrayBuffer, handing one to the
-  // host (and on to other kernels) would COPY it each time. The host only learns it is built.
-  if (s.engine === 'inproc') self.postMessage({ t: 'py-snap-ready', layer: s.layer, local: true });
-  else self.postMessage({ t: 'py-snap-ready', snap: s });
-}
-
-// Run by PyRun_SimpleString in the restored interpreter: make it THIS process (environment,
-// argv, fresh random state, timezone, stdio buffering, import caches, a new __main__) and run
-// the program the way `python3 -c` / `python3 SCRIPT` / `python3 -` would, ending in sys.exit
-// so Python finalizes and exits normally.
-function pyResumeCode(argv, env) {
-  const body = `
-def _walios_resume(argv, env):
-    import os, sys, types, builtins, importlib
-    for k in list(os.environ):
-        if k not in env:
-            del os.environ[k]
-    for k, v in env.items():
-        if os.environ.get(k) != v:
-            os.environ[k] = v
-    sys.orig_argv = list(argv)
-    import random
-    random.seed()
-    np = sys.modules.get('numpy')
-    if np is not None:
-        try:
-            np.random.seed()
-        except Exception:
-            pass
-    import time
-    try:
-        time.tzset()
-    except Exception:
-        pass
-    unbuf = bool(os.environ.get('PYTHONUNBUFFERED'))
-    for f in (sys.stdout, sys.stderr):
-        try:
-            f.reconfigure(line_buffering=(f is sys.stderr) or f.isatty(), write_through=unbuf)
-        except Exception:
-            pass
-    # Relative sys.path entries ('' = the current directory) were resolved to the builder's
-    # directory when their finders were made: drop them so they are made again here.
-    for k in list(sys.path_importer_cache):
-        if not k or not os.path.isabs(k):
-            del sys.path_importer_cache[k]
-    # site-packages directories that appeared after the snapshot was made (apk add, pip
-    # install): a cold start's site.py would have put them on sys.path, .pth files included.
-    try:
-        import site
-        dirs = list(site.getsitepackages())
-        if site.ENABLE_USER_SITE:
-            dirs.insert(0, site.getusersitepackages())
-        for d in dirs:
-            if d not in sys.path and os.path.isdir(d):
-                site.addsitedir(d)
-        # A cold start's sitecustomize runs AFTER site.py added those, so what it appends
-        # (/usr/lib/sandpie, the app's own modules) comes last there too.
-        if '/usr/lib/sandpie' in sys.path:
-            sys.path.remove('/usr/lib/sandpie')
-            sys.path.append('/usr/lib/sandpie')
-    except Exception:
-        pass
-    importlib.invalidate_caches()
-    main = types.ModuleType('__main__')
-    main.__builtins__ = builtins
-    if len(argv) == 1 or argv[1] == '-':
-        sys.argv = list(argv[1:]) or ['']
-        src, fname = sys.stdin.buffer.read(), '<stdin>'
-    elif argv[1] == '-c':
-        sys.argv = ['-c'] + list(argv[3:])
-        src, fname = argv[2], '<string>'
-    else:
-        path = argv[1]
-        sys.argv = list(argv[1:])
-        sys.path[0] = os.path.dirname(os.path.realpath(path))
-        with open(path, 'rb') as fh:
-            src = fh.read()
-        fname = os.path.abspath(path)
-        main.__file__ = fname
-        main.__cached__ = None
-    sys.modules['__main__'] = main
-    import linecache
-    linecache.clearcache()
-    code = None
-    try:
-        code = compile(src, fname, 'exec')
-        # python3 -c shows its source in tracebacks (keyed by the code object, which is
-        # how CPython registers it: warnings, which look up by file name, do not see it).
-        if fname == '<string>':
-            reg = getattr(linecache, '_register_code', None)
-            if reg is not None:
-                reg(code, src, fname)
-            else:
-                linecache.cache[fname] = (len(src), None, src.splitlines(True), fname)
-        exec(code, main.__dict__)
-    except SystemExit:
-        raise
-    except BaseException as e:
-        import traceback
-        tb = e.__traceback__
-        while tb is not None and tb.tb_frame.f_code is not code:
-            tb = tb.tb_next
-        traceback.print_exception(type(e), e, tb)
-        sys.exit(130 if isinstance(e, KeyboardInterrupt) else 1)
-    sys.exit(0)
-`;
-  return 'exec(compile(' + JSON.stringify(body) + ", '<walios-resume>', 'exec'))\n"
-    + '_walios_resume(__import__("json").loads(' + JSON.stringify(JSON.stringify(argv)) + '), __import__("json").loads(' + JSON.stringify(JSON.stringify(envMap(env))) + '))\n';
-}
-
 // Start a resolved program as a process on its own worker. `asPid` is the pid of the
 // image it replaces -- execve keeps pid, pgid and ppid -- otherwise it gets a fresh one.
 // Returns a promise of the exit code (null = could not start).
 function startProcess(target, envp, fdTable, cwd, cred, asPid, umask) {
+  if (target.x86) envp = x86Env(envp || []);
   const proc = new Process(target.key, target.argv, envp, fdTable, cwd);
   if (umask !== undefined) proc.umask = umask;
   if (STRACE) stracePost(`[strace ${asPid || proc.pid}] exec ${target.key} ${JSON.stringify(target.argv.slice(0, 8))}\n`, 2);
@@ -8577,7 +10472,7 @@ function startProcess(target, envp, fdTable, cwd, cred, asPid, umask) {
 
 async function runProgramInWorker(p, argv, envp, fdTable, cwd, selfKey, cred, asPid) {
   const target = await resolveExec(p, argv, cwd, selfKey, 0);
-  if (!target || target.eacces) return null;
+  if (!target || target.eacces || target.enoexec) return null;
   return await startProcess(target, envp, fdTable, cwd, cred, asPid);
 }
 
@@ -8606,11 +10501,6 @@ self.onmessage = async (ev) => {
   // a host call may have written files under /root (dbx get, soffice, look's renders): re-read
   // listings from now on, or the very next command misses them for OPFS_LIST_TTL (2026-11-10)
   if (m.t === 'hostcall-reply') { opfsEpoch = Date.now(); hostcallReply(m.id, m.reply); return; }
-  // Python snapshots (see pySnapPick): one built by another kernel of the tab, the go-ahead
-  // to build one here, or the host dropping one.
-  if (m.t === 'py-snap') { pySnapAccept(m.snap); return; }
-  if (m.t === 'py-snap-build') { if (pySnapCfg) pySnapBuild(m.layer); else self.postMessage({ t: 'py-snap-failed', layer: m.layer, why: 'snapshots are off here' }); return; }
-  if (m.t === 'py-snap-drop') { pySnaps.delete(m.layer); return; }   // the host answered a /dev/hostcall request
   if (m.t === 'vm-snapshot') { if (STATELESS) { self.postMessage({ t: 'vm-snapshot', id: m.id, files: 0, skipped: 0, bytes: 0, pkgs: [] }); return; }   // stateless: reply empty - the host then DELETES the stored entry (see _waliosVmSave)   // per-conversation VM state; see vmSnapshot
     let r;
     try { r = vmSnapshot(m.roots || ['/tmp', '/usr/local', '/opt'], m.max || (128 << 20)); }
@@ -8619,7 +10509,7 @@ self.onmessage = async (ev) => {
     self.postMessage(Object.assign({ t: 'vm-snapshot', id: m.id }, r), r.buf ? [r.buf.buffer] : []);
     return; }
   if (m.t === 'mount-tar') {   // lazy package bundle, requested by the guest on an import miss
-    loadTar(m.url, m.prefix, pyTreeTouch).then(() => self.postMessage({ t: 'tar-mounted', url: m.url, ok: true }),
+    loadTar(m.url, m.prefix).then(() => self.postMessage({ t: 'tar-mounted', url: m.url, ok: true }),
                                   (e) => self.postMessage({ t: 'tar-mounted', url: m.url, ok: false, err: String(e && e.message || e) }));
     return; }
   // Which loopback ports have a guest server listening (the X display pane asks before it
@@ -8648,7 +10538,7 @@ self.onmessage = async (ev) => {
     // had already done, every time. groupExit() is the same teardown exit_group uses, so a
     // parked wait4 or a blocked read is released rather than left hanging.
     // 137 = 128 + SIGKILL, what a shell reports for a killed job.
-    for (const P of [...procs.values()]) { if (isDaemon(P)) continue; try { P.groupExit(137); } catch (_) {} }   // (a snapshot builder is the kernel's, not the run's)
+    for (const P of [...procs.values()]) { if (isDaemon(P)) continue; try { P.groupExit(137); } catch (_) {} }
     self.postMessage({ t: 'killed-all' });
     return; }
   // SUSPEND / RESUME. killall preserves the FILESYSTEM but destroys the RUN: a ./configure
@@ -8691,12 +10581,22 @@ self.onmessage = async (ev) => {
   if (m.t === 'stdin-eof') { stdinEOF = true; const w = stdinWaiters; stdinWaiters = []; for (const f of w) f(); return; }
   if (m.t === 'dumpfile') { try { const p = norm(m.path, '/'); const f = files.get(p);
     if (!f) { self.postMessage({ t: 'dumpfile', path: m.path, b64: null }); return; }
-    const bytes = f.br !== undefined ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+    const bytes = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
     let s = ''; for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
     self.postMessage({ t: 'dumpfile', path: m.path, b64: btoa(s) }); } catch (e) { self.postMessage({ t: 'dumpfile', path: m.path, b64: null, err: String(e) }); } return; }
   if (m.t === 'readfile') { try { const p = norm(m.path, '/'); const f = files.get(p); const isdir = dirs.has(p);
     const kids = isdir ? [...dirs.get(p)].slice(0, 12) : null;
     self.postMessage({ t: 'readfile', path: m.path, size: f ? f.size : -1, isdir, kids }); } catch (e) { self.postMessage({ t: 'readfile', path: m.path, size: -2 }); } return; }
+  if (m.t === 'fsop') { dskFsop(m); return; }
+  // The host is about to read what a run wrote, or has just written into the image itself (a
+  // host op called from inside the run: dbx get, soffice, ...): one pass now, so each side sees
+  // the other's files before the run goes on -- as the OPFS bridge's files were seen at once.
+  if (m.t === 'disk-sync') {
+    const done = () => { try { self.postMessage({ t: 'disk-synced', id: m.id }); } catch (_) {} };
+    if (!dsk || dsk.dead) { done(); return; }
+    dskSync('host', 'always').then(done, done);
+    return;
+  }
   if (m.t !== 'run') return;
   try {
     const boot0 = performance.now();
@@ -8708,7 +10608,6 @@ self.onmessage = async (ev) => {
     STRACE = !!m.strace;
     opfsEpoch = Date.now();   // listings from earlier runs are refreshed on first use (see opfsLoadDir)
     if (m.engine === 'inproc') INPROC = true;
-    pySnapCfg = (m.pySnap && Array.isArray(m.pySnap.layers) && m.pySnap.layers.length) ? { layers: m.pySnap.layers, want: pySnapCfg && pySnapCfg.want } : null;
     if (INPROC && !INPROC_AVAILABLE) throw new Error('this browser has neither SharedArrayBuffer (cross-origin isolation) nor JSPI (WebAssembly.Suspending); walios cannot run here');
     if (INPROC) post(`[host] engine: in-process (JSPI${typeof SharedArrayBuffer === 'function' ? ', forced' : ', no SharedArrayBuffer'})\n`, 2);
     artFallback = m.artFallback || {};   // CDN url -> this server's copy (see fetchArt); before the first tar
@@ -8734,7 +10633,7 @@ self.onmessage = async (ev) => {
     _bootTars.forEach(([url, prefix], i) => {
       const b = _bootBytes[i];
       if (b instanceof Error) { post(`[host] bundle ${url} failed: ${b.message || b}\n`, 2); if (!_bootErr) _bootErr = b; return; }
-      installTar(b, prefix); mountedTars.set(url, prefix);
+      installTar(b, prefix);
     });
     if (_bootErr) throw _bootErr;
     for (const [url, prefix] of _bootBlobs) {
@@ -8745,6 +10644,7 @@ self.onmessage = async (ev) => {
       }
     }
 
+    if (m.disk && m.opfs && norm(m.opfs, '/') === norm(m.disk, '/')) m.opfs = null;   // the bridge never goes on top of the disk image (a host's default opfs: '/root')
     if (m.opfs) {
       opfsMount = norm(m.opfs, '/'); mkdirp(opfsMount); mountSetOpfs(opfsMount);
       // Hidden directories of the mount (m.opfsHidden, e.g. ['.mnt']: the desktop's whole-PC view,
@@ -8755,6 +10655,23 @@ self.onmessage = async (ev) => {
         if (hp !== opfsMount + '/' && !dirs.has(hp)) { dirs.set(hp, new Set()); dirTouch(hp); }
       }
       post((opfsSab || opfsPort) ? `[host] OPFS lazily mounted at ${opfsMount}${opfsPort ? ' (message bridge)' : ''}\n` : `[host] OPFS requested but no opfs bridge; ${opfsMount} is RAM-only\n`, 2);
+    }
+    if (m.diskFailReload) self.__dskFailReload = m.diskFailReload | 0;   // tests: the next reload throws after this many records (a read failing midway)
+    if (m.diskVerify) { self.__dskVerify = true; if (dsk) dsk.verify = true; }   // tests: scan every pass, count changes the mutation count missed
+    if (m.disk) { if (!dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate, as: m.diskAs, cache: m.diskCache, share: m.diskShare, blob: m.diskBlob }); else await dskSync('run-start'); }   // /root in a disk image
+    if (m.disk && dsk && dsk.dead) {   // never a RAM-only /root that silently loses what is written
+      if (!dsk.legacy && await dskLegacyNow(dsk.store)) dsk.legacy = true;
+      try { self.postMessage({ t: 'disk-gone', legacy: !!dsk.legacy }); } catch (_) {}
+      throw new Error(dsk.legacy ? 'ESTALE: the workspace was moved back to plain OPFS in another tab: reload this tab' : 'EIO: the disk image (/root) could not be opened: reload this tab');
+    }
+    // Bind mounts the host asks for (m.binds: [[source, target], ...]), as `mount --bind` makes
+    // them (the guest's busybox has no mount applet): the home's ~/.ssh and caches kept out of an
+    // rclone /root (sandpie-worker.js _waliosCloudPrefix). Once per kernel; both ends are made.
+    for (const b of (Array.isArray(m.binds) ? m.binds : [])) {
+      const sp = norm(String(b && b[0] || ''), '/'), tp = norm(String(b && b[1] || ''), '/');
+      if (sp === '/' || tp === '/' || underPath(sp, tp) || underPath(tp, sp) || mountTab.some((x) => x.path === tp)) continue;
+      mkdirp(sp); mkdirp(tp);
+      mountAdd({ path: tp, type: 'bind', src: sp, source: sp, fstype: (mountOf(sp) || {}).fstype || 'none', opts: 'rw' });
     }
     manifest = m.manifest || {};
     if (m.autostart) autostartSet(m.autostart);   // servers started on their first client (the X display)
@@ -8803,7 +10720,7 @@ self.onmessage = async (ev) => {
       const vp = norm(m.vfsMain, '/'); const f = files.get(vp);
       if (!f) throw new Error('vfsMain not found: ' + vp);
       rootKey = 'vfs:' + vp;
-      const bytes = f.br !== undefined ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+      const bytes = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
       if (!modCache.has(rootKey)) compileGuest(rootKey, bytes.slice());
     }
     let rootFds;
@@ -8832,6 +10749,7 @@ self.onmessage = async (ev) => {
     let tickAt = performance.now();
     const statsTimer = setInterval(() => {
       const now = performance.now(), lag = Math.max(0, now - tickAt - 1000); tickAt = now;
+      if (dsk && (dsk.tick = (dsk.tick | 0) + 1) % (DSK_TICK_MS / 1000) === 0) dskSync('tick');
       try { self.postMessage(Object.assign(statsSnapshot(t0), { lag: Math.round(lag) })); } catch (_) {}
     }, 1000);
     let code;
@@ -8843,6 +10761,7 @@ self.onmessage = async (ev) => {
     }
     if (opfsBr) { try { opfsBr.call(OFS.RELEASE, 0, 0, 0, null); } catch {}
       for (const f of files.values()) { if (f.brRel) { clearTimeout(f.brRel); f.brRel = 0; } if (f.brId) f.brId = 0; } }
+    if (dsk) await dskSync('run-end');
     straceFlush();
     self.postMessage({ t: 'exit', code: exitCodeOf(code), ms: performance.now() - t0, syscalls: syscallTotal, procs: procCount });
   } catch (e) {
