@@ -482,11 +482,11 @@ function vmSnapshot(roots, max) {
   return { buf, files: nfiles, skipped, bytes };
 }
 // ---- lazy OPFS mount (the riscv-vm ?p9lazy model): a sibling opfs-worker
-// (spawned by the page, SAB set via the 'opfs-sab' message) owns every OPFS
+// (spawned by the page, wired via the 'opfs-port' message) owns every OPFS
 // handle. We fault a directory's LISTING in on first touch of any path under
 // it, and open a per-file handle only when the file is actually read/written â€”
 // so mount cost is O(1) and untouched files hold no exclusive locks. ----
-let opfsSab = null, opfsMount = null, opfsBr = null, opfsDead = false;   // opfsDead: the bridge never answered; every op is EIO
+let opfsMount = null, opfsBr = null, opfsDead = false;   // opfsDead: the bridge never answered; every op is EIO
 const opfsListWarned = new Set();   // directories whose failed listing was already reported (a failure is retried, the warning is not)
 // dir -> when its OPFS listing was last merged into the VFS. A listing used to be taken
 // ONCE per kernel lifetime, and a kernel lives across runs (the tool reuses it) or for a
@@ -532,14 +532,17 @@ function protectedDelete(S, p) {
   return true;
 }
 const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20, SETOWNER: 21, APPEND: 22 };
-// ---- bridges without SharedArrayBuffer (in-process engine) ----
-// The OPFS and WISP workers answer over a MessagePort here (sandpie-worker.js wires
-// one when the page has no SAB; the 'opfs-port' / 'wisp-port' messages). The VFS and
-// socket code that calls br.call() is synchronous and cannot wait for a message, so a
-// call whose answer is not in hand throws NeedAsync carrying the request's promise. The
-// Suspending import that is running the syscall (see _makeInProcImports) awaits it --
-// the answer lands in bridgeCache -- and re-runs the syscall from the top: the same
-// call then finds its answer and consumes it. That makes every handler's bridge call
+// ---- the file and socket bridges: one kind, both engines ----
+// The OPFS and WISP workers answer over a MessagePort (the host wires one of each: the
+// 'opfs-port' / 'wisp-port' messages). The VFS and socket code that calls br.call() is
+// synchronous and cannot wait for a message, so a call whose answer is not in hand throws
+// NeedAsync carrying the request's promise. Whatever is running the syscall -- the
+// Suspending import (in-process, _makeInProcImports) or the worker engine's syscall server
+// (_serve) -- awaits it (the answer lands in bridgeCache) and re-runs the syscall from the
+// top: the same call then finds its answer and consumes it. The kernel thread never blocks
+// on a bridge, so every other process keeps running meanwhile. (Until 2026-12 an isolated
+// page used SharedArrayBuffer bridges instead, the kernel parked in Atomics.wait for each
+// answer: one slow Dropbox download stopped every process for up to 10 minutes.) That makes every handler's bridge call
 // a resumption point, which is why the handlers must not change kernel state before
 // the call they depend on (opfsLoadDir marks its directory loaded only once listed).
 // Ops whose result the kernel never needs (writes, closes, path changes it already
@@ -2210,41 +2213,7 @@ const wbTake = (f) => { const e = f.wbErr || 0; f.wbErr = 0; return e; };   // a
 function initOpfs() {
   if (opfsBr) return opfsBr;
   if (opfsPort) { opfsBr = wbWrap(portBridge(opfsPort, 'opfs', OPFS_FF)); return opfsBr; }
-  if (!opfsSab) return null;
-  const ctl = new Int32Array(opfsSab, 0, 8), bdata = new Uint8Array(opfsSab, 32);
-  const call = (op, a0, a1, a2, bytes) => {
-    if (bytes) bdata.set(bytes, 0);
-    ctl[2] = op; ctl[3] = a0 | 0; ctl[4] = a1 | 0; ctl[5] = a2 | 0; ctl[7] = hi32(a1);
-    if (opfsDead) return { res: -E.IO, aux: 0, data: bdata };
-    const prev = Atomics.load(ctl, 1);
-    Atomics.add(ctl, 0, 1); Atomics.notify(ctl, 0);
-    // Bounded, not forever -- but two different bounds. A bridge that never PICKS UP the
-    // request (no OPFS in this browser, a worker that failed to start) used to park the
-    // kernel and every guest for good: after 20s with no pickup the store is declared dead
-    // and every op fails with EIO. A bridge that picked the request up and is merely slow
-    // (opening a cloud-only file downloads it from Dropbox first; a large file on a slow
-    // link takes longer than 20s) stamps SLOW_MARK into ctl[5]: then the kernel keeps
-    // waiting, up to 10 minutes, and a timeout fails only THAT operation. The first
-    // version treated both alike and one slow download disabled /root for the session.
-    const SLOW_MARK = 0x7ea7, start = Date.now(); let warned = false;
-    while (Atomics.load(ctl, 1) === prev) {
-      const waited = Date.now() - start, pickedUp = Atomics.load(ctl, 5) === SLOW_MARK;
-      if (!pickedUp && waited >= 20000) {
-        opfsDead = true; post('[host] the OPFS bridge did not answer in 20s; /' + (opfsMount || 'root').replace(/^\//, '') + ' is unavailable (EIO) from now on\n', 2);
-        // Tell the host: opfsDead is permanent for this kernel, and a warm kernel (the Python
-        // REPL, the walios() tool's) used to stay EIO on every /root access until it was reaped.
-        // The host retires it like a bridge that reported 'stuck' (sandpie-worker.js k.sick).
-        try { self.postMessage({ t: 'bridge-dead', bridge: 'opfs', ms: waited }); } catch {}
-        return { res: -E.IO, aux: 0, data: bdata };
-      }
-      if (pickedUp && waited >= 600000) { post('[host] an OPFS operation did not finish in 10 minutes (a cloud-only file that would not download?); EIO for this file only\n', 2); return { res: -E.IO, aux: 0, data: bdata }; }
-      if (pickedUp && !warned && waited >= 20000) { warned = true; post('[host] still waiting on the OPFS bridge (downloading a cloud-only file from Dropbox?)\n', 2); }
-      Atomics.wait(ctl, 1, prev, 1000);
-    }
-    return { res: ctl[6], aux: ctl[7], auxh: ctl[2], data: bdata };
-  };
-  opfsBr = wbWrap({ call, max: bdata.length });
-  return opfsBr;
+  return null;
 }
 // NETLINK_ROUTE, answered here (socket(AF_NETLINK, ..., NETLINK_ROUTE)): the one interface a
 // walios process has, loopback -- link "lo" (index 1, UP|LOOPBACK|RUNNING), 127.0.0.1/8 and
@@ -5660,16 +5629,11 @@ function hostcallReply(kid, reply) {
   hostcallDeliver(p.ch, Object.assign({ t: 'reply', id: p.f.id }, reply || { ok_call: false, error: 'empty reply' }), p.plain);
 }
 // ---- WISP socket bridge: a sibling wisp-worker (spawned by the page) owns the
-// WebSocket; we share a SAB with it (set via the 'wisp-sab' message). ----
-let wisp = null, wispSab = null;
-// The kernel thread waits (Atomics.wait) for every WISP op it sends: how many, and how long it
-// was blocked, per op -- the 'kstats' reply carries it (a host can tell a kernel that is busy
-// waiting on its socket bridge from one that is busy running guests).
+// WebSocket; we talk to it over a MessagePort (the 'wisp-port' message). ----
+let wisp = null;
+// kstats' WISP counters (calls and wait times were measured on the old SAB bridge; kept so
+// the reply keeps its shape).
 const wispStat = { calls: 0, ms: 0, maxMs: 0, op: {}, fast: 0 };
-function wispStatAdd(op, ms) {
-  wispStat.calls++; wispStat.ms += ms; if (ms > wispStat.maxMs) wispStat.maxMs = ms;
-  const o = wispStat.op[op] || (wispStat.op[op] = { n: 0, ms: 0 }); o.n++; o.ms += ms;
-}
 function initWisp() {
   if (wisp) return wisp;
   if (wispPort) {
@@ -5680,40 +5644,8 @@ function initWisp() {
     wisp = { call: br.call, port: true, OP: { CONNECT: 1, SEND: 2, RECV: 3, CLOSE: 4, POLL: 5, UDP: 6, SENDTO: 7, RECVFROM: 8, LISTEN: 10, ACCEPT: 11, PING: 9, PINGPOLL: 12, SERIALCFG: 13, SIGNALS: 14, SERIALLIST: 15 } };
     return wisp;
   }
-  if (!wispSab) { post('[host] no WISP bridge (sockets unavailable)\n', 2); return { call: () => ({ res: -38, data: new Uint8Array(0) }), OP: {} }; }
-  const sab = wispSab;
-  // A host that sized the SAB for it (32 + 64 KB + RBYTES) gets wisp-worker.js's readiness
-  // table at the tail: poll() on a socket then reads [id, state] there instead of waiting on a
-  // POLL round trip, which stopped this whole kernel thread for each socket polled (Go's
-  // netpoller polls every armed socket every 10 ms: ~2000 round trips/s, a third of the
-  // kernel's time, with 32 rclone listings open). Unknown slot -> the round trip, as before.
-  // Only when the worker has written the table's magic: an older wisp-worker.js given the big SAB
-  // uses all of it as its window, and a 64 KB window here would cut its larger reads short.
-  const RBYTES = 8 + 512 * 8, hasReady = sab.byteLength >= 32 + 65536 + RBYTES && Atomics.load(new Int32Array(sab, sab.byteLength - RBYTES, 2), 0) === 0x57524459;
-  const ctl = new Int32Array(sab, 0, 8), wdata = new Uint8Array(sab, 32, hasReady ? sab.byteLength - 32 - RBYTES : sab.byteLength - 32);
-  const rdy = hasReady ? new Int32Array(sab, sab.byteLength - RBYTES, RBYTES / 4) : null;
-  const fastPoll = (id) => {
-    if (!rdy || id <= 0 || Atomics.load(rdy, 0) !== 0x57524459) return -1;
-    const i = 2 + (id % 512) * 2;
-    if (Atomics.load(rdy, i) !== id) return -1;
-    const v = Atomics.load(rdy, i + 1);
-    return Atomics.load(rdy, i) === id ? v : -1;
-  };
-  const call = (op, a0, a1, a2, bytes) => {
-    if (op === 5) { const v = fastPoll(a0); if (v >= 0) { wispStat.fast++; return { res: v, aux: 0, data: wdata }; } }
-    // never past the data window (a write() bigger than it threw a RangeError out of the
-    // syscall): a stream socket takes a partial write, the caller sends the rest
-    if (op === 2 && bytes && bytes.length > wdata.length) { bytes = bytes.subarray(0, wdata.length); a1 = bytes.length; }
-    if (bytes) wdata.set(bytes, 0);
-    ctl[2] = op; ctl[3] = a0 | 0; ctl[4] = a1 | 0; ctl[5] = a2 | 0;
-    const prev = Atomics.load(ctl, 1), t0 = performance.now();
-    Atomics.add(ctl, 0, 1); Atomics.notify(ctl, 0);
-    while (Atomics.load(ctl, 1) === prev) Atomics.wait(ctl, 1, prev);
-    wispStatAdd(op, performance.now() - t0);
-    return { res: ctl[6], aux: ctl[7], data: wdata };
-  };
-  wisp = { call, OP: { CONNECT: 1, SEND: 2, RECV: 3, CLOSE: 4, POLL: 5, UDP: 6, SENDTO: 7, RECVFROM: 8, LISTEN: 10, ACCEPT: 11, PING: 9, PINGPOLL: 12, SERIALCFG: 13, SIGNALS: 14, SERIALLIST: 15 } };
-  return wisp;
+  post('[host] no WISP bridge (sockets unavailable)\n', 2);
+  return { call: () => ({ res: -38, data: new Uint8Array(0) }), OP: {} };
 }
 function readSockaddr(S, p) { S.refresh();
   const fam = S.dv.getUint16(p, true), port = S.dv.getUint16(p + 2, false); let ip;
@@ -9199,22 +9131,33 @@ class Process {
         let v;
         this.curTid = tid;      // which thread of this process is calling (gettid, set_tid_address)
         if (nm === 'wasi_snapshot_preview1.fd_read') { await this.waitReadable(args[0]); this.curTid = tid; }   // WASI's blocking read
-        if (sysname && isBlocking(sysname, args)) {
-          // A blocking syscall must NOT run inline on this thread: sysAsync is the
-          // promise-based twin; awaiting it keeps the event loop free, which is the
-          // whole point of running guests on their own threads.
-          const margs = args.map((x) => (typeof x === 'bigint' && sysname !== 'mmap') ? i64arg(x) : x);
-          if (STRACE) stracePost(`[strace ${this.pid}${tid && tid !== this.pid ? '.' + tid : ''}] ${sysname}(${margs.join(', ')}) ...\n`, 2);   // entry of a blocking call: a hang shows who is parked where
-          const tk = performance.now(), pr = S_await(this, sysname, margs);   // (its synchronous part counts as kernel load)
-          kBusyMs += performance.now() - tk;
-          v = await pr;
-          this.curTid = tid;    // another thread's syscall may have been served meanwhile (inChild/fds key on it)
-        } else {
-          const h = handlers[idx];
-          if (!h) throw new Error('no handler for ' + nm);
-          const tk = performance.now();
-          try { v = h(...args); } finally { kBusyMs += performance.now() - tk; }
-          if (v && typeof v.then === 'function') { v = await v; this.curTid = tid; }   // a FUSE syscall: the process waits, this thread does not
+        // A bridge answer the handler needs first (NeedAsync, see portBridge): wait for it, this
+        // thread serving everyone else meanwhile, then run the syscall again -- as the in-process
+        // engine does.
+        for (;;) {
+          try {
+            if (sysname && isBlocking(sysname, args)) {
+              // A blocking syscall must NOT run inline on this thread: sysAsync is the
+              // promise-based twin; awaiting it keeps the event loop free, which is the
+              // whole point of running guests on their own threads.
+              const margs = args.map((x) => (typeof x === 'bigint' && sysname !== 'mmap') ? i64arg(x) : x);
+              if (STRACE) stracePost(`[strace ${this.pid}${tid && tid !== this.pid ? '.' + tid : ''}] ${sysname}(${margs.join(', ')}) ...\n`, 2);   // entry of a blocking call: a hang shows who is parked where
+              const tk = performance.now(), pr = S_await(this, sysname, margs);   // (its synchronous part counts as kernel load)
+              kBusyMs += performance.now() - tk;
+              v = await pr;
+              this.curTid = tid;    // another thread's syscall may have been served meanwhile (inChild/fds key on it)
+            } else {
+              const h = handlers[idx];
+              if (!h) throw new Error('no handler for ' + nm);
+              const tk = performance.now();
+              try { v = h(...args); } finally { kBusyMs += performance.now() - tk; }
+              if (v && typeof v.then === 'function') { v = await v; this.curTid = tid; }   // a FUSE syscall: the process waits, this thread does not
+            }
+            break;
+          } catch (ne) {
+            if (!(ne instanceof NeedAsync)) throw ne;
+            await ne.promise; this.curTid = tid;
+          }
         }
         ret = (typeof v === 'bigint') ? v : BigInt(Math.trunc(Number(v) || 0));
       } catch (e0) {
@@ -10719,8 +10662,8 @@ async function runProgramInWorker(p, argv, envp, fdTable, cwd, selfKey, cred, as
 // ================= entry =================
 self.onmessage = async (ev) => {
   const m = ev.data;
-  if (m.t === 'wisp-sab') { wispSab = m.sab; return; }
-  if (m.t === 'wisp-port') { wispPort = m.port; return; }   // no SharedArrayBuffer on the page: message bridges (portBridge)
+  if (m.t === 'wisp-sab' || m.t === 'opfs-sab') { post('[host] ' + m.t + ': the SharedArrayBuffer bridges are gone; the host must send ' + m.t.replace('sab', 'port') + '\n', 2); return; }
+  if (m.t === 'wisp-port') { wispPort = m.port; return; }
   if (m.t === 'opfs-port') { opfsPort = m.port; return; }
   if (m.t === 'add-pkg') { // register a package into the live manifest -> runnable (lazy-compiled on first exec)
     if (m.name && m.url) {
@@ -10772,7 +10715,6 @@ self.onmessage = async (ev) => {
   // between runs is invisible without this).
   if (m.t === 'kstats') { let r; try { r = Object.assign(statsSnapshot(performance.now()), { wisp: wispStat, autostarts: autostarts.map((A) => ({ ports: A.ports, pid: A.pid && procs.has(A.pid) ? A.pid : 0, starts: A.starts || 0, lastExit: A.lastExit || null })) }); } catch (e) { r = { error: String(e) }; } self.postMessage(Object.assign(r, { t: 'kstats', id: m.id })); return; }
   if (m.t === 'fbuf-open') { hostFbufOpen(m.mp); return; }
-  if (m.t === 'opfs-sab') { opfsSab = m.sab; return; }
   if (m.t === 'winsize') { if (m.rows) winRows = m.rows; if (m.cols) winCols = m.cols;
     for (const p of ptys.values()) { p.rows = winRows; p.cols = winCols; if (p.pgrp) signalPgrp(p.pgrp, SIG.WINCH); } // POSIX: a size change raises SIGWINCH on the fg group so TUIs (vi, ssh) re-render
     return; }
@@ -10900,7 +10842,7 @@ self.onmessage = async (ev) => {
         const hp = opfsMount + '/' + String(h).replace(/^\/+|\/+$/g, '');
         if (hp !== opfsMount + '/' && !dirs.has(hp)) { dirs.set(hp, new Set()); dirTouch(hp); }
       }
-      post((opfsSab || opfsPort) ? `[host] OPFS lazily mounted at ${opfsMount}${opfsPort ? ' (message bridge)' : ''}\n` : `[host] OPFS requested but no opfs bridge; ${opfsMount} is RAM-only\n`, 2);
+      post(opfsPort ? `[host] OPFS lazily mounted at ${opfsMount}\n` : `[host] OPFS requested but no opfs bridge; ${opfsMount} is RAM-only\n`, 2);
     }
     if (m.diskFailReload) self.__dskFailReload = m.diskFailReload | 0;   // tests: the next reload throws after this many records (a read failing midway)
     if (m.diskVerify) { self.__dskVerify = true; if (dsk) dsk.verify = true; }   // tests: scan every pass, count changes the mutation count missed

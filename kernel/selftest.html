@@ -14,9 +14,7 @@
 'use strict';
 const logEl = document.getElementById('log'), sumEl = document.getElementById('summary');
 const stdinSab = new SharedArrayBuffer(16 + 4096);
-const opfsSab = new SharedArrayBuffer(32 + (1 << 20));
 const opfsWorker = new Worker('opfs-worker.js');
-opfsWorker.postMessage({ t: 'sab', sab: opfsSab });
 const MANIFEST = { 'busybox': 'busybox.wasm', 'sh': 'busybox.wasm', 'hush': 'busybox.wasm' };
 
 // one run = fresh wali-worker (like the real pages); resolves with captured output
@@ -30,7 +28,9 @@ function run(argvLine, opts = {}) {
       if (m.t === 'out') out += m.s;
       else if (m.t === 'exit') { clearTimeout(timer); w.terminate(); resolve({ out, code: m.code }); }
     };
-    w.postMessage({ t: 'opfs-sab', sab: opfsSab });
+    const oc = new MessageChannel();   // a port per kernel; a new one replaces the last
+    opfsWorker.postMessage({ t: 'sab', port: oc.port2 }, [oc.port2]);
+    w.postMessage({ t: 'opfs-port', port: oc.port1 }, [oc.port1]);
     w.postMessage({ t: 'run', wasm: 'busybox.wasm', manifest: MANIFEST,
       argv: ['busybox', 'hush', '-c', argvLine], opfs: '/files', ...opts });
   });

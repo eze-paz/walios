@@ -186,7 +186,6 @@ const MANIFEST = WB.manifest(BB);
 
 // FULL origin OPFS root, so the shell can see/edit this app's files (Pyodide
 // /files, conversations, ...). No subdir sandbox — `rm` here really deletes them.
-const opfsSab = new SharedArrayBuffer(32 + (1 << 20));
 const opfsWorker = new Worker('opfs-worker.js?v=' + WB.WORKER_V);
 // Everything the shell writes into OPFS has to enter the app's sync ledger, or the
 // next dropbox.js cleanup deletes it as an orphan -- that is what wiped a `git clone`
@@ -270,18 +269,28 @@ function schedule() {
 // A workspace in the disk image (WB.rootImage): the bridge serves only the app's store, at
 // /root/sandpie (WB.runMessage mounts the image at /root). The boot waits on the same promise.
 // (An app release without the image has no rootImage: plain OPFS, as before.)
-(WB.rootImage ? WB.rootImage() : Promise.resolve(false)).then((img) => opfsWorker.postMessage(Object.assign({ t: 'sab', sab: opfsSab, dbxToken: null, dbxBeta: !!self.SANDPIE_BETA }, img ? { scope: 'sandpie' } : {})));
+// Each kernel boot gets its own port to it (bootBridges); a new one replaces the last.
+const rootImg = WB.rootImage ? WB.rootImage() : Promise.resolve(false);
 pushDbxCreds('boot');
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pushDbxCreds('focus'); });
 
 // WISP socket bridge: a persistent sibling worker owns the WebSocket to the relay,
 // giving the shell real TCP/UDP/ICMP (wget, nc, telnet, ssh, ping).
-const wispSab = new SharedArrayBuffer(32 + 65536 + 4104);   // + wisp-worker.js's socket readiness table (wali-worker.js polls from it)
-const wispWorker = new Worker('wisp-worker.js');
+let wispWorker = null;   // one per kernel boot (bootBridges): it takes a single port
 const RELAY_URL = (location.port === '8791')
   ? `ws://${location.hostname}:8790`
   : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/wisp`;
-wispWorker.postMessage({ t: 'sab', sab: wispSab, url: RELAY_URL });
+// The kernel's two bridges, over message ports (it never blocks on them: wali-worker.js portBridge).
+function bootBridges(w) {
+  const oc = new MessageChannel();
+  rootImg.then((img) => opfsWorker.postMessage(Object.assign({ t: 'sab', port: oc.port2, dbxToken: null, dbxBeta: !!self.SANDPIE_BETA }, img ? { scope: 'sandpie' } : {}), [oc.port2]));
+  w.postMessage({ t: 'opfs-port', port: oc.port1 }, [oc.port1]);
+  if (wispWorker) wispWorker.terminate();
+  wispWorker = new Worker('wisp-worker.js');
+  const wc = new MessageChannel();
+  wispWorker.postMessage({ t: 'sab', port: wc.port2, url: RELAY_URL }, [wc.port2]);
+  w.postMessage({ t: 'wisp-port', port: wc.port1 }, [wc.port1]);
+}
 
 // ---- live header gauges. UPTIME ticks page-side; MEM/SPEED/PROCS come from the
 // worker's periodic {t:'stats'} (total wasm memory, syscall counter, live procs). ----
@@ -314,8 +323,7 @@ setInterval(() => { if (!bootAt) return; const t = Math.floor((performance.now()
 function boot() {
   running = true; bootAt = performance.now();
   worker = new Worker('wali-worker.js?v=' + WB.WORKER_V);
-  worker.postMessage({ t: 'opfs-sab', sab: opfsSab });
-  worker.postMessage({ t: 'wisp-sab', sab: wispSab });
+  bootBridges(worker);
   // The SAME guest->host channel the walios() tool uses (walios-backend.js). It pulls
   // <base64 json> frames out of the pty stream, answers them on stdin, and suppresses the
   // pty's echo of that answer, which would otherwise print a line of base64 on screen.
