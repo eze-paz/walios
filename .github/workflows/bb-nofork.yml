@@ -1,10 +1,11 @@
 # A/B for busybox FEATURE_SH_NOFORK: builds busybox.wasm with and without it in one run.
-# Branch bb-nofork only; uploads artifacts, publishes nothing.
+# Branch bb-nofork only; the outputs go to branch bb-nofork-out (git fetch them), no release.
 name: bb-nofork
 on:
   push:
     branches: [bb-nofork]
     paths: ['runtimes/busybox/**', '.github/workflows/bb-nofork.yml']
+permissions: { contents: write }
 concurrency: { group: bb-nofork, cancel-in-progress: true }
 jobs:
   build:
@@ -36,3 +37,15 @@ jobs:
           ls -la "$GITHUB_WORKSPACE/dist"; tr '\n' ' ' < "$GITHUB_WORKSPACE/dist/nofork-applets.txt"
       - uses: actions/upload-artifact@v4
         with: { name: 'busybox-nofork${{ matrix.nofork }}', path: dist/*, retention-days: 7 }
+  out:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out }
+      - name: Push outputs to bb-nofork-out
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cd out && git init -q -b bb-nofork-out && git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -q -m "busybox nofork A/B outputs, run ${{ github.run_id }} from ${GITHUB_SHA::7}"
+          git push -f -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" bb-nofork-out
