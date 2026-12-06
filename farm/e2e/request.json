@@ -5,7 +5,7 @@
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
     "shards": 2,
-    "note": "A/B x86 recheck: B = main kernel with netlink limited to route+connector",
+    "note": "A/B x86 recheck: A = main 26e6ce3 kernel/, B = same + netlink limited to route+connector",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",
