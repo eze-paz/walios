@@ -8087,9 +8087,12 @@ class Process {
         // NETLINK_ROUTE (AF_NETLINK=16): just enough for musl's getifaddrs/if_nameindex -- a dump
         // of links and addresses (see nlRouteReply). It was ENOSYS: Xvfb, avahi-style tools and
         // anything listing interfaces got none ("getifaddrs returns Function not implemented").
-        // Other netlink families (NETLINK_CONNECTOR for v86d, uevents, audit...): a socket that
-        // binds and sends, and on which nothing ever arrives (no kernel subsystem to talk to).
-        if (dom === 16) { const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, nl: true, nlproto: proto, nlq: [], nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
+        // NETLINK_CONNECTOR (11, v86d): a socket that binds and sends, and on which nothing ever
+        // arrives (no kernel subsystem to talk to). Every other family stays ENOSYS: generic
+        // netlink and netfilter users (libnl's genl-ctrl-list, iptables-nft, conntrack) report
+        // that cleanly, while a socket that never answers made them fail with EAGAIN or carry on
+        // (farm e2e A/B e2e-x86-93: libnl3, iptables, conntrack-tools differed from Linux).
+        if (dom === 16 && (proto === 0 || proto === 11)) { const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, nl: true, nlproto: proto, nlq: [], nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
         if (dom !== 2 && dom !== 10) return err(E.NOSYS);
         const br = initWisp();
         // ICMP: SOCK_RAW (rawhdr -> recv includes the IP header) or the unprivileged
