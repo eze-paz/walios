@@ -3072,6 +3072,21 @@ function statsSnapshot(t0) {
            cpuMs: cpuDoneMs + cpuLiveMs, kBusyMs, running, threads, vfs: vfsBytes(), list };
 }
 let cpuDoneMs = 0;
+// CPU time of a process, for getrusage/wait4/times/CLOCK_PROCESS_CPUTIME_ID (all of them
+// reported zero, so `time` printed user 0.00 sys 0.00 and Python's resource/process_time lied).
+// user: guest running time -- the worker engine's CPU_ACC blocks (live ones in cpuLive, finished
+// ones folded into P.cpuMs) or, in-process, the stretches between a syscall returning to the
+// guest and its next syscall (P._cpuMark). sys: time this kernel spent in P's syscall handlers
+// (waiting in a blocking call is neither). cpuPrevU/S: what the pid used before its execve.
+function procCpu(P) {
+  let u = (P.cpuPrevU || 0) + (P.cpuMs || 0);
+  for (const r of cpuLive) if (r.P === P) u += cpuOfRec(r);
+  if (P._cpuMark) u += Math.max(0, performance.now() - P._cpuMark);
+  return { u, s: (P.cpuPrevS || 0) + (P.sysMs || 0) };
+}
+// pid -> { u, s } of an exited process plus its waited-for children (what wait4 reports and
+// folds into the parent's RUSAGE_CHILDREN); set at retire, taken by wait4.
+const exitRu = new Map();
 let STRACE = false;
 // strace lines are BATCHED (flushed every 50ms and before the exit message): posting one
 // message per syscall slowed the kernel enough to hide timing-dependent bugs -- a clone
@@ -6061,13 +6076,15 @@ class Process {
     this.inst = null; this.sharedMem = null; this.memory = DEAD_MEM; this.membuf = null; this.u8 = null; this.dv = null; this.refresh();
   }
   retire() {
+    this._cpuFold();
+    if (this.ppid && this.ppid !== this.pid) { const c = procCpu(this); exitRu.set(this.pid, { u: c.u + (this.cu || 0), s: c.s + (this.cs || 0) }); }
     this._inprocRelease();
     if (lockTab.size) { const me = this.pid; procs.delete(this.pid);
       lockDrop((f, l) => (l.kind === 'posix' && l.owner === me) || (l.kind !== 'posix' && !ofdLive(l.owner))); }
     rmEntry(`/.wali_env_${this.pid}`); // else one env file per exec'd process accumulates in / forever
     procs.delete(this.pid);
     if (this.ppid && this.ppid !== this.pid) addZombie(this.pid, procs.get(this.ppid), this.pgid);
-    for (const [zp, z] of zombies) if (z.ppid === this.pid) zombies.delete(zp);   // init reaps our unreaped children
+    for (const [zp, z] of zombies) if (z.ppid === this.pid) { zombies.delete(zp); exitRu.delete(zp); }   // init reaps our unreaped children
     for (const t of this.timers.values()) if (t.to) clearTimeout(t.to);
     this.timers.clear();
     const w = this.sig.waiters; this.sig.waiters = []; for (const f of w) f('sig');
@@ -6381,6 +6398,13 @@ class Process {
   // msghdr: name, namelen, iov, iovlen, control, controllen, flags; cmsghdr header size
   get msg() { return this.lp64 ? { name: 0, namelen: 8, iov: 16, iovlen: 24 } : { name: 0, namelen: 4, iov: 8, iovlen: 12 }; }
   rLong(p, i = 0) { this.refresh(); return this.ilp32 ? this.dv.getInt32(p + 4 * i, true) : Number(this.dv.getBigInt64(p + 8 * i, true)); }
+  // struct rusage as the kernel ABI lays it out: ru_utime/ru_stime as {long sec, long usec}
+  // then 14 longs (musl converts to its time64 timeval on 32-bit). Times in ms.
+  putRusage(p, uMs, sMs) {
+    if (!p) return; this.refresh(); this.u8.fill(0, p, p + 18 * this.L);
+    const tv = (i, ms) => { const us = Math.max(0, Math.round(ms * 1000)); this.wLong(p, i, Math.floor(us / 1e6)); this.wLong(p, i + 1, us % 1e6); };
+    tv(0, uMs); tv(2, sMs);
+  }
   wLong(p, i, v) { this.refresh(); if (this.ilp32) this.dv.setInt32(p + 4 * i, Number(v), true); else this.dv.setBigInt64(p + 8 * i, BigInt(v), true); }
   tsNs(p) { return this.rLong(p + 8); }
   // struct msghdr / cmsghdr: 64-bit long pads msg_iovlen and msg_controllen to 8 bytes and the
@@ -7731,14 +7755,18 @@ class Process {
         if (!m) return err(E.INVAL);                                 // not a mount point
         if (m.type === 'bind') { mountRemove(m); return 0n; }
         const e2 = fuseUmount(m, flags); return e2 ? err(e2) : 0n; }
-      case 'clock_gettime': { if (a[0] === 1 || a[0] === 4) { const ms = performance.now(); S.i64(a[1], BigInt(Math.floor(ms / 1000))); S.i64(a[1] + 8, BigInt(Math.floor((ms % 1000) * 1e6))); return 0n; }
+      case 'clock_gettime': { if (a[0] === 2 || a[0] === 3) {   // CLOCK_PROCESS/THREAD_CPUTIME_ID: CPU used, not the wall clock
+          const c = procCpu(S), ms = c.u + c.s; S.i64(a[1], BigInt(Math.floor(ms / 1000))); S.i64(a[1] + 8, BigInt(Math.floor((ms % 1000) * 1e6))); return 0n; }
+        if (a[0] === 1 || a[0] === 4) { const ms = performance.now(); S.i64(a[1], BigInt(Math.floor(ms / 1000))); S.i64(a[1] + 8, BigInt(Math.floor((ms % 1000) * 1e6))); return 0n; }
         // CLOCK_REALTIME with sub-ms resolution, as on Linux: musl's mkdtemp/mkstemp name their
         // retries from tv_nsec, and Date.now()'s whole ms gave all 100 retries in one ms the same
         // name (git's mks_tempfile_dt died "unable to create temp-file: File exists", t4020)
         const ms = nowEpoch(); S.i64(a[1], BigInt(Math.floor(ms / 1000))); S.i64(a[1] + 8, BigInt(Math.floor((ms % 1000) * 1e6))); return 0n; }
       case 'gettimeofday': { const ms = nowEpoch(); S.i64(a[0], BigInt(Math.floor(ms / 1000))); S.i64(a[0] + 8, BigInt(Math.floor((ms % 1000) * 1000))); return 0n; }
       case 'clock_getres': { if (a[1]) { S.i64(a[1], 0n); S.i64(a[1] + 8, 1000n); } return 0n; }
-      case 'times': { if (a[0]) { S.refresh(); S.u8.fill(0, a[0], a[0] + 4 * S.L); } return BigInt(Math.floor(performance.now() / 10) & 0x7fffffff); }
+      case 'times': { if (a[0]) { const c = procCpu(S), t = (ms) => Math.floor(ms / 10);   // clock_t ticks, CLK_TCK 100
+          S.wLong(a[0], 0, t(c.u)); S.wLong(a[0], 1, t(c.s)); S.wLong(a[0], 2, t(S.cu || 0)); S.wLong(a[0], 3, t(S.cs || 0)); }
+        return BigInt(Math.floor(performance.now() / 10) & 0x7fffffff); }
       case 'setitimer': { const which = a[0] | 0; S.refresh();
         if (a[2]) S.wrItimer(a[2], which);
         if (a[1] && which === 0) {
@@ -8019,7 +8047,11 @@ class Process {
         for (const fd of [...S.fds.keys()]) if (fd >= first && fd <= last) S.sys('close', [fd]); return 0n; }
       // the kernel's rusage = long[18] (two timevals as long pairs, then 14 counters); musl
       // converts the ILP32 one into its 64-bit-time struct
-      case 'getrusage': { S.refresh(); S.u8.fill(0, a[1], a[1] + 18 * S.L); return 0n; }
+      case 'getrusage': { const who = a[0] | 0;   // RUSAGE_SELF 0, _CHILDREN -1, _THREAD 1 (= the process)
+        if (who === -1) S.putRusage(a[1], S.cu || 0, S.cs || 0);
+        else if (who === 0 || who === 1) { const c = procCpu(S); S.putRusage(a[1], c.u, c.s); }
+        else return err(E.INVAL);
+        return 0n; }
       case 'sysinfo': { // uptime, loads[3], totalram, freeram, ... (unsigned long), procs (u16),
         // pad, totalhigh (11 L), freehigh (12 L), mem_unit (u32, 13 L): 4 GiB total / 2 GiB free
         // in 4 KiB units (an ILP32 unsigned long cannot count 4 GiB of bytes)
@@ -8543,7 +8575,9 @@ class Process {
       if (want > 0) { if (S.reaped.has(want)) pid = want; }
       else if (S.reaped.size) pid = S.reaped.keys().next().value;
       if (pid >= 0) { const code = S.reaped.get(pid); S.reaped.delete(pid); zombies.delete(pid); if (a[1]) S.i32(a[1], code >= SIGEXIT ? ((code - SIGEXIT) & 0x7f) : (code & 0xff) << 8);
-        if (a[3]) { S.refresh(); S.u8.fill(0, a[3], a[3] + 18 * S.L); } // rusage, as getrusage
+        const ru = exitRu.get(pid) || { u: 0, s: 0 }; exitRu.delete(pid);
+        S.cu = (S.cu || 0) + ru.u; S.cs = (S.cs || 0) + ru.s;   // now part of our RUSAGE_CHILDREN
+        if (a[3]) S.putRusage(a[3], ru.u, ru.s);
         return BigInt(pid); }
       if (a[2] & 2) { // WUNTRACED: report a stopped child once
         for (const cpid of S.childTasks.keys()) {
@@ -9379,14 +9413,14 @@ class Process {
           const margs = args.map((x) => (typeof x === 'bigint' && sysname !== 'mmap') ? i64arg(x) : x);
           if (STRACE) stracePost(`[strace ${this.pid}${tid && tid !== this.pid ? '.' + tid : ''}] ${sysname}(${margs.join(', ')}) ...\n`, 2);   // entry of a blocking call: a hang shows who is parked where
           const tk = performance.now(), pr = S_await(this, sysname, margs);   // (its synchronous part counts as kernel load)
-          kBusyMs += performance.now() - tk;
+          { const dk = performance.now() - tk; kBusyMs += dk; this.sysMs = (this.sysMs || 0) + dk; }
           v = await pr;
           this.curTid = tid;    // another thread's syscall may have been served meanwhile (inChild/fds key on it)
         } else {
           const h = handlers[idx];
           if (!h) throw new Error('no handler for ' + nm);
           const tk = performance.now();
-          try { v = h(...args); } finally { kBusyMs += performance.now() - tk; }
+          try { v = h(...args); } finally { const dk = performance.now() - tk; kBusyMs += dk; this.sysMs = (this.sysMs || 0) + dk; }
           if (v && typeof v.then === 'function') { v = await v; this.curTid = tid; }   // a FUSE syscall: the process waits, this thread does not
         }
         ret = (typeof v === 'bigint') ? v : BigInt(Math.trunc(Number(v) || 0));
@@ -9772,7 +9806,7 @@ class Process {
             if (sysname === 'execve') v = await S._execveInProc(map(a2));
             else if (sysname === 'posix_spawn') v = await S._posixSpawnInProc(map(a2));
             else if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2))) { v = await Promise.race([S_await(S, sysname, map(a2)), S._goneP]); who(); }
-            else v = S.sys(sysname, map(a2));
+            else { const tk = performance.now(); try { v = S.sys(sysname, map(a2)); } finally { S.sysMs = (S.sysMs || 0) + (performance.now() - tk); } }
             break;
           } catch (e) {
             if (!(e instanceof NeedAsync)) throw e;
@@ -9784,7 +9818,7 @@ class Process {
         return v;
       };
       const pipeOk = HYB_PIPE_OK.has(sysname);
-      wali[name] = new WebAssembly.Suspending((...a2) => {
+      const enter = (...a2) => {
         if (!pipeOk) { S._hybWork = (S._hybWork || 0) + 1; if (S._hybW && S._hybW.length) for (const f of S._hybW.slice()) f(false); }
         who();
         S.syscalls++; syscallTotal++;
@@ -9800,6 +9834,16 @@ class Process {
         try { v = S.sys(sysname, map(a2)); }         // a value, not a promise: the guest is not suspended
         catch (e) { if (e instanceof NeedAsync) return slow(a2, e); throw e; }
         if (STRACE) stracePost(`[strace ${S.pid}] ${sysname}(${map(a2).join(', ')}) = ${v}\n`, 2);
+        return v;
+      };
+      // CPU accounting (see procCpu): the guest ran from its last return (_cpuMark) until now;
+      // a syscall answered synchronously is kernel time; the guest runs again from the return.
+      wali[name] = new WebAssembly.Suspending((...a2) => {
+        const t0 = performance.now();
+        if (S._cpuMark) { S.cpuMs = (S.cpuMs || 0) + Math.max(0, t0 - S._cpuMark); S._cpuMark = 0; }
+        const v = enter(...a2);
+        if (v && typeof v.then === 'function') return v.then((x) => { S._cpuMark = performance.now(); return x; });
+        const t1 = performance.now(); S.sysMs = (S.sysMs || 0) + (t1 - t0); S._cpuMark = t1;
         return v;
       });
     }
@@ -9849,6 +9893,7 @@ class Process {
     return imp;
   }
 
+  _cpuFold() { if (this._cpuMark) { this.cpuMs = (this.cpuMs || 0) + Math.max(0, performance.now() - this._cpuMark); this._cpuMark = 0; } }
   _inprocInit() {
     this._inproc = true;
     this.memory = this.inst.exports.memory || this.sharedMem; this.membuf = null; this.refresh();
@@ -9888,8 +9933,10 @@ class Process {
     const start = WebAssembly.promising(this.inst.exports._start);
     if (rewind) this.inst.exports.asyncify_start_rewind(this.asyncifyBuf);
     for (;;) {
-      try { await start(); }
+      this._cpuMark = performance.now();
+      try { await start(); this._cpuFold(); }
       catch (e0) {
+        this._cpuFold();
         const e = unwrapJS(e0);
         if (e instanceof ReplacedError) { this._inprocRelease(); const code = await e.task; return { replaced: exitByte(code === null ? 127 : code) }; }
         if (e instanceof ExitError) return { code: exitByte(e.code) };
@@ -10463,7 +10510,8 @@ function startProcess(target, envp, fdTable, cwd, cred, asPid, umask) {
     // POSIX: the signal mask and PENDING signals survive execve (handlers reset). A kill
     // that raced the child between fork and exec used to vanish with the old Process
     // object -- `sleep 5 & kill $!` then ran the full 5s and reported 0.
-    if (old) { proc.sig.mask = old.sig.mask; for (const s of old.sig.pending) proc.sig.pending.add(s); proc.startMs = old.startMs || proc.startMs; }
+    if (old) { proc.sig.mask = old.sig.mask; for (const s of old.sig.pending) proc.sig.pending.add(s); proc.startMs = old.startMs || proc.startMs;
+      old._cpuFold(); const c = procCpu(old); proc.cpuPrevU = c.u; proc.cpuPrevS = c.s; proc.cu = old.cu || 0; proc.cs = old.cs || 0; }   // execve keeps the pid's CPU time
     else for (const Q of procs.values()) if (Q.childTasks && Q.childTasks.has(asPid)) { proc.ppid = Q.pid; break; }
     procs.set(asPid, proc);
   }
