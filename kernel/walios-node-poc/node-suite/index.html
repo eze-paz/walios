@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>node test suite in walios</title>
+<pre id="out"></pre><pre id="err"></pre>
+<script src="/modules/walios-backend.js"></script>
+<script>
+const out = document.getElementById('out'), err = document.getElementById('err');
+window.__text = () => out.textContent + '\n--stderr--\n' + err.textContent;
+(async () => {
+  const WB = self.WALIOS_BACKEND;
+  const kernel = new Worker('/walios/wali-worker.js');
+  try {
+    const sab = new SharedArrayBuffer(32 + 65536), w = new Worker('/walios/wisp-worker.js');
+    w.postMessage({ t: 'sab', sab, url: 'ws://' + location.host + '/wisp' });
+    kernel.postMessage({ t: 'wisp-sab', sab });
+  } catch (_) {}
+  kernel.onmessage = (ev) => { const m = ev.data;
+    if (m.t === 'out') (m.fd === 2 ? err : out).textContent += m.s;
+    else if (m.t === 'exit') out.textContent += '\n[process exited ' + m.code + ']\n'; };
+  const CR = String.fromCharCode(13);
+  const sh = (await (await fetch('./' + (new URLSearchParams(location.search).get('sh') || 'run-nt.sh'), { cache: 'no-store' })).text()).split(CR).join('');
+  const tgz = await (await fetch('./nt.tar.gz', { cache: 'no-store' })).arrayBuffer();
+  const msg = await WB.runMessage({ kind: 'tool', base: '/walios/', cwd: '/root', rpc: false,
+    argv: ['sh', '/run-nt.sh'], blobs: { '/run-nt.sh': new TextEncoder().encode(sh).buffer, '/nt.tar.gz': tgz } });
+  kernel.postMessage(msg);
+})().catch((e) => { err.textContent += 'boot failed: ' + (e && e.stack || e); });
+</script>

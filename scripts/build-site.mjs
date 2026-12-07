@@ -5,9 +5,10 @@
 //   node scripts/build-site.mjs --sandpie ../sandpie --extra <dir> --pkg-base <url>
 //
 // Sources:
-//   kernel/                    workers, xterm, selftest, bin/ (this repo, the source of truth)
+//   kernel/                    workers, xterm, selftest, bin/, walios-node-poc/ (node runtime)
+//                              (this repo, the source of truth)
 //   <sandpie> origin/main      modules/walios-backend.js, modules/walios-sitecustomize.py,
-//                              walios/aports-catalog.json, walios-node-poc/ (node runtime)
+//                              walios/aports-catalog.json
 //   --extra <dir>              files only the server has: cacert.pem, busybox.links,
 //                              xzminidec.c, pkgcache/index.json, bin/npm-lite
 //   --pkg-base <url>           the public package release the OS images come from
@@ -15,8 +16,8 @@
 //
 // The site differs from production only where a static host must: no Dropbox sync, no
 // server package cache, WISP relay opt-in, a COOP/COEP service worker, OS images from the
-// CDN with no fallback to sandpie's server, and node's absolute /walios-node-poc/ paths
-// made relative. Every rewrite below must match exactly once, or the build stops: a
+// CDN with no fallback to sandpie's server, and node's absolute /walios/walios-node-poc/
+// stub path made relative. Every rewrite below must match exactly once, or the build stops: a
 // silent no-op is how a site copy drifts.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -60,7 +61,7 @@ write(path.join(B, 'pkgcache', 'index.json'), JSON.stringify(cache, null, 1) + '
 // ---- from sandpie: boot code, python shim, catalog, node ----
 let wb = show('modules/walios-backend.js').toString();
 wb = sub(wb, "fetch('/modules/walios-sitecustomize.py?v=5')", "fetch(base + 'walios-sitecustomize.py?v=5')", 'backend sitecustomize');
-wb = sub(wb, "node: '/walios-node-poc/node-stub.wasm',", "node: (g.WALIOS_NODE_BASE || '/walios-node-poc/') + 'node-stub.wasm',", 'backend node stub');
+wb = sub(wb, "node: '/walios/walios-node-poc/node-stub.wasm',", "node: (g.WALIOS_NODE_BASE || '/walios/walios-node-poc/') + 'node-stub.wasm',", 'backend node stub');
 // GitHub release asset names cannot contain '/': publishing openssh/ssh.wasm stores it as
 // openssh.ssh.wasm, so the CDN only has the flattened name.
 wb = sub(wb, "const OSSH = 'openssh/',", "const OSSH = 'openssh.',", 'backend openssh prefix');
@@ -71,7 +72,7 @@ const NODE = path.join(B, 'walios-node-poc');
 fs.rmSync(NODE, { recursive: true, force: true });
 for (const f of ['node-proc-worker.js', 'poc-bundle.js', 'node-lib.json.gz', 'constants.json', 'node-options.json',
                  'node-stub.wasm', 'crypto.wasm', 'zlib.wasm', 'http2.wasm'])
-  write(path.join(NODE, f), show('walios-node-poc/' + f));
+  fs.copyFileSync(path.join(K, 'walios-node-poc', f), path.join(NODE, f));
 
 // ---- terminal.html: production page + the static-host patches ----
 const wbV = (wb.match(/WORKER_V = '([^']+)'/) || [])[1];

@@ -6,7 +6,7 @@ const { startRig } = await import(pathToFileURL(process.env.RIG_LIB || 'C:/w/sp-
 const PROD = process.env.PROD || 'C:/w/bench-ri/prod';
 const route = (rel, req, res, h) => { let f = null;
   if (rel.startsWith('walios/')) f = path.join(PROD, rel.slice(7));
-  if (rel.startsWith('walios-node-poc/')) f = path.join(process.env.SPDIR || 'C:/w/sp-main', rel);
+  if (rel.startsWith('walios-node-poc/')) f = path.join(new URL('../../kernel/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), rel);
   const km = /^k\/[A-Za-z0-9_-]+\/(.+)$/.exec(rel);
   if (km && !/^(wali-worker|wali-proc-worker|opfs-worker|wisp-worker)\.js$/.test(km[1])) f = path.join(PROD, km[1]);
   if (!f || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return false;
