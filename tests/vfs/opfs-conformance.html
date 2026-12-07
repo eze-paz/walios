@@ -1,0 +1,132 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>walios-vfs: OPFS conformance</title>
+<!-- Runs the walios-vfs conformance suite against the REAL OPFS bridge (kernel/opfs-worker.js),
+     plus the bridge-only checks the generic suite cannot express (FSYNC on a private copy).
+     Serve the walios repo root over http (localhost is a secure context) and open
+     /tests/vfs/opfs-conformance.html; tests/walios/e2e-vfs-opfs-conformance.mjs does that headlessly.
+     Result: window.__vfsResult = { pass, fail, skipped, results, lines }. -->
+<pre id="out">running...</pre>
+<script type="module">
+import { runSuite } from './conformance.mjs';
+import { OpfsProvider } from './opfs-adapter.mjs';
+import { E, VfsError, CREAT, RDWR, RDONLY } from './protocol.mjs';
+
+const lines = [];
+const log = { log: (s) => { lines.push(s); document.getElementById('out').textContent = lines.join('\n'); } };
+const WORKER = '../../kernel/opfs-worker.js';
+
+// Bridge-only: FSYNC on a write that went to a private copy (the file is locked elsewhere)
+// must answer EIO while the lock stands -- never a false "durable" -- and land the bytes
+// on disk once the lock is gone.
+async function fsyncCopyMode() {
+  const p = new OpfsProvider(WORKER);
+  let holder = null;
+  try {
+    const fd = await p.open('/locked.bin', CREAT | RDWR);      // no OPFS lock taken at open
+    const src = `let sh; onmessage = async (e) => {
+      if (e.data.op === 'hold') { let d = await navigator.storage.getDirectory();
+        for (const s of e.data.dirs) d = await d.getDirectoryHandle(s);
+        sh = await (await d.getFileHandle(e.data.name)).createSyncAccessHandle(); postMessage('held'); }
+      else { sh.close(); postMessage('released'); } };`;
+    holder = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    const ask = (m) => new Promise((res) => { holder.onmessage = (e) => res(e.data); holder.postMessage(m); });
+    // the bridge's root is <scope> (subdir) and every rel is prefixed with <scope> again
+    if (await ask({ op: 'hold', dirs: [p._scope, p._scope], name: 'locked.bin' }) !== 'held') throw new Error('could not take the outside lock');
+    await p.write(fd, 0, new TextEncoder().encode('copy-bytes'));   // meets the lock -> private copy
+    let errno = 0;
+    try { await p.fsync(fd); } catch (e) { errno = e instanceof VfsError ? e.errno : -999; }
+    if (errno !== E.EIO) throw new Error('fsync while locked: expected EIO, got ' + (errno || 'success'));
+    await ask({ op: 'release' });
+    await p.fsync(fd);                                            // lock gone: must save now
+    let d = await navigator.storage.getDirectory();
+    for (const s of [p._scope, p._scope]) d = await d.getDirectoryHandle(s);
+    const onDisk = await (await (await d.getFileHandle('locked.bin')).getFile()).text();
+    await p.close(fd);
+    if (onDisk !== 'copy-bytes') throw new Error('after fsync the file holds ' + JSON.stringify(onDisk));
+  } finally {
+    if (holder) holder.terminate();
+    await p.dispose();
+  }
+}
+
+// Bridge-only: a FILE rename without handle.move() is journalled copy+delete. A bridge that
+// starts and finds the record (temp written, destination not yet) must finish it.
+async function fileRenameRecovery() {
+  const p = new OpfsProvider(WORKER);
+  const fd = await p.open('/src.ref', CREAT | RDWR); await p.write(fd, 0, new TextEncoder().encode('OLD-SRC')); await p.close(fd);
+  const scope = p._scope;
+  await p.dispose();                        // the "crashed" bridge
+  let d = await navigator.storage.getDirectory(); d = await d.getDirectoryHandle(scope, { create: true });
+  const inner = await d.getDirectoryHandle(scope, { create: true });
+  const put = async (name, txt) => { const w = await (await inner.getFileHandle(name, { create: true })).createWritable(); await w.write(txt); await w.close(); };
+  await put('src.ref', 'NEW-REF'); await put('.walios-mv-t1', 'NEW-REF');
+  await new Promise((res, rej) => { const q = indexedDB.open('walios-journal', 1);
+    q.onupgradeneeded = () => q.result.createObjectStore('renames');
+    q.onsuccess = () => { const tx = q.result.transaction('renames', 'readwrite'); tx.objectStore('renames').put({ id: 't1', kind: 'file', from: scope + '/src.ref', to: scope + '/dst.ref', tmp: scope + '/.walios-mv-t1' }, 't1'); tx.oncomplete = () => { q.result.close(); res(); }; tx.onerror = rej; };
+    q.onerror = rej; });
+  const p2 = new OpfsProvider(WORKER, { scope });
+  try {
+    const names = (await p2.readdir('/')).sort().join(',');
+    const fd2 = await p2.open('/dst.ref', RDONLY); const got = new TextDecoder().decode(await p2.read(fd2, 0, 64)); await p2.close(fd2);
+    if (names !== 'dst.ref') throw new Error('after recovery the dir holds ' + names);
+    if (got !== 'NEW-REF') throw new Error('dst.ref holds ' + JSON.stringify(got));
+  } finally { await p2.dispose(); }
+}
+// Bridge + a (fake) cloud: the per-command download budget does not apply inside a git repo's
+// .git, and creating a name that differs only in case from a cloud file says so once.
+async function cloudGitAndCase() {
+  const p = new OpfsProvider(WORKER);
+  try {
+    await p.ready;
+    const S = p._scope, cf = (rel) => ({ kind: 'file', size: 64, path: '/' + rel, cloudMtime: '2026-11-17T00:00:00Z' });
+    const index = {};
+    for (const r of ['c/a.txt', 'c/b.txt', 'repo/.git/objects/aa/x1', 'repo/.git/objects/bb/x2', 'repo/.git/objects/cc/x3', 'docs/readme']) index[S + '/' + r] = cf(S + '/' + r);
+    await p.debugPost({ t: 'cloud', provider: { workerModule: 'vfs/fake-cloud-test.js', displayName: 'Dropbox' } });
+    await p.debugPost({ t: 'cloud-index', index });
+    await p.debugPost({ t: 'dl-budget', budget: { files: 1, bytes: 1e9 } });
+    const readAll = async (path) => { const fd = await p.open(path, RDONLY); try { return new TextDecoder().decode(await p.read(fd, 0, 256)); } finally { await p.close(fd); } };
+    if (!(await readAll('/c/a.txt')).startsWith('cloud:')) throw new Error('first cloud-only file did not download');
+    let budget = null; try { await readAll('/c/b.txt'); } catch (e) { budget = e.errno; }
+    if (budget !== -122) throw new Error('second plain file: expected EDQUOT (-122) from the budget, got ' + budget);
+    for (const x of ['aa/x1', 'bb/x2', 'cc/x3']) {
+      const t = await readAll('/repo/.git/objects/' + x);
+      if (!t.startsWith('cloud:')) throw new Error('.git object ' + x + ' did not download past the budget: ' + t);
+    }
+    // (Creating docs/README hydrates its case-insensitive cloud twin docs/readme first -- the
+    // cloud's view of "the same file" -- so lift the budget for this part.)
+    await p.debugPost({ t: 'dl-budget', budget: null });
+    await p.mkdir('/docs').catch(() => {});
+    const fd = await p.open('/docs/README', CREAT | RDWR); await p.close(fd);
+    await new Promise((r) => setTimeout(r, 200));
+    if (!p.notes.some((n) => /docs\/README and .*docs\/readme differ only in letter case/.test(n))) throw new Error('no case-collision note; notes: ' + JSON.stringify(p.notes));
+    const n0 = p.notes.length;
+    const fd2 = await p.open('/docs/plain.txt', CREAT | RDWR); await p.close(fd2);
+    await new Promise((r) => setTimeout(r, 200));
+    if (p.notes.slice(n0).some((n) => /letter case/.test(n))) throw new Error('a false case note for a normal file');
+  } finally { await p.dispose(); }
+}
+const extra = async (r, name, fn) => {
+  try { await fn(); r.results.push({ name, pass: true }); r.pass++; log.log('  ok  ' + name); }
+  catch (e) { r.results.push({ name, pass: false, detail: String(e && e.message || e) }); r.fail++; log.log('FAIL  ' + name + ' — ' + (e && e.message || e)); }
+};
+
+try {
+  log.log('== with handle.move() (this browser)');
+  const r = await runSuite(() => new OpfsProvider(WORKER), log);
+  await extra(r, 'bridge: FSYNC on a private copy is EIO while locked, durable after', fsyncCopyMode);
+  await extra(r, 'bridge: an interrupted file rename (no move()) is finished by the next bridge', fileRenameRecovery);
+  await extra(r, 'bridge+cloud: .git downloads ignore the per-command budget; a case-only clash is reported', cloudGitAndCase);
+  log.log('== without handle.move() (copy fallbacks, as a browser lacking it)');
+  const r2 = await runSuite(() => new OpfsProvider(WORKER, { noMove: true }), log);
+  for (const x of r2.results) r.results.push(Object.assign({}, x, { name: '[no move] ' + x.name }));
+  r.pass += r2.pass; r.fail += r2.fail; r.skipped += r2.skipped;
+  const left = [];
+  for await (const [name] of (await navigator.storage.getDirectory()).entries()) if (name.startsWith('vfs-conf-')) left.push(name);
+  log.log('leftover OPFS scopes: ' + left.length);
+  window.__vfsResult = { pass: r.pass, fail: r.fail, skipped: r.skipped, results: r.results, leftover: left.length, lines };
+} catch (e) {
+  log.log('SUITE CRASHED: ' + (e && e.stack || e));
+  window.__vfsResult = { crashed: String(e && e.stack || e), lines };
+}
+</script>

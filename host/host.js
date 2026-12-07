@@ -1674,7 +1674,7 @@ class Process {
   makeImports(mod) {
     const wali = {};
     const S = this;
-    // walios ILP32 binaries (32-bit long; sandpie walios/build/sysroot32) say so in a custom section
+    // walios ILP32 binaries (32-bit long; runtimes/sysroot32) say so in a custom section
     this.ilp32 = WebAssembly.Module.customSections(mod, 'wali.abi').some((b) => Buffer.from(b).toString().includes('ilp32'));
     const extra = {};
     // Asyncify-capable module (has the unwind/rewind controls wasm-opt --asyncify adds)?

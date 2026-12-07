@@ -1,0 +1,49 @@
+# The walios disk image on WebKit (Safari's engine -- every iPhone browser):
+# blob reads (contents on demand without shared handles), torn tails, crashes. Headless.
+# Kernel: this branch's kernel/; assets (busybox, rootfs): browser/; bin wrappers: kernel/bin.
+# (Moved from eze-paz/sandpie .github/workflows/walios-webkit.yml.)
+name: walios-webkit
+# Linux runner: macOS runners are cancelled for this account; WebKit's file system code
+# (FileSystemFileHandle, the storage process) is shared with Safari.
+on:
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: walios-webkit, cancel-in-progress: true }
+jobs:
+  webkit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RIG_BROWSER: webkit
+      RIG_DEVICE: iPhone 13   # an iPhone user agent: the kernel's iOS low-memory profile (LOWMEM), as on a phone
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Playwright + WebKit
+        run: npm i --no-save playwright && npx playwright install --with-deps webkit
+      - name: Blob reads, the experiment (File.slice + FileReaderSync while another worker appends)
+        continue-on-error: true
+        run: node tests/walios/exp-blob-reads.mjs webkit | tee exp-webkit.json
+      - name: e2e-image-lazy (contents on demand)
+        continue-on-error: true
+        run: node tests/walios/e2e-image-lazy.mjs kernel browser 2>&1 | tee lazy.log; grep -q ' 0 failed' lazy.log
+      - name: e2e-image-torn
+        continue-on-error: true
+        run: node tests/walios/e2e-image-torn.mjs kernel browser 2>&1 | tee torn.log; grep -q ' 0 failed' torn.log
+      - name: e2e-image-crash
+        continue-on-error: true
+        run: ROUNDS=6 node tests/walios/e2e-image-crash.mjs kernel browser 2>&1 | tee crash.log; grep -q ' 0 failed' crash.log
+      - name: Summary
+        if: always()
+        run: |
+          for f in lazy torn crash; do echo "== $f"; grep -E 'FAIL|skip|passed, ' $f.log 2>/dev/null | head -30; done
+          echo "== experiment"; cat exp-webkit.json 2>/dev/null | grep -v '"ua"' | head -60
+          ! grep -q 'FAIL' lazy.log torn.log crash.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walios-webkit
+          path: |
+            *.log
+            exp-webkit.json

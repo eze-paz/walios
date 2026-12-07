@@ -1,14 +1,12 @@
 #!/usr/bin/env node
 // kernel-sync.mjs — walios kernel/ is the single source of truth.
-//   check            byte-compare kernel/ vs sandpie-server:walios and sandpie:walios (git blob SHAs)
+//   check            byte-compare kernel/ vs sandpie-server:walios (git blob SHAs)
 //   push server      PUT every kernel/ file into eze-paz/sandpie-server walios/
-//   push client      PUT the core kernel files into eze-paz/sandpie walios/ (leaves client dev extras alone)
-// Needs GITHUB_TOKEN (repo contents read/write for both sandpie repos).
+// The sandpie client repo keeps no copy (its tests fetch kernel/ from the box).
+// Needs GITHUB_TOKEN (repo contents read/write for sandpie-server).
 const TOKEN = process.env.GITHUB_TOKEN;
-const CORE = new Set(['wali-worker.js','wali-proc-worker.js','walios-sync.js','wisp-worker.js','opfs-worker.js']);
 const HDR = { Authorization: `Bearer ${TOKEN}`, 'User-Agent': 'walios-kernel-sync', Accept: 'application/vnd.github+json' };
-const REPOS = { server: { repo: 'eze-paz/sandpie-server', dir: 'walios', files: null },
-                client: { repo: 'eze-paz/sandpie', dir: 'walios', files: CORE } };
+const REPOS = { server: { repo: 'eze-paz/sandpie-server', dir: 'walios', files: null } };
 const api = async (url, opt = {}) => {
   const r = await fetch(url, { ...opt, headers: { ...HDR, ...(opt.headers || {}) } });
   if (!r.ok) throw new Error(`${r.status} ${url} ${await r.text()}`);
@@ -32,7 +30,7 @@ const remoteTree = async (repo, dir) => {
   const map = {}; for (const t of j.tree) if (t.type === 'blob' && t.path.startsWith(dir + '/')) map[t.path.slice(dir.length + 1)] = t.sha; return map;
 };
 const mode = process.argv[2], target = process.argv[3];
-if (!mode || (mode === 'push' && !target)) { console.error('usage: kernel-sync.mjs check | push server | push client'); process.exit(2); }
+if (!mode || (mode === 'push' && !target)) { console.error('usage: kernel-sync.mjs check | push server'); process.exit(2); }
 const fs = await import('fs');
 const local = {}; for (const f of await localFiles()) local[f] = await ghBlobSha(fs.readFileSync(`kernel/${f}`));
 console.log(`kernel/: ${Object.keys(local).length} files`);
@@ -46,12 +44,11 @@ if (mode === 'check') {
       if (remote[f] === sha) console.log(`  OK   ${name}/${f}`);
       else { console.log(`  DIFF ${name}/${f}  kernel=${sha.slice(0,10)} remote=${(remote[f] || 'missing').slice(0,10)}`); fail++; }
     }
-    const extra = Object.keys(remote).filter(f => !local[f] && !f.includes('/'));
-    if (extra.length && name === 'client') console.log(`  (client-only extras, ignored: ${extra.join(', ')})`);
   }
   console.log(fail ? `DRIFT: ${fail} file(s) differ` : 'ALL MATCH');
   process.exit(fail ? 1 : 0);
 }
+if (!REPOS[target]) { console.error('unknown target ' + target); process.exit(2); }
 const { repo, dir, files } = REPOS[target];
 for (const [f, sha] of Object.entries(local)) {
   if (f === 'README.md') continue;

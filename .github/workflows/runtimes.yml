@@ -1,5 +1,5 @@
 # walios runtimes -- busybox, lua, perl, CPython (+ its stdlib C extensions) -- built from the
-# recipes in runtimes/ (mirrored from sandpie walios/build, where they are maintained) and
+# recipes in runtimes/ (maintained here) and
 # published as a release the box copies its runtime files from.
 name: runtimes
 on:

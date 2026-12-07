@@ -5,12 +5,11 @@
 //   node scripts/build-site.mjs --sandpie ../sandpie --extra <dir> --pkg-base <url>
 //
 // Sources:
-//   kernel/                    workers, xterm, selftest, bin/, walios-node-poc/ (node runtime)
-//                              (this repo, the source of truth)
-//   <sandpie> origin/main      modules/walios-backend.js, modules/walios-sitecustomize.py,
-//                              walios/aports-catalog.json
-//   --extra <dir>              files only the server has: cacert.pem, busybox.links,
-//                              xzminidec.c, pkgcache/index.json, bin/npm-lite
+//   kernel/                    workers, xterm, selftest, bin/, walios-node-poc/ (node runtime),
+//                              aports-catalog.json, busybox.links (this repo, the source of truth)
+//   <sandpie> origin/main      modules/walios-backend.js, modules/walios-sitecustomize.py
+//   --extra <dir>              files only the server has: cacert.pem, xzminidec.c,
+//                              pkgcache/index.json
 //   --pkg-base <url>           the public package release the OS images come from
 //                              (https://<cdn>/pkgs-YYYY-MM-DD/), see README "Hosting"
 //
@@ -49,8 +48,8 @@ write(path.join(B, 'wali-worker.js'), kw.includes(SITE_NODE_URL) ? kw : sub(kw,
   "const NODE_WORKER_URL = '/walios-node-poc/node-proc-worker.js';", SITE_NODE_URL, 'wali-worker NODE_WORKER_URL'));
 fs.rmSync(path.join(B, 'bin'), { recursive: true, force: true });
 fs.cpSync(path.join(K, 'bin'), path.join(B, 'bin'), { recursive: true });
-fs.copyFileSync(path.join(X, 'bin', 'npm-lite'), path.join(B, 'bin', 'npm-lite'));
-for (const f of ['cacert.pem', 'busybox.links', 'xzminidec.c']) fs.copyFileSync(path.join(X, f), path.join(B, f));
+for (const f of ['cacert.pem', 'xzminidec.c']) fs.copyFileSync(path.join(X, f), path.join(B, f));
+for (const f of ['busybox.links', 'aports-catalog.json']) fs.copyFileSync(path.join(K, f), path.join(B, f));
 
 // pkgcache: only what this site actually serves (the server's cache also lists rclone,
 // whose module is above GitHub's 100 MB file cap).
@@ -58,7 +57,7 @@ const cache = JSON.parse(read(path.join(X, 'pkgcache', 'index.json')));
 cache.packages = cache.packages.filter((n) => fs.existsSync(path.join(B, 'pkgcache', n + '.wasm')));
 write(path.join(B, 'pkgcache', 'index.json'), JSON.stringify(cache, null, 1) + '\n');
 
-// ---- from sandpie: boot code, python shim, catalog, node ----
+// ---- from sandpie: boot code, python shim ----
 let wb = show('modules/walios-backend.js').toString();
 wb = sub(wb, "fetch('/modules/walios-sitecustomize.py?v=5')", "fetch(base + 'walios-sitecustomize.py?v=5')", 'backend sitecustomize');
 wb = sub(wb, "node: '/walios/walios-node-poc/node-stub.wasm',", "node: (g.WALIOS_NODE_BASE || '/walios/walios-node-poc/') + 'node-stub.wasm',", 'backend node stub');
@@ -67,7 +66,6 @@ wb = sub(wb, "node: '/walios/walios-node-poc/node-stub.wasm',", "node: (g.WALIOS
 wb = sub(wb, "const OSSH = 'openssh/',", "const OSSH = 'openssh.',", 'backend openssh prefix');
 write(path.join(B, 'walios-backend.js'), wb);
 write(path.join(B, 'walios-sitecustomize.py'), show('modules/walios-sitecustomize.py'));
-write(path.join(B, 'aports-catalog.json'), show('walios/aports-catalog.json'));
 const NODE = path.join(B, 'walios-node-poc');
 fs.rmSync(NODE, { recursive: true, force: true });
 for (const f of ['node-proc-worker.js', 'poc-bundle.js', 'node-lib.json.gz', 'constants.json', 'node-options.json',

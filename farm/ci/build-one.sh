@@ -209,7 +209,7 @@ X=""; [ "${WALI_ABI:-ilp32}" = ilp32 ] && X=32
 # (.cpython-314-x86_64-linux-gnu.so) -- whose pyconfig.h the workflow swapped for walios
 # Python's (the toolchain's ABI). Its compiler is `gcc`, i.e. the wasm wrapper, so
 # with WALI_SIDE a C extension links as a wasm side module importing only python_cxx.wasm's
-# exports (python-exports.txt = sandpie walios/build/cpython/main-exports.txt).
+# exports (python-exports.txt = runtimes/cpython/main-exports.txt).
 PYPKG=""; grep -qE 'gpep517|python3 -m (build|installer)|python3 setup\.py' "$bdir/APKBUILD" && { PYPKG=1; export WALI_SIDE="$HERE/python-exports$X.txt"
   # (setuptools/meson take these over the compiler recorded in the host Python's sysconfig)
   export LDSHARED="$CC -shared" LDCXXSHARED="$CXX -shared"

@@ -16,7 +16,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)   # before any cd: the path m
 TC=$(realpath -m "${1:?usage: toolchain.sh <dir> [pkgs-tag] [toolchain-tag]}")
 TAG=${2:-pkgs-2026-10-31}
 XTAG=${3:-toolchain-2026-10-31}
-# the ILP32 sysroot (sandpie walios/build/sysroot32, built by the claude/sysroot32-quiet
+# the ILP32 sysroot (runtimes/sysroot32, built by the claude/sysroot32-quiet
 # workflow): runtimes-ilp32-2026-11-03-9's, position-independent OpenSSL included, plus
 #  - _start ends in exit(): stdio is flushed when main returns (piped output was lost)
 #  - syscall() answers ENOSYS without printing "Invalid syscall var call" to stdout
@@ -113,7 +113,7 @@ fi
 if [ ! -f sysroot/include/linux/version.h ]; then
   fetch $REL/$XTAG/wali-linux-headers.tar.gz x2.tgz && tar xzf x2.tgz -C sysroot && rm x2.tgz    # include/{linux,asm,asm-generic,...}
 fi
-# walios perl.wasm's C headers and Config (sandpie walios/build/perl): what an XS module
+# walios perl.wasm's C headers and Config (runtimes/perl): what an XS module
 # compiles against (build-one.sh points MakeMaker's PERL_INC here).
 if [ ! -f perl-core/5.44.0/wasm32-linux/CORE/perl.h ]; then
   mkdir -p perl-core && fetch $REL/$XTAG/perl-core$([ "$ABI" = ilp32 ] && echo 32).tar.gz pc.tgz && tar xzf pc.tgz -C perl-core && rm pc.tgz
@@ -121,7 +121,7 @@ fi
 # walios python_cxx.wasm's pyconfig.h (CPython 3.14 configured for wasm32-wali): the farm
 # workflow puts it into the runner's Python 3.14 so C extensions compile for walios.
 [ -f python/pyconfig.h ] || { mkdir -p python && fetch $REL/$XTAG/python-pyconfig$([ "$ABI" = ilp32 ] && echo 32).h python/pyconfig.h; }
-# libffi with the WALI port (sandpie walios/build/libffi: calls and closures through the
+# libffi with the WALI port (runtimes/libffi: calls and closures through the
 # kernel): part of the sysroot, like openssl -- Alpine's libffi has an Emscripten-only wasm32.
 if [ ! -f sysroot/lib/libffi.a ]; then
   fetch $REL/$XTAG/libffi-wali$([ "$ABI" = ilp32 ] && echo 32).tar.gz ffi.tgz && tar xzf ffi.tgz -C sysroot --strip-components=1 && rm ffi.tgz
