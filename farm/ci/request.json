@@ -1,1 +1,1 @@
-{"pkgs":"ripgrep fd","max":2,"chunk":2,"publish":true,"note":"R113h: std fd clone on wasm32 linux (rg reads piped stdin)"}
+{"pkgs":"krb5 talloc tdb tevent mosquitto libtirpc rpcbind unfs3 conntrack-tools apache-mod-auth-kerb lua-mosquitto mqtt-exec","max":12,"chunk":3,"publish":true,"base":"farm-2026-11-30-130","note":"R112: mk_cmds templates /usr/share/ss (krb5 -> krb5-config -> libtirpc gssapi -> rpcbind/unfs3/conntrack, mod_auth_kerb), --whole-archive drops __wali_needed (mosquitto), waf failed-check dump (talloc pyext), failed builds ship no archive-less overlay"}
