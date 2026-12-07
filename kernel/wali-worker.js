@@ -4422,6 +4422,23 @@ function procStat(n) {
 // translation while bindLive is 0.
 const mountTab = [];                  // longest path first
 let mountSeq = 0, fuseLive = 0, bindLive = 0, fuseConnSeq = 0, fuseFilesOpen = 0;
+// Host reads (2026-12-07): the host can already hold a file of a FUSE mount it set up (sandpie: a
+// Dropbox folder's files read ahead in one zip, for rclone's mount at /root). It names that mount
+// ({t:'host-read', mount}); a read-only open of a regular file there asks it first ({t:'host-read-q',
+// id, key, size, mtime} with what the daemon shows) and, given bytes of exactly that size, serves the
+// reads from them: no OPEN, READ, FLUSH or RELEASE reaches the daemon for that file. No answer, or
+// none in HOST_READ_MS, opens through the daemon as before.
+let hostRead = null, hostReadSeq = 0;
+const hostReadWait = new Map(), HOST_READ_MS = 30000;
+function hostReadAsk(key, at) {
+  return new Promise((res) => {
+    const id = ++hostReadSeq;
+    const t = setTimeout(() => { if (hostReadWait.delete(id)) res(null); }, HOST_READ_MS);
+    hostReadWait.set(id, (b) => { clearTimeout(t); res(b); });
+    try { self.postMessage({ t: 'host-read-q', id, key, size: at.size, mtime: at.mtimeX ? at.mtimeX[0] : Math.floor(at.mtimeMs / 1000) }); }
+    catch (_) { hostReadWait.delete(id); clearTimeout(t); res(null); }
+  });
+}
 const underPath = (p, root) => root === '/' || p === root || p.startsWith(root + '/');
 function mountRecount() {
   mountTab.sort((x, y) => (y.path.length - x.path.length) || (y.id - x.id));
@@ -4625,6 +4642,7 @@ function fuseRelease(f, S) {
   const conn = f.conn;
   fuseFilesOpen--; conn.openFiles--; mountRecount();
   const node = conn.nodes.get(f.nodeid); if (node) node.open--;
+  if (f.host) { f.host = null; fuseForgetMaybe(conn, f.nodeid); fuseMaybeEnd(conn); return Promise.resolve({ err: 0 }); }   // the daemon never opened it
   const rb = fuseBody(24); rb.dv.setBigUint64(0, BigInt(f.fh), true); rb.dv.setUint32(8, f.flags >>> 0, true);
   const p = fuseRequest(conn, f.dir ? FUSE_OP.RELEASEDIR : FUSE_OP.RELEASE, f.nodeid, S, rb.b).then((r) => {
     fuseForgetMaybe(conn, f.nodeid); fuseMaybeEnd(conn); return r; });
@@ -4867,6 +4885,7 @@ async function fuseSetattr(ctx, nodeid, set) {   // set: { mode, uid, gid, size,
 // node (conn.raGen, bumped by fuseWriteAt / fuseSetattr), as the page cache would be.
 function fuseRaDrop(conn, nodeid) { conn.raGen = conn.raGen || new Map(); conn.raGen.set(nodeid, (conn.raGen.get(nodeid) || 0) + 1); }
 async function fuseReadAt(ctx, f, pos, n) {   // -> Uint8Array or errno (number)
+  if (f.host) return f.host.subarray(Math.min(pos, f.host.length), Math.min(pos + n, f.host.length));
   if (f.direct || n >= FUSE_IO) return fuseReadRaw(ctx, f, pos, n);
   const gen = (ctx.conn.raGen && ctx.conn.raGen.get(f.nodeid)) || 0, ra = f.ra;
   if (ra && ra.gen === gen && pos >= ra.pos) {
@@ -4880,6 +4899,7 @@ async function fuseReadAt(ctx, f, pos, n) {   // -> Uint8Array or errno (number)
   return b.length > n ? b.subarray(0, n) : b;
 }
 async function fuseReadRaw(ctx, f, pos, n) {   // -> Uint8Array or errno (number)
+  if (f.host) return f.host.subarray(Math.min(pos, f.host.length), Math.min(pos + n, f.host.length));
   const parts = []; let got = 0;
   while (got < n) {
     const ask = Math.min(n - got, FUSE_IO);
@@ -5238,6 +5258,15 @@ async function fuseOpen(ctx, p, flags, mode) {
       if (acc === 1 && (flags & 0o4000) && !(fnode.fnode.pipe && fnode.fnode.pipe.readers > 0)) return err(E.NXIO);
       const g = S.allocFd(); S.fds.set(g, { ...fifoOpen(fnode, acc), cloexec: ce, nonblock: !!(flags & 0o4000) }); return BigInt(g);
     } }
+  if (fh === undefined && hostRead && m.path === hostRead.mount && !isDir && acc === 0 && !(flags & (O_TRUNC | O_CREAT)) && (at.mode & 0o170000) === 0o100000 && at.size > 0 && key) {
+    const b = await hostReadAsk(key, at); ctx.back();
+    if (b && b.length === at.size) {
+      const f = fuseOpenFile(ctx, nodeid, key, 0, fFlags, false, 0); f.host = b;
+      const g = S.allocFd();
+      S.fds.set(g, { path: p, fuse: f, dir: false, off: { v: 0 }, append: !!(flags & O_APPEND), cloexec: ce, acc, nonblock: !!(flags & 0o4000) });
+      return BigInt(g);
+    }
+  }
   if (fh === undefined) {
     const ob = fuseBody(8); ob.dv.setUint32(0, isDir ? (flags & ~(O_CREAT | O_EXCL | O_TRUNC | 0o2000000)) >>> 0 : fFlags >>> 0, true);
     const r = await fcall(ctx, isDir ? FUSE_OP.OPENDIR : FUSE_OP.OPEN, nodeid, ob.b);
@@ -5306,18 +5335,18 @@ async function fuseFdSys(S, name, a, h) {
       const o = h.off, wh = a[2] | 0;
       let base;
       if (wh === 0) base = 0; else if (wh === 1) base = o.v;
-      else if (wh === 2) { conn.attrs.delete(f.nodeid); const ga = await fuseGetattr(ctx, f.nodeid, f.fh); if (ga.err) return err(ga.err); base = ga.at.size; }
+      else if (wh === 2) { conn.attrs.delete(f.nodeid); const ga = await fuseGetattr(ctx, f.nodeid, f.host ? undefined : f.fh); if (ga.err) return err(ga.err); base = ga.at.size; }
       else return err(E.INVAL);
       const nv = base + Number(a[1]); if (nv < 0) return err(E.INVAL);
       o.v = nv; if (f.dir && wh === 0 && nv === 0) S.dirState.delete(a[0]);   // rewinddir
       return BigInt(nv); }
     case 'fstat': {
-      const ga = await fuseGetattr(ctx, f.nodeid, f.dir ? undefined : f.fh); if (ga.err) return err(ga.err);
+      const ga = await fuseGetattr(ctx, f.nodeid, f.dir || f.host ? undefined : f.fh); if (ga.err) return err(ga.err);
       S.putStat(a[1], fuseStatObj(f.m, ga.at)); return 0n; }
     case 'fstatfs': return fuseStatfs(ctx, f.nodeid, a[1]);
     case 'fchdir': { if (!f.dir) return err(E.NOTDIR); S.cwd.p = h.path; return 0n; }
     case 'fsync': case 'fdatasync': {
-      if (f.dir ? conn.noFsyncDir : conn.noFsync) return 0n;
+      if (f.host || (f.dir ? conn.noFsyncDir : conn.noFsync)) return 0n;
       const fb = fuseBody(16); fb.dv.setBigUint64(0, BigInt(f.fh), true); fb.dv.setUint32(8, name === 'fdatasync' ? 1 : 0, true);
       const r = await fcall(ctx, f.dir ? FUSE_OP.FSYNCDIR : FUSE_OP.FSYNC, f.nodeid, fb.b);
       if (r.err === 38) { if (f.dir) conn.noFsyncDir = true; else conn.noFsync = true; return 0n; }
@@ -5340,7 +5369,7 @@ async function fuseFdSys(S, name, a, h) {
       const t = fuseTimes(S, 'utimensat', a[2]); if (t === null) return 0n; if (t.err) return err(t.err);
       const ga = await fuseGetattr(ctx, f.nodeid); if (ga.err) return err(ga.err);
       const pe = fuseTimesOk(S, f.m, ga.at, t); if (pe) return err(pe);
-      const set = { atime: t.atime, mtime: t.mtime }; if (!f.dir) set.fh = f.fh;
+      const set = { atime: t.atime, mtime: t.mtime }; if (!f.dir && !f.host) set.fh = f.fh;
       const e2 = await fuseSetattr(ctx, f.nodeid, set); return e2 ? err(e2) : 0n; }
     case 'mmap': {                              // a private copy of the range (no shared mappings of FUSE files)
       if (f.dir) return err(E.ACCES);
@@ -5352,6 +5381,7 @@ async function fuseFdSys(S, name, a, h) {
   return err(E.NOSYS);
 }
 async function fuseFlush(ctx, f) {
+  if (f.host) return 0;
   const fb = fuseBody(24); fb.dv.setBigUint64(0, BigInt(f.fh), true);
   const r = await fcall(ctx, FUSE_OP.FLUSH, f.nodeid, fb.b);
   if (r.err === 38) { ctx.conn.noFlush = true; return 0; }
@@ -10541,6 +10571,8 @@ async function runProgramInWorker(p, argv, envp, fdTable, cwd, selfKey, cred, as
 self.onmessage = async (ev) => {
   const m = ev.data;
   if (m.t === 'wisp-sab') { wispSab = m.sab; return; }
+  if (m.t === 'host-read') { hostRead = m.mount ? { mount: m.mount } : null; return; }
+  if (m.t === 'host-read-r') { const r = hostReadWait.get(m.id); if (r) { hostReadWait.delete(m.id); r(m.b ? new Uint8Array(m.b) : null); } return; }
   if (m.t === 'wisp-port') { wispPort = m.port; return; }   // no SharedArrayBuffer on the page: message bridges (portBridge)
   if (m.t === 'opfs-port') { opfsPort = m.port; return; }
   if (m.t === 'add-pkg') { // register a package into the live manifest -> runnable (lazy-compiled on first exec)
