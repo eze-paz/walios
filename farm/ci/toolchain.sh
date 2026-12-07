@@ -91,6 +91,13 @@ if [ $HOSTARCH = x64 ] && [ ! -x rust/cargo/bin/cargo ]; then
     rm -f rustup-init
   else echo "WARNING: no rustup-init; Rust packages will fail to build" >&2; fi
 fi
+# std treats every wasm target as having no fd duplication (BorrowedFd::try_clone_to_owned =
+# UNSUPPORTED_PLATFORM), but WALI is Linux: fcntl(F_DUPFD_CLOEXEC) works. Without it ripgrep
+# cannot tell that stdin is a pipe and searches ./ instead of `echo hi | rg hi`. The build
+# compiles std from this rust-src (-Zbuild-std), so the gate is lifted for target_os linux here.
+for f in rust/rustup/toolchains/*/lib/rustlib/src/rust/library/std/src/os/fd/owned.rs; do
+  [ -f "$f" ] && sed -i 's/all(target_family = "wasm", not(target_os = "emscripten"))/all(target_family = "wasm", not(any(target_os = "emscripten", target_os = "linux")))/g' "$f"
+done
 if [ ! -f sysroot64/lib/libc.a ]; then
   mkdir -p sysroot64 && fetch $REL/$TAG/wali-sysroot.tar.gz sr64.tgz && tar xzf sr64.tgz -C sysroot64 && rm sr64.tgz
 fi

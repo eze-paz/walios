@@ -1,1 +1,1 @@
-{"pkgs":"ripgrep fd","max":2,"chunk":2,"publish":true,"note":"R113g: Rust release builds stripped (no DWARF, no symbols)"}
+{"pkgs":"ripgrep fd","max":2,"chunk":2,"publish":true,"note":"R113h: std fd clone on wasm32 linux (rg reads piped stdin)"}

@@ -488,7 +488,7 @@ export CTARGET_ARCH=wasm32 CBUILD_ARCH=x86_64 cross_compiling=${FARM_CROSS:-yes}
   CARGO_TARGET_WASM32_WALI_LINUX_MUSL_RUSTFLAGS="-Z unstable-options -C linker-flavor=wasm-lld-cc -C target-feature=+atomics,+bulk-memory,+mutable-globals -C panic=abort --cfg rustix_use_libc" \
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/gcc CC_x86_64_unknown_linux_gnu=/usr/bin/gcc \
   CXX_x86_64_unknown_linux_gnu=/usr/bin/g++ AR_x86_64_unknown_linux_gnu=/usr/bin/ar HOST_CC=/usr/bin/gcc HOST_CXX=/usr/bin/g++ \
-  CARGO_TERM_COLOR=never CARGO_NET_RETRY=10 \n  CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=symbols
+  CARGO_TERM_COLOR=never CARGO_NET_RETRY=10 CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=symbols
 export CC_FOR_BUILD=/usr/bin/gcc CXX_FOR_BUILD=/usr/bin/g++ BUILD_CC=/usr/bin/gcc BUILD_CXX=/usr/bin/g++ HOSTCC=/usr/bin/gcc HOSTCXX=/usr/bin/g++
 # Shell variables, not environment, as in abuild: tools read some of these names themselves
 # (gtkdocize takes $srcdir as the source tree: "neither configure.ac nor configure.in exist",
