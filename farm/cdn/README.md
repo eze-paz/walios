@@ -82,3 +82,11 @@ node tests/walios/e2e-pkg-cdn.mjs - both
 - **Second command:** the default path. It needs the artifacts copied into `walios/`.
 - **Both:** they run the walios shell (python + numpy) and `run_python` (numpy + pandas)
   in both engines, and fail if any artifact came from the wrong origin.
+
+## Dropbox mirror (sandpie's default since 2026-12-08)
+
+The CDN worker is blocked by some Spanish ISPs while Cloudflare IPs are blocked. Then
+every cold walios boot waited ~21 s on the farm index. sandpie now reads
+`kernel/farm-index/<tag>.json`, served from its own server. In that copy every package is a
+public Dropbox link, and the CDN is the fallback. To make one for a new tag, run
+`farm/cdn/dropbox-mirror.js` (instructions in its header).
