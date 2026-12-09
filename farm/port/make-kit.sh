@@ -39,7 +39,10 @@ ln -sf wali-ar "$KD/bin/ar"; ln -sf wali-ld "$KD/bin/ld"; ln -sf wali-strip "$KD
 sed -e "s|$WALI_LLVM|$K/llvm|g" -e "s|$TC|$K|g" "$TC/wali.cmake" > "$KD/wali.cmake"
 # ---- $L/<tool>: walios' own tools. /usr/bin/cc adds nothing when --target is given (the
 # drivers always give it) and runs clang.wasm's plan step by step; clang++ is the g++ mode.
-w() { printf '#!/bin/sh\nexec %s "$@"\n' "$2" > "$KD/llvm/$1"; chmod 755 "$KD/llvm/$1"; }
+# Descriptors 3-9 are closed first: clang.wasm is a WASI program whose "/" preopen must be fd 3,
+# and a parent that leaves one open (samurai does) made it unable to open any file by path
+# ("fd 3 is already open, so no / preopen", then "no such file or directory" for the source).
+w() { printf '#!/bin/sh\nexec %s "$@" 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-\n' "$2" > "$KD/llvm/$1"; chmod 755 "$KD/llvm/$1"; }
 w clang /usr/bin/cc
 w clang++ '/usr/bin/cc --driver-mode=g++'
 w wasm-ld /usr/bin/ld
