@@ -1,0 +1,65 @@
+# `port` in the real kernel in headless Chromium (farm/port/run.mjs): the build kit, cmake,
+# samurai and Cython mounted as `apk add` would, the source release and the pure-Python build
+# requirements passed in as files (the rig has no network). Branch port only.
+name: port-test
+on:
+  push:
+    branches: [port]
+    paths: ['farm/port/run.mjs', 'kernel/bin/port', '.github/workflows/port-test.yml']
+  workflow_dispatch:
+    inputs:
+      case: { description: 'run.mjs --case (comma list: probe,hello,coolprop)', default: 'probe,hello,coolprop' }
+      pkg: { description: 'PyPI package whose sdist is passed in', default: 'coolprop' }
+
+permissions:
+  contents: write
+
+concurrency:
+  group: port-test
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      PKG: https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-03
+      CDN: https://walios-pkgs.gasn2-04a.workers.dev
+      REL: https://github.com/eze-paz/walios/releases/download
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.14' }
+      - name: Runtimes, kernel, kit, build tools
+        run: |
+          set -e
+          mkdir -p rt kk work/sdist work/wheels
+          g() { curl -fsSL --retry 5 --retry-delay 5 -o "$1" "$2"; }
+          for f in python_cxx.wasm pylib.tar.gz walios-ext.tar.gz walios-extras.tar.gz walios-numpy.tar.gz clang.wasm llvm-resources.tar.gz; do g rt/$f "$PKG/$f"; done
+          g rt/wali-sysroot.tar.gz "$REL/pkgs-2026-10-31/wali-sysroot.tar.gz"
+          cp browser/busybox.wasm browser/busybox.links browser/rootfs.tar.gz rt/
+          cp kernel/wali-worker.js kernel/wali-proc-worker.js kernel/opfs-worker.js kk/
+          KIT=$(gh release list -L 50 --json tagName -q '.[].tagName' | grep '^port-kit-' | sort -t- -k3 -n | tail -1)
+          echo "kit: $KIT"; gh release download "$KIT" -p port-kit.tar.gz -D work
+          g work/cmake.pkg.tar.gz "$REL/farm-2026-12-09-201/cmake.pkg.tar.gz"
+          g work/samurai.wasm "$CDN/farm-2026-11-27-91-b/samurai.wasm"
+          g work/cython.mod.tar.gz "$CDN/farm-2026-11-30-130/cython.mod.tar.gz"
+          P="${{ github.event.inputs.pkg || 'coolprop' }}"
+          python -c "import json,sys,urllib.request as u; j=json.load(u.urlopen('https://pypi.org/pypi/$P/json')); s=[x for x in j['urls'] if x['packagetype']=='sdist'][0]; u.urlretrieve(s['url'], 'work/sdist/'+s['filename']); print(s['filename'])"
+          REQ=$(python -c "import tarfile,tomllib,glob; t=tarfile.open(glob.glob('work/sdist/*')[0]); m=min((x for x in t.getmembers() if x.name.endswith('/pyproject.toml')), key=lambda x: len(x.name)); print(' '.join(r for r in tomllib.loads(t.extractfile(m).read().decode())['build-system']['requires'] if not r.lower().startswith(('cmake','ninja','cython'))))")
+          echo "pure build requirements: $REQ"
+          pip download -q -d work/wheels --only-binary :all: --python-version 3.14 --implementation py --abi none --platform any $REQ setuptools wheel
+          ls -la rt work work/sdist work/wheels
+          cd farm/port && npm init -y >/dev/null && npm i --no-save playwright@1.63.0 >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+      - name: port in the tab
+        run: |
+          node farm/port/run.mjs --rt rt --kernel kk --work work --case "${{ github.event.inputs.case || 'probe,hello,coolprop' }}" --minutes 180 2>&1 | tee port-test.log
+      - if: always()
+        name: Publish log
+        run: |
+          T=port-test-${{ github.run_number }}
+          gh release create "$T" --prerelease --target "${{ github.sha }}" -t "$T" -n "port test run ${{ github.run_number }}" port-test.log $(ls work/port-test.json 2>/dev/null) || true
