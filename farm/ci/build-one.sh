@@ -504,6 +504,9 @@ default_prepare() { cd "$builddir"; for p in $source; do case "${p%%::*}" in
 cd "$BDIR"
 source ./APKBUILD
 : "${builddir:=$SRC}"
+# farm/ci/pkg/<pkg>/recipe.sh: walios' own build()/package() for a recipe that cannot cross-build
+# as written (cmake: bootstrap runs the cmake it just compiled).
+[ -f "$HERE/pkg/$pkgname/recipe.sh" ] && { echo "farm: recipe override pkg/$pkgname/recipe.sh"; . "$HERE/pkg/$pkgname/recipe.sh"; }
 # abuild runs prepare() in $builddir too (nspr's "mkdir build inst" there, then build()'s
 # cd "$builddir"/build: "No such file or directory" when prepare ran in $srcdir)
 ( cd "$builddir" 2>/dev/null; if type prepare >/dev/null 2>&1; then prepare; else default_prepare; fi )

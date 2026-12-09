@@ -1,0 +1,6 @@
+# tar --exclude patterns: docs walios does not need (cmake --help-* reads Help/ -- kept)
+usr/share/doc
+usr/share/man
+usr/share/emacs
+usr/share/vim
+usr/share/aclocal
