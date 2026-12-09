@@ -17,8 +17,6 @@ on:
       max:    { description: 'Cap on packages incl. dependency closure', required: false, default: '400' }
       chunk:  { description: 'Packages per job', required: false, default: '4' }
       publish: { description: 'Publish a release', type: boolean, default: true }
-      base:   { description: 'Base release: build only the set, linked against its overlays', required: false, default: '' }
-      prefix: { description: 'Release name prefix (ondemand = farm-ondemand.yml, its own concurrency lane)', required: false, default: '' }
 
 permissions:
   contents: write
@@ -29,8 +27,7 @@ permissions:
 # toolchain/apt caches are skipped (arm64 builds must not land under the hosted runners' keys)
 concurrency:
   # per branch: a run asked for on another branch (a parallel session's) must not cancel this one
-  # (an on-demand run, farm-ondemand.yml, is its own lane: it never cancels a farm run, nor is cancelled by one)
-  group: farm-${{ github.ref }}${{ inputs.prefix && format('-{0}', inputs.prefix) || '' }}
+  group: farm-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -352,7 +349,7 @@ jobs:
         with: { name: aliases, path: . }
       - name: Index + summary
         run: |
-          TAG="${{ inputs.prefix || 'farm' }}-$(date -u +%Y-%m-%d)-${{ github.run_number }}"
+          TAG="farm-$(date -u +%Y-%m-%d)-${{ github.run_number }}"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           node farm/ci/make-index.js res "$TAG" > index.json 2> summary.md
           cat summary.md >> "$GITHUB_STEP_SUMMARY"
