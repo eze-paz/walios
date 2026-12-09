@@ -20,6 +20,9 @@ W=$(mktemp -d); KD=$W$K; mkdir -p "$KD/bin" "$KD/llvm"
 # ---- sysroot (docs, man pages and the 64-bit ABI's tree left out)
 cp -a "$WALI_SYSROOT" "$KD/sysroot"
 rm -rf "$KD/sysroot/share/man" "$KD/sysroot/share/doc"
+# libpython (46 MB): an extension is a side module resolved against the running python's
+# exports (python-exports.txt), never linked with it
+rm -f "$KD"/sysroot/lib/libpython3.14*.a
 mkdir -p "$KD/sysroot/include/python3.14"
 if [ -d "$TC/python/include" ]; then cp -a "$TC/python/include/." "$KD/sysroot/include/python3.14/"; fi
 cp "$TC/python/pyconfig.h" "$KD/sysroot/include/python3.14/pyconfig.h"
