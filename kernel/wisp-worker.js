@@ -139,7 +139,10 @@ function onFrame(ev, via) {
       if (!s) return;
       if (s.udp) { const u = udpSocks.get(s.udp); if (u) { u.rxq.push(payload.slice()); rset(s.udp, 1); } return; }   // one datagram
       if (!s.rx && via === 'p' && s.spec) localOk++;
-      s.rx = true; s.tx = null; s.rxq.push(payload.slice()); rset(id, 1);
+      // Queued as a view of the frame's own buffer: each message already arrives in a fresh
+      // ArrayBuffer of its own, and a copy here made a second buffer per frame that waited
+      // for the GC (a 141 MB download left ~150-200 MB of dead copies in the tab).
+      s.rx = true; s.tx = null; s.rxq.push(payload); rset(id, 1);
     } else if (type === F.CLOSE) {                                       // CLOSE
       if (!s) return;
       if (via === 'p' && s.spec && !s.rx && payload[0] === 0x42 && FALLBACK && s.tx) { localFails++; reroute(id, s); }

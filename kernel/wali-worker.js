@@ -2255,11 +2255,18 @@ function opfsSymlink(lp, tgt) {
 const WB_MAX = 1 << 20, WB_IDLE_MS = 20;
 const wbFiles = new Set();
 let wbFlushing = false, wbTimer = 0;
+// Held writes are gathered in reused WB_MAX buffers, not a fresh copy per write() joined by a
+// third copy at send: those dead copies waited for the GC, and writing a 141 MB file left
+// hundreds of MB of them in the tab. Both bridges copy the bytes before call() returns (the
+// SAB window; the port bridge's transferred copy), so a buffer goes back to the pool at once.
+const wbPool = [], WB_POOL_MAX = 4;
+const wbBufGet = () => wbPool.pop() || new Uint8Array(WB_MAX);
+const wbBufPut = (u8) => { if (wbPool.length < WB_POOL_MAX) wbPool.push(u8); };
 function wbFlush(f) {                     // -> 0, or the failure (negative errno), kept in f.wbErr
   const b = f.wb; if (!b) return 0;
   f.wb = null; wbFiles.delete(f);
-  const br = initOpfs(); if (!br) { f.wbErr = -E.IO; return f.wbErr; }
-  const data = b.parts.length === 1 ? b.parts[0] : concatU8(b.parts);
+  const br = initOpfs(); if (!br) { wbBufPut(b.buf); f.wbErr = -E.IO; return f.wbErr; }
+  const data = b.buf.subarray(0, b.len);
   const call = br.rawCall || br.call;
   wbFlushing = true;
   try {
@@ -2271,7 +2278,7 @@ function wbFlush(f) {                     // -> 0, or the failure (negative errn
       if (r.res === 0) { f.wbErr = -E.IO; return f.wbErr; }
       done += r.res;
     }
-  } finally { wbFlushing = false; }
+  } finally { wbFlushing = false; wbBufPut(b.buf); }
   return 0;
 }
 function wbFlushAll() { if (wbTimer) { clearTimeout(wbTimer); wbTimer = 0; } for (const f of [...wbFiles]) wbFlush(f); }
@@ -3103,10 +3110,13 @@ function fileWrite(f, pos, bytes, app) {
     if (linked) for (const g of linkDataPeers(f)) opfsHandle(g, true);
     if (bytes.length < WB_MAX && f.wbOk === id && !linked) {
       const b = f.wb;
-      if (b && b.id === id && !!b.app === !!app && (app || pos === b.pos + b.len) && b.len + bytes.length <= WB_MAX) { b.parts.push(bytes.slice()); b.len += bytes.length; }
+      // `bytes` may be a view of the process's memory (write/pwrite pass one): copied into the
+      // held buffer here, as the guest may reuse its buffer as soon as write() returns.
+      if (b && b.id === id && !!b.app === !!app && (app || pos === b.pos + b.len) && b.len + bytes.length <= WB_MAX) { b.buf.set(bytes, b.len); b.len += bytes.length; }
       else {
         if (b) { const e = wbFlush(f); if (e < 0) { f.wbErr = 0; fileIoError = ioErrno(e); return 0; } }
-        f.wb = { id, pos, len: bytes.length, parts: [bytes.slice()], app: !!app }; wbFiles.add(f);
+        const buf = wbBufGet(); buf.set(bytes, 0);
+        f.wb = { id, pos, len: bytes.length, buf, app: !!app }; wbFiles.add(f);
       }
       if (!wbTimer) wbTimer = setTimeout(() => { wbTimer = 0; wbFlushAll(); }, WB_IDLE_MS);
       f.size = Math.max(f.size, pos + bytes.length); f.mtimeMs = f.ctimeMs = Date.now(); f.ownWrite = true;
@@ -7274,7 +7284,7 @@ class Process {
         if (h.sock) { const br = initWisp(); const r = br.call(br.OP.SEND, h.sock.id, a[2], 0, S.u8.slice(a[1], a[1] + a[2])); return BigInt(r.res); }
         if (!h.file) return err(E.BADF);
         if (S.cred.euid !== 0) killPriv(h.file);
-        const w = fileWrite(h.file, h.append ? h.file.size : h.off.v, S.u8.slice(a[1], a[1] + a[2]), h.append); { const ie = ioFailed(); if (ie) return err(ie); } if (h.append) h.off.v = h.file.size; else h.off.v += w; return BigInt(w);
+        const w = fileWrite(h.file, h.append ? h.file.size : h.off.v, S.u8.subarray(a[1], a[1] + a[2]), h.append); { const ie = ioFailed(); if (ie) return err(ie); } if (h.append) h.off.v = h.file.size; else h.off.v += w; return BigInt(w);
       }
       case 'writev': {
         { const h = S.fds.get(a[0]); if (h && h.fusedev) {   // one reply, gathered from the iovecs (libfuse writes header + payload); iovAt keeps it correct for LP64 Go daemons (rclone) too
@@ -7307,7 +7317,7 @@ class Process {
         const b = fileRead(h.file, Number(a[3]), a[2]); { const ie = ioFailed(); if (ie) return err(ie); } S.wbytes(a[1], b); relatime(h.file); return BigInt(b.length); }   // positional read, does NOT move the fd offset (git reads packs this way)
       case 'pwrite64': case 'pwrite': { const h = S.fds.get(a[0]); if (!h || !h.file || h.acc === 0) return err(E.BADF);
         if (S.cred.euid !== 0) killPriv(h.file);
-        const w = fileWrite(h.file, Number(a[3]), S.u8.slice(a[1], a[1] + a[2])); { const ie = ioFailed(); if (ie) return err(ie); } return BigInt(w); }   // a failed write was a silent 0
+        const w = fileWrite(h.file, Number(a[3]), S.u8.subarray(a[1], a[1] + a[2])); { const ie = ioFailed(); if (ie) return err(ie); } return BigInt(w); }   // a failed write was a silent 0
       case 'open': return S.openAt(S.atPath(-100, S.cstr(a[0])), a[1], a[2]);
       case 'openat': return S.openAt(S.atPath(a[0], S.cstr(a[1])), a[2], a[3]);
       case 'close': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
