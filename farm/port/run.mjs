@@ -86,6 +86,7 @@ const ENV = { HOME: '/root', PATH: '/usr/local/bin:/bin:/usr/bin:/py/bin', TERM:
   PYTHONHOME: '/py', PYTHONPATH: '/site-packages/_shims:/py/Lib:/ext:/site-packages', PYTHONDONTWRITEBYTECODE: '1',
   SSL_CERT_FILE: '/etc/ssl/certs/ca-certificates.crt', CURL_CA_BUNDLE: '/etc/ssl/certs/ca-certificates.crt',
   GIT_CONFIG_GLOBAL: '/etc/gitconfig', GIT_TERMINAL_PROMPT: '0', GIT_EXEC_PATH: '/usr/libexec/git-core',
+  PORT_NOHOST: '1', // the rig has no sandpie host: an unanswered hostcall read blocks
   ...(NET ? {} : { PORT_SDIST_DIR: '/w/sdist', PORT_PIP_ARGS: '--no-index --find-links /w/wheels' }) };
 // pip itself: the rig's python has no network for ensurepip's extras, so pip runs from its wheel
 const PIPWHL = ls('wheels').find((x) => /^pip-.*.whl$/.test(x));

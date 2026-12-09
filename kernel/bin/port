@@ -20,7 +20,7 @@ usage() { sed -n "7,9s/^#   //p" "$0" >&2; exit 2; }
 esc() { printf "%s" "$1" | tr -d "\r\n" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 host() { hostop port "{\"cmd\":\"$1\"${2:-}}"; }   # host CMD [,"key":"value"...]
 hostop() {   # hostop OP ARGS-JSON -> prints the reply line
-  [ -e /dev/hostcall ] || return 9
+  [ -z "${PORT_NOHOST:-}" ] && [ -e /dev/hostcall ] || return 9
   exec 3<>/dev/hostcall || return 9
   id=$$$(date +%s)
   printf '{"t":"call","id":%s,"op":"%s","plain":1,"args":%s}\n' "$id" "$1" "$2" >&3
