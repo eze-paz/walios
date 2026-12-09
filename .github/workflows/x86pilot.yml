@@ -8,16 +8,18 @@ on:
     branches: [x86-pilot]
     paths: ['farm/x86pilot/**', '.github/workflows/x86pilot.yml']
   workflow_dispatch:
+    inputs:
+      blink: { description: 'blink.wasm release (an A/B runs this once per build)', required: false, default: '' }
 
 permissions:
   contents: write
 
 concurrency:
-  group: x86pilot
+  group: x86pilot-${{ inputs.blink || 'default' }}
   cancel-in-progress: true
 
 env:
-  BLINK_RELEASE: blink-wali-67
+  BLINK_RELEASE: ${{ inputs.blink || 'blink-wali-68' }}
   SHARDS: 12
 
 jobs:
