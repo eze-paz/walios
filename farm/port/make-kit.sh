@@ -14,7 +14,7 @@
 set -euo pipefail
 OUT=$(realpath -m "$1"); mkdir -p "$OUT"
 HERE=$(cd "$(dirname "$0")" && pwd)
-: "${TC:?}"; source "$TC/env.sh"
+: "${TC:?}"; TC=$(realpath "$TC"); source "$TC/env.sh"; WALI_LLVM=$(realpath "$WALI_LLVM")
 K=/opt/port/kit
 W=$(mktemp -d); KD=$W$K; mkdir -p "$KD/bin" "$KD/llvm"
 # ---- sysroot (docs, man pages and the 64-bit ABI's tree left out)
