@@ -157,6 +157,23 @@ print('self', mid, st)"`, 120000);
       const md5 = (await import('node:crypto')).createHash('md5').update(wantText).digest('hex');
       C.check(`${tag} write-behind: another kernel sees every byte after close`, /^\s*24800$/m.test(r2.out) && /^0000000$/m.test(r2.out) && /^XXXXXXX$/m.test(r2.out) && /^0003099$/m.test(r2.out) && r2.out.includes(md5), r2.out + r2.err + ' want md5 ' + md5);
       await rig.call('terminate', 'o2');
+      // hard links on /root: one inode, so one content -- a write or truncate through any name is
+      // seen through the others, a rename keeps the link (wali-worker linkMirror)
+      r = await rig.call('run', 'o', `cd /root && rm -rf hl && mkdir hl && cd hl && echo a > f && ln f g && echo b >> f && echo "G1=$(cat g | tr '\\n' ,)" && : > g && echo "F2=$(wc -c < f)" && printf xyz > f && echo "G3=$(cat g)" && ln g h && echo q >> h && echo "F4=$(cat f | tr '\\n' ,)" && mv f f2 && echo r >> f2 && echo "G5=$(cat g | tr '\\n' ,)" && echo "N=$(stat -c %h f2 g h | tr '\\n' ,)"`, 60000);
+      C.check(`${tag} /root hard links share their content`, /G1=a,b,/.test(r.out) && /F2=0\b/.test(r.out) && /G3=xyz\b/.test(r.out) && /F4=xyzq,/.test(r.out) && /G5=xyzq,r,/.test(r.out) && /N=3,3,3,/.test(r.out), r.out + r.err);
+      // an unlinked file still open and too big for RAM (the limit lowered for the test): parked in
+      // /root/.walios-unlinked (never listed, never synced), read through the open fd, deleted on close
+      const opfsParked = () => rig.page.evaluate(async () => {
+        try { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('.walios-unlinked'); const n = []; for await (const k of d.keys()) n.push(k); return n.length; } catch (_) { return 0; } });
+      const before = await opfsParked();
+      const pr = rig.call('run', 'o', `cd /root && export WALIOS_ORPHAN_MAX=1000 && head -c 50000 /dev/zero > big && echo TAIL >> big && exec 3<big && /bin/rm big && echo "LISTED=$(ls -a /root | grep -c walios-unlinked)" && ([ -e big ] && echo BIG_STILL || echo BIG_GONE) && sleep 3 && echo "READ=$(tail -c 5 <&3)" && echo "SIZE=$(wc -c <&3)"`, 60000);
+      await new Promise((res) => setTimeout(res, 1500));
+      const during = await opfsParked();
+      r = await pr;
+      await new Promise((res) => setTimeout(res, 1500));
+      const after = await opfsParked();
+      C.check(`${tag} big unlinked-open file: parked while open, readable, gone on close`, during === before + 1 && after === before && /LISTED=0/.test(r.out) && /BIG_GONE/.test(r.out) && /READ=TAIL/.test(r.out),
+        `parked before ${before} during ${during} after ${after}\n` + r.out + r.err);
       await rig.call('terminate', 'o');
     }
   } catch (e) {
