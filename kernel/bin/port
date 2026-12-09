@@ -116,7 +116,7 @@ EOF
     PATH="$PATH:$KIT/bin"
   say "building $name (log: $d/build.log)"
   t0=$(date +%s)
-  pip install --target "$SITE" --upgrade --no-build-isolation --no-deps ${PORT_PIP_ARGS:-} -v "$sd" > "$d/build.log" 2>&1 || { grep -n -m3 -A25 "FAILED:|samu: job failed|error: " "$d/build.log" | head -90 >&2; echo ... >&2; tail -15 "$d/build.log" >&2; die "$name: build failed (full log $d/build.log)"; }
+  pip install --target "$SITE" --upgrade --no-build-isolation --no-deps ${PORT_PIP_ARGS:-} -v "$sd" > "$d/build.log" 2>&1 || { grep -n -E -m3 -A25 "FAILED:|samu: job failed|error: " "$d/build.log" | head -90 >&2; echo ... >&2; tail -15 "$d/build.log" >&2; die "$name: build failed (full log $d/build.log)"; }
   say "built in $(( $(date +%s) - t0 )) s"
   # what it installed: its distribution's files (top-level dirs and files) -> what to keep
   python3 - "$name" > "$d/roots" <<'EOF' || die "$name: installed, but its file list was not found"
