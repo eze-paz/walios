@@ -7321,6 +7321,24 @@ class Process {
             for (const [p, l] of iov) { if (done >= b.length) break; const k = Math.min(l, b.length - done); S.wbytes(p, b.subarray(done, done + k)); done += k; }
             h.off.v += b.length; relatime(h.file); return BigInt(b.length);
           } }
+        // A relay socket: ONE receive for all the buffers, then scattered, as for files above. A
+        // receive per buffer took bytes off the relay's queue for the first buffer; in the
+        // in-process engine the second buffer's receive restarted the whole syscall (NeedAsync),
+        // the first buffer then received AGAIN and the bytes it had taken were lost. musl's stdio
+        // reads with a 2-buffer readv, so wget saw chunks dropped and swapped and an early EOF on
+        // any big download ("connection closed prematurely", 2026-12-09, no SharedArrayBuffer).
+        { const h = S.fds.get(a[0]);
+          if (h && h.sock && !(h.sock.udp && h.sock.lq && (h.sock.lq.pkts.length || !h.sock.wispUsed)) && !h.fifo && !h.spair && h.pty === undefined && !h.hostcall) {
+            const iov = []; let total = 0;
+            for (let i = 0; i < a[2]; i++) { const [p, l] = S.iovAt(a[1], i); if (l) { iov.push([p, l]); total += l; } }
+            if (!total) return 0n;
+            const br = initWisp();
+            if (h.sock.nonblock) { const pk = br.call(br.OP.POLL, h.sock.id, 0, 0); if (pk.res <= 0) return err(E.AGAIN); }
+            const r = br.call(h.sock.udp ? br.OP.RECVFROM : br.OP.RECV, h.sock.id, total, 0); if (r.res <= 0) return BigInt(r.res);
+            const b = r.data.subarray(0, r.res); let done = 0;
+            for (const [p, l] of iov) { if (done >= b.length) break; const k = Math.min(l, b.length - done); S.wbytes(p, b.subarray(done, done + k)); done += k; }
+            return BigInt(b.length);
+          } }
         let t = 0n; for (let i = 0; i < a[2]; i++) { const [p, l] = S.iovAt(a[1], i); if (!l) continue; const r = S.sys('read', [a[0], p, l]); if (r < 0n) return t > 0n ? t : r; t += r; if (Number(r) < l) break; } return t; }
       case 'pread64': case 'pread': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF); if (!h.file) return err(E.SPIPE); if (h.acc === 1) return err(E.BADF);
         const got = fileRead(h.file, Number(a[3]), a[2], { S, ptr: a[1] }); { const ie = ioFailed(); if (ie) return err(ie); } relatime(h.file); return BigInt(got); }   // positional read, does NOT move the fd offset (git reads packs this way)
