@@ -61,6 +61,9 @@ const ENV = { HOME: '/root', PATH: '/usr/local/bin:/bin:/usr/bin:/py/bin', TERM:
   PYTHONHOME: '/py', PYTHONPATH: '/site-packages/_shims:/py/Lib:/ext:/site-packages', PYTHONDONTWRITEBYTECODE: '1',
   SSL_CERT_FILE: '/site-packages/certifi/cacert.pem',
   PORT_SDIST_DIR: '/w/sdist', PORT_PIP_ARGS: '--no-index --find-links /w/wheels' };
+// pip itself: the rig's python has no network for ensurepip's extras, so pip runs from its wheel
+const PIPWHL = ls('wheels').find((x) => /^pip-.*.whl$/.test(x));
+if (PIPWHL) ENV.PYTHONPATH += ':/w/wheels/' + PIPWHL;
 const CL = '/rt/clang.wasm';
 const blobUrls = () => {
   const d = path.join(WORK, 'blobs'); fs.mkdirSync(d, { recursive: true }); const o = {};
@@ -70,7 +73,7 @@ const blobUrls = () => {
 const msg = (cmd) => (blobs['/h/case.sh'] = enc(cmd + NL), {
   t: 'run', wasm: '/rt/busybox.wasm',
   manifest: { busybox: '/rt/busybox.wasm', sh: '/rt/busybox.wasm', hush: '/rt/busybox.wasm',
-    python3: '/rt/python_cxx.wasm', python: '/rt/python_cxx.wasm', samu: '/w/samurai.wasm',
+    python3: '/rt/python_cxx.wasm', python: '/rt/python_cxx.wasm', samu: '/w/samurai.wasm', bash: '/w/bash.wasm',
     'clang-22': CL, 'wasm-ld': CL, 'llvm-ar': CL, 'llvm-ranlib': CL, 'llvm-nm': CL, 'llvm-objdump': CL, 'llvm-strip': CL },
   tars: [['/rt/rootfs.tar.gz', '/'], ['/rt/llvm-resources.tar.gz', '/usr'], ['/rt/wali-sysroot.tar.gz', '/sysroot'],
     ['/w/port-kit.tar.gz', '/'], ['/w/cmake.pkg.tar.gz', '/'], ['/w/cython.mod.tar.gz', '/']],
