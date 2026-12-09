@@ -140,6 +140,41 @@ const files = new Map(), dirs = new Map([['/', new Set()]]);
 // call or closure goes through WebAssembly.promising and may suspend inside (a syscall).
 // Signatures: sig[0] = result ('v' none, 'i' i32, 'j' i64, 'f' f32, 'd' f64), then the
 // parameters; values travel in 8-byte slots.
+// blink.wasm's x86-64 translator (-DBLINK_WASMJIT, Blink fork eze-paz/blink@walios blink/wasmjit.c;
+// host/host.js has the same three). getInst: the calling instance (each thread is its own instance
+// with its own table, and Blink's block cache is per guest thread, so each one fills its own slots;
+// a fork child's table has none, and Blink drops the parent's in the child). getMem: its memory.
+//  reserve(count): grow the table by count slots, return the first (-1: Blink stops translating);
+//  compile(ptr, len, n, base): the guest-built module at ptr (imports e.m = the memory, e.o/l/s/c/f =
+//    blink.wasm's walijit_* exports and e.j below -- never the table: V8 keeps every table-importing
+//    instance alive) goes into slots base..base+n-1. 0, or -1 (Blink keeps interpreting them).
+// e.j(m, slot) = return_call_indirect through the table: ONE small module per table imports it.
+const WALIJIT_JUMP = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+  1, 0x0a, 2, 0x60, 1, 0x7f, 0, 0x60, 2, 0x7f, 0x7f, 0,
+  2, 9, 1, 1, 0x65, 1, 0x74, 1, 0x70, 0, 0,
+  3, 2, 1, 1,
+  7, 5, 1, 1, 0x6a, 0, 0,
+  10, 11, 1, 9, 0, 0x20, 0, 0x20, 1, 0x13, 0, 0, 0x0b]);
+function walijitImports(getInst, getMem, warn) {
+  let jj = null, jjT = null, errs = 0;
+  const jump = (t) => { if (jjT !== t) { jj = new WebAssembly.Instance(new WebAssembly.Module(WALIJIT_JUMP), { e: { t } }).exports.j; jjT = t; } return jj; };
+  const fail = (what, e) => { if (++errs <= 3 && warn) warn(`[walijit] ${what}: ${e && e.message || e}\n`); return -1; };
+  return {
+    reserve(count) { try { return getInst().exports.__indirect_function_table.grow(count >>> 0); } catch (e) { return fail('reserve', e); } },
+    compile(p, len, n, base) {
+      try {
+        const X = getInst().exports, t = X.__indirect_function_table, mem = getMem();
+        const bytes = new Uint8Array(mem.buffer, p >>> 0, len >>> 0).slice();
+        const x = new WebAssembly.Instance(new WebAssembly.Module(bytes),
+          { e: { m: mem, o: X.walijit_op, l: X.walijit_load, s: X.walijit_store, c: X.walijit_stash, f: X.walijit_touch, j: jump(t) } }).exports;
+        for (let i = 0; i < n; i++) t.set(base + i, x[i]);
+        return 0;
+      } catch (e) { return fail('compile', e); }
+    },
+    stat() {},
+  };
+}
+
 function waliFfiImports(exp, jspi) {
   const VT = { i: 0x7f, j: 0x7e, f: 0x7d, d: 0x7c };
   const freeIdx = [];
@@ -8897,6 +8932,10 @@ class Process {
           : (handle, symPtr) => S.dlsym(handle, S.cstr(symPtr));
         continue;
       }
+      if (im.module === 'walijit') {   // blink.wasm's translator: the real ones are per instance (_makeInProcImports, wali-proc-worker.js)
+        (extra.walijit = extra.walijit || {})[im.name] = im.name === 'stat' ? () => {} : () => -1;
+        continue;
+      }
       if (im.module !== 'wali') {
         (extra[im.module] = extra[im.module] || {})[im.name] = () => -38n;
         continue;
@@ -9979,6 +10018,7 @@ class Process {
     const who = () => { if ((S._threads && S._threads.length) || (S._ithreads && S._ithreads.size)) S.curTid = tid; };
     const imp = this.makeImports(mod);           // the handler table, exactly what a worker-proxied instance gets
     const wali = imp.wali;
+    if (imp.walijit) imp.walijit = walijitImports(I, () => S.memory, (t) => post(t, 2));   // per instance: thr's own table
     const asyncifyCap = WebAssembly.Module.exports(mod).some((e) => e.name === 'asyncify_start_unwind');
     for (const im of WebAssembly.Module.imports(mod)) {
       if (im.module !== 'wali' || !im.name.startsWith('SYS_')) continue;

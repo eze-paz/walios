@@ -56,6 +56,11 @@ git reset -q --hard && git clean -qfdx
 # 8192-slot decoded-instruction cache -> 521 s, block cache (decoded straight-line runs) -> 344 s.
 # The TLB at 1024 entries is a small extra. Block cache caveat: stores into code pages go unseen.
 BLINK_SPEED="-DBLINK_ICACHE_ENTRIES=8192 -DBLINK_BLOCKCACHE -DBLINK_TLB_ENTRIES=1024"
+# The translator (fork blink/wasmjit.c): hot blocks become wasm, compiled by the host (walios kernel
+# walijitImports, host/host.js jit*); chained exits. CoolProp import on the runner ~40 s vs ~300 s
+# interpreted. Not BLINK_WINDOW: its 1 GB guest window is in every x86 process, and an asyncify fork
+# copies all of it. -DBLINK_NOJIT (bench variants) builds the interpreter only.
+case " ${BLINK_XCFLAGS:-} " in *BLINK_NOJIT*) ;; *) BLINK_SPEED="$BLINK_SPEED -DBLINK_WASMJIT -DBLINK_JITCHAIN" ;; esac
 # Guest fork: -D__WALI_ASYNCIFY_FORK links musl's real fork() (runtimes/sysroot32), and the
 # asyncify pass below lets the kernel's SYS_fork unwind, copy and rewind blink.wasm, as for
 # perl and the shells (farm/ci/asyncify-fork.txt). The libc default, a vfork-protocol macro,
