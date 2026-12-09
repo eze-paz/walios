@@ -99,11 +99,11 @@ const blobUrls = () => {
 const msg = (cmd) => (blobs['/h/case.sh'] = enc(cmd + NL), {
   t: 'run', wasm: '/rt/busybox.wasm',
   manifest: { busybox: '/rt/busybox.wasm', sh: '/rt/busybox.wasm', hush: '/rt/busybox.wasm',
-    python3: '/rt/python_cxx.wasm', python: '/rt/python_cxx.wasm', samu: '/w/samurai.wasm', bash: '/w/bash.wasm', git: '/w/git.wasm',
+    python3: '/rt/python_cxx.wasm', python: '/rt/python_cxx.wasm', samu: '/w/samurai.wasm', bash: '/w/bash.wasm', git: '/w/git.wasm', perl: '/rt/perl.wasm', 'perl5.44.0': '/rt/perl.wasm',
     'clang-22': CL, 'wasm-ld': CL, 'llvm-ar': CL, 'llvm-ranlib': CL, 'llvm-nm': CL, 'llvm-objdump': CL, 'llvm-strip': CL },
   tars: [['/rt/rootfs.tar.gz', '/'], ['/rt/llvm-resources.tar.gz', '/usr'], ['/rt/wali-sysroot.tar.gz', '/sysroot'],
     ['/w/port-kit.tar.gz', '/'], ['/w/git-core.tar.gz', '/'], ['/w/git-extras.tar.gz', '/'], ['/w/cmake.pkg.tar.gz', '/'], ['/w/cython.mod.tar.gz', '/']],
-  lazyTars: { '/rt/python_cxx.wasm': [['/rt/pylib.tar.gz', '/py'], ['/rt/walios-ext.tar.gz', '/ext'],
+  lazyTars: { '/rt/perl.wasm': [['/rt/perllib.tar.gz', '/usr/lib/perl5']], '/rt/python_cxx.wasm': [['/rt/pylib.tar.gz', '/py'], ['/rt/walios-ext.tar.gz', '/ext'],
     ['/rt/walios-extras.tar.gz', '/site-packages'], ['/rt/walios-numpy.tar.gz', '/site-packages']] },
   env: ENV, cwd: '/', argv: ['busybox', 'sh', '/h/case.sh'], appletLinks: LINKS, blobUrls: blobUrls(),
 });

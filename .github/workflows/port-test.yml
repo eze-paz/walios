@@ -38,7 +38,7 @@ jobs:
           set -e
           mkdir -p rt kk work/sdist work/wheels
           g() { curl -fsSL --retry 5 --retry-delay 5 -o "$1" "$2"; }
-          for f in python_cxx.wasm pylib.tar.gz walios-ext.tar.gz walios-extras.tar.gz walios-numpy.tar.gz clang.wasm llvm-resources.tar.gz; do g rt/$f "$PKG/$f"; done
+          for f in perl.wasm perllib.tar.gz python_cxx.wasm pylib.tar.gz walios-ext.tar.gz walios-extras.tar.gz walios-numpy.tar.gz clang.wasm llvm-resources.tar.gz; do g rt/$f "$PKG/$f"; done
           g rt/wali-sysroot.tar.gz "$REL/pkgs-2026-10-31/wali-sysroot.tar.gz"
           cp browser/busybox.wasm browser/busybox.links browser/rootfs.tar.gz rt/
           cp kernel/wali-worker.js kernel/wali-proc-worker.js kernel/opfs-worker.js kernel/wisp-worker.js kk/
