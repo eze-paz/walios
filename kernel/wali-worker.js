@@ -10864,6 +10864,12 @@ self.onmessage = async (ev) => {
     for (const P of all) { try { postSignal(P, sig); } catch (_) {} }
     const settle = () => {
       const parked = all.filter((P) => procs.has(P.pid) && P.stopped).length;
+      // computing: not parked, but running its own code rather than blocked in a syscall
+      // (a Cython or compiler step can go minutes without one). The pending STOP parks it
+      // at its next syscall, so the caller may count it as parked; one blocked IN a syscall
+      // it may not (that is the stuck case).
+      const busy = new Set(); for (const r of cpuLive) if (r.f64[KCPU_SINCE] > 0) busy.add(r.P);
+      const computing = all.filter((P) => procs.has(P.pid) && !P.stopped && (busy.has(P) || P._cpuMark > 0)).length;
       const live = all.filter((P) => procs.has(P.pid)).length;
       for (const P of all) {
         if (procs.has(P.pid) && !P.stopped) {
@@ -10872,7 +10878,7 @@ self.onmessage = async (ev) => {
             + ' queuedForParent=' + JSON.stringify(P.sigQueuedForParent || []) + " + NL + ", 2);
         }
       }
-      self.postMessage({ t: m.t === 'stopall' ? 'stopped-all' : 'contd-all', parked, live });
+      self.postMessage({ t: m.t === 'stopall' ? 'stopped-all' : 'contd-all', parked, live, computing });
     };
     // One turn of the loop is enough for anything already blocked in a syscall; the grace
     // gives a running process time to reach its next one.

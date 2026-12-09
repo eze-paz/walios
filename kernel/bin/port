@@ -97,6 +97,9 @@ EOF
       cmake) need cmake cmake;;
       ninja) ninja_shim;;
       cython) python3 -c 'import Cython' 2>/dev/null || need cython cython;;
+      # scikit-build-core asks for cmake/ninja only at build time (get_requires_for_build_wheel),
+      # never in pyproject's requires: give it both up front
+      scikit-build-core) need cmake cmake; ninja_shim; pyreqs="$pyreqs $r";;
       setuptools) python3 -c 'import setuptools' 2>/dev/null || pyreqs="$pyreqs $r";;
       wheel) python3 -c 'import wheel' 2>/dev/null || pyreqs="$pyreqs $r";;
       *) pyreqs="$pyreqs $r";;
