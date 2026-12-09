@@ -175,6 +175,22 @@ print('self', mid, st)"`, 120000);
       C.check(`${tag} big unlinked-open file: parked while open, readable, gone on close`, during === before + 1 && after === before && /LISTED=0/.test(r.out) && /BIG_GONE/.test(r.out) && /READ=TAIL/.test(r.out),
         `parked before ${before} during ${during} after ${after}\n` + r.out + r.err);
       await rig.call('terminate', 'o');
+      // ...and in the NEXT kernel (the bridge's link table, opfs-worker LK_KEY; wali-worker linkJoin):
+      // a link the kernel copied to the store (a second link forces the copy), then a new kernel
+      // sees one inode -- st_nlink, st_ino, a write through one name read through the other --
+      // and a rename and an unlink keep the count right. (Sleep: the pending copy is made on a timer.)
+      await rig.call('boot', 'L1', { opfs: true });
+      r = await rig.call('run', 'L1', `cd /root && rm -rf hk && mkdir -p hk/sub && cd hk && echo a > f && ln f g && ln g sub/h && sleep 2 && stat -c "%h" f g sub/h | tr '\\n' ,`, 60000);
+      await rig.call('terminate', 'L1');
+      await rig.call('boot', 'L2', { opfs: true });
+      r = await rig.call('run', 'L2', `cd /root/hk && echo "N=$(stat -c %h g sub/h f | tr '\\n' ,)" && echo "I=$(stat -c %i f g sub/h | sort -u | wc -l)" && echo b >> sub/h && echo "F=$(cat f | tr '\\n' ,)" && echo "G=$(cat g | tr '\\n' ,)" && mv g g2 && rm f && echo "M=$(stat -c %h g2 sub/h | tr '\\n' ,)"`, 60000);
+      const rL = r;
+      await rig.call('terminate', 'L2');
+      await rig.call('boot', 'L3', { opfs: true });
+      r = await rig.call('run', 'L3', `cd /root/hk && echo "M3=$(stat -c %h g2 sub/h | tr '\\n' ,)" && echo c >> g2 && echo "H=$(cat sub/h | tr '\\n' ,)"`, 60000);
+      await rig.call('terminate', 'L3');
+      C.check(`${tag} /root hard links: one inode in the next kernel too`, /N=3,3,3,/.test(rL.out) && /I=1\b/.test(rL.out) && /F=a,b,/.test(rL.out) && /G=a,b,/.test(rL.out) && /M=2,2,/.test(rL.out)
+        && /M3=2,2,/.test(r.out) && /H=a,b,c,/.test(r.out), rL.out + rL.err + '\n' + r.out + r.err);
     }
   } catch (e) {
     C.check(`${tag} no harness error`, false, (e && e.stack) || e);

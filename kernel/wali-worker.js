@@ -965,6 +965,20 @@ function dskWriter() {
   return W;
 }
 const dskMeta = (W, o) => { W.u32(o.mode); W.u32(o.uid); W.u32(o.gid); W.f64(o.mtime); W.f64(o.ctime); W.f64(o.atime); W.u32(o.flags); };
+// Hard links in the image. Each name keeps its own FILE record (what an older kernel reads: two
+// files with the same bytes), and every name but the group's first also gets a META record with a
+// trailer -- DSK_LINK then the first name's image path -- that this kernel replays as "one inode":
+// the name is pointed at the first name's object (dskReplay META). An older kernel applies the META
+// (the same values) and ignores the trailer. (A new record type would stop an older kernel's
+// replay there: it would take the rest of the image for a torn tail.)
+const DSK_LINK = 0x4b4e494c;   // 'LINK'
+function dskLinkGroups(cur) {   // object -> its names in cur, for objects with more than one
+  const by = new Map();
+  for (const [p, e] of cur) if (e.k === 'f') { const a = by.get(e.f); if (a) a.push(p); else by.set(e.f, [p]); }
+  for (const [o, a] of by) if (a.length < 2) by.delete(o); else a.sort();
+  return by;
+}
+function dskEmitLink(W, p, first, f) { W.begin(DSK_T.META, p); dskMeta(W, dskFileMeta(f)); W.u32(DSK_LINK); W.str(dskOut(first)); W.end(); }
 function dskFileMeta(f) { return { mode: f.mode >>> 0, uid: f.uid | 0, gid: f.gid | 0, mtime: f.mtimeMs, ctime: f.ctimeMs, atime: f.atimeMs, flags: f.flags | 0 }; }
 function dskDirMeta(p) { const o = dirOwners.get(p); return { mode: dirModes.has(p) ? dirModes.get(p) : 0o755, uid: o ? o.uid | 0 : 0, gid: o ? o.gid | 0 : 0, mtime: dirMtimes.get(p) || 0, ctime: dirCtimes.get(p) || 0, atime: dirAtimes.get(p) || 0, flags: 0 }; }
 // The RAM tree under the mount: path -> { k: 'd'|'f'|'s', f, oid, dv, size, mt, ct, mode, uid, gid, fl, sym }
@@ -999,6 +1013,7 @@ function dskEmitFull(W, cur) {
     else if (e.k === 's') { W.begin(DSK_T.SYM, p); dskMeta(W, dskFileMeta(e.f)); W.str(String(e.f.sym)); W.end(); }
     else { W.begin(DSK_T.FILE, p); dskMeta(W, dskFileMeta(e.f)); W.bytes(dskFileBytes(e.f)); W.end(); }
   }
+  for (const [o, names] of dskLinkGroups(cur)) for (const p of names.slice(1)) dskEmitLink(W, p, names[0], o);
 }
 // The records that bring the saved state up to `cur`. MOVEs and puts first, then DELs (a DEL
 // never names a MOVE's source; only the top of each removed subtree).
@@ -1020,11 +1035,22 @@ function dskDiff(cur, saved) {
     }
     if (s && s.k === 'f' && s.oid === e.oid && s.dv === e.dv && s.size === e.size && s.mt === e.mt) {
       W.begin(DSK_T.META, p); dskMeta(W, dskFileMeta(e.f)); W.end(); continue; }   // chmod/chown only
-    if (s && s.k === 'f' && s.oid === e.oid && e.f.dskAO === true && e.f.dskBase === s.size && e.size > s.size) {   // only appended to
+    // (not for a hard-linked file: each name has its records, and the next kernel replays them all on
+    // ONE object -- an append would land once per name; a FILE record replayed twice is the same file)
+    if (s && s.k === 'f' && s.oid === e.oid && e.f.dskAO === true && e.f.dskBase === s.size && e.size > s.size && !(e.f.nlinkRef && e.f.nlinkRef.n > 1)) {   // only appended to
       const add = e.f.lzOut ? dskLzRead(e.f, s.size, e.size - s.size) : dskFileBytes(e.f).slice(s.size, e.size);
       W.begin(DSK_T.APPEND, p); dskMeta(W, dskFileMeta(e.f)); W.bytes(add); W.lz.push([e.f, W.size() - add.length, add.length, 1, s.size]); W.end(); continue; }
     const fb = dskFileBytes(e.f);
     W.begin(DSK_T.FILE, p); dskMeta(W, dskFileMeta(e.f)); W.bytes(fb); W.lz.push([e.f, W.size() - fb.length, fb.length, 0, 0, dskOut(p)]); W.end();
+  }
+  // a name newly joined to another's object (link(2), or its first save): the link trailer, once
+  for (const [o, names] of dskLinkGroups(cur)) {
+    const first = names.find((p) => { const s = saved.get(p); return s && s.k === 'f' && s.oid === cur.get(p).oid; }) || names[0];
+    for (const p of names) {
+      if (p === first) continue;
+      const s = saved.get(p); if (s && s.k === 'f' && s.oid === cur.get(p).oid) continue;
+      if (may(p)) dskEmitLink(W, p, first, o);
+    }
   }
   for (const p of gone) {
     if (moved.has(p)) continue;
@@ -1148,8 +1174,18 @@ function dskReplay(u8, from, to, mine, base, dm, trust, seen) {
       }
     } else if (type === DSK_T.META) {
       const m = rdMeta();
+      // a link trailer (dskEmitLink): this name is the same inode as the one it names
+      let ls = null; if (q + 6 <= at && dv.getUint32(q, true) === DSK_LINK) { const sl = dv.getUint16(q + 4, true); if (q + 6 + sl <= at) ls = td.decode(u8.subarray(q + 6, q + 6 + sl)); }
       if (p === null) { const h = H.get(ip); if (h) { if (h.f) setF(h.f, m); else h.m = m; } continue; }
       const f = files.get(p); if (f) setF(f, m);
+      if (ls !== null && f && under(ls)) {
+        const ps = dskIn(ls), g = ps !== null && !dskSkip(ps) ? files.get(ps) : null;
+        if (g && g !== f && g.sym === undefined && f.sym === undefined && g.br === undefined && f.br === undefined && !g.fnode && !g.dev && !g.sock) {
+          const ref = g.nlinkRef || (g.nlinkRef = { n: 1 }); ref.n++;
+          if (f.nlinkRef && f.nlinkRef.n > 1) f.nlinkRef.n--;   // it was counted as a link of its own object
+          files.set(p, g);
+        }
+      }
     } else if (type === DSK_T.MOVE) {
       const sl = dv.getUint16(q, true); q += 2; const src = td.decode(u8.subarray(q, q + sl)); q += sl;
       if (!under(src)) continue;
@@ -1166,7 +1202,7 @@ function dskReplay(u8, from, to, mine, base, dm, trust, seen) {
         if (dsk.prefix && r !== null && (r === '' || dsk.prefix === r || dsk.prefix.startsWith(r + '/'))) { dskClearView(); dirMeta.clear(); }
         continue;
       }
-      if (dirs.has(p)) dskRmTree(p); else if (files.has(p)) rmEntry(p);
+      if (dirs.has(p)) dskRmTree(p); else if (files.has(p)) { const f = files.get(p); if (f.nlinkRef && f.nlinkRef.n > 1) f.nlinkRef.n--; rmEntry(p); }
       for (const k of [...dirMeta.keys()]) if (k === p || k.startsWith(p + '/')) dirMeta.delete(k);
     } else { at -= 8 + len; n--; break; }
   }
@@ -2509,6 +2545,37 @@ function linkSwap(of, nf) {            // a renamed /root file: the new object i
   nf.nlinkRef = ref; if (of.linkIno) nf.linkIno = of.linkIno;
   if (ref.peers) { ref.peers.delete(of); ref.peers.add(nf); }
 }
+// A link made by an earlier kernel: the bridge lists each name with its other names (h, paths
+// below the mount) and how many there are in all (hn, names outside this kernel's folder too).
+// The names become one inode here as if this kernel had linked them -- one nlinkRef with every
+// name's object in peers -- so st_nlink counts them and a write through one name reaches the
+// others' store files (linkMirror). Every peer is faulted in first: a name not listed yet would
+// miss those writes. A bridge call that must wait (NeedAsync) leaves the object in linkUnjoined,
+// and the next path lookup (opfsFault) tries again.
+const linkUnjoined = new Set(); let linkJoining = false;
+function linkJoinAll() {
+  linkJoining = true;
+  try { for (const f of [...linkUnjoined]) linkJoin(f); } finally { linkJoining = false; }
+}
+function linkJoin(f) {
+  const peers = f.hlPeers;
+  if (!peers || f.br === undefined || f.unlinked) { linkUnjoined.delete(f); delete f.hlPeers; return; }
+  const at = (q) => opfsMount + '/' + q;
+  for (const q of peers) if (!files.has(at(q))) opfsFault(at(q), false);   // may throw NeedAsync: retried later
+  linkUnjoined.delete(f); delete f.hlPeers;
+  let ref = null;
+  for (const q of peers) { const g = files.get(at(q)); if (g && g !== f && g.nlinkRef && g.nlinkRef.peers) { ref = g.nlinkRef; break; } }
+  if (!ref) ref = f.nlinkRef && f.nlinkRef.peers ? f.nlinkRef : { n: 1, peers: new Set([f]) };
+  const join = (g) => {
+    if (g.nlinkRef === ref) { ref.peers.add(g); return; }
+    const old = g.nlinkRef && g.nlinkRef.peers ? [...g.nlinkRef.peers] : [g];
+    for (const h of old) { h.nlinkRef = ref; ref.peers.add(h); }
+  };
+  join(f);
+  for (const q of peers) { const g = files.get(at(q)); if (g && g !== f && g.br !== undefined && g.sym === undefined && !g.unlinked) join(g); }
+  ref.n = Math.max(ref.n | 0, f.hlN | 0, ref.peers.size);
+  if (f.pino === undefined) for (const g of ref.peers) if (g !== f && g.pino !== undefined) { f.pino = g.pino; break; }
+}
 const fileAbs = (g) => g.br !== undefined ? opfsMount + '/' + g.br : null;
 // ...and the CONTENT: the store keeps one file per name, so a write or truncate through one name
 // is made on the other names' store files too (in this kernel; another kernel, or this one after
@@ -2638,6 +2705,7 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
         files.set(child, { br: opfsRel(child), size: e.s, mtimeMs: e.m, opfsM: e.m, data: null,
                            mode: e.p !== undefined ? (0o100000 | (e.p & 0o7777)) : opfsGuessMode(opfsRel(child)),
                            ...(e.i !== undefined ? { pino: e.i } : {}), ...(e.o ? { uid: e.o[0], gid: e.o[1] } : {}) });
+        if (Array.isArray(e.h) && e.hn > 1) { const nf = files.get(child); nf.hlPeers = e.h; nf.hlN = e.hn; linkUnjoined.add(nf); }   // a hard link (bridge LK_KEY): linkJoinAll
       } else if (f.br !== undefined && !f.brId && e.s !== undefined) {
         // A file's stat must not change without a write: git's rm/checkout compare stat data
         // without re-reading content. So this kernel's own write keeps the mtime it gave the file
@@ -2659,6 +2727,7 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
     if (f) { if (opfsGone(f)) { files.delete(c); dirs.get(p).delete(n); } }
     else if (dirs.has(c)) { if (!opfsDropTree(c)) dirs.get(p).delete(n); }
   }
+  if (linkUnjoined.size && !linkJoining) linkJoinAll();   // hard links just listed: one inode before anyone stats them
 }
 // Fault in listings along p (and p itself if it is a dir). A listing older than
 // OPFS_LIST_TTL used to be re-read on EVERY lookup through it, so a walk that outlived
@@ -2673,6 +2742,7 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
 // walk list every folder it merely passed (2026-11-22: 7.4 s for that `ls` in a PC folder).
 function opfsFault(p, self = true) {
   if (!inOpfs(p)) return;
+  if (linkUnjoined.size && !linkJoining) linkJoinAll();
   const segs = p === opfsMount ? [] : opfsRel(p).split('/');
   let cur = opfsMount;
   for (let i = 0; ; i++) {
@@ -2992,6 +3062,10 @@ function fileWrite(f, pos, bytes, app) {
     // file that cannot be written (locked elsewhere, the store failing) fails that write() itself
     // -- `echo x >> f` exits 1 -- and only a stream of writes is held (see write-behind above).
     const linked = !!linkDataPeers(f);
+    // A hard link: every other name's handle is opened BEFORE this write goes out. Opening one can
+    // make the in-process engine re-run the whole write (NeedAsync), and an append already sent
+    // would then land twice (and the other names get it at the wrong offset).
+    if (linked) for (const g of linkDataPeers(f)) opfsHandle(g, true);
     if (bytes.length < WB_MAX && f.wbOk === id && !linked) {
       const b = f.wb;
       if (b && b.id === id && !!b.app === !!app && (app || pos === b.pos + b.len) && b.len + bytes.length <= WB_MAX) { b.parts.push(bytes.slice()); b.len += bytes.length; }
@@ -5830,9 +5904,23 @@ function opfsRO(p) {
   if (r.startsWith('.') || r === 'sandpie' || r.startsWith('sandpie/')) return false;
   return !opfsWritable.some((w) => r === w || r.startsWith(w + '/'));
 }
+// The same rule in a disk image mounted with m.diskWritable (a multi-folder chat on the image):
+// the image keeps a change outside those folders only in this kernel's RAM (dskDiff: refused),
+// so the guest was told 0 and the file was gone at the next run -- `echo x > /root/other/f`
+// "worked". Refused up front instead. The image root's dot-folders (HOME=/root: caches,
+// settings) and the app's own folder stay writable, in RAM, as the bridge's rule has it.
+function dskRO(p) {
+  if (!dsk || !dsk.writable || dskSkip(p)) return false;
+  const kr = dskRelOf(p); if (kr === null) return false;
+  const r = dskIRel(dskOut(p)); if (r === null || r === '') return false;
+  if (r.startsWith('.') || r === 'sandpie' || r.startsWith('sandpie/')) return false;
+  return !dskMayWrite(dskOut(p));
+}
+const fenceOn = () => !!(opfsWritable || (dsk && dsk.writable));
+const pathRO = (p) => opfsRO(p) || dskRO(p);
 // -> errno or 0, before the syscall runs
 function sysPathCheck(S, name, a) {
-  if (opfsWritable && (name === 'fchmod' || name === 'fchown')) { const h = S.fds.get(a[0]); if (h && h.path && opfsRO(h.path)) return E2.ROFS; }
+  if (fenceOn() && (name === 'fchmod' || name === 'fchown')) { const h = S.fds.get(a[0]); if (h && h.path && pathRO(h.path)) return E2.ROFS; }
   const spec = PATH_ARGS[name]; if (!spec) return 0;
   // "." / ".." as the last component, before any filesystem (FUSE included) sees the call:
   // rmdir -> EINVAL / ENOTEMPTY, rename -> EBUSY (Linux's do_rmdir / do_renameat2)
@@ -5854,13 +5942,13 @@ function sysPathCheck(S, name, a) {
       const t = S.cstr(tp); if (t.length >= PATH_MAX / 3 && te.encode(t).length >= PATH_MAX) return E2.NAMETOOLONG; }
     const e = pathCheck(S, di === null ? -100 : a[di], raw, follow);
     if (e) return e;
-    if (opfsWritable) {
+    if (fenceOn()) {
       // a change outside the writable folders: EROFS (link: only the NEW name counts; open: only
       // for writing, creating or truncating)
       let w = WRITE_SYSCALLS.has(name);
       if (fl === 'open' || fl === 'openat') w = !!(a[fl === 'open' ? 1 : 2] & (0o3 | 0o100 | 0o1000));
       if ((name === 'link' || name === 'linkat') && pi === spec[0][1]) w = false;
-      if (w) { let p = S.atPath(di === null ? -100 : a[di], raw); if (follow) p = S.follow(p); if (opfsRO(p)) return E2.ROFS; }
+      if (w) { let p = S.atPath(di === null ? -100 : a[di], raw); if (follow) p = S.follow(p); if (pathRO(p)) return E2.ROFS; }
     }
   }
   return 0;
@@ -7079,7 +7167,7 @@ class Process {
   sys0(name, a) {
     const S = this;
     if (dsk) dskSysHook(name, a);
-    if (PATH_ARGS[name] || (opfsWritable && (name === 'fchmod' || name === 'fchown'))) { const pe = sysPathCheck(S, name, a); if (pe) return err(pe); }
+    if (PATH_ARGS[name] || (fenceOn() && (name === 'fchmod' || name === 'fchown'))) { const pe = sysPathCheck(S, name, a); if (pe) return err(pe); }
     // FUSE: a syscall on a FUSE mount or file is answered with a promise (fuseRoute)
     if (fuseLive) { const fr = fuseRoute(S, name, a); if (fr !== undefined) return fr; }
     switch (name) {

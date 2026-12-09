@@ -218,6 +218,38 @@ const IN_KEY = '\u0000in:';
 // another kernel -- and the kernel could not enforce directory permissions on /root at all.
 const OW_KEY = '\u0000ow:';
 const owners = new Map();                      // rel path -> [uid, gid]
+// Hard links (OP.LINK), under LK_KEY + rel: the names of one inode share a group number (the
+// inode number of the first name). OPFS has no links -- each name is its own file, and the
+// kernel writes through every name (wali-worker linkMirror) -- so without a record a new kernel
+// saw unrelated files: nlink 1, different st_ino, a write through one name not seen through the
+// other. READDIR hands each name its peers (h) and their count (hn). Only linked names have a
+// record; a group down to one name loses it. Unlink/rmdir/rename keep it in step (dropModes,
+// moveModes), like owners.
+const LK_KEY = '\u0000lk:';
+const links = new Map();                       // rel path -> group number
+function setLinks(sets) {                      // [[rel, group]]
+  if (!sets.length) return;
+  for (const [n, v] of sets) links.set(n, v);
+  metaWrite((st) => { for (const [n, v] of sets) st.put(v, LK_KEY + n); });
+  busPost({ t: 'lk', sets });
+}
+function dropLinks(rel) {
+  const gone = []; for (const k of links.keys()) if (k === rel || k.startsWith(rel + '/')) gone.push(k);
+  if (!gone.length) return;
+  const groups = new Set(gone.map((k) => links.get(k)));
+  for (const k of gone) links.delete(k);
+  for (const g of groups) { const left = []; for (const [k, v] of links) if (v === g) left.push(k); if (left.length === 1) { links.delete(left[0]); gone.push(left[0]); } }
+  metaWrite((st) => { for (const k of gone) st.delete(LK_KEY + k); });
+  busPost({ t: 'lkdrop', gone });
+}
+function moveLinks(oldRel, newRel) {
+  dropLinks(newRel);
+  const mv = []; for (const [k, v] of links) if (k === oldRel || k.startsWith(oldRel + '/')) mv.push([k, newRel + k.slice(oldRel.length), v]);
+  if (!mv.length) return;
+  for (const [o, n, v] of mv) { links.delete(o); links.set(n, v); }
+  metaWrite((st) => { for (const [o, n, v] of mv) { st.delete(LK_KEY + o); st.put(v, LK_KEY + n); } });
+  busPost({ t: 'lkmove', mv });
+}
 const inos = new Map();                        // rel path -> inode number
 function pathIno(s) {
   let h1 = 0x811c9dc5, h2 = 0x01000193 ^ 0x5bd1e995;
@@ -294,6 +326,7 @@ async function loadModes(C) {
           if (typeof ks[i] === 'string' && ks[i].startsWith(MT_KEY)) { if (Array.isArray(vs[i])) mtimes.set(ks[i].slice(MT_KEY.length), vs[i]); }
           else if (typeof ks[i] === 'string' && ks[i].startsWith(IN_KEY)) { if (typeof vs[i] === 'number') inos.set(ks[i].slice(IN_KEY.length), vs[i]); }
           else if (typeof ks[i] === 'string' && ks[i].startsWith(OW_KEY)) { if (Array.isArray(vs[i])) owners.set(ks[i].slice(OW_KEY.length), vs[i]); }
+          else if (typeof ks[i] === 'string' && ks[i].startsWith(LK_KEY)) { if (typeof vs[i] === 'number') links.set(ks[i].slice(LK_KEY.length), vs[i]); }
           else m.set(ks[i], vs[i] | 0);
         }
         res(); };
@@ -337,6 +370,9 @@ try {
     else if (m.t === 'ow') { if (m.v) owners.set(m.rel, m.v); else owners.delete(m.rel); }
     else if (m.t === 'owdrop') { for (const k of [...owners.keys()]) if (k === m.rel || k.startsWith(m.rel + '/')) owners.delete(k); }
     else if (m.t === 'owmove') { for (const [o, n, v] of m.mv) { owners.delete(o); owners.set(n, v); } }
+    else if (m.t === 'lk') { for (const [n, v] of m.sets) links.set(n, v); }
+    else if (m.t === 'lkdrop') { for (const k of m.gone) links.delete(k); }
+    else if (m.t === 'lkmove') { for (const [o, n, v] of m.mv) { links.delete(o); links.set(n, v); } }
     else if (m.t === 'idrop') { for (const k of [...inos.keys()]) if (k === m.rel || k.startsWith(m.rel + '/')) inos.delete(k); }
   };
 } catch (_) { modesBus = null; }
@@ -373,7 +409,7 @@ function moveMtimes(oldRel, newRel) {          // rename keeps the mtime (Linux)
 }
 function dropModes(rel) {                      // a path (and anything under it) is gone
   rel = normRel(rel); if (!modes || !rel) return;
-  dropMtimes(rel); dropInos(rel); dropOwners(rel);
+  dropMtimes(rel); dropInos(rel); dropOwners(rel); dropLinks(rel);
   const gone = []; for (const k of modes.keys()) if (k === rel || k.startsWith(rel + '/')) gone.push(k);
   if (!gone.length) return;
   for (const k of gone) modes.delete(k);
@@ -382,7 +418,7 @@ function dropModes(rel) {                      // a path (and anything under it)
 }
 function moveModes(oldRel, newRel) {
   oldRel = normRel(oldRel); newRel = normRel(newRel); if (!modes || !oldRel || !newRel) return;
-  moveMtimes(oldRel, newRel); moveOwners(oldRel, newRel);
+  moveMtimes(oldRel, newRel); moveOwners(oldRel, newRel); moveLinks(oldRel, newRel);
   const mv = []; for (const [k, v] of modes) if (k === oldRel || k.startsWith(oldRel + '/')) mv.push([k, newRel + k.slice(oldRel.length), v]);
   if (!mv.length) return;
   for (const [o, n, v] of mv) { modes.delete(o); modes.set(n, v); }
@@ -1452,6 +1488,14 @@ async function handle(C, op) {
         if (mtimes.size) for (const e of out) if (!e.d && e.m) e.m = mtimeOf((rel ? rel + '/' : '') + e.n, e.m);   // explicit mtimes (MT_KEY)
         if (owners.size) for (const e of out) { const v = owners.get((rel ? rel + '/' : '') + e.n); if (v !== undefined) e.o = v; }   // non-root owners (OW_KEY)
         if (inos.size) for (const e of out) { const v = inos.get((rel ? rel + '/' : '') + e.n); if (v !== undefined) e.i = v; }   // carried by a rename (IN_KEY)
+        if (links.size) for (const e of out) {   // a hard link's other names (LK_KEY): those the kernel can see, and how many in all
+          if (e.d) continue;
+          const me = (rel ? rel + '/' : '') + e.n, g = links.get(me); if (g === undefined) continue;
+          const ps = []; for (const [k, v] of links) if (v === g && k !== me) ps.push(k);
+          if (!ps.length) continue;
+          const sc = C && C.scope, vis = (k) => !sc || homeShared(k) || k === sc || k.startsWith(sc + '/');
+          e.hn = ps.length + 1; e.h = ps.filter(vis).map((k) => unscoped(C, k));
+        }
         // Symlinks carry their target (`l`): the file's content. A cloud-only one (no local
         // copy yet) lists as a plain file until it is downloaded.
         if (d) await Promise.all(out.filter((e) => !e.d && isLinkMode(e.p)).map(async (e) => {
@@ -1776,6 +1820,14 @@ async function handle(C, op) {
         if (mtimes.has(normRel(oldRel))) {
           try { const lm = (await (await fileHandleOf(newRel)).getFile()).lastModified; setMtime(newRel, [mtimeOf(normRel(oldRel), src.lastModified), lm]); } catch (_) {}
         }
+        // One inode from here on, for the next kernel too: a link record for both names (LK_KEY)
+        // and the source's inode number under the new name. (git's link-then-unlink of a tmp
+        // file never gets here: the kernel renames instead, wali-worker unlinkPath.)
+        { const o = normRel(oldRel), n = normRel(newRel); if (o && n) {
+            const ino = inoFor(C, o, false), g = links.has(o) ? links.get(o) : ino;
+            setLinks(links.has(o) ? [[n, g]] : [[o, g], [n, g]]);
+            dropInos(n); carryInos([[n, ino]]);
+        } }
         tombs.delete(String(newRel).replace(/^\/+/, '').toLowerCase()); reportChange(C, newRel); caseClash(C, newRel);
         return finish(C, 0, bytes.length);
       }
