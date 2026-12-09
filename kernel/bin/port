@@ -105,8 +105,7 @@ EOF
   if [ -n "$pyreqs" ]; then
     say "build requirements:$pyreqs"
     # shellcheck disable=SC2086
-    pip install --target "$SITE" --no-deps ${PORT_PIP_ARGS:-} $pyreqs > "$d/reqs.log" 2>&1 \
-      || pip install --target "$SITE" ${PORT_PIP_ARGS:-} $pyreqs >> "$d/reqs.log" 2>&1 || { tail -15 "$d/reqs.log" >&2; die "build requirements failed"; }
+    pip install --target "$SITE" ${PORT_PIP_ARGS:-} $pyreqs > "$d/reqs.log" 2>&1 || { tail -15 "$d/reqs.log" >&2; die "build requirements failed"; }
   fi
   py=$(command -v python3); inc=$KIT/sysroot/include/python3.14
   export CC="$KIT/bin/wali-cc" CXX="$KIT/bin/wali-c++" AR="$KIT/bin/wali-ar" LD="$KIT/bin/wali-ld" \
