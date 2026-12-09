@@ -48,6 +48,8 @@ jobs:
           gh release download "$CM" -p cmake.pkg.tar.gz -D work
           g work/samurai.wasm "$CDN/farm-2026-11-27-91-b/samurai.wasm"
           g work/bash.wasm "$CDN/farm-2026-11-27-91/bash.wasm"
+          g work/git.wasm "$REL/port-rig-1/git-2.45.3-w4.wasm"; g work/git-extras.tar.gz "$REL/port-rig-1/git-extras.tar.gz"
+          g work/git-core.tar.gz "$PKG/git-core.tar.gz"; cp /etc/ssl/certs/ca-certificates.crt work/
           g work/cython.mod.tar.gz "$CDN/farm-2026-11-30-130/cython.mod.tar.gz"
           P="${{ github.event.inputs.pkg || 'coolprop' }}"
           python -c "import json,sys,urllib.request as u; j=json.load(u.urlopen('https://pypi.org/pypi/$P/json')); s=[x for x in j['urls'] if x['packagetype']=='sdist'][0]; u.urlretrieve(s['url'], 'work/sdist/'+s['filename']); print(s['filename'])"

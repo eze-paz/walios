@@ -41,6 +41,26 @@ const NL = '\n', enc = (s) => Buffer.from(s);
 const blobs = {};
 for (const n of ['cc', 'ar', 'ranlib', 'ld', 'nm', 'strip', 'objdump', 'pip', 'port']) blobs['/usr/bin/' + n] = fs.readFileSync(path.join(BIN, n));
 blobs['/usr/bin/pip3'] = blobs['/usr/bin/pip'];
+// git and TLS trust as the sandpie hosts seed them (walios-backend.js tlsEnv + /etc/gitconfig)
+blobs['/etc/ssl/certs/ca-certificates.crt'] = fs.readFileSync(path.join(WORK, 'ca-certificates.crt'));
+blobs['/etc/gitconfig'] = enc(`[safe]
+	directory = *
+[http]
+	sslCAInfo = /etc/ssl/certs/ca-certificates.crt
+	extraHeader = Connection: close
+[core]
+	pager = cat
+	editor = true
+[user]
+	name = walios
+	email = walios@sandpie.invalid
+[init]
+	defaultBranch = main
+	templateDir = /usr/share/git-core/templates
+[advice]
+	detachedHead = false
+`);
+blobs['/usr/share/git-core/templates/.keep'] = enc('');
 // the files the rig gives `port` instead of the network
 const ls = (d) => fs.existsSync(path.join(WORK, d)) ? fs.readdirSync(path.join(WORK, d)) : [];
 for (const d of ['sdist', 'wheels']) for (const f of ls(d)) blobs[`/w/${d}/${f}`] = fs.readFileSync(path.join(WORK, d, f));
@@ -64,7 +84,8 @@ const CASES = {
 };
 const ENV = { HOME: '/root', PATH: '/usr/local/bin:/bin:/usr/bin:/py/bin', TERM: 'dumb', LC_ALL: 'C.UTF-8', NO_COLOR: '1',
   PYTHONHOME: '/py', PYTHONPATH: '/site-packages/_shims:/py/Lib:/ext:/site-packages', PYTHONDONTWRITEBYTECODE: '1',
-  SSL_CERT_FILE: '/site-packages/certifi/cacert.pem',
+  SSL_CERT_FILE: '/etc/ssl/certs/ca-certificates.crt', CURL_CA_BUNDLE: '/etc/ssl/certs/ca-certificates.crt',
+  GIT_CONFIG_GLOBAL: '/etc/gitconfig', GIT_TERMINAL_PROMPT: '0', GIT_EXEC_PATH: '/usr/libexec/git-core',
   ...(NET ? {} : { PORT_SDIST_DIR: '/w/sdist', PORT_PIP_ARGS: '--no-index --find-links /w/wheels' }) };
 // pip itself: the rig's python has no network for ensurepip's extras, so pip runs from its wheel
 const PIPWHL = ls('wheels').find((x) => /^pip-.*.whl$/.test(x));
@@ -78,10 +99,10 @@ const blobUrls = () => {
 const msg = (cmd) => (blobs['/h/case.sh'] = enc(cmd + NL), {
   t: 'run', wasm: '/rt/busybox.wasm',
   manifest: { busybox: '/rt/busybox.wasm', sh: '/rt/busybox.wasm', hush: '/rt/busybox.wasm',
-    python3: '/rt/python_cxx.wasm', python: '/rt/python_cxx.wasm', samu: '/w/samurai.wasm', bash: '/w/bash.wasm',
+    python3: '/rt/python_cxx.wasm', python: '/rt/python_cxx.wasm', samu: '/w/samurai.wasm', bash: '/w/bash.wasm', git: '/w/git.wasm',
     'clang-22': CL, 'wasm-ld': CL, 'llvm-ar': CL, 'llvm-ranlib': CL, 'llvm-nm': CL, 'llvm-objdump': CL, 'llvm-strip': CL },
   tars: [['/rt/rootfs.tar.gz', '/'], ['/rt/llvm-resources.tar.gz', '/usr'], ['/rt/wali-sysroot.tar.gz', '/sysroot'],
-    ['/w/port-kit.tar.gz', '/'], ['/w/cmake.pkg.tar.gz', '/'], ['/w/cython.mod.tar.gz', '/']],
+    ['/w/port-kit.tar.gz', '/'], ['/w/git-core.tar.gz', '/'], ['/w/git-extras.tar.gz', '/'], ['/w/cmake.pkg.tar.gz', '/'], ['/w/cython.mod.tar.gz', '/']],
   lazyTars: { '/rt/python_cxx.wasm': [['/rt/pylib.tar.gz', '/py'], ['/rt/walios-ext.tar.gz', '/ext'],
     ['/rt/walios-extras.tar.gz', '/site-packages'], ['/rt/walios-numpy.tar.gz', '/site-packages']] },
   env: ENV, cwd: '/', argv: ['busybox', 'sh', '/h/case.sh'], appletLinks: LINKS, blobUrls: blobUrls(),
