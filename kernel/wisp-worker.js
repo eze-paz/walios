@@ -139,10 +139,9 @@ function onFrame(ev, via) {
       if (!s) return;
       if (s.udp) { const u = udpSocks.get(s.udp); if (u) { u.rxq.push(payload.slice()); rset(s.udp, 1); } return; }   // one datagram
       if (!s.rx && via === 'p' && s.spec) localOk++;
-      // Queued as a view of the frame's own buffer: each message already arrives in a fresh
-      // ArrayBuffer of its own, and a copy here made a second buffer per frame that waited
-      // for the GC (a 141 MB download left ~150-200 MB of dead copies in the tab).
-      s.rx = true; s.tx = null; s.rxq.push(payload); rset(id, 1);
+      s.rx = true; s.tx = null; s.rxq.push(payload.slice()); rset(id, 1);
+      s.rxBytes = (s.rxBytes || 0) + payload.length;
+      if (!s.rxPaused && s.rxBytes > RX_HIGH) { s.rxPaused = true; rxCtl(id, s, RX_PAUSE); }
     } else if (type === F.CLOSE) {                                       // CLOSE
       if (!s) return;
       if (via === 'p' && s.spec && !s.rx && payload[0] === 0x42 && FALLBACK && s.tx) { localFails++; reroute(id, s); }
@@ -157,6 +156,16 @@ function onFrame(ev, via) {
 // single write() above ~64 KB lost bytes silently (a 300 KB POST arrived 300 bytes short on the
 // worker engine and 170 KB short on the in-process one, whose bridge sends a whole write at once).
 const DATA_MAX = 16384;
+// Receive flow control (0xfa, a walios extension the relays understand; older relays ignore
+// it). WISP has no flow control from relay to client, so a download faster than the guest
+// reads (git clone over a fast link) piled up here: up to ~100 MB per stream in the tab
+// (measured 2026-12-09, iPhone mode). Above RX_HIGH queued bytes the relay is asked to stop
+// reading that stream's socket, below RX_LOW to read again; TCP holds the sender back
+// meanwhile. RX_LOW stays well above what a fast link brings in one round trip, so the queue
+// never runs dry while the resume travels: same speed, a bounded queue.
+const RX_HIGH = 16 << 20, RX_LOW = 8 << 20;
+const RX_PAUSE = Uint8Array.of(1), RX_RESUME = Uint8Array.of(0);
+const rxCtl = (id, s, p) => { try { wispSend(0xfa, id, p, s.via); } catch (_) {} };   // throws only while the WebSocket is still connecting; its streams start over
 function wispSendData(id, b, via) { for (let o = 0; o < b.length; o += DATA_MAX) wispSend(0x02, id, b.subarray(o, Math.min(b.length, o + DATA_MAX)), via); }
 function wispSend(type, id, payload, via) {
   const f = new Uint8Array(5 + (payload ? payload.length : 0));
@@ -478,6 +487,8 @@ async function handle(op) {
     if (!s.rxq.length) return finish(0);  // closed = EOF
     let out = s.rxq.shift(); const k = Math.min(out.length, a1, data.length);   // never past the SAB window
     data.set(out.subarray(0, k), 0); if (k < out.length) s.rxq.unshift(out.subarray(k));
+    s.rxBytes = Math.max(0, (s.rxBytes || 0) - k);
+    if (s.rxPaused && s.rxBytes < RX_LOW && !s.closed) { s.rxPaused = false; rxCtl(a0, s, RX_RESUME); }
     rsync(a0, s);
     return finish(k);
   }
