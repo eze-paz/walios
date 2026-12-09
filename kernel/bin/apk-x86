@@ -106,6 +106,9 @@ printf '%s\n' "$plan" | while IFS="$(printf '\t')" read -r repo p v role; do
           chmod 755 "/usr/local/bin/$b"
         fi
         echo "$b" >> $C/linked
+        # the package's own commands, for the switch to a native build when one lands (the guest's
+        # `apk upgrade`, sandpie's run prelude): they leave PATH then. A dependency's stay.
+        [ "$role" = top ] && { mkdir -p $C/bins; grep -qx "$b" $C/bins/$p 2>/dev/null || echo "$b" >> $C/bins/$p; }
       elif [ "$role" = top ]; then
         echo "  $b: walios already has a $b; run this one as $R/$l"
       fi
