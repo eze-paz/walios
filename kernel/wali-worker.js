@@ -3280,7 +3280,7 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('wali-proc-worker.js?v=tfork9');
+      const w = new Worker('wali-proc-worker.js?v=tfork10');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
