@@ -41,10 +41,11 @@ jobs:
           for f in python_cxx.wasm pylib.tar.gz walios-ext.tar.gz walios-extras.tar.gz walios-numpy.tar.gz clang.wasm llvm-resources.tar.gz; do g rt/$f "$PKG/$f"; done
           g rt/wali-sysroot.tar.gz "$REL/pkgs-2026-10-31/wali-sysroot.tar.gz"
           cp browser/busybox.wasm browser/busybox.links browser/rootfs.tar.gz rt/
-          cp kernel/wali-worker.js kernel/wali-proc-worker.js kernel/opfs-worker.js kk/
+          cp kernel/wali-worker.js kernel/wali-proc-worker.js kernel/opfs-worker.js kernel/wisp-worker.js kk/
           KIT=$(gh release list -L 50 --json tagName -q '.[].tagName' | grep '^port-kit-' | sort -t- -k3 -n | tail -1)
           echo "kit: $KIT"; gh release download "$KIT" -p port-kit.tar.gz -D work
-          g work/cmake.pkg.tar.gz "$REL/farm-2026-12-09-201/cmake.pkg.tar.gz"
+          CM=$(gh api "repos/${{ github.repository }}/releases?per_page=40" -q '[.[] | select(.tag_name|startswith("farm-")) | select(any(.assets[]; .name=="cmake.pkg.tar.gz"))][0].tag_name'); echo "cmake: $CM"
+          gh release download "$CM" -p cmake.pkg.tar.gz -D work
           g work/samurai.wasm "$CDN/farm-2026-11-27-91-b/samurai.wasm"
           g work/bash.wasm "$CDN/farm-2026-11-27-91/bash.wasm"
           g work/cython.mod.tar.gz "$CDN/farm-2026-11-30-130/cython.mod.tar.gz"
@@ -58,7 +59,7 @@ jobs:
           npx playwright install --with-deps chromium >/dev/null
       - name: port in the tab
         run: |
-          node farm/port/run.mjs --rt rt --kernel kk --work work --case "${{ github.event.inputs.case || 'probe,hello,coolprop' }}" --minutes 180 2>&1 | tee port-test.log
+          node farm/port/run.mjs --rt rt --kernel kk --work work --case "${{ github.event.inputs.case || 'probe,hello,coolprop' }}" --minutes 180 --net 2>&1 | tee port-test.log
       - if: always()
         name: Publish log
         run: |

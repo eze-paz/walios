@@ -53,6 +53,13 @@ const walRun1 = (msg, ms) => new Promise((resolve) => {
   };
   w.onerror = (e) => { clearTimeout(timer); w.terminate(); resolve({ out: out + '\n[harness] worker error: ' + (e.message || e), code: -2 }); };
   if (opfsSab) w.postMessage({ t: 'opfs-sab', sab: opfsSab });
+  // window.walWispUrl (a rig that runs a WISP relay, e.g. farm/port/run.mjs): sockets, as the
+  // sandpie hosts give them (a wisp-worker beside the kernel, sharing a SAB)
+  if (coi && window.walWispUrl) {
+    const sab = new SharedArrayBuffer(32 + 65536 + 4104);
+    new Worker('wisp-worker.js').postMessage({ t: 'sab', sab, url: window.walWispUrl });
+    w.postMessage({ t: 'wisp-sab', sab });
+  }
   w.postMessage(msg);
 });
 </script></body></html>

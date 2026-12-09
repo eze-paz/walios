@@ -30,6 +30,11 @@ const server = http.createServer((req, res) => {
     'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' });
   fs.createReadStream(file).pipe(res);
 });
+// --net: real network for the guest through sandpie's own WISP relay (relay/, a copy of
+// sandpie desktop/wisp): `port` then downloads from PyPI and the build's own fetches (cmake
+// FetchContent, git) go out as they do in the app. Without it the rig is offline.
+const NET = process.argv.includes('--net');
+if (NET) createRequire(import.meta.url)('./relay/wisp.js').attachWisp(server, { log() {}, warn: console.warn, error: console.error }, null, null, { config: { hosts: ['*'], ports: ['*'] } });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 
 const NL = '\n', enc = (s) => Buffer.from(s);
@@ -60,7 +65,7 @@ const CASES = {
 const ENV = { HOME: '/root', PATH: '/usr/local/bin:/bin:/usr/bin:/py/bin', TERM: 'dumb', LC_ALL: 'C.UTF-8', NO_COLOR: '1',
   PYTHONHOME: '/py', PYTHONPATH: '/site-packages/_shims:/py/Lib:/ext:/site-packages', PYTHONDONTWRITEBYTECODE: '1',
   SSL_CERT_FILE: '/site-packages/certifi/cacert.pem',
-  PORT_SDIST_DIR: '/w/sdist', PORT_PIP_ARGS: '--no-index --find-links /w/wheels' };
+  ...(NET ? {} : { PORT_SDIST_DIR: '/w/sdist', PORT_PIP_ARGS: '--no-index --find-links /w/wheels' }) };
 // pip itself: the rig's python has no network for ensurepip's extras, so pip runs from its wheel
 const PIPWHL = ls('wheels').find((x) => /^pip-.*.whl$/.test(x));
 if (PIPWHL) ENV.PYTHONPATH += ':/w/wheels/' + PIPWHL;
@@ -89,6 +94,7 @@ const summary = {};
 for (const name of CASE.split(',')) {
   const browser = await chromium.launch({ headless: true }); const page = await browser.newPage();
   await page.goto(`http://127.0.0.1:${server.address().port}/harness.html`);
+  if (NET) await page.evaluate((u) => { window.walWispUrl = u; }, `ws://127.0.0.1:${server.address().port}/wisp`);
   if (await page.evaluate(() => window.walEngine) !== 'coi') throw new Error('harness is not cross-origin isolated');
   console.log(`\n===== ${name}`);
   const t = Date.now(); let shown = 0;
