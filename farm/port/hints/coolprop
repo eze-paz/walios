@@ -1,0 +1,4 @@
+# CoolProp: its own wasm builds (Emscripten) define COOLPROP_NO_INCBIN -- the fluid data as C
+# arrays instead of incbin's ELF-only .incbin assembly, which wasm's assembler rejects.
+CFLAGS="$CFLAGS -DCOOLPROP_NO_INCBIN"
+CXXFLAGS="$CXXFLAGS -DCOOLPROP_NO_INCBIN"

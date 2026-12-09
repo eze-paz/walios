@@ -37,6 +37,7 @@ for n in cc gcc clang; do ln -sf wali-cc "$KD/bin/$n"; done
 for n in c++ g++ clang++; do ln -sf wali-c++ "$KD/bin/$n"; done
 ln -sf wali-ar "$KD/bin/ar"; ln -sf wali-ld "$KD/bin/ld"; ln -sf wali-strip "$KD/bin/strip"
 sed -e "s|$WALI_LLVM/|$K/llvm/kit-|g" -e "s|$WALI_LLVM|$K/llvm|g" -e "s|$TC|$K|g" "$TC/wali.cmake" > "$KD/wali.cmake"
+cp -r "$HERE/hints" "$KD/hints"   # per-package hints `port` sources (farm/port/hints/README)
 # ---- $L/<tool>: walios' own tools. /usr/bin/cc adds nothing when --target is given (the
 # drivers always give it) and runs clang.wasm's plan step by step; clang++ is the g++ mode.
 # Descriptors 3-9 are closed first: clang.wasm is a WASI program whose "/" preopen must be fd 3,

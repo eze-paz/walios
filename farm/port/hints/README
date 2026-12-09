@@ -1,0 +1,4 @@
+port hints: /opt/port/kit/hints/<name> (name lowercased), sourced by `port <name>` after its
+defaults and before the build. Only what upstream itself does for its own wasm builds, or what
+a farm/ci/pkg override does for the same package. Plain shell assignments (CFLAGS, CXXFLAGS,
+PORT_CMAKE_ARGS, ...).
