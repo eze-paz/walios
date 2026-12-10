@@ -1,0 +1,12 @@
+# mem-floor: what each piece of a walios tab costs in RAM
+
+`floor.mjs <kernel dir> <out prefix> <body.js>` opens the rig page in a plain headless Chrome
+(no DevTools on the page) and runs the body's phases. `vq3.ps1` walks the tab process once a
+second and reports, per kind of memory region, how much is reserved (commit) and how much is
+really in RAM (QueryWorkingSetEx). Windows "private bytes" is the reserved figure: a new 8 MB
+process memory counts in full there while under 2 MB of it is in RAM.
+
+    BROWSER_EXE=<chrome.exe with JSPI> node floor.mjs ../../kernel out/x b4.js
+
+Paths to the rig helper and the served assets at the top of floor.mjs are this PC's.
+Bodies: b3 20 live processes, b4 360-command loop, b5 shell+git+python then idle, b6 output check.

@@ -1,0 +1,4 @@
+  await load('/modules/walios-backend.js'); await load('/__rig.js'); while (!window.RIG) await sl(50);
+  await RIG.boot('k', { opfs: true, wisp: true, base: '/k/K/' }); await RIG.run('k', 'true', 60000);
+  for (let n = 0; n < 2; n++) { const r = await RIG.run('k', 'echo a | grep a | wc -l; (exit 3); echo $?; x=$(sh -c "echo sub"); echo $x; git --version; python3 -c "print(6*7)"; ls / | head -3; i=0; while [ $i -lt 40 ]; do i=$((i+1)); cat /etc/hostname >/dev/null; done; echo loop $i; cd /tmp && rm -rf r && git init -q r && cd r && echo hi > f && git add f && git -c user.name=a -c user.email=a@b commit -qm one && git log --oneline | wc -l', 100000); await note('smoke' + n + ': ' + r.out.trim().replace(/\n/g, ' ') + ' code ' + r.code + ' ' + (r.err || '').replace(/\[host\][^\n]*\n?/g, '').slice(0, 200)); }
+  await ph('ran', 1000);

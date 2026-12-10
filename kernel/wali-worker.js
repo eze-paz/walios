@@ -4435,6 +4435,26 @@ const PROC_PID_FILES = ['cmdline', 'comm', 'environ', 'mountinfo', 'mounts', 'st
 // it and a reset does not clear it (a real fork copies the parent's dead stack garbage too).
 // Only when the layout is proven: the initial stack pointer is exported and lies at or below
 // the pristine image's first non-zero page. Otherwise lo = 0: the full path.
+// The pristine image of a program whose stack comes first (8 MB of zeros, then its data): only the
+// pages from the stack top up are read and kept. Reading the whole memory brought all of it into
+// RAM twice: once in the process (a read of a never-used page makes it real) and once in the copy.
+// The copy lives in a memory of its own so its never-written pages cost no RAM either.
+function takePristine(modKey, buf, g) {
+  const src = new Uint8Array(buf), len = src.length;
+  const sp = g && typeof g.__stack_pointer === 'number' ? g.__stack_pointer : -1, lo = sp > 0 ? Math.floor(sp / PAGE) * PAGE : -1;
+  if (!(lo >= 32 * PAGE) || lo >= len) return src.slice();
+  const s32 = new Int32Array(buf, 0, len >>> 2), W = PAGE >>> 2;
+  const nz = (a) => { const e = Math.min((a >>> 2) + W, s32.length); for (let i = a >>> 2; i < e; i++) if (s32[i]) return true; return false; };
+  for (let a = 0; a < 4 * PAGE; a += PAGE) if (nz(a)) return src.slice();              // data first: the old dense copy
+  for (let a = lo - 16 * PAGE; a < lo; a += PAGE) if (nz(a)) return src.slice();
+  let snap;
+  try { snap = new Uint8Array(new WebAssembly.Memory({ initial: Math.ceil(len / PAGE) }).buffer, 0, len); } catch (_) { return src.slice(); }
+  const runs = []; let hw = 0;
+  for (let a = lo; a < len; a += PAGE) { if (!nz(a)) continue; const e = Math.min(a + PAGE, len); snap.set(src.subarray(a, e), a); hw = e;
+    if (runs.length && runs[runs.length - 1][1] === a) runs[runs.length - 1][1] = e; else runs.push([a, e]); }
+  if (runs.length) modLayout.set(modKey, { spTop: sp, snapRuns: runs, snapHW: hw });
+  return snap;
+}
 const modLayout = new Map();   // modKey -> { spTop, snapRuns: [[from, to)...], snapHW } | null
 function layoutOf(modKey) {
   if (modLayout.has(modKey)) return modLayout.get(modKey);
@@ -9480,7 +9500,7 @@ class Process {
     this.memory = r.memory; this.membuf = null; this.refresh();
     if (r.globals && !pristineGlobals.has(this.modKey)) pristineGlobals.set(this.modKey, r.globals);
     if (!pristineSnap.has(this.modKey)) {
-      try { pristineSnap.set(this.modKey, new Uint8Array(this.memory.buffer).slice()); } catch (_) {}
+      try { pristineSnap.set(this.modKey, takePristine(this.modKey, this.memory.buffer, r.globals || pristineGlobals.get(this.modKey))); } catch (_) {}
     } else if (recw && !(opts && opts.forkFrom)) {
       // Reincarnated worker: wipe the previous life's memory back to the pristine image.
       try { const u8 = new Uint8Array(this.memory.buffer), snap = pristineSnap.get(this.modKey);

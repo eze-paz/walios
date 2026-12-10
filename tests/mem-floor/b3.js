@@ -1,0 +1,12 @@
+  await load('/modules/walios-backend.js'); await load('/__rig.js'); while (!window.RIG) await sl(50);
+  await ph('page', 4000);
+  await RIG.boot('k', { opfs: true, wisp: true, base: '/k/K/' }); await RIG.run('k', 'true', 60000);
+  await ph('boot1', 5000);
+  for (let i = 0; i < 4; i++) await RIG.run('k', 'true; sh -c true; ls / >/dev/null; echo a | grep a | wc -l', 60000);
+  await ph('warm', 5000);
+  await ph('idle20', 22000);
+  const p = RIG.run('k', 'i=0; while [ $i -lt 20 ]; do sleep 14 & i=$((i+1)); done; wait; echo ok', 60000); await sl(5000);
+  await ph('sleep20', 7000); await p;
+  await ph('aftersleep', 4000);
+  await ph('idle25', 25000);
+  await RIG.terminate('k'); await ph('gone', 6000);
