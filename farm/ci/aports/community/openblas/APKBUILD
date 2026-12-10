@@ -1,0 +1,128 @@
+# walios farm: OpenBLAS without a Fortran compiler -- the generic C kernels and LAPACK from
+# OpenBLAS's own C copy of it (C_LAPACK), as its emscripten build does (ctest.c maps wasm to
+# the generic riscv64 kernels), minus the riscv -march flags. One static, single-threaded
+# libopenblas.a: BLAS + LAPACK for numpy/scipy side modules.
+#
+# Fortran subroutines are `void` (netlib LAPACK, f2py, Cython's cython_lapack all declare them
+# so). OpenBLAS's own optimized LAPACK entry points and a few of its C LAPACK files return
+# `int`, which a native link never notices and wasm traps on ("function signature mismatch").
+# prepare() makes every subroutine void; build() links the whole archive once and lists any
+# mismatch left.
+pkgname=openblas
+_pkgname=OpenBLAS
+pkgver=0.3.30
+pkgrel=0
+pkgdesc="fast BSD-licensed BLAS based on gotoBLAS2, with LAPACK"
+url="https://www.openblas.net/"
+arch="all"
+license="BSD-3-Clause"
+options="!check"
+makedepends="perl linux-headers"
+subpackages="$pkgname-dev"
+source="$_pkgname-$pkgver.tar.gz::https://github.com/OpenMathLib/OpenBLAS/archive/refs/tags/v$pkgver.tar.gz"
+builddir="$srcdir/$_pkgname-$pkgver"
+
+_flags="
+	TARGET=RISCV64_GENERIC
+	ARCH=riscv64
+	BINARY=32
+	OSNAME=Linux
+	CROSS=1
+	NOFORTRAN=1
+	C_LAPACK=1
+	NO_LAPACKE=1
+	USE_THREAD=0
+	USE_LOCKING=0
+	NUM_THREADS=1
+	NO_SHARED=1
+	NO_AFFINITY=1
+	DYNAMIC_ARCH=0
+	BUILD_BFLOAT16=0
+	BUILD_HFLOAT16=0
+	PREFIX=/usr
+	"
+
+prepare() {
+	default_prepare
+	sed -i '/RISCV64_GENERIC)/,/endif/{/-march/d}' Makefile.riscv64
+	sed -i 's/^TARGET_FLAGS = -march=rv64imafdc -mabi=lp64d$/TARGET_FLAGS =/' Makefile.prebuild
+	cat >> ctest.c <<-'EOF'
+
+	/* walios: wasm32 takes the generic C riscv64 kernels, like emscripten above */
+	#if defined(__wasm__) && !defined(__EMSCRIPTEN__)
+	ARCH_RISCV64
+	#endif
+	EOF
+
+	# The optimized LAPACK entry points (getrf, potrf, gesv, laswp...) and their prototypes.
+	local f n
+	for f in interface/lapack/*.c; do
+		grep -q '^int NAME(' "$f" || continue
+		sed -i -E 's/^int NAME\(/void NAME(/; s/return 0;/return;/g' "$f"
+	done
+	for n in getrf getrs potrf potf2 lauum lauu2 trtri trti2 laswp gesv getf2 trtrs potri; do
+		sed -i -E "s/^int (BLASFUNC\((s|d|c|z|q|x|cs|zd|ds)?$n\))/void \1/" common_interface.h
+	done
+	# The C LAPACK files still at f2c's `int`: their definitions, and every `extern int`
+	# declaration of a subroutine (the forms: `extern /* Subroutine */ int x_(` and a plain `extern int x_(`).
+	for f in $(grep -rlE '^/\* Subroutine \*/ int [a-z0-9_]+\(' lapack-netlib --include='*.c'); do
+		sed -i -E 's/^(\/\* Subroutine \*\/) int ([a-z0-9_]+\()/\1 void \2/; s/^([[:space:]]*)return 0;/\1return;/' "$f"
+	done
+	# (xerbla too: void in OpenBLAS's own xerbla.c and its prototype, so every caller agrees)
+	grep -rlE 'extern (/\* Subroutine \*/ )?int [a-z0-9]+_ ?\(' lapack-netlib --include='*.c' |
+		xargs sed -i -E 's/extern (\/\* Subroutine \*\/ )?int ([a-z0-9]+_ ?\()/extern \1void \2/g'
+	sed -i -E 's/^int (__xerbla|BLASFUNC\(xerbla\))\(/void \1(/; s/return 0;/return;/g' driver/others/xerbla.c
+	sed -i -E 's/^int( +BLASFUNC\(xerbla\))/void\1/' common_interface.h
+	msg "int subroutines left: $(grep -rhE '^/\* Subroutine \*/ int [a-z0-9_]+\(' lapack-netlib --include='*.c' | wc -l) definitions, $(grep -rhE 'extern (/\* Subroutine \*/ )?int [a-z0-9]+_ ?\(' lapack-netlib --include='*.c' | wc -l) declarations"
+}
+
+build() {
+	make libs netlib $_flags CC="${CC:-wali-cc}" HOSTCC="${HOSTCC:-gcc}" \
+		AR="${AR:-llvm-ar}" RANLIB="${RANLIB:-llvm-ranlib}" CFLAGS="$CFLAGS"
+
+	# Every object of the archive in one link: wasm-ld names each function whose callers and
+	# definition disagree on the signature (such a call traps at run time).
+	cat > walios_check.c <<-'EOF'
+	#include <stdio.h>
+	extern void dgesv_(int *, int *, double *, int *, int *, double *, int *, int *);
+	extern void dsyev_(char *, char *, int *, double *, int *, double *, double *, int *, int *);
+	extern void dgesdd_(char *, int *, int *, double *, int *, double *, double *, int *, double *, int *, double *, int *, int *, int *);
+	extern double ddot_(int *, double *, int *, double *, int *);
+	int main(void) {
+		int n = 2, one = 1, ipiv[2], info = -1, lwork = 64, iw[16];
+		double a[4] = {3, 1, 1, 2}, b[2] = {9, 8}, s[4] = {2, 1, 1, 2}, w[2], work[64], u[4], vt[4], sv[2];
+		double g[4] = {3, 0, 0, 4};
+		printf("ddot %g\n", ddot_(&n, b, &one, b, &one));
+		dgesv_(&n, &one, a, &n, ipiv, b, &n, &info);
+		printf("dgesv info=%d x=%g %g\n", info, b[0], b[1]);
+		dsyev_("V", "U", &n, s, &n, w, work, &lwork, &info);
+		printf("dsyev info=%d w=%g %g\n", info, w[0], w[1]);
+		dgesdd_("A", &n, &n, g, &n, sv, u, &n, vt, &n, work, &lwork, iw, &info);
+		printf("dgesdd info=%d s=%g %g\n", info, sv[0], sv[1]);
+		return 0;
+	}
+	EOF
+	local lib; lib=$(ls libopenblas*.a | head -1)
+	msg "signature check: whole-archive link of $lib"
+	WALI_SIDE= "${CC:-wali-cc}" -O1 walios_check.c -Wl,--whole-archive "$lib" -Wl,--no-whole-archive -lm \
+		-o walios_check > walios_check.log 2>&1 || true
+	msg "signature mismatches: $(grep -c 'signature mismatch' walios_check.log)"
+	grep -A3 'signature mismatch' walios_check.log | head -n 120 || true
+	grep -v 'signature mismatch' walios_check.log | grep -E 'error|undefined' | head -n 20 || true
+	# expected: ddot 145 / dgesv info=0 x=2 3 / dsyev info=0 w=1 3 / dgesdd info=0 s=4 3
+	[ -f walios_check ] && { ./walios_check || msg "walios_check exited $?"; } || msg "walios_check did not link"
+}
+
+package() {
+	make install $_flags DESTDIR="$pkgdir" CC="${CC:-wali-cc}" HOSTCC="${HOSTCC:-gcc}" \
+		AR="${AR:-llvm-ar}" RANLIB="${RANLIB:-llvm-ranlib}"
+	# (scipy's meson asks pkg-config for openblas; blas/lapack by name reach the same archive)
+	local pc="$pkgdir/usr/lib/pkgconfig"
+	[ -f "$pc/openblas.pc" ] && for n in blas lapack cblas; do [ -e "$pc/$n.pc" ] || ln -s openblas.pc "$pc/$n.pc"; done
+	ls -la "$pkgdir/usr/lib" "$pc" || true
+	cat "$pc/openblas.pc" || true
+}
+
+sha512sums="
+c726ced2d3e6ebd3ddcd0b13c255bb43fae8c12d2aec15e9ef992b0bc7099996c02cd284ccaaa7b5fac3f23f280b098063dd60f521d97a68dc183ab192fcccdb  OpenBLAS-0.3.30.tar.gz
+"

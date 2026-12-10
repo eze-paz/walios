@@ -1,0 +1,66 @@
+# walios farm: scipy without a Fortran compiler (-D_without-fortran: only the deprecated
+# scipy.odr is Fortran-only) and without pythran (its pure Python / Cython fallbacks), BLAS and
+# LAPACK from the farm's static OpenBLAS (C LAPACK), linked into each extension.
+pkgname=py3-scipy
+pkgver=1.18.1
+pkgrel=0
+pkgdesc="Python library for scientific computing"
+url="https://www.scipy.org/"
+arch="all"
+license="BSD-3-Clause"
+options="!check"
+depends="py3-numpy"
+makedepends="
+	cython
+	openblas-dev
+	py3-gpep517
+	py3-meson-python
+	py3-numpy-dev
+	py3-pybind11-dev
+	py3-setuptools
+	py3-wheel
+	python3-dev
+	"
+source="https://pypi.io/packages/source/s/scipy/scipy-$pkgver.tar.gz"
+builddir="$srcdir"/scipy-$pkgver
+
+prepare() {
+	default_prepare
+	# LAPACK subroutines are void here (OpenBLAS's C LAPACK, f2py, cython_lapack): a caller
+	# that declares one as int, or passes a hidden string length, traps at the call on wasm.
+	sed -i '1,60s/^CBLAS_INT$/void/' scipy/linalg/src/_common_array_utils.hh
+	sed -i -E '/BLAS_FUNC\(dlagtm\)/{s/, int\);/);/; s/, 1\);/);/}' scipy/optimize/_trlib/trlib_private.h
+	grep -n 'dlagtm' scipy/optimize/_trlib/trlib_private.h >&2
+	# wasm has one rounding mode: fenv.h is there but FE_UPWARD/FE_DOWNWARD are not
+	# (the file's own fallback for a missing fenv.h)
+	sed -i 's|^#include <fenv.h>$|#include <fenv.h>\n#ifndef FE_UPWARD\n#define FE_UPWARD -1\n#define FE_DOWNWARD -1\n#endif|' scipy/special/_round.h
+}
+
+build() {
+	# a link through a response file skips the farm's side-module link (wali-cc reads its
+	# arguments, not @file): unuran_wrapper's 200 objects went that way
+	export MESON_RSP_THRESHOLD=10000000
+	# A cross build takes numpy and pybind11 from their -config tools only when a cross file
+	# names them (meson never runs a build-machine tool it was not told about).
+	# (the farm's meson wrapper adds its own cross file only when none is given)
+	local x="$PWD/walios-tools.ini" t tc="$(dirname "$(dirname "$(command -v meson)")")"
+	echo "[binaries]" > "$x"
+	for t in numpy-config pybind11-config; do
+		command -v $t >/dev/null && echo "$t = '$(command -v $t)'" >> "$x"
+	done
+	cat "$x" >&2
+	gpep517 build-wheel \
+		--wheel-dir .dist \
+		--config-json '{"setup-args": ["--cross-file='"$tc"'/wali.meson", "--cross-file='"$x"'", "-Dblas=openblas", "-Dlapack=openblas", "-D_without-fortran=true", "-Duse-pythran=false"], "compile-args": ["-k0"]}' \
+		--output-fd 3 3>&1 >&2
+}
+
+package() {
+	python3 -m installer -d "$pkgdir" \
+		.dist/*.whl
+	find "$pkgdir" -name tests -type d -prune -exec rm -rf {} +
+}
+
+sha512sums="
+d9e4d014dfef23990128ed29dfc4f0a8c6173b193640d9c059e0c1f02945c91ffb79b4b87286c3b8d7314eb1c6b07e6c4f4084a0180a2c768aa64cd3e2f2ea7b  scipy-1.18.1.tar.gz
+"

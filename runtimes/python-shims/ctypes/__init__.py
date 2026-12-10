@@ -17,7 +17,11 @@ class Union(_CData): pass
 class Array(_CData): pass
 class _Pointer(_CData): pass
 class _SimpleCData(_CData): pass
-class CFuncPtr(_CData): pass
+class CFuncPtr(_CData):
+    # A function-pointer TYPE can be built and an address cast to it (scipy's
+    # LowLevelCallable machinery does both at import); calling one needs libffi.
+    def __call__(self, *a, **k): _unavail()
+_CFuncPtr = CFuncPtr   # the name it has in _ctypes; ctypes re-exports it
 class ArgumentError(Exception): pass
 class CField: pass
 
@@ -41,9 +45,25 @@ def _unavail(*a, **k):
     raise FFIUnavailableError("ctypes FFI is unavailable in walios (no libffi)")
 
 CDLL = PyDLL = WinDLL = OleDLL = _unavail
-cast = pointer = POINTER = byref = addressof = sizeof = alignment = resize = _unavail
+pointer = byref = addressof = sizeof = alignment = resize = _unavail
 create_string_buffer = create_unicode_buffer = memmove = memset = string_at = _unavail
-CFUNCTYPE = WINFUNCTYPE = PYFUNCTYPE = _unavail
+
+# Type construction and address casts carry no FFI: they work (inert objects).
+_pointer_types = {}
+def POINTER(t):
+    p = _pointer_types.get(t)
+    if p is None:
+        p = _pointer_types[t] = type("LP_" + getattr(t, "__name__", str(t)), (_Pointer,), {"_type_": t})
+    return p
+
+def CFUNCTYPE(restype, *argtypes, **kw):
+    return type("CFunctionType", (CFuncPtr,), {"_restype_": restype, "_argtypes_": argtypes, "_flags_": 1})
+WINFUNCTYPE = PYFUNCTYPE = CFUNCTYPE
+
+def cast(obj, typ):
+    o = typ()
+    o.value = obj if isinstance(obj, int) else getattr(obj, "value", None)
+    return o
 def get_errno(): return 0
 def set_errno(v): return 0
 def WinError(code=None, descr=None): return OSError(descr or "WinError (stub)")
