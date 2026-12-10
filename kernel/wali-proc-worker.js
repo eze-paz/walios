@@ -523,10 +523,23 @@ function dlsym(handle, symPtr) {
   const idx = funcIdx(fn, { h: handle, name: sym }); h.symCache.set(sym, idx); return idx;
 }
 
+// Back to the state of a worker that has only loaded this script: no program, no memory. The
+// kernel sends 'blank' to an exited process's worker it keeps as a spare thread (blanks), and the
+// next 'init' may be for another program.
+function blankReset() {
+  inst = null; ctl = null; i32 = null; i64 = null; f64 = null; names = null; sigs = null; bulk = null; bulkOp = -1;
+  forkIdx = -1; waliBag = null; ffiImp = null; jitImp = null; gMemory = null;
+  dlHandles.length = 0; dlRecs.length = 0; tableLog.clear(); dlDepth = 0; dlGlobal = null;
+  forkState = 'none'; forkRet = 0n; asyncifyBuf = 0; mainStackTop = 0; vforkStacks.length = 0; hopP = null; hopThrown = null;
+}
+
 self.onmessage = async (ev) => {
   const m = ev.data;
 
+  if (m.t === 'blank') { blankReset(); return; }
+
   if (m.t === 'init') {
+    if (inst) blankReset();
     ctl = m.ctl; names = m.names; sigs = m.sigs; bulk = m.bulk;
     bulkOp = names.indexOf('@.dlbytes');
     i32 = new Int32Array(ctl);

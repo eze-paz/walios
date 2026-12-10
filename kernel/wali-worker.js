@@ -3286,9 +3286,44 @@ const modBytes = new Map();   // key -> wasm bytes compiled (stats: /proc/walios
 // A module with a big initial memory (clang) gets none: an idle spare would pin it.
 const LOWMEM = /iP(hone|od|ad)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); // iOS: jetsam kills the tab on big wasm footprints
 const STATELESS = LOWMEM;   // iPhone stateless mode (2026-11-29, user-approved): every command boots cold - no VM snapshot is saved or restored, so an OOM can never poison the next boot
-const SPARE_POOL = (lim, key) => (LOWMEM ? 0 : (key && HYBRID && !INPROC && modIrq.has(key)) ? 1 : (!lim || lim.initial <= 160 ? 4 : 1));   // 160 pages = 10MB; iOS: no spare pool
+const SPARE_POOL = (lim, key) => ((LOWMEM || BLANK_POOL) ? 0 : (key && HYBRID && !INPROC && modIrq.has(key)) ? 1 : (!lim || lim.initial <= 160 ? 4 : 1));   // 160 pages = 10MB; iOS: no spare pool
 const SPARE_MAX_PAGES = 512;
 const spares = new Map();          // modKey -> [{ w, ctl, bulk, memory, ready, settle }]
+// SPARE THREADS HOLD NO MEMORY (2026-12-10). A spare above is a whole process waiting to be used:
+// thread, instance and an 8-17 MB memory, up to four per program. Timed piece by piece (Chrome
+// 139): the thread with this script loaded is 13.9 ms, a new shared memory 0.2 ms, restoring 8 MB
+// 1.5 ms. So the spare kept the cheap part to make in order to save the dear one. A blank is the
+// thread alone: the worker script loaded, no program, no memory. A cold start takes one and sends
+// it 'init' as it would a new worker. They are not tied to a program, so there are four in all
+// instead of four per program, and the per-program spares are off while blanks are on
+// (self.WALI_BLANKS = 0 before boot brings the old spares back).
+const PROC_WORKER_URL = 'wali-proc-worker.js?v=tfork12';
+const BLANK_POOL = LOWMEM ? 0 : (self.WALI_BLANKS === undefined ? 4 : (self.WALI_BLANKS | 0));
+const BLANK_IDLE = 1;              // kept through the idle trim: the first command after a pause still finds a thread
+// An exited process's worker becomes a blank again (toBlank) when it is not kept whole for the
+// next process of its program (recycled: only while its memory is near the pristine size). The
+// loop of 700 commands made ~920 workers before this, each ended at exit.
+const BLANK_MAX = 8;
+const blanks = [];
+let blankTaken = 0, blankMade = 0, blankBack = 0;
+function toBlank(w, modKey) {
+  if (!BLANK_POOL || INPROC || blanks.length >= BLANK_MAX || NODE_STUB_RE.test(modKey || '')) { try { w.terminate(); } catch (_) {} return; }
+  try {
+    w.onmessage = null;
+    w.onerror = () => { const i = blanks.indexOf(w); if (i >= 0) blanks.splice(i, 1); try { w.terminate(); } catch (_) {} };
+    w.postMessage({ t: 'blank' }); blanks.push(w); blankBack++;
+  } catch (_) { try { w.terminate(); } catch (_) {} }
+}
+function takeBlank() { const w = blanks.shift(); if (!w) return null; poolUsed = Date.now(); blankTaken++; w.onerror = null; return w; }
+function fillBlanks() {
+  if (INPROC) return;
+  while (blanks.length < BLANK_POOL) {
+    try { const w = new Worker(PROC_WORKER_URL); blankMade++;
+      w.onerror = () => { const i = blanks.indexOf(w); if (i >= 0) blanks.splice(i, 1); try { w.terminate(); } catch (_) {} };
+      blanks.push(w); } catch (_) { return; }
+  }
+}
+function dropBlanks(keep) { while (blanks.length > (keep | 0)) { const w = blanks.pop(); try { w.terminate(); } catch (_) {} } }
 // DEAD MEMORIES ARE REUSED (2026-12-10). A pooled worker that is let go, and a process that
 // exits with the recycle pool full, each left a wasm memory behind (8-11 MB for busybox, git)
 // that only the browser's GC frees, and it runs late: 500 short commands in 12 s left hundreds
@@ -3350,7 +3385,7 @@ function prepareSpare(modKey, plan) {
       const memory = lim ? (used || new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true })) : null;
       const bulk = newBulk();
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('wali-proc-worker.js?v=tfork11');
+      const w = new Worker(PROC_WORKER_URL);
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
@@ -3398,20 +3433,23 @@ function offerRecycled(modKey, w, memory, bulk) {
   poolUsed = Date.now();
   let bytes = 0; try { bytes = memory ? memory.buffer.byteLength : 0; } catch (_) {}
   const snap = pristineSnap.get(modKey);
-  if (bytes > (snap ? snap.length : 0) + (128 << 20)) { try { w.terminate(); } catch (_) {} return; }
+  if (bytes > (snap ? snap.length : 0) + (128 << 20)) { toBlank(w, modKey); return; }
+  // blanks on: only a worker whose memory is still near the pristine size is kept whole (its reset
+  // is cheap); a grown one gives its thread back and its memory goes to keepMem or the GC.
+  if (BLANK_POOL && !INPROC && bytes > (snap ? snap.length : 0) + RECYCLE_CHEAP_BYTES) { toBlank(w, modKey); keepMem(modKey, memory); keepBulk(bulk); return; }
   while (recycleBytes + bytes > RECYCLE_MAX_BYTES) {
     let q0 = null;
     for (const qq of recycled.values()) { if (qq.length && (!q0 || qq[0].memBytes > q0[0].memBytes)) q0 = qq; }
     if (!q0) break;
     const old = q0.shift();
     recycleBytes -= old.memBytes || 0;
-    try { old.w.terminate(); } catch (_) {}
+    toBlank(old.w, old.key);
     keepMem(old.key, old.memory); keepBulk(old.bulk);
     if (!q0.length) for (const [k, qq] of recycled) if (qq === q0) { recycled.delete(k); break; }
   }
   let q = recycled.get(modKey);
   if (!q) { q = []; recycled.set(modKey, q); }
-  while (q.length >= RECYCLE_MAX) { const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} keepMem(old.key, old.memory); keepBulk(old.bulk); }
+  while (q.length >= RECYCLE_MAX) { const old = q.shift(); recycleBytes -= old.memBytes || 0; toBlank(old.w, old.key); keepMem(old.key, old.memory); keepBulk(old.bulk); }
   q.push({ w, memory, memBytes: bytes, key: modKey, bulk });
   recycleBytes += bytes;
   // The last life's stack below the initial stack pointer (which neither the fork copy nor the
@@ -3420,6 +3458,7 @@ function offerRecycled(modKey, w, memory, bulk) {
   // most of it page faults on never-touched memory) while every other process's syscalls waited.
 }
 function dropSpareAny() {                 // free ONE pinned spare (worker + its memory)
+  if (wasmMemPressure) dropBlanks(0);
   if (freeMemN) dropFreeMems();           // and every kept memory: this is the path that gives memory back
   freeBulks.length = 0;
   for (const [k, q] of recycled) { const e = q.shift();
@@ -3455,14 +3494,16 @@ modules_irq ${modIrq.size}
 hyb_bytes ${hybBytes.size} ${MB(hybBytesTotal)}
 pristine ${pristineSnap.size} ${MB(pb)}
 spares ${sn} ${MB(sb)}
+blanks ${blanks.length} made ${blankMade} taken ${blankTaken} back ${blankBack}
 recycled ${rn} ${MB(recycleBytes)}
 free_mems ${freeMemN} reused ${freeMemReused} free_bulks ${freeBulks.length}
 procs ${procs.size} ${MB(pm)}
 `;
 }
-function poolStatText() { let n = 0; for (const q of spares.values()) n += q.length; for (const q of recycled.values()) n += q.length; return `pool_workers ${n}\npool_trims ${poolTrims}\n`; }
+function poolStatText() { let n = blanks.length; for (const q of spares.values()) n += q.length; for (const q of recycled.values()) n += q.length; return `pool_workers ${n}\npool_trims ${poolTrims}\n`; }
 function trimPoolsIfIdle() {
-  if (Date.now() - poolUsed < POOL_IDLE_MS || (!spares.size && !recycled.size && !freeMemN && !freeBulks.length)) return;
+  if (Date.now() - poolUsed < POOL_IDLE_MS || (!spares.size && !recycled.size && !freeMemN && !freeBulks.length && blanks.length <= BLANK_IDLE)) return;
+  dropBlanks(BLANK_IDLE);
   let n = 0; while (dropSpareAny()) n++;
   if (n) poolTrims++;
 }
@@ -9322,7 +9363,7 @@ class Process {
       // A cold start (no spare, no pooled worker: the forks of a pipeline come faster than spares
       // warm) takes a kept memory too, cleared here: nothing else zeroes it on this path.
       const used = takeMem(this.modKey, lim);
-      if (used) new Uint8Array(used.buffer).fill(0);
+      if (used) { if (this._wzero === 1) this._wzero = 2; else new Uint8Array(used.buffer).fill(0); }   // runInWorker: the worker clears it (init's zero)
       this.sharedMem = used || new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true });
     }
     return this.sharedMem;
@@ -9367,7 +9408,7 @@ class Process {
   async _bootProcWorker(mod, plan, bulk, spare, st, recw) {
     this._bulk = bulk;
     const ctl = spare ? spare.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block (offerRecycled keeps none)
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork9');
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : (NODE_STUB_RE.test(this.modKey) ? new Worker(NODE_WORKER_URL) : (takeBlank() || new Worker(PROC_WORKER_URL)));
     this.procWorker = w;
     // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
     // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
@@ -9392,7 +9433,7 @@ class Process {
     w.onerror = (ev) => {
                           post(`[host] process worker for pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           if (st.exit === null) st.exit = 139; Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
-    if (!spare && !recw) w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory });
+    if (!spare && !recw) w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory, zero: this._wzero === 2 });
     const r = await ready;
     return { w, ctl, st, r, recw };
   }
@@ -9413,11 +9454,17 @@ class Process {
     const rq = recycled.get(this.modKey), snapLen = (pristineSnap.get(this.modKey) || { length: 0 }).length;
     const cheapRecycled = !!(rq && rq.length && rq[0].memBytes <= snapLen + RECYCLE_CHEAP_BYTES);
     const readySpare = (this.sharedMem || cheapRecycled) ? null : takeSpare(this.modKey, true);
-    const recw = (readySpare || this.sharedMem) ? null : takeRecycled(this.modKey);
+    // No ready spare to prefer over a grown recycled worker (blanks are on): a blank thread and a
+    // new memory do the same job. Without this every start took the grown worker, its reset scanned
+    // a memory that grows a little each life (5 workers, 330 MB) and 700 commands took 36-46 s
+    // instead of 24-28 s. The grown ones leave the pool as fresh exits are offered (RECYCLE_MAX).
+    const viaBlank = !readySpare && !cheapRecycled && !this.sharedMem && blanks.length > 0 && !NODE_STUB_RE.test(this.modKey);
+    const recw = (readySpare || this.sharedMem || viaBlank) ? null : takeRecycled(this.modKey);
     if (recw && recw.memory) this.sharedMem = recw.memory;
     const spare = readySpare || ((recw || this.sharedMem) ? null : takeSpare(this.modKey));
     if (spare && spare.memory) this.sharedMem = spare.memory;
     let plan;
+    if (!spare && !recw && !this.sharedMem) this._wzero = 1;
     try { plan = this._workerPlan(mod); }
     catch (e) {
       // [oom-lab] The HOST side allocates too: getSharedMemory() runs new WebAssembly.Memory()
@@ -9484,7 +9531,7 @@ class Process {
     this.procWorker = w; this._ctl = ctl;
     // Start the NEXT ones warming while this process runs -- a shell or a build is the same
     // few modules over and over, so the guess is nearly always right.
-    try { if (!wasmMemPressure) prepareSpare(this.modKey, plan); } catch (_) {}
+    try { if (!wasmMemPressure) { prepareSpare(this.modKey, plan); fillBlanks(); } } catch (_) {}
     if (!r.ok) { const oom = oomNote(r.error); post(`[host] pid ${this.pid} failed to start: ${r.error}${oom}\n`, 2); w.terminate(); this.retire(); return oom ? 137 : 127; }
     this.memory = r.memory; this.membuf = null; this.refresh();
     if (r.globals && !pristineGlobals.has(this.modKey)) pristineGlobals.set(this.modKey, r.globals);
@@ -9569,7 +9616,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=tfork9');
+    const w = isNode ? new Worker(NODE_WORKER_URL) : (takeBlank() || new Worker(PROC_WORKER_URL));
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
