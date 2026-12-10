@@ -3847,6 +3847,23 @@ let INPROC = typeof SharedArrayBuffer !== 'function';
 const HYBRID = !(self.WALI_HYBRID === 0);
 const HYB_DECIDE_MS = 15;   // how long a new program waits for its parent to block in wait4
 let hybStats = { inproc: 0, worker: 0, forkW: 0, why: '' };
+// A module's import/export lists and ABI note, read once per module: WebAssembly.Module.imports()
+// builds a fresh array of a few hundred objects per call, and every process start asked 3 times
+// (plus exports twice, custom sections twice): ~1 ms of each in-process start (2026-12-10).
+const modMetaC = new WeakMap();
+function modMeta(mod) {
+  let m = modMetaC.get(mod);
+  if (!m) {
+    const imports = WebAssembly.Module.imports(mod), exports = WebAssembly.Module.exports(mod);
+    const abi = WebAssembly.Module.customSections(mod, 'wali.abi').map((b) => td.decode(new Uint8Array(b)));
+    m = { imports, needWasi: imports.some((i) => i.module === 'wasi_snapshot_preview1'),
+          forkMacro: exports.some((e) => e.name === '__wali_fork_begin'),
+          asyncify: exports.some((e) => e.name === 'asyncify_start_unwind'),
+          ilp32: abi.some((t) => t.includes('ilp32')), lp64: abi.some((t) => t.includes('lp64')) };
+    modMetaC.set(mod, m);
+  }
+  return m;
+}
 function laneIdle(pid) {
   const line = new Set(); for (let q = pid, n = 0; q && n < 64 && !line.has(q); n++) { line.add(q); const P = procs.get(q); q = P ? P.ppid : 0; }
   for (const P of procs.values()) {
@@ -8970,15 +8987,15 @@ class Process {
   makeImports(mod) {
     const wali = {}; const extra = {};
     const S = this;
-    const needWasi = WebAssembly.Module.imports(mod).some(i => i.module === 'wasi_snapshot_preview1');
+    const MM = modMeta(mod), needWasi = MM.needWasi;
     const wasi = needWasi ? this.makeWasi() : null;
     // A binary whose libc carries the vfork protocol exports its entry point (CPython
     // links with --export-dynamic); see PLAIN_MUSL_FORK.
-    this.forkMacro = WebAssembly.Module.exports(mod).some((e) => e.name === '__wali_fork_begin');
+    this.forkMacro = MM.forkMacro;
     // walios ILP32 binaries (32-bit long; walios/build/sysroot32) say so in a custom section
-    this.ilp32 = WebAssembly.Module.customSections(mod, 'wali.abi').some((b) => td.decode(new Uint8Array(b)).includes('ilp32'));
-    this.lp64 = WebAssembly.Module.customSections(mod, 'wali.abi').some((b) => td.decode(new Uint8Array(b)).includes('lp64'));
-    for (const im of WebAssembly.Module.imports(mod)) {
+    this.ilp32 = MM.ilp32;
+    this.lp64 = MM.lp64;
+    for (const im of MM.imports) {
       if (im.module === 'wasi_snapshot_preview1') {
         (extra.wasi_snapshot_preview1 = extra.wasi_snapshot_preview1 || {})[im.name] =
           wasi[im.name] || ((...a2) => { if (!unknownSyscalls.has('wasi.' + im.name)) { unknownSyscalls.add('wasi.' + im.name); post(`[host] WASI stub ${im.name}\n`, 2); } return 0; });
@@ -10085,8 +10102,8 @@ class Process {
     const imp = this.makeImports(mod);           // the handler table, exactly what a worker-proxied instance gets
     const wali = imp.wali;
     if (imp.walijit) imp.walijit = walijitImports(I, () => S.memory, (t) => post(t, 2));   // per instance: thr's own table
-    const asyncifyCap = WebAssembly.Module.exports(mod).some((e) => e.name === 'asyncify_start_unwind');
-    for (const im of WebAssembly.Module.imports(mod)) {
+    const asyncifyCap = modMeta(mod).asyncify;
+    for (const im of modMeta(mod).imports) {
       if (im.module !== 'wali' || !im.name.startsWith('SYS_')) continue;
       const name = im.name, sysname = name.slice(4);
       if (sysname === 'fork' && thr) { wali[name] = () => BigInt(-38); continue; }   // ENOSYS (see _threadSpawnInProc)
@@ -10361,14 +10378,12 @@ class Process {
     const src = new Uint8Array(this.memory.buffer);
     const need = src.length - child.memory.buffer.byteLength;
     if (need > 0) { child.memory.grow(Math.ceil(need / PAGE)); child.membuf = null; child.refresh(); }
-    let hw = src.length;
-    for (let a = Math.floor((src.length - 1) / PAGE) * PAGE; a >= 0; a -= PAGE) {
-      let nz = false; const end = Math.min(a + PAGE, src.length);
-      for (let b = a; b < end; b++) if (src[b]) { nz = true; break; }
-      if (nz) break;
-      hw = a;
-    }
-    new Uint8Array(child.memory.buffer).set(src.subarray(0, hw));
+    // Page-sparse, as the worker engine's fork (forkCopyPages): a busybox shell's ~8.6 MB hold
+    // ~0.6 MB of data, and the copy of all of it was ~3 ms of every in-process fork, its
+    // byte-by-byte high-water scan ~1.8 ms more (2026-12-10). Below the stack pointer the
+    // stack is dead and the fresh instance is zero there already.
+    const spg0 = this.inst.exports.__stack_pointer;
+    forkCopyPages(new Uint8Array(child.memory.buffer), src, src.length, deadBelow(this.modKey, spg0 ? spg0.value : -1));
     child.membuf = null; child.refresh();
     // The child rewinds on a fresh instance whose __stack_pointer / __tls_base hold their
     // initial values, while the frames it replays sit at OUR stack pointer (see the

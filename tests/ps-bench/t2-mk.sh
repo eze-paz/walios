@@ -1,0 +1,1 @@
+pwd; rm -rf b; for d in 0 1 2 3 4 5 6 7 8 9; do mkdir -p b/d$d; i=0; while [ $i -lt 30 ]; do printf 'line one %s\nsome needle text %s\n%0900d\n' $i $d 0 > b/d$d/f$i.txt; i=$((i+1)); done; done; ls b | wc -l
