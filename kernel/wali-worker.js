@@ -6921,7 +6921,9 @@ class Process {
         else if (im.module === 'GOT.mem') { const s = exp[im.name]; gotMem[im.name] = new WebAssembly.Global({ value: 'i32', mutable: true }, (s && s.value !== undefined) ? s.value : Number(s || 0)); }
         else if (im.module === 'GOT.func') { gotFunc[im.name] = new WebAssembly.Global({ value: 'i32', mutable: true }, this.funcIdx(exp[im.name], { h: -1, name: im.name })); }
       }
-      const waliProxy = new Proxy(this.wali || {}, { get: (t, n) => t[n] || (typeof n !== 'string' ? undefined : (() => { throw new Error('[host] unresolved wali import from side module: ' + n); })) });
+      // (a libc function the sysroot declares in the "wali" import module -- the fenv calls --
+      // is the main's own export when the main defines it: scipy's boost code calls fegetexceptflag)
+      const waliProxy = new Proxy(this.wali || {}, { get: (t, n) => t[n] || (typeof n !== 'string' ? undefined : (typeof exp[n] === 'function' ? exp[n] : (() => { throw new Error('[host] unresolved wali import from side module: ' + n); }))) });
       _ph = 'instantiate';
       const inst = new WebAssembly.Instance(mod, { env, wali: waliProxy, 'GOT.mem': gotMem, 'GOT.func': gotFunc });
       // GOT back-fill, and it MUST run before the relocs. A GOT entry for a symbol the
