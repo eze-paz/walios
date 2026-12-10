@@ -3289,6 +3289,44 @@ const STATELESS = LOWMEM;   // iPhone stateless mode (2026-11-29, user-approved)
 const SPARE_POOL = (lim, key) => (LOWMEM ? 0 : (key && HYBRID && !INPROC && modIrq.has(key)) ? 1 : (!lim || lim.initial <= 160 ? 4 : 1));   // 160 pages = 10MB; iOS: no spare pool
 const SPARE_MAX_PAGES = 512;
 const spares = new Map();          // modKey -> [{ w, ctl, bulk, memory, ready, settle }]
+// DEAD MEMORIES ARE REUSED (2026-12-10). A pooled worker that is let go, and a process that
+// exits with the recycle pool full, each left a wasm memory behind (8-11 MB for busybox, git)
+// that only the browser's GC frees, and it runs late: 500 short commands in 12 s left hundreds
+// of MB of dead memories in the tab (1,157 MB at the peak, address-space walk of the tab).
+// The next spare of the same program now takes one of those instead of a new memory; its
+// worker zeroes it before instantiating (init's zero), so it starts as a fresh one does.
+// Only a memory near its initial size (a grown one never shrinks), and only from a worker
+// that was idle when it ended. The list is dropped with the pools (idle trim, out of memory).
+// The same for the dlopen staging buffer every process gets (1 MB, 64 MB reserved): a new one
+// per start, dead at exit, left for the GC -- 512 of them (512 MB) after 500 short commands.
+// It now stays with a pooled worker, and a few idle ones are kept for the next cold start.
+const freeBulks = [], FREE_BULK_MAX = 8, BULK0 = 1 << 20;
+function newBulk() {
+  const b = freeBulks.pop(); if (b) return b;
+  try { return new SharedArrayBuffer(BULK0, { maxByteLength: 64 << 20 }); } catch (_) { return new SharedArrayBuffer(32 << 20); }
+}
+function keepBulk(b) { try { if (b && b.byteLength === BULK0 && freeBulks.length < FREE_BULK_MAX && !freeBulks.includes(b)) freeBulks.push(b); } catch (_) {} }
+const freeMems = new Map();        // modKey -> [WebAssembly.Memory]
+let freeMemN = 0, freeMemReused = 0;
+const FREE_MEM_MAX = 8, FREE_MEM_GROWN = 16 << 20;   // a memory that grew a little is taken too, as a recycled worker keeps its own (a fresh instance on a larger, zeroed memory starts the same way)
+const memLim = (modKey) => modSharedMem.get(modKey) || { initial: 256, maximum: LOWMEM ? 2048 : 16384 };
+function keepMem(modKey, memory) {
+  try {
+    if (!memory || LOWMEM || freeMemN >= FREE_MEM_MAX || !(memory.buffer instanceof SharedArrayBuffer)) return;
+    { const n = memory.buffer.byteLength, n0 = memLim(modKey).initial * 65536; if (n < n0 || n > n0 + FREE_MEM_GROWN) return; }
+    let q = freeMems.get(modKey); if (!q) { q = []; freeMems.set(modKey, q); }
+    if (q.includes(memory)) return;
+    q.push(memory); freeMemN++;
+  } catch (_) {}
+}
+function takeMem(modKey, lim) {
+  const q = freeMems.get(modKey); const m = q && q.pop();
+  if (!m) return null;
+  freeMemN--; if (!q.length) freeMems.delete(modKey);
+  try { if (m.buffer.byteLength < lim.initial * 65536) return null; } catch (_) { return null; }
+  freeMemReused++; return m;
+}
+function dropFreeMems(modKey) { if (modKey === undefined) { freeMems.clear(); freeMemN = 0; return; } const q = freeMems.get(modKey); if (q) { freeMemN -= q.length; freeMems.delete(modKey); } }
 function takeSpare(modKey, readyOnly) {
   poolUsed = Date.now();
   const list = spares.get(modKey);
@@ -3308,19 +3346,18 @@ function prepareSpare(modKey, plan) {
   spares.set(modKey, list);
   while (list.length < SPARE_POOL(lim, modKey)) {
     try {
-      const memory = lim ? new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true }) : null;
-      let bulk;
-      try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
-      catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
+      const used = lim ? takeMem(modKey, lim) : null;
+      const memory = lim ? (used || new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true })) : null;
+      const bulk = newBulk();
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('wali-proc-worker.js?v=tfork10');
+      const w = new Worker('wali-proc-worker.js?v=tfork11');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
       // The worker is silent after 'ready' until it is told to run, so buffering one message is enough.
       w.onmessage = (ev) => { if (ev.data && ev.data.t === 'ready') { sp.isReady = !!ev.data.ok; settle(ev.data); } };
       w.onerror = () => { settle({ ok: false, error: 'spare worker failed' }); const i = list.indexOf(sp); if (i >= 0) list.splice(i, 1); };
-      w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory });
+      w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory, zero: !!used });
       list.push(sp);
     } catch (_) { return; }
   }
@@ -3357,7 +3394,7 @@ function takeRecycled(modKey) {
   recycleBytes -= e.memBytes || 0;
   return e;   // its dead stack is cleared by the worker itself on 'reincarnate' (clearBelow)
 }
-function offerRecycled(modKey, w, memory) {
+function offerRecycled(modKey, w, memory, bulk) {
   poolUsed = Date.now();
   let bytes = 0; try { bytes = memory ? memory.buffer.byteLength : 0; } catch (_) {}
   const snap = pristineSnap.get(modKey);
@@ -3369,12 +3406,13 @@ function offerRecycled(modKey, w, memory) {
     const old = q0.shift();
     recycleBytes -= old.memBytes || 0;
     try { old.w.terminate(); } catch (_) {}
+    keepMem(old.key, old.memory); keepBulk(old.bulk);
     if (!q0.length) for (const [k, qq] of recycled) if (qq === q0) { recycled.delete(k); break; }
   }
   let q = recycled.get(modKey);
   if (!q) { q = []; recycled.set(modKey, q); }
-  while (q.length >= RECYCLE_MAX) { const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} }
-  q.push({ w, memory, memBytes: bytes });
+  while (q.length >= RECYCLE_MAX) { const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} keepMem(old.key, old.memory); keepBulk(old.bulk); }
+  q.push({ w, memory, memBytes: bytes, key: modKey, bulk });
   recycleBytes += bytes;
   // The last life's stack below the initial stack pointer (which neither the fork copy nor the
   // reset rewrite; stack-first layouts, see deadBelow) is cleared by the WORKER when it is reused:
@@ -3382,6 +3420,8 @@ function offerRecycled(modKey, w, memory) {
   // most of it page faults on never-touched memory) while every other process's syscalls waited.
 }
 function dropSpareAny() {                 // free ONE pinned spare (worker + its memory)
+  if (freeMemN) dropFreeMems();           // and every kept memory: this is the path that gives memory back
+  freeBulks.length = 0;
   for (const [k, q] of recycled) { const e = q.shift();
     if (!q.length) recycled.delete(k);
     if (e) { recycleBytes -= e.memBytes || 0; try { e.w.terminate(); } catch (_) {} return true; } }
@@ -3416,12 +3456,13 @@ hyb_bytes ${hybBytes.size} ${MB(hybBytesTotal)}
 pristine ${pristineSnap.size} ${MB(pb)}
 spares ${sn} ${MB(sb)}
 recycled ${rn} ${MB(recycleBytes)}
+free_mems ${freeMemN} reused ${freeMemReused} free_bulks ${freeBulks.length}
 procs ${procs.size} ${MB(pm)}
 `;
 }
 function poolStatText() { let n = 0; for (const q of spares.values()) n += q.length; for (const q of recycled.values()) n += q.length; return `pool_workers ${n}\npool_trims ${poolTrims}\n`; }
 function trimPoolsIfIdle() {
-  if (Date.now() - poolUsed < POOL_IDLE_MS || (!spares.size && !recycled.size)) return;
+  if (Date.now() - poolUsed < POOL_IDLE_MS || (!spares.size && !recycled.size && !freeMemN && !freeBulks.length)) return;
   let n = 0; while (dropSpareAny()) n++;
   if (n) poolTrims++;
 }
@@ -3450,6 +3491,7 @@ function evictIdleModules() {
     modCache.delete(k); modBytes.delete(k); modIrq.delete(k);
     const hb = hybBytes.get(k); if (hb) { hybBytes.delete(k); hybBytesTotal -= (hb.byteLength || hb.length || 0); }
     pristineSnap.delete(k); pristineGlobals.delete(k);
+    dropFreeMems(k);
     const sl = spares.get(k); if (sl) { for (const sp of sl) { try { sp.w.terminate(); } catch (_) {} } spares.delete(k); }
     const rq = recycled.get(k); if (rq) { for (const e of rq) { recycleBytes -= e.memBytes || 0; try { e.w.terminate(); } catch (_) {} } recycled.delete(k); }
     modEvicts++;
@@ -9277,7 +9319,11 @@ class Process {
   getSharedMemory() {
     if (!this.sharedMem) {
       let lim = modSharedMem.get(this.modKey) || { initial: 256, maximum: LOWMEM ? 2048 : 16384 }; if (LOWMEM && lim.maximum > 2048) lim = { initial: lim.initial, maximum: Math.max(2048, lim.initial) };   // vfs29: cpython is built with --max-memory=2GB and the binary's own declared plan wins over the fallback cap, so iOS python still reserved the 2GB memory and jetsam killed the tab - clamp the declared plan too (import matching allows provided.max <= import.max)
-      this.sharedMem = new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true });
+      // A cold start (no spare, no pooled worker: the forks of a pipeline come faster than spares
+      // warm) takes a kept memory too, cleared here: nothing else zeroes it on this path.
+      const used = takeMem(this.modKey, lim);
+      if (used) new Uint8Array(used.buffer).fill(0);
+      this.sharedMem = used || new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true });
     }
     return this.sharedMem;
   }
@@ -9398,12 +9444,7 @@ class Process {
     // instance) but cannot read the VFS, and a parked thread cannot be handed a new
     // SharedArrayBuffer -- so one growable buffer is installed up front and every .so
     // travels through it. Growable SAB is Chrome 111+; fall back to a fixed 32MB.
-    let bulk;
-    if (spare) { bulk = spare.bulk; }
-    else {
-      try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
-      catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
-    }
+    const bulk = spare ? spare.bulk : ((recw && recw.bulk) || newBulk());
     this._bulk = bulk;
     const st = { exit: null };
     const boot0 = await this._bootProcWorker(mod, plan, bulk, spare, st, recw);
@@ -9948,9 +9989,9 @@ class Process {
         // (2026-12-06, 'busybox true' x200, kernel timeline via tests/walios/prof-syscall.mjs).
         // Wait for that only when the new image would otherwise boot a worker cold; with a pooled
         // one ready, start the image now and pool this worker when its 'exit' lands (~1 ms later).
-        const memW = this.memory, keyW = this.modKey;
+        const memW = this.memory, keyW = this.modKey, bulkW = this._bulk;
         const recycleW = (ok) => { st.onExit = null;
-          if (ok && !st.trap && !st.dl && !(this._threads && this._threads.length) && memW) offerRecycled(keyW, w, memW);
+          if (ok && !st.trap && !st.dl && !(this._threads && this._threads.length) && memW) offerRecycled(keyW, w, memW, bulkW);
           else { try { w.terminate(); } catch (_) {} } };
         const exitW = st.exitSelf ? Promise.resolve(true) : new Promise((res) => { const t = setTimeout(() => res(false), 100); st.onExit = () => { clearTimeout(t); res(true); }; });
         const pooled = (recycled.get(target.key) || []).length + (spares.get(target.key) || []).length;
@@ -9993,11 +10034,22 @@ class Process {
     // outside -- groupExit (killall at a tool deadline, the OOM killer, a thread's exit_group)
     // -- is already terminated, or may still sit in Atomics.wait: reused, the next process of
     // this module never got 'ready' and hung until its own deadline.
-    if (isMain && st.exitSelf && !st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256) offerRecycled(this.modKey, w, this.memory);
-    // A node THREAD posts its exit report to its parent just before DONE; terminate() here
-    // dropped it whenever it was not dispatched yet, and the parent's Worker never fired
-    // 'exit'. threadSpawn ends that worker once its last message ({t:'exit'}) has arrived.
-    else if (isMain || !NODE_STUB_RE.test(this.modKey)) { try { w.terminate(); } catch (_) {} }
+    // The worker's own 'exit' message lands a moment AFTER the DONE this loop just saw in the
+    // control block, so st.exitSelf was nearly always still false here: every normal exit ended
+    // its worker instead of pooling it, and the next start made a new worker and a new memory
+    // (500 short commands: 480 workers ended, 482 memories made; the dead ones wait for the GC,
+    // 1,200-1,460 MB in the tab at the peak, 2026-12-10). Now the exit status is returned at once
+    // and the worker is pooled when that message arrives; ended if it has not within 100 ms.
+    const memW = this.memory, keyW = this.modKey, bulkW = this._bulk, noThreads = !(this._threads && this._threads.length);
+    const finish = (self) => { st.onExit = null;
+      if (isMain && self && !st.trap && !st.dl && noThreads && code >= 0 && code < 256) offerRecycled(keyW, w, memW, bulkW);
+      // A node THREAD posts its exit report to its parent just before DONE; terminate() here
+      // dropped it whenever it was not dispatched yet, and the parent's Worker never fired
+      // 'exit'. threadSpawn ends that worker once its last message ({t:'exit'}) has arrived.
+      else if (isMain || !NODE_STUB_RE.test(keyW)) { try { w.terminate(); } catch (_) {}
+        if (isMain && self && !st.trap && noThreads) { keepMem(keyW, memW); keepBulk(bulkW); } } };
+    if (st.exitSelf || !isMain || code < 0 || code >= 256) finish(!!st.exitSelf);
+    else { const t = setTimeout(() => finish(false), 100); st.onExit = () => { clearTimeout(t); finish(true); }; }
     return { code: exitByte(code) };
   }
 

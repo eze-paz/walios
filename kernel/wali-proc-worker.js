@@ -598,6 +598,9 @@ self.onmessage = async (ev) => {
     // shared memory and sent it along. (Its `wasi.thread-spawn` import needs nothing
     // special here: it is proxied like every other import, and the kernel answers it by
     // starting another worker of this same script in thread mode -- see 'run' below.)
+    // A memory another process of this program left behind (kernel: keepMem): cleared here, off
+    // the kernel's thread, so this instance starts on zeroes as with a new memory.
+    if (m.memory && m.zero) new Uint8Array(m.memory.buffer).fill(0);
     if (m.memory) { (imports.env = imports.env || {}).memory = m.memory; gMemory = m.memory; }
     try {
       inst = await WebAssembly.instantiate(m.mod, imports);
