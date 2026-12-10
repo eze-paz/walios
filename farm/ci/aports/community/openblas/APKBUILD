@@ -64,13 +64,16 @@ prepare() {
 		sed -i -E "s/^int (BLASFUNC\((s|d|c|z|q|x|cs|zd|ds)?$n\))/void \1/" common_interface.h
 	done
 	# The C LAPACK files still at f2c's `int`: their definitions, and every `extern int`
-	# declaration of a subroutine (xerbla aside: OpenBLAS's own xerbla does return int).
+	# declaration of a subroutine (the forms: `extern /* Subroutine */ int x_(` and a plain `extern int x_(`).
 	for f in $(grep -rlE '^/\* Subroutine \*/ int [a-z0-9_]+\(' lapack-netlib --include='*.c'); do
 		sed -i -E 's/^(\/\* Subroutine \*\/) int ([a-z0-9_]+\()/\1 void \2/; s/^([[:space:]]*)return 0;/\1return;/' "$f"
 	done
-	grep -rlE 'extern /\* Subroutine \*/ int ' lapack-netlib --include='*.c' |
-		xargs sed -i -E '/xerbla_/!s/(extern \/\* Subroutine \*\/) int /\1 void /'
-	msg "int subroutines left: $(grep -rhE '^/\* Subroutine \*/ int [a-z0-9_]+\(' lapack-netlib --include='*.c' | wc -l) definitions, $(grep -rhE 'extern /\* Subroutine \*/ int ' lapack-netlib --include='*.c' | grep -vc xerbla_) declarations"
+	# (xerbla too: void in OpenBLAS's own xerbla.c and its prototype, so every caller agrees)
+	grep -rlE 'extern (/\* Subroutine \*/ )?int [a-z0-9]+_ ?\(' lapack-netlib --include='*.c' |
+		xargs sed -i -E 's/extern (\/\* Subroutine \*\/ )?int ([a-z0-9]+_ ?\()/extern \1void \2/g'
+	sed -i -E 's/^int (__xerbla|BLASFUNC\(xerbla\))\(/void \1(/; s/return 0;/return;/g' driver/others/xerbla.c
+	sed -i -E 's/^int( +BLASFUNC\(xerbla\))/void\1/' common_interface.h
+	msg "int subroutines left: $(grep -rhE '^/\* Subroutine \*/ int [a-z0-9_]+\(' lapack-netlib --include='*.c' | wc -l) definitions, $(grep -rhE 'extern (/\* Subroutine \*/ )?int [a-z0-9]+_ ?\(' lapack-netlib --include='*.c' | wc -l) declarations"
 }
 
 build() {

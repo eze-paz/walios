@@ -1,1 +1,1 @@
-{"pkgs":"openblas py3-numpy py3-scipy","max":3,"chunk":1,"publish":false,"base":"farm-2026-11-30-130","note":"scipy S2: openblas inline return 0 -> return; scipy gets numpy-config/pybind11-config through a cross file; only the 3 packages, on base 130"}
+{"pkgs":"openblas py3-numpy py3-scipy","max":3,"chunk":1,"publish":false,"base":"farm-2026-11-30-130","note":"scipy S3: xerbla and plain extern int declarations void; scipy getrf/getri void, dlagtm without hidden length, FE_UPWARD fallback, no response-file links"}
