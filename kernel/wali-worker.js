@@ -2255,11 +2255,18 @@ function opfsSymlink(lp, tgt) {
 const WB_MAX = 1 << 20, WB_IDLE_MS = 20;
 const wbFiles = new Set();
 let wbFlushing = false, wbTimer = 0;
+// Held writes are gathered in reused WB_MAX buffers, not a fresh copy per write() joined by a
+// third copy at send: those dead copies waited for the GC, and writing a 141 MB file left
+// hundreds of MB of them in the tab. Both bridges copy the bytes before call() returns (the
+// SAB window; the port bridge's transferred copy), so a buffer goes back to the pool at once.
+const wbPool = [], WB_POOL_MAX = 4;
+const wbBufGet = () => wbPool.pop() || new Uint8Array(WB_MAX);
+const wbBufPut = (u8) => { if (wbPool.length < WB_POOL_MAX) wbPool.push(u8); };
 function wbFlush(f) {                     // -> 0, or the failure (negative errno), kept in f.wbErr
   const b = f.wb; if (!b) return 0;
   f.wb = null; wbFiles.delete(f);
-  const br = initOpfs(); if (!br) { f.wbErr = -E.IO; return f.wbErr; }
-  const data = b.parts.length === 1 ? b.parts[0] : concatU8(b.parts);
+  const br = initOpfs(); if (!br) { wbBufPut(b.buf); f.wbErr = -E.IO; return f.wbErr; }
+  const data = b.buf.subarray(0, b.len);
   const call = br.rawCall || br.call;
   wbFlushing = true;
   try {
@@ -2271,7 +2278,7 @@ function wbFlush(f) {                     // -> 0, or the failure (negative errn
       if (r.res === 0) { f.wbErr = -E.IO; return f.wbErr; }
       done += r.res;
     }
-  } finally { wbFlushing = false; }
+  } finally { wbFlushing = false; wbBufPut(b.buf); }
   return 0;
 }
 function wbFlushAll() { if (wbTimer) { clearTimeout(wbTimer); wbTimer = 0; } for (const f of [...wbFiles]) wbFlush(f); }
@@ -3005,10 +3012,14 @@ function opfsMaybeRelease(f) {
     if (f.orphanRel) { const rel = f.orphanRel; f.orphanRel = null; try { opfsPathOp(OFS.UNLINK, rel); } catch (_) {} }   // an unlinked file's last close (orphanPark)
   }, 250);
 }
-function fileRead(f, pos, n) {
+// to {S, ptr}: the bytes go straight into the process's memory at ptr and the count comes back.
+// A /root read used to gather into a fresh buffer first and copy that over: one dead buffer the
+// size of every read, waiting for the GC (a git clone left ~150 MB of them in the kernel).
+function fileRead(f, pos, n, to) {
+  if (to && f.br === undefined) { const b = fileRead(f, pos, n); to.S.wbytes(to.ptr, b); return b.length; }
   if (f.br !== undefined) {
     fileIoError = 0;   // only THIS call's failure: a caller that never checks (exec, mmap) must not leak one into the next read()
-    const br = initOpfs(), id = opfsHandle(f); if (!id) { fileIoError = opfsOpenErr || E.IO; return new Uint8Array(0); }
+    const br = initOpfs(), id = opfsHandle(f); if (!id) { fileIoError = opfsOpenErr || E.IO; return to ? 0 : new Uint8Array(0); }
     // Ask for what the caller wants, not just up to the size THIS kernel last saw: other kernels
     // (and tabs) can write a file this one holds open, so that size goes stale -- a re-read
     // after the shell rewrote a file Python had open came back cut to the old length. The
@@ -3031,12 +3042,17 @@ function fileRead(f, pos, n) {
       if (r.res === 0) break;
       // (a short read is not EOF: stopping there handed dlopen a truncated .so, which
       // lost its wali.abi marker at the end and was refused as the other ABI)
-      if (!out) out = new Uint8Array(Math.max(want, r.res));
-      else if (got + r.res > out.length) { const nb = new Uint8Array(Math.max(got + r.res, want)); nb.set(out.subarray(0, got)); out = nb; }
-      out.set(r.data.subarray(0, r.res), got); got += r.res;
+      if (to) to.S.wbytes(to.ptr + got, r.data.subarray(0, r.res));
+      else {
+        if (!out) out = new Uint8Array(Math.max(want, r.res));
+        else if (got + r.res > out.length) { const nb = new Uint8Array(Math.max(got + r.res, want)); nb.set(out.subarray(0, got)); out = nb; }
+        out.set(r.data.subarray(0, r.res), got);
+      }
+      got += r.res;
       if (got >= want && size >= 0) break;   // the bridge's size says there is no more
     }
     if (size >= 0) f.size = size;
+    if (to) return got;
     return out ? out.subarray(0, got) : new Uint8Array(0);
   }
   if (f.lzOut) return dskLzRead(f, pos, n);   // the disk image's bytes, not in RAM
@@ -3103,10 +3119,13 @@ function fileWrite(f, pos, bytes, app) {
     if (linked) for (const g of linkDataPeers(f)) opfsHandle(g, true);
     if (bytes.length < WB_MAX && f.wbOk === id && !linked) {
       const b = f.wb;
-      if (b && b.id === id && !!b.app === !!app && (app || pos === b.pos + b.len) && b.len + bytes.length <= WB_MAX) { b.parts.push(bytes.slice()); b.len += bytes.length; }
+      // `bytes` may be a view of the process's memory (write/pwrite pass one): copied into the
+      // held buffer here, as the guest may reuse its buffer as soon as write() returns.
+      if (b && b.id === id && !!b.app === !!app && (app || pos === b.pos + b.len) && b.len + bytes.length <= WB_MAX) { b.buf.set(bytes, b.len); b.len += bytes.length; }
       else {
         if (b) { const e = wbFlush(f); if (e < 0) { f.wbErr = 0; fileIoError = ioErrno(e); return 0; } }
-        f.wb = { id, pos, len: bytes.length, parts: [bytes.slice()], app: !!app }; wbFiles.add(f);
+        const buf = wbBufGet(); buf.set(bytes, 0);
+        f.wb = { id, pos, len: bytes.length, buf, app: !!app }; wbFiles.add(f);
       }
       if (!wbTimer) wbTimer = setTimeout(() => { wbTimer = 0; wbFlushAll(); }, WB_IDLE_MS);
       f.size = Math.max(f.size, pos + bytes.length); f.mtimeMs = f.ctimeMs = Date.now(); f.ownWrite = true;
@@ -7236,7 +7255,7 @@ class Process {
         if (h.sock) { const br = initWisp(); if (h.sock.nonblock) { const pk = br.call(br.OP.POLL, h.sock.id, 0, 0); if (pk.res <= 0) return err(E.AGAIN); } const r = br.call(h.sock.udp ? br.OP.RECVFROM : br.OP.RECV, h.sock.id, a[2], 0); if (r.res <= 0) return BigInt(r.res); S.wbytes(a[1], r.data.subarray(0, r.res)); return BigInt(r.res); }
         if (h.dir) return err(E.ISDIR);
         if (!h.file) return err(E.BADF);
-        const b = fileRead(h.file, h.off.v, a[2]); { const ie = ioFailed(); if (ie) return err(ie); } S.wbytes(a[1], b); h.off.v += b.length; relatime(h.file); return BigInt(b.length);
+        const got = fileRead(h.file, h.off.v, a[2], { S, ptr: a[1] }); { const ie = ioFailed(); if (ie) return err(ie); } h.off.v += got; relatime(h.file); return BigInt(got);
       }
       case 'write': { if ((a[2] | 0) < 0) return err(E.INVAL); // guard: negative size must not slice from the end
         const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
@@ -7274,7 +7293,7 @@ class Process {
         if (h.sock) { const br = initWisp(); const r = br.call(br.OP.SEND, h.sock.id, a[2], 0, S.u8.slice(a[1], a[1] + a[2])); return BigInt(r.res); }
         if (!h.file) return err(E.BADF);
         if (S.cred.euid !== 0) killPriv(h.file);
-        const w = fileWrite(h.file, h.append ? h.file.size : h.off.v, S.u8.slice(a[1], a[1] + a[2]), h.append); { const ie = ioFailed(); if (ie) return err(ie); } if (h.append) h.off.v = h.file.size; else h.off.v += w; return BigInt(w);
+        const w = fileWrite(h.file, h.append ? h.file.size : h.off.v, S.u8.subarray(a[1], a[1] + a[2]), h.append); { const ie = ioFailed(); if (ie) return err(ie); } if (h.append) h.off.v = h.file.size; else h.off.v += w; return BigInt(w);
       }
       case 'writev': {
         { const h = S.fds.get(a[0]); if (h && h.fusedev) {   // one reply, gathered from the iovecs (libfuse writes header + payload); iovAt keeps it correct for LP64 Go daemons (rclone) too
@@ -7302,12 +7321,30 @@ class Process {
             for (const [p, l] of iov) { if (done >= b.length) break; const k = Math.min(l, b.length - done); S.wbytes(p, b.subarray(done, done + k)); done += k; }
             h.off.v += b.length; relatime(h.file); return BigInt(b.length);
           } }
+        // A relay socket: ONE receive for all the buffers, then scattered, as for files above. A
+        // receive per buffer took bytes off the relay's queue for the first buffer; in the
+        // in-process engine the second buffer's receive restarted the whole syscall (NeedAsync),
+        // the first buffer then received AGAIN and the bytes it had taken were lost. musl's stdio
+        // reads with a 2-buffer readv, so wget saw chunks dropped and swapped and an early EOF on
+        // any big download ("connection closed prematurely", 2026-12-09, no SharedArrayBuffer).
+        { const h = S.fds.get(a[0]);
+          if (h && h.sock && !(h.sock.udp && h.sock.lq && (h.sock.lq.pkts.length || !h.sock.wispUsed)) && !h.fifo && !h.spair && h.pty === undefined && !h.hostcall) {
+            const iov = []; let total = 0;
+            for (let i = 0; i < a[2]; i++) { const [p, l] = S.iovAt(a[1], i); if (l) { iov.push([p, l]); total += l; } }
+            if (!total) return 0n;
+            const br = initWisp();
+            if (h.sock.nonblock) { const pk = br.call(br.OP.POLL, h.sock.id, 0, 0); if (pk.res <= 0) return err(E.AGAIN); }
+            const r = br.call(h.sock.udp ? br.OP.RECVFROM : br.OP.RECV, h.sock.id, total, 0); if (r.res <= 0) return BigInt(r.res);
+            const b = r.data.subarray(0, r.res); let done = 0;
+            for (const [p, l] of iov) { if (done >= b.length) break; const k = Math.min(l, b.length - done); S.wbytes(p, b.subarray(done, done + k)); done += k; }
+            return BigInt(b.length);
+          } }
         let t = 0n; for (let i = 0; i < a[2]; i++) { const [p, l] = S.iovAt(a[1], i); if (!l) continue; const r = S.sys('read', [a[0], p, l]); if (r < 0n) return t > 0n ? t : r; t += r; if (Number(r) < l) break; } return t; }
       case 'pread64': case 'pread': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF); if (!h.file) return err(E.SPIPE); if (h.acc === 1) return err(E.BADF);
-        const b = fileRead(h.file, Number(a[3]), a[2]); { const ie = ioFailed(); if (ie) return err(ie); } S.wbytes(a[1], b); relatime(h.file); return BigInt(b.length); }   // positional read, does NOT move the fd offset (git reads packs this way)
+        const got = fileRead(h.file, Number(a[3]), a[2], { S, ptr: a[1] }); { const ie = ioFailed(); if (ie) return err(ie); } relatime(h.file); return BigInt(got); }   // positional read, does NOT move the fd offset (git reads packs this way)
       case 'pwrite64': case 'pwrite': { const h = S.fds.get(a[0]); if (!h || !h.file || h.acc === 0) return err(E.BADF);
         if (S.cred.euid !== 0) killPriv(h.file);
-        const w = fileWrite(h.file, Number(a[3]), S.u8.slice(a[1], a[1] + a[2])); { const ie = ioFailed(); if (ie) return err(ie); } return BigInt(w); }   // a failed write was a silent 0
+        const w = fileWrite(h.file, Number(a[3]), S.u8.subarray(a[1], a[1] + a[2])); { const ie = ioFailed(); if (ie) return err(ie); } return BigInt(w); }   // a failed write was a silent 0
       case 'open': return S.openAt(S.atPath(-100, S.cstr(a[0])), a[1], a[2]);
       case 'openat': return S.openAt(S.atPath(a[0], S.cstr(a[1])), a[2], a[3]);
       case 'close': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
@@ -7816,7 +7853,7 @@ class Process {
         if (base < 0) return BigInt(base);
         if (!(a[3] & 0x20)) {
           const h = S.fds.get(a[4]); if (!h || !h.file) return err(E.BADF);
-          S.wbytes(base, fileRead(h.file, Number(a[5]), a[1]));
+          fileRead(h.file, Number(a[5]), a[1], { S, ptr: base });   // straight in: git maps whole packs this way
           if (a[3] & 1) fbMaps.set(h.path, { pid: S.pid, sab: S.membuf, base, len: a[1] >>> 0 });   // MAP_SHARED: see fbMaps
         }
         return BigInt(base); }
