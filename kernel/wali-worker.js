@@ -498,18 +498,32 @@ function vmSnapshot(roots, max) {
       if (tooBig) return;
       const p = dir === '/' ? '/' + n : dir + '/' + n;
       if (dirs.has(p)) { walk(p); continue; }
-      const f0 = files.get(p);
-      if (!f0 || f0.br !== undefined || f0.brId) continue;      // OPFS-backed: the workspace, already persistent
-      const type = f0.mode & 0o170000;
-      if (type === 0o120000) { add(header(p.slice(1), 0, 0o777, '2', String(f0.sym || ''), f0.mtimeMs)); nfiles++; }
-      else if (type === 0o100000 && f0.data) {
-        const data = f0.data.subarray(0, f0.size);
-        if (bytes + data.length > max) { tooBig = true; return; }
-        add(header(p.slice(1), data.length, f0.mode, '0', '', f0.mtimeMs), data); nfiles++;
-      } else skipped++;
+      addFile(p);
     }
   };
-  for (const r of roots) { const rp = norm(r, '/'); if (dirs.has(rp)) walk(rp); }
+  const addFile = (p) => {
+    const f0 = files.get(p);
+    if (!f0 || f0.br !== undefined || f0.brId) return;      // OPFS-backed: the workspace, already persistent
+    const type = f0.mode & 0o170000;
+    if (type === 0o120000) { add(header(p.slice(1), 0, 0o777, '2', String(f0.sym || ''), f0.mtimeMs)); nfiles++; }
+    else if (type === 0o100000 && f0.data) {
+      const data = f0.data.subarray(0, f0.size);
+      if (bytes + data.length > max) { tooBig = true; return; }
+      add(header(p.slice(1), data.length, f0.mode, '0', '', f0.mtimeMs), data); nfiles++;
+    } else skipped++;
+  };
+  // A root may be a single file (a Python extension installed beside its dist-info, e.g.
+  // site-packages/ahocorasick.*.so): its parent folders first, then the file. It used to be
+  // skipped, and the kept port came back without its module.
+  for (const r of roots) {
+    if (tooBig) break;
+    const rp = norm(r, '/');
+    if (dirs.has(rp)) { walk(rp); continue; }
+    if (!files.has(rp)) continue;
+    const segs = rp.split('/').filter(Boolean); let d = '';
+    for (let i = 0; i < segs.length - 1; i++) { d += '/' + segs[i]; add(header(d.slice(1) + '/', 0, 0o755, '5', '', Date.now())); }
+    addFile(rp);
+  }
   if (tooBig) return { tooBig: true, bytes };
   parts.push(new Uint8Array(1024)); bytes += 1024;
   const buf = new Uint8Array(bytes); let o = 0; for (const x of parts) { buf.set(x, o); o += x.length; }
