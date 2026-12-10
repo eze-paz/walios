@@ -1,1 +1,1 @@
-{"pkgs":"openblas py3-numpy py3-scipy","max":40,"chunk":1,"publish":false,"note":"scipy S1: OpenBLAS without Fortran (C LAPACK, every subroutine void) + scipy 1.18.1 -D_without-fortran, no pythran"}
+{"pkgs":"openblas py3-numpy py3-scipy","max":3,"chunk":1,"publish":false,"base":"farm-2026-11-30-130","note":"scipy S2: openblas inline return 0 -> return; scipy gets numpy-config/pybind11-config through a cross file; only the 3 packages, on base 130"}

@@ -58,7 +58,7 @@ prepare() {
 	local f n
 	for f in interface/lapack/*.c; do
 		grep -q '^int NAME(' "$f" || continue
-		sed -i -E 's/^int NAME\(/void NAME(/; s/^([[:space:]]*)return 0;/\1return;/' "$f"
+		sed -i -E 's/^int NAME\(/void NAME(/; s/return 0;/return;/g' "$f"
 	done
 	for n in getrf getrs potrf potf2 lauum lauu2 trtri trti2 laswp gesv getf2 trtrs potri; do
 		sed -i -E "s/^int (BLASFUNC\((s|d|c|z|q|x|cs|zd|ds)?$n\))/void \1/" common_interface.h

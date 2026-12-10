@@ -25,9 +25,18 @@ source="https://pypi.io/packages/source/s/scipy/scipy-$pkgver.tar.gz"
 builddir="$srcdir"/scipy-$pkgver
 
 build() {
+	# A cross build takes numpy and pybind11 from their -config tools only when a cross file
+	# names them (meson never runs a build-machine tool it was not told about).
+	# (the farm's meson wrapper adds its own cross file only when none is given)
+	local x="$PWD/walios-tools.ini" t tc="$(dirname "$(dirname "$(command -v meson)")")"
+	echo "[binaries]" > "$x"
+	for t in numpy-config pybind11-config; do
+		command -v $t >/dev/null && echo "$t = '$(command -v $t)'" >> "$x"
+	done
+	cat "$x" >&2
 	gpep517 build-wheel \
 		--wheel-dir .dist \
-		--config-json '{"setup-args": ["-Dblas=openblas", "-Dlapack=openblas", "-D_without-fortran=true", "-Duse-pythran=false"], "compile-args": ["-k0"]}' \
+		--config-json '{"setup-args": ["--cross-file='"$tc"'/wali.meson", "--cross-file='"$x"'", "-Dblas=openblas", "-Dlapack=openblas", "-D_without-fortran=true", "-Duse-pythran=false"], "compile-args": ["-k0"]}' \
 		--output-fd 3 3>&1 >&2
 }
 
