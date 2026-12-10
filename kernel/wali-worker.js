@@ -5535,7 +5535,7 @@ async function fuseFdSys(S, name, a, h) {
       const e2 = await fuseSetattr(ctx, f.nodeid, set); return e2 ? err(e2) : 0n; }
     case 'mmap': {                              // a private copy of the range (no shared mappings of FUSE files)
       if (f.dir) return err(E.ACCES);
-      const len = a[1] >>> 0, base = S.mmapAlloc(len);
+      const len = a[1] >>> 0, base = S.mmapAlloc(len); if (base < 0) return BigInt(base);
       const b = await fuseReadAt(ctx, f, Number(a[5]), len); if (typeof b === 'number') return err(b);
       S.wbytes(base, b); return BigInt(base); }
     case 'getdents64': return fuseGetdents(ctx, h, a);
@@ -6726,7 +6726,11 @@ class Process {
     }
     this.refresh();
     const base = this.membuf.byteLength;
-    this.memory.grow(need / PAGE);
+    // Out of memory is ENOMEM, as Linux: memory.grow past the module's maximum (iPhone: 128 MB
+    // a process) or past what the browser will give throws a RangeError, which reached the guest
+    // as EPERM ("Operation not permitted") from mmap and malloc.
+    if (base + need > this.mmapMaxBytes()) return -E.NOMEM;
+    try { this.memory.grow(need / PAGE); } catch (_) { return -E.NOMEM; }
     this.refresh();
     this.mmapLive.set(base, need);
     return base;
@@ -7912,7 +7916,7 @@ class Process {
         return BigInt(seg.id); }
       case 'shmat': { const seg = shmById.get(a[0] | 0); if (!seg) return err(E.INVAL);
         S.refresh(); const base = S.membuf.byteLength;
-        S.memory.grow(Math.ceil(seg.size / PAGE)); S.refresh();
+        try { S.memory.grow(Math.ceil(seg.size / PAGE)); } catch (_) { return err(E.NOMEM); } S.refresh();
         S.wbytes(base, seg.buf);
         S.shmAt.set(base, { seg, shadow: seg.buf.slice() });
         return BigInt(base); }
