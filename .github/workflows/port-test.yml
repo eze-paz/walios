@@ -3,9 +3,6 @@
 # requirements passed in as files (the rig has no network). Branch port only.
 name: port-test
 on:
-  push:
-    branches: [port]
-    paths: ['farm/port/run.mjs', 'kernel/bin/port', '.github/workflows/port-test.yml']
   workflow_dispatch:
     inputs:
       case: { description: 'run.mjs --case (comma list: probe,hello,coolprop)', default: 'probe,hello,coolprop' }

@@ -2,9 +2,6 @@
 # repacked for the tab. Run by hand only; publishes release port-kit-<run>.
 name: port-kit
 on:
-  push:
-    branches: [port]
-    paths: ['farm/port/make-kit.sh', '.github/workflows/port-kit.yml']
   workflow_dispatch:
 
 permissions:
