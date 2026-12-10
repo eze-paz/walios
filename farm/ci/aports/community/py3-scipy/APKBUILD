@@ -1,0 +1,42 @@
+# walios farm: scipy without a Fortran compiler (-D_without-fortran: only the deprecated
+# scipy.odr is Fortran-only) and without pythran (its pure Python / Cython fallbacks), BLAS and
+# LAPACK from the farm's static OpenBLAS (C LAPACK), linked into each extension.
+pkgname=py3-scipy
+pkgver=1.18.1
+pkgrel=0
+pkgdesc="Python library for scientific computing"
+url="https://www.scipy.org/"
+arch="all"
+license="BSD-3-Clause"
+options="!check"
+depends="py3-numpy"
+makedepends="
+	cython
+	openblas-dev
+	py3-gpep517
+	py3-meson-python
+	py3-numpy-dev
+	py3-pybind11-dev
+	py3-setuptools
+	py3-wheel
+	python3-dev
+	"
+source="https://pypi.io/packages/source/s/scipy/scipy-$pkgver.tar.gz"
+builddir="$srcdir"/scipy-$pkgver
+
+build() {
+	gpep517 build-wheel \
+		--wheel-dir .dist \
+		--config-json '{"setup-args": ["-Dblas=openblas", "-Dlapack=openblas", "-D_without-fortran=true", "-Duse-pythran=false"], "compile-args": ["-k0"]}' \
+		--output-fd 3 3>&1 >&2
+}
+
+package() {
+	python3 -m installer -d "$pkgdir" \
+		.dist/*.whl
+	find "$pkgdir" -name tests -type d -prune -exec rm -rf {} +
+}
+
+sha512sums="
+d9e4d014dfef23990128ed29dfc4f0a8c6173b193640d9c059e0c1f02945c91ffb79b4b87286c3b8d7314eb1c6b07e6c4f4084a0180a2c768aa64cd3e2f2ea7b  scipy-1.18.1.tar.gz
+"
