@@ -1287,6 +1287,12 @@ function dskReplayH(h, from, to, trust, seen) {
   dskDirMetaApply(dm);
   return { at, n };
 }
+const dskBlobPossible = () => !!(dsk.blobOk && typeof FileReaderSync === 'function' && typeof SharedArrayBuffer === 'function' && typeof Atomics === 'object');
+async function dskImageBytes(dir) {   // the larger of the two image files (the active one holds the workspace)
+  let n = 0;
+  for (const name of ['a.img', 'b.img']) { try { n = Math.max(n, (await (await dir.getFileHandle(name)).getFile()).size); } catch (_) {} }
+  return n;
+}
 async function dskOpen() {
   if (dsk.sh) return dsk.sh;
   const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(dsk.store, { create: true });
@@ -1303,12 +1309,21 @@ async function dskOpen() {
       try { ha && ha.close(); } catch (_) {}
       try { hb && hb.close(); } catch (_) {}
       if (dsk.shared) throw e;   // was shared: a real failure (the pass reports it)
+      // Refused where shared handles work (another kernel still holds an exclusive handle,
+      // e.g. right after a reload): without blob reads the fallback below keeps EVERY file's
+      // contents in this kernel's RAM (measured ~1.1 MB per MB of image, per kernel), which
+      // ends a phone's WebView. Only an image small enough for that (DSK_EAGER_MAX, the
+      // migration's own limit) takes it; a bigger one is tried again by the next pass
+      // (dskMount retries; then /root is not mounted and the app says to reload).
+      if (!dskBlobPossible() && await dskImageBytes(dir) > DSK_EAGER_MAX) {
+        throw new Error('EAGAIN: shared image handles refused (' + ((e && e.name) || e) + '); the image is too large to hold in memory');
+      }
       dsk.shared = false;
     }
   }
   if (!dsk.shared && dsk.blob === null) {   // no shared handles: contents by blob reads (see "blob reads"), else all in RAM
     dsk.shared = false;
-    dsk.blob = dsk.blobOk && typeof FileReaderSync === 'function' && typeof SharedArrayBuffer === 'function' && typeof Atomics === 'object';
+    dsk.blob = dskBlobPossible();
     if (dsk.blob) dsk.res = dsk.res || new Map();
   }
   const ha = await (await dir.getFileHandle('a.img', { create: true })).createSyncAccessHandle();
