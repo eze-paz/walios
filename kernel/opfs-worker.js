@@ -1055,6 +1055,14 @@ const TWO32 = 4294967296;
 // what was asked for (or <= 0 for a write) is a failure; -8 is ENOSPC, the rest EIO.
 const shBad = (n, asked) => !(n >= 0) || n > asked;
 const ioErrOf = (n) => (n | 0) === -8 ? ENOSPC : EIO;
+// One reused scratch buffer for file IO: a sync access handle cannot be trusted with a view of
+// the shared window (engine-dependent), so the bytes pass through a plain buffer. It used to be
+// a fresh one per read and per write (up to 1 MB each), dead at once and left for the GC.
+// Only for use with no await between filling and consuming it.
+let ioBuf = null;
+const ioShared = (u8) => typeof SharedArrayBuffer !== 'undefined' && u8.buffer instanceof SharedArrayBuffer;
+const ioScratch = (n) => { if (!ioBuf || ioBuf.length < n) ioBuf = new Uint8Array(Math.max(n, 1 << 20)); return ioBuf.subarray(0, n); };
+const ioPlain = (data, n) => { if (!ioShared(data)) return data.subarray(0, n); const b = ioScratch(n); b.set(data.subarray(0, n), 0); return b; };
 function shWrite(sh, bytes, at) {           // all of bytes, or throws (QuotaExceededError on NO_SPACE)
   let done = 0;
   while (done < bytes.length) {
@@ -1342,7 +1350,9 @@ function servePort(C, port) {
       if (C.closed) return;
       const inb = m.bytes ? new Uint8Array(m.bytes) : null;
       C.ctl = CTL; CTL.fill(0);
-      C.data = new Uint8Array(Math.max(1 << 20, inb ? inb.length : 0, m.op === OP.READ ? (m.a2 | 0) : 0));
+      const need = Math.max(1 << 20, inb ? inb.length : 0, m.op === OP.READ ? (m.a2 | 0) : 0);
+      if (!C.pdata || C.pdata.length < need) C.pdata = new Uint8Array(need);   // reused: only the reply's bytes are copied out
+      C.data = C.pdata;
       if (inb) C.data.set(inb, 0);
       CTL[2] = m.op; CTL[3] = m.a0 | 0; CTL[4] = m.a1 | 0; CTL[5] = m.a2 | 0; CTL[7] = m.a1h | 0;
       try { await serve(C, m.op); } catch (e) { try { finishNow(C, EIO, 0); } catch (_) {} }
@@ -1561,7 +1571,7 @@ async function handle(C, op) {
         const cp = copies.get(e.rel), w = writers.get(e.rel);
         let n, size;
         if (cp) { n = Math.max(0, Math.min(a2, cp.size - off)); data.set(cp.buf.subarray(off, off + n), 0); size = cp.size; }
-        else if (w) { const b = new Uint8Array(a2); n = w.sh.read(b, { at: off }); if (shBad(n, a2)) return finish(C, ioErrOf(n), 0); data.set(b.subarray(0, n), 0); size = w.sh.getSize(); }   // scratch: handle IO on SAB views is engine-dependent
+        else if (w) { const b = ioScratch(a2); n = w.sh.read(b, { at: off }); if (shBad(n, a2)) return finish(C, ioErrOf(n), 0); data.set(b.subarray(0, n), 0); size = w.sh.getSize(); }   // scratch: handle IO on SAB views is engine-dependent
         else { const b = await snapRead(C, e, off, a2); n = b.length; if (C.closed) return; data.set(b, 0); size = e.file ? e.file.size : -1; }
         // aux = the file's CURRENT size + 1 (0 = unknown). The kernel bounds reads by the size it
         // saw when it opened the file; now that other kernels can write a file this one has open,
@@ -1574,8 +1584,8 @@ async function handle(C, op) {
         await toWriter(C, e);
         if (!handles.has(a0) || C.closed) return finish(C, EBADF, 0);
         let n;
-        if (e.mode === 'c') n = cpWrite(copies.get(e.rel), data.slice(0, a2), off);
-        else n = writers.get(e.rel).sh.write(data.slice(0, a2), { at: off });
+        if (e.mode === 'c') n = cpWrite(copies.get(e.rel), data.subarray(0, a2), off);
+        else n = writers.get(e.rel).sh.write(ioPlain(data, a2), { at: off });
         if (shBad(n, a2)) return finish(C, ioErrOf(n), 0);
         bump(e.rel); reportChange(C, e.rel);
         return finish(C, n, 0);
@@ -1588,8 +1598,8 @@ async function handle(C, op) {
         await toWriter(C, e);
         if (!handles.has(a0) || C.closed) return finish(C, EBADF, 0);
         let n, at;
-        if (e.mode === 'c') { const cp = copies.get(e.rel); at = cp.size; n = cpWrite(cp, data.slice(0, a2), at); }
-        else { const sh = writers.get(e.rel).sh; at = sh.getSize(); n = sh.write(data.slice(0, a2), { at }); }
+        if (e.mode === 'c') { const cp = copies.get(e.rel); at = cp.size; n = cpWrite(cp, data.subarray(0, a2), at); }
+        else { const sh = writers.get(e.rel).sh; at = sh.getSize(); n = sh.write(ioPlain(data, a2), { at }); }
         if (shBad(n, a2)) return finish(C, ioErrOf(n), 0);
         bump(e.rel); reportChange(C, e.rel);
         return finish(C, n, at + n);

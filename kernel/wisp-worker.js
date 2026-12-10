@@ -35,7 +35,32 @@ let ready = null;
 function rset(id, v) { if (!ready || id <= 0) return; const i = 2 + (id % RSLOTS) * 2; if (Atomics.load(ready, i) !== id) { Atomics.store(ready, i + 1, -1); Atomics.store(ready, i, id); } Atomics.store(ready, i + 1, v); }
 function rclear(id) { if (!ready || id <= 0) return; const i = 2 + (id % RSLOTS) * 2; if (Atomics.load(ready, i) === id) { Atomics.store(ready, i + 1, -1); Atomics.store(ready, i, 0); } }
 const rsync = (id, s) => rset(id, s.rxq.length || s.closed ? 1 : 0);
-const streams = new Map();        // wisp stream id -> {rxq:[Uint8Array], closed, via, rx, tx, spec}
+const streams = new Map();        // wisp stream id -> {rxq:RxQ, closed, via, rx, tx, spec}
+// Received bytes wait in reused fixed-size chunks, not in one fresh copy per frame. A copy per
+// frame sat in the queue long enough to be moved to the old generation, and once read it stayed
+// allocated until the next full GC: a fast download left that garbage piling up in the tab.
+// Now the only per-frame allocation is the WebSocket's own message, which dies young. Chunks go
+// back to a free list (at most RX_POOL_MAX bytes, dropped RX_POOL_IDLE_MS after the last use).
+const RX_CHUNK = 65536, RX_POOL_MAX = 24 << 20, RX_POOL_IDLE_MS = 5000;
+const rxFree = []; let rxTrim = 0, rxUsedAt = 0;
+const rxGet = () => { rxUsedAt = Date.now(); return rxFree.pop() || new Uint8Array(RX_CHUNK); };
+const rxPut = (c) => { rxUsedAt = Date.now(); if (rxFree.length * RX_CHUNK < RX_POOL_MAX) rxFree.push(c);
+  if (!rxTrim) rxTrim = setInterval(() => { if (Date.now() - rxUsedAt < RX_POOL_IDLE_MS) return; rxFree.length = 0; clearInterval(rxTrim); rxTrim = 0; }, RX_POOL_IDLE_MS); };
+class RxQ {                       // a byte queue; .length is 1 while there is something to read (as the array it replaces)
+  constructor() { this.q = []; this.r = 0; this.w = RX_CHUNK; this.bytes = 0; }
+  get length() { return this.bytes ? 1 : 0; }
+  push(b) { let o = 0; const n = b.length; this.bytes += n;
+    while (o < n) { if (this.w === RX_CHUNK) { this.q.push(rxGet()); this.w = 0; }
+      const k = Math.min(n - o, RX_CHUNK - this.w); this.q[this.q.length - 1].set(b.subarray(o, o + k), this.w); this.w += k; o += k; } }
+  read(dst, max) { let o = 0; const n = Math.min(max, this.bytes);   // -> bytes copied to dst[0..]
+    while (o < n) { const last = this.q.length === 1, end = last ? this.w : RX_CHUNK, k = Math.min(n - o, end - this.r);
+      dst.set(this.q[0].subarray(this.r, this.r + k), o); this.r += k; o += k;
+      if (this.r === end && (!last || end === RX_CHUNK)) { rxPut(this.q.shift()); this.r = 0; } }
+    this.bytes -= n;
+    if (!this.bytes && this.q.length) { rxPut(this.q.shift()); this.r = 0; this.w = RX_CHUNK; }   // drained: an idle stream holds no chunk
+    return n; }
+  free() { for (const c of this.q) rxPut(c); this.q = []; this.r = 0; this.w = RX_CHUNK; this.bytes = 0; }
+}
 // Per-connection fallback (desktop app): RELAY is the relay on this PC and FALLBACK this
 // origin's /wisp. A TCP connection the local relay could not open (CLOSE 0x42 before any
 // byte came back: behind a proxy that wants a login or decrypts HTTPS, say) is opened again
@@ -128,7 +153,7 @@ function onFrame(ev, via) {
     if (type === 0xf5) { const r = listenReqs.get(id); if (r) { r.status = payload[0]; r.port = payload[1] | (payload[2] << 8); } return; } // LISTEN reply
     if (type === 0xf4) { // relay-pushed inbound connection: [lport:u16][ip:4][pport:u16]
       const lport = payload[0] | (payload[1] << 8);
-      streams.set(id, { rxq: [], closed: false });
+      streams.set(id, { rxq: new RxQ(), closed: false });
       let q = acceptQs.get(lport); if (!q) { q = []; acceptQs.set(lport, q); }
       q.push({ sid: id, ip: `${payload[2]}.${payload[3]}.${payload[4]}.${payload[5]}`, port: payload[6] | (payload[7] << 8) });
       return; }
@@ -139,7 +164,7 @@ function onFrame(ev, via) {
       if (!s) return;
       if (s.udp) { const u = udpSocks.get(s.udp); if (u) { u.rxq.push(payload.slice()); rset(s.udp, 1); } return; }   // one datagram
       if (!s.rx && via === 'p' && s.spec) localOk++;
-      s.rx = true; s.tx = null; s.rxq.push(payload.slice()); rset(id, 1);
+      s.rx = true; s.tx = null; s.rxq.push(payload); rset(id, 1);
       s.rxBytes = (s.rxBytes || 0) + payload.length;
       if (!s.rxPaused && s.rxBytes > RX_HIGH) { s.rxPaused = true; rxCtl(id, s, RX_PAUSE); }
     } else if (type === F.CLOSE) {                                       // CLOSE
@@ -167,10 +192,13 @@ const RX_HIGH = 16 << 20, RX_LOW = 8 << 20;
 const RX_PAUSE = Uint8Array.of(1), RX_RESUME = Uint8Array.of(0);
 const rxCtl = (id, s, p) => { try { wispSend(0xfa, id, p, s.via); } catch (_) {} };   // throws only while the WebSocket is still connecting; its streams start over
 function wispSendData(id, b, via) { for (let o = 0; o < b.length; o += DATA_MAX) wispSend(0x02, id, b.subarray(o, Math.min(b.length, o + DATA_MAX)), via); }
+// One reused frame buffer: WebSocket.send() copies the bytes it is given before it returns.
+let txFrame = new Uint8Array(5 + DATA_MAX), txView = new DataView(txFrame.buffer);
 function wispSend(type, id, payload, via) {
-  const f = new Uint8Array(5 + (payload ? payload.length : 0));
-  f[0] = type; new DataView(f.buffer).setUint32(1, id >>> 0, true); if (payload) f.set(payload, 5);
-  (via === 'f' ? fb.ws : via === 'o' ? oldWs : ws).send(f);
+  const n = 5 + (payload ? payload.length : 0);
+  if (n > txFrame.length) { txFrame = new Uint8Array(n); txView = new DataView(txFrame.buffer); }
+  txFrame[0] = type; txView.setUint32(1, id >>> 0, true); if (payload) txFrame.set(payload, 5);
+  (via === 'f' ? fb.ws : via === 'o' ? oldWs : ws).send(txFrame.subarray(0, n));
 }
 // The fallback relay's WebSocket, opened on first need; reconnects like the primary.
 function fbOpen() {
@@ -360,7 +388,7 @@ async function handle(op) {
       if (HOSTED.test(host)) {   // a host service: plain HTTP served by the host, never the relay
         if (+portStr !== 80 || !hostSvc.has(host)) return finish(ECONNREFUSED);
         const id = nextStream++;
-        const s = { rxq: [], closed: false, via: 'l', rx: true, host, spec: null, tx: null, txBytes: 0 };
+        const s = { rxq: new RxQ(), closed: false, via: 'l', rx: true, host, spec: null, tx: null, txBytes: 0 };
         s.http = httpConn(id, s, host);
         streams.set(id, s); rset(id, 0);
         return finish(id);
@@ -379,7 +407,7 @@ async function handle(op) {
       const id = nextStream++;
       const hb = new TextEncoder().encode(ip);
       const payload = new Uint8Array(3 + hb.length); payload[0] = 0x80; payload.set(hb, 3);
-      streams.set(id, { rxq: [], closed: false, via: 'p', rx: false, host: ip, spec: null, tx: null, txBytes: 0 });
+      streams.set(id, { rxq: new RxQ(), closed: false, via: 'p', rx: false, host: ip, spec: null, tx: null, txBytes: 0 });
       wispSend(0x01, id, payload, 'p');
       return finish(id);
     }
@@ -390,7 +418,7 @@ async function handle(op) {
     const payload = new Uint8Array(3 + hb.length); payload[0] = flag === 'T' ? 3 : 1; new DataView(payload.buffer).setUint16(1, +portStr, true); payload.set(hb, 3);
     // spec/tx only where a fallback could still take it (a local connection, a fallback relay set)
     const local = via === 'p' && !!FALLBACK;
-    streams.set(id, { rxq: [], closed: false, via, rx: false, host, spec: local ? payload : null, tx: local ? [] : null, txBytes: 0 });
+    streams.set(id, { rxq: new RxQ(), closed: false, via, rx: false, host, spec: local ? payload : null, tx: local ? [] : null, txBytes: 0 });
     rset(id, 0);
     wispSend(0x01, id, payload, via);
     return finish(id);
@@ -456,7 +484,7 @@ async function handle(op) {
       let sid = st.dests.get(addr);
       if (!sid || !streams.has(sid) || streams.get(sid).closed) {
         sid = nextStream++; st.dests.set(addr, sid);
-        streams.set(sid, { rxq: [], closed: false, via: 'p', rx: false, host, spec: null, tx: null, txBytes: 0, udp: a0 });
+        streams.set(sid, { rxq: new RxQ(), closed: false, via: 'p', rx: false, host, spec: null, tx: null, txBytes: 0, udp: a0 });
         const hb = new TextEncoder().encode(host);
         const c = new Uint8Array(3 + hb.length); c[0] = 2; new DataView(c.buffer).setUint16(1, +portStr, true); c.set(hb, 3);
         wispSend(0x01, sid, c, 'p');
@@ -475,9 +503,9 @@ async function handle(op) {
   if (op === OP.SEND) {
     if (!s || s.closed) return finish(EPIPE);
     if (s.via === 'o' && (!oldWs || oldWs.readyState !== 1)) { s.closed = true; rsync(a0, s); return finish(EPIPE); }
-    const b = data.slice(0, Math.min(a1, data.length));
-    if (s.http) { s.http.feed(b); return finish(b.length); }
-    if (s.tx) { s.txBytes += b.length; if (s.txBytes > TX_KEEP && !s.replaying) s.tx = null; else s.tx.push(b); }   // kept for a replay
+    let b = data.subarray(0, Math.min(a1, data.length));     // copied only where it is kept
+    if (s.http) { s.http.feed(b.slice()); return finish(b.length); }
+    if (s.tx) { s.txBytes += b.length; if (s.txBytes > TX_KEEP && !s.replaying) s.tx = null; else { b = b.slice(); s.tx.push(b); } }   // kept for a replay
     if (!s.replaying) wispSendData(a0, b, s.via);
     return finish(b.length);
   }
@@ -485,8 +513,7 @@ async function handle(op) {
     if (!s) return finish(EBADF);
     while (!s.rxq.length && !s.closed) await sleep(1);
     if (!s.rxq.length) return finish(0);  // closed = EOF
-    let out = s.rxq.shift(); const k = Math.min(out.length, a1, data.length);   // never past the SAB window
-    data.set(out.subarray(0, k), 0); if (k < out.length) s.rxq.unshift(out.subarray(k));
+    const k = s.rxq.read(data, Math.min(a1, data.length));   // never past the SAB window
     s.rxBytes = Math.max(0, (s.rxBytes || 0) - k);
     if (s.rxPaused && s.rxBytes < RX_LOW && !s.closed) { s.rxPaused = false; rxCtl(a0, s, RX_RESUME); }
     rsync(a0, s);
@@ -513,6 +540,7 @@ async function handle(op) {
     data.set(b, 0); ctl[7] = b.length; return finish(b.length);
   }
   if (op === OP.CLOSE) {
+    if (s && s.rxq.free) s.rxq.free();
     if (s && s.http) { s.http.close(); streams.delete(a0); rclear(a0); }
     else if (s) { try { if (s.via !== 'f' || (fb && fb.ready)) wispSend(0x04, a0, new Uint8Array([0]), s.via); } catch (_) {} streams.delete(a0); rclear(a0);
       if (s.via === 'o' && oldWs && ![...streams.values()].some((x) => x.via === 'o')) { try { oldWs.onclose = null; oldWs.close(); } catch (_) {} oldWs = null; } }
@@ -527,13 +555,15 @@ async function handle(op) {
 // {t:'call', id, op, a0, a1, a2, bytes} -> {t:'reply', id, res, aux, data}, one at a time.
 function servePort(port) {
   const CTL = new Int32Array(8);
-  let chain = Promise.resolve();
+  let chain = Promise.resolve(), pdata = null;
   port.onmessage = (ev) => {
     const m = ev.data; if (!m || m.t !== 'call') return;
     chain = chain.then(async () => {
       const inb = m.bytes ? new Uint8Array(m.bytes) : null;
       ctl = CTL; ctl.fill(0);
-      data = new Uint8Array(Math.max(1 << 20, inb ? inb.length : 0, (m.op === OP.RECV || m.op === OP.RECVFROM) ? (m.a1 | 0) : 0));
+      const need = Math.max(1 << 20, inb ? inb.length : 0, (m.op === OP.RECV || m.op === OP.RECVFROM) ? (m.a1 | 0) : 0);
+      if (!pdata || pdata.length < need) pdata = new Uint8Array(need);   // reused: only the reply's bytes are copied out
+      data = pdata;
       if (inb) data.set(inb, 0);
       ctl[2] = m.op; ctl[3] = m.a0 | 0; ctl[4] = m.a1 | 0; ctl[5] = m.a2 | 0;
       try { await handle(m.op); } catch (e) { try { finish(-5); } catch (_) {} }   // -5 = EIO
