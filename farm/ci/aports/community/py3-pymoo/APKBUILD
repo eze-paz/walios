@@ -1,15 +1,16 @@
-# walios farm: pymoo with its Cython helpers as side modules.
+# walios farm: pymoo with its Cython helpers as side modules. 0.6.1.5 is the last release without
+# moocore, a cffi extension (cffi needs libffi, which wasm does not have).
 pkgname=py3-pymoo
-pkgver=0.6.2
+pkgver=0.6.1.5
 pkgrel=0
 pkgdesc="Multi-objective optimization"
 url="https://pypi.org/project/pymoo/"
 arch="all"
 license="custom"
 options="!check"
-depends="python3 py3-scipy py3-moocore py3-autograd py3-cma py3-alive-progress py3-deprecated"
+depends="python3 py3-scipy py3-autograd py3-cma py3-alive-progress py3-dill py3-deprecated"
 makedepends="py3-gpep517 py3-setuptools py3-wheel py3-installer py3-cython py3-numpy-dev"
-source="https://files.pythonhosted.org/packages/54/04/a9ac811cd94d533bbea2ad841c79d0fc265161b75946c737ba66e3e01393/pymoo-0.6.2.tar.gz"
+source="https://files.pythonhosted.org/packages/6e/ed/ec5a76bb1556b774a67806c08234dab0e603509846b6b94934da59e5f4bd/pymoo-0.6.1.5.tar.gz"
 
 build() {
 	gpep517 build-wheel --wheel-dir .dist --output-fd 3 3>&1 >&2
@@ -21,5 +22,5 @@ package() {
 }
 
 sha512sums="
-0f35c09e87242b50decae43d6f30eff81f086a7e2b4ee4dd5146e64e2f3c3a309f03a8b344ddf1b10a487b58bdf86cbc12ae0f8e91862d8fd2d4db3f79097b40  pymoo-0.6.2.tar.gz
+7199e07b53aaa5c89c46e6ec21d6b0724532ee65382b5f3cb438df40e11577cd11944ec5f09d1ba55de2b2b2c77a74263d3d8309e2000d0956f0f9b13bddce3f  pymoo-0.6.1.5.tar.gz
 "
