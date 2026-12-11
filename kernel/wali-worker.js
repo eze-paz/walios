@@ -3323,7 +3323,7 @@ function prepareSpare(modKey, plan) {
   spares.set(modKey, list);
   while (list.length < SPARE_POOL(lim, modKey)) {
     try {
-      const memory = lim ? new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true }) : null;
+      const memory = lim ? (takeDeadMem(lim) || new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true })) : null;
       let bulk;
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
@@ -3377,6 +3377,7 @@ function offerRecycled(modKey, w, memory) {
   let bytes = 0; try { bytes = memory ? memory.buffer.byteLength : 0; } catch (_) {}
   const snap = pristineSnap.get(modKey);
   if (bytes > (snap ? snap.length : 0) + (128 << 20)) { try { w.terminate(); } catch (_) {} return; }
+  if (!memory.__waliKey) { try { memory.__waliKey = modKey; } catch (_) {} }
   while (recycleBytes + bytes > RECYCLE_MAX_BYTES) {
     let q0 = null;
     for (const qq of recycled.values()) { if (qq.length && (!q0 || qq[0].memBytes > q0[0].memBytes)) q0 = qq; }
@@ -3384,11 +3385,12 @@ function offerRecycled(modKey, w, memory) {
     const old = q0.shift();
     recycleBytes -= old.memBytes || 0;
     try { old.w.terminate(); } catch (_) {}
+    keepDeadMem(old.memory && old.memory.__waliKey, old.memory);
     if (!q0.length) for (const [k, qq] of recycled) if (qq === q0) { recycled.delete(k); break; }
   }
   let q = recycled.get(modKey);
   if (!q) { q = []; recycled.set(modKey, q); }
-  while (q.length >= RECYCLE_MAX) { const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} }
+  while (q.length >= RECYCLE_MAX) { const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} keepDeadMem(modKey, old.memory); }
   q.push({ w, memory, memBytes: bytes });
   recycleBytes += bytes;
   // The last life's stack below the initial stack pointer (which neither the fork copy nor the
@@ -3397,6 +3399,7 @@ function offerRecycled(modKey, w, memory) {
   // most of it page faults on never-touched memory) while every other process's syscalls waited.
 }
 function dropSpareAny() {                 // free ONE pinned spare (worker + its memory)
+  deadMems.length = 0;
   for (const [k, q] of recycled) { const e = q.shift();
     if (!q.length) recycled.delete(k);
     if (e) { recycleBytes -= e.memBytes || 0; try { e.w.terminate(); } catch (_) {} return true; } }
@@ -3432,13 +3435,14 @@ pristine ${pristineSnap.size} ${MB(pb)}
 spares ${sn} ${MB(sb)}
 recycled ${rn} ${MB(recycleBytes)}
 procs ${procs.size} ${MB(pm)}
+dead_mems ${deadMems.length} kept ${deadMemKept} reused ${deadMemReused} lost ${deadMemLost} nudges ${gcNudges}
 `;
 }
 function poolStatText() { let n = 0; for (const q of spares.values()) n += q.length; for (const q of recycled.values()) n += q.length; return `pool_workers ${n}\npool_trims ${poolTrims}\n`; }
 function trimPoolsIfIdle() {
-  if (Date.now() - poolUsed < POOL_IDLE_MS || (!spares.size && !recycled.size)) return;
-  let n = 0; while (dropSpareAny()) n++;
-  if (n) poolTrims++;
+  if (Date.now() - poolUsed < POOL_IDLE_MS || (!spares.size && !recycled.size && !deadMems.length)) return;
+  let n = 0; if (deadMems.length) n++; while (dropSpareAny()) n++;
+  if (n) { poolTrims++; gcNudge(); }
 }
 { const t = setInterval(trimPoolsIfIdle, 5000); if (t && t.unref) t.unref(); }
 // MEMORY DIET (2026-12-06, bench/mem-diet/ab.mjs). Nothing a kernel loaded was ever let go: every
@@ -4016,6 +4020,62 @@ function irqInstrument(buf) {
   return WebAssembly.validate(outBuf) ? outBuf : null;
 }
 const DEAD_MEM = { buffer: new ArrayBuffer(0) };
+// DEAD MEMORIES ARE HANDED ON (2026-12-11). A process memory nobody runs on any more -- a pooled
+// worker pushed out of a full recycle queue, a worker ended at exit, a finished in-process
+// program -- was left to the garbage collector, while the next spare or cold start made a new one
+// (busybox: 8.1 MB reserved, ~1.8 MB in RAM each). The collector runs late: a 360-command loop
+// held 103 such memories, 178 MB of RAM. They now wait here and the next start takes one.
+// The wipe must not read pages that were never used (a read brings a page into RAM; wiping a
+// memory whole made every reused one cost its full 8 MB), so only stack-first programs are kept
+// (layoutOf): from the initial stack pointer up every page is checked, below it the dead stack's
+// pages, top down, until DEADMEM_GAP clean ones in a row (as clearBelow in wali-proc-worker.js).
+// A memory that grew stays grown, and the wipe and the fork copy read a grown tail whole, so one
+// that grew past DEADMEM_GROWN is not kept. A fresh start on a grown memory gives the tail to its
+// mmap free list (seedGrownTail), so its mallocs fill the tail instead of growing it further.
+// A worker that was just terminated may still be on its last instruction: a memory is not handed
+// on until DEADMEM_COOL_MS after it came in.
+const DEADMEM_MAX = 8, DEADMEM_GROWN = 3 << 20, DEADMEM_GAP = 16, DEADMEM_COOL_MS = 200;
+const deadMems = [];   // { m, lo, t, initial, maximum }
+let deadMemKept = 0, deadMemReused = 0, deadMemLost = 0, gcNudges = 0;
+// A memory that could not be kept (list full, grown too far) is garbage only the collector frees,
+// and nothing tells the collector: a dead 8 MB wasm memory weighs a few bytes on the JS heap. The
+// nudge: buffers that are made and dropped at once (never written, so they cost no RAM) count
+// against the engine's external-memory budget, and going over it starts a collection.
+function gcNudge() { gcNudges++; try { for (let i = 0; i < 8; i++) new ArrayBuffer(32 << 20); } catch (_) {} }
+function keepDeadMem(modKey, memory) {
+  if (!memory || LOWMEM) return;
+  const n = deadMems.length; keepDeadMem1(modKey, memory);
+  if (deadMems.length === n && (++deadMemLost & 7) === 0) gcNudge();
+}
+function keepDeadMem1(modKey, memory) {
+  try {
+    if (!memory || LOWMEM || deadMems.length >= DEADMEM_MAX || !(memory.buffer instanceof SharedArrayBuffer)) return;
+    const L = layoutOf(modKey), lim = modSharedMem.get(modKey);
+    if (!L || !(L.spTop > 0) || !lim) return;
+    const len = memory.buffer.byteLength;
+    if (len < lim.initial * PAGE || len > lim.initial * PAGE + DEADMEM_GROWN) return;
+    for (const e of deadMems) if (e.m === memory) return;
+    for (const fb of fbMaps.values()) if (fb && fb.sab === memory.buffer) return;   // the page still reads a framebuffer in it
+    deadMems.push({ m: memory, lo: Math.floor(L.spTop / PAGE) * PAGE, t: Date.now(), initial: lim.initial, maximum: lim.maximum });
+    deadMemKept++; poolUsed = Date.now();
+  } catch (_) {}
+}
+function takeDeadMem(lim) {
+  const now = Date.now();
+  for (let i = 0; i < deadMems.length; i++) {
+    const e = deadMems[i];
+    if (e.initial !== lim.initial || e.maximum !== lim.maximum || now - e.t < DEADMEM_COOL_MS) continue;
+    deadMems.splice(i, 1);
+    try {
+      const buf = e.m.buffer, len = buf.byteLength, d = new Int32Array(buf, 0, len >>> 2), u8 = new Uint8Array(buf), W = PAGE >>> 2;
+      const nz = (a) => { for (let j = a >>> 2, x = j + W; j < x; j += 8) if (d[j] | d[j + 1] | d[j + 2] | d[j + 3] | d[j + 4] | d[j + 5] | d[j + 6] | d[j + 7]) return true; return false; };
+      for (let a = e.lo; a < len; a += PAGE) if (nz(a)) u8.fill(0, a, a + PAGE);
+      for (let a = e.lo - PAGE, clean = 0; a >= 0 && clean < DEADMEM_GAP; a -= PAGE) { if (nz(a)) { u8.fill(0, a, a + PAGE); clean = 0; } else clean++; }
+    } catch (_) { continue; }
+    deadMemReused++; return e.m;
+  }
+  return null;
+}
 // the loop-checked copies are made by a helper worker (irqInstrument's own source) and compiled
 // off-thread, so the kernel thread never waits for them
 let irqHelper = null, irqSeq = 0;
@@ -6395,6 +6455,8 @@ class Process {
   _inprocRelease() {   // drop this image's memory (the address space comes back at the next GC)
     if (!this._inproc) return;
     for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
+    // its guest is gone (start() settled) and it had no threads: the memory can be handed on
+    if (this.sharedMem && !this._ipIn && !(this._threads && this._threads.length) && !(this._ithreads && this._ithreads.size)) keepDeadMem(this.modKey, this.sharedMem);
     this.inst = null; this.sharedMem = null; this.memory = DEAD_MEM; this.membuf = null; this.u8 = null; this.dv = null; this.refresh();
   }
   retire() {
@@ -6848,6 +6910,13 @@ class Process {
     this.mmapLive.set(addr, end - addr);
     this.refresh(); this.u8.fill(0, addr, end);
     return true;
+  }
+  // a fresh program on a memory an earlier one grew (a recycled worker's, a handed-on dead one):
+  // the part past the initial size is free mapping space, not lost
+  seedGrownTail() {
+    try { const lim = modSharedMem.get(this.modKey); if (!lim || !mmapPool || this.mmapFree.length || this.mmapLive.size) return;
+      const n0 = lim.initial * PAGE, n = this.memory.buffer.byteLength;
+      if (n > n0) this.mmapFreeAdd(n0, n - n0); } catch (_) {}
   }
   mmapFreeAdd(base, len) {
     if (len <= 0) return;
@@ -9329,7 +9398,7 @@ class Process {
   getSharedMemory() {
     if (!this.sharedMem) {
       let lim = modSharedMem.get(this.modKey) || { initial: 256, maximum: LOWMEM ? 2048 : 16384 }; if (LOWMEM && lim.maximum > 2048) lim = { initial: lim.initial, maximum: Math.max(2048, lim.initial) };   // vfs29: cpython is built with --max-memory=2GB and the binary's own declared plan wins over the fallback cap, so iOS python still reserved the 2GB memory and jetsam killed the tab - clamp the declared plan too (import matching allows provided.max <= import.max)
-      this.sharedMem = new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true });
+      this.sharedMem = takeDeadMem(lim) || new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true });
     }
     return this.sharedMem;
   }
@@ -9532,6 +9601,7 @@ class Process {
       if (opts.onForkReady) opts.onForkReady();
       w.postMessage({ t: 'rewind', asyncifyBuf: opts.asyncifyBuf, sp: opts.sp, tls: opts.tls, thread: opts.thread || null });
     } else {
+      this.seedGrownTail();
       w.postMessage({ t: 'run' });
     }
     const res = await this._serve(w, ctl, plan, bulk, st, true, this.pid);
@@ -10049,7 +10119,8 @@ class Process {
     // A node THREAD posts its exit report to its parent just before DONE; terminate() here
     // dropped it whenever it was not dispatched yet, and the parent's Worker never fired
     // 'exit'. threadSpawn ends that worker once its last message ({t:'exit'}) has arrived.
-    else if (isMain || !NODE_STUB_RE.test(this.modKey)) { try { w.terminate(); } catch (_) {} }
+    else if (isMain || !NODE_STUB_RE.test(this.modKey)) { try { w.terminate(); } catch (_) {}
+      if (isMain && !st.dl && !(this._threads && this._threads.length)) keepDeadMem(this.modKey, this.memory); }
     return { code: exitByte(code) };
   }
 
@@ -10279,6 +10350,7 @@ class Process {
     catch (e) { const s = String((e && e.message) || e); const oom = oomNote(s);
       if (oom && HYBRID && !INPROC && !this._hybRetried) { this._hybRetried = true; this.inst = null; procCount--; hybStats.oomW = (hybStats.oomW | 0) + 1; return this.runInWorker(); } post(`[host] pid ${this.pid} failed to start: ${s}${oom}\n`, 2); this.retire(); return oom ? 137 : 127; }
     this._inprocInit();
+    this.seedGrownTail();
     let res = null;
     if (!res) res = await this._driveInProc(false);
     // the main thread is done: its turn-taking threads stop at their next syscall (a parked one at once)
@@ -10294,8 +10366,10 @@ class Process {
     if (rewind) this.inst.exports.asyncify_start_rewind(this.asyncifyBuf);
     for (;;) {
       this._cpuMark = performance.now();
-      try { await start(); this._cpuFold(); }
+      this._ipIn = true;
+      try { await start(); this._ipIn = false; this._cpuFold(); }
       catch (e0) {
+        this._ipIn = false;
         this._cpuFold();
         const e = unwrapJS(e0);
         if (e instanceof ReplacedError) { this._inprocRelease(); const code = await e.task; return { replaced: exitByte(code === null ? 127 : code) }; }

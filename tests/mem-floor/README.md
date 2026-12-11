@@ -10,3 +10,4 @@ process memory counts in full there while under 2 MB of it is in RAM.
 
 Paths to the rig helper and the served assets at the top of floor.mjs are this PC's.
 Bodies: b3 20 live processes, b4 360-command loop, b5 shell+git+python then idle, b6 output check.
+b7 is b4 plus the kernel's own /proc/walios-mem line after the loop (dead_mems kept/reused/lost).
