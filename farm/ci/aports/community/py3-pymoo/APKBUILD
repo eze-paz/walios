@@ -14,9 +14,9 @@ source="https://files.pythonhosted.org/packages/6e/ed/ec5a76bb1556b774a67806c082
 
 prepare() {
 	default_prepare
-	# numpy 2 removed these names (this release predates it)
-	grep -rlE 'np\.(row_stack|Inf|NaN)' pymoo | xargs sed -i -E 's/np\.row_stack/np.vstack/g; s/np\.Inf/np.inf/g; s/np\.NaN/np.nan/g'
-	! grep -rnE 'np\.(row_stack|Inf|NaN)' pymoo >&2
+	# numpy 2 removed these names (this release predates it); anp. is autograd's numpy
+	grep -rlE 'np\.(row_stack|Inf|NaN)([^A-Za-z_]|$)' pymoo | xargs sed -i -E 's/np\.row_stack([^A-Za-z_]|$)/np.vstack\1/g; s/np\.Inf([^A-Za-z_]|$)/np.inf\1/g; s/np\.NaN([^A-Za-z_]|$)/np.nan\1/g'
+	if grep -rnE 'np\.(row_stack|Inf|NaN)([^A-Za-z_]|$)' pymoo >&2; then return 1; fi
 }
 
 build() {
