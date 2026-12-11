@@ -2,7 +2,7 @@
 # (a Python package for the farm: what `python3 -m installer` would install, laid out by hand).
 pkgname=py3-coolprop
 pkgver=8.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Thermophysical properties of fluids"
 url="https://pypi.org/project/CoolProp/"
 arch="all"
@@ -10,8 +10,13 @@ license="custom"
 options="!check"
 depends="python3"
 makedepends="py3-cython py3-installer"
-source="https://files.pythonhosted.org/packages/c5/35/3e53cc6e0ba616d6ffce5fa38288bc78c5270075b8c7151688314135a991/coolprop-8.1.0.tar.gz"
+source="https://files.pythonhosted.org/packages/c5/35/3e53cc6e0ba616d6ffce5fa38288bc78c5270075b8c7151688314135a991/coolprop-8.1.0.tar.gz
+	extrema-small-degree.patch"
 
+# extrema-small-degree.patch: determine_extrema() built the companion matrix for any degree: for
+# a derivative of degree < 2 (and after its own trim, which dropped the last nonzero coefficient)
+# it wrote outside the matrix. musl's allocator checks its headers: free() trapped for MD3M and
+# MD4M at the first saturation call (thermo makes one per CoolProp fluid when it loads).
 build() {
 	python3 -c 'import Cython' 2>/dev/null || python3 -m pip install -q 'cython>=3.1' >&2
 	# COOLPROP_NO_INCBIN: the fluid data as C arrays (its own wasm builds do the same); incbin's
@@ -40,4 +45,5 @@ package() {
 
 sha512sums="
 a467573a3911d67504534ae03fe0afc46f87f0d3f59b3072570c4eb9d3c3d72bfe2a5c4d095364392ff8da3b6684e7401ede04c9d7575c0c71dfc6055ceac615  coolprop-8.1.0.tar.gz
+306d4bc4217915761de7ff97d92fec0ce8724ac4059ab997e1ed502fdc04fa59afb3f85004b4d7e1f08771cbb9862c42fa5dd9dbbd87aa0cc25a01b1edf22cb9  extrema-small-degree.patch
 "
