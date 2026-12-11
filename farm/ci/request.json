@@ -1,1 +1,1 @@
-{"pkgs": "py3-numpy py3-pymoo py3-coolprop", "max": 3, "chunk": 1, "publish": true, "base": "farm-2026-11-30-130", "note": "SCI6: C++ side modules compile -fvisibility-inlines-hidden (no self-imports through the loader's JS trampoline); CoolProp + pymoo rebuilt"}
+{"pkgs": "py3-numpy py3-pymoo py3-coolprop", "max": 3, "chunk": 1, "publish": true, "base": "farm-2026-11-30-130", "note": "SCI7: C++ Python extensions compile -fvisibility=hidden; CoolProp + pymoo rebuilt"}
