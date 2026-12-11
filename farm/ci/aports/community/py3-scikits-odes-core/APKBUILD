@@ -1,0 +1,24 @@
+# walios farm: pure Python, built from the sdist (PyPI has no wheel).
+pkgname=py3-scikits-odes-core
+pkgver=3.1.1
+pkgrel=0
+pkgdesc="scikits-odes: shared core"
+url="https://pypi.org/project/scikits-odes-core/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3"
+makedepends="py3-gpep517 py3-setuptools py3-wheel py3-installer"
+source="https://files.pythonhosted.org/packages/ed/63/4c8d618a36002a049d8ef00ab1550a374e494a14125b91bcd463750ee17f/scikits_odes_core-3.1.1.tar.gz"
+
+build() {
+	gpep517 build-wheel --wheel-dir .dist --output-fd 3 3>&1 >&2
+}
+
+package() {
+	python3 -m installer -d "$pkgdir" .dist/*.whl
+}
+
+sha512sums="
+f1fc81517abd47cc1e9949040e332413c19cbe14d9c8a1c0f9208ef3e218d5b3db5ddcdd1000bfad2f06708aa0e965abcd75926f8e9aa897f3ff7c0df16a595d  scikits_odes_core-3.1.1.tar.gz
+"

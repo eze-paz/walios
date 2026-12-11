@@ -1,0 +1,24 @@
+# walios farm: moocore (pymoo's hypervolume / non-dominated sorting), a cffi extension.
+pkgname=py3-moocore
+pkgver=0.3.2
+pkgrel=0
+pkgdesc="Multi-objective optimization core algorithms"
+url="https://pypi.org/project/moocore/"
+arch="all"
+license="custom"
+options="!check"
+depends="python3 py3-cffi py3-platformdirs"
+makedepends="py3-gpep517 py3-setuptools py3-wheel py3-installer py3-cffi py3-numpy-dev"
+source="https://files.pythonhosted.org/packages/bc/bc/4c24093162ae638e165b58f531401318a846ff05b327fcab4ed7104febc5/moocore-0.3.2.tar.gz"
+
+build() {
+	gpep517 build-wheel --wheel-dir .dist --output-fd 3 3>&1 >&2
+}
+
+package() {
+	python3 -m installer -d "$pkgdir" .dist/*.whl
+}
+
+sha512sums="
+b38547a7ce9068bd19205fb1f22497103672fa022992c844d277f7088361f843f53eeb1c12b31b9df00150022a603e95c8b4e09117fcb7518e331c5665e7f390  moocore-0.3.2.tar.gz
+"

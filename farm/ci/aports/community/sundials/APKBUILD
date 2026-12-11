@@ -1,0 +1,30 @@
+# walios farm: SUNDIALS (CVODE, CVODES, IDA, IDAS, ARKODE, KINSOL) as static archives, C only:
+# no Fortran interface, no MPI/OpenMP/pthreads vectors.
+pkgname=sundials
+pkgver=7.1.1
+pkgrel=0
+pkgdesc="Nonlinear and differential/algebraic equation solvers"
+url="https://computing.llnl.gov/projects/sundials"
+arch="all"
+license="BSD-3-Clause"
+options="!check"
+makedepends="cmake samurai"
+subpackages="$pkgname-dev"
+source="https://github.com/LLNL/sundials/releases/download/v$pkgver/sundials-$pkgver.tar.gz"
+
+build() {
+	cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+		-DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DEXAMPLES_ENABLE_C=OFF -DEXAMPLES_ENABLE_CXX=OFF \
+		-DEXAMPLES_INSTALL=OFF -DENABLE_OPENMP=OFF -DENABLE_PTHREAD=OFF -DENABLE_MPI=OFF \
+		-DBUILD_FORTRAN_MODULE_INTERFACE=OFF -DSUNDIALS_BUILD_WITH_MONITORING=OFF >&2
+	cmake --build build >&2
+}
+
+package() {
+	DESTDIR="$pkgdir" cmake --install build >&2
+	ls "$pkgdir"/usr/lib >&2
+}
+
+sha512sums="
+5dc1329f8baf94601133e66def9db95e3d62dc954c1f2d52612aea121600b93f188089d361ff0fc7bdf0264daee13b9b062174705dc06ceecbde2eb2121856a2  sundials-7.1.1.tar.gz
+"

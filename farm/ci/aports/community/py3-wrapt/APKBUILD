@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-wrapt
+pkgver=2.5.2
+pkgrel=0
+pkgdesc="Decorators and wrappers (pure Python build)"
+url="https://pypi.org/project/wrapt/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/77/8b/1ea57b936b70f98e8e7620a352578096d778dbee95b262f73c066d210ffb/wrapt-2.5.2-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/wrapt-2.5.2-py3-none-any.whl
+}
+
+sha512sums="
+0f5760ed01dce503df87345068e85f83ed9afe02bf6911907dcc36a81209d1a8da65e8717b48c984956579af0ec00fcd12a65c3ddeb7317599dc0ca674c83216  wrapt-2.5.2-py3-none-any.whl
+"

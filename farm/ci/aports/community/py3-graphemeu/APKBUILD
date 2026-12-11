@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-graphemeu
+pkgver=0.7.2
+pkgrel=0
+pkgdesc="Unicode grapheme helpers (alive-progress)"
+url="https://pypi.org/project/graphemeu/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/69/18/36503ea63e1ecd0a95590d7b6b8b7d227a1e4541a154e1612a231def1bdc/graphemeu-0.7.2-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/graphemeu-0.7.2-py3-none-any.whl
+}
+
+sha512sums="
+93df2be668ddd2dd2a84b6f8159b245f14a0f39ef4101f61bb4a5c19bd849261707221fd98c4f68c93323fcb1c7e5c7760134ea7cb6982e7bdac9a9c9741af22  graphemeu-0.7.2-py3-none-any.whl
+"

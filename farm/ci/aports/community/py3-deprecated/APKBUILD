@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-deprecated
+pkgver=3.0.1
+pkgrel=0
+pkgdesc="@deprecated decorator"
+url="https://pypi.org/project/Deprecated/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3 py3-wrapt"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/82/f0/07de837adfa09d592747b82fd74316e88285d2d7057551f30e4b5ef81bd8/deprecated-3.0.1-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/deprecated-3.0.1-py3-none-any.whl
+}
+
+sha512sums="
+b5c05b924488e79bc18a55b70d166b10da18aee35f39035209052206ac0c230ca0435ff9673f76044cd6ce10b327bb302eaa48d0426d16a12cbe678e670fa7e4  deprecated-3.0.1-py3-none-any.whl
+"
