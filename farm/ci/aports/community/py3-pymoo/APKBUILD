@@ -2,7 +2,7 @@
 # moocore, a cffi extension (cffi needs libffi, which wasm does not have).
 pkgname=py3-pymoo
 pkgver=0.6.1.5
-pkgrel=1
+pkgrel=2
 pkgdesc="Multi-objective optimization"
 url="https://pypi.org/project/pymoo/"
 arch="all"

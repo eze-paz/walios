@@ -341,7 +341,12 @@ if [ \$link = 1 ] && [ \$shared = 1 ] && [ -n "\${WALI_SIDE:-}" ] && [ \$sidemod
   grep -qx pthread_create "\$WALI_SIDE" || X2+=($S/lib/libwali-sidenothreads.a)
   grep -qx dladdr "\$WALI_SIDE" || X2+=($S/lib/libwali-sidedladdr.a)   # lua-cqueues, lua-ossl
   grep -qx getprogname "\$WALI_SIDE" || X2+=($S/lib/libwali-sideprogname.a)   # perl-gd (fontconfig)
-  exec $L/clang "\${F[@]}" "\${LP[@]}" "\${S2[@]}" "\${LATE[@]}" "\${D2[@]}" "\${X2[@]}" $S/lib/libwali-sideunwind.a $S/lib/libclang_rt.builtins.a -nostdlib -Wl,--no-entry,--experimental-pic,--shared-memory,--allow-undefined-file=\$WALI_SIDE,--export-if-defined=__wasm_call_ctors,--export-if-defined=__wasm_init_tls,--export-if-defined=__tls_size,--export-if-defined=__tls_align $SIDEOBJ
+  # -Bsymbolic: a function the module defines is called directly. Without it every weak
+  # definition (C++ template instantiations: vector::emplace_back's slow path, ...) is imported
+  # AND exported, and the loader binds that import through a JS function -- a JS frame on the
+  # stack, so a syscall that has to wait under it traps ("trying to suspend JS frames";
+  # pymoo's non_dominated_sorting, 1 run in 5; CoolProp.so had 3,447 such imports).
+  exec $L/clang "\${F[@]}" "\${LP[@]}" "\${S2[@]}" "\${LATE[@]}" "\${D2[@]}" "\${X2[@]}" $S/lib/libwali-sideunwind.a $S/lib/libclang_rt.builtins.a -nostdlib -Wl,--no-entry,--experimental-pic,-Bsymbolic,--shared-memory,--allow-undefined-file=\$WALI_SIDE,--export-if-defined=__wasm_call_ctors,--export-if-defined=__wasm_init_tls,--export-if-defined=__tls_size,--export-if-defined=__tls_align $SIDEOBJ
 fi
 if [ \$link = 1 ] && [ \$shared = 1 ]; then
   # The objects, and the members of the build's OWN static libraries on the line: a shared

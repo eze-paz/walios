@@ -2,7 +2,7 @@
 # (a Python package for the farm: what `python3 -m installer` would install, laid out by hand).
 pkgname=py3-coolprop
 pkgver=8.1.0
-pkgrel=0
+pkgrel=1
 pkgdesc="Thermophysical properties of fluids"
 url="https://pypi.org/project/CoolProp/"
 arch="all"
