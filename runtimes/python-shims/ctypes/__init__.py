@@ -45,7 +45,23 @@ def _unavail(*a, **k):
     raise FFIUnavailableError("ctypes FFI is unavailable in walios (no libffi)")
 
 CDLL = PyDLL = WinDLL = OleDLL = _unavail
-pointer = byref = addressof = sizeof = alignment = resize = _unavail
+pointer = byref = addressof = resize = _unavail
+
+# sizeof/alignment of the scalar and pointer types are facts about the platform (wasm32, ILP32),
+# not FFI: sympy asks sizeof(c_long) at import for LONG_MAX. Structures still need _ctypes.
+_SIZES = dict(c_bool=1, c_char=1, c_byte=1, c_ubyte=1, c_int8=1, c_uint8=1,
+              c_short=2, c_ushort=2, c_int16=2, c_uint16=2,
+              c_int=4, c_uint=4, c_long=4, c_ulong=4, c_int32=4, c_uint32=4, c_wchar=4, c_float=4,
+              c_size_t=4, c_ssize_t=4, c_char_p=4, c_wchar_p=4, c_void_p=4, py_object=4,
+              c_longlong=8, c_ulonglong=8, c_int64=8, c_uint64=8, c_double=8, c_longdouble=16)
+def _sizeof(obj):
+    t = obj if isinstance(obj, type) else type(obj)
+    if issubclass(t, (_Pointer, CFuncPtr)): return 4
+    n = _SIZES.get(t.__name__) if issubclass(t, _SimpleCData) else None
+    if n is None: _unavail()
+    return n
+def sizeof(obj): return _sizeof(obj)
+def alignment(obj): return _sizeof(obj)
 create_string_buffer = create_unicode_buffer = memmove = memset = string_at = _unavail
 
 # Type construction and address casts carry no FFI: they work (inert objects).

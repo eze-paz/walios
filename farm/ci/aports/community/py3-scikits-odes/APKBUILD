@@ -1,0 +1,34 @@
+# walios farm: scikits.odes (the ode/dae front end). The Fortran solvers (scikits-odes-daepack:
+# ddaspk, lsodi) are not built -- no Fortran compiler -- so their import is skipped quietly.
+pkgname=py3-scikits-odes
+pkgver=3.1.1
+pkgrel=0
+pkgdesc="ODE and DAE solvers (SUNDIALS) for Python"
+url="https://pypi.org/project/scikits-odes/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3 py3-scikits-odes-core py3-scikits-odes-sundials py3-scipy"
+makedepends="py3-gpep517 py3-setuptools py3-wheel py3-installer"
+source="https://files.pythonhosted.org/packages/49/25/3eea5c28b139093eef124a9e1927d86de6adf59e2d133d08857b5f926e29/scikits_odes-3.1.1.tar.gz"
+
+prepare() {
+	default_prepare
+	# 'from scikits_odes_daepack...' fails here by design: no message for it
+	sed -i '/from scikits_odes_daepack/{n;n;s/print(sys.exc_info()\[1\])/pass/}' src/scikits_odes/dae.py
+	grep -n -A3 'scikits_odes_daepack' src/scikits_odes/dae.py >&2
+	sed -i '/scikits-odes-daepack/d' pyproject.toml
+}
+
+build() {
+	gpep517 build-wheel --wheel-dir .dist --output-fd 3 3>&1 >&2
+}
+
+package() {
+	python3 -m installer -d "$pkgdir" .dist/*.whl
+	find "$pkgdir" -name tests -type d -prune -exec rm -rf {} +
+}
+
+sha512sums="
+f8e2bcf911a33b488ca3f88444ebe9ba8010b9dc2d9e1795e252d06314dbe56d67822d8e68cf6269cd46fe58b27cf801185fd3962bfcd79f7d674d52a90b5657  scikits_odes-3.1.1.tar.gz
+"

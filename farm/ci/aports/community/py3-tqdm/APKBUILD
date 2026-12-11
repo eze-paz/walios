@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-tqdm
+pkgver=4.70.1
+pkgrel=0
+pkgdesc="Progress bars"
+url="https://pypi.org/project/tqdm/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/tqdm-4.70.1-py3-none-any.whl
+}
+
+sha512sums="
+e6423513a49f2e0e4a1ab4f73af278046932ece4fa1c54c49ae10ec1737306660e33758999b46c562626d12335b6009e8fc574b68ddccf580d9e37ecc0200a3f  tqdm-4.70.1-py3-none-any.whl
+"

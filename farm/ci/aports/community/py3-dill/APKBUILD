@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-dill
+pkgver=0.4.1
+pkgrel=0
+pkgdesc="Serialize all of Python"
+url="https://pypi.org/project/dill/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/1e/77/dc8c558f7593132cf8fefec57c4f60c83b16941c574ac5f619abb3ae7933/dill-0.4.1-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/dill-0.4.1-py3-none-any.whl
+}
+
+sha512sums="
+1d8d249041c0e4dd4947a39f43307fa9f48e8319dec777d48b29614e86c1853cb14cdf8e0651773322ec5c1114bb80860fda0084ad096a2b6420c5d6f1d0140f  dill-0.4.1-py3-none-any.whl
+"

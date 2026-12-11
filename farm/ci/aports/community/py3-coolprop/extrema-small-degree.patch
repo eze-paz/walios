@@ -1,0 +1,38 @@
+--- a/include/CoolProp/superancillary/superancillary.h
++++ b/include/CoolProp/superancillary/superancillary.h
+@@ -511,16 +511,26 @@
+         for (auto& expan : expansions) {
+             // Get the coefficients of the derivative's expansion (for x in [-1, 1])
+             auto cd = expan.do_derivs(1);
+-            // First, right-trim the coefficients that are equal to zero
+-            int ilastnonzero = static_cast<int>(cd.size()) - 1;
+-            for (int i = static_cast<int>(cd.size()) - 1; i >= 0; --i) {
+-                if (std::abs(cd[i]) != 0) {
+-                    ilastnonzero = i;
+-                    break;
++            // First, right-trim the coefficients that are zero (or not finite), KEEPING the last
++            // nonzero one: it is the divisor of the companion matrix's last column.
++            int ncoef = static_cast<int>(cd.size());
++            while (ncoef > 0 && !(std::abs(cd[ncoef - 1]) > 0 && std::isfinite(cd[ncoef - 1]))) {
++                --ncoef;
++            }
++            // The companion matrix below needs degree >= 2 (it writes A(1,0) and A(N-2,N-1)):
++            // a constant derivative has no isolated root, a linear one has exactly one.
++            if (ncoef <= 1) {
++                continue;
++            }
++            if (ncoef == 2) {
++                double re_n11 = -cd[0] / cd[1];
++                if (re_n11 >= -1 && re_n11 <= 1) {
++                    x_at_extrema.push_back(((expan.xmax() - expan.xmin()) * re_n11 + (expan.xmax() + expan.xmin())) / 2.0);
+                 }
+-            }
+-            if (ilastnonzero != static_cast<int>(cd.size() - 1)) {
+-                cd = head(cd, ilastnonzero);
++                continue;
++            }
++            if (ncoef != static_cast<int>(cd.size())) {
++                cd = head(cd, ncoef);
+             }
+             // Then do eigenvalue rootfinding after balancing
+             // Define working buffers here to avoid allocations all over the place

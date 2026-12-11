@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-mpmath
+pkgver=1.3.0
+pkgrel=0
+pkgdesc="Arbitrary-precision floating-point arithmetic"
+url="https://pypi.org/project/mpmath/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/mpmath-1.3.0-py3-none-any.whl
+}
+
+sha512sums="
+6abaadaf28d6befc1f7e94eb8b001b61e2af67659bf2be7ca3c74c9ef7e2e0284a250909ea72b77f60597c7185a3316d840a812c65f15efa924495dc621e4ea7  mpmath-1.3.0-py3-none-any.whl
+"

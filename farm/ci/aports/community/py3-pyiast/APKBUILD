@@ -1,0 +1,24 @@
+# walios farm: pure Python, built from the sdist (PyPI has no wheel).
+pkgname=py3-pyiast
+pkgver=1.4.3
+pkgrel=0
+pkgdesc="Ideal adsorbed solution theory (mixture adsorption)"
+url="https://pypi.org/project/pyiast/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3 py3-scipy"
+makedepends="py3-gpep517 py3-setuptools py3-wheel py3-installer"
+source="https://files.pythonhosted.org/packages/a5/32/8e075c817a633eb10b08bbd21f339d6abeeb100aff6fdba43a6947aebd1b/pyiast-1.4.3.tar.gz"
+
+build() {
+	gpep517 build-wheel --wheel-dir .dist --output-fd 3 3>&1 >&2
+}
+
+package() {
+	python3 -m installer -d "$pkgdir" .dist/*.whl
+}
+
+sha512sums="
+800aa39cee8080b4f9bcc7bf8896828368d908b93efff18f00cf7f71444c3c7c41be05603e5b2adcdc6dd33006a990305c6631903f6a51f54be5cd323b27bc5d  pyiast-1.4.3.tar.gz
+"

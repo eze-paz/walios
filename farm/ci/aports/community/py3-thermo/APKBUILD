@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-thermo
+pkgver=0.6.1
+pkgrel=0
+pkgdesc="Thermodynamics and phase equilibrium"
+url="https://pypi.org/project/thermo/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3 py3-chemicals py3-fluids py3-scipy"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/16/e2/64dae8ca4cd2318a49428222646618318def328d2ebe7d64d77aeb12be26/thermo-0.6.1-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/thermo-0.6.1-py3-none-any.whl
+}
+
+sha512sums="
+e622ccca732abbbd991acfb8121d6308dd0df85e4e7c3a890f0b52344675e3a74a7134ac80c1004fca4acfee86d9c881d31794b4904ef37d7b6f1af397ec369a  thermo-0.6.1-py3-none-any.whl
+"

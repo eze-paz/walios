@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-fluids
+pkgver=1.3.1
+pkgrel=0
+pkgdesc="Fluid dynamics correlations"
+url="https://pypi.org/project/fluids/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3 py3-scipy"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/ee/d3/40646ac276d7d06abd4e8a796efcb44e9cb1fc0b66aaed54be5d4675fc6d/fluids-1.3.1-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/fluids-1.3.1-py3-none-any.whl
+}
+
+sha512sums="
+dad82fe1e988ed29e5ba1c09dcf9d9c1bb079304d56fc282ee9a71bc5718e190bc04507d3f588f15eba0be81a6860c41454bfdd873c14458d8a7465807c1cb7f  fluids-1.3.1-py3-none-any.whl
+"

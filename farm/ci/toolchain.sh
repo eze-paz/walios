@@ -217,6 +217,9 @@ for d in cc c++; do
     # -Wno-c++11-narrowing: GCC only warns on a non-constant narrowing in braces, clang errors,
     # and with 32-bit long more of them narrow (matplotlib: unsigned int -> long).
     cxxdefs="-D_LIBCPP_ENABLE_CXX17_REMOVED_UNARY_BINARY_FUNCTION -Wno-c++11-narrowing"; }
+  # C++ in a Python extension: hidden by default (PyInit_* carries its own visibility), see the
+  # note at -fvisibility below. Generated into the c++ driver only.
+  pyhid=""; [ $d = c++ ] && pyhid='case "${WALI_SIDE:-}" in *python-exports*) F+=(-fvisibility=hidden);; esac'
   cat > bin/wali-$d <<EOF
 #!/bin/bash
 # --shared is gcc's and clang's other spelling of -shared (newt's _snack.so, R110): one name below
@@ -275,7 +278,17 @@ LATE=(\${WALI_LATE_CFLAGS:-})
 # Everything else is PIC too: a library's archive may end up inside a side module (lxml links
 # libxml2/libxslt, Pillow libjpeg/libtiff), and wasm-ld links PIC objects into a static
 # program as well (GOT entries become internal globals).
-F+=(-fPIC); [ -n "\${WALI_SIDE:-}" ] && F+=(-fvisibility=default)
+# C++ in a side module: inline functions (every implicit template instantiation's members:
+# vector::emplace_back's slow path, ...) are hidden, so the module calls its own copy directly.
+# Left visible they are weak: imported AND exported by the module, and the loader binds that
+# import through a JS function -- a JS frame on the stack, so a syscall that has to wait under
+# it traps ("trying to suspend JS frames": pymoo's non_dominated_sorting, 2 runs in 7;
+# CoolProp.so had 3,447 such imports).
+F+=(-fPIC); [ -n "\${WALI_SIDE:-}" ] && F+=(-fvisibility=default${cxx:+ -fvisibility-inlines-hidden})
+# (run 213: inlines-hidden alone left the function templates -- vector::__assign_with_size --
+#  weak: CoolProp.so 354 self-imports, down from 3,447. Python's C++ extensions export only
+#  PyInit_*, so everything else in them is hidden.)
+$pyhid
 # ELF-linker options wasm-ld rejects: ldtok TOKEN fails (drop it) or succeeds (keep it), for
 # -Wl,a,b and -Xlinker a alike. -z/-soname/-rpath/... take the next token as their value (skip).
 ldtok() { case "\$1" in
