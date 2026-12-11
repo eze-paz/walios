@@ -2,7 +2,7 @@
 # moocore, a cffi extension (cffi needs libffi, which wasm does not have).
 pkgname=py3-pymoo
 pkgver=0.6.1.5
-pkgrel=0
+pkgrel=1
 pkgdesc="Multi-objective optimization"
 url="https://pypi.org/project/pymoo/"
 arch="all"
@@ -11,6 +11,13 @@ options="!check"
 depends="python3 py3-scipy py3-autograd py3-cma py3-alive-progress py3-dill py3-deprecated"
 makedepends="py3-gpep517 py3-setuptools py3-wheel py3-installer py3-cython py3-numpy-dev"
 source="https://files.pythonhosted.org/packages/6e/ed/ec5a76bb1556b774a67806c08234dab0e603509846b6b94934da59e5f4bd/pymoo-0.6.1.5.tar.gz"
+
+prepare() {
+	default_prepare
+	# numpy 2 removed these names (this release predates it)
+	grep -rlE 'np\.(row_stack|Inf|NaN)' pymoo | xargs sed -i -E 's/np\.row_stack/np.vstack/g; s/np\.Inf/np.inf/g; s/np\.NaN/np.nan/g'
+	! grep -rnE 'np\.(row_stack|Inf|NaN)' pymoo >&2
+}
 
 build() {
 	gpep517 build-wheel --wheel-dir .dist --output-fd 3 3>&1 >&2
