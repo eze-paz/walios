@@ -3517,7 +3517,9 @@ function prepareSpare(modKey, plan) {
   if (lim && lim.initial > SPARE_MAX_PAGES) return;
   const list = spares.get(modKey) || [];
   spares.set(modKey, list);
-  while (list.length < SPARE_POOL(lim, modKey)) {
+  // an idle pooled worker of this program IS a spare (since exits are pooled, a start nearly always finds one)
+  const want = (HYBRID && !INPROC && (recycled.get(modKey) || []).length) ? 0 : SPARE_POOL(lim, modKey);
+  while (list.length < want) {
     try {
       const memory = lim ? (takeDeadMem(lim) || (deadWhy.newSpare++, new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true }))) : null;
       let bulk;
@@ -3597,7 +3599,7 @@ function offerRecycled(modKey, w, memory) {
   // most of it page faults on never-touched memory) while every other process's syscalls waited.
 }
 function dropSpareAny() {                 // free ONE pinned spare (worker + its memory)
-  deadMems.length = 0;
+  deadMems.length = 0; ipPool.clear();
   for (const [k, q] of recycled) { const e = q.shift();
     if (!q.length) recycled.delete(k);
     if (e) { recycleBytes -= e.memBytes || 0; try { e.w.terminate(); } catch (_) {} return true; } }
@@ -3634,13 +3636,13 @@ spares ${sn} ${MB(sb)}
 recycled ${rn} ${MB(recycleBytes)}
 procs ${procs.size} ${MB(pm)}
 disk_tars ${bzTars} replays ${tarReplays} file_ins ${bzIns} outs ${bzOuts} reads ${bzReads} ${bzReadMs.toFixed(0)}ms ${MB(bzReadBytes)}
-dead_mems ${deadMems.length} kept ${deadMemKept} reused ${deadMemReused} lost ${deadMemLost} why ${JSON.stringify(deadWhy)} nudges ${gcNudges}
+ip_pool ${[...ipPool.values()].reduce((n, q) => n + q.length, 0)} reused ${ipReused} made ${ipMade} | dead_mems ${deadMems.length} kept ${deadMemKept} reused ${deadMemReused} lost ${deadMemLost} why ${JSON.stringify(deadWhy)} nudges ${gcNudges}
 `;
 }
 function poolStatText() { let n = 0; for (const q of spares.values()) n += q.length; for (const q of recycled.values()) n += q.length; return `pool_workers ${n}\npool_trims ${poolTrims}\n`; }
 function trimPoolsIfIdle() {
-  if (Date.now() - poolUsed < POOL_IDLE_MS || (!spares.size && !recycled.size && !deadMems.length)) return;
-  let n = 0; if (deadMems.length) n++; while (dropSpareAny()) n++;
+  if (Date.now() - poolUsed < POOL_IDLE_MS || (!spares.size && !recycled.size && !deadMems.length && !ipPool.size)) return;
+  let n = 0; if (deadMems.length || ipPool.size) n++; while (dropSpareAny()) n++;
   if (n) { poolTrims++; gcNudge(); }
 }
 { const t = setInterval(trimPoolsIfIdle, 5000); if (t && t.unref) t.unref(); }
@@ -3667,6 +3669,7 @@ function evictIdleModules() {
     if (irqPending.has(k) || lazyTarsBusy.has(k)) continue;
     modCache.delete(k); modBytes.delete(k); modIrq.delete(k);
     const hb = hybBytes.get(k); if (hb) { hybBytes.delete(k); hybBytesTotal -= (hb.byteLength || hb.length || 0); }
+    ipDrop(k); ipGlobals.delete(k);
     pristineSnap.delete(k); pristineGlobals.delete(k);
     const sl = spares.get(k); if (sl) { for (const sp of sl) { try { sp.w.terminate(); } catch (_) {} } spares.delete(k); }
     const rq = recycled.get(k); if (rq) { for (const e of rq) { recycleBytes -= e.memBytes || 0; try { e.w.terminate(); } catch (_) {} } recycled.delete(k); }
@@ -4361,6 +4364,51 @@ function irqPrepare(key, bytes) {
     irqHelper.postMessage({ id, b: copy }, [copy.buffer]);
   } catch (_) { irqPending.delete(key); }
 }
+// IN-PROCESS INSTANCES ARE REUSED (2026-12-12). Every command on the in-process lane built an
+// import table (a few hundred closures and Suspending wrappers) and a WebAssembly.Instance, used
+// them for a few milliseconds and left them to the collector: a third of all the kernel
+// allocated in a shell loop. As a pooled worker keeps its instance for the next process
+// ('reincarnate'), an instance whose process ended by itself is kept with its memory; the next
+// process of that program points the imports at itself (_ipRebind), puts the memory back to the
+// starting image (or, for a fork child, to zeros) and resets the exported globals.
+const IPPOOL_MAX = 3, IPPOOL_BIG_MOD = 4 << 20;
+const ipPool = new Map();      // modKey -> [{ inst, mod, rebind, sharedMem }]
+const ipGlobals = new Map();   // modKey -> exported global values right after instantiation
+let ipReused = 0, ipMade = 0;
+function ipWipe(buf, lo, restore, modKey) {
+  const len = buf.byteLength, d = new Int32Array(buf, 0, len >>> 2), u8 = new Uint8Array(buf), W = PAGE >>> 2;
+  const nz = (a) => { for (let j = a >>> 2, x = j + W; j < x; j += 8) if (d[j] | d[j + 1] | d[j + 2] | d[j + 3] | d[j + 4] | d[j + 5] | d[j + 6] | d[j + 7]) return true; return false; };
+  if (restore) restorePages(u8, pristineSnap.get(modKey), layoutOf(modKey));
+  else for (let a = lo; a < len; a += PAGE) if (nz(a)) u8.fill(0, a, a + PAGE);
+  for (let a = lo - PAGE, clean = 0; a >= 0 && clean < DEADMEM_GAP; a -= PAGE) { if (nz(a)) { u8.fill(0, a, a + PAGE); clean = 0; } else clean++; }
+}
+function ipTake(p, mod, forFork) {
+  const q = ipPool.get(p.modKey);
+  if (!q || !q.length) return false;
+  const e = q.pop();
+  if (e.mod !== mod) { q.length = 0; return false; }
+  try {
+    const L = layoutOf(p.modKey), mem = e.inst.exports.memory || e.sharedMem;
+    if (!L || !(L.spTop > 0) || !pristineSnap.has(p.modKey) || !mem) return false;
+    ipWipe(mem.buffer, Math.floor(L.spTop / PAGE) * PAGE, !forFork, p.modKey);
+    const G = ipGlobals.get(p.modKey) || {};
+    for (const n in G) { try { e.inst.exports[n].value = G[n]; } catch (_) {} }
+    e.rebind(p);
+    p.sharedMem = e.sharedMem; p.inst = e.inst; p._ipEntry = e; p._ipRebind = null;
+    ipReused++; poolUsed = Date.now();
+    return true;
+  } catch (_) { return false; }
+}
+function ipNew(p, mod) {
+  p.inst = new WebAssembly.Instance(mod, p._makeInProcImports(mod));
+  ipMade++;
+  if (!ipGlobals.has(p.modKey)) { const g = {}; for (const x of WebAssembly.Module.exports(mod)) if (x.kind === 'global') { try { g[x.name] = p.inst.exports[x.name].value; } catch (_) {} } ipGlobals.set(p.modKey, g); }
+  const MM = modMeta(mod);
+  p._ipEntry = (p._ipRebind && !MM.needWasi && !MM.imports.some((im) => im.module === 'walijit' || im.module === 'wasi'))
+    ? { inst: p.inst, mod, rebind: p._ipRebind, sharedMem: p.sharedMem || null } : null;
+  p._ipRebind = null;
+}
+function ipDrop(key) { const q = ipPool.get(key); if (q) { for (const e of q) keepDeadMem(key, e.sharedMem); ipPool.delete(key); } }
 const planMeta = new WeakMap();   // WebAssembly.Module -> { sigs, names, sigv, parms, table, split } (_workerPlan)
 const modIrq = new Map();   // key -> the loop-checked module the in-process lane runs (HYBRID)
 // ONE COMPILED COPY (2026-12-12). A program run twice had two modules alive for good: the one as
@@ -6715,7 +6763,14 @@ class Process {
     for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
     // its guest is gone (start() settled) and it had no threads: the memory can be handed on
     if (this.sharedMem) { if (this._ipIn) deadWhy.ipIn = (deadWhy.ipIn || 0) + 1; else if ((this._threads && this._threads.length) || (this._ithreads && this._ithreads.size)) deadWhy.thr = (deadWhy.thr || 0) + 1; }
-    if (this.sharedMem && !this._ipIn && !(this._threads && this._threads.length) && !(this._ithreads && this._ithreads.size)) keepDeadMem(this.modKey, this.sharedMem);
+    const quiet = !this._ipIn && !(this._threads && this._threads.length) && !(this._ithreads && this._ithreads.size);
+    const pe = this._ipEntry; this._ipEntry = null;
+    if (pe && quiet && this._ipClean && !this._dlUsed && !this._sync && !(this.childTasks && this.childTasks.size) && !LOWMEM && pe.inst === this.inst
+        && (modBytes.get(this.modKey) || 0) <= IPPOOL_BIG_MOD && inprocMod(this.modKey) === pe.mod) {
+      let q = ipPool.get(this.modKey); if (!q) ipPool.set(this.modKey, q = []);
+      if (q.length < IPPOOL_MAX) { q.push(pe); poolUsed = Date.now(); this.sharedMem = null; }
+    }
+    if (this.sharedMem && quiet) keepDeadMem(this.modKey, this.sharedMem);
     this.inst = null; this.sharedMem = null; this.memory = DEAD_MEM; this.membuf = null; this.u8 = null; this.dv = null; this.refresh();
   }
   retire() {
@@ -7324,6 +7379,7 @@ class Process {
       // In-process: V8 refuses any suspending import called from wasm that JS entered directly
       // ("trying to suspend JS frames": the constructor's first syscall), so the constructors
       // run after this returns, on a promising stack of their own (the __wali_dlopen import).
+      this._dlUsed = true;
       if (inst.exports.__wasm_call_ctors) { if (this._inproc) (this._ctorsQ = this._ctorsQ || []).push(inst.exports.__wasm_call_ctors); else inst.exports.__wasm_call_ctors(); }
       this.refresh();
       { const gf = {}; for (const k in gotFunc) gf[k] = gotFunc[k].value;   // side modules a thread re-links (dl-state)
@@ -9357,7 +9413,8 @@ class Process {
   }
   makeImports(mod, lazySys) {
     const wali = {}; const extra = {};
-    const S = this;
+    let S = this;
+    this._impRebind = (p) => { S = p; p.forkMacro = MM.forkMacro; p.ilp32 = MM.ilp32; p.lp64 = MM.lp64; p.wali = wali; };   // (the in-process instance pool)
     const MM = modMeta(mod), needWasi = MM.needWasi;
     const wasi = needWasi ? this.makeWasi() : null;
     // A binary whose libc carries the vfork protocol exports its entry point (CPython
@@ -10478,13 +10535,14 @@ class Process {
   // is a second instance over a copy of the memory, and both rewind as concurrent
   // promising tasks. The JSPI engine deleted in sandpie-server 1ff7abf is this code's ancestor.
   _makeInProcImports(mod, thr) {
-    const S = this;
+    let S = this;
     // thr: a thread of this process (_threadSpawnInProc): its tid is the caller of every syscall
     // made through these imports, and its own instance is the one ffi/stackhop work on.
     const tid = thr ? thr.tid : 0, I = () => (thr ? thr.inst : S.inst);
     const who = () => { if ((S._threads && S._threads.length) || (S._ithreads && S._ithreads.size)) S.curTid = tid; };
     const imp = this.makeImports(mod, true);     // the handler table, exactly what a worker-proxied instance gets (syscalls: below)
     const wali = imp.wali;
+    { const rb0 = this._impRebind; this._impRebind = null; this._ipRebind = thr ? null : (p) => { rb0(p); S = p; }; }
     if (imp.walijit) imp.walijit = walijitImports(I, () => S.memory, (t) => post(t, 2));   // per instance: thr's own table
     const asyncifyCap = modMeta(mod).asyncify;
     const mkEnter = (sysname) => {
@@ -10643,7 +10701,7 @@ class Process {
     // A clean JS stack: a promising export must not start inside another guest's
     // suspending import (execve and posix_spawn get here from one).
     await nextTurn();
-    try { this.inst = new WebAssembly.Instance(mod, this._makeInProcImports(mod)); }
+    try { if (this.sharedMem || !ipTake(this, mod, false)) ipNew(this, mod); }
     catch (e) { const s = String((e && e.message) || e); const oom = oomNote(s);
       if (oom && HYBRID && !INPROC && !this._hybRetried) { this._hybRetried = true; this.inst = null; procCount--; hybStats.oomW = (hybStats.oomW | 0) + 1; return this.runInWorker(); } post(`[host] pid ${this.pid} failed to start: ${s}${oom}\n`, 2); this.retire(); return oom ? 137 : 127; }
     this._inprocInit();
@@ -10670,12 +10728,12 @@ class Process {
         this._cpuFold();
         const e = unwrapJS(e0);
         if (e instanceof ReplacedError) { this._inprocRelease(); const code = await e.task; return { replaced: exitByte(code === null ? 127 : code) }; }
-        if (e instanceof ExitError) return { code: exitByte(e.code) };
+        if (e instanceof ExitError) { if (this._dead === undefined && this.forkState === 'none') this._ipClean = true; return { code: exitByte(e.code) }; }
         if (typeof WebAssembly.Exception !== 'undefined' && e instanceof WebAssembly.Exception) { post(`[host] trap in pid ${this.pid}: WebAssembly.Exception (wasm-tag)\n`, 2); return { code: 139 }; }
         post(`[host] trap in pid ${this.pid}: ${(e && e.stack) || e}\n`, 2);
         return { code: 139 };
       }
-      if (this.forkState !== 'unwinding') return { code: this._dead !== undefined ? this._dead : 0 };
+      if (this.forkState !== 'unwinding') { if (this._dead === undefined && this.forkState === 'none') this._ipClean = true; return { code: this._dead !== undefined ? this._dead : 0 }; }
       // fork(): the guest is unwound. Build the child over a copy of this memory NOW, on
       // this plain JS stack, before this process rewinds -- the copy is what makes it a
       // fork rather than a race. The child then runs as a concurrent task.
@@ -10761,7 +10819,7 @@ class Process {
   _spawnForkChildInProc(childPid) {
     const mod = inprocMod(this.modKey);
     const child = this.spawnForkChildMeta(childPid);
-    child.inst = new WebAssembly.Instance(mod, child._makeInProcImports(mod));
+    if (child.sharedMem || !ipTake(child, mod, true)) ipNew(child, mod);
     child._inprocInit();
     // The parent's linear memory IS its stack: copy it, minus a trailing run of zero
     // pages (the child's fresh memory is already zero there).
