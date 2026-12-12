@@ -20,6 +20,15 @@ mkdir -p fl/bin fl/lib fl/include
 for l in $(docker run --rm $IMG bash -c "ldd /opt/flang/host/bin/flang | grep -o '/[^ ]*'"); do docker cp -L "$id:$l" fl/lib/ ; done
 docker rm "$id" >/dev/null
 cp flang0/host/bin/flang fl/bin/flang && cp -r flang0/host/include/flang fl/include/
+# our own build of the same compiler (farm/flang-compiler: r-wasm patches + fix-int64.sh), named
+# by compiler.txt (a flang-compiler-N release); the runtime below then gets the same header fix
+CREL=$(cat "$HERE/compiler.txt" 2>/dev/null || true)
+if [ -n "$CREL" ]; then
+  curl -sSfL --retry 6 "https://github.com/eze-paz/walios/releases/download/$CREL/flang-bin.tar.gz" | tar xz -C fl || exit 1
+  echo "compiler: $CREL"
+  # libraries it needs that the image compiler did not (libquadmath): from this machine
+  for l in $(ldd fl/bin/flang | grep -o '/[^ ]*\.so[^ ]*'); do [ -e "fl/lib/$(basename "$l")" ] || cp -L "$l" fl/lib/; done
+fi
 # The compiler was built on a newer glibc than the build machine may have: it gets its own loader
 # and libraries. (Not a wrapper around the loader: the driver reads /proc/self/exe for its
 # name and install directory, and under the loader it started as clang.) The loader path is
@@ -49,7 +58,8 @@ for T in wasm32-unknown-emscripten wasm32-unknown-linux-musl; do
 done
 
 step "runtime source"
-git clone -q --depth=1 -b wasm https://github.com/r-wasm/llvm-project src || exit 1
+git init -q src && git -C src fetch -q --depth=1 https://github.com/r-wasm/llvm-project c2d615152b29ddd6efab74ed8be773078d3f9595 && git -C src checkout -q FETCH_HEAD || exit 1
+[ -n "$CREL" ] && bash "$HERE/../flang-compiler/fix-int64.sh" src
 (cd src && git log --oneline -1 && ls flang-rt && ls flang-rt/lib/runtime | head -100 | tr '\n' ' ')
 
 step "runtime build (cmake)"
