@@ -21,7 +21,7 @@ const route = (rel, req, res, h) => { let f = null;
   const km = /^k\/[A-Za-z0-9_-]+\/(.+)$/.exec(rel.split('?')[0]);
   if (km && !/^(wali-worker|wali-proc-worker|opfs-worker|wisp-worker)\.js$/.test(km[1])) f = path.join(PROD, km[1]);
   if (!f || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return false;
-  res.writeHead(200, { ...h, 'content-type': /\.js$/.test(f) ? 'text/javascript' : /\.wasm$/.test(f) ? 'application/wasm' : 'application/octet-stream' });
+  res.writeHead(200, { ...h, 'last-modified': fs.statSync(f).mtime.toUTCString(), 'content-type': /\.js$/.test(f) ? 'text/javascript' : /\.wasm$/.test(f) ? 'application/wasm' : 'application/octet-stream' });
   fs.createReadStream(f).pipe(res); return true; };
 const rig = await startRig({ nocoi: !!process.env.NOCOI, kernels: { K: KDIR }, route, wisp: true });
 const exe = process.env.BROWSER_EXE;

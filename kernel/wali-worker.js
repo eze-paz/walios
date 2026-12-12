@@ -384,11 +384,84 @@ async function fetchArtNet(url) {
 async function loadTar(url, prefix, onPath) {
   const resp = await fetchArt(url);
   if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
+  // A bundle this device already unpacked (same URL, same ETag / Last-Modified / length): its
+  // stored tar and the list of what it held are on disk, so nothing is downloaded or unpacked.
+  const tag = tarTag(resp);
+  if (tag) {
+    let ix = null; try { ix = await tarIndexGet(url, prefix, tag); } catch (_) {}
+    if (ix) { try { resp.body.cancel(); } catch (_) {} tarReplay(ix, onPath); return; }
+  }
   const ds = new DecompressionStream('gzip');
   const tar = new Uint8Array(await new Response(resp.body.pipeThrough(ds)).arrayBuffer());
-  let back = null;
-  try { back = await diskBacking(tar); } catch (_) {}
-  installTar(tar, prefix, onPath, back);
+  // The first unpack on a device must not wait for the disk (hashing and writing 55 MB made the
+  // first python3 9.1 s instead of 2.4 s): the files start as views into the tar, in RAM, and
+  // diskLater moves them to disk behind the program that asked for them.
+  if (!diskUsable() || tar.length < BZ_MIN_TAR) { installTar(tar, prefix, onPath); return; }
+  const rec = [];
+  installTar(tar, prefix, onPath, null, rec, true);
+  // not while programs are starting: the hash and the write share this thread with their syscalls
+  const go = () => { if (Date.now() - lastStartAt < DISK_QUIET_MS) { setTimeout(go, 2000); return; } diskLater(tar, url, prefix, tag, rec).catch(() => {}); };
+  setTimeout(go, 2000);
+}
+const diskUsable = () => !LOWMEM && typeof FileReaderSync === 'function' && !!(self.navigator && navigator.storage && navigator.storage.getDirectory && self.crypto && crypto.subtle);
+async function diskLater(tar, url, prefix, tag, rec) {
+  let back = null; try { back = await diskBacking(tar); } catch (_) {}
+  for (const op of rec) {
+    if (op[0] !== 'f' || op[3] < BZ_MIN_FILE) continue;
+    const nf = files.get(op[1]); if (!nf) continue;
+    const d = czPlain(nf);
+    if (!d || d.buffer !== tar.buffer) continue;                       // replaced since
+    if (back && nf.pkg && !nf.bz && d.byteOffset === op[2] && d.length === op[3] && nf.size === op[3] && nf.mtimeMs === nf.bzT) { nf.bz = { F: back, o: op[2] }; bzReg(back, op[2], op[3], nf); bzOut(nf); }
+    else nf.data = d.slice();                                          // written to, or no disk: its own copy, so the tar is not kept for it
+  }
+  if (back && tag && !rec.bad) tarIndexPut(url, prefix, tag, back, rec).catch(() => {});
+  gcNudge();
+}
+// READ-AHEAD. One FileReaderSync call costs 2-4 ms whatever it reads, so a walk over a package
+// tree (find | xargs cat: 1,182 files) took 5.8 s from disk against 0.9 s from RAM. A bundle's
+// files lie in the tar in directory order: when a read starts where the last one from the same
+// tar ended (or just past it), the read takes a window (256 KB doubling to 4 MB) and every file
+// that lies whole inside it comes into RAM with it. A read elsewhere takes only its own file,
+// so a program that opens a few scattered files does not pull the tar in.
+const bzIdx = new WeakMap(), bzSeq = new WeakMap();   // File -> [{ o, s, f }] by offset; File -> { end, win }
+function bzReg(F, o, size, nf) { let a = bzIdx.get(F); if (!a) { a = []; bzIdx.set(F, a); } if (a.length && a[a.length - 1].o > o) a.sorted = false; a.push({ o, s: size, f: nf }); }
+const BZ_WIN0 = 256 << 10, BZ_WIN_MAX = 4 << 20, BZ_NEAR = 256 << 10;
+let tarReplays = 0;
+function tarTag(resp) {
+  try { const h = resp.headers, e = h.get('etag') || '', m = h.get('last-modified') || '';
+    return (e || m) ? e + '|' + m + '|' + (h.get('content-length') || '') : null; } catch (_) { return null; }
+}
+async function tarIndexName(url, prefix) {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-1', te.encode(url + '\n' + prefix)));
+  return 'ix-' + [...d].map((x) => x.toString(16).padStart(2, '0')).join('') + '.json';
+}
+async function tarIndexDir() {
+  if (LOWMEM || typeof FileReaderSync !== 'function' || !self.navigator || !navigator.storage || !navigator.storage.getDirectory || !self.crypto || !crypto.subtle) return null;
+  return (await navigator.storage.getDirectory()).getDirectoryHandle('walios-pkgtar', { create: true });
+}
+async function tarIndexGet(url, prefix, tag) {
+  const dir = await tarIndexDir(); if (!dir) return null;
+  let ix; try { ix = JSON.parse(await (await (await dir.getFileHandle(await tarIndexName(url, prefix))).getFile()).text()); } catch (_) { return null; }
+  if (!ix || ix.v !== 1 || ix.tag !== tag || !Array.isArray(ix.ops)) return null;
+  let F; try { F = await (await dir.getFileHandle(ix.tar)).getFile(); } catch (_) { return null; }
+  if (F.size !== ix.len) return null;
+  await diskHandle(dir, ix.tar, F);
+  diskHold(ix.tar); bzTars++;
+  return { F, ops: ix.ops };
+}
+async function tarIndexPut(url, prefix, tag, F, ops) {
+  const dir = await tarIndexDir(); if (!dir) return;
+  const w = await (await dir.getFileHandle(await tarIndexName(url, prefix), { create: true })).createWritable();
+  await w.write(JSON.stringify({ v: 1, tag, tar: F.name, len: F.size, ops })); await w.close();
+}
+// ops, in the tar's order: ['f', path, offset, size, mode] | ['d', path] | ['s', path, target]
+function tarReplay(ix, onPath) {
+  tarReplays++;
+  for (const op of ix.ops) {
+    if (op[0] === 'f') { addFile(op[1], EMPTY_U8, op[4]); const nf = files.get(op[1]); nf.size = op[3]; nf.pkg = 1; nf.bz = { F: ix.F, o: op[2] }; bzReg(ix.F, op[2], op[3], nf); bzOut(nf); if (onPath) onPath(op[1]); }
+    else if (op[0] === 'd') mkdirp(op[1]);
+    else if (op[0] === 's') { if (!files.has(op[1]) && !dirs.has(op[1])) { addFile(op[1], new Uint8Array(0), 0o120777); files.get(op[1]).sym = op[2]; } }
+  }
 }
 // PACKAGE FILES STAY ON DISK (2026-12-12). A bundle's files were each copied into RAM when the
 // bundle was installed: Python's 1,711 files are 54.8 MB, held whether or not a run opens them.
@@ -399,12 +472,17 @@ async function loadTar(url, prefix, onPath) {
 // BZ_IDLE_MS, unless the file was written to. No OPFS or no FileReaderSync: in RAM as before.
 // The store is content-addressed, so kernels share a bundle and never rewrite one in place (a
 // rewrite would break another kernel's snapshot); the write itself is under a Web Lock.
-const BZ_MIN_TAR = 1 << 20, BZ_MIN_FILE = 4096, BZ_IDLE_MS = 10000;
-let bzIns = 0, bzOuts = 0, bzTars = 0;
+const DISK_QUIET_MS = 6000, DISK_CHUNK = 4 << 20, BZ_MIN_TAR = 1 << 20, BZ_MIN_FILE = 4096, BZ_IDLE_MS = 10000;
+let bzIns = 0, bzOuts = 0, bzTars = 0, bzReads = 0, bzReadMs = 0, bzReadBytes = 0;
 async function diskBacking(u8) {
   if (LOWMEM || typeof FileReaderSync !== 'function' || !u8 || u8.length < BZ_MIN_TAR) return null;
   if (!self.navigator || !navigator.storage || !navigator.storage.getDirectory || !self.crypto || !crypto.subtle) return null;
-  const hex = [...new Uint8Array(await crypto.subtle.digest('SHA-1', u8))].map((x) => x.toString(16).padStart(2, '0')).join('');
+  // hashed and written DISK_CHUNK at a time: digest() and write() each copy what they are given,
+  // and with a 40 MB tar handed over whole those copies were most of a 290 MB peak
+  const parts = [];
+  for (let a = 0; a < u8.length; a += DISK_CHUNK) parts.push(new Uint8Array(await crypto.subtle.digest('SHA-1', u8.subarray(a, Math.min(a + DISK_CHUNK, u8.length)))));
+  const all = new Uint8Array(parts.length * 20); parts.forEach((p, i) => all.set(p, i * 20));
+  const hex = [...new Uint8Array(await crypto.subtle.digest('SHA-1', all))].map((x) => x.toString(16).padStart(2, '0')).join('');
   const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('walios-pkgtar', { create: true });
   const name = hex + '-' + u8.length + '.bin';
   const get = async () => { try { const F = await (await dir.getFileHandle(name)).getFile(); return F.size === u8.length ? F : null; } catch (_) { return null; } };
@@ -412,10 +490,11 @@ async function diskBacking(u8) {
   if (!F) {
     const put = async () => { F = await get(); if (F) return;
       const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
-      await w.write(u8); await w.close(); F = await get(); };
+      for (let a = 0; a < u8.length; a += DISK_CHUNK) await w.write(u8.subarray(a, Math.min(a + DISK_CHUNK, u8.length)));
+      await w.close(); F = await get(); };
     if (navigator.locks && navigator.locks.request) await navigator.locks.request('walios-pkgtar-' + name, put); else await put();
   }
-  if (F) { bzTars++; diskHold(name); if (!diskSwept) { diskSwept = true; diskSweep(dir).catch(() => {}); } }
+  if (F) { await diskHandle(dir, name, F); bzTars++; diskHold(name); if (!diskSwept) { diskSwept = true; diskSweep(dir).catch(() => {}); } }
   return F;
 }
 // Old bundles: a kernel holds a shared Web Lock on each stored file it uses, for as long as it
@@ -441,12 +520,48 @@ async function diskSweep(dir) {
     });
   }
 }
+// A read through the File snapshot (FileReaderSync) goes by way of the browser process: 7-17 ms
+// each, measured in the kernel (275 reads, 4.7 s). A read-only sync access handle reads the file
+// from this thread; any number of kernels may hold one on the same file (Chrome 121+). Where it
+// cannot be had, the snapshot read stays.
+const diskH = new Map();   // stored name -> handle
+async function diskHandle(dir, name, F) {
+  let h = diskH.get(name);
+  if (!h) { try { h = await (await dir.getFileHandle(name)).createSyncAccessHandle({ mode: 'read-only' }); if (h.getSize() !== F.size) { h.close(); h = null; } } catch (_) { h = null; }
+    if (h) diskH.set(name, h); }
+  if (h) F.__h = h;
+}
 const BZ_DATA = { configurable: true, enumerable: true,
   get() { return bzIn(this); },
   set(v) { delete this.bz; Object.defineProperty(this, 'data', { configurable: true, enumerable: true, writable: true, value: v }); } };
 function bzIn(f) {
   const b = f.bz; let d;
-  try { d = new Uint8Array(new FileReaderSync().readAsArrayBuffer(b.F.slice(b.o, b.o + f.bzS))); if (d.length !== f.bzS) throw new Error('short read'); }
+  try {
+    const st = bzSeq.get(b.F) || { end: -1, win: 0 }; bzSeq.set(b.F, st);
+    const seq = st.end >= 0 && b.o >= st.end && b.o - st.end <= BZ_NEAR;
+    st.win = seq ? Math.min(Math.max(st.win * 2, BZ_WIN0), BZ_WIN_MAX) : 0;
+    const end = Math.min(b.F.size, Math.max(b.o + f.bzS, b.o + st.win));
+    const tr0 = performance.now();
+    let w;
+    if (b.F.__h) { w = new Uint8Array(end - b.o); const got = b.F.__h.read(w, { at: b.o }); if (got !== w.length) throw new Error('short read'); }
+    else w = new Uint8Array(new FileReaderSync().readAsArrayBuffer(b.F.slice(b.o, end)));
+    bzReads++; bzReadMs += performance.now() - tr0; bzReadBytes += w.length;
+    if (w.length < f.bzS) throw new Error('short read');
+    st.end = b.o + w.length;
+    d = w.length === f.bzS ? w : w.slice(0, f.bzS);
+    const a = w.length > f.bzS ? bzIdx.get(b.F) : null;
+    if (a) {
+      if (a.sorted === false) { a.sort((x, y) => x.o - y.o); a.sorted = true; }
+      let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m].o <= b.o) lo = m + 1; else hi = m; }
+      for (let i = lo; i < a.length && a[i].o + a[i].s <= st.end; i++) {
+        const e = a[i], g = e.f;
+        if (!g.bz || g.bz.F !== b.F || g.bz.o !== e.o || g.bzS !== e.s) continue;
+        const ds = Object.getOwnPropertyDescriptor(g, 'data'); if (!ds || 'value' in ds) continue;
+        Object.defineProperty(g, 'data', { configurable: true, enumerable: true, writable: true, value: w.slice(e.o - b.o, e.o - b.o + e.s) });
+        bzIns++;
+      }
+    }
+  }
   catch (e) { post('[host] package file could not be read back from disk storage: ' + ((e && e.message) || e) + '\n', 2); d = new Uint8Array(f.bzS); }
   Object.defineProperty(f, 'data', { configurable: true, enumerable: true, writable: true, value: d });
   bzIns++;
@@ -466,7 +581,7 @@ function bzSweep() {
 // message handler and the fetch half can never happen here -- the host does fetch+gunzip on
 // its thread and hands the plain tar bytes over a SAB; the guest parses them with this,
 // rather than a second copy of the parser.
-function installTar(buf, prefix, onPath, back) {
+function installTar(buf, prefix, onPath, back, rec, view) {
   // ustar, plus the long-path forms GNU tar and pax writers use for paths over 100 bytes:
   // GNU 'L'/'K' (the next entry's name / link target in this entry's data) and pax 'x'
   // (path=, linkpath=, size= records for the next entry). Before this, a long path was cut
@@ -509,14 +624,17 @@ function installTar(buf, prefix, onPath, back) {
     if (longName !== null) { name = longName; longName = null; }
     if (longLink !== null) { link = longLink; longLink = null; }
     if (paxSize >= 0) { size = paxSize; paxSize = -1; }
-    if (type === '0' || type === '\0' || type === '7') { const fp = norm(prefix + '/' + name, '/'); if (back && size >= BZ_MIN_FILE) { addFile(fp, buf.subarray(off, off + size), 0o100000 | (tmode & 0o7777)); const nf = files.get(fp); nf.pkg = 1; nf.bz = { F: back, o: off }; bzOut(nf); }
+    if (type === '0' || type === '\0' || type === '7') { const fp = norm(prefix + '/' + name, '/'); if (view && size >= BZ_MIN_FILE) { addFile(fp, buf.subarray(off, off + size), 0o100000 | (tmode & 0o7777)); const nf = files.get(fp); nf.pkg = 1; nf.bzT = nf.mtimeMs; }
       else { addFile(fp, buf.slice(off, off + size), 0o100000 | (tmode & 0o7777)); files.get(fp).pkg = 1; }
+      if (rec) rec.push(['f', fp, off, size, 0o100000 | (tmode & 0o7777)]);
       if (onPath) onPath(fp); }
-    else if (type === '5') mkdirp(norm(prefix + '/' + name, '/'));
+    else if (type === '5') { mkdirp(norm(prefix + '/' + name, '/')); if (rec) rec.push(['d', norm(prefix + '/' + name, '/')]); }
     else if (type === '2') {
       const lp = norm(prefix + '/' + name, '/');
       if (!files.has(lp) && !dirs.has(lp)) { addFile(lp, new Uint8Array(0), 0o120777); files.get(lp).sym = link; }
+      if (rec) rec.push(['s', lp, link]);
     } else if (type === '1') {
+      if (rec) rec.bad = true;   // a hard link: not worth replaying, this bundle is unpacked each time
       const fp = norm(prefix + '/' + name, '/'), src = files.get(norm(prefix + '/' + link, '/'));
       if (src && src.data) { addFile(fp, src.data.slice(), src.mode); if (onPath) onPath(fp); }
     }
@@ -3513,7 +3631,7 @@ pristine ${pristineSnap.size} ${MB(pb)}
 spares ${sn} ${MB(sb)}
 recycled ${rn} ${MB(recycleBytes)}
 procs ${procs.size} ${MB(pm)}
-disk_tars ${bzTars} file_ins ${bzIns} outs ${bzOuts}
+disk_tars ${bzTars} replays ${tarReplays} file_ins ${bzIns} outs ${bzOuts} reads ${bzReads} ${bzReadMs.toFixed(0)}ms ${MB(bzReadBytes)}
 dead_mems ${deadMems.length} kept ${deadMemKept} reused ${deadMemReused} lost ${deadMemLost} nudges ${gcNudges}
 `;
 }
@@ -3866,9 +3984,34 @@ function walifyModule(bytes) {
     return WebAssembly.validate(out) ? out : bytes;             // never hand the guest a broken module
   } catch (_) { return bytes; }
 }
+// DEBUG SECTIONS ARE DROPPED BEFORE COMPILE (2026-12-12). The engine keeps a module's bytes for as
+// long as the module lives, custom sections included: a farm Python built with debug info is
+// 29.1 MB of which 20.7 MB is .debug_* that nothing here reads. Custom sections carry no
+// meaning for execution; name (trap stack traces), dylink.0, wali.abi and the rest are kept.
+function stripDebug(bytes) {
+  try {
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (b.length < 8 || b[0] !== 0 || b[1] !== 0x61 || b[2] !== 0x73 || b[3] !== 0x6d) return bytes;
+    const keep = []; let p = 8, cut = 0, from = 0;
+    while (p < b.length) {
+      const s0 = p, id = b[p++]; let len = 0, sh = 0, x;
+      do { x = b[p++]; len += (x & 0x7f) * 2 ** sh; sh += 7; } while (x & 0x80);
+      const end = p + len; if (end > b.length) return bytes;
+      if (id === 0) { let q = p, nl = 0; sh = 0; do { x = b[q++]; nl += (x & 0x7f) * 2 ** sh; sh += 7; } while (x & 0x80);
+        if (nl >= 6 && nl < 64 && b[q] === 0x2e && b[q + 1] === 0x64 && b[q + 2] === 0x65 && b[q + 3] === 0x62 && b[q + 4] === 0x75 && b[q + 5] === 0x67) {   // ".debug"
+          if (s0 > from) keep.push([from, s0]); from = end; cut += end - s0; } }
+      p = end;
+    }
+    if (cut < 65536) return bytes;
+    if (b.length > from) keep.push([from, b.length]);
+    const out = new Uint8Array(b.length - cut); let o = 0;
+    for (const [a, e] of keep) { out.set(b.subarray(a, e), o); o += e - a; }
+    return out;
+  } catch (_) { return bytes; }
+}
 // Compile a guest module and record what the process workers need from its bytes.
 function compileGuest(key, bytes) {
-  const b = walifyModule(bytes);
+  const b = walifyModule(stripDebug(bytes));
   // INPROC (no SharedArrayBuffer: every process on this thread) runs the loop-checked copy;
   // the worker engine the module as built
   modCache.set(key, new WebAssembly.Module((INPROC && irqSafe(b)) || b));
@@ -4171,9 +4314,14 @@ function hybRemember(key, b) {
   if (n > HYB_BYTES_MAX) return;
   hybBytes.set(key, b); hybBytesTotal += n;
   // held for a second run that may never come (git + python: 15.6 MB): to disk, read back in hybBuild
-  diskBacking(b instanceof Uint8Array ? b : new Uint8Array(b)).then((F) => {
-    if (F && hybBytes.get(key) === b) { hybBytes.set(key, { F, byteLength: 0 }); hybBytesTotal -= n; }
-  }, () => {});
+  const toDisk = () => {
+    if (hybBytes.get(key) !== b) return;
+    if (Date.now() - lastStartAt < DISK_QUIET_MS) { setTimeout(toDisk, 2000); return; }   // not while programs are starting
+    diskBacking(b instanceof Uint8Array ? b : new Uint8Array(b)).then((F) => {
+      if (F && hybBytes.get(key) === b) { hybBytes.set(key, { F, byteLength: 0 }); hybBytesTotal -= n; }
+    }, () => {});
+  };
+  setTimeout(toDisk, 2000);
   for (const [k, v] of hybBytes) { if (hybBytesTotal <= HYB_BYTES_MAX) break; hybBytes.delete(k); hybBytesTotal -= (v.byteLength || v.length || 0); }
   if ((hybRunN.get(key) || 0) >= 2) hybBuild(key);
 }

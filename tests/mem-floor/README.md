@@ -12,3 +12,4 @@ Paths to the rig helper and the served assets at the top of floor.mjs are this P
 Bodies: b3 20 live processes, b4 360-command loop, b5 shell+git+python then idle, b6 output check.
 b7 is b4 plus the kernel's own /proc/walios-mem line after the loop (dead_mems kept/reused/lost).
 b10 is b5 with the kernel's /proc/walios-mem line after the run; b11 imports Python modules and checksums package files (compare two kernels).
+b15 two kernels in a row, package file checksums (the second reuses the stored bundles); b19 timings of Python starts and a full package-tree read, with the kernel's disk read counters; b20 RAM of a first and a second kernel on the light script. floor.mjs serves Last-Modified so the stored-bundle index can be used.
