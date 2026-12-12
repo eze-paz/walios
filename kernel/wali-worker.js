@@ -415,8 +415,31 @@ async function diskBacking(u8) {
       await w.write(u8); await w.close(); F = await get(); };
     if (navigator.locks && navigator.locks.request) await navigator.locks.request('walios-pkgtar-' + name, put); else await put();
   }
-  if (F) bzTars++;
+  if (F) { bzTars++; diskHold(name); if (!diskSwept) { diskSwept = true; diskSweep(dir).catch(() => {}); } }
   return F;
+}
+// Old bundles: a kernel holds a shared Web Lock on each stored file it uses, for as long as it
+// lives. A stored file older than DISK_KEEP_MS whose lock can be taken exclusively is used by
+// no kernel and is removed (once per kernel, in the background).
+const DISK_KEEP_MS = 7 * 86400 * 1000;
+let diskSwept = false; const diskHeld = new Set();
+function diskHold(name) {
+  if (diskHeld.has(name) || !navigator.locks || !navigator.locks.request) return;
+  diskHeld.add(name);
+  try { navigator.locks.request('walios-pkgtar-use-' + name, { mode: 'shared' }, () => new Promise(() => {})).catch(() => {}); } catch (_) {}
+}
+async function diskSweep(dir) {
+  if (!navigator.locks || !navigator.locks.request || !dir.entries) return;
+  const now = Date.now(), old = [];
+  for await (const [name, h] of dir.entries()) {
+    if (h.kind !== 'file' || diskHeld.has(name)) continue;
+    try { if (now - (await h.getFile()).lastModified > DISK_KEEP_MS) old.push(name); } catch (_) {}
+  }
+  for (const name of old) {
+    await navigator.locks.request('walios-pkgtar-use-' + name, { mode: 'exclusive', ifAvailable: true }, async (lock) => {
+      if (lock && !diskHeld.has(name)) { try { await dir.removeEntry(name); } catch (_) {} }
+    });
+  }
 }
 const BZ_DATA = { configurable: true, enumerable: true,
   get() { return bzIn(this); },
