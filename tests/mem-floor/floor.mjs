@@ -1,5 +1,5 @@
 // floors: what each piece of a walios tab costs (plain headless chrome, OS private bytes of the tab process)
-import { spawn } from 'node:child_process'; import { pathToFileURL, fileURLToPath } from 'node:url'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
+import { spawn } from 'node:child_process'; import { pathToFileURL } from 'node:url'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
 process.env.RIG_SERVER_DIR = 'C:/w/pool-tools/srv';
 const { startRig } = await import(pathToFileURL('C:/w/sp-mem/tests/walios/_rig-img.mjs').href);
 const KDIR = process.argv[2], OUT = process.argv[3], BODY = fs.readFileSync(process.argv[4], 'utf8');
@@ -20,6 +20,7 @@ const route = (rel, req, res, h) => { let f = null;
   if (rel.startsWith('walios/')) f = path.join(PROD, rel.slice(7).split('?')[0]);
   const km = /^k\/[A-Za-z0-9_-]+\/(.+)$/.exec(rel.split('?')[0]);
   if (km && !/^(wali-worker|wali-proc-worker|opfs-worker|wisp-worker)\.js$/.test(km[1])) f = path.join(PROD, km[1]);
+  if (f && process.env.BUSYBOX_FILE && /busybox\.wasm$/.test(f)) f = process.env.BUSYBOX_FILE;
   if (!f || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return false;
   res.writeHead(200, { ...h, 'last-modified': fs.statSync(f).mtime.toUTCString(), 'content-type': /\.js$/.test(f) ? 'text/javascript' : /\.wasm$/.test(f) ? 'application/wasm' : 'application/octet-stream' });
   fs.createReadStream(f).pipe(res); return true; };
@@ -28,7 +29,7 @@ const exe = process.env.BROWSER_EXE;
 const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'nodt-'));
 const ch = spawn(exe, ['--headless=new', `--user-data-dir=${ud}`, '--no-first-run', '--no-proxy-server', '--no-sandbox', '--disable-background-networking', '--disable-extensions', ...(process.env.JSFLAGS ? ['--js-flags=' + process.env.JSFLAGS] : []), rig.base + '/auto.html'], { stdio: 'ignore' });
 const tag = path.basename(ud); const vqf = OUT + '.vq.jsonl'; try { fs.unlinkSync(vqf); } catch (_) {}
-const vq = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fileURLToPath(new URL('./vq3.ps1', import.meta.url)), '-Tag', tag, '-EveryMs', '700', '-Out', vqf], { stdio: 'ignore', windowsHide: true });
+const vq = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:/Users/aezequiel/AppData/Local/Temp/claude/s/115876702363/scratchpad/mem/vq3.ps1', '-Tag', tag, '-EveryMs', '700', '-Out', vqf], { stdio: 'ignore', windowsHide: true });
 const t0 = Date.now(); const marks = [];
 try {
   for (;;) { if (Date.now() - t0 > +(process.env.CAP || 170000)) { console.log('CAP'); break; }

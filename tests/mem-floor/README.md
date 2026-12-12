@@ -13,3 +13,4 @@ Bodies: b3 20 live processes, b4 360-command loop, b5 shell+git+python then idle
 b7 is b4 plus the kernel's own /proc/walios-mem line after the loop (dead_mems kept/reused/lost).
 b10 is b5 with the kernel's /proc/walios-mem line after the run; b11 imports Python modules and checksums package files (compare two kernels).
 b15 two kernels in a row, package file checksums (the second reuses the stored bundles); b19 timings of Python starts and a full package-tree read, with the kernel's disk read counters; b20 RAM of a first and a second kernel on the light script. floor.mjs serves Last-Modified so the stored-bundle index can be used.
+prof.mjs <kernel dir> p1.js: allocation profile of the kernel worker (sampling heap profiler over CDP, collected objects included) during a 600-process loop. b21 per-command timings (BUSYBOX_FILE picks the busybox build); b24 git + python run several times, RAM after.

@@ -4355,6 +4355,7 @@ function irqPrepare(key, bytes) {
     irqHelper.postMessage({ id, b: copy }, [copy.buffer]);
   } catch (_) { irqPending.delete(key); }
 }
+const planMeta = new WeakMap();   // WebAssembly.Module -> { sigs, names, sigv, parms, table, split } (_workerPlan)
 const modIrq = new Map();   // key -> the loop-checked module the in-process lane runs (HYBRID)
 // ONE COMPILED COPY (2026-12-12). A program run twice had two modules alive for good: the one as
 // built (worker engine) and the loop-checked one (in-process lane), each with its bytes and its
@@ -6711,7 +6712,7 @@ class Process {
     this.inst = null; this.sharedMem = null; this.memory = DEAD_MEM; this.membuf = null; this.u8 = null; this.dv = null; this.refresh();
   }
   retire() {
-    if ((++retireN & 15) === 0) gcNudge();
+    if ((++retireN & 7) === 0) gcNudge();   // 8, not 16: with less garbage per process start V8 collects less often by itself
     this._cpuFold();
     if (this.ppid && this.ppid !== this.pid) { const c = procCpu(this); exitRu.set(this.pid, { u: c.u + (this.cu || 0), s: c.s + (this.cs || 0) }); }
     this._inprocRelease();
@@ -9325,7 +9326,24 @@ class Process {
     }
   }
 
-  makeImports(mod) {
+  // A PROCESS'S SYSCALL TABLE IS BUILT AS IT IS USED (2026-12-12). Every process start made two
+  // closures per syscall its program imports (busybox: 350 of them, 45 KB a start) of which a
+  // command calls about twenty; the in-process lane then replaced them all with its own. Now a
+  // worker process's handler is made at its first call (_serveLoop) and the in-process lane
+  // asks for none (lazySys).
+  _sysHandler(sysname) {
+    const S = this;
+    const map = (a2) => a2.map(x => typeof x === 'bigint' && sysname !== 'mmap' ? i64arg(x) : x);
+    return (...a2) => {
+      S.syscalls++; syscallTotal++;
+      S.pollTimers();
+      if (S.shmAt.size) S.syncShm();
+      S.sigDelivered = false;
+      const dv = S.predeliver(); if (dv !== null) return dv;
+      return S.sys(sysname, map(a2));
+    };
+  }
+  makeImports(mod, lazySys) {
     const wali = {}; const extra = {};
     const S = this;
     const MM = modMeta(mod), needWasi = MM.needWasi;
@@ -9431,19 +9449,10 @@ class Process {
       // -- wali-proc-worker.js stackHop, or _makeInProcImports -- never by the kernel.
       else if (name === '__stackhop') wali[name] = () => { throw new Error('[host] wali.__stackhop reached the kernel'); };
       else if (name.startsWith('SYS_')) {
-        const sysname = name.slice(4);
-        const map = (a2) => a2.map(x => typeof x === 'bigint' && sysname !== 'mmap' ? i64arg(x) : x);
         // fork never reaches here: the worker unwinds it locally (Asyncify) and asks for a
         // pid through the FORKED handshake. BLOCKING names are dispatched to sysAsync by the
         // serve loop before the handler table is consulted.
-        wali[name] = (...a2) => {
-          S.syscalls++; syscallTotal++;
-          S.pollTimers();
-          if (S.shmAt.size) S.syncShm();
-          S.sigDelivered = false;
-          const dv = S.predeliver(); if (dv !== null) return dv;
-          return S.sys(sysname, map(a2));
-        };
+        if (!lazySys) wali[name] = this._sysHandler(name.slice(4));
       } else wali[name] = (...a2) => {
         // Loud by design: this was `() => 0n`, which silently reports success for a
         // host call that never happened. Nothing legitimately lands here today --
@@ -9665,9 +9674,11 @@ class Process {
   // qjs, rustc) is handed one created here, and a wasi `thread-spawn` starts another
   // worker on the same memory (threadSpawn) served by the same loop. This used to be a
   // second, WASI-only proxy (runProxied) with its own worker source and SAB layout.
-  _workerPlan(mod) {
+  _workerPlan(mod) {   // (planMeta: the part that depends on the module alone)
     const sigs = modSigs.get(this.modKey);
     if (!sigs) return null;
+    let PM = planMeta.get(mod);
+    if (PM && PM.sigs === sigs) return this._workerPlanFrom(mod, PM);
     const fns = WebAssembly.Module.imports(mod).filter((i) => i.kind === 'function');
     const names = fns.map((i) => i.module + '.' + i.name);
     names.push('@.dlbytes');                     // kernel-only op, not a wasm import
@@ -9679,14 +9690,20 @@ class Process {
     // "Cannot mix BigInt and other types" before the guest printed anything.
     const sigv = names.map((n) => ((sigs.get(n) || {}).retI64 ? 1 : 0));
     const parms = names.map((n) => (sigs.get(n) || {}).params || []);
-    const imp = this.makeImports(mod);           // the handler table: exactly what an in-process instance got
-    const handlers = names.map((n) => { const dot = n.indexOf('.'); const bag = imp[n.slice(0, dot)]; return bag ? bag[n.slice(dot + 1)] : null; });
-    const memory = (imp.env && imp.env.memory instanceof WebAssembly.Memory) ? imp.env.memory : null;   // imported shared memory
     // A signal handler is a function-table index the worker calls (callGuest). Without
     // the table export there is nothing to call: predeliverAsync must take the default
     // action instead of asking the worker to run a handler it cannot reach.
     const table = WebAssembly.Module.exports(mod).some((e) => e.name === '__indirect_function_table' && e.kind === 'table');
-    return { names, sigv, parms, handlers, memory, table };
+    PM = { sigs, names, sigv, parms, table, split: names.map((n) => { const dot = n.indexOf('.'); return [n.slice(0, dot), n.slice(dot + 1)]; }) };
+    planMeta.set(mod, PM);
+    return this._workerPlanFrom(mod, PM);
+  }
+  _workerPlanFrom(mod, PM) {
+    const imp = this.makeImports(mod, true);     // the handler table: exactly what an in-process instance got (syscalls: at first call)
+    const sp = PM.split, handlers = new Array(sp.length);
+    for (let i = 0; i < sp.length; i++) { const bag = imp[sp[i][0]]; handlers[i] = (bag && bag[sp[i][1]]) || null; }
+    const memory = (imp.env && imp.env.memory instanceof WebAssembly.Memory) ? imp.env.memory : null;   // imported shared memory
+    return { names: PM.names, sigv: PM.sigv, parms: PM.parms, handlers, memory, table: PM.table };
   }
 
   // [oom-lab] Proc-worker creation + init handshake, factored out verbatim from
@@ -10098,7 +10115,7 @@ class Process {
           v = await pr;
           this.curTid = tid;    // another thread's syscall may have been served meanwhile (inChild/fds key on it)
         } else {
-          const h = handlers[idx];
+          const h = handlers[idx] || (nm.startsWith('wali.SYS_') ? (handlers[idx] = this._sysHandler(nm.slice(9))) : null);
           if (!h) throw new Error('no handler for ' + nm);
           const tk = performance.now();
           try { v = h(...args); } finally { const dk = performance.now() - tk; kBusyMs += dk; this.sysMs = (this.sysMs || 0) + dk; }
@@ -10442,30 +10459,11 @@ class Process {
     // made through these imports, and its own instance is the one ffi/stackhop work on.
     const tid = thr ? thr.tid : 0, I = () => (thr ? thr.inst : S.inst);
     const who = () => { if ((S._threads && S._threads.length) || (S._ithreads && S._ithreads.size)) S.curTid = tid; };
-    const imp = this.makeImports(mod);           // the handler table, exactly what a worker-proxied instance gets
+    const imp = this.makeImports(mod, true);     // the handler table, exactly what a worker-proxied instance gets (syscalls: below)
     const wali = imp.wali;
     if (imp.walijit) imp.walijit = walijitImports(I, () => S.memory, (t) => post(t, 2));   // per instance: thr's own table
     const asyncifyCap = modMeta(mod).asyncify;
-    for (const im of modMeta(mod).imports) {
-      if (im.module !== 'wali' || !im.name.startsWith('SYS_')) continue;
-      const name = im.name, sysname = name.slice(4);
-      if (sysname === 'fork' && thr) { wali[name] = () => BigInt(-38); continue; }   // ENOSYS (see _threadSpawnInProc)
-      if (sysname === 'fork' && asyncifyCap) {
-        // Asyncify fork, as wali-proc-worker.js does it locally: unwind the guest's stack
-        // into a buffer at the end of linear memory; _driveInProc builds the child from it.
-        // Plain (not Suspending): the unwind must return to the guest synchronously.
-        wali[name] = () => {
-          if (S.forkState === 'rewinding') { S.inst.exports.asyncify_stop_rewind(); S.forkState = 'none'; return S.forkRet; }
-          if (!S.asyncifyBuf) { S.refresh(); const old = S.memory.buffer.byteLength; S.memory.grow(INPROC_ASYNC_PAGES); S.asyncifyBuf = old; S.refresh(); }
-          const d = new DataView(S.memory.buffer);
-          d.setUint32(S.asyncifyBuf, S.asyncifyBuf + 8, true);
-          d.setUint32(S.asyncifyBuf + 4, S.asyncifyBuf + INPROC_ASYNC_PAGES * PAGE, true);
-          S.inst.exports.asyncify_start_unwind(S.asyncifyBuf);
-          S.forkState = 'unwinding';
-          return 0n;
-        };
-        continue;
-      }
+    const mkEnter = (sysname) => {
       const map = (a2) => a2.map((x) => (typeof x === 'bigint' && sysname !== 'mmap') ? i64arg(x) : x);
       const special = sysname === 'execve' || sysname === 'posix_spawn';
       const blocking = BLOCKING.has(sysname);
@@ -10519,12 +10517,34 @@ class Process {
         if (STRACE) stracePost(`[strace ${S.pid}] ${sysname}(${map(a2).join(', ')}) = ${v}\n`, 2);
         return v;
       };
+      return enter; };
+    for (const im of modMeta(mod).imports) {
+      if (im.module !== 'wali' || !im.name.startsWith('SYS_')) continue;
+      const name = im.name, sysname = name.slice(4);
+      if (sysname === 'fork' && thr) { wali[name] = () => BigInt(-38); continue; }   // ENOSYS (see _threadSpawnInProc)
+      if (sysname === 'fork' && asyncifyCap) {
+        // Asyncify fork, as wali-proc-worker.js does it locally: unwind the guest's stack
+        // into a buffer at the end of linear memory; _driveInProc builds the child from it.
+        // Plain (not Suspending): the unwind must return to the guest synchronously.
+        wali[name] = () => {
+          if (S.forkState === 'rewinding') { S.inst.exports.asyncify_stop_rewind(); S.forkState = 'none'; return S.forkRet; }
+          if (!S.asyncifyBuf) { S.refresh(); const old = S.memory.buffer.byteLength; S.memory.grow(INPROC_ASYNC_PAGES); S.asyncifyBuf = old; S.refresh(); }
+          const d = new DataView(S.memory.buffer);
+          d.setUint32(S.asyncifyBuf, S.asyncifyBuf + 8, true);
+          d.setUint32(S.asyncifyBuf + 4, S.asyncifyBuf + INPROC_ASYNC_PAGES * PAGE, true);
+          S.inst.exports.asyncify_start_unwind(S.asyncifyBuf);
+          S.forkState = 'unwinding';
+          return 0n;
+        };
+        continue;
+      }
+      let enterF = null;
       // CPU accounting (see procCpu): the guest ran from its last return (_cpuMark) until now;
       // a syscall answered synchronously is kernel time; the guest runs again from the return.
       wali[name] = new WebAssembly.Suspending((...a2) => {
         const t0 = performance.now();
         if (S._cpuMark) { S.cpuMs = (S.cpuMs || 0) + Math.max(0, t0 - S._cpuMark); S._cpuMark = 0; }
-        const v = enter(...a2);
+        const v = (enterF || (enterF = mkEnter(sysname)))(...a2);
         if (v && typeof v.then === 'function') return v.then((x) => { S._cpuMark = performance.now(); return x; });
         const t1 = performance.now(); S.sysMs = (S.sysMs || 0) + (t1 - t0); S._cpuMark = t1;
         return v;
