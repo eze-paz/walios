@@ -19,14 +19,17 @@ docker run --rm $IMG bash -c 'ldd /opt/flang/host/bin/flang; cat /etc/os-release
 mkdir -p fl/bin fl/lib fl/include
 for l in $(docker run --rm $IMG bash -c "ldd /opt/flang/host/bin/flang | grep -o '/[^ ]*'"); do docker cp -L "$id:$l" fl/lib/ ; done
 docker rm "$id" >/dev/null
-cp flang0/host/bin/flang fl/bin/flang.real && cp -r flang0/host/include/flang fl/include/
-cat > fl/bin/flang <<'EOF'
+cp flang0/host/bin/flang fl/bin/flang && cp -r flang0/host/include/flang fl/include/
+# The compiler was built on a newer glibc than the build machine may have: it gets its own loader
+# and libraries. (Not a wrapper around the loader: the driver reads /proc/self/exe for its
+# name and install directory, and under the loader it started as clang.) The loader path is
+# absolute, so relocate.sh runs again after unpacking elsewhere.
+cat > fl/relocate.sh <<'EOF'
 #!/bin/sh
-# the compiler was built on a newer glibc than the build machine may have: run it through its own loader
-D=$(cd "$(dirname "$0")/.." && pwd)
-exec "$D/lib/ld-linux-x86-64.so.2" --argv0 "$D/bin/flang" --library-path "$D/lib" "$D/bin/flang.real" -fintrinsic-modules-path "$D/include/flang" "$@"
+D=$(cd "$(dirname "$0")" && pwd)
+patchelf --set-interpreter "$D/lib/ld-linux-x86-64.so.2" --set-rpath '$ORIGIN/../lib' "$D/bin/flang"
 EOF
-chmod +x fl/bin/flang fl/bin/flang.real; ls -la fl/lib fl/bin
+chmod +x fl/bin/flang fl/relocate.sh && sh fl/relocate.sh; ls -la fl/lib fl/bin
 F=$W/fl/bin/flang; $F --version || { echo "compiler does not run here"; exit 1; }
 
 step "toolchain"
