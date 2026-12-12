@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""wali-fixsig [--missing] <linked.wasm> [out.wasm]
+
+Fortran (and old C) code calls one routine with different argument lists: a CHARACTER argument
+adds a hidden length at the end of the list, and code written without interfaces leaves it out
+or adds it as it likes. On Linux that just works (the extra arguments are ignored). In wasm a
+call must match the function's type exactly, so the linker points every mismatched caller at a
+stub "signature_mismatch:<name>" that traps.
+
+This rewrites each such stub into a real forwarder: the arguments both sides have are passed
+on, missing ones are zero, extra ones are dropped; the same for the result. Needs the name
+section (run it before stripping). Prints what it changed.
+"""
+import sys
+
+
+def uleb(b, p):
+    r = s = 0
+    while True:
+        x = b[p]; p += 1
+        r |= (x & 0x7F) << s; s += 7
+        if x < 0x80:
+            return r, p
+
+
+def enc(n):
+    o = bytearray()
+    while True:
+        x = n & 0x7F; n >>= 7
+        if n:
+            o.append(x | 0x80)
+        else:
+            o.append(x); return bytes(o)
+
+
+def name_at(b, p):
+    n, p = uleb(b, p)
+    return b[p:p + n].decode("utf8", "replace"), p + n
+
+
+def limits(b, p):
+    f = b[p]; p += 1
+    _, p = uleb(b, p)
+    if f & 1:
+        _, p = uleb(b, p)
+    return p
+
+
+ZERO = {0x7F: b"\x41\x00", 0x7E: b"\x42\x00", 0x7D: b"\x43" + bytes(4), 0x7C: b"\x44" + bytes(8)}
+
+
+def conv(have, want):
+    """bytes that turn a value of type `have` on the stack into `want` (None: no sane conversion)"""
+    if have == want:
+        return b""
+    if have == 0x7F and want == 0x7E:
+        return b"\xAC"          # i64.extend_i32_s
+    if have == 0x7E and want == 0x7F:
+        return b"\xA7"          # i32.wrap_i64
+    return None
+
+
+def main():
+    # --missing <wasm>: names of mismatched routines whose real body the linker threw away (its
+    # only callers were the mismatched ones) -- link again keeping those (--export-if-defined)
+    missing = sys.argv[1] == "--missing"
+    if missing:
+        del sys.argv[1]
+    src = sys.argv[1]; dst = sys.argv[2] if len(sys.argv) > 2 else src
+    b = open(src, "rb").read()
+    assert b[:4] == b"\0asm", "not a wasm file"
+    secs = []; p = 8
+    while p < len(b):
+        sid = b[p]; n, q = uleb(b, p + 1)
+        secs.append([sid, b[q:q + n]]); p = q + n
+
+    types = []; imp_types = []; fn_types = []; names = {}; code_i = None
+    for i, (sid, d) in enumerate(secs):
+        if sid == 1:
+            n, p = uleb(d, 0)
+            for _ in range(n):
+                form = d[p]; p += 1
+                if form != 0x60:           # rec groups / gc types: not produced by this toolchain
+                    print("wali-fixsig: unknown type form, nothing done"); return 0
+                np_, p = uleb(d, p); ps = list(d[p:p + np_]); p += np_
+                nr, p = uleb(d, p); rs = list(d[p:p + nr]); p += nr
+                types.append((ps, rs))
+        elif sid == 2:
+            n, p = uleb(d, 0)
+            for _ in range(n):
+                _, p = name_at(d, p); _, p = name_at(d, p)
+                k = d[p]; p += 1
+                if k == 0:
+                    t, p = uleb(d, p); imp_types.append(t)
+                elif k == 1:
+                    p += 1; p = limits(d, p)
+                elif k == 2:
+                    p = limits(d, p)
+                elif k == 3:
+                    p += 2
+                elif k == 4:
+                    p += 1; _, p = uleb(d, p)
+        elif sid == 3:
+            n, p = uleb(d, 0)
+            for _ in range(n):
+                t, p = uleb(d, p); fn_types.append(t)
+        elif sid == 10:
+            code_i = i
+        elif sid == 0:
+            nm, p = name_at(d, 0)
+            if nm == "name":
+                while p < len(d):
+                    sub = d[p]; n, p = uleb(d, p + 1); e = p + n
+                    if sub == 1:
+                        c, p = uleb(d, p)
+                        for _ in range(c):
+                            idx, p = uleb(d, p); s, p = name_at(d, p); names[idx] = s
+                    p = e
+    if code_i is None or not names:
+        print("wali-fixsig: no code or no names, nothing done"); return 0
+
+    nimp = len(imp_types)
+    sig = lambda idx: types[imp_types[idx] if idx < nimp else fn_types[idx - nimp]]
+    PRE = "signature_mismatch:"
+    stubs = {i: s[len(PRE):] for i, s in names.items() if s.startswith(PRE) and i >= nimp}
+    if not stubs:
+        return 0
+    real = {}
+    for i, s in names.items():
+        if not s.startswith(PRE):
+            real.setdefault(s, i)
+
+    if missing:
+        print("\n".join(sorted(set(v for v in stubs.values() if v not in real)))); return 0
+
+    d = secs[code_i][1]
+    n, p = uleb(d, 0)
+    out = bytearray(enc(n)); done = 0
+    for k in range(n):
+        size, q = uleb(d, p); body = d[q:q + size]; p = q + size
+        idx = nimp + k
+        tgt = real.get(stubs.get(idx, None)) if idx in stubs else None
+        if tgt is not None:
+            (sp, sr), (tp, tr) = sig(idx), sig(tgt)
+            code = bytearray(b"\x00")                    # no locals
+            ok = True
+            for j, want in enumerate(tp):
+                c = conv(sp[j], want) if j < len(sp) else None
+                if c is not None:
+                    code += b"\x20" + enc(j) + c           # local.get j (+ widen/narrow)
+                elif want in ZERO:
+                    code += ZERO[want]
+                else:
+                    ok = False
+            code += b"\x10" + enc(tgt)                     # call the real function
+            if len(sr) > 1 or len(tr) > 1:
+                ok = False
+            elif tr and not sr:
+                code += b"\x1A"                            # drop
+            elif sr and not tr:
+                ok = ok and sr[0] in ZERO
+                code += ZERO.get(sr[0], b"")
+            elif sr and tr:
+                c = conv(tr[0], sr[0])
+                if c is None:
+                    ok = ok and sr[0] in ZERO
+                    code += b"\x1A" + ZERO.get(sr[0], b"")
+                else:
+                    code += c
+            code += b"\x0B"
+            if ok:
+                body = bytes(code); done += 1
+                print("wali-fixsig: %s: caller %d args -> real %d args" % (stubs[idx], len(sp), len(tp)))
+        out += enc(len(body)) + body
+    secs[code_i][1] = bytes(out)
+
+    res = bytearray(b[:8])
+    for sid, dd in secs:
+        res.append(sid); res += enc(len(dd)); res += dd
+    open(dst, "wb").write(res)
+    print("wali-fixsig: %d of %d mismatched calls forwarded" % (done, len(stubs)))
+    return 0
+
+
+sys.exit(main())

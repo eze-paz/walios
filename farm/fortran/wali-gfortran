@@ -78,4 +78,4 @@ if [ ${#srcs[@]} -gt 0 ]; then
     objs+=("$o")
   done
 fi
-"$LINKER" ${verbose:+-v} "${objs[@]}" "${link[@]}" ${out:+-o "$out"} "$RT" -lm
+"$(dirname "$FLANG")/wali-fclink" "$LINKER" ${verbose:+-v} "${objs[@]}" "${link[@]}" ${out:+-o "$out"} "$RT" -lm

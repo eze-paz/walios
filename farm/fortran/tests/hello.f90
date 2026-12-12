@@ -27,4 +27,9 @@ program hello
   print '(A,ES12.5)', 'matmul trace ', sum(matmul(reshape(x(1:9), [3, 3]), reshape(y(1:9), [3, 3])))
   call cmnset(41.0d0)
   print '(A,F8.3)', 'common block ', cmnget()
+  block
+    integer(8) :: big
+    big = 5000000000_8
+    print *, 'int8', big, huge(big)
+  end block
 end program

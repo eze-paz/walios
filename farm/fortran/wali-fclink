@@ -1,0 +1,14 @@
+#!/bin/bash
+# wali-fclink <link command...>: run a link, then make mismatched Fortran calls work
+# (see wali-fixsig). Links a second time when the linker dropped a routine that only
+# mismatched callers reach.
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+out=a.out; prev=
+for a in "$@"; do [ "$prev" = -o ] && out=$a; prev=$a; done
+"$@" || exit $?
+[ -f "$out" ] || exit 0
+head -c4 "$out" | grep -q asm || exit 0
+keep=()
+for n in $(python3 "$HERE/wali-fixsig" --missing "$out"); do keep+=("-Wl,--export-if-defined=$n"); done
+if [ ${#keep[@]} -gt 0 ]; then "$@" "${keep[@]}" 2>/dev/null || exit $?; fi
+python3 "$HERE/wali-fixsig" "$out" >&2

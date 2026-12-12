@@ -7,7 +7,8 @@ FC=$W/fl/bin/wali-gfortran; PRE=$W/pre; mkdir -p "$PRE"
 export FC F77=$FC F90=$FC
 
 step "wrapper"
-cp "$HERE/wali-gfortran" "$FC" && chmod +x "$FC" && $FC --version | head -2
+cp "$HERE/wali-gfortran" "$FC" && cp "$HERE/wali-fclink" "$HERE/wali-fixsig" "$W/fl/bin/" && chmod +x "$W"/fl/bin/wali-* && $FC --version | head -2
+"$W/fl/bin/flang" --target=wasm32-unknown-emscripten -S -emit-llvm hello.f90 -o - | grep -n "OutputInteger64\|OutputInteger32" | head -6
 $FC -O2 hello.f90 lin.f -o "$OUT/hello-wrap.wasm" 2>&1 | head -10; ls -la "$OUT/hello-wrap.wasm"
 
 step "reference BLAS + LAPACK"
@@ -43,6 +44,6 @@ tail -30 "$OUT/ipopt-configure.log"
 t0=$SECONDS; make -j4 > "$OUT/ipopt-make.log" 2>&1; echo "make rc $? in $((SECONDS - t0)) s"; grep -E 'error|Error' "$OUT/ipopt-make.log" | head -30; tail -5 "$OUT/ipopt-make.log"
 make install >> "$OUT/ipopt-make.log" 2>&1; echo "install rc $?"
 cp config.log "$OUT/ipopt-config.log" 2>/dev/null
-$CXX -O2 -I"$PRE/include/coin-or" examples/hs071_cpp/hs071_main.cpp examples/hs071_cpp/hs071_nlp.cpp \
-  -L"$PRE/lib" -lipopt -lcoinmumps -llapack -lblas "$W/fl/wasm/lib/libflang_rt.runtime.a" -lm -o "$OUT/hs071.wasm" 2>&1 | head -30
+"$W/fl/bin/wali-fclink" $CXX -O2 -I"$PRE/include/coin-or" examples/hs071_cpp/hs071_main.cpp examples/hs071_cpp/hs071_nlp.cpp \
+  -L"$PRE/lib" -lipopt -lcoinmumps -llapack -lblas "$W/fl/wasm/lib/libflang_rt.runtime.a" -lm -o "$OUT/hs071.wasm" 2>&1 | grep -v "neither Wasm object\|^>>>\|^$" | head -30
 ls -la "$OUT/hs071.wasm"; cd "$W"
