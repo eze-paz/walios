@@ -377,7 +377,8 @@ function relinkForThread(snap) {
       }
     }
     const waliProxy = new Proxy(waliBag || {}, { get: (t, n) => t[n] || (typeof n !== 'string' ? undefined
-                                : (() => { throw new Error('unresolved wali import from side module: ' + n); })) });
+                                : (typeof exp[n] === 'function' ? exp[n]   // a libc function the sysroot declares in "wali" (fenv): the main's own
+                                : (() => { throw new Error('unresolved wali import from side module: ' + n); }))) });
     sideInst = new WebAssembly.Instance(r.mod, { env, wali: waliProxy, 'GOT.mem': gotMem, 'GOT.func': gotFunc });
     for (const k in gotMem) { const e = sideInst.exports[k]; if (e && e.value !== undefined) gotMem[k].value = r.memBase + e.value; }
     let tlsBase = -1;
@@ -469,7 +470,8 @@ function dlopen1(pathPtr) {
       }
     }
     const waliProxy = new Proxy(waliBag || {}, { get: (t, n) => t[n] || (typeof n !== 'string' ? undefined
-                                : (() => { throw new Error('unresolved wali import from side module: ' + n); })) });
+                                : (typeof exp[n] === 'function' ? exp[n]   // a libc function the sysroot declares in "wali" (fenv): the main's own
+                                : (() => { throw new Error('unresolved wali import from side module: ' + n); }))) });
     ph = 'instantiate';
     sideInst = new WebAssembly.Instance(mod, { env, wali: waliProxy, 'GOT.mem': gotMem, 'GOT.func': gotFunc });
     // GOT back-fill BEFORE the relocs: __wasm_apply_data_relocs bakes GOT values into

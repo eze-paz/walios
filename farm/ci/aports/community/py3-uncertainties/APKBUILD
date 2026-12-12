@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-uncertainties
+pkgver=3.2.3
+pkgrel=0
+pkgdesc="Calculations with uncertainties"
+url="https://pypi.org/project/uncertainties/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/8f/5e/f1e1dd319e35e962a4e00b33150a8868b6329cc1d19fd533436ba5488f09/uncertainties-3.2.3-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/uncertainties-3.2.3-py3-none-any.whl
+}
+
+sha512sums="
+cdfc0cca44e2e11e517f75395c24c5c18a7e946dafa370a640d95bda9771261d54c665f7a6a1d5f19dc9d747c358fe8fe75a3cef4ba965f69ad94e7b33fd2cb7  uncertainties-3.2.3-py3-none-any.whl
+"

@@ -17,7 +17,11 @@ class Union(_CData): pass
 class Array(_CData): pass
 class _Pointer(_CData): pass
 class _SimpleCData(_CData): pass
-class CFuncPtr(_CData): pass
+class CFuncPtr(_CData):
+    # A function-pointer TYPE can be built and an address cast to it (scipy's
+    # LowLevelCallable machinery does both at import); calling one needs libffi.
+    def __call__(self, *a, **k): _unavail()
+_CFuncPtr = CFuncPtr   # the name it has in _ctypes; ctypes re-exports it
 class ArgumentError(Exception): pass
 class CField: pass
 
@@ -41,9 +45,41 @@ def _unavail(*a, **k):
     raise FFIUnavailableError("ctypes FFI is unavailable in walios (no libffi)")
 
 CDLL = PyDLL = WinDLL = OleDLL = _unavail
-cast = pointer = POINTER = byref = addressof = sizeof = alignment = resize = _unavail
+pointer = byref = addressof = resize = _unavail
+
+# sizeof/alignment of the scalar and pointer types are facts about the platform (wasm32, ILP32),
+# not FFI: sympy asks sizeof(c_long) at import for LONG_MAX. Structures still need _ctypes.
+_SIZES = dict(c_bool=1, c_char=1, c_byte=1, c_ubyte=1, c_int8=1, c_uint8=1,
+              c_short=2, c_ushort=2, c_int16=2, c_uint16=2,
+              c_int=4, c_uint=4, c_long=4, c_ulong=4, c_int32=4, c_uint32=4, c_wchar=4, c_float=4,
+              c_size_t=4, c_ssize_t=4, c_char_p=4, c_wchar_p=4, c_void_p=4, py_object=4,
+              c_longlong=8, c_ulonglong=8, c_int64=8, c_uint64=8, c_double=8, c_longdouble=16)
+def _sizeof(obj):
+    t = obj if isinstance(obj, type) else type(obj)
+    if issubclass(t, (_Pointer, CFuncPtr)): return 4
+    n = _SIZES.get(t.__name__) if issubclass(t, _SimpleCData) else None
+    if n is None: _unavail()
+    return n
+def sizeof(obj): return _sizeof(obj)
+def alignment(obj): return _sizeof(obj)
 create_string_buffer = create_unicode_buffer = memmove = memset = string_at = _unavail
-CFUNCTYPE = WINFUNCTYPE = PYFUNCTYPE = _unavail
+
+# Type construction and address casts carry no FFI: they work (inert objects).
+_pointer_types = {}
+def POINTER(t):
+    p = _pointer_types.get(t)
+    if p is None:
+        p = _pointer_types[t] = type("LP_" + getattr(t, "__name__", str(t)), (_Pointer,), {"_type_": t})
+    return p
+
+def CFUNCTYPE(restype, *argtypes, **kw):
+    return type("CFunctionType", (CFuncPtr,), {"_restype_": restype, "_argtypes_": argtypes, "_flags_": 1})
+WINFUNCTYPE = PYFUNCTYPE = CFUNCTYPE
+
+def cast(obj, typ):
+    o = typ()
+    o.value = obj if isinstance(obj, int) else getattr(obj, "value", None)
+    return o
 def get_errno(): return 0
 def set_errno(v): return 0
 def WinError(code=None, descr=None): return OSError(descr or "WinError (stub)")

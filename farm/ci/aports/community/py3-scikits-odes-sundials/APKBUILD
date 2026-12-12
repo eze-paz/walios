@@ -1,0 +1,29 @@
+# walios farm: scikits-odes' SUNDIALS bindings (CVODE, CVODES, IDA, IDAS), linked against the
+# farm's static SUNDIALS.
+pkgname=py3-scikits-odes-sundials
+pkgver=3.1.1
+pkgrel=0
+pkgdesc="SUNDIALS ODE/DAE solvers for Python (scikits-odes)"
+url="https://pypi.org/project/scikits-odes-sundials/"
+arch="all"
+license="custom"
+options="!check"
+depends="python3 py3-scikits-odes-core"
+makedepends="sundials-dev py3-gpep517 py3-setuptools py3-wheel py3-installer py3-cython py3-numpy-dev"
+source="https://files.pythonhosted.org/packages/bf/09/8ef75e31e08a00c15a091d7b5488bf89751fe2b9cd492edd6f4170c41c89/scikits_odes_sundials-3.1.1.tar.gz"
+
+build() {
+	# setup_build.py: $SUNDIALS_INST is the install prefix (headers + archives)
+	export SUNDIALS_INST="$OVERLAY/usr"
+	ls "$SUNDIALS_INST"/lib/libsundials_* >&2
+	gpep517 build-wheel --wheel-dir .dist --output-fd 3 3>&1 >&2
+}
+
+package() {
+	python3 -m installer -d "$pkgdir" .dist/*.whl
+	find "$pkgdir" -name tests -type d -prune -exec rm -rf {} +
+}
+
+sha512sums="
+8099d2e90e72d82dfed8013697dd2a2a24ff43db601f812bc7cf7d8da29e2d83aa22311ce70e253fc052d7eadda7051c6e2729c526dcd344ffc28e4d932b121f  scikits_odes_sundials-3.1.1.tar.gz
+"

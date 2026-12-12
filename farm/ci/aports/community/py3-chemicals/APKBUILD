@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-chemicals
+pkgver=1.5.2
+pkgrel=0
+pkgdesc="Chemical property data and correlations"
+url="https://pypi.org/project/chemicals/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3 py3-fluids py3-scipy"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/22/f5/59eea489c5faf02e651744057bb93d89aacf6c3c3f404abbc4217b7ceae1/chemicals-1.5.2-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/chemicals-1.5.2-py3-none-any.whl
+}
+
+sha512sums="
+b26197814bdf62cfce70619f99ccfeddb88d8c54a52c8db46d4d001dd5edd27123b646f866be3e769b04e3f04005fbcaca4a948cd2711b216a800242a6769826  chemicals-1.5.2-py3-none-any.whl
+"

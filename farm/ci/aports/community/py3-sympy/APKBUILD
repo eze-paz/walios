@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-sympy
+pkgver=1.14.0
+pkgrel=0
+pkgdesc="Symbolic mathematics"
+url="https://pypi.org/project/sympy/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3 py3-mpmath"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/sympy-1.14.0-py3-none-any.whl
+}
+
+sha512sums="
+321c86f735ef1ade14415c91010b7b050ae5c5a8b472a3aa03c832b4f5f552a1191c5d6fbf8b2c54efd31ce96d94ebcd1cb95abcd3a0142b535c9abd53074db2  sympy-1.14.0-py3-none-any.whl
+"

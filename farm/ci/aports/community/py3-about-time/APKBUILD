@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-about-time
+pkgver=4.2.1
+pkgrel=0
+pkgdesc="Timing helper (alive-progress)"
+url="https://pypi.org/project/about-time/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/fb/cd/7ee00d6aa023b1d0551da0da5fee3bc23c3eeea632fbfc5126d1fec52b7e/about_time-4.2.1-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/about_time-4.2.1-py3-none-any.whl
+}
+
+sha512sums="
+24f3c25991cf0fd544bb27784a37863e0c78b23d99ba74a85123701c3c7d48c22dcc9e896934a9b7be30094db4032617d5e4f02705c8e5aec908b02e50626c9b  about_time-4.2.1-py3-none-any.whl
+"

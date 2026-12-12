@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-autograd
+pkgver=1.9.1
+pkgrel=0
+pkgdesc="Automatic differentiation of numpy code"
+url="https://pypi.org/project/autograd/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/6e/ce/8c98e6604bb1ec9d03c8493c328185b69bb7533fe08f3640f0f3641bd9d1/autograd-1.9.1-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/autograd-1.9.1-py3-none-any.whl
+}
+
+sha512sums="
+52e7ddf0410c20aa5bdb2ec673f08d6feeb54d9d13b50285bd7923082471c2b406bbad0b8c5d1d324337f77879b8febae14a1fcaf53bd5c852cf37e7c121c1b0  autograd-1.9.1-py3-none-any.whl
+"

@@ -10,6 +10,11 @@
 export PIP_ROOT_USER_ACTION="${PIP_ROOT_USER_ACTION:-ignore}"
 [ -n "$PIP_CACHE_DIR" ] || export PIP_NO_CACHE_DIR=1
 if ! python3 -c 'import pip' >/dev/null 2>&1; then
+  # A pip-*.dist-info with no pip beside it (the numpy bundle mounts one when numpy or pandas is
+  # imported) makes ensurepip report pip as installed and install nothing: "No module named pip".
+  for d in $(python3 -c 'import sys; print(" ".join(p for p in sys.path if p))' 2>/dev/null); do
+    [ -d "$d/pip" ] || rm -rf "$d"/pip-*.dist-info 2>/dev/null
+  done
   python3 -m ensurepip --default-pip >/dev/null 2>&1 || {
     echo "pip: could not install pip (python3 -m ensurepip failed):" >&2
     python3 -m ensurepip --default-pip >&2

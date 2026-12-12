@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-lmfit
+pkgver=1.3.4
+pkgrel=0
+pkgdesc="Non-linear least-squares fitting"
+url="https://pypi.org/project/lmfit/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3 py3-asteval py3-uncertainties py3-dill py3-scipy"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/38/7e/7b91c89a4cf0f543a83be978657afb20c86af6d725253e319589dcc4ce52/lmfit-1.3.4-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/lmfit-1.3.4-py3-none-any.whl
+}
+
+sha512sums="
+4354c590a13dcbd1e0f4a7d16730e6235d63bee6b4bcb8e94b0fddc293183d102c7b5fb2203fd4a67358bf2b9657209bda785e2b6e48cb858e4f6847f1a5dada  lmfit-1.3.4-py3-none-any.whl
+"

@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-cma
+pkgver=4.6.0
+pkgrel=0
+pkgdesc="CMA-ES optimizer"
+url="https://pypi.org/project/cma/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/68/d4/a591dd5ab88bd701cc6eb99cff506a9bf4a59844aec2a715dfc41b320e47/cma-4.6.0-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/cma-4.6.0-py3-none-any.whl
+}
+
+sha512sums="
+308b63febdc2f446b007f97b9178c8948d10d5db8efda1bbe95fcc5a47ef0450269d9116ca03a7a66336abd12fb69dbb9e39e8592a247dc52b42ceb975b7a9c0  cma-4.6.0-py3-none-any.whl
+"

@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-asteval
+pkgver=1.0.10
+pkgrel=0
+pkgdesc="Safe expression evaluator (lmfit)"
+url="https://pypi.org/project/asteval/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/92/16/e78d6e60ecd1b3cf446fad45985ad6cda22f46ad2cffabb644d77b317bc4/asteval-1.0.10-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/asteval-1.0.10-py3-none-any.whl
+}
+
+sha512sums="
+57363904685a04a420fd9e05fa4cf15a3145d85334038be4a8433a0f5efd717ee5383c3c2357a6d1bb631f5b806a33d0cdcbf4a0ad7fbb7513f6d12fa44d7a93  asteval-1.0.10-py3-none-any.whl
+"

@@ -1,0 +1,20 @@
+# walios farm: pure Python; PyPI's own wheel, unpacked (nothing to build).
+pkgname=py3-alive-progress
+pkgver=3.3.0
+pkgrel=0
+pkgdesc="Progress bar (pymoo)"
+url="https://pypi.org/project/alive-progress/"
+arch="noarch"
+license="custom"
+options="!check"
+depends="python3 py3-about-time py3-graphemeu"
+makedepends="py3-installer"
+source="https://files.pythonhosted.org/packages/26/85/ec72f6c885703d18f3b09769645e950e14c7d0cc0a0e35d94127983f666f/alive_progress-3.3.0-py3-none-any.whl"
+
+package() {
+	python3 -m installer -d "$pkgdir" "$srcdir"/alive_progress-3.3.0-py3-none-any.whl
+}
+
+sha512sums="
+5dfbcf447850068cf39119f7f2a1199c75de18b4cd4658c7f7eb6e65c35f7317c4a0e174bd2e3f611a79175181b1a1e9f0e08590f01f404ef2fbe2eb9298e296  alive_progress-3.3.0-py3-none-any.whl
+"
