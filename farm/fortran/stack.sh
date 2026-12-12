@@ -12,11 +12,16 @@ $FC -O2 hello.f90 lin.f -o "$OUT/hello-wrap.wasm" 2>&1 | head -10; ls -la "$OUT/
 
 step "reference BLAS + LAPACK"
 curl -sSfL --retry 6 -o lapack.tgz https://github.com/Reference-LAPACK/lapack/archive/refs/tags/v3.12.1.tar.gz && tar xzf lapack.tgz
-cmake -G Ninja -S lapack-3.12.1 -B lapack-b -DCMAKE_TOOLCHAIN_FILE="$CMAKE_TOOLCHAIN_FILE" -DCMAKE_Fortran_COMPILER="$FC" \
-  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PRE" -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF -DCBLAS=OFF -DLAPACKE=OFF \
-  -DTEST_FORTRAN_COMPILER=OFF > "$OUT/lapack-cmake.log" 2>&1; echo "cmake rc $?"; grep -iE 'fortran|error' "$OUT/lapack-cmake.log" | head -20
-t0=$SECONDS; cmake --build lapack-b --target install > "$OUT/lapack-build.log" 2>&1; echo "build rc $? in $((SECONDS - t0)) s"
-grep -E 'error|FAILED' "$OUT/lapack-build.log" | head -20; tail -3 "$OUT/lapack-build.log"; ls -la "$PRE/lib" 2>/dev/null | head
+# (its Makefile build: cmake's FortranCInterface detection reads symbol names out of a linked
+# test binary, and a linked wasm program has none -- "Failed to recognize symbols")
+mkdir -p "$PRE/lib"
+( cd lapack-3.12.1 && cp make.inc.example make.inc &&
+  t0=$SECONDS &&
+  make -j4 blaslib lapacklib FC="$FC" FFLAGS="-O2" FFLAGS_DRV="-O2" FFLAGS_NOOPT="-O0" LDFLAGS= \
+       AR="$WALI_LLVM/llvm-ar" ARFLAGS=cr RANLIB="$WALI_LLVM/llvm-ranlib" TIMER=INT_CPU_TIME > "$OUT/lapack-build.log" 2>&1
+  echo "build rc $? in $((SECONDS - t0)) s"; grep -E 'error' "$OUT/lapack-build.log" | sort | uniq -c | sort -rn | head -20; tail -3 "$OUT/lapack-build.log"
+  ls -la *.a; cp librefblas.a "$PRE/lib/libblas.a"; cp liblapack.a "$PRE/lib/liblapack.a" )
+"$WALI_LLVM/llvm-ar" t "$PRE/lib/liblapack.a" | wc -l
 $FC -O2 lapack_t.f90 -L"$PRE/lib" -llapack -lblas -o "$OUT/lapack_t.wasm" 2>&1 | head -20; ls -la "$OUT/lapack_t.wasm"
 
 step "MUMPS (coin-or ThirdParty-Mumps)"
