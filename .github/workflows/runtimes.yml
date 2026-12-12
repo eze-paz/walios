@@ -106,7 +106,9 @@ jobs:
       - name: Sysroot
         run: |
           REL=https://github.com/eze-paz/walios/releases/download
-          if [ "$WALI_ABI" = ilp32 ]; then U=$REL/toolchain-2026-10-31/wali32-sysroot.tar.gz; else U=$REL/pkgs-2026-10-31/wali-sysroot.tar.gz; fi
+          # (ILP32: the libc the farm builds with, farm/ci/toolchain.sh S32TAG -- the 10-31 one printed
+          # "Invalid syscall var call -- NR n" to stdout for a syscall() number it did not know)
+          if [ "$WALI_ABI" = ilp32 ]; then U=$REL/toolchain-2026-12-01-sc/wali32-sysroot.tar.gz; else U=$REL/pkgs-2026-10-31/wali-sysroot.tar.gz; fi
           curl -sSfL --retry 6 -o "$RUNNER_TEMP/sysroot.tar.gz" "$U"
       - name: libc env reader (NUL-separated environment, musl-patches/src/env/initenv.c)
         run: |
