@@ -4349,13 +4349,24 @@ function irqPrepare(key, bytes) {
     const id = ++irqSeq;
     irqCbs.set(id, (out) => {
       if (!out) { irqPending.delete(key); return; }
-      WebAssembly.compile(out).then((m) => { modIrq.set(key, m); }, () => {}).finally(() => irqPending.delete(key));
+      WebAssembly.compile(out).then((m) => { modIrq.set(key, m); adoptIrq(key, m, out.length); }, () => {}).finally(() => irqPending.delete(key));
     });
     const copy = bytes instanceof Uint8Array ? bytes.slice() : new Uint8Array(bytes).slice();
     irqHelper.postMessage({ id, b: copy }, [copy.buffer]);
   } catch (_) { irqPending.delete(key); }
 }
 const modIrq = new Map();   // key -> the loop-checked module the in-process lane runs (HYBRID)
+// ONE COMPILED COPY (2026-12-12). A program run twice had two modules alive for good: the one as
+// built (worker engine) and the loop-checked one (in-process lane), each with its bytes and its
+// own compiled code. Once the loop-checked copy exists the worker engine runs it too (a loop
+// header's countdown is all it adds), and the first module goes when its last process does.
+// Pooled workers of this program were built on the old module: they are let go.
+function adoptIrq(key, m, nbytes) {
+  if (INPROC || !modCache.has(key) || modCache.get(key) === m) return;
+  modCache.set(key, m); if (nbytes) modBytes.set(key, nbytes);
+  const sl = spares.get(key); if (sl) { for (const sp of sl) { try { sp.w.terminate(); } catch (_) {} keepDeadMem(key, sp.memory, true); } spares.delete(key); }
+  const rq = recycled.get(key); if (rq) { for (const e of rq) { recycleBytes -= e.memBytes || 0; try { e.w.terminate(); } catch (_) {} keepDeadMem(key, e.memory, true); } recycled.delete(key); }
+}
 const inprocMod = (key) => (!INPROC && modIrq.get(key)) || modCache.get(key);
 const QUANTUM_MS = 10;          // in-process engine: longest run between event-loop yields
 // One event-loop turn, without setTimeout(0): browsers stretch a nested zero timer to 4 ms or
