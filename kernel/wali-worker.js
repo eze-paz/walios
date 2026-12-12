@@ -3354,7 +3354,9 @@ const modBytes = new Map();   // key -> wasm bytes compiled (stats: /proc/walios
 // A module with a big initial memory (clang) gets none: an idle spare would pin it.
 const LOWMEM = /iP(hone|od|ad)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); // iOS: jetsam kills the tab on big wasm footprints
 const STATELESS = LOWMEM;   // iPhone stateless mode (2026-11-29, user-approved): every command boots cold - no VM snapshot is saved or restored, so an OOM can never poison the next boot
-const SPARE_POOL = (lim, key) => (LOWMEM ? 0 : (key && HYBRID && !INPROC && modIrq.has(key)) ? 1 : (!lim || lim.initial <= 160 ? 4 : 1));   // 160 pages = 10MB; iOS: no spare pool
+// (2026-12-12) a program started once or twice gets one spare, not four: git and python run once
+// left seven idle workers with their instances behind.
+const SPARE_POOL = (lim, key) => (LOWMEM ? 0 : (key && HYBRID && !INPROC && (modIrq.has(key) || (hybRunN.get(key) || 0) < 3)) ? 1 : (!lim || lim.initial <= 160 ? 4 : 1));   // 160 pages = 10MB; iOS: no spare pool
 const SPARE_MAX_PAGES = 512;
 const spares = new Map();          // modKey -> [{ w, ctl, bulk, memory, ready, settle }]
 function takeSpare(modKey, readyOnly) {
@@ -4086,22 +4088,25 @@ const DEAD_MEM = { buffer: new ArrayBuffer(0) };
 // A memory that grew stays grown, and the wipe and the fork copy read a grown tail whole, so one
 // that grew past DEADMEM_GROWN is not kept. A fresh start on a grown memory gives the tail to its
 // mmap free list (seedGrownTail), so its mallocs fill the tail instead of growing it further.
-// A worker that was just terminated may still be on its last instruction: a memory is not handed
-// on until DEADMEM_COOL_MS after it came in.
+// A worker ended from outside (a kill, a trap) may still be on its last instruction when it is
+// terminated: its memory (`hot`) is not handed on until DEADMEM_COOL_MS later. One whose guest
+// had exited is idle, and an in-process program is gone: those can be taken at once (with the
+// wait on all of them a fast loop found the list too young to use and made new memories).
 const DEADMEM_MAX = 8, DEADMEM_GROWN = 3 << 20, DEADMEM_GAP = 16, DEADMEM_COOL_MS = 200;
 const deadMems = [];   // { m, lo, t, initial, maximum }
+let retireN = 0;
 let deadMemKept = 0, deadMemReused = 0, deadMemLost = 0, gcNudges = 0;
 // A memory that could not be kept (list full, grown too far) is garbage only the collector frees,
 // and nothing tells the collector: a dead 8 MB wasm memory weighs a few bytes on the JS heap. The
 // nudge: buffers that are made and dropped at once (never written, so they cost no RAM) count
 // against the engine's external-memory budget, and going over it starts a collection.
 function gcNudge() { gcNudges++; try { for (let i = 0; i < 8; i++) new ArrayBuffer(32 << 20); } catch (_) {} }
-function keepDeadMem(modKey, memory) {
+function keepDeadMem(modKey, memory, hot) {
   if (!memory || LOWMEM) return;
-  const n = deadMems.length; keepDeadMem1(modKey, memory);
+  const n = deadMems.length; keepDeadMem1(modKey, memory, hot);
   if (deadMems.length === n && (++deadMemLost & 7) === 0) gcNudge();
 }
-function keepDeadMem1(modKey, memory) {
+function keepDeadMem1(modKey, memory, hot) {
   try {
     if (!memory || LOWMEM || deadMems.length >= DEADMEM_MAX || !(memory.buffer instanceof SharedArrayBuffer)) return;
     const L = layoutOf(modKey), lim = modSharedMem.get(modKey);
@@ -4110,7 +4115,7 @@ function keepDeadMem1(modKey, memory) {
     if (len < lim.initial * PAGE || len > lim.initial * PAGE + DEADMEM_GROWN) return;
     for (const e of deadMems) if (e.m === memory) return;
     for (const fb of fbMaps.values()) if (fb && fb.sab === memory.buffer) return;   // the page still reads a framebuffer in it
-    deadMems.push({ m: memory, lo: Math.floor(L.spTop / PAGE) * PAGE, t: Date.now(), initial: lim.initial, maximum: lim.maximum });
+    deadMems.push({ m: memory, lo: Math.floor(L.spTop / PAGE) * PAGE, t: hot ? Date.now() : 0, initial: lim.initial, maximum: lim.maximum });
     deadMemKept++; poolUsed = Date.now();
   } catch (_) {}
 }
@@ -6519,6 +6524,7 @@ class Process {
     this.inst = null; this.sharedMem = null; this.memory = DEAD_MEM; this.membuf = null; this.u8 = null; this.dv = null; this.refresh();
   }
   retire() {
+    if ((++retireN & 15) === 0) gcNudge();
     this._cpuFold();
     if (this.ppid && this.ppid !== this.pid) { const c = procCpu(this); exitRu.set(this.pid, { u: c.u + (this.cu || 0), s: c.s + (this.cs || 0) }); }
     this._inprocRelease();
@@ -10179,7 +10185,7 @@ class Process {
     // dropped it whenever it was not dispatched yet, and the parent's Worker never fired
     // 'exit'. threadSpawn ends that worker once its last message ({t:'exit'}) has arrived.
     else if (isMain || !NODE_STUB_RE.test(this.modKey)) { try { w.terminate(); } catch (_) {}
-      if (isMain && !st.dl && !(this._threads && this._threads.length)) keepDeadMem(this.modKey, this.memory); }
+      if (isMain && !st.dl && !(this._threads && this._threads.length)) keepDeadMem(this.modKey, this.memory, true); }
     return { code: exitByte(code) };
   }
 
