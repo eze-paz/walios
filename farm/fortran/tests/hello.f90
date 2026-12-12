@@ -15,6 +15,7 @@ program hello
   integer :: i
   character(len=20) :: str
   external daxpyx
+  real(8), external :: cmnget
   allocate(x(10), y(10))
   x = [(real(i, 8), i = 1, 10)]
   y = 1.0d0
@@ -24,4 +25,6 @@ program hello
   print *, 'hello from fortran', dot(x, x), trim(adjustl(str))
   print '(A,I0,A,F8.3,A,2F8.3)', 'size=', size(x), ' sum(y)=', sum(y), ' z=', z
   print '(A,ES12.5)', 'matmul trace ', sum(matmul(reshape(x(1:9), [3, 3]), reshape(y(1:9), [3, 3])))
+  call cmnset(41.0d0)
+  print '(A,F8.3)', 'common block ', cmnget()
 end program

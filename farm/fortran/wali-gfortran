@@ -9,6 +9,26 @@ LINKER=${WALI_FC_LINKER:-${CXX:-wali-c++}}
 TGT=(--target=wasm32-unknown-emscripten)
 [ -n "${WALI_SIDE:-}" ] && TGT+=(-fPIC)
 
+# One source file to an object.
+# COMMON blocks: flang emits them with "common" linkage, which standard wasm objects do not have --
+# the patched LLVM writes its own symbol kind for it, and then only its own (patched, LLVM 23)
+# linker and archiver read the object (llvm-ar 22: "invalid symbol type"). So the object is made
+# in two steps, through LLVM IR, with every common global turned into a weak definition: all
+# standard tools read that. (Where units declare one COMMON block with different sizes, the
+# linker keeps the first definition, not the largest as "common" would.)
+fc_object() {   # fc_object <src> <obj> [compile flags...]
+  local src=$1 obj=$2 ll; shift 2
+  ll=$(mktemp --suffix=.ll) || return 1
+  "$FLANG" "${TGT[@]}" "$@" -S -emit-llvm "$src" -o "$ll" || { rm -f "$ll"; return 1; }
+  if grep -q '^@.* = common ' "$ll"; then
+    sed -i -E 's/^(@[^ ]+ = )common /\1weak /' "$ll"
+    "$FLANG" "${TGT[@]}" -c "$ll" -o "$obj"
+  else
+    "$FLANG" "${TGT[@]}" "$@" -c "$src" -o "$obj"
+  fi
+  local rc=$?; rm -f "$ll"; return $rc
+}
+
 # asked about itself (alone on the command line): the compiler answers
 if [ $# -eq 1 ]; then case "$1" in --version|-v|-dumpversion|-dumpmachine|--help) exec "$FLANG" "${TGT[@]}" "$1";; esac; fi
 mode=link; comp=(); link=(); srcs=(); out=; verbose=
@@ -33,9 +53,18 @@ while [ $# -gt 0 ]; do
 done
 
 if [ $mode = compile ]; then
-  [ -n "$out" ] && comp+=(-o "$out")
   [ -n "$verbose" ] && comp+=(-v)
-  exec "$FLANG" "${TGT[@]}" "${comp[@]}" "${srcs[@]}"
+  only_c=1; rest=()
+  for a in "${comp[@]}"; do case "$a" in -S|-E|-fsyntax-only) only_c=;; -c) ;; *) rest+=("$a");; esac; done
+  if [ -z "$only_c" ]; then
+    [ -n "$out" ] && comp+=(-o "$out")
+    exec "$FLANG" "${TGT[@]}" "${comp[@]}" "${srcs[@]}"
+  fi
+  for s in "${srcs[@]}"; do
+    o=$out; [ -n "$o" ] || { o=${s##*/}; o=${o%.*}.o; }
+    fc_object "$s" "$o" "${rest[@]}" || exit $?
+  done
+  exit 0
 fi
 
 # link: the sources first (if any), then every object through the C++ driver
@@ -45,7 +74,7 @@ if [ ${#srcs[@]} -gt 0 ]; then
   i=0
   for s in "${srcs[@]}"; do
     o="$tmp/$((i++)).o"
-    "$FLANG" "${TGT[@]}" "${comp[@]}" -c "$s" -o "$o" || exit $?
+    fc_object "$s" "$o" "${comp[@]}" || exit $?
     objs+=("$o")
   done
 fi
