@@ -3681,6 +3681,7 @@ function parseImportSigs(bytes) {
           else if (kind === 1) { p++; const fl = b[p++]; uleb(); if (fl & 1) uleb(); }
           else if (kind === 2) { const fl = b[p++]; uleb(); if (fl & 1) uleb(); }
           else if (kind === 3) { p++; p++; }
+          else if (kind === 4) { p++; uleb(); }         // tag (C++ exceptions: env.__cpp_exception)
         }
         return out;                                     // imports precede everything else
       }
@@ -3688,6 +3689,53 @@ function parseImportSigs(bytes) {
     }
   } catch (e) { post('[host] parseImportSigs failed: ' + (e.message || e) + '\n', 2); }
   return out;
+}
+
+// A side module's calls to functions it imports AND defines itself, bound without a JS frame.
+//
+// C++ weak symbols (template instantiations, inline functions) are imported from env and
+// exported by the same module, so that one definition wins program-wide. The main does not
+// have them, and the module's own export does not exist until it is instantiated -- so they
+// used to be bound to a JS function that looked the export up at call time. That put a JS
+// frame under every such call, and the in-process engine cannot suspend through one: a
+// syscall that had to wait below it trapped ("SuspendError: trying to suspend JS frames";
+// matplotlib has 195 of these imports, numpy/pandas 39, a C++ extension built before the
+// farm hid them had 3,447).
+// Here: one small wasm module with a function per name, each a tail call through a private
+// table; dlopen fills the table with the module's exports right after instantiating it.
+// null = a signature this does not handle; the caller keeps the JS binding.
+function dlSelfThunks(bytes, names) {
+  try {
+    const sigs = parseImportSigs(bytes), VAL = new Set([0x7f, 0x7e, 0x7d, 0x7c, 0x7b, 0x70, 0x6f]);
+    const leb = (n) => { const b = []; do { let x = n & 0x7f; n >>>= 7; if (n) x |= 0x80; b.push(x); } while (n); return b; };
+    const sleb = (v) => { const b = []; for (;;) { const x = v & 0x7f; v >>= 7; if (v === 0 && !(x & 0x40)) { b.push(x); return b; } b.push(x | 0x80); } };   // v >= 0
+    const sec = (id, body) => [id, ...leb(body.length), ...body];
+    const types = [], tix = new Map(), fn = [], exps = [], code = [];
+    names.forEach((name, i) => {
+      const s = sigs.get('env.' + name);
+      if (!s || ![...s.params, ...s.results].every(v => VAL.has(v))) throw new Error('signature of ' + name);
+      const key = s.params.join() + '>' + s.results.join();
+      let t = tix.get(key);
+      if (t === undefined) { t = tix.size; tix.set(key, t); types.push(0x60, ...leb(s.params.length), ...s.params, ...leb(s.results.length), ...s.results); }
+      fn.push(...leb(t));
+      const nm = [...String(i)].map(c => c.charCodeAt(0));
+      exps.push(...leb(nm.length), ...nm, 0, ...leb(i));
+      const body = [0];
+      for (let k = 0; k < s.params.length; k++) body.push(0x20, ...leb(k));
+      body.push(0x41, ...sleb(i), 0x13, ...leb(t), 0, 0x0b);   // i32.const i; return_call_indirect (type t, table 0)
+      code.push(...leb(body.length), ...body);
+    });
+    const n = names.length;
+    const wasm = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+      ...sec(1, [...leb(tix.size), ...types]),
+      ...sec(3, [...leb(n), ...fn]),
+      ...sec(4, [1, 0x70, 0, ...leb(n)]),
+      ...sec(7, [...leb(n + 1), 1, 0x74, 1, 0, ...exps]),
+      ...sec(10, [...leb(n), ...code])]);
+    const x = new WebAssembly.Instance(new WebAssembly.Module(wasm), {}).exports, fns = Object.create(null);
+    names.forEach((name, i) => { fns[name] = x[i]; });
+    return { fns, table: x.t };
+  } catch (e) { post('[host] dlopen: own functions stay on the JS binding (' + (e.message || e) + ')\n', 2); return null; }
 }
 
 function parseSharedMemImport(bytes) {
@@ -6900,8 +6948,13 @@ class Process {
       const env = { memory: exp.memory, __indirect_function_table: table, __stack_pointer: exp.__stack_pointer,
                     __memory_base: Gi(memBase), __table_base: Gi(tableBase) };
       const gotMem = {}, gotFunc = {};
+      // Functions this module imports AND defines itself (see dlSelfThunks), bound in wasm.
+      const ownFns = new Set(WebAssembly.Module.exports(mod).filter(e => e.kind === 'function').map(e => e.name));
+      const selfNames = WebAssembly.Module.imports(mod).filter(im => im.module === 'env' && im.kind === 'function' && !BASE.has(im.name) && exp[im.name] === undefined && ownFns.has(im.name)).map(im => im.name);
+      const selfThunk = selfNames.length ? dlSelfThunks(bytes, selfNames) : null;
       for (const im of WebAssembly.Module.imports(mod)) {
         if (im.module === 'env') { if (BASE.has(im.name)) continue; const s = exp[im.name];
+          if (s === undefined && selfThunk && selfThunk.fns[im.name]) { env[im.name] = selfThunk.fns[im.name]; continue; }
           if (s === undefined && !unknownSyscalls.has('dlsym:' + im.name)) { unknownSyscalls.add('dlsym:' + im.name); post(`[host] dlopen: unresolved env.${im.name}\n`, 2); }
           // Self-resolving trampoline (parity with the node host loader). A symbol the
           // MAIN doesn't export may still be DEFINED BY THIS .so: libc++ weak template
@@ -6926,6 +6979,7 @@ class Process {
       const waliProxy = new Proxy(this.wali || {}, { get: (t, n) => t[n] || (typeof n !== 'string' ? undefined : (typeof exp[n] === 'function' ? exp[n] : (() => { throw new Error('[host] unresolved wali import from side module: ' + n); }))) });
       _ph = 'instantiate';
       const inst = new WebAssembly.Instance(mod, { env, wali: waliProxy, 'GOT.mem': gotMem, 'GOT.func': gotFunc });
+      if (selfThunk) selfNames.forEach((n, i) => selfThunk.table.set(i, inst.exports[n]));
       // GOT back-fill, and it MUST run before the relocs. A GOT entry for a symbol the
       // .so defines ITSELF was seeded 0 above (the main has no such export), and
       // __wasm_apply_data_relocs BAKES GOT values into memory (PyMethodDef ml_meth
