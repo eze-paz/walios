@@ -20,7 +20,7 @@ cmake -G Ninja -S src/llvm -B b \
   -DLLVM_CCACHE_BUILD=ON -DLLVM_PARALLEL_LINK_JOBS=1 > "$OUT/cmake.log" 2>&1 || { tail -40 "$OUT/cmake.log"; exit 1; }
 t0=$SECONDS
 ninja -C b flang > "$OUT/ninja.log" 2>&1; rc=$?
-echo "ninja rc $rc in $((SECONDS - t0)) s"; grep -E 'error:|FAILED' "$OUT/ninja.log" | head -30; tail -3 "$OUT/ninja.log"
+echo "ninja rc $rc in $((SECONDS - t0)) s"; { grep -E 'error:|FAILED' "$OUT/ninja.log" || true; } | head -30; tail -3 "$OUT/ninja.log"
 [ $rc -eq 0 ] || exit $rc
 strip b/bin/flang; b/bin/flang --version; ldd b/bin/flang
 mkdir -p pkg/bin && cp b/bin/flang pkg/bin/ && tar czf "$OUT/flang-bin.tar.gz" -C pkg bin && ls -la "$OUT"
