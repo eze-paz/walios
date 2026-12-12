@@ -24,7 +24,7 @@ cat > fl/bin/flang <<'EOF'
 #!/bin/sh
 # the compiler was built on a newer glibc than the build machine may have: run it through its own loader
 D=$(cd "$(dirname "$0")/.." && pwd)
-exec "$D/lib/ld-linux-x86-64.so.2" --library-path "$D/lib" "$D/bin/flang.real" -fintrinsic-modules-path "$D/include/flang" "$@"
+exec "$D/lib/ld-linux-x86-64.so.2" --argv0 "$D/bin/flang" --library-path "$D/lib" "$D/bin/flang.real" -fintrinsic-modules-path "$D/include/flang" "$@"
 EOF
 chmod +x fl/bin/flang fl/bin/flang.real; ls -la fl/lib fl/bin
 F=$W/fl/bin/flang; $F --version || { echo "compiler does not run here"; exit 1; }
