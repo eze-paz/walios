@@ -73,4 +73,7 @@ if [ -n "$RT" ]; then
     ls -la "$OUT/hello.$T.wasm" 2>/dev/null
   done
 fi
-tar czf "$OUT/flang-walios.tar.gz" -C "$W" fl && ls -la "$OUT"
+# shellcheck disable=SC1091
+[ -n "$RT" ] && source "$HERE/stack.sh"
+rm -f "$OUT"/hello.wasm32-*.wasm
+(cd "$W" && tar czf "$OUT/flang-walios.tar.gz" fl) && (cd "$W" && tar czf "$OUT/fortran-libs.tar.gz" pre 2>/dev/null); ls -la "$OUT"

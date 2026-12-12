@@ -1,0 +1,46 @@
+#!/bin/bash
+# wali-gfortran -- the Fortran compiler driver for walios builds (FC/F77/F90).
+# Compiles with the patched flang (FLANG, wasm32 objects) and links through the C++ driver of
+# the farm toolchain with the Fortran runtime, the way gfortran links through gcc with
+# libgfortran: configure scripts and cmake use the Fortran compiler as a linker too.
+FLANG=${WALI_FLANG:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/flang}
+RT=${WALI_FLANG_RT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/wasm/lib/libflang_rt.runtime.a}
+LINKER=${WALI_FC_LINKER:-${CXX:-wali-c++}}
+TGT=(--target=wasm32-unknown-emscripten)
+[ -n "${WALI_SIDE:-}" ] && TGT+=(-fPIC)
+
+mode=link; comp=(); link=(); srcs=(); out=
+while [ $# -gt 0 ]; do
+  a=$1; shift
+  case "$a" in
+    -c|-S|-E|-fsyntax-only) mode=compile; comp+=("$a");;
+    --version|-v|-dumpversion|-dumpmachine|--help|-print-*) exec "$FLANG" "${TGT[@]}" "$a" "$@";;
+    -o) out=$1; shift;;
+    -o*) out=${a#-o};;
+    # gfortran options flang does not have (and does not need)
+    -fallow-argument-mismatch|-fno-second-underscore|-fno-f2c|-ffpe-summary=*|-fcray-pointer|-fno-range-check|-frecord-marker=*|-fmax-errors=*|-fno-aggressive-loop-optimizations|-fno-optimize-sibling-calls|-std=legacy|-ff2c|-fno-underscoring-NOT) ;;
+    -l*|-L*|-Wl,*|-shared|-static|-pthread|-rdynamic|-s|-nostdlib|-nostartfiles) link+=("$a");;
+    -Xlinker) link+=("$a" "$1"); shift;;
+    *.f|*.F|*.f90|*.F90|*.f95|*.F95|*.f03|*.F03|*.f08|*.F08|*.for|*.FOR|*.ftn|*.fpp|*.FPP) srcs+=("$a");;
+    *.o|*.a|*.so|*.lo|*.obj) if [ $mode = compile ]; then comp+=("$a"); else link+=("$a"); fi;;
+    *) comp+=("$a");;
+  esac
+done
+
+if [ $mode = compile ]; then
+  [ -n "$out" ] && comp+=(-o "$out")
+  exec "$FLANG" "${TGT[@]}" "${comp[@]}" "${srcs[@]}"
+fi
+
+# link: the sources first (if any), then every object through the C++ driver
+tmp=; objs=()
+if [ ${#srcs[@]} -gt 0 ]; then
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  i=0
+  for s in "${srcs[@]}"; do
+    o="$tmp/$((i++)).o"
+    "$FLANG" "${TGT[@]}" "${comp[@]}" -c "$s" -o "$o" || exit $?
+    objs+=("$o")
+  done
+fi
+"$LINKER" "${objs[@]}" "${link[@]}" ${out:+-o "$out"} "$RT" -lm
