@@ -9,12 +9,17 @@ LINKER=${WALI_FC_LINKER:-${CXX:-wali-c++}}
 TGT=(--target=wasm32-unknown-emscripten)
 [ -n "${WALI_SIDE:-}" ] && TGT+=(-fPIC)
 
-mode=link; comp=(); link=(); srcs=(); out=
+# asked about itself (alone on the command line): the compiler answers
+if [ $# -eq 1 ]; then case "$1" in --version|-v|-dumpversion|-dumpmachine|--help) exec "$FLANG" "${TGT[@]}" "$1";; esac; fi
+mode=link; comp=(); link=(); srcs=(); out=; verbose=
 while [ $# -gt 0 ]; do
   a=$1; shift
   case "$a" in
     -c|-S|-E|-fsyntax-only) mode=compile; comp+=("$a");;
-    --version|-v|-dumpversion|-dumpmachine|--help|-print-*) exec "$FLANG" "${TGT[@]}" "$a" "$@";;
+    -print-*) exec "$FLANG" "${TGT[@]}" "$a" "$@";;
+    # -v with work to do: configure and cmake read the LINK line it prints for the libraries
+    # Fortran code needs (FLIBS, implicit link libraries) -- so it goes to the real link
+    -v) verbose=1;;
     -o) out=$1; shift;;
     -o*) out=${a#-o};;
     # gfortran options flang does not have (and does not need)
@@ -29,6 +34,7 @@ done
 
 if [ $mode = compile ]; then
   [ -n "$out" ] && comp+=(-o "$out")
+  [ -n "$verbose" ] && comp+=(-v)
   exec "$FLANG" "${TGT[@]}" "${comp[@]}" "${srcs[@]}"
 fi
 
@@ -43,4 +49,4 @@ if [ ${#srcs[@]} -gt 0 ]; then
     objs+=("$o")
   done
 fi
-"$LINKER" "${objs[@]}" "${link[@]}" ${out:+-o "$out"} "$RT" -lm
+"$LINKER" ${verbose:+-v} "${objs[@]}" "${link[@]}" ${out:+-o "$out"} "$RT" -lm
