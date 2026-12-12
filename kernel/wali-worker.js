@@ -385,14 +385,65 @@ async function loadTar(url, prefix, onPath) {
   const resp = await fetchArt(url);
   if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
   const ds = new DecompressionStream('gzip');
-  installTar(new Uint8Array(await new Response(resp.body.pipeThrough(ds)).arrayBuffer()), prefix, onPath);
+  const tar = new Uint8Array(await new Response(resp.body.pipeThrough(ds)).arrayBuffer());
+  let back = null;
+  try { back = await diskBacking(tar); } catch (_) {}
+  installTar(tar, prefix, onPath, back);
+}
+// PACKAGE FILES STAY ON DISK (2026-12-12). A bundle's files were each copied into RAM when the
+// bundle was installed: Python's 1,711 files are 54.8 MB, held whether or not a run opens them.
+// The plain tar is now written once to the browser's private disk storage (OPFS), named by its
+// SHA-1, and a file from it holds only (File, offset): its data is read from disk when first
+// asked for (FileReaderSync on a getFile() snapshot: synchronous, takes no lock, the route the
+// root image's blob reads use). bzSweep lets the data go again once no program has started for
+// BZ_IDLE_MS, unless the file was written to. No OPFS or no FileReaderSync: in RAM as before.
+// The store is content-addressed, so kernels share a bundle and never rewrite one in place (a
+// rewrite would break another kernel's snapshot); the write itself is under a Web Lock.
+const BZ_MIN_TAR = 1 << 20, BZ_MIN_FILE = 4096, BZ_IDLE_MS = 10000;
+let bzIns = 0, bzOuts = 0, bzTars = 0;
+async function diskBacking(u8) {
+  if (LOWMEM || typeof FileReaderSync !== 'function' || !u8 || u8.length < BZ_MIN_TAR) return null;
+  if (!self.navigator || !navigator.storage || !navigator.storage.getDirectory || !self.crypto || !crypto.subtle) return null;
+  const hex = [...new Uint8Array(await crypto.subtle.digest('SHA-1', u8))].map((x) => x.toString(16).padStart(2, '0')).join('');
+  const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('walios-pkgtar', { create: true });
+  const name = hex + '-' + u8.length + '.bin';
+  const get = async () => { try { const F = await (await dir.getFileHandle(name)).getFile(); return F.size === u8.length ? F : null; } catch (_) { return null; } };
+  let F = await get();
+  if (!F) {
+    const put = async () => { F = await get(); if (F) return;
+      const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+      await w.write(u8); await w.close(); F = await get(); };
+    if (navigator.locks && navigator.locks.request) await navigator.locks.request('walios-pkgtar-' + name, put); else await put();
+  }
+  if (F) bzTars++;
+  return F;
+}
+const BZ_DATA = { configurable: true, enumerable: true,
+  get() { return bzIn(this); },
+  set(v) { delete this.bz; Object.defineProperty(this, 'data', { configurable: true, enumerable: true, writable: true, value: v }); } };
+function bzIn(f) {
+  const b = f.bz; let d;
+  try { d = new Uint8Array(new FileReaderSync().readAsArrayBuffer(b.F.slice(b.o, b.o + f.bzS))); if (d.length !== f.bzS) throw new Error('short read'); }
+  catch (e) { post('[host] package file could not be read back from disk storage: ' + ((e && e.message) || e) + '\n', 2); d = new Uint8Array(f.bzS); }
+  Object.defineProperty(f, 'data', { configurable: true, enumerable: true, writable: true, value: d });
+  bzIns++;
+  return d;
+}
+function bzOut(f) { f.bzM = f.mtimeMs; f.bzS = f.size; Object.defineProperty(f, 'data', BZ_DATA); bzOuts++; }
+function bzSweep() {
+  if (Date.now() - lastStartAt < BZ_IDLE_MS) return;
+  for (const f of files.values()) {
+    if (!f || !f.bz || f.bzM !== f.mtimeMs || f.bzS !== f.size) continue;
+    const d = Object.getOwnPropertyDescriptor(f, 'data');
+    if (d && 'value' in d) bzOut(f);
+  }
 }
 // Split out of loadTar so a bundle that arrived by another route can be installed too. (The
 // guest is parked in Atomics.wait ON THIS THREAD, so this thread can no longer run its own
 // message handler and the fetch half can never happen here -- the host does fetch+gunzip on
 // its thread and hands the plain tar bytes over a SAB; the guest parses them with this,
 // rather than a second copy of the parser.
-function installTar(buf, prefix, onPath) {
+function installTar(buf, prefix, onPath, back) {
   // ustar, plus the long-path forms GNU tar and pax writers use for paths over 100 bytes:
   // GNU 'L'/'K' (the next entry's name / link target in this entry's data) and pax 'x'
   // (path=, linkpath=, size= records for the next entry). Before this, a long path was cut
@@ -435,7 +486,9 @@ function installTar(buf, prefix, onPath) {
     if (longName !== null) { name = longName; longName = null; }
     if (longLink !== null) { link = longLink; longLink = null; }
     if (paxSize >= 0) { size = paxSize; paxSize = -1; }
-    if (type === '0' || type === '\0' || type === '7') { const fp = norm(prefix + '/' + name, '/'); addFile(fp, buf.slice(off, off + size), 0o100000 | (tmode & 0o7777)); files.get(fp).pkg = 1; if (onPath) onPath(fp); }
+    if (type === '0' || type === '\0' || type === '7') { const fp = norm(prefix + '/' + name, '/'); if (back && size >= BZ_MIN_FILE) { addFile(fp, buf.subarray(off, off + size), 0o100000 | (tmode & 0o7777)); const nf = files.get(fp); nf.pkg = 1; nf.bz = { F: back, o: off }; bzOut(nf); }
+      else { addFile(fp, buf.slice(off, off + size), 0o100000 | (tmode & 0o7777)); files.get(fp).pkg = 1; }
+      if (onPath) onPath(fp); }
     else if (type === '5') mkdirp(norm(prefix + '/' + name, '/'));
     else if (type === '2') {
       const lp = norm(prefix + '/' + name, '/');
@@ -3435,6 +3488,7 @@ pristine ${pristineSnap.size} ${MB(pb)}
 spares ${sn} ${MB(sb)}
 recycled ${rn} ${MB(recycleBytes)}
 procs ${procs.size} ${MB(pm)}
+disk_tars ${bzTars} file_ins ${bzIns} outs ${bzOuts}
 dead_mems ${deadMems.length} kept ${deadMemKept} reused ${deadMemReused} lost ${deadMemLost} nudges ${gcNudges}
 `;
 }
@@ -3577,7 +3631,7 @@ async function czSweep() {
   try {
     for (const f of [...files.values()]) {
       if (Date.now() - lastStartAt < PKG_IDLE_MS) break;          // a program started: stop
-      if (!f || !f.pkg || f.czSkip || f.lzOut || f.br !== undefined || f.sym !== undefined) continue;
+      if (!f || !f.pkg || f.bz || f.czSkip || f.lzOut || f.br !== undefined || f.sym !== undefined) continue;
       const plain = czPlain(f);
       if (!plain || f.size < 1024) continue;                      // out already, or too small to pay
       if (f.cz && f.czM === f.mtimeMs && f.czS === f.size) { Object.defineProperty(f, 'data', CZ_DATA); czOuts++; continue; }
@@ -3592,7 +3646,7 @@ async function czSweep() {
     }
   } finally { czBusy = false; }
 }
-{ const t = setInterval(() => { try { evictIdleModules(); } catch (_) {} czSweep(); }, 5000); if (t && t.unref) t.unref(); }
+{ const t = setInterval(() => { try { evictIdleModules(); } catch (_) {} try { bzSweep(); } catch (_) {} czSweep(); }, 5000); if (t && t.unref) t.unref(); }
 function waitForMemRoom(ms) {             // resolve early when a process exits, else at ms
   const before = procs.size;
   return new Promise((res) => { if (procs.size < before) return res();
@@ -4088,6 +4142,10 @@ function hybRemember(key, b) {
   const n = b.byteLength || b.length || 0;
   if (n > HYB_BYTES_MAX) return;
   hybBytes.set(key, b); hybBytesTotal += n;
+  // held for a second run that may never come (git + python: 15.6 MB): to disk, read back in hybBuild
+  diskBacking(b instanceof Uint8Array ? b : new Uint8Array(b)).then((F) => {
+    if (F && hybBytes.get(key) === b) { hybBytes.set(key, { F, byteLength: 0 }); hybBytesTotal -= n; }
+  }, () => {});
   for (const [k, v] of hybBytes) { if (hybBytesTotal <= HYB_BYTES_MAX) break; hybBytes.delete(k); hybBytesTotal -= (v.byteLength || v.length || 0); }
   if ((hybRunN.get(key) || 0) >= 2) hybBuild(key);
 }
@@ -4100,6 +4158,7 @@ function hybNoteRun(key) {
 function hybBuild(key) {
   const b = hybBytes.get(key); if (!b) return;
   hybBytes.delete(key); hybBytesTotal -= (b.byteLength || b.length || 0);
+  if (b.F) { irqPending.add(key); b.F.arrayBuffer().then((ab) => { irqPending.delete(key); irqPrepare(key, new Uint8Array(ab)); }, () => { irqPending.delete(key); }); return; }
   irqPrepare(key, b);
 }
 function irqPrepare(key, bytes) {
