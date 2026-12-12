@@ -3,10 +3,21 @@ on:
   push:
     branches: [flang-spike]
     paths: ['farm/fortran/**', '.github/workflows/flang-probe.yml']
+permissions:
+  contents: write
 jobs:
-  probe:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get install -y -qq libxml2 file >/dev/null; bash farm/fortran/probe.sh
+      - name: Build
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxml2 ninja-build cmake file >/dev/null
+          OUT=$GITHUB_WORKSPACE/dist bash farm/fortran/build.sh
+      - name: Release
+        if: always()
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          [ -n "$(ls dist 2>/dev/null)" ] || exit 0
+          gh release create "fortran-spike-$GITHUB_RUN_NUMBER" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "fortran-spike-$GITHUB_RUN_NUMBER" --notes "Fortran spike (branch flang-spike)" dist/*
