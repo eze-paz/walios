@@ -162,7 +162,7 @@ function waliFfiImports(exp, jspi) {
 }
 
 const dlHandles = [];
-let forkState = 'none', forkRet = 0n, asyncifyBuf = 0;
+let forkState = 'none', forkRet = 0n, asyncifyBuf = 0, asyncTail = 0;
 // The vfork protocol (a binary without Asyncify: fork() is wali-musl's macro, the child branch
 // runs in place and execve/_exit answer CHILD_DONE, which longjmps back to the fork site) shares
 // the parent's memory with the child branch, so a child that wrote to its stack frame -- glib's
@@ -564,6 +564,7 @@ self.onmessage = async (ev) => {
         forkIdx = idx;
         imports[mod][nm] = () => {
           if (forkState === 'rewinding') { inst.exports.asyncify_stop_rewind(); forkState = 'none'; return forkRet; }
+          if (!asyncifyBuf && asyncTail) { asyncifyBuf = asyncTail; asyncTail = 0; }   // a reused memory: the kernel set 1 MB of its grown tail aside
           if (!asyncifyBuf) { const old = inst.exports.memory.buffer.byteLength; inst.exports.memory.grow(ASYNC_PAGES); asyncifyBuf = old; }
           const d = new DataView(inst.exports.memory.buffer);
           d.setUint32(asyncifyBuf, asyncifyBuf + 8, true);
@@ -635,7 +636,7 @@ self.onmessage = async (ev) => {
     ctl = m.ctl; names = m.names; sigs = m.sigs; bulk = m.bulk;
     bulkOp = names.indexOf('@.dlbytes');
     i32 = new Int32Array(ctl); i64 = new BigInt64Array(ctl); f64 = new Float64Array(ctl);
-    dlHandles.length = 0; asyncifyBuf = 0; forkState = 'none'; forkRet = 0n;
+    dlHandles.length = 0; asyncifyBuf = 0; asyncTail = 0; forkState = 'none'; forkRet = 0n;
     for (const n in m.globals) { try { inst.exports[n].value = m.globals[n]; } catch (_) {} }
     // The previous life's stack below the initial stack pointer: zero its dirty pages so the next
     // process never sees another one's data. Here, on this worker's own thread, not the kernel's.
@@ -656,7 +657,8 @@ self.onmessage = async (ev) => {
     return;
   }
 
-  if (m.t === 'run') { if (m.mode === 'thread') driveThread(m.entry || 'wasi_thread_start', m.tid, m.startArg); else drive(); }
+  if (m.t === 'run') { if (m.mode !== 'thread' && m.asyncTail) asyncTail = m.asyncTail;
+    if (m.mode === 'thread') driveThread(m.entry || 'wasi_thread_start', m.tid, m.startArg); else drive(); }
 
 };
 

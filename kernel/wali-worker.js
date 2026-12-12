@@ -3519,7 +3519,7 @@ function prepareSpare(modKey, plan) {
   spares.set(modKey, list);
   while (list.length < SPARE_POOL(lim, modKey)) {
     try {
-      const memory = lim ? (takeDeadMem(lim) || new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true })) : null;
+      const memory = lim ? (takeDeadMem(lim) || (deadWhy.newSpare++, new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true }))) : null;
       let bulk;
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
@@ -3553,7 +3553,7 @@ const oomNote = (s) => /out of memory|cannot allocate wasm memory/i.test(s || ''
 // past pristine+128MB is terminated outright, and the pool pins at most 512MB total;
 // dropSpareAny frees recycled workers too when a start hits the wasm budget.
 const recycled = new Map();        // modKey -> [{ w, memory, memBytes, clean }]
-const RECYCLE_MAX = 4;
+const RECYCLE_MAX = 4, RECYCLE_BIG_MOD = 4 << 20;
 const RECYCLE_MAX_BYTES = 512 << 20;
 const RECYCLE_CHEAP_BYTES = 8 << 20;   // runInWorker: a recycled worker this close to pristine size beats a ready spare
 let recycleBytes = 0;
@@ -3586,7 +3586,9 @@ function offerRecycled(modKey, w, memory) {
   }
   let q = recycled.get(modKey);
   if (!q) { q = []; recycled.set(modKey, q); }
-  while (q.length >= RECYCLE_MAX) { const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} keepDeadMem(modKey, old.memory); }
+  // a big program (python, git): one idle worker, not four -- each holds an instance and megabytes of used memory
+  const rmax = (modBytes.get(modKey) || 0) > RECYCLE_BIG_MOD ? 1 : RECYCLE_MAX;
+  while (q.length >= rmax) { deadWhy.rOver = (deadWhy.rOver || 0) + 1; const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} keepDeadMem(modKey, old.memory); }
   q.push({ w, memory, memBytes: bytes });
   recycleBytes += bytes;
   // The last life's stack below the initial stack pointer (which neither the fork copy nor the
@@ -3632,7 +3634,7 @@ spares ${sn} ${MB(sb)}
 recycled ${rn} ${MB(recycleBytes)}
 procs ${procs.size} ${MB(pm)}
 disk_tars ${bzTars} replays ${tarReplays} file_ins ${bzIns} outs ${bzOuts} reads ${bzReads} ${bzReadMs.toFixed(0)}ms ${MB(bzReadBytes)}
-dead_mems ${deadMems.length} kept ${deadMemKept} reused ${deadMemReused} lost ${deadMemLost} nudges ${gcNudges}
+dead_mems ${deadMems.length} kept ${deadMemKept} reused ${deadMemReused} lost ${deadMemLost} why ${JSON.stringify(deadWhy)} nudges ${gcNudges}
 `;
 }
 function poolStatText() { let n = 0; for (const q of spares.values()) n += q.length; for (const q of recycled.values()) n += q.length; return `pool_workers ${n}\npool_trims ${poolTrims}\n`; }
@@ -4258,10 +4260,11 @@ const DEAD_MEM = { buffer: new ArrayBuffer(0) };
 // terminated: its memory (`hot`) is not handed on until DEADMEM_COOL_MS later. One whose guest
 // had exited is idle, and an in-process program is gone: those can be taken at once (with the
 // wait on all of them a fast loop found the list too young to use and made new memories).
-const DEADMEM_MAX = 8, DEADMEM_GROWN = 3 << 20, DEADMEM_GAP = 16, DEADMEM_COOL_MS = 200;
+const DEADMEM_MAX = 6, DEADMEM_GROWN = 3 << 20, DEADMEM_GAP = 16, DEADMEM_COOL_MS = 200;
 const deadMems = [];   // { m, lo, t, initial, maximum }
 let retireN = 0;
 let deadMemKept = 0, deadMemReused = 0, deadMemLost = 0, gcNudges = 0;
+const deadWhy = { full: 0, layout: 0, size: 0, dup: 0, other: 0, newSpare: 0, newProc: 0, maxLen: 0 };
 // A memory that could not be kept (list full, grown too far) is garbage only the collector frees,
 // and nothing tells the collector: a dead 8 MB wasm memory weighs a few bytes on the JS heap. The
 // nudge: buffers that are made and dropped at once (never written, so they cost no RAM) count
@@ -4274,12 +4277,14 @@ function keepDeadMem(modKey, memory, hot) {
 }
 function keepDeadMem1(modKey, memory, hot) {
   try {
-    if (!memory || LOWMEM || deadMems.length >= DEADMEM_MAX || !(memory.buffer instanceof SharedArrayBuffer)) return;
+    if (!memory || LOWMEM || !(memory.buffer instanceof SharedArrayBuffer)) { deadWhy.other++; return; }
+    if (deadMems.length >= DEADMEM_MAX) { deadWhy.full++; return; }
     const L = layoutOf(modKey), lim = modSharedMem.get(modKey);
-    if (!L || !(L.spTop > 0) || !lim) return;
+    if (!L || !(L.spTop > 0) || !lim) { deadWhy.layout++; return; }
     const len = memory.buffer.byteLength;
-    if (len < lim.initial * PAGE || len > lim.initial * PAGE + DEADMEM_GROWN) return;
-    for (const e of deadMems) if (e.m === memory) return;
+    if (len > deadWhy.maxLen) deadWhy.maxLen = len;
+    if (len < lim.initial * PAGE || len > lim.initial * PAGE + DEADMEM_GROWN) { deadWhy.size++; return; }
+    for (const e of deadMems) if (e.m === memory) { deadWhy.dup++; return; }
     for (const fb of fbMaps.values()) if (fb && fb.sab === memory.buffer) return;   // the page still reads a framebuffer in it
     deadMems.push({ m: memory, lo: Math.floor(L.spTop / PAGE) * PAGE, t: hot ? Date.now() : 0, initial: lim.initial, maximum: lim.maximum });
     deadMemKept++; poolUsed = Date.now();
@@ -4289,7 +4294,8 @@ function takeDeadMem(lim) {
   const now = Date.now();
   for (let i = 0; i < deadMems.length; i++) {
     const e = deadMems[i];
-    if (e.initial !== lim.initial || e.maximum !== lim.maximum || now - e.t < DEADMEM_COOL_MS) continue;
+    if (e.initial !== lim.initial || e.maximum !== lim.maximum) continue;
+    if (now - e.t < DEADMEM_COOL_MS) { deadWhy.cool = (deadWhy.cool || 0) + 1; continue; }
     deadMems.splice(i, 1);
     try {
       const buf = e.m.buffer, len = buf.byteLength, d = new Int32Array(buf, 0, len >>> 2), u8 = new Uint8Array(buf), W = PAGE >>> 2;
@@ -6708,6 +6714,7 @@ class Process {
     if (!this._inproc) return;
     for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
     // its guest is gone (start() settled) and it had no threads: the memory can be handed on
+    if (this.sharedMem) { if (this._ipIn) deadWhy.ipIn = (deadWhy.ipIn || 0) + 1; else if ((this._threads && this._threads.length) || (this._ithreads && this._ithreads.size)) deadWhy.thr = (deadWhy.thr || 0) + 1; }
     if (this.sharedMem && !this._ipIn && !(this._threads && this._threads.length) && !(this._ithreads && this._ithreads.size)) keepDeadMem(this.modKey, this.sharedMem);
     this.inst = null; this.sharedMem = null; this.memory = DEAD_MEM; this.membuf = null; this.u8 = null; this.dv = null; this.refresh();
   }
@@ -7169,7 +7176,12 @@ class Process {
   seedGrownTail() {
     try { const lim = modSharedMem.get(this.modKey); if (!lim || !mmapPool || this.mmapFree.length || this.mmapLive.size) return;
       const n0 = lim.initial * PAGE, n = this.memory.buffer.byteLength;
-      if (n > n0) this.mmapFreeAdd(n0, n - n0); } catch (_) {}
+      // THE FORK BUFFER COMES OUT OF THE TAIL (2026-12-12). Each program that forked grew its memory by
+      // the 1 MB unwind buffer; on a reused memory that was 1 MB more every time, until the memory was
+      // too big to keep and became garbage (one new memory per command in a shell loop).
+      const ab = INPROC_ASYNC_PAGES * PAGE; this._asyncTail = 0;
+      if (n - n0 >= ab) { this._asyncTail = n0; if (n - n0 > ab) this.mmapFreeAdd(n0 + ab, n - n0 - ab); }
+      else if (n > n0) this.mmapFreeAdd(n0, n - n0); } catch (_) {}
   }
   mmapFreeAdd(base, len) {
     if (len <= 0) return;
@@ -9659,7 +9671,7 @@ class Process {
   getSharedMemory() {
     if (!this.sharedMem) {
       let lim = modSharedMem.get(this.modKey) || { initial: 256, maximum: LOWMEM ? 2048 : 16384 }; if (LOWMEM && lim.maximum > 2048) lim = { initial: lim.initial, maximum: Math.max(2048, lim.initial) };   // vfs29: cpython is built with --max-memory=2GB and the binary's own declared plan wins over the fallback cap, so iOS python still reserved the 2GB memory and jetsam killed the tab - clamp the declared plan too (import matching allows provided.max <= import.max)
-      this.sharedMem = takeDeadMem(lim) || new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true });
+      this.sharedMem = takeDeadMem(lim) || (deadWhy.newProc++, new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true }));
     }
     return this.sharedMem;
   }
@@ -9761,6 +9773,7 @@ class Process {
     if (recw && recw.memory) this.sharedMem = recw.memory;
     const spare = readySpare || ((recw || this.sharedMem) ? null : takeSpare(this.modKey));
     if (spare && spare.memory) this.sharedMem = spare.memory;
+    { const k = (opts && opts.forkFrom ? "f" : "s") + (recw ? "Rec" : readySpare ? "Rdy" : spare ? "Spr" : this.sharedMem ? "Own" : "Cold"); deadWhy[k] = (deadWhy[k] || 0) + 1; }
     let plan;
     try { plan = this._workerPlan(mod); }
     catch (e) {
@@ -9871,7 +9884,7 @@ class Process {
       w.postMessage({ t: 'rewind', asyncifyBuf: opts.asyncifyBuf, sp: opts.sp, tls: opts.tls, thread: opts.thread || null });
     } else {
       this.seedGrownTail();
-      w.postMessage({ t: 'run' });
+      w.postMessage({ t: 'run', asyncTail: this._asyncTail || 0 });
     }
     const res = await this._serve(w, ctl, plan, bulk, st, true, this.pid);
     for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
@@ -10384,11 +10397,22 @@ class Process {
     // outside -- groupExit (killall at a tool deadline, the OOM killer, a thread's exit_group)
     // -- is already terminated, or may still sit in Atomics.wait: reused, the next process of
     // this module never got 'ready' and hung until its own deadline.
-    if (isMain && st.exitSelf && !st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256) offerRecycled(this.modKey, w, this.memory);
+    if (isMain && st.exitSelf && !st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256) { deadWhy.eNow = (deadWhy.eNow || 0) + 1; offerRecycled(this.modKey, w, this.memory); }
     // A node THREAD posts its exit report to its parent just before DONE; terminate() here
     // dropped it whenever it was not dispatched yet, and the parent's Worker never fired
     // 'exit'. threadSpawn ends that worker once its last message ({t:'exit'}) has arrived.
-    else if (isMain || !NODE_STUB_RE.test(this.modKey)) { try { w.terminate(); } catch (_) {}
+    // THE EXIT MESSAGE IS ONE TASK BEHIND (2026-12-12). A worker stores DONE and then posts 'exit'; this
+    // loop wakes on DONE first, so st.exitSelf was still false and the worker was terminated instead
+    // of pooled -- for every process that exited while this loop was parked (a shell loop: all of
+    // them), each costing a new worker and a memory left to cool. Its worker and memory are pooled
+    // when the message lands; one that never says so (killed while running) ends as before.
+    else if (isMain && !exited && !st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256 && !NODE_STUB_RE.test(this.modKey)) {
+      const memW = this.memory, keyW = this.modKey;
+      const t = setTimeout(() => { st.onExit = null; deadWhy.eTimeout = (deadWhy.eTimeout || 0) + 1; try { w.terminate(); } catch (_) {} keepDeadMem(keyW, memW, true); }, 100);
+      st.onExit = () => { clearTimeout(t); st.onExit = null;
+        if (!st.trap && !st.dl) { st.exitLate = true; deadWhy.eLate = (deadWhy.eLate || 0) + 1; offerRecycled(keyW, w, memW); } else { try { w.terminate(); } catch (_) {} keepDeadMem(keyW, memW, true); } };
+    }
+    else if (isMain || !NODE_STUB_RE.test(this.modKey)) { try { w.terminate(); } catch (_) {} { const k = "eKill" + (exited ? "G" : "") + (st.exit !== null ? "X" : "") + (st.trap ? "T" : "") + (isMain ? "" : "t"); deadWhy[k] = (deadWhy[k] || 0) + 1; }
       if (isMain && !st.dl && !(this._threads && this._threads.length)) keepDeadMem(this.modKey, this.memory, true); }
     return { code: exitByte(code) };
   }
@@ -10528,6 +10552,7 @@ class Process {
         // Plain (not Suspending): the unwind must return to the guest synchronously.
         wali[name] = () => {
           if (S.forkState === 'rewinding') { S.inst.exports.asyncify_stop_rewind(); S.forkState = 'none'; return S.forkRet; }
+          if (!S.asyncifyBuf && S._asyncTail) { S.asyncifyBuf = S._asyncTail; S._asyncTail = 0; }
           if (!S.asyncifyBuf) { S.refresh(); const old = S.memory.buffer.byteLength; S.memory.grow(INPROC_ASYNC_PAGES); S.asyncifyBuf = old; S.refresh(); }
           const d = new DataView(S.memory.buffer);
           d.setUint32(S.asyncifyBuf, S.asyncifyBuf + 8, true);
