@@ -11,7 +11,7 @@
 pkgname=openblas
 _pkgname=OpenBLAS
 pkgver=0.3.30
-pkgrel=0
+pkgrel=1
 pkgdesc="fast BSD-licensed BLAS based on gotoBLAS2, with LAPACK"
 url="https://www.openblas.net/"
 arch="all"
@@ -45,6 +45,11 @@ _flags="
 prepare() {
 	default_prepare
 	sed -i '/RISCV64_GENERIC)/,/endif/{/-march/d}' Makefile.riscv64
+	# No NUMA here: my_mbind() (a raw syscall(SYS_mbind) after every buffer mmap) is the
+	# no-op OpenBLAS already has for LSB builds. The Python that loads this library has a libc
+	# that printed "Invalid syscall var call -- NR 237" to stdout for it, on every scipy run.
+	sed -i 's/^#if defined (__LSB_VERSION__) || defined(ARCH_ZARCH)$/#if defined (__LSB_VERSION__) || defined(ARCH_ZARCH) || defined(__wasm__)/' common_linux.h
+	[ "$(grep -c 'defined(__wasm__)' common_linux.h)" = 2 ] || { echo 'openblas: common_linux.h mbind guard not patched' >&2; return 1; }
 	sed -i 's/^TARGET_FLAGS = -march=rv64imafdc -mabi=lp64d$/TARGET_FLAGS =/' Makefile.prebuild
 	cat >> ctest.c <<-'EOF'
 

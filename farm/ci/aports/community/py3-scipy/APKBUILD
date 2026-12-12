@@ -3,7 +3,7 @@
 # LAPACK from the farm's static OpenBLAS (C LAPACK), linked into each extension.
 pkgname=py3-scipy
 pkgver=1.18.1
-pkgrel=0
+pkgrel=1
 pkgdesc="Python library for scientific computing"
 url="https://www.scipy.org/"
 arch="all"
