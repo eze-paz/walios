@@ -3627,7 +3627,7 @@ mod_evicts ${modEvicts}
 modules ${modCache.size} ${MB(mb)}
 modules_irq ${modIrq.size}
 hyb_bytes ${hybBytes.size} ${MB(hybBytesTotal)}
-pristine ${pristineSnap.size} ${MB(pb)}
+pristine ${pristineSnap.size} ${MB(pb)} held ${MB([...pristineSnap.keys()].reduce((n, k) => { const L = modLayout.get(k); return n + (L ? L.snapRuns.reduce((m, r) => m + r[1] - r[0], 0) : (pristineSnap.get(k) || []).length); }, 0))}
 spares ${sn} ${MB(sb)}
 recycled ${rn} ${MB(recycleBytes)}
 procs ${procs.size} ${MB(pm)}
@@ -4745,20 +4745,25 @@ const PROC_PID_FILES = ['cmdline', 'comm', 'environ', 'mountinfo', 'mounts', 'st
 // pages from the stack top up are read and kept. Reading the whole memory brought all of it into
 // RAM twice: once in the process (a read of a never-used page makes it real) and once in the copy.
 // The copy lives in a memory of its own so its never-written pages cost no RAM either.
+// A program whose data comes first (python, git: thread builds, data placed by the start function)
+// got a dense copy: 10 MB each, all of it in RAM, for 0.7-3.5 MB of data. Now the same page-wise
+// copy from address 0: only pages that hold something are kept (2026-12-12).
 function takePristine(modKey, buf, g) {
   const src = new Uint8Array(buf), len = src.length;
-  const sp = g && typeof g.__stack_pointer === 'number' ? g.__stack_pointer : -1, lo = sp > 0 ? Math.floor(sp / PAGE) * PAGE : -1;
-  if (!(lo >= 32 * PAGE) || lo >= len) return src.slice();
+  const sp = g && typeof g.__stack_pointer === 'number' ? g.__stack_pointer : -1;
+  let lo = sp > 0 ? Math.floor(sp / PAGE) * PAGE : -1;
   const s32 = new Int32Array(buf, 0, len >>> 2), W = PAGE >>> 2;
   const nz = (a) => { const e = Math.min((a >>> 2) + W, s32.length); for (let i = a >>> 2; i < e; i++) if (s32[i]) return true; return false; };
-  for (let a = 0; a < 4 * PAGE; a += PAGE) if (nz(a)) return src.slice();              // data first: the old dense copy
-  for (let a = lo - 16 * PAGE; a < lo; a += PAGE) if (nz(a)) return src.slice();
+  let stackFirst = lo >= 32 * PAGE && lo < len;
+  if (stackFirst) for (let a = 0; a < 4 * PAGE; a += PAGE) if (nz(a)) { stackFirst = false; break; }
+  if (stackFirst) for (let a = lo - 16 * PAGE; a < lo; a += PAGE) if (nz(a)) { stackFirst = false; break; }
+  if (!stackFirst) lo = 0;
   let snap;
   try { snap = new Uint8Array(new WebAssembly.Memory({ initial: Math.ceil(len / PAGE) }).buffer, 0, len); } catch (_) { return src.slice(); }
   const runs = []; let hw = 0;
   for (let a = lo; a < len; a += PAGE) { if (!nz(a)) continue; const e = Math.min(a + PAGE, len); snap.set(src.subarray(a, e), a); hw = e;
     if (runs.length && runs[runs.length - 1][1] === a) runs[runs.length - 1][1] = e; else runs.push([a, e]); }
-  if (runs.length) modLayout.set(modKey, { spTop: sp, snapRuns: runs, snapHW: hw });
+  if (runs.length) modLayout.set(modKey, { spTop: stackFirst ? sp : -1, snapRuns: runs, snapHW: hw });
   return snap;
 }
 const modLayout = new Map();   // modKey -> { spTop, snapRuns: [[from, to)...], snapHW } | null
