@@ -1,5 +1,5 @@
 // walios reliability regressions (2026-11-30), on the real kernel in headless Chromium
-// (lib-kernel-rig.mjs), in each engine:
+// (lib-kernel-rig.mjs):
 //
 //  autostart  a server whose program came from `apk add` (lazily: "fetched on first run")
 //             autostarts from argv ['rclone', 'rcd', ...] with need:'rclone' -- it used to run
@@ -17,13 +17,12 @@
 //             request that really stalls past the watchdog poisons the channel only until it
 //             settles ('recovered').
 //
-//   node tests/walios/e2e-reliab.mjs [coi|nocoi|both] [only=autostart,relay,...]
+//   node tests/walios/e2e-reliab.mjs [only=autostart,relay,...]
 //   KERNEL_DIR=<walios checkout>/kernel   test that kernel instead of walios/'s copy
 // Needs walios/ core assets (busybox.wasm, rootfs.tar.gz, ...) and ../sandpie-server/wisp.js.
 import http from 'node:http';
 import { startRig, checker } from './lib-kernel-rig.mjs';
 
-const which = process.argv[2] && !process.argv[2].startsWith('only=') ? process.argv[2] : 'both';
 const onlyArg = process.argv.find((a) => a.startsWith('only='));
 const ONLY = onlyArg ? new Set(onlyArg.slice(5).split(',')) : null;
 const want = (n) => !ONLY || ONLY.has(n);
@@ -45,10 +44,10 @@ fx.keepAliveTimeout = 600000;
 await new Promise((r) => fx.listen(0, '127.0.0.1', r));
 const FXP = fx.address().port;
 
-async function engine(nocoi) {
-  const tag = nocoi ? 'nocoi' : 'coi';
+async function engine() {
+  const tag = 'coi';
   console.log(`\n=== ${tag} ===`);
-  const rig = await startRig({ nocoi, wisp: true, wispLoopback: true, wispPorts: '*', wispHosts: { 'fx.test': '10.99.0.2' }, wispNat: { '10.99.0.2': '127.0.0.1' } });
+  const rig = await startRig({ wisp: true, wispLoopback: true, wispPorts: '*', wispHosts: { 'fx.test': '10.99.0.2' }, wispNat: { '10.99.0.2': '127.0.0.1' } });
   try {
     if (want('autostart')) {
       await rig.call('boot', 'a', {});
@@ -199,8 +198,7 @@ print('self', mid, st)"`, 120000);
   }
 }
 
-if (which === 'coi' || which === 'both') await engine(false);
-if (which === 'nocoi' || which === 'both') await engine(true);
+await engine();
 fx.close();
 console.log(`\n${C.passed} passed, ${C.failed} failed` + (C.failed ? '\n  ' + C.fails.join('\n  ') : ''));
 process.exit(C.failed ? 1 : 0);

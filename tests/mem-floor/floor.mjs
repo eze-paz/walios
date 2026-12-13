@@ -24,7 +24,7 @@ const route = (rel, req, res, h) => { let f = null;
   if (!f || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return false;
   res.writeHead(200, { ...h, 'last-modified': fs.statSync(f).mtime.toUTCString(), 'content-type': /\.js$/.test(f) ? 'text/javascript' : /\.wasm$/.test(f) ? 'application/wasm' : 'application/octet-stream' });
   fs.createReadStream(f).pipe(res); return true; };
-const rig = await startRig({ nocoi: !!process.env.NOCOI, kernels: { K: KDIR }, route, wisp: true });
+const rig = await startRig({ kernels: { K: KDIR }, route, wisp: true });
 const exe = process.env.BROWSER_EXE;
 const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'nodt-'));
 const ch = spawn(exe, ['--headless=new', `--user-data-dir=${ud}`, '--no-first-run', '--no-proxy-server', '--no-sandbox', '--disable-background-networking', '--disable-extensions', ...(process.env.JSFLAGS ? ['--js-flags=' + process.env.JSFLAGS] : []), rig.base + '/auto.html'], { stdio: 'ignore' });

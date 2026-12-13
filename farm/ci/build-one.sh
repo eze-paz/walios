@@ -668,10 +668,8 @@ noarch_files() {
 # (on its PYTHONPATH), C extensions included when every one is a wasm side module.
 if [ -n "$pyd" ] && { [ -n "$PYPKG" ] || [ -n "$NOARCH" ]; }; then   # not a C library's bindings
   for so in $(cd "$pkgdir/$pyd" && find . -name '*.so' -o -name '*.pyd'); do
-    if ! e=$(node -e "process.exit(WebAssembly.Module.customSections(new WebAssembly.Module(require('fs').readFileSync(process.argv[1])),'dylink.0').length?0:1)" "$pkgdir/$pyd/$so" 2>&1); then
-      echo "farm: $so ($(stat -c %s "$pkgdir/$pyd/$so") bytes): ${e:0:600}" >> "${log:-/dev/stderr}"
+    node -e "process.exit(WebAssembly.Module.customSections(new WebAssembly.Module(require('fs').readFileSync(process.argv[1])),'dylink.0').length?0:1)" "$pkgdir/$pyd/$so" 2>/dev/null ||
       emit fail "python-c-extension:$(basename "$so") is not a wasm side module"
-    fi
   done
   if (cd "$pkgdir/$pyd" && find . -name '*.py' | grep -q .); then
     # (no __pycache__: compiled for the build host's Python, not walios'), with the package's

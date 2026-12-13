@@ -3,20 +3,20 @@
 // workload is one walios run, timed from the host. Prints median and quartiles per workload.
 // Headless; nothing on the screen.
 //
-//   node tests/walios/bench-kernel-ab.mjs [coi|nocoi]
+//   node tests/walios/bench-kernel-ab.mjs
 //   A_DIR / B_DIR (default A = walios origin/main kernel/, B = walios/), TRIALS=12
 import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { startRig, repoRoot } from './lib-kernel-rig.mjs';
 
-const ENGINE = process.argv[2] === 'nocoi' ? 'nocoi' : 'coi';
+const ENGINE = 'coi';   // SAB is walios's only engine
 const TRIALS = +(process.env.TRIALS || 12);
 let A = process.env.A_DIR;
 if (!A) {
   A = path.join(process.env.TEMP || '/tmp', 'bench-kernel-A'); fs.mkdirSync(A, { recursive: true });
   const W = path.resolve(repoRoot, '..', '..', '..', '..', 'walios-reliab');
-  for (const f of ['wali-worker.js', 'opfs-worker.js', 'wisp-worker.js'])
+  for (const f of ['wali-worker.js', 'wali-proc-worker.js', 'opfs-worker.js', 'wisp-worker.js'])
     fs.writeFileSync(path.join(A, f), execSync(`git -C "${W}" show origin/main:kernel/${f}`, { maxBuffer: 1 << 26 }));
 }
 const B = process.env.B_DIR || path.join(repoRoot, 'kernel');
@@ -29,7 +29,7 @@ const WORK = [
   ['/root write 8 MB', 'dd if=/dev/zero of=$D/wr bs=65536 count=128 2>/dev/null; rm -f $D/wr'],
   ['/root git status x3 (100 files)', 'cd $D/g && git status --short >/dev/null && git status --short >/dev/null && git status --short >/dev/null'],
 ];
-const rig = await startRig({ nocoi: ENGINE === 'nocoi', kernels: { A, B } });
+const rig = await startRig({ kernels: { A, B } });
 const t = {};
 try {
   for (const k of ['A', 'B']) {

@@ -1,7 +1,7 @@
 // walios-vfs conformance against the REAL OPFS bridge, headless.
 // Serves this repo on a throwaway localhost port, opens tests/vfs/opfs-conformance.html in
-// Playwright Chromium and prints the suite. No COI needed: the adapter talks to the bridge
-// over a MessagePort. Exit 1 on any failure.
+// Playwright Chromium and prints the suite. Served cross-origin isolated: the adapter talks to
+// the bridge over a SharedArrayBuffer, as the kernel does. Exit 1 on any failure.
 // Run: node tests/walios/e2e-vfs-opfs-conformance.mjs
 import http from 'node:http';
 import fs from 'node:fs';
@@ -23,7 +23,8 @@ const engine = process.env.BROWSER || 'chromium';
 const server = http.createServer((req, res) => {
   const p = path.join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
   if (!p.startsWith(ROOT) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) { res.writeHead(404); return res.end(); }
-  res.writeHead(200, { 'content-type': TYPES[path.extname(p)] || 'application/octet-stream', 'cache-control': 'no-store' });
+  res.writeHead(200, { 'content-type': TYPES[path.extname(p)] || 'application/octet-stream', 'cache-control': 'no-store',
+    'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' });
   fs.createReadStream(p).pipe(res);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));

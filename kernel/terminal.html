@@ -186,9 +186,7 @@ const MANIFEST = WB.manifest(BB);
 
 // FULL origin OPFS root, so the shell can see/edit this app's files (Pyodide
 // /files, conversations, ...). No subdir sandbox — `rm` here really deletes them.
-// The kernel talks to its bridges over MessagePorts (JSPI is its one engine): one channel
-// each, the far end handed to the bridge worker, the near end to the kernel at boot().
-const opfsCh = new MessageChannel();
+const opfsSab = new SharedArrayBuffer(32 + (1 << 20));
 const opfsWorker = new Worker('opfs-worker.js?v=' + WB.WORKER_V);
 // Everything the shell writes into OPFS has to enter the app's sync ledger, or the
 // next dropbox.js cleanup deletes it as an orphan -- that is what wiped a `git clone`
@@ -272,18 +270,18 @@ function schedule() {
 // A workspace in the disk image (WB.rootImage): the bridge serves only the app's store, at
 // /root/sandpie (WB.runMessage mounts the image at /root). The boot waits on the same promise.
 // (An app release without the image has no rootImage: plain OPFS, as before.)
-(WB.rootImage ? WB.rootImage() : Promise.resolve(false)).then((img) => opfsWorker.postMessage(Object.assign({ t: 'sab', port: opfsCh.port2, dbxToken: null, dbxBeta: !!self.SANDPIE_BETA }, img ? { scope: 'sandpie' } : {}), [opfsCh.port2]));
+(WB.rootImage ? WB.rootImage() : Promise.resolve(false)).then((img) => opfsWorker.postMessage(Object.assign({ t: 'sab', sab: opfsSab, dbxToken: null, dbxBeta: !!self.SANDPIE_BETA }, img ? { scope: 'sandpie' } : {})));
 pushDbxCreds('boot');
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pushDbxCreds('focus'); });
 
 // WISP socket bridge: a persistent sibling worker owns the WebSocket to the relay,
 // giving the shell real TCP/UDP/ICMP (wget, nc, telnet, ssh, ping).
-const wispCh = new MessageChannel();
+const wispSab = new SharedArrayBuffer(32 + 65536 + 4104);   // + wisp-worker.js's socket readiness table (wali-worker.js polls from it)
 const wispWorker = new Worker('wisp-worker.js');
 const RELAY_URL = (location.port === '8791')
   ? `ws://${location.hostname}:8790`
   : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/wisp`;
-wispWorker.postMessage({ t: 'sab', port: wispCh.port2, url: RELAY_URL }, [wispCh.port2]);
+wispWorker.postMessage({ t: 'sab', sab: wispSab, url: RELAY_URL });
 
 // ---- live header gauges. UPTIME ticks page-side; MEM/SPEED/PROCS come from the
 // worker's periodic {t:'stats'} (total wasm memory, syscall counter, live procs). ----
@@ -316,14 +314,14 @@ setInterval(() => { if (!bootAt) return; const t = Math.floor((performance.now()
 function boot() {
   running = true; bootAt = performance.now();
   worker = new Worker('wali-worker.js?v=' + WB.WORKER_V);
-  worker.postMessage({ t: 'opfs-port', port: opfsCh.port1 }, [opfsCh.port1]);
-  worker.postMessage({ t: 'wisp-port', port: wispCh.port1 }, [wispCh.port1]);
+  worker.postMessage({ t: 'opfs-sab', sab: opfsSab });
+  worker.postMessage({ t: 'wisp-sab', sab: wispSab });
   // The SAME guest->host channel the walios() tool uses (walios-backend.js). It pulls
   // <base64 json> frames out of the pty stream, answers them on stdin, and suppresses the
   // pty's echo of that answer, which would otherwise print a line of base64 on screen.
-  // ONE engine: JSPI, every process on the kernel's own thread; the kernel does its own lazy
-  // fetching -- there are no engine flags, stdin/mount bridges or need-module/need-tar asks.
-  // Needs JSPI (Chromium 137+, Firefox, Safari/iOS 27+); no cross-origin isolation.
+  // ONE engine: every process runs on its own worker and the kernel (never blocked) does
+  // its own lazy fetching -- there are no engine flags, stdin/mount bridges or
+  // need-module/need-tar asks any more. Works in every cross-origin-isolated browser.
   // The shared package index (repo + pkgcache + catalog, WB.pkgIndex): backs the frame
   // channel's 'pkg' op so `apk add` works in this shell too, and seeds `apk` + its TSV
   // into the guest below. The manifest merge further down stays as it was.

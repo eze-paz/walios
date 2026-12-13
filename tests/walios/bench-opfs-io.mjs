@@ -2,7 +2,7 @@
 // host, in /root and -- as a control that the bridge is not involved in -- in /tmp. Kernels
 // alternate per repetition so drift hits both. Headless; nothing on the screen.
 //
-//   node tests/walios/bench-opfs-io.mjs [coi|nocoi]
+//   node tests/walios/bench-opfs-io.mjs
 //   A_DIR=<kernel dir> B_DIR=<kernel dir>   (default A = walios origin/main kernel/, B = walios/)
 //   REPS=3
 // Prints one line per step: A and B times (median ms) for /root and /tmp.
@@ -11,14 +11,14 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { startRig, repoRoot } from './lib-kernel-rig.mjs';
 
-const ENGINE = process.argv[2] === 'nocoi' ? 'nocoi' : 'coi';
+const ENGINE = 'coi';   // SAB is walios's only engine
 const REPS = +(process.env.REPS || 3);
 const tmpA = path.join(process.env.TEMP || '/tmp', 'bench-kernel-A');
 let A = process.env.A_DIR;
 if (!A) {
   fs.mkdirSync(tmpA, { recursive: true });
   const W = path.resolve(repoRoot, '..', '..', '..', '..', 'walios-reliab');
-  for (const f of ['wali-worker.js', 'opfs-worker.js', 'wisp-worker.js'])
+  for (const f of ['wali-worker.js', 'wali-proc-worker.js', 'opfs-worker.js', 'wisp-worker.js'])
     fs.writeFileSync(path.join(tmpA, f), execSync(`git -C "${W}" show origin/main:kernel/${f}`, { maxBuffer: 1 << 26 }));
   A = tmpA;
 }
@@ -37,7 +37,7 @@ const STEPS = [
 const res = {};   // step -> kernel -> place -> [ms]
 for (let rep = 0; rep < REPS; rep++) {
   for (const [label, dir] of (rep % 2 ? [['B', B], ['A', A]] : [['A', A], ['B', B]])) {
-    const rig = await startRig({ nocoi: ENGINE === 'nocoi', kernelDir: dir });
+    const rig = await startRig({ kernelDir: dir });
     try {
       await rig.call('boot', 'k', { opfs: true });
       await rig.call('run', 'k', 'command -v git >/dev/null || echo NO-GIT; rm -rf /root/bench /tmp/bench', 120000);

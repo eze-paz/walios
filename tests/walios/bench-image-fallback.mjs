@@ -18,7 +18,7 @@ const browserMB = () => { try {
   const out = execFileSync('powershell', ['-NoProfile', '-Command', "(Get-Process | Where-Object { $_.Path -like '*ms-playwright*' } | Measure-Object -Property PrivateMemorySize64 -Sum).Sum"]).toString().trim();
   return Math.round(+out / 1048576); } catch (_) { return -1; } };
 const settle = () => new Promise((r) => setTimeout(r, 1500));
-const rig = await startRig({ kernels: { K: KDIR }, disk: true, nocoi: true, args: ['--js-flags=--experimental-wasm-jspi', '--enable-features=WebAssemblyJSPI'] });
+const rig = await startRig({ kernels: { K: KDIR }, disk: true });
 let kn = 0;
 const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'sandpie', base: '/k/K/' }); return id; };
 const MIG = { disk: '/root', opfs: '/root/sandpie', diskMigrate: { skip: ['.sandpie-cloudcache', 'sandpie_config.json'] } };

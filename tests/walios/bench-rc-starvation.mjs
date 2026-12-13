@@ -5,7 +5,7 @@
 // p50/p90/max). A/B tool, not pass/fail (single runs vary a lot: compare repeated runs).
 //
 //   node tests/walios/bench-rc-starvation.mjs
-//   env: NOCOI=1 (in-process engine)  KERNEL_DIR=<walios>/kernel  LOCAL_PKGS='{"rclone":"<rclone.wasm>"}'
+//   env: KERNEL_DIR=<walios>/kernel  LOCAL_PKGS='{"rclone":"<rclone.wasm>"}'
 //        FAN/DEPTH/FILES (tree shape: default 6/3/20; the 2026-11-30 A/B used 10/2/2000 = 222k entries)
 //        DELAY (ms per listing), CHECKERS (rcd --checkers), SHWRAP=1 (argv through sh -c, for
 //        kernels before vfs31), SHWRAP_OLD=1 (a kernel without 'kstats'), LABEL
@@ -25,7 +25,7 @@ const fx = http.createServer((req, res) => {
 });
 fx.keepAliveTimeout = 600000; await new Promise((r) => fx.listen(0, '127.0.0.1', r));
 const FX = fx.address().port;
-const rig = await startRig({ nocoi: !!process.env.NOCOI, wisp: true, wispLoopback: true, wispPorts: '*', wispHosts: { 'tree.test': '10.99.0.1' }, wispNat: { '10.99.0.1': '127.0.0.1' } });
+const rig = await startRig({ wisp: true, wispLoopback: true, wispPorts: '*', wispHosts: { 'tree.test': '10.99.0.1' }, wispNat: { '10.99.0.1': '127.0.0.1' } });
 const req = (path, obj) => { const b = JSON.stringify(obj || {}); return 'POST /' + path + ' HTTP/1.0\r\nContent-Type: application/json\r\nContent-Length: ' + Buffer.byteLength(b) + '\r\n\r\n' + b; };
 const FS = `:http,url='http://tree.test:${FX}/tree/',no_head=true:`;
 try {

@@ -5402,7 +5402,7 @@ function _waliosBridge(scope, k, sab, port) {
 let _localWispUrl = null;
 function _waliosWireBridges(w, scope, k) {
   const r = { ow: null, wisp: null };
-  const sabs = false;   // the kernel takes message-port bridges only (walios JSPI-only, 2026-12-13); this frozen copy serves the pjdfstest harness
+  const sabs = typeof SharedArrayBuffer === 'function';
   try {   // OPFS bridge: persistent /root home. Optional.
     if (sabs) { const sab = new SharedArrayBuffer(32 + (1 << 20)); r.ow = _waliosBridge(scope, k, sab); w.postMessage({ t: 'opfs-sab', sab }); }
     else { const ch = new MessageChannel(); r.ow = _waliosBridge(scope, k, null, ch.port2); w.postMessage({ t: 'opfs-port', port: ch.port1 }, [ch.port1]); }

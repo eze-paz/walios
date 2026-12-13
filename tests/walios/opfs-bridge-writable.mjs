@@ -1,6 +1,6 @@
 // walios/opfs-worker.js, the multi-folder scope ("*<folder>\n<folder>…", 2026-11-30): /root is the
 // whole workspace, writes go only into the listed folders (and the home's dotfolders), reads
-// anywhere. Protocol level, no kernel (same MessagePort client as opfs-bridge-protocol.mjs).
+// anywhere. Protocol level, no kernel (same client as opfs-bridge-protocol.mjs).
 // Run: node tests/walios/opfs-bridge-writable.mjs
 import { createRequire } from 'node:module';
 import http from 'node:http';
@@ -14,32 +14,29 @@ let pw; try { pw = require('playwright'); } catch (_) { console.log('SKIP: playw
 const CLIENT = `
 const OP = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11 };
 const te = new TextEncoder(), td = new TextDecoder();
-let port, seq = 0, data = new Uint8Array(0);
-const pending = new Map();
-// One request on the bridge's port, answered in order: {t:'call', id, op, a0, a1, a1h, a2, bytes}
-// -> {t:'reply', id, res, aux, data}. A READ's / READDIR's bytes come back in the reply's data.
+let ctl, data;
 function call(op, a0, a1, a2, bytes) {
-  return new Promise((resolve) => {
-    const id = ++seq;
-    const timer = setTimeout(() => { pending.delete(id); resolve({ res: -999, aux: 0 }); }, 10000);
-    pending.set(id, (m) => { clearTimeout(timer); data = new Uint8Array(m.data || new ArrayBuffer(0)); resolve({ res: m.res, aux: m.aux }); });
-    const copy = bytes ? bytes.slice() : null;
-    port.postMessage({ t: 'call', id, op, a0: a0 | 0, a1: a1 | 0, a1h: 0, a2: a2 | 0, bytes: copy ? copy.buffer : null }, copy ? [copy.buffer] : []);
-  });
+  if (bytes) data.set(bytes, 0);
+  ctl[2] = op; ctl[3] = a0 | 0; ctl[4] = a1 | 0; ctl[5] = a2 | 0;
+  const prev = Atomics.load(ctl, 1);
+  Atomics.add(ctl, 0, 1); Atomics.notify(ctl, 0);
+  const t0 = Date.now();
+  while (Atomics.load(ctl, 1) === prev) { if (Date.now() - t0 > 10000) return { res: -999, aux: 0 }; Atomics.wait(ctl, 1, prev, 200); }
+  return { res: ctl[6], aux: ctl[7] };
 }
 const path = (op, p, a1 = 0) => { const b = te.encode(p); return call(op, b.length, a1, 0, b); };
-onmessage = async (e) => {
+onmessage = (e) => {
   const m = e.data;
-  if (m.port) { port = m.port; port.onmessage = (ev) => { const r = ev.data; if (!r || r.t !== 'reply') return; const f = pending.get(r.id); if (f) { pending.delete(r.id); f(r); } }; postMessage({ ok: 1 }); return; }
+  if (m.sab) { ctl = new Int32Array(m.sab, 0, 8); data = new Uint8Array(m.sab, 32); postMessage({ ok: 1 }); return; }
   const out = [];
   for (const s of m.steps) {
-    if (s[0] === 'mkdir') out.push((await path(OP.MKDIR, s[1])).res);
-    else if (s[0] === 'open') { const r = await path(OP.OPEN, s[1], s[2] || 0); out.push([r.res, r.aux]); self.last = r.res; }
-    else if (s[0] === 'write') { const b = te.encode(s[1]); out.push((await call(OP.WRITE, self.last, s[2] || 0, b.length, b)).res); }
-    else if (s[0] === 'read') { const r = await call(OP.READ, self.last, s[1] || 0, 4096); out.push([r.res, r.aux, r.res > 0 ? td.decode(data.slice(0, r.res)) : '']); }
-    else if (s[0] === 'close') out.push((await call(OP.CLOSE, self.last, 0, 0)).res);
-    else if (s[0] === 'readdir') { const r = await path(OP.READDIR, s[1]); out.push(r.res > 0 ? JSON.parse(td.decode(data.slice(0, r.res))).map((x) => x.n).join(',') : 'ERR' + r.res); }
-    else if (s[0] === 'release') out.push((await call(OP.RELEASE, 0, 0, 0)).res);
+    if (s[0] === 'mkdir') out.push(path(OP.MKDIR, s[1]).res);
+    else if (s[0] === 'open') { const r = path(OP.OPEN, s[1], s[2] || 0); out.push([r.res, r.aux]); self.last = r.res; }
+    else if (s[0] === 'write') { const b = te.encode(s[1]); out.push(call(OP.WRITE, self.last, s[2] || 0, b.length, b).res); }
+    else if (s[0] === 'read') { const r = call(OP.READ, self.last, s[1] || 0, 4096); out.push([r.res, r.aux, r.res > 0 ? td.decode(data.slice(0, r.res)) : '']); }
+    else if (s[0] === 'close') out.push(call(OP.CLOSE, self.last, 0, 0).res);
+    else if (s[0] === 'readdir') { const r = path(OP.READDIR, s[1]); out.push(r.res > 0 ? JSON.parse(td.decode(data.slice(0, r.res))).map((x) => x.n).join(',') : 'ERR' + r.res); }
+    else if (s[0] === 'release') out.push(call(OP.RELEASE, 0, 0, 0).res);
   }
   postMessage(out);
 };`;
@@ -64,16 +61,18 @@ try {
     const R = {};
     const root = await navigator.storage.getDirectory();
     try { await root.removeEntry('mw', { recursive: true }); } catch (_) {}
-    // attach(bridge, fields): a channel on the bridge, served over a MessagePort; the client gets the other end
-    const attach = (w, f) => { const mc = new MessageChannel(); w.postMessage({ t: 'sab', port: mc.port1, ...f }, [mc.port1]); return mc.port2; };
-    const client = async (port) => { const c = new Worker('/client.js'); await new Promise((r) => { c.onmessage = r; c.postMessage({ port }, [port]); }); return c; };
+    const client = async (sab) => { const c = new Worker('/client.js'); await new Promise((r) => { c.onmessage = r; c.postMessage({ sab }); }); return c; };
     const run = (c, steps) => new Promise((r) => { c.onmessage = (e) => r(e.data); c.postMessage({ steps }); });
     // setup, unscoped: a file outside the writable folders, to read
     const ob = new Worker('/opfs-worker.js');
-    const c0 = await client(attach(ob, { ch: 0, scope: '' }));
+    const sab0 = new SharedArrayBuffer(32 + (1 << 20));
+    ob.postMessage({ t: 'sab', ch: 0, sab: sab0, scope: '' });
+    const c0 = await client(sab0);
     R.setup = await run(c0, [['mkdir', 'mw'], ['mkdir', 'mw/other'], ['open', 'mw/other/keep.txt', 1], ['write', 'other'], ['close']]);
     // the multi-folder channel: /root = whole workspace, writes only into mw/a and mw/b
-    const c1 = await client(attach(ob, { ch: 1, scope: '*mw/a\nmw/b' }));
+    const sab1 = new SharedArrayBuffer(32 + (1 << 20));
+    ob.postMessage({ t: 'sab', ch: 1, sab: sab1, scope: '*mw/a\nmw/b' });
+    const c1 = await client(sab1);
     R.a = await run(c1, [['mkdir', 'mw/a'], ['open', 'mw/a/f.txt', 1], ['write', 'in-a'], ['close']]);
     R.b = await run(c1, [['mkdir', 'mw/b'], ['mkdir', 'mw/b/sub'], ['open', 'mw/b/sub/g.txt', 1], ['write', 'in-b'], ['close']]);
     R.outMk = await run(c1, [['mkdir', 'mw/c']]);

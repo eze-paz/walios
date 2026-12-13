@@ -8,7 +8,7 @@ const PAGE = 65536;
 const CHILD_DONE = 0x7e57n;
 try { self.addEventListener('unhandledrejection', (e) => { try { self.postMessage({ t: 'out', fd: 2, s: '[host] UNHANDLED: ' + ((e.reason && e.reason.stack) || e.reason) + '\n' }); } catch {} }); } catch {}
 // (NXIO: open("/dev/tty") with no controlling terminal -- it was missing, so err(undefined)
-// trapped every program that probes /dev/tty first: bash in the in-process engine.)
+// trapped every program that probes /dev/tty first: bash.)
 const E = { PERM:1, NOENT:2, SRCH:3, INTR:4, IO:5, NXIO:6, BADF:9, CHILD:10, AGAIN:11, NOMEM:12, ACCES:13, EXIST:17, XDEV:18, NOTDIR:20, ISDIR:21, INVAL:22, NOEXEC:8, NOTTY:25, SPIPE:29, PIPE:32, NOSPC:28, NOSYS:38, NOTEMPTY:39,
             ADDRINUSE:98, ADDRNOTAVAIL:99, CONNREFUSED:111, TIMEDOUT:110 };
 
@@ -134,118 +134,6 @@ function benc(s) {
 
 // ================= VFS (global, shared by all processes) =================
 const files = new Map(), dirs = new Map([['/', new Set()]]);
-// libffi for walios guests (walios/build/libffi/ffi.c): calls by a signature only known at
-// run time, and closures, through the guest's own function table. exp() = the instance's
-// exports (memory, __indirect_function_table). jspi: the guest runs on a JSPI stack, so a
-// call or closure goes through WebAssembly.promising and may suspend inside (a syscall).
-// Signatures: sig[0] = result ('v' none, 'i' i32, 'j' i64, 'f' f32, 'd' f64), then the
-// parameters; values travel in 8-byte slots.
-// blink.wasm's x86-64 translator (-DBLINK_WASMJIT, Blink fork eze-paz/blink@walios blink/wasmjit.c;
-// host/host.js has the same three). getInst: the calling instance (each thread is its own instance
-// with its own table, and Blink's block cache is per guest thread, so each one fills its own slots;
-// a fork child's table has none, and Blink drops the parent's in the child). getMem: its memory.
-//  reserve(count): grow the table by count slots, return the first (-1: Blink stops translating);
-//  compile(ptr, len, n, base): the guest-built module at ptr (imports e.m = the memory, e.o/l/s/c/f =
-//    blink.wasm's walijit_* exports and e.j below -- never the table: V8 keeps every table-importing
-//    instance alive) goes into slots base..base+n-1. 0, or -1 (Blink keeps interpreting them).
-// e.j(m, slot) = return_call_indirect through the table: ONE small module per table imports it.
-const WALIJIT_JUMP = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
-  1, 0x0a, 2, 0x60, 1, 0x7f, 0, 0x60, 2, 0x7f, 0x7f, 0,
-  2, 9, 1, 1, 0x65, 1, 0x74, 1, 0x70, 0, 0,
-  3, 2, 1, 1,
-  7, 5, 1, 1, 0x6a, 0, 0,
-  10, 11, 1, 9, 0, 0x20, 0, 0x20, 1, 0x13, 0, 0, 0x0b]);
-function walijitImports(getInst, getMem, warn) {
-  let jj = null, jjT = null, errs = 0;
-  const jump = (t) => { if (jjT !== t) { jj = new WebAssembly.Instance(new WebAssembly.Module(WALIJIT_JUMP), { e: { t } }).exports.j; jjT = t; } return jj; };
-  const fail = (what, e) => { if (++errs <= 3 && warn) warn(`[walijit] ${what}: ${e && e.message || e}\n`); return -1; };
-  return {
-    reserve(count) { try { return getInst().exports.__indirect_function_table.grow(count >>> 0); } catch (e) { return fail('reserve', e); } },
-    compile(p, len, n, base) {
-      try {
-        const X = getInst().exports, t = X.__indirect_function_table, mem = getMem();
-        const bytes = new Uint8Array(mem.buffer, p >>> 0, len >>> 0).slice();
-        const x = new WebAssembly.Instance(new WebAssembly.Module(bytes),
-          { e: { m: mem, o: X.walijit_op, l: X.walijit_load, s: X.walijit_store, c: X.walijit_stash, f: X.walijit_touch, j: jump(t) } }).exports;
-        for (let i = 0; i < n; i++) t.set(base + i, x[i]);
-        return 0;
-      } catch (e) { return fail('compile', e); }
-    },
-    stat() {},
-  };
-}
-
-function waliFfiImports(exp, jspi) {
-  const VT = { i: 0x7f, j: 0x7e, f: 0x7d, d: 0x7c };
-  const freeIdx = [];
-  const dv = () => new DataView(exp().memory.buffer);
-  const tbl = () => exp().__indirect_function_table;
-  const sigOf = (p) => { const u = new Uint8Array(exp().memory.buffer); let s = ''; while (u[p]) s += String.fromCharCode(u[p++]); return s; };
-  const rd = (d, c, o) => (c === 'i' ? d.getInt32(o, true) : c === 'j' ? d.getBigInt64(o, true) : c === 'f' ? d.getFloat32(o, true) : d.getFloat64(o, true));
-  const wr = (d, c, o, v) => { if (c === 'i') d.setInt32(o, v, true); else if (c === 'j') d.setBigInt64(o, BigInt(v), true); else if (c === 'f') d.setFloat32(o, v, true); else if (c === 'd') d.setFloat64(o, v, true); };
-  const args = (sig, slots) => { const d = dv(), a = []; for (let i = 1; i < sig.length; i++) a.push(rd(d, sig[i], slots + 8 * (i - 1))); return a; };
-  // A wasm function of signature sig that calls f: the only way to put a JS function in a
-  // wasm table is to import it into a module of its own and take the export.
-  const leb = (n) => { const b = []; do { let x = n & 0x7f; n >>>= 7; if (n) x |= 0x80; b.push(x); } while (n); return b; };
-  const sec = (id, body) => [id, ...leb(body.length), ...body];
-  const wasmFn = (sig, f) => {
-    const ps = [...sig.slice(1)].map((c) => VT[c]), rs = sig[0] === 'v' ? [] : [VT[sig[0]]];
-    const bytes = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
-      ...sec(1, [1, 0x60, ...leb(ps.length), ...ps, ...leb(rs.length), ...rs]),
-      ...sec(2, [1, 1, 0x65, 1, 0x66, 0, 0]),            // import e.f : type 0
-      ...sec(7, [1, 1, 0x66, 0, 0])]);                    // export f = function 0
-    return new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { f } }).exports.f;
-  };
-  // binaryen --fpcast-emu (farm/ci/fpcast-all.txt: every GObject program) gives every table
-  // entry ONE type: N i64 params -> i64 (N = max-func-params, 16 or 32), values converted as
-  // binaryen's toABI/fromABI do (i32 zero-extended, floats reinterpreted). Calls into such a
-  // table, and closures put in it, use that type: else GTK's generic marshaller hands
-  // BigInts back where C expects an int ("Cannot convert a BigInt value to a number").
-  const cv = new DataView(new ArrayBuffer(8));
-  const fpN = (f, expect) => (f.length !== expect && (f.length === 16 || f.length === 32) ? f.length : 0);
-  const toAbi = (c, v) => (c === 'i' ? BigInt(v >>> 0) : c === 'j' ? BigInt.asIntN(64, BigInt(v))
-    : c === 'f' ? (cv.setFloat32(0, v, true), BigInt(cv.getUint32(0, true))) : (cv.setFloat64(0, v, true), cv.getBigInt64(0, true)));
-  const fromAbi = (c, v) => (c === 'i' ? Number(BigInt.asIntN(32, v)) : c === 'j' ? BigInt.asIntN(64, v)
-    : c === 'f' ? (cv.setUint32(0, Number(BigInt.asUintN(32, v)), true), cv.getFloat32(0, true)) : (cv.setBigInt64(0, v, true), cv.getFloat64(0, true)));
-  const abiArgs = (sig, vals, N) => { const a = vals.map((v, i) => toAbi(sig[i + 1], v)); while (a.length < N) a.push(0n); return a; };
-  // f(vals) where f is a table entry of C signature sig (fpcast-aware); r = raw result
-  const invoke = (f, sig, vals) => { const N = fpN(f, sig.length - 1);
-    if (!N) return f(...vals);
-    const r = f(...abiArgs(sig, vals, N)); return sig[0] === 'v' ? undefined : fromAbi(sig[0], r); };
-  const invokeP = async (f, sig, vals) => { const N = fpN(f, sig.length - 1), p = WebAssembly.promising(f);
-    if (!N) return p(...vals);
-    const r = await p(...abiArgs(sig, vals, N)); return sig[0] === 'v' ? undefined : fromAbi(sig[0], r); };
-  const call = jspi
-    ? new WebAssembly.Suspending(async (fn, sigP, slots, ret) => {
-      const sig = sigOf(sigP), r = await invokeP(tbl().get(fn), sig, args(sig, slots));
-      if (sig[0] !== 'v') wr(dv(), sig[0], ret, r);
-    })
-    : (fn, sigP, slots, ret) => {
-      const sig = sigOf(sigP), r = invoke(tbl().get(fn), sig, args(sig, slots));
-      if (sig[0] !== 'v') wr(dv(), sig[0], ret, r);
-    };
-  const closure = (idx, sigP, clo, bufFn, enterFn) => {
-    const sig = sigOf(sigP), n = sig.length - 1, T = tbl();
-    const N = fpN(T.get(bufFn), 2);   // the guest is fpcast-emu'd: the closure takes the uniform type too
-    // slots come from the guest's malloc (bufFn), so a closure may re-enter itself
-    const fill = (a) => { if (N) a = a.map((v, i) => fromAbi(sig[i + 1], v));
-      const b = invoke(T.get(bufFn), 'iii', [0, 8 * (n + 1)]), d = dv(); a.forEach((v, i) => wr(d, sig[i + 1], b + 8 * (i + 1), v)); return b; };
-    const done = (b) => { const r = sig[0] === 'v' ? undefined : rd(dv(), sig[0], b); invoke(T.get(bufFn), 'iii', [b, 0]);
-      return N ? (sig[0] === 'v' ? 0n : toAbi(sig[0], r)) : r; };
-    const h = jspi
-      ? new WebAssembly.Suspending(async (...a) => { const b = fill(a); await invokeP(T.get(enterFn), 'vii', [clo, b]); return done(b); })
-      : (...a) => { const b = fill(a); invoke(T.get(enterFn), 'vii', [clo, b]); return done(b); };
-    T.set(idx, wasmFn(N ? 'j' + 'j'.repeat(N) : sig, h));
-    return 0;
-  };
-  return {
-    __wali_ffi_call: call,
-    __wali_ffi_table_alloc: () => (freeIdx.length ? freeIdx.pop() : tbl().grow(1)),
-    __wali_ffi_closure: closure,
-    __wali_ffi_closure_free: (idx) => { tbl().set(idx, null); freeIdx.push(idx); },
-  };
-}
-
 function norm(p, cwd) {
   if (!p.startsWith('/')) p = cwd.replace(/\/$/, '') + '/' + p;
   const out = [];
@@ -576,8 +464,11 @@ function bzSweep() {
     if (d && 'value' in d) bzOut(f);
   }
 }
-// Split out of loadTar so a bundle that arrived by another route (the host's 'mount-tar', plain
-// tar bytes it fetched and gunzipped) is installed by the same parser.
+// Split out of loadTar so a bundle that arrived by another route can be installed too. (The
+// guest is parked in Atomics.wait ON THIS THREAD, so this thread can no longer run its own
+// message handler and the fetch half can never happen here -- the host does fetch+gunzip on
+// its thread and hands the plain tar bytes over a SAB; the guest parses them with this,
+// rather than a second copy of the parser.
 function installTar(buf, prefix, onPath, back, rec, view) {
   // ustar, plus the long-path forms GNU tar and pax writers use for paths over 100 bytes:
   // GNU 'L'/'K' (the next entry's name / link target in this entry's data) and pax 'x'
@@ -725,7 +616,7 @@ function vmSnapshot(roots, max) {
 // handle. We fault a directory's LISTING in on first touch of any path under
 // it, and open a per-file handle only when the file is actually read/written â€”
 // so mount cost is O(1) and untouched files hold no exclusive locks. ----
-let opfsMount = null, opfsBr = null;
+let opfsSab = null, opfsMount = null, opfsBr = null, opfsDead = false;   // opfsDead: the bridge never answered; every op is EIO
 const opfsListWarned = new Set();   // directories whose failed listing was already reported (a failure is retried, the warning is not)
 // dir -> when its OPFS listing was last merged into the VFS. A listing used to be taken
 // ONCE per kernel lifetime, and a kernel lives across runs (the tool reuses it) or for a
@@ -771,19 +662,6 @@ function protectedDelete(S, p) {
   return true;
 }
 const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20, SETOWNER: 21, APPEND: 22 };
-// ---- bridges: MessagePorts ----
-// The OPFS and WISP workers answer over a MessagePort (the host wires one of each: the
-// 'opfs-port' / 'wisp-port' messages). The VFS and
-// socket code that calls br.call() is synchronous and cannot wait for a message, so a
-// call whose answer is not in hand throws NeedAsync carrying the request's promise. The
-// Suspending import that is running the syscall (see _makeInProcImports) awaits it --
-// the answer lands in bridgeCache -- and re-runs the syscall from the top: the same
-// call then finds its answer and consumes it. That makes every handler's bridge call
-// a resumption point, which is why the handlers must not change kernel state before
-// the call they depend on (opfsLoadDir marks its directory loaded only once listed).
-// Ops whose result the kernel never needs (writes, closes, path changes it already
-// applied to its own tree) are posted and answered at once; the worker still performs
-// them in order, before any later read.
 // 64-bit offsets/sizes over the bridges' Int32 slots (see opfs-worker finishNow): hi32 of an
 // argument rides alongside it, a size answer's high word comes back as auxh.
 const hi32 = (v) => (typeof v === 'number' && v >= 2147483648) ? Math.floor(v / 4294967296) : 0;
@@ -2316,179 +2194,7 @@ async function dskFsop(m) {
 // ---- end disk image ------------------------------------------------------------------------
 // every structural change of the RAM filesystem counts as a mutation (dskDirty)
 for (const M of [files, dirs, dirModes, dirOwners, dirMtimes, dirCtimes]) { const s0 = M.set.bind(M), d0 = M.delete.bind(M); M.set = (k, v) => { if (dskUnder(k)) { dskDirty++; if (M === files && v && typeof v === 'object') v.dsk = 1; } return s0(k, v); }; M.delete = (k) => { if (dskUnder(k)) dskDirty++; return d0(k); }; }
-// Control-flow exceptions (NeedAsync, ExitError, ReplacedError) are thrown on every exit and every
-// bridge wait; capturing a stack trace for each one showed up in a spawn-loop profile (ExitError
-// alone ~2.5% of the kernel thread under a 200-spawn loop). No one reads
-// their stacks, so build them with none.
-class NeedAsync extends Error { constructor(promise) { const l = Error.stackTraceLimit; Error.stackTraceLimit = 0; try { super('need-async'); } finally { Error.stackTraceLimit = l; } this.promise = promise; } }
-const bridgeCache = new Map();          // key -> { res, aux, data }, consumed by the retry that finds it
-// Is a re-run waiting to use an answer? An answer no re-run took within REPLAY_MS (the syscall
-// went another way) is dropped here: left in, it would hold opfsLoadDir's refresh off for ever.
-const REPLAY_MS = 2000;
-function replayPending() {
-  if (!bridgeCache.size) return false;
-  const now = Date.now(); let live = false;
-  for (const [k, v] of bridgeCache) { if (now - (v.at || 0) > REPLAY_MS) bridgeCache.delete(k); else live = true; }
-  return live;
-}
-let bridgeSeq = 0;
 const EMPTY_U8 = new Uint8Array(0);
-let opfsPort = null, wispPort = null;
-function bridgeKey(name, op, a0, a1, a2, bytes) {
-  let b = '';
-  if (bytes) {
-    if (bytes.length <= 512) { for (let i = 0; i < bytes.length; i++) b += String.fromCharCode(bytes[i]); }
-    else { let h = 2166136261; for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 16777619); b = 'h' + bytes.length + ':' + (h >>> 0); }
-  }
-  return name + '|' + op + '|' + a0 + '|' + a1 + '|' + a2 + '|' + b;
-}
-// fireAndForget: op -> the result to answer at once (a value, or a function of the args).
-// probes: op -> the "not yet" answer. A readiness probe (socket POLL, PINGPOLL) is asked
-// in a loop that sleeps between asks and keeps its own deadline, so it must not restart
-// the syscall: the first ask sends the request and answers "not yet", later asks answer
-// the latest reply and send a fresh request once it is older than a tick. A data op on
-// the same socket (RECV, ACCEPT) consumes what the probe saw, so its answer is dropped.
-function portBridge(port, name, fireAndForget, probes) {
-  const pending = new Map();
-  const ffErr = new Map();    // opfs handle id -> errno of a fire-and-forget op that failed (see call)
-  const probed = new Map();   // key -> { res, aux, data, at, inflight }
-  const PROBE_FRESH_MS = 10;
-  port.onmessage = (ev) => { const m = ev.data; if (!m || m.t !== 'reply') return; const p = pending.get(m.id); if (!p) return; pending.delete(m.id); p(m); };
-  const send = (op, a0, a1, a2, bytes) => new Promise((res) => {
-    const id = ++bridgeSeq; pending.set(id, res);
-    const copy = bytes ? bytes.slice() : null;
-    port.postMessage({ t: 'call', id, op, a0: a0 | 0, a1: a1 | 0, a1h: hi32(a1), a2: a2 | 0, bytes: copy ? copy.buffer : null }, copy ? [copy.buffer] : []);
-  });
-  const unpack = (m) => ({ res: m.res | 0, aux: m.aux | 0, auxh: m.auxh | 0, data: m.data ? new Uint8Array(m.data) : EMPTY_U8 });
-  // OPFS read-ahead (this bridge only: the SAB engine's reads are a synchronous wait, cheap).
-  // Here every READ is a message round trip plus a restart of the syscall, and git reads its
-  // pack and index files a few KB at a time: a clone made ~41,000 of them (2026-12-13). A miss
-  // asks for RA_BYTES and later reads inside that range are answered at once. Invalidation is
-  // here too, where every change passes (wbWrap flushes held writes before any call): a
-  // WRITE/APPEND/TRUNC drops the cache of every handle open on that path, CLOSE drops its
-  // handle's, any tree change (rename, unlink, link...) drops all. Changes made by another
-  // kernel or tab are seen within RA_MS -- the bridge's own read snapshots are SNAP_MS (1 s) old.
-  const RA_BYTES = 256 << 10, RA_MS = 1000, RA_MAX = 32;
-  const ra = new Map();       // handle id -> { pos, len, data, aux, auxh, at, eof }
-  const relOf = new Map();    // handle id -> path it was opened on (from OPEN)
-  const raDrop = (id) => { const rel = relOf.get(id); if (rel === undefined) { ra.delete(id); return; } for (const [h, r] of relOf) if (r === rel) ra.delete(h); };
-  const raKeep = (op) => op === OFS.READ || op === OFS.STAT || op === OFS.READDIR || op === OFS.OPEN || op === OFS.FSYNC || op === OFS.LOCK || op === OFS.UNLOCK || op === OFS.SETMODE || op === OFS.SETOWNER || op === OFS.SETMTIME;
-  const raCall = (a0, a1, a2) => {
-    const c = ra.get(a0);
-    if (c && Date.now() - c.at < RA_MS && a1 >= c.pos && a1 <= c.pos + c.len && (a1 + a2 <= c.pos + c.len || c.eof)) {
-      const off = a1 - c.pos, k = Math.min(a2, c.len - off);
-      return { res: k, aux: c.aux, auxh: c.auxh, data: c.data.subarray(off, off + k) };
-    }
-    const big = Math.min(Math.max(a2, RA_BYTES), 1 << 30);
-    const r = blocking(OFS.READ, a0, a1, big, null);   // throws NeedAsync until the answer is in; the restart lands here again
-    if (r.res <= 0) return r;
-    const size = auxBig(r);
-    ra.delete(a0); ra.set(a0, { pos: a1, len: r.res, data: r.data, aux: r.aux, auxh: r.auxh, at: Date.now(), eof: size > 0 && a1 + r.res >= size - 1 });
-    if (ra.size > RA_MAX) ra.delete(ra.keys().next().value);
-    const k = Math.min(a2, r.res);
-    return { res: k, aux: r.aux, auxh: r.auxh, data: r.data.subarray(0, k) };
-  };
-  const blocking = (op, a0, a1, a2, bytes) => {
-    const key = bridgeKey(name, op, a0, a1, a2, bytes);
-    const hit = bridgeCache.get(key);
-    if (hit) {
-      bridgeCache.delete(key);
-      if (probes) for (const pk of probed.keys()) if (pk.startsWith(name + '|') && pk.split('|')[2] === String(a0 | 0)) probed.delete(pk);
-      return hit;
-    }
-    throw new NeedAsync(send(op, a0, a1, a2, bytes).then((m) => {
-      if (name === 'opfs' && op === OFS.OPEN && (m.res | 0) > 0 && bytes) { try { relOf.set(m.res | 0, td.decode(bytes).split('\0')[0]); } catch (_) {} }
-      bridgeCache.set(key, { ...unpack(m), at: Date.now() });
-    }));
-  };
-  // Socket receive buffer (this bridge only). git reads a pack as pkt-lines -- a 4-byte length,
-  // then up to 64 KB -- so a clone made ~46,000 socket reads, each a round trip plus a restart
-  // of the syscall, while index-pack held the thread between them: a clone took 149 s here
-  // against 53 s on the SAB engine, though the download alone (wget) and index-pack alone were
-  // as fast here as there (2026-12-13). A receive now asks for at least RX_BYTES and the reply
-  // lands in this per-socket buffer, not in bridgeCache: later reads (and the restarted one) are
-  // answered from it at once, and a reply whose syscall went another way is never dropped.
-  // POLL reports readable while it holds bytes or the end; CLOSE drops it.
-  const RX_BYTES = 256 << 10;
-  const rx = new Map();       // socket id -> { q: [Uint8Array], n, eof, err, wait: Promise|null }
-  const rxOf = (id) => { let s = rx.get(id); if (!s) rx.set(id, s = { q: [], n: 0, eof: false, err: 0, wait: null }); return s; };
-  const rxTake = (s, n) => {
-    const k = Math.min(n, s.n), out = new Uint8Array(k); let o = 0;
-    while (o < k) { const c = s.q[0], t = Math.min(c.length, k - o); out.set(c.subarray(0, t), o); o += t; if (t === c.length) s.q.shift(); else s.q[0] = c.subarray(t); }
-    s.n -= k; return { res: k, aux: 0, data: out };
-  };
-  // A POLL probe answered before this socket's bytes moved into the buffer above still says
-  // "readable" for PROBE_FRESH_MS. Once the buffer is drained, that stale answer sent a RECV
-  // for bytes that were never coming; the worker waits for data (the bridge answers in order),
-  // so an idle keep-alive connection held every socket of the kernel until it closed: rclone's
-  // Dropbox mount took 60 s and runs timed out (2026-12-13). The old path dropped a socket's
-  // probes when its RECV answer was used; this one does the same whenever bytes are taken or land.
-  const rxProbesDrop = (id) => { if (!probes) return; const sid = String(id | 0);
-    for (const pk of probed.keys()) if (pk.startsWith(name + '|') && pk.split('|')[2] === sid) probed.delete(pk); };
-  const rxCall = (id, n) => {
-    const s = rxOf(id);
-    if (s.n) { rxProbesDrop(id); return rxTake(s, n); }
-    if (s.err) { const e = s.err; s.err = 0; return { res: e, aux: 0, data: EMPTY_U8 }; }
-    if (s.eof) return { res: 0, aux: 0, data: EMPTY_U8 };
-    if (!s.wait) s.wait = send(3, id, Math.max(n | 0, RX_BYTES), 0, null).then((m) => {
-      s.wait = null; const r = m.res | 0; rxProbesDrop(id);
-      if (r > 0) { s.q.push(m.data ? new Uint8Array(m.data).subarray(0, r) : EMPTY_U8); s.n += r; }
-      else if (r === 0) s.eof = true; else s.err = r;
-    });
-    throw new NeedAsync(s.wait);
-  };
-  const call = (op, a0, a1, a2, bytes) => {
-    if (name === 'wisp') {
-      if (op === 3) return rxCall(a0, a1);
-      if (op === 5) { const s = rx.get(a0); if (s && (s.n || s.eof || s.err)) return { res: 1, aux: 0, data: EMPTY_U8 };
-        if (s && s.wait) return { res: 0, aux: 0, data: EMPTY_U8 }; }   // a RECV is out: nothing to read until it lands (a POLL would queue behind it)
-      else if (op === 4) rx.delete(a0);
-    }
-    if (name === 'opfs') {
-      if (op === OFS.READ) return raCall(a0, a1, a2);
-      if (op === OFS.WRITE || op === OFS.APPEND || op === OFS.TRUNC) raDrop(a0);
-      else if (op === OFS.CLOSE || op === OFS.RELEASE) { ra.delete(a0); relOf.delete(a0); }
-      else if (!raKeep(op)) ra.clear();
-    }
-    const ff = fireAndForget[op];
-    if (ff !== undefined) {
-      // Answered at once (the syscall cannot wait here), so a failure only shows up when the
-      // reply arrives. It used to be dropped, and a write that failed (quota, a lock, a stalled
-      // bridge) read as success: the data was silently lost (confirmed 2026-11-07, Android).
-      // Now a failed reply is remembered per open file: the next write/truncate/close on that
-      // file returns the error (close() reporting a deferred write error is what Linux does on
-      // network filesystems), and the guest's stderr gets one loud line at once.
-      const handleOp = name === 'opfs' && (op === OFS.WRITE || op === OFS.APPEND || op === OFS.TRUNC || op === OFS.CLOSE);
-      if (handleOp && ffErr.has(a0)) { const e = ffErr.get(a0); ffErr.delete(a0); return { res: e, aux: 0, data: EMPTY_U8 }; }
-      send(op, a0, a1, a2, bytes).then((m) => {
-        const r = m.res | 0;
-        if (r >= 0 || name !== 'opfs') return;
-        if (handleOp && op !== OFS.CLOSE) ffErr.set(a0, r);
-        ffFailed(op, a0, r);
-      });
-      if (handleOp && op === OFS.CLOSE) ffErr.delete(a0);
-      return { res: typeof ff === 'function' ? ff(a0, a1, a2, bytes) : ff, aux: 0, data: EMPTY_U8 };
-    }
-    const key = bridgeKey(name, op, a0, a1, a2, bytes);
-    if (probes && probes[op] !== undefined) {
-      let e = probed.get(key);
-      if (!e) { e = { res: probes[op], aux: 0, data: EMPTY_U8, at: 0, inflight: false }; probed.set(key, e); }
-      if (!e.inflight && Date.now() - e.at >= PROBE_FRESH_MS) {
-        e.inflight = true;
-        send(op, a0, a1, a2, bytes).then((m) => { Object.assign(e, unpack(m)); e.at = Date.now(); e.inflight = false; });
-      }
-      return e;
-    }
-    return blocking(op, a0, a1, a2, bytes);
-  };
-  // No SAB window: a read asks for the whole range in one call (a retry must find the
-  // one answer it is waiting for, not the first of several chunks). `port` tells the
-  // socket code the same about a multi-buffer receive.
-  // takeErr: the deferred error of a fire-and-forget op on this handle, consumed (fsync
-  // reports it: an fsync that said 0 after a lost write would be a false "durable").
-  const takeErr = (id) => { const e = ffErr.get(id); if (e === undefined) return 0; ffErr.delete(id); return e; };
-  return { call, max: 1 << 30, port: true, takeErr };
-}
 const ERRNO_NAME = { [-1]: 'EPERM', [-2]: 'ENOENT', [-5]: 'EIO', [-9]: 'EBADF', [-13]: 'EACCES', [-16]: 'EBUSY', [-17]: 'EEXIST', [-22]: 'EINVAL', [-28]: 'ENOSPC', [-39]: 'ENOTEMPTY' };
 const ffWarned = new Set();
 function ffFailed(op, a0, r) {
@@ -2499,8 +2205,6 @@ function ffFailed(op, a0, r) {
   if (ffWarned.has(key)) return; ffWarned.add(key);
   post('[host] ' + what + ' ' + (where || 'the workspace') + ' FAILED (' + (ERRNO_NAME[r] || ('errno ' + (-r))) + '): the data was NOT saved\n', 2);
 }
-const OPFS_FF = { [OFS.WRITE]: (a0, a1, a2) => a2, [OFS.APPEND]: (a0, a1, a2) => a2, [OFS.TRUNC]: 0, [OFS.CLOSE]: 0, [OFS.UNLINK]: 0, [OFS.MKDIR]: 0,
-                  [OFS.RENAME]: 0, [OFS.RELEASE]: 0, [OFS.SETMODE]: 0, [OFS.UNLOCK]: 0, [OFS.SETOWNER]: 0 };
 // ---- modes for OPFS-backed files ------------------------------------------
 // OPFS has no modes. The bridge (opfs-worker.js) keeps a sidecar of the ones the
 // guest set explicitly and hands them back with each listing; anything without a
@@ -2538,10 +2242,9 @@ function opfsSymlink(lp, tgt) {
   const r = br.call(OFS.SYMLINK, pb.length, 0, 0, pb);
   return r.res < 0 ? ioErrno(r.res) : 0;
 }
-// ---- write-behind for /root files (both engines) ----------------------------------------
-// A write() on /root used to be one bridge request each: on the worker engine a blocking round
-// trip to the bridge thread, ~2.4 ms for 4 KB (the in-process engine already answered at once
-// and sent it fire-and-forget, 72 us). Now small writes that continue one another are held per
+// ---- write-behind for /root files ---------------------------------------------------------
+// A write() on /root used to be one bridge request each: a blocking round trip to the bridge
+// thread, ~2.4 ms for 4 KB. Now small writes that continue one another are held per
 // file (f.wb) and go to the bridge as ONE request, like a page cache's writeback:
 //  - any other bridge request first sends every held write (wbWrap), so the bridge sees all
 //    requests in the order the guest made them: a read, stat, truncate, rename, fsync or close
@@ -2553,15 +2256,13 @@ function opfsSymlink(lp, tgt) {
 //  - a send that fails is kept as f.wbErr and reported by the file's next write, fsync or
 //    close (Linux reports writeback errors the same way); write() itself checks what it can at
 //    once (the handle opens first, so EACCES/ENOENT/EBADF are immediate).
-// Shared code: only the transport under it differs (worker engine: one blocking request per
-// batch; in-process: the batch goes fire-and-forget like every write before).
 const WB_MAX = 1 << 20, WB_IDLE_MS = 20;
 const wbFiles = new Set();
 let wbFlushing = false, wbTimer = 0;
 // Held writes are gathered in reused WB_MAX buffers, not a fresh copy per write() joined by a
 // third copy at send: those dead copies waited for the GC, and writing a 141 MB file left
-// hundreds of MB of them in the tab. Both bridges copy the bytes before call() returns (the
-// SAB window; the port bridge's transferred copy), so a buffer goes back to the pool at once.
+// hundreds of MB of them in the tab. The bridge copies the bytes into its SAB window before
+// call() returns, so a buffer goes back to the pool at once.
 const wbPool = [], WB_POOL_MAX = 4;
 const wbBufGet = () => wbPool.pop() || new Uint8Array(WB_MAX);
 const wbBufPut = (u8) => { if (wbPool.length < WB_POOL_MAX) wbPool.push(u8); };
@@ -2593,8 +2294,41 @@ function wbWrap(br) {
 const wbTake = (f) => { const e = f.wbErr || 0; f.wbErr = 0; return e; };   // a held write's failure, reported once
 function initOpfs() {
   if (opfsBr) return opfsBr;
-  if (opfsPort) { opfsBr = wbWrap(portBridge(opfsPort, 'opfs', OPFS_FF)); return opfsBr; }
-  return null;
+  if (!opfsSab) return null;
+  const ctl = new Int32Array(opfsSab, 0, 8), bdata = new Uint8Array(opfsSab, 32);
+  const call = (op, a0, a1, a2, bytes) => {
+    if (bytes) bdata.set(bytes, 0);
+    ctl[2] = op; ctl[3] = a0 | 0; ctl[4] = a1 | 0; ctl[5] = a2 | 0; ctl[7] = hi32(a1);
+    if (opfsDead) return { res: -E.IO, aux: 0, data: bdata };
+    const prev = Atomics.load(ctl, 1);
+    Atomics.add(ctl, 0, 1); Atomics.notify(ctl, 0);
+    // Bounded, not forever -- but two different bounds. A bridge that never PICKS UP the
+    // request (no OPFS in this browser, a worker that failed to start) used to park the
+    // kernel and every guest for good: after 20s with no pickup the store is declared dead
+    // and every op fails with EIO. A bridge that picked the request up and is merely slow
+    // (opening a cloud-only file downloads it from Dropbox first; a large file on a slow
+    // link takes longer than 20s) stamps SLOW_MARK into ctl[5]: then the kernel keeps
+    // waiting, up to 10 minutes, and a timeout fails only THAT operation. The first
+    // version treated both alike and one slow download disabled /root for the session.
+    const SLOW_MARK = 0x7ea7, start = Date.now(); let warned = false;
+    while (Atomics.load(ctl, 1) === prev) {
+      const waited = Date.now() - start, pickedUp = Atomics.load(ctl, 5) === SLOW_MARK;
+      if (!pickedUp && waited >= 20000) {
+        opfsDead = true; post('[host] the OPFS bridge did not answer in 20s; /' + (opfsMount || 'root').replace(/^\//, '') + ' is unavailable (EIO) from now on\n', 2);
+        // Tell the host: opfsDead is permanent for this kernel, and a warm kernel (the Python
+        // REPL, the walios() tool's) used to stay EIO on every /root access until it was reaped.
+        // The host retires it like a bridge that reported 'stuck' (sandpie-worker.js k.sick).
+        try { self.postMessage({ t: 'bridge-dead', bridge: 'opfs', ms: waited }); } catch {}
+        return { res: -E.IO, aux: 0, data: bdata };
+      }
+      if (pickedUp && waited >= 600000) { post('[host] an OPFS operation did not finish in 10 minutes (a cloud-only file that would not download?); EIO for this file only\n', 2); return { res: -E.IO, aux: 0, data: bdata }; }
+      if (pickedUp && !warned && waited >= 20000) { warned = true; post('[host] still waiting on the OPFS bridge (downloading a cloud-only file from Dropbox?)\n', 2); }
+      Atomics.wait(ctl, 1, prev, 1000);
+    }
+    return { res: ctl[6], aux: ctl[7], auxh: ctl[2], data: bdata };
+  };
+  opfsBr = wbWrap({ call, max: bdata.length });
+  return opfsBr;
 }
 // NETLINK_ROUTE, answered here (socket(AF_NETLINK, ..., NETLINK_ROUTE)): the one interface a
 // walios process has, loopback -- link "lo" (index 1, UP|LOOPBACK|RUNNING), 127.0.0.1/8 and
@@ -2824,7 +2558,7 @@ function linkMaterialize(pb) {        // make the pending alias pb a real store 
   let ok = false;
   if (br) {
     const pbb = te.encode(pl.src.br + '\0' + opfsRel(pb));
-    const r = br.call(OFS.LINK, pbb.length, 0, 0, pbb);   // may throw NeedAsync: the entry stays for the replay
+    const r = br.call(OFS.LINK, pbb.length, 0, 0, pbb);
     ok = r.res >= 0 || r.res === -E.EXIST;
     if (!ok) post(`[host] link: could not copy ${pb} (errno ${-r.res}); the new name is dropped\n`, 2);
     // The copy carries the mtime OPFS has for the source -- its flush time, which can be a
@@ -2861,8 +2595,8 @@ function linkSwap(of, nf) {            // a renamed /root file: the new object i
 // The names become one inode here as if this kernel had linked them -- one nlinkRef with every
 // name's object in peers -- so st_nlink counts them and a write through one name reaches the
 // others' store files (linkMirror). Every peer is faulted in first: a name not listed yet would
-// miss those writes. A bridge call that must wait (NeedAsync) leaves the object in linkUnjoined,
-// and the next path lookup (opfsFault) tries again.
+// miss those writes. An object whose join throws stays in linkUnjoined, and the next path
+// lookup (opfsFault) tries again.
 const linkUnjoined = new Set(); let linkJoining = false;
 function linkJoinAll() {
   linkJoining = true;
@@ -2872,7 +2606,7 @@ function linkJoin(f) {
   const peers = f.hlPeers;
   if (!peers || f.br === undefined || f.unlinked) { linkUnjoined.delete(f); delete f.hlPeers; return; }
   const at = (q) => opfsMount + '/' + q;
-  for (const q of peers) if (!files.has(at(q))) opfsFault(at(q), false);   // may throw NeedAsync: retried later
+  for (const q of peers) if (!files.has(at(q))) opfsFault(at(q), false);
   linkUnjoined.delete(f); delete f.hlPeers;
   let ref = null;
   for (const q of peers) { const g = files.get(at(q)); if (g && g !== f && g.nlinkRef && g.nlinkRef.peers) { ref = g.nlinkRef; break; } }
@@ -2910,8 +2644,7 @@ function linkFlushPath(p) {           // before anything changes p: settle the l
 }
 function linkTimer(pb) {
   return setTimeout(function tick() {
-    try { linkMaterialize(pb); }
-    catch (e) { if (e instanceof NeedAsync) e.promise.then(() => { try { linkMaterialize(pb); } catch (_) {} }); }
+    try { linkMaterialize(pb); } catch (_) {}
   }, 100);
 }
 function opfsDropTree(c) {
@@ -2930,26 +2663,17 @@ function opfsDropTree(c) {
 // enumeration). It used to clear the listing's stamp instead, which made the re-read look
 // like a first listing -- and a first listing prunes nothing, so a file deleted mid-run
 // kept showing in `ls` and still passed `[ -e ]`.
-// A listing that just FAILED is not asked again for OPFS_FAIL_MS. It is deliberately not cached as
-// an answer, so the next lookup in the same syscall listed again; in the in-process engine each
-// ask is a NeedAsync and a re-run of the syscall, and with a bridge that answers every request EIO
-// at once (stalled, poisoned) the syscall re-ran for ever: the run hung until its deadline.
+// A listing that just FAILED is not asked again for OPFS_FAIL_MS (it is deliberately not cached
+// as an answer): a bridge that answers every request EIO at once (stalled, poisoned) is not asked
+// again and again by every lookup.
 const opfsListFailed = new Map(), OPFS_FAIL_MS = 2000;
 function opfsLoadDir(p, refresh = true, force = false) {   // merge one directory's OPFS listing
   const now = Date.now(), at = opfsLoaded.get(p);
   const ft = opfsListFailed.get(p); if (ft !== undefined && now - ft < OPFS_FAIL_MS) return;
-  // A re-run of a syscall (in-process engine: NeedAsync, see bridgeCache) must make the bridge
-  // calls its first run made, so the answers waiting in bridgeCache are the ones it uses. A
-  // re-listing because the TTL ran out in between broke that: symlink() sent OP.SYMLINK, the
-  // re-run listed the directory first, found the link its own first run had made, and said
-  // EEXIST (pjdfstest unlink/11, rename/14, now and then). So while answers wait, a listing
-  // that is merely old is used as it is.
-  if (!force && at !== undefined && at >= opfsEpoch && (!refresh || now - at < OPFS_LIST_TTL || replayPending())) return; opfsLoaded.set(p, now);
+  if (!force && at !== undefined && at >= opfsEpoch && (!refresh || now - at < OPFS_LIST_TTL)) return; opfsLoaded.set(p, now);
   const br = initOpfs(); if (!br) return;
   const pb = te.encode(opfsRel(p));
-  let r;
-  try { r = br.call(OFS.READDIR, pb.length, 0, 0, pb); }
-  catch (e) { if (e instanceof NeedAsync) opfsLoaded.delete(p); throw e; }   // not listed yet: the retry must get here again
+  const r = br.call(OFS.READDIR, pb.length, 0, 0, pb);
   // A failed listing used to return silently, and the directory then looked EMPTY --
   // indistinguishable from one that really has no files, which is exactly how a sync
   // problem gets misread as missing data. The realistic cause is the bridge's fixed
@@ -3293,8 +3017,7 @@ function fileRead(f, pos, n, to) {
     // (and tabs) can write a file this one holds open, so that size goes stale -- a re-read
     // after the shell rewrote a file Python had open came back cut to the old length. The
     // bridge answers each READ with the file's real size (aux = size + 1; 0 = unknown), which
-    // becomes f.size once the read is done (not before: in the in-process engine a bridge call
-    // can restart this syscall, and the state it computed `lim` from must not have moved).
+    // becomes f.size once the read is done.
     // `want` starts at what this kernel believes is left and follows the size the bridge
     // reports; at the believed EOF one small probe asks whether the file grew. Nothing is
     // allocated beyond what actually comes back (a 1MB-per-read buffer made 600 small reads
@@ -3382,9 +3105,7 @@ function fileWrite(f, pos, bytes, app) {
     // file that cannot be written (locked elsewhere, the store failing) fails that write() itself
     // -- `echo x >> f` exits 1 -- and only a stream of writes is held (see write-behind above).
     const linked = !!linkDataPeers(f);
-    // A hard link: every other name's handle is opened BEFORE this write goes out. Opening one can
-    // make the in-process engine re-run the whole write (NeedAsync), and an append already sent
-    // would then land twice (and the other names get it at the wrong offset).
+    // A hard link: every other name's handle is opened BEFORE this write goes out.
     if (linked) for (const g of linkDataPeers(f)) opfsHandle(g, true);
     if (bytes.length < WB_MAX && f.wbOk === id && !linked) {
       const b = f.wb;
@@ -3407,7 +3128,7 @@ function fileWrite(f, pos, bytes, app) {
       if (r.res < 0) { if (!done) fileIoError = ioErrno(r.res); break; }   // was: a silent 0-byte write
       if (r.res === 0) break;
       done += r.res;
-      if (app) { const end = auxBig(r); if (end > pos + done) pos = end - done; }   // the real end (0 from the port bridge: answered before it ran)
+      if (app) { const end = auxBig(r); if (end > pos + done) pos = end - done; }   // the real end
     }
     // (No 'settle to OPFS lastModified' afterwards: a stat that changes with no write in between
     // breaks git -- rm/checkout compare stat data WITHOUT re-reading content, so `git add f &&
@@ -3452,40 +3173,51 @@ function allocPid() {
   }
 }
 // ---- walios monitor (stats every second while a run is live; the page draws it) ----
-// CPU: a process's guest-running time is P.cpuMs plus its current stretch (P._cpuMark, see
-// procCpu). kBusyMs: time this kernel thread spent inside
+// CPU: every process worker keeps its own guest-running time in its control block (see
+// CPU_ACC in wali-proc-worker.js); cpuLive holds the blocks being served right now, and a
+// finished one is folded into P.cpuMs. kBusyMs: time this kernel thread spent inside
 // syscall handlers -- one thread serves every process, so when it saturates they all slow.
+const cpuLive = new Set();
 let kBusyMs = 0, vfsBytesCache = 0, vfsBytesAt = 0;
+const KCPU_ACC = 32, KCPU_SINCE = 33;   // f64 slots of the control block (bytes 256/264)
 const nowEpoch = () => performance.timeOrigin + performance.now();
+function cpuOfRec(r) { const since = r.f64[KCPU_SINCE]; return r.f64[KCPU_ACC] + (since > 0 ? Math.max(0, nowEpoch() - since) : 0); }
 function vfsBytes() {
   if (Date.now() - vfsBytesAt < 5000) return vfsBytesCache;
   let n = 0; for (const f of files.values()) { if (f.lzOut) continue; const d = czPlain(f); if (d && d.byteLength) n += d.byteLength; if (f.cz) n += f.cz.byteLength; }
   vfsBytesAt = Date.now(); return (vfsBytesCache = n);
 }
 function statsSnapshot(t0) {
+  const per = new Map();   // P -> { cpu, running }
+  for (const r of cpuLive) {
+    const e = per.get(r.P) || { cpu: 0, running: 0 };
+    e.cpu += cpuOfRec(r); if (r.f64[KCPU_SINCE] > 0) e.running++;
+    per.set(r.P, e);
+  }
   const seen = new Set(); let mem = 0, running = 0, threads = 0;
   const list = [];
   for (const P of procs.values()) {
-    const run = P._cpuMark > 0 ? 1 : 0, cpu = procCpu(P).u;
+    const e = per.get(P) || { cpu: 0, running: 0 };
     const pm = procMemBytes(P);
     try { if (P.memory && !seen.has(P.memory)) { seen.add(P.memory); mem += pm; } } catch (_) {}
-    running += run; threads += 1 + ((P._threads && P._threads.length) || 0);
-    list.push({ pid: P.pid, comm: procComm(P), mem: pm, cpu: Math.round(cpu), run,
+    running += e.running; threads += 1 + ((P._threads && P._threads.length) || 0);
+    list.push({ pid: P.pid, comm: procComm(P), mem: pm, cpu: Math.round((P.cpuMs || 0) + e.cpu), run: e.running,
                  ...(P._threads && P._threads.length ? { thr: P._threads.map((w) => w._ph || '?').join(',') } : {}) });
   }
+  let cpuLiveMs = 0; for (const r of cpuLive) cpuLiveMs += cpuOfRec(r);
   return { t: 'stats', mem, procs: procs.size, syscalls: syscallTotal, ms: performance.now() - t0,
-           engine: 'inproc', eng: engStats, cores: (self.navigator && navigator.hardwareConcurrency) || 0,
-           cpuMs: cpuDoneMs, kBusyMs, running, threads, vfs: vfsBytes(), list };
+           engine: 'workers', cores: (self.navigator && navigator.hardwareConcurrency) || 0,
+           cpuMs: cpuDoneMs + cpuLiveMs, kBusyMs, running, threads, vfs: vfsBytes(), list };
 }
 let cpuDoneMs = 0;
 // CPU time of a process, for getrusage/wait4/times/CLOCK_PROCESS_CPUTIME_ID (all of them
 // reported zero, so `time` printed user 0.00 sys 0.00 and Python's resource/process_time lied).
-// user: guest running time -- the stretches between a syscall returning to the
-// guest and its next syscall (P._cpuMark). sys: time this kernel spent in P's syscall handlers
+// user: guest running time -- the process workers' CPU_ACC blocks (live ones in cpuLive, finished
+// ones folded into P.cpuMs). sys: time this kernel spent in P's syscall handlers
 // (waiting in a blocking call is neither). cpuPrevU/S: what the pid used before its execve.
 function procCpu(P) {
   let u = (P.cpuPrevU || 0) + (P.cpuMs || 0);
-  if (P._cpuMark) u += Math.max(0, performance.now() - P._cpuMark);
+  for (const r of cpuLive) if (r.P === P) u += cpuOfRec(r);
   return { u, s: (P.cpuPrevS || 0) + (P.sysMs || 0) };
 }
 // pid -> { u, s } of an exited process plus its waited-for children (what wait4 reports and
@@ -3510,22 +3242,140 @@ const __waliWarned = new Set();
 function WARN(m) { if (__waliWarned.has(m)) return; __waliWarned.add(m); post('[host] ' + m + '\n', 2); }
 const modCache = new Map();   // key -> WebAssembly.Module
 const modBytes = new Map();   // key -> wasm bytes compiled (stats: /proc/walios-mem)
+// WARM SPARES per module. Measured (2026-11-03): starting a process costs 8-13ms, and
+// nearly all of it is the WORKER starting -- instantiating busybox inside it is 0.1-0.2ms.
+// A spare is a worker already past `init`: created, module instantiated, sitting on its
+// 'ready'. Taking one turns process start into a postMessage.
+//
+// A module that IMPORTS its memory (busybox, python and the other WALI binaries linked
+// with --import-memory -- nearly every process) gets a fresh shared memory with its spare,
+// made exactly as getSharedMemory() makes one, and the process adopts it (runInWorker).
+// These spares used to be for modules that DEFINE their memory only, which since the
+// --import-memory relinks was none of them: every process started cold.
+// Fork children take spares too: the parent's memory is copied over the child's before it
+// rewinds, and a spare's instance has never run, so it is the same as a cold one.
+// Up to four per module: a fork+exec takes two in a row, and with two the exec's spare was
+// still warming (2026-12-01, busybox sh -c : on the worker engine: the exec waited ~11 ms for
+// it every time; with four it waits 0, and the command got 8-25% faster in paired runs).
+// A module with a big initial memory (clang) gets none: an idle spare would pin it.
 const LOWMEM = /iP(hone|od|ad)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); // iOS: jetsam kills the tab on big wasm footprints
 const STATELESS = LOWMEM;   // iPhone stateless mode (2026-11-29, user-approved): every command boots cold - no VM snapshot is saved or restored, so an OOM can never poison the next boot
-// (2026-12-12) a program started once or twice gets one spare, not four: git and python run once
-// left seven idle workers with their instances behind.
+const SPARE_POOL = (lim) => (LOWMEM ? 0 : (!lim || lim.initial <= 160 ? 4 : 1));   // 160 pages = 10MB; iOS: no spare pool
+const SPARE_MAX_PAGES = 512;
+const spares = new Map();          // modKey -> [{ w, ctl, bulk, memory, ready, settle }]
+function takeSpare(modKey, readyOnly) {
+  poolUsed = Date.now();
+  const list = spares.get(modKey);
+  if (!list || !list.length) return null;
+  if (!readyOnly) return list.shift();
+  const i = list.findIndex((sp) => sp.isReady);
+  return i < 0 ? null : list.splice(i, 1)[0];
+}
+function prepareSpare(modKey, plan) {
+  poolUsed = Date.now();
+  if (!plan || NODE_STUB_RE.test(modKey)) return;
+  const mod = modCache.get(modKey);
+  if (!mod) return;
+  const lim = plan.memory ? (modSharedMem.get(modKey) || { initial: 256, maximum: LOWMEM ? 2048 : 16384 }) : null;
+  if (lim && lim.initial > SPARE_MAX_PAGES) return;
+  const list = spares.get(modKey) || [];
+  spares.set(modKey, list);
+  const want = SPARE_POOL(lim);
+  while (list.length < want) {
+    try {
+      const memory = lim ? (takeDeadMem(lim) || (deadWhy.newSpare++, new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true }))) : null;
+      let bulk;
+      try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
+      catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
+      const ctl = new SharedArrayBuffer(KCTL.BYTES);
+      const w = new Worker('wali-proc-worker.js?v=sab1');
+      let settle;
+      const ready = new Promise((res) => { settle = res; });
+      const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
+      // The worker is silent after 'ready' until it is told to run, so buffering one message is enough.
+      w.onmessage = (ev) => { if (ev.data && ev.data.t === 'ready') { sp.isReady = !!ev.data.ok; settle(ev.data); } };
+      w.onerror = () => { settle({ ok: false, error: 'spare worker failed' }); const i = list.indexOf(sp); if (i >= 0) list.splice(i, 1); };
+      w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory });
+      list.push(sp);
+    } catch (_) { return; }
+  }
+}
 // [oom-lab] Memory-pressure helpers: the wasm OOM at process start is transient.
+let wasmMemPressure = false;              // set while a start is retrying after OOM
 // An OOM start-failure must not masquerade as 127 ("command not found"): exit 137 is
 // the OOM-kill convention (128+9), and the stderr line names the real cause.
 const oomNote = (s) => /out of memory|cannot allocate wasm memory/i.test(s || '')
   ? ' -- OUT OF MEMORY (exit 137, wasm budget exhausted), NOT "command not found" (127)' : '';
+// WORKER REINCARNATION: a process worker whose guest exited cleanly is not terminated --
+// it is parked here and handed to the NEXT process of the same module: kernel restores its
+// linear memory from the pristine snapshot (captured at first 'ready'), worker resets
+// globals/dlopen/fork state ('reincarnate'). No WebAssembly.instantiate -- the largest
+// single cost of a worker-engine spawn. Excluded: dlopen users (side-module table edits
+// are not in memory), hosts of live threads, trapped runs, startup failures.
+// MEMORY-BOUNDED (the CI pjdfstest OOM, 2026-12-03): a grown wasm memory never shrinks, so
+// a pooled worker pins everything its last life grew to. A worker whose last life grew
+// past pristine+128MB is terminated outright, and the pool pins at most 512MB total;
+// dropSpareAny frees recycled workers too when a start hits the wasm budget.
+const recycled = new Map();        // modKey -> [{ w, memory, memBytes, clean }]
+const RECYCLE_MAX = 4, RECYCLE_BIG_MOD = 4 << 20;
+const RECYCLE_MAX_BYTES = 512 << 20;
+const RECYCLE_CHEAP_BYTES = 8 << 20;   // runInWorker: a recycled worker this close to pristine size beats a ready spare
+let recycleBytes = 0;
 const pristineSnap = new Map();    // modKey -> Uint8Array of memory at first 'ready'
 const pristineGlobals = new Map(); // modKey -> { name: value }
-// Drop what this kernel keeps for the next program start: dead process memories and pooled
-// in-process instances. The out-of-memory path and the idle trim call it.
-function dropPooled() { const had = deadMems.length || ipPool.size; deadMems.length = 0; ipPool.clear(); return !!had; }
-// IDLE TRIM (2026-12-05): a kernel that has started no process for POOL_IDLE_MS lets go of its
-// dead memories and pooled instances (dropPooled), so kernels in the background shrink.
+function takeRecycled(modKey) {
+  poolUsed = Date.now();
+  const q = recycled.get(modKey);
+  const e = q && q.shift();
+  if (!e) return null;
+  if (!q.length) recycled.delete(modKey);
+  recycleBytes -= e.memBytes || 0;
+  return e;   // its dead stack is cleared by the worker itself on 'reincarnate' (clearBelow)
+}
+function offerRecycled(modKey, w, memory) {
+  poolUsed = Date.now();
+  let bytes = 0; try { bytes = memory ? memory.buffer.byteLength : 0; } catch (_) {}
+  const snap = pristineSnap.get(modKey);
+  if (bytes > (snap ? snap.length : 0) + (128 << 20)) { try { w.terminate(); } catch (_) {} return; }
+  if (!memory.__waliKey) { try { memory.__waliKey = modKey; } catch (_) {} }
+  while (recycleBytes + bytes > RECYCLE_MAX_BYTES) {
+    let q0 = null;
+    for (const qq of recycled.values()) { if (qq.length && (!q0 || qq[0].memBytes > q0[0].memBytes)) q0 = qq; }
+    if (!q0) break;
+    const old = q0.shift();
+    recycleBytes -= old.memBytes || 0;
+    try { old.w.terminate(); } catch (_) {}
+    keepDeadMem(old.memory && old.memory.__waliKey, old.memory);
+    if (!q0.length) for (const [k, qq] of recycled) if (qq === q0) { recycled.delete(k); break; }
+  }
+  let q = recycled.get(modKey);
+  if (!q) { q = []; recycled.set(modKey, q); }
+  // a big program (python, git): one idle worker, not four -- each holds an instance and megabytes of used memory
+  const rmax = (modBytes.get(modKey) || 0) > RECYCLE_BIG_MOD ? 1 : RECYCLE_MAX;
+  while (q.length >= rmax) { deadWhy.rOver = (deadWhy.rOver || 0) + 1; const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} keepDeadMem(modKey, old.memory); }
+  q.push({ w, memory, memBytes: bytes });
+  recycleBytes += bytes;
+  // The last life's stack below the initial stack pointer (which neither the fork copy nor the
+  // reset rewrite; stack-first layouts, see deadBelow) is cleared by the WORKER when it is reused:
+  // 'reincarnate' carries clearBelow. Done here it scanned ~8 MB on this thread per reuse (~2-3 ms,
+  // most of it page faults on never-touched memory) while every other process's syscalls waited.
+}
+function dropSpareAny() {                 // free ONE pinned spare (worker + its memory)
+  deadMems.length = 0;
+  for (const [k, q] of recycled) { const e = q.shift();
+    if (!q.length) recycled.delete(k);
+    if (e) { recycleBytes -= e.memBytes || 0; try { e.w.terminate(); } catch (_) {} return true; } }
+  for (const [k, list] of spares) { const sp = list.shift();
+    if (!list.length) spares.delete(k);
+    if (sp) { try { sp.w.terminate(); } catch (_) {} return true; } }
+  return false;
+}
+// IDLE TRIM (2026-12-05): the spare and recycled pools are each a process worker with its own
+// wasm memory -- about half of an idle kernel (5,000-file bench: an idle kernel 86-102 MB with
+// them, 39-45 MB without). They pay off while commands run back to back; a kernel that has started
+// no process for POOL_IDLE_MS frees them (a shell idle at its prompt counts as idle: dropping a
+// pooled worker is safe at any time, the out-of-memory path does it), so kernels in the
+// background shrink. The next command starts one worker cold and the pools refill behind it.
 const POOL_IDLE_MS = 15000;
 let poolUsed = Date.now(), poolTrims = 0;
 // /proc/walios-mem: where this kernel's memory sits (MB). For the memory A/Bs (bench/mem-diet).
@@ -3534,32 +3384,38 @@ function memStatText() {
   let fb = 0, fn = 0, zb = 0, zn = 0, zo = 0; for (const f of files.values()) { if (!f) continue; const d = czPlain(f); if (d) { fb += d.byteLength || 0; fn++; } if (f.cz) { zb += f.cz.byteLength; zn++; if (!d) zo++; } }
   let mb = 0; for (const k of modCache.keys()) mb += modBytes.get(k) || 0;
   let pb = 0; for (const v of pristineSnap.values()) pb += v.byteLength || v.length || 0;
+  let sn = 0, sb = 0; for (const q of spares.values()) for (const sp of q) { sn++; try { sb += sp.memory ? sp.memory.buffer.byteLength : 0; } catch (_) {} }
+  let rn = 0; for (const q of recycled.values()) rn += q.length;
   let pm = 0; for (const P of procs.values()) { try { pm += P.memory ? P.memory.buffer.byteLength : 0; } catch (_) {} }
   return `files ${fn} ${MB(fb)}
 cz ${zn} ${MB(zb)} out ${zo} ins ${czIns} ${czInMs.toFixed(0)}ms
 mod_evicts ${modEvicts}
 modules ${modCache.size} ${MB(mb)}
 pristine ${pristineSnap.size} ${MB(pb)} held ${MB([...pristineSnap.keys()].reduce((n, k) => { const L = modLayout.get(k); return n + (L ? L.snapRuns.reduce((m, r) => m + r[1] - r[0], 0) : (pristineSnap.get(k) || []).length); }, 0))}
+spares ${sn} ${MB(sb)}
+recycled ${rn} ${MB(recycleBytes)}
 procs ${procs.size} ${MB(pm)}
 disk_tars ${bzTars} replays ${tarReplays} file_ins ${bzIns} outs ${bzOuts} reads ${bzReads} ${bzReadMs.toFixed(0)}ms ${MB(bzReadBytes)}
-ip_pool ${[...ipPool.values()].reduce((n, q) => n + q.length, 0)} reused ${ipReused} made ${ipMade} | dead_mems ${deadMems.length} kept ${deadMemKept} reused ${deadMemReused} lost ${deadMemLost} why ${JSON.stringify(deadWhy)} nudges ${gcNudges}
+dead_mems ${deadMems.length} kept ${deadMemKept} reused ${deadMemReused} lost ${deadMemLost} why ${JSON.stringify(deadWhy)} nudges ${gcNudges}
 `;
 }
-function poolStatText() { return `pool_trims ${poolTrims}\n`; }
+function poolStatText() { let n = 0; for (const q of spares.values()) n += q.length; for (const q of recycled.values()) n += q.length; return `pool_workers ${n}\npool_trims ${poolTrims}\n`; }
 function trimPoolsIfIdle() {
-  if (Date.now() - poolUsed < POOL_IDLE_MS || (!deadMems.length && !ipPool.size)) return;
-  if (dropPooled()) { poolTrims++; gcNudge(); }
+  if (Date.now() - poolUsed < POOL_IDLE_MS || (!spares.size && !recycled.size && !deadMems.length)) return;
+  let n = 0; if (deadMems.length) n++; while (dropSpareAny()) n++;
+  if (n) { poolTrims++; gcNudge(); }
 }
 { const t = setInterval(trimPoolsIfIdle, 5000); if (t && t.unref) t.unref(); }
 // MEMORY DIET (2026-12-06, bench/mem-diet/ab.mjs). Nothing a kernel loaded was ever let go: every
-// program it ever ran kept its compiled module (plus the in-process lane's instrumented copy, its
-// raw bytes and its pristine memory snapshot), and every package file stayed in RAM uncompressed.
+// program it ever ran kept its compiled module (plus its pristine memory snapshot), and every package file stayed in RAM uncompressed.
 // (1) a program not started for MOD_IDLE_MS, with no live process, drops all of those; its next
 //     start fetches (browser HTTP cache) and compiles it again, as a first start does.
 // (2) package files (installed from a bundle tar: f.pkg) are deflated in the background once no
 //     program has started for PKG_IDLE_MS; f.data becomes an accessor that inflates them on the next
 //     read (czInflate, synchronous: the syscall path cannot await) and keeps them in RAM again,
 //     the deflated copy kept too, so the next idle period puts them out for free.
+// (Warm spares stay: the idle trim above already frees them after POOL_IDLE_MS, and the spawn path
+// leans on them -- turning them off saved nothing at idle in the A/B and cost ~5% while busy.)
 const MOD_IDLE_MS = 60000, PKG_IDLE_MS = 60000;
 const modUsed = new Map();          // modKey -> last start/compile
 let lastStartAt = Date.now(), modEvicts = 0, czIns = 0, czInMs = 0, czOuts = 0;
@@ -3571,8 +3427,9 @@ function evictIdleModules() {
     if (live.has(k) || now - (modUsed.get(k) || 0) < MOD_IDLE_MS) continue;
     if (lazyTarsBusy.has(k)) continue;
     modCache.delete(k); modBytes.delete(k);
-    ipDrop(k); ipGlobals.delete(k);
     pristineSnap.delete(k); pristineGlobals.delete(k);
+    const sl = spares.get(k); if (sl) { for (const sp of sl) { try { sp.w.terminate(); } catch (_) {} } spares.delete(k); }
+    const rq = recycled.get(k); if (rq) { for (const e of rq) { recycleBytes -= e.memBytes || 0; try { e.w.terminate(); } catch (_) {} } recycled.delete(k); }
     modEvicts++;
   }
 }
@@ -3704,6 +3561,14 @@ function waitForMemRoom(ms) {             // resolve early when a process exits,
 }
 
 const modSharedMem = new Map(); // key -> {initial, maximum} for a shared env.memory import (wasi-threads)
+// walios-node: a process whose USERSPACE is JavaScript on the page's own V8 rather
+// than a wasm guest. Everything else is identical -- same control block, same
+// syscalls, same pid, same fd table -- so only the worker script differs.
+// node-stub.wasm is a real WALI module declaring the syscall imports and a shared
+// env.memory, purely so _workerPlan() can derive names/sigs/memory the way it does
+// for any guest; the node worker never instantiates it. See walios-node-poc/.
+const NODE_STUB_RE = /node-stub\.wasm/;
+const NODE_WORKER_URL = new URL('walios-node-poc/node-proc-worker.js', self.location.href).href;   // site build: next to this worker
 const modSigs = new Map();      // key -> Map('module.name' -> {params, results, retI64}) for the process-worker proxy
 
 // A wasm binary's ABI from its `wali.abi` custom section ("ilp32": walios ILP32, 32-bit long;
@@ -3795,10 +3660,8 @@ function parseImportSigs(bytes) {
 // exported by the same module, so that one definition wins program-wide. The main does not
 // have them, and the module's own export does not exist until it is instantiated -- so they
 // used to be bound to a JS function that looked the export up at call time. That put a JS
-// frame under every such call, and the in-process engine cannot suspend through one: a
-// syscall that had to wait below it trapped ("SuspendError: trying to suspend JS frames";
-// matplotlib has 195 of these imports, numpy/pandas 39, a C++ extension built before the
-// farm hid them had 3,447).
+// frame under every such call (matplotlib has 195 of these imports, numpy/pandas 39, a C++
+// extension built before the farm hid them had 3,447).
 // Here: one small wasm module with a function per name, each a tail call through a private
 // table; dlopen fills the table with the module's exports right after instantiating it.
 // null = a signature this does not handle; the caller keeps the JS binding.
@@ -3957,9 +3820,7 @@ function stripDebug(bytes) {
 // Compile a guest module and record what the process workers need from its bytes.
 function compileGuest(key, bytes) {
   const b = walifyModule(stripDebug(bytes));
-  // every process runs on this thread: the loop-checked copy;
-  // the worker engine the module as built
-  modCache.set(key, new WebAssembly.Module(irqSafe(b) || b));
+  modCache.set(key, new WebAssembly.Module(b));
   modBytes.set(key, b.length || b.byteLength || 0);
   modTouch(key);
   modSigs.set(key, parseImportSigs(b));
@@ -3967,9 +3828,14 @@ function compileGuest(key, bytes) {
 }
 
 // ---- process model ----
-// Every process runs on this thread (the in-process engine, JSPI): a blocking syscall's handler
-// returns a promise and the guest's stack is suspended until it settles (sysAsync), while the
-// kernel keeps serving everyone else.
+// Every process runs on its OWN worker (wali-proc-worker.js) and proxies each host
+// import to this kernel over a SharedArrayBuffer; this thread is a never-blocked
+// syscall server, so a parked guest blocks nothing else and pipelines run in parallel.
+// Names in BLOCKING may park the caller: they run through the async implementations in
+// sysAsync while the kernel keeps serving everyone else. (This used to be one of three
+// engines; the other two -- and the SAB bridges that existed only to feed a parked
+// kernel -- are gone.)
+const KSPIN_MS = 0.02;   // _serve: poll this long for a process's next request before waitAsync (see there)
 const BLOCKING = new Set(['read', 'readv', 'wait4', 'poll', 'ppoll', 'select', 'pselect6', 'epoll_wait', 'epoll_pwait', 'nanosleep', 'clock_nanosleep', 'execve', 'recvmsg', 'recvfrom', 'pause', 'sigsuspend', 'rt_sigsuspend', 'accept', 'accept4', 'futex', 'connect']);
 // fcntl/flock park only when they wait for a lock (F_SETLKW / F_OFD_SETLKW, flock without
 // LOCK_NB). Routing EVERY fcntl through sysAsync cost git ~10% (it calls F_GETFD/F_SETFD on
@@ -3987,15 +3853,15 @@ const isBlocking = (name, a) => BLOCKING.has(name) || ((name === 'fcntl' || name
 // current wali-musl exports __wali_fork_begin and is let through (Process.forkMacro).
 const PLAIN_MUSL_FORK = /python/i;
 const inflight = new Set();   // live child task promises
-// ---- engine ----
-// One engine (2026-12-13): every process runs on this thread, suspended by JSPI at blocking
-// syscalls (Process.runInProc). The SharedArrayBuffer worker engine and the hybrid that mixed
-// the two live on branch proto/sab-engine.
-const INPROC_AVAILABLE = typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
-const engStats = { thrCoop: 0 };   // kstats: threads started (taking turns)
+// Process-worker control block. Mirrored in wali-proc-worker.js -- change both.
+// i32[4]/i32[5] carry a handler address + signal number for KCTL.SIGNAL. 16 argument
+// slots (i64 each) at ARGS: WASI path_open takes 9 and the block used to hold 8, so the
+// 9th -- the OUT pointer for the opened fd -- was dropped and the fd landed at address 0.
+const KCTL = { BYTES: 512, ARGS: 64, RET: 192, MAXARGS: 16, IDLE: 0, REQ: 1, REPLY: 2, DONE: 3, DIE: 4, FORKED: 5,
+               SIGNAL: 6, SIGDONE: 7 };
 // A module's import/export lists and ABI note, read once per module: WebAssembly.Module.imports()
 // builds a fresh array of a few hundred objects per call, and every process start asked 3 times
-// (plus exports twice, custom sections twice): ~1 ms of each in-process start (2026-12-10).
+// (plus exports twice, custom sections twice): ~1 ms of each start (2026-12-10).
 const modMetaC = new WeakMap();
 function modMeta(mod) {
   let m = modMetaC.get(mod);
@@ -4004,146 +3870,25 @@ function modMeta(mod) {
     const abi = WebAssembly.Module.customSections(mod, 'wali.abi').map((b) => td.decode(new Uint8Array(b)));
     m = { imports, needWasi: imports.some((i) => i.module === 'wasi_snapshot_preview1'),
           forkMacro: exports.some((e) => e.name === '__wali_fork_begin'),
-          asyncify: exports.some((e) => e.name === 'asyncify_start_unwind'),
           ilp32: abi.some((t) => t.includes('ilp32')), lp64: abi.some((t) => t.includes('lp64')) };
     modMetaC.set(mod, m);
   }
   return m;
 }
-// ---- loop checks ----
-// A guest on the in-process engine shares the kernel thread: a loop that makes no syscalls would
-// hold it for good (no kill, no timeout, no other conversation work). irqInstrument rewrites a
-// module so that every loop header counts down a mutable global of its own and, every
-// IRQ_EVERY iterations, makes a no-argument syscall (sched_yield, else getpid...). Every
-// in-process syscall takes the slow path once QUANTUM_MS is up (event-loop turn, signals,
-// kills). No other thread is involved, so it works without SharedArrayBuffer (Android). The
-// worker engine runs the module as built. -> new bytes, or null when the module cannot take it
-// (no such syscall import, an unknown opcode). Loops only: a recursion without loops is not
-// checked.
-const IRQ_EVERY = 16384;
-function irqSafe(b) { try { return irqInstrument(b); } catch (_) { return null; } }
-function irqInstrument(buf) {
-  const rdU = (b, p) => { let r = 0, s = 0, x; do { x = b[p++]; r += (x & 0x7f) * 2 ** s; s += 7; } while (x & 0x80); return [r, p]; };
-  const skipLeb = (b, p) => { while (b[p++] & 0x80); return p; };
-  const encU = (n) => { const o = []; do { let x = n % 128; n = Math.floor(n / 128); if (n) x |= 0x80; o.push(x); } while (n); return o; };
-  const cat = (arr) => { let n = 0; for (const a of arr) n += a.length; const o = new Uint8Array(n); let i = 0; for (const a of arr) { o.set(a, i); i += a.length; } return o; };
-  const blockType = (b, p) => { const x = b[p]; if (x === 0x40 || (x >= 0x6f && x <= 0x7f)) return p + 1; return skipLeb(b, p); };
-  const memarg = (b, p) => { let a; [a, p] = rdU(b, p); if (a & 0x40) p = skipLeb(b, p); return skipLeb(b, p); };
-  const valType = (b, p) => { const x = b[p]; if (x === 0x63 || x === 0x64) return skipLeb(b, p + 1); return p + 1; };
-  if (buf[0] !== 0 || buf[1] !== 0x61 || buf[2] !== 0x73 || buf[3] !== 0x6d) return null;
-  const secs = []; let p = 8;
-  while (p < buf.length) { const id = buf[p]; let len; [len, p] = rdU(buf, p + 1); secs.push({ id, body: buf.subarray(p, p + len) }); p += len; }
-  const sec = (id) => secs.find((s) => s.id === id);
-  const is = sec(2), cs = sec(10); if (!is || !cs) return null;
-  // the call at a check: a wali syscall taking no arguments (sched_yield, else getpid...); any
-  // syscall reaches the in-process slow path once QUANTUM_MS is up
-  const types = []; const ts = sec(1);
-  if (ts) { const b = ts.body; let [n, q] = rdU(b, 0);
-    for (let i = 0; i < n; i++) { if (b[q++] !== 0x60) return null; let np, nr; [np, q] = rdU(b, q); for (let j = 0; j < np; j++) q = valType(b, q); [nr, q] = rdU(b, q); for (let j = 0; j < nr; j++) q = valType(b, q); types.push([np, nr]); } }
-  const PREF = ['SYS_sched_yield', 'SYS_getpid', 'SYS_gettid', 'SYS_getppid', 'SYS_getuid'];
-  let nImpFunc = 0, nImpGlob = 0, yieldIdx = -1, yieldRank = 99, yieldRes = 0;
-  { const b = is.body; let [n, q] = rdU(b, 0);
-    const str = () => { let l; [l, q] = rdU(b, q); const s = new TextDecoder().decode(b.subarray(q, q + l)); q += l; return s; };
-    for (let i = 0; i < n; i++) {
-      const mod = str(), name = str(), kind = b[q++];
-      if (kind === 0) { let ti; [ti, q] = rdU(b, q); const rk = mod === 'wali' ? PREF.indexOf(name) : -1;
-        if (rk >= 0 && rk < yieldRank && types[ti] && types[ti][0] === 0 && types[ti][1] <= 1) { yieldIdx = nImpFunc; yieldRank = rk; yieldRes = types[ti][1]; }
-        nImpFunc++; }
-      else if (kind === 1) { q++; const fl = b[q++]; q = skipLeb(b, q); if (fl & 1) q = skipLeb(b, q); }
-      else if (kind === 2) { const fl = b[q++]; q = skipLeb(b, q); if (fl & 1) q = skipLeb(b, q); }
-      else if (kind === 3) { q = valType(b, q); q++; nImpGlob++; }
-      else if (kind === 4) { q++; q = skipLeb(b, q); }
-      else return null;
-    } }
-  if (yieldIdx < 0) return null;
-  // the countdown: a mutable i32 global of the module's own, after its other globals (their
-  // indices do not move), starting at IRQ_EVERY
-  const encS = (n) => { const o = []; for (;;) { const x = n & 0x7f; n >>= 7; if ((n === 0 && !(x & 0x40)) || (n === -1 && (x & 0x40))) { o.push(x); return o; } o.push(x | 0x80); } };
-  const ORDER = [1, 2, 3, 4, 5, 13, 6, 7, 8, 9, 12, 10, 11];   // the known sections' required order
-  let gs = sec(6), nDefGlob = 0;
-  if (gs) [nDefGlob] = rdU(gs.body, 0);
-  else { gs = { id: 6, body: new Uint8Array([0]) }; const at = secs.findIndex((x) => x.id !== 0 && ORDER.indexOf(x.id) > ORDER.indexOf(6)); secs.splice(at < 0 ? secs.length : at, 0, gs); }
-  const G = encU(nImpGlob + nDefGlob), N = encS(IRQ_EVERY);
-  { const [n, q] = rdU(gs.body, 0); gs.body = cat([new Uint8Array(encU(n + 1)), gs.body.subarray(q), new Uint8Array([0x7f, 0x01, 0x41, ...N, 0x0b])]); }
-  // global.get G; i32.const 1; i32.sub; global.set G; global.get G; i32.eqz;
-  // if: i32.const IRQ_EVERY; global.set G; call <syscall>; [drop] end
-  const CHECK = new Uint8Array([0x23, ...G, 0x41, 0x01, 0x6b, 0x24, ...G, 0x23, ...G, 0x45, 0x04, 0x40, 0x41, ...N, 0x24, ...G, 0x10, ...encU(yieldIdx), ...(yieldRes ? [0x1a] : []), 0x0b]);
-  const NOIMM = new Set([0x00, 0x01, 0x05, 0x0b, 0x0f, 0x19, 0x1a, 0x1b, 0x0a, 0xd1, 0xd3, 0xd4]);
-  const instr = (b, p) => {
-    const op = b[p++];
-    if (NOIMM.has(op) || (op >= 0x45 && op <= 0xc4)) return p;
-    switch (op) {
-      case 0x02: case 0x03: case 0x04: case 0x06: return blockType(b, p);
-      case 0x07: case 0x08: case 0x09: case 0x18: case 0x0c: case 0x0d: case 0x10: case 0x12: case 0x14: case 0x15:
-      case 0x20: case 0x21: case 0x22: case 0x23: case 0x24: case 0x25: case 0x26: case 0xd2: case 0xd5: case 0xd6:
-        return skipLeb(b, p);
-      case 0x0e: { let n; [n, p] = rdU(b, p); for (let i = 0; i <= n; i++) p = skipLeb(b, p); return p; }
-      case 0x11: case 0x13: return skipLeb(b, skipLeb(b, p));
-      case 0x1c: { let n; [n, p] = rdU(b, p); for (let i = 0; i < n; i++) p = valType(b, p); return p; }
-      case 0x1f: { p = blockType(b, p); let n; [n, p] = rdU(b, p); for (let i = 0; i < n; i++) { const k = b[p++]; if (k < 2) p = skipLeb(b, p); p = skipLeb(b, p); } return p; }
-      case 0x3f: case 0x40: case 0x41: case 0x42: return skipLeb(b, p);
-      case 0x43: return p + 4;
-      case 0x44: return p + 8;
-      case 0xd0: return skipLeb(b, p);
-      case 0xfc: { let s; [s, p] = rdU(b, p);
-        if (s <= 7) return p;
-        if (s === 8 || s === 12 || s === 14 || s === 10) return skipLeb(b, skipLeb(b, p));
-        if (s === 9 || s === 11 || s === 13 || s === 15 || s === 16 || s === 17) return skipLeb(b, p);
-        throw new Error('0xfc ' + s); }
-      case 0xfd: { let s; [s, p] = rdU(b, p);
-        if (s <= 11 || s === 92 || s === 93) return memarg(b, p);
-        if (s === 12 || s === 13) return p + 16;
-        if (s >= 21 && s <= 34) return p + 1;
-        if (s >= 84 && s <= 91) return memarg(b, p) + 1;
-        return p; }
-      case 0xfb: { let s; [s, p] = rdU(b, p);   // GC
-        if (s === 15 || (s >= 26 && s <= 30)) return p;
-        if ((s >= 2 && s <= 5) || s === 8 || s === 9 || s === 10 || s === 17 || s === 18 || s === 19) return skipLeb(b, skipLeb(b, p));
-        if (s <= 1 || s === 6 || s === 7 || (s >= 11 && s <= 14) || s === 16 || (s >= 20 && s <= 23)) return skipLeb(b, p);
-        if (s === 24 || s === 25) return skipLeb(b, skipLeb(b, skipLeb(b, p + 1)));
-        throw new Error('0xfb ' + s); }
-      case 0xfe: { let s; [s, p] = rdU(b, p); if (s === 3) return p + 1; return memarg(b, p); }
-      default: if (op >= 0x28 && op <= 0x3e) return memarg(b, p);
-        throw new Error('opcode 0x' + op.toString(16));
-    }
-  };
-  try {
-    const b = cs.body; let [n, q] = rdU(b, 0); const out = [new Uint8Array(encU(n))];
-    for (let f = 0; f < n; f++) {
-      let size; [size, q] = rdU(b, q); const end = q + size; let r = q;
-      let nl; [nl, r] = rdU(b, r); for (let i = 0; i < nl; i++) { r = skipLeb(b, r); r = valType(b, r); }
-      const parts = [b.subarray(q, r)]; let last = r; const stk = [];
-      while (r < end) { const op = b[r]; const nr = instr(b, r);
-        if (op === 0x03) { parts.push(b.subarray(last, nr), CHECK); last = nr; stk.push('L'); }
-        else if (op === 0x02 || op === 0x04 || op === 0x06 || op === 0x1f) stk.push('B');
-        else if (op === 0x0b || op === 0x18) stk.pop();
-        r = nr; }
-      if (r !== end) return null;
-      parts.push(b.subarray(last, end));
-      const body = cat(parts);
-      out.push(new Uint8Array(encU(body.length)), body); q = end;
-    }
-    cs.body = cat(out);
-  } catch (_) { return null; }
-  const outBuf = cat([buf.subarray(0, 8), ...secs.flatMap((s) => [new Uint8Array([s.id, ...encU(s.body.length)]), s.body])]);
-  return WebAssembly.validate(outBuf) ? outBuf : null;
-}
-const DEAD_MEM = { buffer: new ArrayBuffer(0) };
 // DEAD MEMORIES ARE HANDED ON (2026-12-11). A process memory nobody runs on any more -- a pooled
-// worker pushed out of a full recycle queue, a worker ended at exit, a finished in-process
-// program -- was left to the garbage collector, while the next spare or cold start made a new one
+// worker pushed out of a full recycle queue, a worker ended at exit -- was left to the garbage collector, while the next spare or cold start made a new one
 // (busybox: 8.1 MB reserved, ~1.8 MB in RAM each). The collector runs late: a 360-command loop
 // held 103 such memories, 178 MB of RAM. They now wait here and the next start takes one.
 // The wipe must not read pages that were never used (a read brings a page into RAM; wiping a
 // memory whole made every reused one cost its full 8 MB), so only stack-first programs are kept
 // (layoutOf): from the initial stack pointer up every page is checked, below it the dead stack's
-// pages, top down, until DEADMEM_GAP clean ones in a row (as clearBelow in wali-proc-worker.js on branch proto/sab-engine).
+// pages, top down, until DEADMEM_GAP clean ones in a row (as clearBelow in wali-proc-worker.js).
 // A memory that grew stays grown, and the wipe and the fork copy read a grown tail whole, so one
 // that grew past DEADMEM_GROWN is not kept. A fresh start on a grown memory gives the tail to its
 // mmap free list (seedGrownTail), so its mallocs fill the tail instead of growing it further.
 // A worker ended from outside (a kill, a trap) may still be on its last instruction when it is
 // terminated: its memory (`hot`) is not handed on until DEADMEM_COOL_MS later. One whose guest
-// had exited is idle, and an in-process program is gone: those can be taken at once (with the
+// had exited is idle: those can be taken at once (with the
 // wait on all of them a fast loop found the list too young to use and made new memories).
 const DEADMEM_MAX = 6, DEADMEM_GROWN = 3 << 20, DEADMEM_GAP = 16, DEADMEM_COOL_MS = 200;
 const deadMems = [];   // { m, lo, t, initial, maximum }
@@ -4170,6 +3915,7 @@ function keepDeadMem1(modKey, memory, hot) {
     if (len > deadWhy.maxLen) deadWhy.maxLen = len;
     if (len < lim.initial * PAGE || len > lim.initial * PAGE + DEADMEM_GROWN) { deadWhy.size++; return; }
     for (const e of deadMems) if (e.m === memory) { deadWhy.dup++; return; }
+    for (const fb of fbMaps.values()) if (fb && fb.sab === memory.buffer) return;   // the page still reads a framebuffer in it
     deadMems.push({ m: memory, lo: Math.floor(L.spTop / PAGE) * PAGE, t: hot ? Date.now() : 0, initial: lim.initial, maximum: lim.maximum });
     deadMemKept++; poolUsed = Date.now();
   } catch (_) {}
@@ -4191,61 +3937,7 @@ function takeDeadMem(lim) {
   }
   return null;
 }
-// IN-PROCESS INSTANCES ARE REUSED (2026-12-12). Every command on the in-process lane built an
-// import table (a few hundred closures and Suspending wrappers) and a WebAssembly.Instance, used
-// them for a few milliseconds and left them to the collector: a third of all the kernel
-// allocated in a shell loop. As a pooled worker keeps its instance for the next process
-// ('reincarnate'), an instance whose process ended by itself is kept with its memory; the next
-// process of that program points the imports at itself (_ipRebind), puts the memory back to the
-// starting image (or, for a fork child, to zeros) and resets the exported globals.
-const IPPOOL_MAX = 3, IPPOOL_BIG_MOD = 4 << 20;
-const ipPool = new Map();      // modKey -> [{ inst, mod, rebind, sharedMem }]
-const ipGlobals = new Map();   // modKey -> exported global values right after instantiation
-let ipReused = 0, ipMade = 0;
-function ipWipe(buf, lo, restore, modKey) {
-  const len = buf.byteLength, d = new Int32Array(buf, 0, len >>> 2), u8 = new Uint8Array(buf), W = PAGE >>> 2;
-  const nz = (a) => { for (let j = a >>> 2, x = j + W; j < x; j += 8) if (d[j] | d[j + 1] | d[j + 2] | d[j + 3] | d[j + 4] | d[j + 5] | d[j + 6] | d[j + 7]) return true; return false; };
-  if (restore) restorePages(u8, pristineSnap.get(modKey), layoutOf(modKey));
-  else for (let a = lo; a < len; a += PAGE) if (nz(a)) u8.fill(0, a, a + PAGE);
-  for (let a = lo - PAGE, clean = 0; a >= 0 && clean < DEADMEM_GAP; a -= PAGE) { if (nz(a)) { u8.fill(0, a, a + PAGE); clean = 0; } else clean++; }
-}
-function ipTake(p, mod, forFork) {
-  const q = ipPool.get(p.modKey);
-  if (!q || !q.length) return false;
-  const e = q.pop();
-  if (e.mod !== mod) { q.length = 0; return false; }
-  try {
-    const L = layoutOf(p.modKey), mem = e.inst.exports.memory || e.sharedMem;
-    if (!L || !(L.spTop > 0) || !pristineSnap.has(p.modKey) || !mem) return false;
-    ipWipe(mem.buffer, Math.floor(L.spTop / PAGE) * PAGE, !forFork, p.modKey);
-    const G = ipGlobals.get(p.modKey) || {};
-    for (const n in G) { try { e.inst.exports[n].value = G[n]; } catch (_) {} }
-    e.rebind(p);
-    p.sharedMem = e.sharedMem; p.inst = e.inst; p._ipEntry = e; p._ipRebind = null;
-    ipReused++; poolUsed = Date.now();
-    return true;
-  } catch (_) { return false; }
-}
-function ipNew(p, mod) {
-  p.inst = new WebAssembly.Instance(mod, p._makeInProcImports(mod));
-  ipMade++;
-  if (!ipGlobals.has(p.modKey)) { const g = {}; for (const x of WebAssembly.Module.exports(mod)) if (x.kind === 'global') { try { g[x.name] = p.inst.exports[x.name].value; } catch (_) {} } ipGlobals.set(p.modKey, g); }
-  const MM = modMeta(mod);
-  p._ipEntry = (p._ipRebind && !MM.needWasi && !MM.imports.some((im) => im.module === 'walijit' || im.module === 'wasi'))
-    ? { inst: p.inst, mod, rebind: p._ipRebind, sharedMem: p.sharedMem || null } : null;
-  p._ipRebind = null;
-}
-function ipDrop(key) { const q = ipPool.get(key); if (q) { for (const e of q) keepDeadMem(key, e.sharedMem); ipPool.delete(key); } }
-const inprocMod = (key) => modCache.get(key);
-const QUANTUM_MS = 10;          // in-process engine: longest run between event-loop yields
-// One event-loop turn, without setTimeout(0): browsers stretch a nested zero timer to 4 ms or
-// more, and the in-process engine yields every QUANTUM_MS -- 3000 stat calls spent half their
-// time in those yields (5.7 ms each, 2026-11-23, tests/walios/bench-concurrency.mjs). A message
-// on our own channel is an ordinary task: the messages and timers already queued run first.
-const turnQ = [];
-const turnCh = typeof MessageChannel === 'function' ? new MessageChannel() : null;
-if (turnCh) turnCh.port1.onmessage = () => { const r = turnQ.shift(); if (r) r(); };
-const nextTurn = () => new Promise((res) => { if (!turnCh) return setTimeout(res, 0); turnQ.push(res); turnCh.port2.postMessage(0); });
+const planMeta = new WeakMap();   // WebAssembly.Module -> { sigs, names, sigv, parms, table, split } (_workerPlan)
 // Yield to the event loop without the setTimeout(0) timer floor: the serve loops hit a
 // waitAsync race in which the state already changed and the await must merely reschedule.
 // setImmediate (node) and MessageChannel (browsers) reschedule in microseconds; a lost
@@ -4257,7 +3949,7 @@ const yieldNow = (typeof setImmediate === 'function') ? () => new Promise((res) 
       ch.port1.start();
       return () => new Promise((res) => { waiters.push(res); ch.port2.postMessage(0); });
     })();
-const INPROC_ASYNC_PAGES = 16;  // 1MB Asyncify unwind buffer, as in wali-proc-worker.js on branch proto/sab-engine
+const ASYNC_PAGES = 16;  // 1MB Asyncify unwind buffer, as in wali-proc-worker.js
 // stdin: the page posts {t:'stdin'} chunks; a blocked read waits in sysAsync
 let stdinChunks = [], stdinEOF = false, stdinWaiters = [];
 let winRows = 24, winCols = 80; // terminal size (set by the page's {t:'winsize'} message)
@@ -4466,11 +4158,20 @@ function autostartWhy(A) {
 }
 // The host end of a loopback connection (see 'tcp-open' in onmessage). up = page -> guest
 // server, down = guest server -> page; the guest side is exactly what accept() hands out.
-// The zero-copy display (the page reading Xvfb's framebuffer out of a process worker's
-// SharedArrayBuffer) went with the worker engine: the page gets a 'no' and draws from the
-// X connection instead.
-function hostFbufOpen(mp) {
-  if (mp) { try { mp.postMessage({ t: 'fbuf', ok: false, why: 'no zero-copy framebuffer: process memories are not shared with the page' }); } catch (_) {} }
+// The host end of the zero-copy display: the page asks for the framebuffer region Xvfb
+// mmap'ed from its -fbdir file (the mmap case registers it). Retries for a while: Xvfb
+// mmaps when the session starts, and the panel may ask before that. The reply carries the
+// process's SharedArrayBuffer itself -- the page reads live pixels out of it, no copies.
+function hostFbufOpen(mp, t0) {
+  if (!mp) return;
+  for (const [path, e] of fbMaps) {
+    if (!procs.get(e.pid)) { fbMaps.delete(path); continue; }   // the X server is gone
+    try { mp.postMessage({ t: 'fbuf', path, buf: e.sab, base: e.base, len: e.len }); } catch (_) {}
+    return;
+  }
+  if (!t0) { t0 = Date.now(); try { mp.postMessage({ t: 'starting' }); } catch (_) {} }
+  if (Date.now() - t0 < 8000) setTimeout(() => hostFbufOpen(mp, t0), 250);
+  else { try { mp.postMessage({ t: 'fbuf', ok: false, why: 'no Xvfb -fbdir framebuffer mmap seen' }); } catch (_) {} }
 }
 function hostTcpOpen(mp, dport, t0) {
   if (!mp) return;
@@ -4572,6 +4273,9 @@ const isSigHandler = (ptr) => !!ptr && !isSigIgn(ptr);          // 0 = SIG_DFL
 const SIG_STOPPERS = new Set([SIG.STOP, SIG.TSTP, SIG.TTIN, SIG.TTOU]);
 // SysV shared memory: host-side buffers, snapshot in/out at attach/detach (see node host)
 const shmSegs = new Map(), shmById = new Map(); let nextShmId = 1;
+// MAP_SHARED file mmaps (Xvfb's -fbdir framebuffer): path -> { pid, sab, base, len }. The process
+// keeps drawing into that region of its own memory; 'fbuf-open' hands the page the same SharedArrayBuffer, so it reads live pixels with no copies.
+const fbMaps = new Map();
 const procs = new Map();             // live pid -> Process (kill routing)
 // ZOMBIES: an exited child its parent has not wait()ed for yet. Linux keeps such a pid
 // (in its process group) until it is reaped; here the Process left procs the moment it
@@ -4646,7 +4350,7 @@ function layoutOf(modKey) {
   return info;
 }
 // Hygiene for that skip: a recycled worker's memory below the initial stack pointer still holds its
-// previous process's stack; the worker zeroes it when reused (clearBelow in wali-proc-worker.js on branch proto/sab-engine), so a
+// previous process's stack; the worker zeroes it when reused (clearBelow in wali-proc-worker.js), so a
 // new process never sees another one's data (a fresh Linux process sees zeros).
 const deadBelow = (modKey, sp) => {
   const L = layoutOf(modKey);
@@ -4878,8 +4582,8 @@ function bindXlate(p) {
 // The daemon is another walios process served by THIS thread, so a request must never block
 // the thread the way the OPFS SAB bridge does: every syscall that touches a FUSE mount or a
 // FUSE file is answered with a promise (fuseRoute, at the top of Process.sys), which the
-// worker engine's serve loop awaits and the in-process engine's Suspending import suspends
-// on -- the calling process parks, everything else (the daemon included) keeps running. The
+// serve loop awaits -- the calling process parks, everything else (the daemon included)
+// keeps running. The
 // daemon's read() on /dev/fuse parks on the connection's readWaiters like a pipe read, and
 // poll/select/epoll on it arm the same waiters.
 //
@@ -5367,10 +5071,9 @@ function fuseRoute(S, name, a) {
   if (p2 !== undefined && m !== m2) return Promise.resolve(err(E.XDEV));   // rename/link across filesystems
   return fusePathSys(S, name, a, m, p, p2, follow);
 }
-// Run an ordinary (synchronous) handler from a FUSE syscall: a bridge answer it needs first
-// (NeedAsync, in-process engine) is awaited here and the handler run again.
+// Run an ordinary (synchronous) handler from a FUSE syscall.
 async function fuseLegacy(ctx, fn) {
-  for (;;) { ctx.back(); try { return fn(); } catch (e) { if (!(e instanceof NeedAsync)) throw e; await e.promise; } }
+  ctx.back(); return fn();
 }
 // Path syscalls on a FUSE mount.
 async function fusePathSys(S, name, a, m, p, p2, follow) {
@@ -5828,8 +5531,7 @@ function unlinkPath(S, p) {
   // Its last name goes while a process has it open: POSIX keeps the file until the last close,
   // and the open fds still read and write it (pjdfstest unlink/14; a temp file unlinked at once).
   // The store copy is deleted now, so its bytes move into this kernel's RAM first, where those
-  // fds find them (the same file object). Read BEFORE anything changes: in the in-process
-  // engine the read can re-run this syscall. (Past ORPHAN_MAX the fds get errors, as before.)
+  // fds find them (the same file object). (Past ORPHAN_MAX the fds get errors, as before.)
   let orphan = null, bigOrphan = false;
   if (f.br !== undefined && !f.pendingFrom && !(f.nlinkRef && f.nlinkRef.n > 1) && opfsFileInUse(f)) {
     const omax = +((S.env || []).find((x) => x.startsWith('WALIOS_ORPHAN_MAX=')) || '').slice(18) || ORPHAN_MAX;   // (tests lower it)
@@ -5880,7 +5582,7 @@ function orphanPark(f) {
   f.pino = inoOf(f); f.br = rel; f.orphanRel = rel;
   if (!orphanSwept) {                // off this syscall (a listing can make it wait), once per kernel
     orphanSwept = true;
-    setTimeout(() => { try { orphanSweep(); } catch (e) { if (e instanceof NeedAsync) e.promise.then(() => { try { orphanSweep(); } catch (_) {} }); } }, 0);
+    setTimeout(() => { try { orphanSweep(); } catch (_) {} }, 0);
   }
   return true;
 }
@@ -5902,10 +5604,6 @@ function rmdirPath(S, p) {
   if (p === '/' || (mountOf(p) || {}).path === p) return err(E2.BUSY);   // a mount point
   if (protectedDelete(S, p)) return err(E.PERM);
   if (dirs.get(p).size) return err(E.NOTEMPTY);
-  // (Answered, not fire-and-forget, in the in-process engine too: a store directory still holding
-  // an entry refused it ENOTEMPTY after the kernel had dropped it, and a later create of the same
-  // name met the leftover -- the rare symlink EEXIST of loaded pjdfstest runs. Nothing changes
-  // here before the answer, so a re-run is safe.)
   if (inOpfs(p) && p !== opfsMount) { const r = opfsPathOp(OFS.RMDIR, opfsRel(p)); if (r < 0 && r !== -E.NOENT) return BigInt(r); }
   rmEntry(p); return 0n;
 }
@@ -6257,6 +5955,21 @@ function postSignal(P, sig) {
   if ((!h || !h.ptr) && SIG_DFL_IGNORE.has(sig)) return;       // default-ignore
   P.sig.pending.add(sig);
   const w = P.sig.waiters; P.sig.waiters = []; for (const f of w) f('sig');
+  // A signal whose action is to kill (SIGKILL, or a default-terminate one with no handler)
+  // is otherwise only acted on at the target's next syscall. A process spinning in pure
+  // computation (node's `for(;;){}`, a JS-heavy test) never makes one, so `timeout`'s
+  // SIGTERM -- even kill -9 -- never landed. On Linux it does: end it from outside.
+  // The grace lets a process that is in or near a syscall die through the normal path.
+  const fatal = sig === SIG.KILL || (!(h && isSigHandler(h.ptr)) && !SIG_STOPPERS.has(sig));
+  if (fatal) setTimeout(() => {
+    if (procs.get(P.pid) !== P || !P._main || !P.sig.pending.has(sig)) return;
+    if (sig !== SIG.KILL && ((P.sig.mask >> BigInt(sig - 1)) & 1n)) return;   // blocked stays pending
+    const h2 = P.sig.handlers.get(sig);
+    if (sig !== SIG.KILL && h2 && (isSigHandler(h2.ptr) || isSigIgn(h2.ptr))) return;   // handled/ignored meanwhile
+    if (P.inChild && P.inChild()) return;
+    P.sig.pending.delete(sig);
+    P.groupExit(SIGEXIT + sig);
+  }, 200);
 }
 function signalPgrp(pgid, sig) { let n = 0; for (const P of procs.values()) if (P.pgid === pgid) { postSignal(P, sig); n++; } return n; }
 // a child just STOPPED (job control): the parent must learn about it â€” SIGCHLD plus a
@@ -6337,9 +6050,9 @@ function hostcallReply(kid, reply) {
   hostcallDeliver(p.ch, Object.assign({ t: 'reply', id: p.f.id }, reply || { ok_call: false, error: 'empty reply' }), p.plain);
 }
 // ---- WISP socket bridge: a sibling wisp-worker (spawned by the page) owns the
-// WebSocket; the kernel talks to it over a MessagePort ('wisp-port', portBridge). ----
-let wisp = null;
-// Every WISP op the kernel sends: how many, and how long it
+// WebSocket; we share a SAB with it (set via the 'wisp-sab' message). ----
+let wisp = null, wispSab = null;
+// The kernel thread waits (Atomics.wait) for every WISP op it sends: how many, and how long it
 // was blocked, per op -- the 'kstats' reply carries it (a host can tell a kernel that is busy
 // waiting on its socket bridge from one that is busy running guests).
 const wispStat = { calls: 0, ms: 0, maxMs: 0, op: {}, fast: 0 };
@@ -6349,15 +6062,40 @@ function wispStatAdd(op, ms) {
 }
 function initWisp() {
   if (wisp) return wisp;
-  if (wispPort) {
-    // SEND/SENDTO answer their length at once (the worker buffers towards the relay);
-    // CLOSE answers 0. Everything else carries an answer the kernel needs.
-    // POLL probes answer 0 (nothing to read) and PINGPOLL -11 (EAGAIN: still in flight) until a reply lands.
-    const br = portBridge(wispPort, 'wisp', { 2: (a0, a1) => a1, 7: (a0, a1) => a1, 4: 0, 13: 0, 14: 0 }, { 5: 0, 12: -11 });
-    wisp = { call: br.call, port: true, OP: { CONNECT: 1, SEND: 2, RECV: 3, CLOSE: 4, POLL: 5, UDP: 6, SENDTO: 7, RECVFROM: 8, LISTEN: 10, ACCEPT: 11, PING: 9, PINGPOLL: 12, SERIALCFG: 13, SIGNALS: 14, SERIALLIST: 15 } };
-    return wisp;
-  }
-  post('[host] no WISP bridge (sockets unavailable)\n', 2); return { call: () => ({ res: -38, data: new Uint8Array(0) }), OP: {} };
+  if (!wispSab) { post('[host] no WISP bridge (sockets unavailable)\n', 2); return { call: () => ({ res: -38, data: new Uint8Array(0) }), OP: {} }; }
+  const sab = wispSab;
+  // A host that sized the SAB for it (32 + 64 KB + RBYTES) gets wisp-worker.js's readiness
+  // table at the tail: poll() on a socket then reads [id, state] there instead of waiting on a
+  // POLL round trip, which stopped this whole kernel thread for each socket polled (Go's
+  // netpoller polls every armed socket every 10 ms: ~2000 round trips/s, a third of the
+  // kernel's time, with 32 rclone listings open). Unknown slot -> the round trip, as before.
+  // Only when the worker has written the table's magic: an older wisp-worker.js given the big SAB
+  // uses all of it as its window, and a 64 KB window here would cut its larger reads short.
+  const RBYTES = 8 + 512 * 8, hasReady = sab.byteLength >= 32 + 65536 + RBYTES && Atomics.load(new Int32Array(sab, sab.byteLength - RBYTES, 2), 0) === 0x57524459;
+  const ctl = new Int32Array(sab, 0, 8), wdata = new Uint8Array(sab, 32, hasReady ? sab.byteLength - 32 - RBYTES : sab.byteLength - 32);
+  const rdy = hasReady ? new Int32Array(sab, sab.byteLength - RBYTES, RBYTES / 4) : null;
+  const fastPoll = (id) => {
+    if (!rdy || id <= 0 || Atomics.load(rdy, 0) !== 0x57524459) return -1;
+    const i = 2 + (id % 512) * 2;
+    if (Atomics.load(rdy, i) !== id) return -1;
+    const v = Atomics.load(rdy, i + 1);
+    return Atomics.load(rdy, i) === id ? v : -1;
+  };
+  const call = (op, a0, a1, a2, bytes) => {
+    if (op === 5) { const v = fastPoll(a0); if (v >= 0) { wispStat.fast++; return { res: v, aux: 0, data: wdata }; } }
+    // never past the data window (a write() bigger than it threw a RangeError out of the
+    // syscall): a stream socket takes a partial write, the caller sends the rest
+    if (op === 2 && bytes && bytes.length > wdata.length) { bytes = bytes.subarray(0, wdata.length); a1 = bytes.length; }
+    if (bytes) wdata.set(bytes, 0);
+    ctl[2] = op; ctl[3] = a0 | 0; ctl[4] = a1 | 0; ctl[5] = a2 | 0;
+    const prev = Atomics.load(ctl, 1), t0 = performance.now();
+    Atomics.add(ctl, 0, 1); Atomics.notify(ctl, 0);
+    while (Atomics.load(ctl, 1) === prev) Atomics.wait(ctl, 1, prev);
+    wispStatAdd(op, performance.now() - t0);
+    return { res: ctl[6], aux: ctl[7], data: wdata };
+  };
+  wisp = { call, OP: { CONNECT: 1, SEND: 2, RECV: 3, CLOSE: 4, POLL: 5, UDP: 6, SENDTO: 7, RECVFROM: 8, LISTEN: 10, ACCEPT: 11, PING: 9, PINGPOLL: 12, SERIALCFG: 13, SIGNALS: 14, SERIALLIST: 15 } };
+  return wisp;
 }
 function readSockaddr(S, p) { S.refresh();
   const fam = S.dv.getUint16(p, true), port = S.dv.getUint16(p + 2, false); let ip;
@@ -6408,10 +6146,9 @@ const SIGEXIT = 0x1000;
 // an exit status as a byte, as Linux keeps it -- but a death by signal keeps its SIGEXIT mark
 const exitByte = (code) => (code >= SIGEXIT ? code : code & 0xff);
 const exitCodeOf = (code) => (code >= SIGEXIT ? 128 + ((code - SIGEXIT) & 0x7f) : code);
+// Thrown on every exit, so built without a stack trace: capturing one was ~2.5% of the kernel
+// thread under a 200-spawn loop, and no one reads it.
 class ExitError extends Error { constructor(code, group) { const l = Error.stackTraceLimit; Error.stackTraceLimit = 0; try { super('exit'); } finally { Error.stackTraceLimit = l; } this.code = code; this.group = !!group; } }   // group: exit_group/proc_exit -- the whole process, not just the calling thread
-// In-process engine, execve: the calling image is unwound by this rejection and `task`
-// is the new image running under the same pid (its exit code is the caller's).
-class ReplacedError extends Error { constructor(task) { const l = Error.stackTraceLimit; Error.stackTraceLimit = 0; try { super('replaced'); } finally { Error.stackTraceLimit = l; } this.task = task; } }
 // A JS exception thrown from an import and crossing wasm frames comes back wrapped in a
 // WebAssembly.Exception carrying the JS tag, so `e instanceof ExitError` is FALSE on the
 // SYNCHRONOUS path: a clean exit(0) was reported as a trap (exit 139). Measured -- even
@@ -6488,8 +6225,6 @@ class Process {
     this.reaped = new Map();
     this.childTasks = new Map();     // pid -> in-flight child task
     this.waitWaiters = [];           // resolvers for a process suspended in wait4
-    this.forkState = 'none';         // Asyncify fork: 'none' | 'unwinding' | 'rewinding'
-    this.asyncifyBuf = 0; this.forkRet = 0n;
     this.syscalls = 0;
     this.pgid = this.pid; this.sid = this.pid;
     // Signal masks are PER THREAD (POSIX). This was one mask for the whole process, and musl's
@@ -6511,26 +6246,9 @@ class Process {
     this.umask = 0o22;
     procs.set(this.pid, this);
   }
-  _inprocRelease() {   // drop this image's memory (the address space comes back at the next GC)
-    if (!this._inproc) return;
-    for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
-    // its guest is gone (start() settled) and it had no threads: the memory can be handed on
-    if (this.sharedMem) { if (this._ipIn) deadWhy.ipIn = (deadWhy.ipIn || 0) + 1; else if ((this._threads && this._threads.length) || (this._ithreads && this._ithreads.size)) deadWhy.thr = (deadWhy.thr || 0) + 1; }
-    const quiet = !this._ipIn && !(this._threads && this._threads.length) && !(this._ithreads && this._ithreads.size);
-    const pe = this._ipEntry; this._ipEntry = null;
-    if (pe && quiet && this._ipClean && !this._dlUsed && !this._sync && !(this.childTasks && this.childTasks.size) && !LOWMEM && pe.inst === this.inst
-        && (modBytes.get(this.modKey) || 0) <= IPPOOL_BIG_MOD && inprocMod(this.modKey) === pe.mod) {
-      let q = ipPool.get(this.modKey); if (!q) ipPool.set(this.modKey, q = []);
-      if (q.length < IPPOOL_MAX) { q.push(pe); poolUsed = Date.now(); this.sharedMem = null; }
-    }
-    if (this.sharedMem && quiet) keepDeadMem(this.modKey, this.sharedMem);
-    this.inst = null; this.sharedMem = null; this.memory = DEAD_MEM; this.membuf = null; this.u8 = null; this.dv = null; this.refresh();
-  }
   retire() {
     if ((++retireN & 7) === 0) gcNudge();   // 8, not 16: with less garbage per process start V8 collects less often by itself
-    this._cpuFold();
     if (this.ppid && this.ppid !== this.pid) { const c = procCpu(this); exitRu.set(this.pid, { u: c.u + (this.cu || 0), s: c.s + (this.cs || 0) }); }
-    this._inprocRelease();
     if (lockTab.size) { const me = this.pid; procs.delete(this.pid);
       lockDrop((f, l) => (l.kind === 'posix' && l.owner === me) || (l.kind !== 'posix' && !ofdLive(l.owner))); }
     rmEntry(`/.wali_env_${this.pid}`); // else one env file per exec'd process accumulates in / forever
@@ -6987,7 +6705,7 @@ class Process {
       // THE FORK BUFFER COMES OUT OF THE TAIL (2026-12-12). Each program that forked grew its memory by
       // the 1 MB unwind buffer; on a reused memory that was 1 MB more every time, until the memory was
       // too big to keep and became garbage (one new memory per command in a shell loop).
-      const ab = INPROC_ASYNC_PAGES * PAGE; this._asyncTail = 0;
+      const ab = ASYNC_PAGES * PAGE; this._asyncTail = 0;
       if (n - n0 >= ab) { this._asyncTail = n0; if (n - n0 > ab) this.mmapFreeAdd(n0 + ab, n - n0 - ab); }
       else if (n > n0) this.mmapFreeAdd(n0, n - n0); } catch (_) {}
   }
@@ -7137,18 +6855,13 @@ class Process {
         tlsBase = tb; tlsSize = ts;
       }
       _ph = 'call_ctors';
-      // In-process: V8 refuses any suspending import called from wasm that JS entered directly
-      // ("trying to suspend JS frames": the constructor's first syscall), so the constructors
-      // run after this returns, on a promising stack of their own (the __wali_dlopen import).
-      this._dlUsed = true;
-      if (inst.exports.__wasm_call_ctors) { if (this._inproc) (this._ctorsQ = this._ctorsQ || []).push(inst.exports.__wasm_call_ctors); else inst.exports.__wasm_call_ctors(); }
+      if (inst.exports.__wasm_call_ctors) inst.exports.__wasm_call_ctors();
       this.refresh();
       { const gf = {}; for (const k in gotFunc) gf[k] = gotFunc[k].value;   // side modules a thread re-links (dl-state)
         (this.dlRecs = this.dlRecs || []).push({ mod, memBase, memSize: info.memsize || 0, tableBase, tlsBase, tlsSize, gotFunc: gf }); }
       this.dlHandles.push({ inst, symCache: new Map() });
       return this.dlHandles.length - 1;
     } catch (e) {
-      if (e instanceof NeedAsync) throw e;   // in-process engine: the .so is being fetched; the import re-runs this
       post('[host] dlopen(' + guestPath + ') failed at [' + (typeof _ph === 'string' ? _ph : '?') + ']: ' + e.message + '\n', 2); return _ph === 'abi' ? -2 : -1;   // -2: wrong ABI (wali_dlfcn.c)
     }
   }
@@ -7374,17 +7087,11 @@ class Process {
       addFile(path2, new Uint8Array(0), 0o100000 | ((mode ?? 0o666) & ~this.umask & 0o7777));
       f = files.get(path2);
       { const ow = newOwner(this, parentOf(path2)); f.uid = ow.uid; f.gid = ow.gid; if (ow.uid || ow.gid) opfsSaveOwner(path2, ow.uid, ow.gid); }
-      // In the in-process engine the bridge create below restarts this syscall (NeedAsync);
-      // the replay must not find the entry added just above, or O_CREAT|O_EXCL (mutool's
-      // output, mkstemp) fails EEXIST on its own file: take it back before the restart.
       if (inOpfs(path2)) { f.br = opfsRel(path2); f.data = null;
         // O_CREAT|O_EXCL is decided AT THE STORAGE LAYER: the worker answers EEXIST when the
         // file is already there (its serialized request loop makes check-and-create atomic),
-        // so a lock file git took in another tab's kernel is honoured here too. The replay
-        // after NeedAsync consumes the SAME cached answer (same bridge key), so the worker
-        // sees the request exactly once.
-        try { if (!opfsHandle(f, true, !!(flags & O_EXCL)) && opfsOpenErr === E.EXIST) { rmEntry(path2); return err(E.EXIST); } }
-        catch (e) { if (e instanceof NeedAsync) rmEntry(path2); throw e; }   // new files under the mount persist
+        // so a lock file git took in another tab's kernel is honoured here too.
+        if (!opfsHandle(f, true, !!(flags & O_EXCL)) && opfsOpenErr === E.EXIST) { rmEntry(path2); return err(E.EXIST); }   // new files under the mount persist
         if ((f.mode & 0o7777) !== (OPFS_DEFAULT_MODE & 0o7777)) opfsSaveMode(f); }   // ...and so does a 0600 asked for at create (ssh-keygen)
     } else if ((flags & O_CREAT) && (flags & O_EXCL)) return err(E.EXIST);
     if (flags & O_TRUNC) {
@@ -7525,10 +7232,7 @@ class Process {
           return BigInt(m.length); } }
         // A regular file is read in ONE fileRead for all the buffers, then scattered: the
         // per-buffer loop below moved the offset and wrote guest memory after the first
-        // buffer, and in the in-process engine the second buffer's bridge read restarts the
-        // whole syscall (NeedAsync) -- the replay then read from the moved offset. musl's
-        // stdio reads files with a 2-buffer readv, so mutool saw shifted bytes and a false
-        // EOF on any /root file bigger than its first read (2026-11-09, Android/no isolation).
+        // buffer. musl's stdio reads files with a 2-buffer readv.
         { const h = S.fds.get(a[0]);
           if (h && h.file && !h.dir && h.std === undefined && !h.fifo && !h.spair && !h.sock && h.pty === undefined && !h.hostcall && !h.tfd && !h.devnull && !h.devzero && !h.devrandom) {
             const iov = []; let total = 0;
@@ -7539,11 +7243,8 @@ class Process {
             h.off.v += b.length; relatime(h.file); return BigInt(b.length);
           } }
         // A relay socket: ONE receive for all the buffers, then scattered, as for files above. A
-        // receive per buffer took bytes off the relay's queue for the first buffer; in the
-        // in-process engine the second buffer's receive restarted the whole syscall (NeedAsync),
-        // the first buffer then received AGAIN and the bytes it had taken were lost. musl's stdio
-        // reads with a 2-buffer readv, so wget saw chunks dropped and swapped and an early EOF on
-        // any big download ("connection closed prematurely", 2026-12-09, no SharedArrayBuffer).
+        // receive per buffer took bytes off the relay's queue for each buffer in turn. musl's
+        // stdio reads with a 2-buffer readv.
         { const h = S.fds.get(a[0]);
           if (h && h.sock && !(h.sock.udp && h.sock.lq && (h.sock.lq.pkts.length || !h.sock.wispUsed)) && !h.fifo && !h.spair && h.pty === undefined && !h.hostcall) {
             const iov = []; let total = 0;
@@ -7932,16 +7633,14 @@ class Process {
       case 'fsync': case 'fdatasync': {
         // A durability barrier for OPFS-backed files: the bridge flushes the file's writer, or
         // (file locked elsewhere, writes in a private copy) tries to save the copy -- EIO if it
-        // cannot. A write that failed earlier on this file (port bridge: writes are answered
-        // before they land) is reported here too. RAM files have nothing to make durable.
+        // cannot. A held write that failed earlier on this file (write-behind) is reported
+        // here too. RAM files have nothing to make durable.
         const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         const f = h.file;
         if (!f || f.br === undefined || !f.brId) { if (dsk && h.path && underPath(h.path, dsk.mount)) dskSync('fsync', 'always'); return 0n; }
         const br = initOpfs(); if (!br) return err(E.IO);
         { wbFlush(f); const held = wbTake(f); if (held < 0) return err(ioErrno(held)); }   // held writes first (write-behind)
         const r = br.call(OFS.FSYNC, f.brId, 0, 0, null);
-        const late = br.takeErr ? br.takeErr(f.brId) : 0;
-        if (late < 0) return err(ioErrno(late));
         if (r.res < 0) return err(ioErrno(r.res));
         return 0n;
       }
@@ -8071,6 +7770,7 @@ class Process {
         if (!(a[3] & 0x20)) {
           const h = S.fds.get(a[4]); if (!h || !h.file) return err(E.BADF);
           fileRead(h.file, Number(a[5]), a[1], { S, ptr: base });   // straight in: git maps whole packs this way
+          if (a[3] & 1) fbMaps.set(h.path, { pid: S.pid, sab: S.membuf, base, len: a[1] >>> 0 });   // MAP_SHARED: see fbMaps
         }
         return BigInt(base); }
       case 'munmap': { S.mmapRelease(a[0] >>> 0, a[1]); return 0n; }
@@ -8787,7 +8487,7 @@ class Process {
         const iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); let total = 0;
         for (let i = 0; i < iovn; i++) { const [p, l] = S.iovAt(iov, i); if (!l) continue;
           const r = br.call(op, h.sock.id, l, 0); if (r.res < 0) return total || BigInt(r.res); if (r.res === 0) break; S.wbytes(p, r.data.subarray(0, r.res)); total += r.res;
-          if (r.res < l || br.port) break; }   // message bridge: one receive per call (a second one would restart the syscall and lose the first)
+          if (r.res < l) break; }
         return BigInt(total); }
       case 'getsockname': case 'getpeername': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         S.refresh();
@@ -9093,8 +8793,7 @@ class Process {
       const stillRunning = want > 0 ? S.childTasks.has(want) : S.childTasks.size > 0;
       if (!stillRunning) return err(E.CHILD);
       if (a[2] & 1) return 0n; // WNOHANG
-      S._w4t = want;
-      let w; try { w = await S.sigRace(res => S.waitWaiters.push(() => res('ev'))); } finally { S._w4t = undefined; }
+      const w = await S.sigRace(res => S.waitWaiters.push(() => res('ev')));
       if (w === 'sig') { const v = await S.onSigWakeAsync(true); if (v !== null) return v; }
     }
   }
@@ -9155,8 +8854,7 @@ class Process {
 
   // A PROCESS'S SYSCALL TABLE IS BUILT AS IT IS USED (2026-12-12). Every process start made two
   // closures per syscall its program imports (busybox: 350 of them, 45 KB a start) of which a
-  // command calls about twenty; the in-process lane then replaced them all with its own. Now a
-  // handler is made at its first call (lazySys).
+  // command calls about twenty. Now a handler is made at its first call (_serveLoop).
   _sysHandler(sysname) {
     const S = this;
     const map = (a2) => a2.map(x => typeof x === 'bigint' && sysname !== 'mmap' ? i64arg(x) : x);
@@ -9169,10 +8867,9 @@ class Process {
       return S.sys(sysname, map(a2));
     };
   }
-  makeImports(mod, lazySys) {
+  makeImports(mod) {
     const wali = {}; const extra = {};
-    let S = this;
-    this._impRebind = (p) => { S = p; p.forkMacro = MM.forkMacro; p.ilp32 = MM.ilp32; p.lp64 = MM.lp64; p.wali = wali; };   // (the in-process instance pool)
+    const S = this;
     const MM = modMeta(mod), needWasi = MM.needWasi;
     const wasi = needWasi ? this.makeWasi() : null;
     // A binary whose libc carries the vfork protocol exports its entry point (CPython
@@ -9201,7 +8898,7 @@ class Process {
           : (handle, symPtr) => S.dlsym(handle, S.cstr(symPtr));
         continue;
       }
-      if (im.module === 'walijit') {   // blink.wasm's translator: the real ones are per instance (_makeInProcImports, wali-proc-worker.js on branch proto/sab-engine)
+      if (im.module === 'walijit') {   // blink.wasm's translator: the real ones are per instance (wali-proc-worker.js)
         (extra.walijit = extra.walijit || {})[im.name] = im.name === 'stat' ? () => {} : () => -1;
         continue;
       }
@@ -9273,13 +8970,13 @@ class Process {
       }
       else if (name === 'longjmp' || name === 'siglongjmp' || name === '_longjmp') wali[name] = () => { throw new Error('host-import longjmp (old binary)'); };
       // a fresh stack for a deep recursion (farm/ci/stackhop.mjs): served where the instance is
-      // -- wali-proc-worker.js on branch proto/sab-engine stackHop, or _makeInProcImports -- never by the kernel.
+      // -- wali-proc-worker.js stackHop -- never by the kernel.
       else if (name === '__stackhop') wali[name] = () => { throw new Error('[host] wali.__stackhop reached the kernel'); };
       else if (name.startsWith('SYS_')) {
         // fork never reaches here: the worker unwinds it locally (Asyncify) and asks for a
         // pid through the FORKED handshake. BLOCKING names are dispatched to sysAsync by the
-        // serve loop before the handler table is consulted.
-        if (!lazySys) wali[name] = this._sysHandler(name.slice(4));
+        // serve loop before the handler table is consulted. The handler itself is made at
+        // its first call (_sysHandler).
       } else wali[name] = (...a2) => {
         // Loud by design: this was `() => 0n`, which silently reports success for a
         // host call that never happened. Nothing legitimately lands here today --
@@ -9491,303 +9188,683 @@ class Process {
     return this.sharedMem;
   }
 
-  // wasi-threads: pthread_create in the guest. Threads take turns on this thread with the
-  // process's other threads (_threadSpawnInProc). Returns the tid, or -1.
-  threadSpawn(startArg, entry) {
-    entry = entry || 'wasi_thread_start';
-    if (this._inproc) return this._threadSpawnInProc(startArg, entry);
-    return -1;
+  // Run this process on its OWN thread and serve its syscalls from here.
+  //
+  // The guest parks in Atomics.wait inside a host import; this kernel thread stays free,
+  // so other processes keep running and a blocked read no longer stops the world. Every
+  // syscall implementation is reused verbatim -- the handler table is the same one
+  // makeImports() builds -- because the guest's linear memory is SHARED and therefore
+  // visible from here. A module that IMPORTS its memory (wasm32-wasi-threads builds:
+  // qjs, rustc) is handed one created here, and a wasi `thread-spawn` starts another
+  // worker on the same memory (threadSpawn) served by the same loop. This used to be a
+  // second, WASI-only proxy (runProxied) with its own worker source and SAB layout.
+  _workerPlan(mod) {   // (planMeta: the part that depends on the module alone)
+    const sigs = modSigs.get(this.modKey);
+    if (!sigs) return null;
+    let PM = planMeta.get(mod);
+    if (PM && PM.sigs === sigs) return this._workerPlanFrom(mod, PM);
+    const fns = WebAssembly.Module.imports(mod).filter((i) => i.kind === 'function');
+    const names = fns.map((i) => i.module + '.' + i.name);
+    names.push('@.dlbytes');                     // kernel-only op, not a wasm import
+    // Rebuild each argument as the type the module DECLARED. wasm hands a JS import
+    // its i32 params as Numbers and its i64 params as BigInts; the SAB carries every
+    // slot as an i64, so converting back by declared type is what makes the handler
+    // see exactly what a direct wasm call would have passed it. Without this,
+    // __get_init_envfile got a BigInt where wstr() wanted a Number and died with
+    // "Cannot mix BigInt and other types" before the guest printed anything.
+    const sigv = names.map((n) => ((sigs.get(n) || {}).retI64 ? 1 : 0));
+    const parms = names.map((n) => (sigs.get(n) || {}).params || []);
+    // A signal handler is a function-table index the worker calls (callGuest). Without
+    // the table export there is nothing to call: predeliverAsync must take the default
+    // action instead of asking the worker to run a handler it cannot reach.
+    const table = WebAssembly.Module.exports(mod).some((e) => e.name === '__indirect_function_table' && e.kind === 'table');
+    PM = { sigs, names, sigv, parms, table, split: names.map((n) => { const dot = n.indexOf('.'); return [n.slice(0, dot), n.slice(dot + 1)]; }) };
+    planMeta.set(mod, PM);
+    return this._workerPlanFrom(mod, PM);
+  }
+  _workerPlanFrom(mod, PM) {
+    const imp = this.makeImports(mod);     // the handler table (syscalls: made at first call, _sysHandler)
+    const sp = PM.split, handlers = new Array(sp.length);
+    for (let i = 0; i < sp.length; i++) { const bag = imp[sp[i][0]]; handlers[i] = (bag && bag[sp[i][1]]) || null; }
+    const memory = (imp.env && imp.env.memory instanceof WebAssembly.Memory) ? imp.env.memory : null;   // imported shared memory
+    return { names: PM.names, sigv: PM.sigv, parms: PM.parms, handlers, memory, table: PM.table };
   }
 
-  // Threads of an in-process process, taking turns (a page without cross-origin isolation:
-  // the Android app's WebView). Shared wasm memory can still be made there; it just cannot
-  // be posted to a worker. So a thread is a second instance of the module over the SAME
-  // memory on this kernel thread, its entry run on a JSPI stack of its own: every syscall
-  // import of that instance suspends like the main thread's, so the threads interleave at
-  // syscall boundaries (futex waits are the kernel's promise-based ones: wali-musl waits
-  // through SYS_futex, never memory.atomic.wait). Concurrency, not parallelism: a thread
-  // computing without syscalls holds the others until its next one (QUANTUM_MS yields at
-  // syscalls keep a busy one fair). Not here (EAGAIN, as before): processes with dlopen()ed
-  // side modules (a thread instance would lack their table slots) and modules that define
-  // their own memory. A fork from such a thread answers ENOSYS. Returns the tid.
-  _threadSpawnInProc(startArg, entry) {
-    const no = (why) => {
-      if (!unknownSyscalls.has('threads:inproc:' + why)) { unknownSyscalls.add('threads:inproc:' + why);
-        post(`[host] pid ${this.pid}: no thread in the in-process engine (${why}) -> pthread_create EAGAIN\n`, 2); }
-      return -1;
+  // [oom-lab] Proc-worker creation + init handshake, factored out verbatim from
+  // runInWorker so the OOM retry path can boot a fresh worker without duplicating it.
+  async _bootProcWorker(mod, plan, bulk, spare, st, recw) {
+    this._bulk = bulk;
+    const ctl = spare ? spare.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block (offerRecycled keeps none)
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=sab1');
+    this.procWorker = w;
+    // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
+    // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
+    // Everything else (cold boot, reincarnation) gets a fresh promise.
+    let ready;
+    if (spare) { ready = spare.ready; this._procReady = spare.settle; }
+    else ready = new Promise((res) => { this._procReady = res; });
+    if (recw) { const L = layoutOf(this.modKey);
+      w.postMessage({ t: 'reincarnate', ctl, names: plan.names, sigs: plan.sigv, bulk, globals: pristineGlobals.get(this.modKey) || {},
+                      clearBelow: (L && L.spTop > 0) ? Math.floor(L.spTop / PAGE) * PAGE : 0 }); }
+    this._ctl = ctl;
+    w.onmessage = (ev) => {
+      const m = ev.data;
+      if (m.t === 'ready') { this._procReady(m); return; }
+      if (m.t === 'dl-state') { this.dlState = m; return; }   // its side modules, for the threads it starts (threadSpawn)
+      if (m.t === 'warn') { post('[host] ' + m.s + '\n', 2); return; }
+      if (m.t === 'trap') { st.trap = true; post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
+      if (m.t === 'node-thread') { this.nodeThreadRoute(m, this.pid); return; }
+      if (m.t === 'exit') { st.exit = m.code; st.dl = m.dl; st.exitSelf = true; if (st.onExit) st.onExit(); }   // the guest itself said it is done: its worker is idle
     };
-    const mod = inprocMod(this.modKey);
-    if (!mod || !this.memory) return no('no module');
-    if (!INPROC_AVAILABLE) return no('no JSPI');
-    if (!WebAssembly.Module.imports(mod).some((i) => i.kind === 'memory')) return no('the binary defines its own memory');
-    if (!WebAssembly.Module.exports(mod).some((e) => e.name === entry)) return no('no ' + entry + ' export');
-    if (this.dlRecs && this.dlRecs.length) return no('dlopen()ed side modules');
-    const tid = this._nextTid = (this._nextTid || 1) + 1;
-    if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
-    const thr = { tid, inst: null };
-    (this._ithreads = this._ithreads || new Map()).set(tid, thr);
-    engStats.thrCoop++;
-    (async () => {
-      await nextTurn();   // a clean JS stack: pthread_create got here from inside a guest syscall
-      if (this._dead !== undefined) return;
-      try { thr.inst = new WebAssembly.Instance(mod, this._makeInProcImports(mod, thr)); }
-      catch (e) { post(`[host] thread ${tid} of pid ${this.pid} failed to start: ${(e && e.message) || e}${oomNote(String((e && e.message) || e))}\n`, 2); return; }
-      try { await WebAssembly.promising(thr.inst.exports[entry])(tid, Number(startArg)); }
-      catch (e0) {
-        const e = unwrapJS(e0);
-        if (e instanceof ExitError) { if (e.group && this._dead === undefined) this.groupExit(e.code); }
-        else if (this._dead === undefined) { post(`[host] trap in thread ${tid} of pid ${this.pid}: ${(e && e.stack) || e}\n`, 2); this.groupExit(139); }
-      }
-    })().finally(() => { this._ithreads.delete(tid); if (this.sig.masks) this.sig.masks.delete(tid); });
-    return tid;
+    if (NODE_STUB_RE.test(this.modKey)) this._nodeMain = w;
+    w.onerror = (ev) => {
+                          post(`[host] process worker for pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
+                          if (st.exit === null) st.exit = 139; Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
+    if (!spare && !recw) w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory });
+    const r = await ready;
+    return { w, ctl, st, r, recw };
   }
 
-  // exit_group from any thread: the whole process ends with that code. The guest unwinds at
-  // its next syscall boundary (a parked one right away, through the race in its Suspending
-  // import); pure computation is stopped by the loop checks (irqInstrument).
-  groupExit(code) {
-    for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
-    this._dead = exitByte(code);
-    if (this._goneRes) this._goneRes();
-  }
-
-  run() { return this.runInProc(); }
-
-  // ---- the engine (JSPI) ----
-  // Every process runs HERE, on the kernel's own thread, and each wali syscall import is a
-  // WebAssembly.Suspending wrapper: when the handler returns a promise, JSPI suspends the
-  // guest's wasm stack (stack switching, not Asyncify), this thread goes back to its
-  // event loop to serve the other processes, and the guest resumes when the promise
-  // settles. A handler that answers at once returns a plain value and nothing is
-  // suspended.
-  // What this engine cannot do: run two guests at the same time (they interleave at
-  // syscall boundaries, so a pure-CPU loop holds everyone up until its next syscall),
-  // threads in parallel (they take turns: _threadSpawnInProc). Loop checks (irqInstrument)
-  // stop a guest that computes without syscalls. fork() still works through Asyncify: busybox unwinds, the child
-  // is a second instance over a copy of the memory, and both rewind as concurrent
-  // promising tasks. The JSPI engine deleted in sandpie-server 1ff7abf is this code's ancestor.
-  _makeInProcImports(mod, thr) {
-    let S = this;
-    // thr: a thread of this process (_threadSpawnInProc): its tid is the caller of every syscall
-    // made through these imports, and its own instance is the one ffi/stackhop work on.
-    const tid = thr ? thr.tid : 0, I = () => (thr ? thr.inst : S.inst);
-    const who = () => { if ((S._threads && S._threads.length) || (S._ithreads && S._ithreads.size)) S.curTid = tid; };
-    const imp = this.makeImports(mod, true);     // the handler table, exactly what a worker-proxied instance gets (syscalls: below)
-    const wali = imp.wali;
-    { const rb0 = this._impRebind; this._impRebind = null; this._ipRebind = thr ? null : (p) => { rb0(p); S = p; }; }
-    if (imp.walijit) imp.walijit = walijitImports(I, () => S.memory, (t) => post(t, 2));   // per instance: thr's own table
-    const asyncifyCap = modMeta(mod).asyncify;
-    const mkEnter = (sysname) => {
-      const map = (a2) => a2.map((x) => (typeof x === 'bigint' && sysname !== 'mmap') ? i64arg(x) : x);
-      const special = sysname === 'execve' || sysname === 'posix_spawn';
-      const blocking = BLOCKING.has(sysname);
-      // The slow path: anything that may suspend. Signals are delivered here (handlers run
-      // under their own promising context, see _inprocInit), SIGSTOP parks here, and
-      // every QUANTUM_MS the guest yields one event-loop turn so messages (stdin, killall)
-      // and the other processes get through even when it never blocks.
-      // `needed`: a NeedAsync the fast path ran into (a bridge answer to wait for first).
-      const slow = async (a2, needed) => {
-        const dv = await S.predeliverAsync(); if (dv !== null) return dv;
-        while (S.stopped) { await new Promise((res) => S.contWaiters.push(res)); const dv2 = await S.predeliverAsync(); if (dv2 !== null) return dv2; }
-        if (S._dead !== undefined) throw new ExitError(S._dead, true);
-        const now = Date.now();
-        if (now - S.lastYield >= QUANTUM_MS) { S.lastYield = now; await nextTurn(); }
-        if (STRACE && (blocking || special)) stracePost(`[strace ${S.pid}] ${sysname}(${map(a2).join(', ')}) ...\n`, 2);
-        let v;
-        for (;;) {
-          if (needed) { await needed.promise; needed = null; if (S._dead !== undefined) throw new ExitError(S._dead, true); }
-          who();
-          try {
-            if (sysname === 'execve') v = await S._execveInProc(map(a2));
-            else if (sysname === 'posix_spawn') v = await S._posixSpawnInProc(map(a2));
-            else if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2))) { v = await Promise.race([S_await(S, sysname, map(a2)), S._goneP]); who(); }
-            else { const tk = performance.now(); try { v = S.sys(sysname, map(a2)); } finally { S.sysMs = (S.sysMs || 0) + (performance.now() - tk); } }
-            break;
-          } catch (e) {
-            if (!(e instanceof NeedAsync)) throw e;
-            needed = e;                                // a bridge answer is on its way: wait, then run the syscall again
-          }
-        }
-        if (S._dead !== undefined) throw new ExitError(S._dead, true);
-        if (STRACE) stracePost(`[strace ${S.pid}] ${sysname}(${map(a2).join(', ')}) = ${v}\n`, 2);
-        return v;
-      };
-      const enter = (...a2) => {
-        who();
-        S.syscalls++; syscallTotal++;
-        S.pollTimers();
-        if (S.shmAt.size) S.syncShm();
-        S.sigDelivered = false;
-        // posix_spawn's import returns i32 (every other syscall's i64): any BigInt on its way out --
-        // an EINTR from a signal delivered first, an err() -- trapped the caller (Python's os.system /
-        // subprocess on the in-process engine: "Cannot convert a BigInt value to a number").
-        if (sysname === 'posix_spawn') return slow(a2).then((x) => typeof x === 'bigint' ? Number(x) : x);
-        if (blocking || ((sysname === 'fcntl' || sysname === 'flock') && lockWaits(sysname, a2)) || special || (!S._sync && (S.sig.pending.size || S.stopped || Date.now() - S.lastYield >= QUANTUM_MS)) || S._dead !== undefined) return slow(a2);
-        let v;
-        try { v = S.sys(sysname, map(a2)); }         // a value, not a promise: the guest is not suspended
-        catch (e) { if (e instanceof NeedAsync) return slow(a2, e); throw e; }
-        if (STRACE) stracePost(`[strace ${S.pid}] ${sysname}(${map(a2).join(', ')}) = ${v}\n`, 2);
-        return v;
-      };
-      return enter; };
-    for (const im of modMeta(mod).imports) {
-      if (im.module !== 'wali' || !im.name.startsWith('SYS_')) continue;
-      const name = im.name, sysname = name.slice(4);
-      if (sysname === 'fork' && thr) { wali[name] = () => BigInt(-38); continue; }   // ENOSYS (see _threadSpawnInProc)
-      if (sysname === 'fork' && asyncifyCap) {
-        // Asyncify fork, as wali-proc-worker.js on branch proto/sab-engine does it locally: unwind the guest's stack
-        // into a buffer at the end of linear memory; _driveInProc builds the child from it.
-        // Plain (not Suspending): the unwind must return to the guest synchronously.
-        wali[name] = () => {
-          if (S.forkState === 'rewinding') { S.inst.exports.asyncify_stop_rewind(); S.forkState = 'none'; return S.forkRet; }
-          if (!S.asyncifyBuf && S._asyncTail) { S.asyncifyBuf = S._asyncTail; S._asyncTail = 0; }
-          if (!S.asyncifyBuf) { S.refresh(); const old = S.memory.buffer.byteLength; S.memory.grow(INPROC_ASYNC_PAGES); S.asyncifyBuf = old; S.refresh(); }
-          const d = new DataView(S.memory.buffer);
-          d.setUint32(S.asyncifyBuf, S.asyncifyBuf + 8, true);
-          d.setUint32(S.asyncifyBuf + 4, S.asyncifyBuf + INPROC_ASYNC_PAGES * PAGE, true);
-          S.inst.exports.asyncify_start_unwind(S.asyncifyBuf);
-          S.forkState = 'unwinding';
-          return 0n;
-        };
-        continue;
-      }
-      let enterF = null;
-      // CPU accounting (see procCpu): the guest ran from its last return (_cpuMark) until now;
-      // a syscall answered synchronously is kernel time; the guest runs again from the return.
-      wali[name] = new WebAssembly.Suspending((...a2) => {
-        const t0 = performance.now();
-        if (S._cpuMark) { S.cpuMs = (S.cpuMs || 0) + Math.max(0, t0 - S._cpuMark); S._cpuMark = 0; }
-        const v = (enterF || (enterF = mkEnter(sysname)))(...a2);
-        if (v && typeof v.then === 'function') return v.then((x) => { S._cpuMark = performance.now(); return x; });
-        const t1 = performance.now(); S.sysMs = (S.sysMs || 0) + (t1 - t0); S._cpuMark = t1;
-        return v;
-      });
-    }
-    // dlopen reads the .so through the VFS, which may have to fetch it from the bridge:
-    // the same wait-and-run-again as a syscall.
-    const envI = imp.env;
-    if (envI && envI.__wali_dlopen) {
-      const dl = envI.__wali_dlopen;
-      // the constructors dlopen queued (see dlopen) run here, each on its own promising stack
-      const ctors = (h) => {
-        const q = S._ctorsQ; if (!q || !q.length) return h;
-        S._ctorsQ = [];
-        return (async () => {
-          try { for (const f of q) await WebAssembly.promising(f)(); }
-          catch (e) { if (e instanceof ExitError) throw e; post('[host] dlopen(' + S.cstr(p0) + ') failed at [call_ctors]: ' + ((e && e.message) || e) + '\n', 2); return -1; }
-          S.refresh(); return h;
-        })();
-      };
-      let p0 = 0;
-      envI.__wali_dlopen = new WebAssembly.Suspending((p, fl) => {
-        p0 = p;
-        try { return ctors(dl(p, fl)); }
-        catch (e) {
-          if (!(e instanceof NeedAsync)) throw e;
-          return (async () => { let ne = e; for (;;) { await ne.promise; try { return await ctors(dl(p, fl)); } catch (e2) { if (!(e2 instanceof NeedAsync)) throw e2; ne = e2; } } })();
-        }
-      });
-    }
-    // libffi (walios/build/libffi): calls and closures through this instance's table, on JSPI
-    // stacks of their own so a callee's syscall can still suspend.
-    if (envI) { const ffi = waliFfiImports(() => I().exports, true); for (const k of Object.keys(ffi)) if (k in envI) envI[k] = ffi[k]; }
-    // wali.__stackhop (farm/ci/stackhop.mjs; the worker engine's twin is wali-proc-worker.js on branch proto/sab-engine
-    // stackHop): continue a deep recursion on a fresh JSPI stack. Here the guest itself runs on
-    // a promising stack and its syscalls may suspend, so the hop is a Suspending import that
-    // awaits the new stack: a suspension inside suspends the outer one too, and an exit or trap
-    // arrives through the await. A fork() unwinding inside returns early with
-    // __stackhop_done 0 and Asyncify carries on unwinding the outer frames.
-    if ('__stackhop' in wali) wali.__stackhop = new WebAssembly.Suspending(() => {
-      const ex = I().exports;
-      // JS frames below (dlopen running constructors): no suspension possible -- run on here
-      if (S._sync) { ex.__stackhop_enter(); ex.__stackhop_done.value = 0; return; }
-      return WebAssembly.promising(ex.__stackhop_enter)().then(() => { ex.__stackhop_done.value = 0; });
-    });
-    // WASI: fd_read blocks BEFORE the sync shim runs (the worker loop parks in waitReadable).
-    const wasi = imp.wasi_snapshot_preview1;
-    if (wasi && wasi.fd_read) { const fdRead = wasi.fd_read; wasi.fd_read = new WebAssembly.Suspending(async (fd, ...rest) => { await S.waitReadable(fd); return fdRead(fd, ...rest); }); }
-    return imp;
-  }
-
-  _cpuFold() { if (this._cpuMark) { this.cpuMs = (this.cpuMs || 0) + Math.max(0, performance.now() - this._cpuMark); this._cpuMark = 0; } }
-  _inprocInit() {
-    this._inproc = true;
-    this.memory = this.inst.exports.memory || this.sharedMem; this.membuf = null; this.refresh();
-    this.lastYield = Date.now();
-    this._goneP = new Promise((res) => { this._goneRes = res; });
-    // Signal handlers run in the guest under their OWN promising context, so a handler
-    // that makes a syscall (busybox ping's SIGALRM -> sendto) suspends like any other
-    // code; calling table.get(ptr)(sig) bare would trap on its first Suspending import.
-    // predeliverAsync takes the default action instead when the binary has no table.
-    const table = this.inst.exports.__indirect_function_table;
-    this._plan = { table: !!table, names: [], memory: null };
-    this.callGuest = async (ptr, sig) => { await WebAssembly.promising(table.get(ptr))(sig); };
-  }
-
-  async runInProc() {
+  async runInWorker(opts) {
     procCount++;
-    const mod = inprocMod(this.modKey);
-    if (!mod) { post(`[host] no module for ${this.modKey}\n`, 2); this.retire(); return 127; }
-    // A clean JS stack: a promising export must not start inside another guest's
-    // suspending import (execve and posix_spawn get here from one).
-    await nextTurn();
-    try { if (this.sharedMem || !ipTake(this, mod, false)) ipNew(this, mod); }
-    catch (e) { const s = String((e && e.message) || e); const oom = oomNote(s);
-      post(`[host] pid ${this.pid} failed to start: ${s}${oom}\n`, 2); this.retire(); return oom ? 137 : 127; }
-    this._inprocInit();
-    this.seedGrownTail();
-    let res = null;
-    if (!res) res = await this._driveInProc(false);
-    // the main thread is done: its turn-taking threads stop at their next syscall (a parked one at once)
-    if (this._ithreads && this._ithreads.size && this._dead === undefined) { this._dead = res.replaced !== undefined ? 0 : exitByte(res.code); if (this._goneRes) this._goneRes(); }
+    const mod = modCache.get(this.modKey);
+    if (!mod) { post(`[host] no module for ${this.modKey}\n`, 2); return 127; }
+    // Take a spare BEFORE building the plan: for a module that imports its memory,
+    // makeImports hands out this.sharedMem, which has to be the memory the spare's
+    // instance was built on.
+    // A recycled worker needs its memory reset to the pristine image (restorePages scans it), a
+    // spare that finished booting costs nothing. So: a recycled one whose memory stayed near the
+    // pristine size (busybox: cheap to reset) first, else a ready spare, else a recycled one.
+    // With fork children recycled too (see execve), always preferring recycled made a git
+    // init/commit/merge/gc script ~20% slower (its workers grow large); always preferring a ready
+    // spare lost the spawn-loop gain (each exec then waited for a new spare). 2026-12-06.
+    const rq = recycled.get(this.modKey), snapLen = (pristineSnap.get(this.modKey) || { length: 0 }).length;
+    const cheapRecycled = !!(rq && rq.length && rq[0].memBytes <= snapLen + RECYCLE_CHEAP_BYTES);
+    const readySpare = (this.sharedMem || cheapRecycled) ? null : takeSpare(this.modKey, true);
+    const recw = (readySpare || this.sharedMem) ? null : takeRecycled(this.modKey);
+    if (recw && recw.memory) this.sharedMem = recw.memory;
+    const spare = readySpare || ((recw || this.sharedMem) ? null : takeSpare(this.modKey));
+    if (spare && spare.memory) this.sharedMem = spare.memory;
+    { const k = (opts && opts.forkFrom ? "f" : "s") + (recw ? "Rec" : readySpare ? "Rdy" : spare ? "Spr" : this.sharedMem ? "Own" : "Cold"); deadWhy[k] = (deadWhy[k] || 0) + 1; }
+    let plan;
+    try { plan = this._workerPlan(mod); }
+    catch (e) {
+      // [oom-lab] The HOST side allocates too: getSharedMemory() runs new WebAssembly.Memory()
+      // inside _workerPlan(), and at the tab's wasm budget that throws. It used to escape as a
+      // fatal unhandled rejection that killed the WHOLE session (exit 127, 2026-11-29 OOM-repro
+      // validation). Treat it like the worker-side OOM: free one pinned spare, wait for a live
+      // process to exit, retry; then fail THIS process with 137, naming the real cause.
+      const s = String((e && e.message) || e);
+      if (/could not allocate|out of memory|cannot allocate/i.test(s)) {
+        wasmMemPressure = true;
+        for (let attempt = 1; attempt <= 3 && !plan; attempt++) {
+          dropSpareAny();
+          await waitForMemRoom(400 * attempt);
+          post(`[host] pid ${this.pid} start OOM (host side), retry ${attempt}/3 (procs=${procs.size})\n`, 2);
+          try { plan = this._workerPlan(mod); } catch (_) {}
+        }
+        wasmMemPressure = false;
+      }
+      if (!plan) { const oom = oomNote(s); post(`[host] pid ${this.pid} failed to start: ${s}${oom}\n`, 2); this.retire(); return oom ? 137 : 127; }
+    }
+    if (!plan) { post(`[host] no import signatures for ${this.modKey} (compiled without bytes)\n`, 2); return 127; }
+    this._plan = plan;
+    // Staging buffer for dlopen: the guest links side modules itself (it owns the
+    // instance) but cannot read the VFS, and a parked thread cannot be handed a new
+    // SharedArrayBuffer -- so one growable buffer is installed up front and every .so
+    // travels through it. Growable SAB is Chrome 111+; fall back to a fixed 32MB.
+    let bulk;
+    if (spare) { bulk = spare.bulk; }
+    else {
+      try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
+      catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
+    }
+    this._bulk = bulk;
+    const st = { exit: null };
+    const boot0 = await this._bootProcWorker(mod, plan, bulk, spare, st, recw);
+    let w = boot0.w, r = boot0.r, ctl = boot0.ctl;
+    // [oom-lab] An instantiate OOM is TRANSIENT: the tab's wasm budget is exhausted
+    // right now, not this binary broken. Free one pinned spare memory, wait for a
+    // live process to exit, and retry on a fresh cold worker (bounded retries).
+    if (!r.ok && /out of memory|cannot allocate wasm memory/i.test(r.error || '')) {
+      wasmMemPressure = true;
+      for (let attempt = 1; attempt <= 3 && !r.ok; attempt++) {
+        try { w.terminate(); } catch (_) {}   // a failed boot worker is dead weight: it may pin a memory (WebKit frees terminated-worker memories lazily)
+        dropSpareAny();
+        await waitForMemRoom(400 * attempt);
+        post(`[host] pid ${this.pid} start OOM, retry ${attempt}/3 (procs=${procs.size})\n`, 2);
+        const b = await this._bootProcWorker(mod, plan, bulk, null, st, null);
+        w = b.w; r = b.r; ctl = b.ctl;
+      }
+      // [oom-kill] Still exhausted and nothing freed a memory on its own (iPhone: long-lived
+      // services never exit and backgrounded tabs freeze the live ones) -- every further
+      // start would OOM forever. OOM-kill the youngest OTHER live process (Linux oom-killer
+      // semantics: it is most likely the transient burst, not a service), then boot once more.
+      if (!r.ok && procs.size > 1) {
+        let victim = null;
+        for (const P of procs.values()) { if (P === this || isDaemon(P)) continue; if (!victim || P.pid > victim.pid) victim = P; }
+        if (!victim) for (const P of procs.values()) { if (P === this) continue; if (!victim || P.pid > victim.pid) victim = P; }
+        if (victim) {
+          post(`[host] OOM: killing pid ${victim.pid} to free wasm memory\n`, 2);
+          try { victim.groupExit(137); } catch (_) {}
+          await waitForMemRoom(600);
+          try { w.terminate(); } catch (_) {}
+          const b = await this._bootProcWorker(mod, plan, bulk, null, st, null);
+          w = b.w; r = b.r; ctl = b.ctl;
+        }
+      }
+      wasmMemPressure = false;
+    }
+    this.procWorker = w; this._ctl = ctl;
+    // Start the NEXT ones warming while this process runs -- a shell or a build is the same
+    // few modules over and over, so the guess is nearly always right.
+    try { if (!wasmMemPressure) prepareSpare(this.modKey, plan); } catch (_) {}
+    if (!r.ok) { const oom = oomNote(r.error); post(`[host] pid ${this.pid} failed to start: ${r.error}${oom}\n`, 2); w.terminate(); this.retire(); return oom ? 137 : 127; }
+    this.memory = r.memory; this.membuf = null; this.refresh();
+    if (r.globals && !pristineGlobals.has(this.modKey)) pristineGlobals.set(this.modKey, r.globals);
+    if (!pristineSnap.has(this.modKey)) {
+      try { pristineSnap.set(this.modKey, takePristine(this.modKey, this.memory.buffer, r.globals || pristineGlobals.get(this.modKey))); } catch (_) {}
+    } else if (recw && !(opts && opts.forkFrom)) {
+      // Reincarnated worker: wipe the previous life's memory back to the pristine image.
+      try { const u8 = new Uint8Array(this.memory.buffer), snap = pristineSnap.get(this.modKey);
+        const L = layoutOf(this.modKey);
+        if (L) restorePages(u8, snap, L); else { u8.set(snap); if (u8.length > snap.length) u8.fill(0, snap.length); }
+        this.membuf = null; this.refresh(); } catch (_) {}
+    }
+
+    if (opts && opts.forkFrom) {
+      // Copy the parent's linear memory -- this IS its stack, which is what makes fork
+      // work at all. The parent is parked unwound while we do it, so the snapshot is
+      // consistent. Skip a trailing run of zero pages: the child's memory is already zero
+      // there.
+      const src = new Uint8Array(opts.forkFrom.memory.buffer);
+      const need = src.length - this.memory.buffer.byteLength;
+      if (need > 0) { this.memory.grow(Math.ceil(need / PAGE)); this.membuf = null; this.refresh(); }
+      // (32 bits at a time: byte by byte this scan was ~4 ms of a ~15 ms fork of busybox sh)
+      let hw = src.length;
+      const w32 = new Int32Array(src.buffer, 0, src.length >>> 2);
+      for (let a = Math.floor((src.length - 1) / PAGE) * PAGE; a >= 0; a -= PAGE) {
+        let nz = false; const end = Math.min(a + PAGE, src.length);
+        for (let b = a >>> 2, e = end >>> 2; b < e; b++) if (w32[b]) { nz = true; break; }
+        if (!nz) for (let b = (end >>> 2) << 2; b < end; b++) if (src[b]) { nz = true; break; }   // (a ragged tail)
+        if (nz) break;
+        hw = a;
+      }
+      const dst8 = new Uint8Array(this.memory.buffer);
+      forkCopyPages(dst8, src, hw, deadBelow(this.modKey, opts.sp));
+      if (opts.onForkReady) opts.onForkReady();
+      w.postMessage({ t: 'rewind', asyncifyBuf: opts.asyncifyBuf, sp: opts.sp, tls: opts.tls, thread: opts.thread || null });
+    } else {
+      this.seedGrownTail();
+      w.postMessage({ t: 'run', asyncTail: this._asyncTail || 0 });
+    }
+    const res = await this._serve(w, ctl, plan, bulk, st, true, this.pid);
+    for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
     if (res.replaced !== undefined) return res.replaced;   // execve: the new image owns this pid; it retires itself
     this.retire();
     return res.code;
   }
 
-  // Run the guest until it exits, building a fork child at every Asyncify unwind.
-  async _driveInProc(rewind) {
-    const start = WebAssembly.promising(this.inst.exports._start);
-    if (rewind) this.inst.exports.asyncify_start_rewind(this.asyncifyBuf);
-    for (;;) {
-      this._cpuMark = performance.now();
-      this._ipIn = true;
-      try { await start(); this._ipIn = false; this._cpuFold(); }
-      catch (e0) {
-        this._ipIn = false;
-        this._cpuFold();
-        const e = unwrapJS(e0);
-        if (e instanceof ReplacedError) { this._inprocRelease(); const code = await e.task; return { replaced: exitByte(code === null ? 127 : code) }; }
-        if (e instanceof ExitError) { if (this._dead === undefined && this.forkState === 'none') this._ipClean = true; return { code: exitByte(e.code) }; }
-        if (typeof WebAssembly.Exception !== 'undefined' && e instanceof WebAssembly.Exception) { post(`[host] trap in pid ${this.pid}: WebAssembly.Exception (wasm-tag)\n`, 2); return { code: 139 }; }
-        post(`[host] trap in pid ${this.pid}: ${(e && e.stack) || e}\n`, 2);
-        return { code: 139 };
-      }
-      if (this.forkState !== 'unwinding') { if (this._dead === undefined && this.forkState === 'none') this._ipClean = true; return { code: this._dead !== undefined ? this._dead : 0 }; }
-      // fork(): the guest is unwound. Build the child over a copy of this memory NOW, on
-      // this plain JS stack, before this process rewinds -- the copy is what makes it a
-      // fork rather than a race. The child then runs as a concurrent task.
-      this.inst.exports.asyncify_stop_unwind();
-      const childPid = allocPid();
-      const child = this._spawnForkChildInProc(childPid);
-      const ctask = child._driveInProc(true).then((r) => {
-        const code = r.replaced !== undefined ? r.replaced : r.code;
-        if (r.replaced === undefined) child.retire();
-        this.reaped.set(childPid, code);
-        if (STRACE) stracePost(`[strace ${childPid}] exited ${code} (fork child of ${this.pid})\n`, 2);
-        releaseFds(child.fds);
-        this.childTasks.delete(childPid);
-        postSignal(this, SIG.CHLD); wakeWaiters(this);
-        return code;
-      });
-      inflight.add(ctask); ctask.finally(() => inflight.delete(ctask));
-      this.childTasks.set(childPid, ctask);
-      this.forkRet = BigInt(childPid); this.forkState = 'rewinding';
-      this.inst.exports.asyncify_start_rewind(this.asyncifyBuf);
+  // wasi-threads: pthread_create in the guest -> a new worker running
+  // wasi_thread_start(tid, arg) on THIS process's memory, served by the same loop as the
+  // main thread. The kernel (never blocked) creates it, so a main thread that parks in a
+  // futex right after spawning cannot deadlock the start. Returns the tid.
+  threadSpawn(startArg, entry) {
+    entry = entry || 'wasi_thread_start';
+    const plan = this._plan;
+    const mod = modCache.get(this.modKey);
+    if (!plan || !mod || !this.memory) return -1;
+    // A node process's thread (worker_threads): another node worker on the same process --
+    // same pid, fds and memory, its own control block -- which boots a node realm in thread
+    // mode instead of calling a wasm entry, so the wasm-entry checks below do not apply.
+    const isNode = NODE_STUB_RE.test(this.modKey);
+    // A second instance only shares memory if the module IMPORTS it. One that defines its
+    // own would get a private copy -- threads that cannot see each other -- so refuse.
+    if (!plan.memory && !isNode) {
+      if (!unknownSyscalls.has('threads:' + this.modKey)) { unknownSyscalls.add('threads:' + this.modKey);
+        post(`[host] pid ${this.pid}: this binary defines its own memory, so threads cannot share it -> pthread_create EAGAIN (relink with --import-memory or run scripts/wasm-import-memory.mjs)\n`, 2); }
+      return -1;
+    }
+    if (!isNode && !WebAssembly.Module.exports(mod).some((e) => e.name === entry)) { post(`[host] pid ${this.pid}: no ${entry} export; cannot start a thread\n`, 2); return -1; }
+    const tid = this._nextTid = (this._nextTid || 1) + 1;
+    if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
+    const ctl = new SharedArrayBuffer(KCTL.BYTES);
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=sab1');
+    w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
+    w._tid = tid; w._ctl = ctl;
+    if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
+    (this._threads = this._threads || []).push(w);
+    const st = { exit: null };
+    const ready = new Promise((res) => {
+      w.onmessage = (ev) => { const m = ev.data;
+        if (m.t === 'ready') { w._ph = 'ready'; res(m); }
+        else if (m.t === 'warn') post('[host] ' + m.s + '\n', 2);
+        else if (m.t === 'dl-state') this.dlState = m;
+        else if (m.t === 'trap') post(`[host] thread ${tid} of pid ${this.pid}: ${m.error}\n`, 2);
+        else if (m.t === 'node-thread') this.nodeThreadRoute(m, tid)
+        else if (m.t === 'exit') { w._gotExit = true; if (w._exitSeen) w._exitSeen(); } };
+    });
+    w.onerror = (ev) => { post(`[host] thread ${tid} of pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
+                          Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
+    // dl: the side modules the process has dlopen()ed (its workers report them: 'dl-state'). A
+    // thread's start function can live in one -- Tcl's notifier thread, started from inside
+    // _tkinter.so -- and a new instance of the main module alone has no such table slot: the
+    // thread never ran and its creator waited for it forever (tkinter's first update()).
+    w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk: this._bulk, memory: this.memory, dl: this.dlState || undefined });
+    ready.then((r) => {
+      if (!r.ok) { post(`[host] thread ${tid} of pid ${this.pid} failed to start: ${r.error}\n`, 2); return; }
+      w._ph = 'run'; w.postMessage({ t: 'run', mode: 'thread', entry, tid, startArg: Number(startArg) });
+      return this._serve(w, ctl, plan, this._bulk, st, false, tid);
+    }).catch((e) => post(`[host] thread ${tid} of pid ${this.pid}: ${(e && e.stack) || e}\n`, 2))
+      .finally(() => {
+        const end = () => {
+          // Its own {kind:'exit'} to the parent can still be lost (not dispatched here before
+          // the worker ended); the parent's Worker would wait for 'exit' forever. Report it.
+          if (isNode && !w._exitRouted && w._parentTid !== undefined) { w._exitRouted = true;
+            this.nodeThreadRoute({ to: w._parentTid, data: { kind: 'exit', code: Atomics.load(new Int32Array(ctl), 3) | 0 } }, tid); }
+          try { w.terminate(); } catch (_) {} const i = (this._threads || []).indexOf(w); if (i >= 0) this._threads.splice(i, 1);
+          if (this._nodeThreads && this._nodeThreads.get(tid) === w) this._nodeThreads.delete(tid); };
+        // A node thread reports its end to its parent in a message ({kind:'exit'}) posted just
+        // before it sets DONE; terminate() drops messages not yet dispatched here, and then the
+        // parent's Worker never saw 'exit' (one of ten workers hung, test-worker-console-
+        // listeners). Its {t:'exit'} is its very last message: end the worker once that arrived.
+        if (isNode && !w._gotExit) { const t = setTimeout(end, 1000); w._exitSeen = () => { clearTimeout(t); end(); }; }
+        else end(); });
+    return tid;
+  }
+
+  // worker_threads messaging between the threads of a node process: {t:'node-thread', to, data}
+  // from one thread worker is handed to another (`to`: a tid; the main thread is tid 0 or the
+  // pid). Through postMessage, so SharedArrayBuffers stay shared and nothing is copied twice.
+  nodeThreadRoute(m, fromTid) {
+    const to = m.to | 0;
+    const target = (to === 0 || to === this.pid) ? this._nodeMain : (this._nodeThreads && this._nodeThreads.get(to));
+    if (!target) return;
+    // who started a thread, and whether its end was reported (see threadSpawn's finally)
+    if (m.data && m.data.kind === 'setup' && target !== this._nodeMain) target._parentTid = fromTid === this.pid ? 0 : fromTid;
+    if (m.data && m.data.kind === 'exit') { const src = this._nodeThreads && this._nodeThreads.get(fromTid); if (src) src._exitRouted = true; }
+    try { target.postMessage({ t: 'node-thread', from: (fromTid === this.pid ? 0 : fromTid), data: m.data }); } catch (e) { post(`[host] node-thread message from ${fromTid} to ${to}: ${e}\n`, 2); }
+    // worker.terminate() is a request the thread handles on its own loop -- one spinning in
+    // JS (a microtask or timer storm, `for(;;)`) never gets to it. Node stops it regardless
+    // (V8 TerminateExecution). Here: if it is still running shortly after, end its worker
+    // and tell the thread that asked, as the thread itself would have (exit code 1).
+    if (m.data && m.data.kind === 'terminate' && target !== this._nodeMain) {
+      const back = fromTid === this.pid ? 0 : fromTid;
+      setTimeout(() => {
+        if (!this._nodeThreads || this._nodeThreads.get(to) !== target) return;   // it ended on its own
+        this._nodeThreads.delete(to); target._exitRouted = true;
+        try { target.terminate(); } catch (_) {}
+        if (target._ctl) { const c = new Int32Array(target._ctl); Atomics.store(c, 0, KCTL.DONE); Atomics.notify(c, 0); }
+        this.nodeThreadRoute({ to: back, data: { kind: 'exit', code: 1 } }, to);
+      }, 100);
     }
   }
 
-  // the fork child's Process: pid, credentials, fds, signal state (its instance comes next)
+  // exit_group from any thread: the whole process ends with that code -- every thread
+  // worker and the main worker are terminated, and the main serve loop is released.
+  groupExit(code) {
+    const m = this._main; if (!m) return;
+    for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
+    try { m.w.terminate(); } catch (_) {}
+    m.st.exit = exitByte(code);
+    Atomics.store(m.i32, 0, KCTL.DONE); Atomics.notify(m.i32, 0);
+    if (this._goneRes) this._goneRes();
+  }
+
+  // Serve one worker (the main thread of this process, or one of its wasi threads) until
+  // it reports DONE. Returns { code } or, when the main thread exec'd a new image,
+  // { replaced: <exit code of the image that took over this pid> }.
+  async _serve(w, ctl, plan, bulk, st, isMain, tid) {
+    const rec = { P: this, f64: new Float64Array(ctl) };
+    cpuLive.add(rec);
+    try { return await this._serveLoop(w, ctl, plan, bulk, st, isMain, tid); }
+    finally { cpuLive.delete(rec); const c = cpuOfRec(rec); this.cpuMs = (this.cpuMs || 0) + c; cpuDoneMs += c; }
+  }
+  async _serveLoop(w, ctl, plan, bulk, st, isMain, tid) {
+    const { names, parms, handlers } = plan;
+    const I64 = 0x7e;
+    const i32 = new Int32Array(ctl), i64 = new BigInt64Array(ctl);
+    const reply = (v) => { i64[KCTL.RET >> 3] = v; Atomics.store(i32, 0, KCTL.REPLY); Atomics.notify(i32, 0); };
+    if (isMain) this._main = { w, i32, st };   // so a thread's exit_group can end the process (groupExit)
+    // Resolved by groupExit: every serve loop of this process (main and threads) races its
+    // waits against it, because the main thread may be parked in a syscall that the dead
+    // thread was going to complete -- CPython's main waiting on the GIL futex while the
+    // thread that held it called os._exit -- and would otherwise never see DONE.
+    const gone = this._gone || (this._gone = new Promise((res) => { this._goneRes = res; }));
+    let exited = false; gone.then(() => { exited = true; });
+
+    // One request, served. Lifted out of the loop because a signal handler runs
+    // INSIDE the guest and makes its own syscalls, so the nested loop in callGuest
+    // has to serve them with exactly this code.
+    const serveReq = async () => {
+      const idx = Atomics.load(i32, 1), argc = Atomics.load(i32, 2);
+      const pk = parms[idx];
+      const args = [];
+      for (let k = 0; k < argc; k++) {
+        const raw = i64[(KCTL.ARGS >> 3) + k];
+        args.push(pk[k] === I64 ? raw : Number(raw));
+      }
+      let ret = 0n;
+      try {
+        // Deliver anything pending BEFORE the call (predeliver's job). It has to be the async twin here: the sync one
+        // cannot re-enter the guest, and with it disabled a SIGPIPE queued by write()
+        // was simply never delivered -- `yes` kept writing to a pipe with no reader
+        // forever, so the pipeline printed the right answer and then hung.
+        this.curTid = tid;      // before predeliver: a fatal signal parks the CHILD only if the window check sees the right thread
+        if (isMain) {
+          this.sigDelivered = false;
+          const dv0 = this.sig.pending.size ? await this.predeliverAsync() : null;
+          if (dv0 !== null) { reply((typeof dv0 === 'bigint') ? dv0 : BigInt(Math.trunc(Number(dv0) || 0))); return; }
+        }
+        const nm = names[idx];
+        const sysname = nm.startsWith('wali.SYS_') ? nm.slice(9) : null;
+        let v;
+        this.curTid = tid;      // which thread of this process is calling (gettid, set_tid_address)
+        if (nm === 'wasi_snapshot_preview1.fd_read') { await this.waitReadable(args[0]); this.curTid = tid; }   // WASI's blocking read
+        if (sysname && isBlocking(sysname, args)) {
+          // A blocking syscall must NOT run inline on this thread: sysAsync is the
+          // promise-based twin; awaiting it keeps the event loop free, which is the
+          // whole point of running guests on their own threads.
+          const margs = args.map((x) => (typeof x === 'bigint' && sysname !== 'mmap') ? i64arg(x) : x);
+          if (STRACE) stracePost(`[strace ${this.pid}${tid && tid !== this.pid ? '.' + tid : ''}] ${sysname}(${margs.join(', ')}) ...\n`, 2);   // entry of a blocking call: a hang shows who is parked where
+          const tk = performance.now(), pr = S_await(this, sysname, margs);   // (its synchronous part counts as kernel load)
+          { const dk = performance.now() - tk; kBusyMs += dk; this.sysMs = (this.sysMs || 0) + dk; }
+          v = await pr;
+          this.curTid = tid;    // another thread's syscall may have been served meanwhile (inChild/fds key on it)
+        } else {
+          const h = handlers[idx] || (nm.startsWith('wali.SYS_') ? (handlers[idx] = this._sysHandler(nm.slice(9))) : null);
+          if (!h) throw new Error('no handler for ' + nm);
+          const tk = performance.now();
+          try { v = h(...args); } finally { const dk = performance.now() - tk; kBusyMs += dk; this.sysMs = (this.sysMs || 0) + dk; }
+          if (v && typeof v.then === 'function') { v = await v; this.curTid = tid; }   // a FUSE syscall: the process waits, this thread does not
+        }
+        ret = (typeof v === 'bigint') ? v : BigInt(Math.trunc(Number(v) || 0));
+      } catch (e0) {
+        const e = unwrapJS(e0);
+        if (e instanceof ExitError) {
+          // exit/exit_group/__proc_exit unwind the GUEST's stack when the instance
+          // lives here. It does not any more, so the guest would take the return
+          // value and keep running. Answer with DIE and let its stub throw.
+          // From a THREAD, exit_group (os._exit, exit(), a fatal error) used to end only
+          // that thread's worker while the main thread kept running.
+          if (!isMain && e.group) this.groupExit(e.code);
+          st.exit = exitByte(e.code);
+          Atomics.store(i32, 3, st.exit | 0);
+          Atomics.store(i32, 0, KCTL.DIE);
+          Atomics.notify(i32, 0);
+          // DIE asks the guest to unwind; a JS guest (node) turns it into an exception that
+          // its own code can catch and swallow, then makes its next syscall as if alive --
+          // `timeout`'s SIGTERM, even kill -9, then never ended it. An exit does not need the
+          // process's cooperation on Linux: if it is not gone shortly, end it from here.
+          if (isMain) { const code = e.code; setTimeout(() => {
+            if (!exited && procs.get(this.pid) === this && Atomics.load(i32, 0) !== KCTL.DONE) this.groupExit(code);
+          }, 300); }
+          return;
+        }
+        post(`[host] pid ${this.pid} syscall ${names[idx]}: ${e.stack || e}\n`, 2); ret = -1n;
+      }
+      if (STRACE) stracePost(`[strace ${this.pid}${tid && tid !== this.pid ? '.' + tid : ''}${this.inChild() ? '>' + this.childStack[this.childStack.length - 1].pid : ''}] ${names[idx].replace(/^wali\.SYS_/, '')}(${args.map(String).join(', ')}) = ${ret}\n`, 2);
+      reply(ret);
+    };
+
+    if (isMain) {
+      // Run a signal handler in the guest and wait for it to come back. The instance
+      // (and its indirect function table) lives in the worker, so the handler runs
+      // there, at the point the guest made the syscall that is delivering it; its
+      // own syscalls come back here as ordinary requests, hence the nested loop.
+      this.callGuest = async (ptr, sig) => {
+        Atomics.store(i32, 4, ptr | 0);
+        Atomics.store(i32, 5, sig | 0);
+        Atomics.store(i32, 0, KCTL.SIGNAL);
+        Atomics.notify(i32, 0);
+        for (;;) {
+          const st2 = Atomics.load(i32, 0);
+          if (st2 === KCTL.SIGDONE || st2 === KCTL.DONE) return;
+          // The handler exited instead of returning (see the ST_DIE note in
+          // wali-proc-worker.js). Raise it as the exit it is, so the process dies the
+          // ordinary way -- reaped, parent woken -- rather than looking like a handler
+          // that came back to a guest which is in fact already unwinding.
+          if (st2 === KCTL.DIE) throw new ExitError(exitByte(Atomics.load(i32, 3)), true);
+          if (st2 === KCTL.REQ) { await serveReq(); continue; }
+          const q2 = Atomics.waitAsync(i32, 0, st2);
+          if (q2.async) await q2.value; else await yieldNow();
+        }
+      };
+    }
+
+    // Serve until the guest reports it is finished. waitAsync keeps this thread's event
+    // loop alive, which is the whole point: postMessage, timers and other processes'
+    // replies all still get through while this one is parked.
+    let justServed = false;
+    for (;;) {
+      const state = Atomics.load(i32, 0);
+      if (state === KCTL.DONE) break;
+      if (state === KCTL.FORKED) {
+        // The guest has unwound and wants a child. Build it, boot its worker and copy the
+        // snapshot BEFORE replying -- the parent must not resume until the copy is taken.
+        // From ANY thread: git starts its filters, parallel-checkout workers and other async
+        // helpers from a pthread, which forks and execs. That fork's unwind used to end the
+        // thread silently (only the main thread had the handshake) and the main thread then
+        // waited forever on the pipe the helper should have fed -- every clean/smudge filter
+        // (git-lfs too) hung. The child, like on Linux, is a copy of just the calling thread;
+        // it rewinds through that thread's entry instead of _start (proc worker driveThread).
+        if (!isMain) this.curTid = tid;   // the child inherits THIS thread's signal mask
+        const childPid = allocPid();
+        const child = this.spawnForkChildMeta(childPid);
+        const buf = Number(i64[KCTL.RET >> 3]);
+        const sp = Number(i64[KCTL.ARGS >> 3]), tls = Number(i64[(KCTL.ARGS >> 3) + 1]);   // parent's stack pointer / TLS base (-1: not exported)
+        const tEntry = Number(i64[(KCTL.ARGS >> 3) + 2]);   // 0: main (_start); 1 wasi_thread_start; 2 __wasm_thread_start_libc
+        const thread = tEntry > 0 ? { entry: tEntry === 1 ? 'wasi_thread_start' : '__wasm_thread_start_libc',
+          tid: Number(i64[(KCTL.ARGS >> 3) + 3]), startArg: Number(i64[(KCTL.ARGS >> 3) + 4]) } : null;
+        let started;
+        const boot = new Promise((res) => { started = res; });
+        const task = child.runInWorker({ forkFrom: this, asyncifyBuf: buf, sp, tls, thread, onForkReady: started })
+          .then((code) => {
+            this.reaped.set(childPid, code);
+            if (STRACE) stracePost(`[strace ${childPid}] exited ${code} (fork child of ${this.pid})\n`, 2);
+            releaseFds(child.fds);
+            this.childTasks.delete(childPid);
+            postSignal(this, SIG.CHLD); wakeWaiters(this);
+            return code;
+          });
+        inflight.add(task); task.finally(() => inflight.delete(task));
+        this.childTasks.set(childPid, task);
+        await Promise.race([boot, task]);
+        reply(BigInt(childPid));
+        continue;
+      }
+      if (state === KCTL.REQ && names[Atomics.load(i32, 1)] === '@.dlbytes') {
+        // Resolve the .so the way dlopen used to, and copy it into the staging buffer.
+        let n = -1;
+        try {
+          const p = this.follow(this.atPath(-100, this.cstr(Number(i64[KCTL.ARGS >> 3]))));
+          opfsFault(p);
+          const f = files.get(p);
+          if (f) {
+            const bytes = fileRead(f, 0, f.size);
+            const mis = abiMismatch(this, bytes, p); if (mis) { post('[host] dlopen: ' + mis + '\n', 2); reply(-2n); continue; }
+            if (bulk.byteLength < bytes.length) {
+              if (bulk.grow) bulk.grow(Math.min(bulk.maxByteLength, Math.ceil(bytes.length / 65536) * 65536));
+              else throw new Error('.so larger than the staging buffer');
+            }
+            if (bulk.byteLength < bytes.length) throw new Error('.so does not fit the staging buffer');
+            new Uint8Array(bulk).set(bytes);
+            n = bytes.length;
+          }
+        } catch (e) { post('[host] dlbytes: ' + ((e && e.message) || e) + '\n', 2); n = -1; }
+        reply(BigInt(n));
+        continue;
+      }
+      // posix_spawn(pathPtr, argvPtr, envpPtr, fdmapPtr, fdmapLen) -> pid | -errno
+      // fdmapLen pairs of int32 [childFd, parentFd]; parentFd < 0 closes childFd.
+      // fdmapLen's HIGH 16 bits are flags (bit 0: setsid). They ride on an argument every
+      // caller already passes: a 6th one would read a stale slot for the old 5-arg callers.
+      // Unlike execve this starts a NEW pid and leaves the caller running, so the
+      // existing wait4/SIGCHLD machinery reaps it with no change.
+      if (state === KCTL.REQ && names[Atomics.load(i32, 1)] === 'wali.SYS_posix_spawn') {
+        this.curTid = tid;
+        const b = KCTL.ARGS >> 3;
+        const a0 = Number(i64[b]), a1 = Number(i64[b + 1]), a2 = Number(i64[b + 2]),
+              a3 = Number(i64[b + 3]), a4 = Number(i64[b + 4]);
+        let path = '', av = [], ev = null; const spec = [];
+        try {
+          path = this.cstr(a0); av = this.rPtrArray(a1);
+          ev = a2 ? this.rPtrArray(a2) : null;
+          for (let k = 0; k < (a4 & 0xffff); k++) spec.push([this.r32(a3 + k * 8), this.r32(a3 + k * 8 + 4)]);
+        } catch (_) { reply(BigInt(-E.INVAL)); continue; }
+        const target = await resolveExec(path, av, this.cwd.p, this.modKey, 0);
+        // The await let other threads run and they move curTid, which is what fds keys
+        // on (see the execve handler for what that cost the last time).
+        this.curTid = tid;
+        if (!target || target.eacces || target.enoexec) { reply(BigInt(-execErrno(target))); continue; }
+        let childFds;
+        try { childFds = spawnFdTable(this.fds, spec); }
+        catch (e) { reply(BigInt(-(e && e.badf ? E.BADF : E.INVAL))); continue; }
+        const proc = new Process(target.key, target.argv, ev || this.env, childFds, this.cwd.p);
+        if (this.cred) proc.cred = { ...this.cred };
+        proc.umask = this.umask;   // POSIX: inherited (every child started with 022: git's shared-repo dirs came out 755 under umask 002)
+        proc.ppid = this.pid; proc.pgid = this.pgid; proc.sid = this.sid;
+        if (a4 >>> 16 & 1) { proc.pgid = proc.pid; proc.sid = proc.pid; }   // POSIX_SPAWN_SETSID
+        const childPid = proc.pid;
+        if (STRACE) stracePost(`[strace ${this.pid}] posix_spawn(${JSON.stringify(path)}) = ${childPid}
+`, 2);
+        const task = Promise.resolve(proc.run()).then((code) => {
+          this.reaped.set(childPid, code === null ? 127 : code);
+          releaseFds(childFds);
+          this.childTasks.delete(childPid);
+          postSignal(this, SIG.CHLD); wakeWaiters(this);
+          return code;
+        });
+        inflight.add(task); task.finally(() => inflight.delete(task));
+        this.childTasks.set(childPid, task);
+        reply(BigInt(childPid));
+        continue;
+      }
+      if (state === KCTL.REQ && names[Atomics.load(i32, 1)] === 'wali.SYS_execve') {
+        this.curTid = tid;
+        // A thread may fork+exec (the child branch runs on IT): served here like the main
+        // thread's. A thread replacing the whole image is not supported.
+        if (!isMain && !this.inChild()) { post('[host] pid ' + this.pid + ': execve from a thread outside fork() is not supported (ENOSYS)\n', 2); reply(BigInt(-E.NOSYS)); continue; }
+        // execve replaces this process's image. The image is a wasm instance living in
+        // the worker, so "replace" means: start the new one on a fresh worker under the
+        // SAME pid, and tell this worker to stop. Resolve (and fetch/compile) FIRST, so a
+        // missing program is an ordinary ENOENT to the guest rather than a dead process.
+        const a0 = Number(i64[KCTL.ARGS >> 3]), a1 = Number(i64[(KCTL.ARGS >> 3) + 1]), a2 = Number(i64[(KCTL.ARGS >> 3) + 2]);
+        this.curTid = tid;
+        let path = '', av = [], ev = [];
+        try { path = this.cstr(a0); av = this.rPtrArray(a1); ev = a2 ? this.rPtrArray(a2) : []; } catch (_) {}
+        if (STRACE) stracePost(`[strace ${this.pid}${this.inChild() ? '>' + this.childStack[this.childStack.length - 1].pid : ''}] execve(${JSON.stringify(path)}) ...\n`, 2);
+        const target = await resolveExec(path, av, this.cwd.p, this.modKey, 0);
+        // The await above let other threads' syscalls run, and they move curTid -- which is
+        // what inChild()/fds key on. Put this thread back before deciding WHOSE execve this
+        // is: with a sideband thread busy during index-pack's spawn, the vfork child's exec
+        // was taken for the parent's and git fetch turned into index-pack.
+        this.curTid = tid;
+        if (!target || target.eacces || target.enoexec) { reply(BigInt(-execErrno(target))); continue; }
+        const fdsnap = execDropCloexec(this.fds);
+        if (this.inChild()) {
+          // vfork protocol (see sys 'fork'): the guest is in the child branch, so this
+          // execve is the CHILD's. Start it on its own worker under the pid fork()
+          // reported, hand the parent its state back and answer CHILD_DONE so the libc
+          // wrapper longjmps to the fork site.
+          const ctx = this.childStack[this.childStack.length - 1];
+          const childPid = ctx.pid;
+          const ccwd = this.cwd.p;   // the child's cwd: read it before the pop puts the parent's view back
+          this.childStack.pop(); this.unVfork(ctx);
+          const task = Promise.resolve(startProcess(target, ev, fdsnap, ccwd, this.cred, childPid, this.umask)).then((code) => {
+            this.reaped.set(childPid, code === null ? 127 : code);
+            releaseFds(fdsnap);
+            this.childTasks.delete(childPid);
+            postSignal(this, SIG.CHLD); wakeWaiters(this);
+            return code;
+          });
+          const cp = procs.get(childPid); if (cp) { cp.ppid = this.pid; cp.pgid = ctx.pgid; cp.sid = ctx.sid; }
+          inflight.add(task); task.finally(() => inflight.delete(task));
+          this.childTasks.set(childPid, task);
+          reply(CHILD_DONE);
+          continue;
+        }
+        Atomics.store(i32, 3, 0);
+        Atomics.store(i32, 0, KCTL.DIE);
+        Atomics.notify(i32, 0);
+        // Reuse this worker instead of terminating it. DIE unwinds the guest out of its hostCall
+        // and the worker posts 'exit' (st.exitSelf) within a fraction of a millisecond; then it is
+        // as idle as one whose guest exited, so it goes to the recycle pool -- BEFORE the new image
+        // starts, so that image (or the next fork) can take it instead of booting a new worker.
+        // Terminating it here meant every fork+exec used up two pooled workers: when busybox
+        // had one spare, so the exec waited ~10 ms for a cold Worker + instantiate
+        // (2026-12-06, 'busybox true' x200, kernel timeline via tests/walios/prof-syscall.mjs).
+        // Wait for that only when the new image would otherwise boot a worker cold; with a pooled
+        // one ready, start the image now and pool this worker when its 'exit' lands (~1 ms later).
+        const memW = this.memory, keyW = this.modKey;
+        const recycleW = (ok) => { st.onExit = null;
+          if (ok && !st.trap && !st.dl && !(this._threads && this._threads.length) && memW) offerRecycled(keyW, w, memW);
+          else { try { w.terminate(); } catch (_) {} } };
+        const exitW = st.exitSelf ? Promise.resolve(true) : new Promise((res) => { const t = setTimeout(() => res(false), 100); st.onExit = () => { clearTimeout(t); res(true); }; });
+        const pooled = (recycled.get(target.key) || []).length + (spares.get(target.key) || []).length;
+        if (pooled) exitW.then(recycleW); else recycleW(await exitW);
+        const code = await startProcess(target, ev, fdsnap, this.cwd.p, this.cred, this.pid, this.umask);
+        // NOT retire(): the new image owns this pid now, and retire() does
+        // procs.delete(this.pid) -- which would delete the process that just replaced us
+        // and leave the parent's wait4 with nothing to reap.
+        return { replaced: exitByte(code === null ? 127 : code) };
+      }
+      if (state === KCTL.REQ) { await Promise.race([serveReq(), gone]); if (exited) break; justServed = true; continue; }
+      // Poll before parking. A guest busy with syscalls sends its next request a few
+      // microseconds after our reply, but waitAsync only resumes this loop on a later turn
+      // of the event loop: profiled under busybox awk (a flush per printed line), the guest
+      // sat 90% in hostCall waiting while this thread was 74% idle. Only right after serving
+      // a request, and only for KSPIN_MS, so a quiet process costs the other processes at
+      // most that once before we park as before.
+      if (justServed) {
+        justServed = false;
+        const t0 = performance.now(); let s2;
+        while (((s2 = Atomics.load(i32, 0)) === KCTL.IDLE || s2 === KCTL.REPLY) && performance.now() - t0 < KSPIN_MS) {}
+        if (s2 === KCTL.REQ || s2 === KCTL.DONE || s2 === KCTL.FORKED) continue;
+      }
+      const q = Atomics.waitAsync(i32, 0, state);
+      if (q.async) await Promise.race([q.value, gone]); else await yieldNow();
+      if (exited) break;
+    }
+    const code = st.exit !== null ? st.exit : (Atomics.load(i32, 3) | 0);
+    // wali-musl uses codes ABOVE 255 for startup failures precisely so they can be told apart
+    // from a real main() status (init_env.h: WALI_STARTUP_FAIL 257 .. WALI_ENV_MALLOC_FAIL 261).
+    // Masking to a byte threw that distinction away: ENV_READ_FAIL 259 became a baffling silent
+    // "exit 3". Say what actually happened.
+    if (code > 255 && code < SIGEXIT) {
+      const WALI_FAIL = { 257: 'startup failed', 258: 'cleanup failed', 259: 'could not read its environment file',
+                          260: 'could not get its environment filename', 261: 'out of memory building its environment' };
+      post(`[host] pid ${this.pid} died before main: ${WALI_FAIL[code] || 'wali startup code ' + code}\n`, 2);
+    }
+    try { w.__waliMemBytes = this.memory ? this.memory.buffer.byteLength : 0; } catch (_) {}
+    // Only a MAIN worker whose guest posted its own 'exit' is idle and reusable. One ended from
+    // outside -- groupExit (killall at a tool deadline, the OOM killer, a thread's exit_group)
+    // -- is already terminated, or may still sit in Atomics.wait: reused, the next process of
+    // this module never got 'ready' and hung until its own deadline.
+    if (isMain && st.exitSelf && !st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256) { deadWhy.eNow = (deadWhy.eNow || 0) + 1; offerRecycled(this.modKey, w, this.memory); }
+    // A node THREAD posts its exit report to its parent just before DONE; terminate() here
+    // dropped it whenever it was not dispatched yet, and the parent's Worker never fired
+    // 'exit'. threadSpawn ends that worker once its last message ({t:'exit'}) has arrived.
+    // THE EXIT MESSAGE IS ONE TASK BEHIND (2026-12-12). A worker stores DONE and then posts 'exit'; this
+    // loop wakes on DONE first, so st.exitSelf was still false and the worker was terminated instead
+    // of pooled -- for every process that exited while this loop was parked (a shell loop: all of
+    // them), each costing a new worker and a memory left to cool. Its worker and memory are pooled
+    // when the message lands; one that never says so (killed while running) ends as before.
+    else if (isMain && !exited && !st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256 && !NODE_STUB_RE.test(this.modKey)) {
+      const memW = this.memory, keyW = this.modKey;
+      const t = setTimeout(() => { st.onExit = null; deadWhy.eTimeout = (deadWhy.eTimeout || 0) + 1; try { w.terminate(); } catch (_) {} keepDeadMem(keyW, memW, true); }, 100);
+      st.onExit = () => { clearTimeout(t); st.onExit = null;
+        if (!st.trap && !st.dl) { st.exitLate = true; deadWhy.eLate = (deadWhy.eLate || 0) + 1; offerRecycled(keyW, w, memW); } else { try { w.terminate(); } catch (_) {} keepDeadMem(keyW, memW, true); } };
+    }
+    else if (isMain || !NODE_STUB_RE.test(this.modKey)) { try { w.terminate(); } catch (_) {} { const k = "eKill" + (exited ? "G" : "") + (st.exit !== null ? "X" : "") + (st.trap ? "T" : "") + (isMain ? "" : "t"); deadWhy[k] = (deadWhy[k] || 0) + 1; }
+      if (isMain && !st.dl && !(this._threads && this._threads.length)) keepDeadMem(this.modKey, this.memory, true); }
+    return { code: exitByte(code) };
+  }
+
+  run() { return this.runInWorker(); }
+
+  // A fork child's Process, without the instance: the child's module is
+  // instantiated on ITS thread and the memory copy happens in runInWorker.
   spawnForkChildMeta(childPid) {
     const child = new Process(this.modKey, this.argv, this.env, new Map(), this.cwd.p);
     procs.delete(child.pid);
@@ -9800,100 +9877,6 @@ class Process {
     child.nextFd = this.nextFd; child.umask = this.umask;
     child.sig.handlers = new Map(this.sig.handlers); child.sig.mask = this.sig.mask;
     return child;
-  }
-
-  _spawnForkChildInProc(childPid) {
-    const mod = inprocMod(this.modKey);
-    const child = this.spawnForkChildMeta(childPid);
-    if (child.sharedMem || !ipTake(child, mod, true)) ipNew(child, mod);
-    child._inprocInit();
-    // The parent's linear memory IS its stack: copy it, minus a trailing run of zero
-    // pages (the child's fresh memory is already zero there).
-    this.refresh();
-    const src = new Uint8Array(this.memory.buffer);
-    const need = src.length - child.memory.buffer.byteLength;
-    if (need > 0) { child.memory.grow(Math.ceil(need / PAGE)); child.membuf = null; child.refresh(); }
-    // Page-sparse, as the worker engine's fork (forkCopyPages): a busybox shell's ~8.6 MB hold
-    // ~0.6 MB of data, and the copy of all of it was ~3 ms of every in-process fork, its
-    // byte-by-byte high-water scan ~1.8 ms more (2026-12-10). Below the stack pointer the
-    // stack is dead and the fresh instance is zero there already.
-    const spg0 = this.inst.exports.__stack_pointer;
-    forkCopyPages(new Uint8Array(child.memory.buffer), src, src.length, deadBelow(this.modKey, spg0 ? spg0.value : -1));
-    child.membuf = null; child.refresh();
-    // The child rewinds on a fresh instance whose __stack_pointer / __tls_base hold their
-    // initial values, while the frames it replays sit at OUR stack pointer (see the
-    // ST_FORKED handshake in wali-proc-worker.js on branch proto/sab-engine for what went wrong without this).
-    const spg = this.inst.exports.__stack_pointer, tlsg = this.inst.exports.__tls_base;
-    if (spg && child.inst.exports.__stack_pointer) child.inst.exports.__stack_pointer.value = spg.value;
-    if (tlsg && child.inst.exports.__tls_base) child.inst.exports.__tls_base.value = tlsg.value;
-    child.asyncifyBuf = this.asyncifyBuf; child.forkState = 'rewinding'; child.forkRet = 0n;
-    return child;
-  }
-
-  // execve, in-process: the worker model's _serve branch, except that "replace this
-  // image" is a rejection that unwinds the caller's wasm stack (ReplacedError) while the
-  // new image runs under the same pid.
-  async _execveInProc(a) {
-    const [a0, a1, a2] = a;
-    let path = '', av = [], ev = [];
-    try { path = this.cstr(a0); av = this.rPtrArray(a1); ev = a2 ? this.rPtrArray(a2) : []; } catch (_) {}
-    if (STRACE) stracePost(`[strace ${this.pid}${this.inChild() ? '>' + this.childStack[this.childStack.length - 1].pid : ''}] execve(${JSON.stringify(path)}) ...\n`, 2);
-    const target = await resolveExec(path, av, this.cwd.p, this.modKey, 0);
-    if (!target || target.eacces || target.enoexec) return err(execErrno(target));
-    const fdsnap = execDropCloexec(this.fds);
-    if (this.inChild()) {
-      // vfork protocol (see sys 'fork'): the guest is in the child branch, so this execve
-      // is the CHILD's. Start it under the pid fork() reported, hand the parent its state
-      // back and answer CHILD_DONE so the libc wrapper longjmps to the fork site.
-      const ctx = this.childStack[this.childStack.length - 1];
-      const childPid = ctx.pid;
-      const ccwd = this.cwd.p;   // the child's cwd: read it before the pop puts the parent's view back
-      this.childStack.pop(); this.unVfork(ctx);
-      const task = Promise.resolve(startProcess(target, ev, fdsnap, ccwd, this.cred, childPid, this.umask)).then((code) => {
-        this.reaped.set(childPid, code === null ? 127 : code);
-        releaseFds(fdsnap);
-        this.childTasks.delete(childPid);
-        postSignal(this, SIG.CHLD); wakeWaiters(this);
-        return code;
-      });
-      const cp = procs.get(childPid); if (cp) { cp.ppid = this.pid; cp.pgid = ctx.pgid; cp.sid = ctx.sid; }
-      inflight.add(task); task.finally(() => inflight.delete(task));
-      this.childTasks.set(childPid, task);
-      return CHILD_DONE;
-    }
-    throw new ReplacedError(Promise.resolve(startProcess(target, ev, fdsnap, this.cwd.p, this.cred, this.pid, this.umask)));
-  }
-
-  // posix_spawn(pathPtr, argvPtr, envpPtr, fdmapPtr, fdmapLen) -> pid | -errno, in-process.
-  async _posixSpawnInProc(a) {
-    const [a0, a1, a2, a3, a4] = a;
-    let path = '', av = [], ev = null; const spec = [];
-    try {
-      path = this.cstr(a0); av = this.rPtrArray(a1); ev = a2 ? this.rPtrArray(a2) : null;
-      for (let k = 0; k < (a4 & 0xffff); k++) spec.push([this.r32(a3 + k * 8), this.r32(a3 + k * 8 + 4)]);
-    } catch (_) { return err(E.INVAL); }
-    const target = await resolveExec(path, av, this.cwd.p, this.modKey, 0);
-    if (!target || target.eacces || target.enoexec) return err(execErrno(target));
-    let childFds;
-    try { childFds = spawnFdTable(this.fds, spec); }
-    catch (e) { return err(e && e.badf ? E.BADF : E.INVAL); }
-    const proc = new Process(target.key, target.argv, ev || this.env, childFds, this.cwd.p);
-    if (this.cred) proc.cred = { ...this.cred };
-    proc.umask = this.umask;
-    proc.ppid = this.pid; proc.pgid = this.pgid; proc.sid = this.sid;
-    if (a4 >>> 16 & 1) { proc.pgid = proc.pid; proc.sid = proc.pid; }     // POSIX_SPAWN_SETSID
-    const childPid = proc.pid;
-    if (STRACE) stracePost(`[strace ${this.pid}] posix_spawn(${JSON.stringify(path)}) = ${childPid}\n`, 2);
-    const task = Promise.resolve(proc.run()).then((code) => {
-      this.reaped.set(childPid, code === null ? 127 : code);
-      releaseFds(childFds);
-      this.childTasks.delete(childPid);
-      postSignal(this, SIG.CHLD); wakeWaiters(this);
-      return code;
-    });
-    inflight.add(task); task.finally(() => inflight.delete(task));
-    this.childTasks.set(childPid, task);
-    return BigInt(childPid);
   }
 
 }
@@ -10268,7 +10251,7 @@ function startProcess(target, envp, fdTable, cwd, cred, asPid, umask) {
     // that raced the child between fork and exec used to vanish with the old Process
     // object -- `sleep 5 & kill $!` then ran the full 5s and reported 0.
     if (old) { proc.sig.mask = old.sig.mask; for (const s of old.sig.pending) proc.sig.pending.add(s); proc.startMs = old.startMs || proc.startMs;
-      old._cpuFold(); const c = procCpu(old); proc.cpuPrevU = c.u; proc.cpuPrevS = c.s; proc.cu = old.cu || 0; proc.cs = old.cs || 0; }   // execve keeps the pid's CPU time
+      const c = procCpu(old); proc.cpuPrevU = c.u; proc.cpuPrevS = c.s; proc.cu = old.cu || 0; proc.cs = old.cs || 0; }   // execve keeps the pid's CPU time
     else for (const Q of procs.values()) if (Q.childTasks && Q.childTasks.has(asPid)) { proc.ppid = Q.pid; break; }
     procs.set(asPid, proc);
   }
@@ -10284,11 +10267,11 @@ async function runProgramInWorker(p, argv, envp, fdTable, cwd, selfKey, cred, as
 // ================= entry =================
 self.onmessage = async (ev) => {
   const m = ev.data;
-  if (m.t === 'wisp-sab') { post('[host] this kernel takes message-port bridges only (opfs-port, wisp-port); the page sent a SharedArrayBuffer bridge (an older walios-backend)\n', 2); return; }
+  if (m.t === 'wisp-sab') { wispSab = m.sab; return; }
   if (m.t === 'host-read') { hostRead = m.mount ? { mount: m.mount } : null; return; }
   if (m.t === 'host-read-r') { const r = hostReadWait.get(m.id); if (r) { hostReadWait.delete(m.id); r(m.b ? new Uint8Array(m.b) : null); } return; }
-  if (m.t === 'wisp-port') { wispPort = m.port; return; }   // message bridges (portBridge)
-  if (m.t === 'opfs-port') { opfsPort = m.port; return; }
+  // A host from before walios 2026-12-13 may send message-port bridges: not served (SAB only).
+  if (m.t === 'wisp-port' || m.t === 'opfs-port') { post(`[host] ${m.t}: message-port bridges are gone (SAB is the only engine); reload the page\n`, 2); return; }
   if (m.t === 'add-pkg') { // register a package into the live manifest -> runnable (lazy-compiled on first exec)
     if (m.name && m.url) {
       manifest[m.name] = m.url; pkgAdded.add(m.name);
@@ -10334,7 +10317,7 @@ self.onmessage = async (ev) => {
   // between runs is invisible without this).
   if (m.t === 'kstats') { let r; try { r = Object.assign(statsSnapshot(performance.now()), { wisp: wispStat, autostarts: autostarts.map((A) => ({ ports: A.ports, pid: A.pid && procs.has(A.pid) ? A.pid : 0, starts: A.starts || 0, lastExit: A.lastExit || null })) }); } catch (e) { r = { error: String(e) }; } self.postMessage(Object.assign(r, { t: 'kstats', id: m.id })); return; }
   if (m.t === 'fbuf-open') { hostFbufOpen(m.mp); return; }
-  if (m.t === 'opfs-sab') { post('[host] this kernel takes message-port bridges only (opfs-port, wisp-port); the page sent a SharedArrayBuffer bridge (an older walios-backend)\n', 2); return; }
+  if (m.t === 'opfs-sab') { opfsSab = m.sab; return; }
   if (m.t === 'winsize') { if (m.rows) winRows = m.rows; if (m.cols) winCols = m.cols;
     for (const p of ptys.values()) { p.rows = winRows; p.cols = winCols; if (p.pgrp) signalPgrp(p.pgrp, SIG.WINCH); } // POSIX: a size change raises SIGWINCH on the fg group so TUIs (vi, ssh) re-render
     return; }
@@ -10368,7 +10351,8 @@ self.onmessage = async (ev) => {
       // (a Cython or compiler step can go minutes without one). The pending STOP parks it
       // at its next syscall, so the caller may count it as parked; one blocked IN a syscall
       // it may not (that is the stuck case).
-      const computing = all.filter((P) => procs.has(P.pid) && !P.stopped && P._cpuMark > 0).length;
+      const busy = new Set(); for (const r of cpuLive) if (r.f64[KCPU_SINCE] > 0) busy.add(r.P);
+      const computing = all.filter((P) => procs.has(P.pid) && !P.stopped && busy.has(P)).length;
       const live = all.filter((P) => procs.has(P.pid)).length;
       for (const P of all) {
         if (procs.has(P.pid) && !P.stopped) {
@@ -10419,7 +10403,9 @@ self.onmessage = async (ev) => {
     if (m.rows) winRows = m.rows;
     STRACE = !!m.strace;
     opfsEpoch = Date.now();   // listings from earlier runs are refreshed on first use (see opfsLoadDir)
-    if (!INPROC_AVAILABLE) throw new Error('this browser has no JSPI (WebAssembly.Suspending / promising); walios cannot run here');
+    // One engine: a worker per process, blocking on SharedArrayBuffer. A page that is not
+    // cross-origin isolated (an Android app before 1.9.1, a WebView without the allowlist) has no SAB.
+    if (typeof SharedArrayBuffer !== 'function') throw new Error('walios needs a cross-origin isolated page (SharedArrayBuffer); this page is not isolated, so walios cannot run here');
     artFallback = m.artFallback || {};   // CDN url -> this server's copy (see fetchArt); before the first tar
     // Blob: tars are the saved-kernel snapshot (host IndexedDB handback, _waliosVmRestore).
     // A corrupt or evicted one (iOS evicts IndexedDB under memory pressure) must not throw
@@ -10466,8 +10452,7 @@ self.onmessage = async (ev) => {
         const hp = opfsMount + '/' + String(h).replace(/^\/+|\/+$/g, '');
         if (hp !== opfsMount + '/' && !dirs.has(hp)) { dirs.set(hp, new Set()); dirTouch(hp); }
       }
-      post(opfsPort ? `[host] OPFS lazily mounted at ${opfsMount} (message bridge)
-` : `[host] OPFS requested but no opfs bridge; ${opfsMount} is RAM-only\n`, 2);
+      post(opfsSab ? `[host] OPFS lazily mounted at ${opfsMount}\n` : `[host] OPFS requested but no opfs bridge; ${opfsMount} is RAM-only\n`, 2);
     }
     if (m.diskFailReload) self.__dskFailReload = m.diskFailReload | 0;   // tests: the next reload throws after this many records (a read failing midway)
     if (m.diskVerify) { self.__dskVerify = true; if (dsk) dsk.verify = true; }   // tests: scan every pass, count changes the mutation count missed
@@ -10570,7 +10555,7 @@ self.onmessage = async (ev) => {
     finally { clearInterval(statsTimer); try { self.postMessage(Object.assign(statsSnapshot(t0), { lag: 0, done: true })); } catch (_) {} }
     for (let i = 0; pendingLinks.size && i < 100000; i++) {   // pending link() copies (see pendingLinks)
       const pb = pendingLinks.keys().next().value;
-      try { linkMaterialize(pb); } catch (e) { if (e instanceof NeedAsync) await e.promise; else { const pl = pendingLinks.get(pb); if (pl) clearTimeout(pl.timer); pendingLinks.delete(pb); } }
+      try { linkMaterialize(pb); } catch (_) { const pl = pendingLinks.get(pb); if (pl) clearTimeout(pl.timer); pendingLinks.delete(pb); }
     }
     if (opfsBr) { try { opfsBr.call(OFS.RELEASE, 0, 0, 0, null); } catch {}
       for (const f of files.values()) { if (f.brRel) { clearTimeout(f.brRel); f.brRel = 0; } if (f.brId) f.brId = 0; } }

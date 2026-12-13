@@ -1,11 +1,11 @@
-// OPFS bridge worker: owns ALL OPFS handles; the kernel faults the tree in lazily through it,
-// one request at a time over a MessagePort ({t:'call'} -> {t:'reply'}, servePort).
+// OPFS bridge worker: owns ALL OPFS handles so the (synchronous) OS worker can
+// fault the tree in lazily over a SharedArrayBuffer — the riscv-vm ?p9lazy model.
 // Spawned by the PAGE (or the app worker) as a sibling of wali-worker (a nested worker would
 // starve under its blocked parent).
 //
 // ONE bridge serves EVERY kernel of a tab (WORKER_V bridge4). Each kernel gets its own
-// CHANNEL ({t:'sab', ch, port, scope}; the message keeps its old name): its own port, folder
-// scope, change reports, watchdog and poison flag. Channels are served concurrently.
+// CHANNEL ({t:'sab', ch, sab|port, scope}): its own SAB window, folder scope, change reports,
+// watchdog and poison flag. Channels are served concurrently (Atomics.waitAsync per SAB).
 // A standalone host (the /walios/ terminal) sends one 'sab' without `ch`: that is channel 0
 // and everything works as it always did.
 //
@@ -69,7 +69,7 @@ const unBs = (n) => n.indexOf(BS_ESC) >= 0 ? n.split(BS_ESC).join('\\') : n;
 const S = (C, rel) => { const scope = C.scope; const r = String(rel || '').replace(/^\/+/, '').split('\\').join(BS_ESC); if (scope && homeShared(r)) return r; return scope ? (r ? scope + '/' + r : scope) : r; };
 
 // ---- bounded, never-hanging service --------------------------------------
-// The guest is BLOCKED (its syscall waits on the reply) for as long as one request takes, and a channel's
+// The guest is BLOCKED (Atomics.wait) for as long as one request takes, and a channel's
 // requests are served one at a time. So a single await in here that never settles -- an
 // IndexedDB open queued behind another tab's transaction, a cloud download whose connection
 // stalls, an OPFS call the browser never answers -- used to wedge /root for the life of the
@@ -1069,6 +1069,7 @@ function finishNow(C, res, aux) {
   ctl[6] = res | 0;
   ctl[2] = (typeof aux === 'number' && aux >= 2147483648) ? Math.floor(aux / TWO32) : 0;
   ctl[7] = aux | 0;
+  Atomics.add(ctl, 1, 1); Atomics.notify(ctl, 1);
 }
 
 // ---- open files: lock-free reads, one shared writer per file, private copy on a lock ----
@@ -1327,35 +1328,25 @@ async function serve(C, op) {
   }
 }
 
-// The kernel's bridge: {t:'call', id, op, a0, a1, a2, bytes} -> {t:'reply', id, res, aux,
-// data}. One request at a time, in order; `data` is sized per request (a read wants its whole
-// range at once). Only the ops that answer with bytes send any back.
-function servePort(C, port) {
-  const CTL = new Int32Array(8);
-  let chain = Promise.resolve(), scratch = null;
-  C.port = port;
-  port.onmessage = (ev) => {
-    const m = ev.data; if (!m || m.t !== 'call') return;
-    chain = chain.then(async () => {
-      if (C.closed) return;
-      const inb = m.bytes ? new Uint8Array(m.bytes) : null;
-      C.ctl = CTL; CTL.fill(0);
-      // One scratch buffer per channel, grown when a request needs more: a fresh 1 MB per
-      // message was ~48 GB of garbage over a git clone (41k reads + 6k writes, 2026-12-13) and
-      // 9.5 s of GC on this thread. Requests run one at a time (chain), a stalled one poisons the
-      // channel until it settles (serve), and the reply is a slice: nothing outlives the request.
-      const need = Math.max(inb ? inb.length : 0, m.op === OP.READ ? (m.a2 | 0) : 0, 1 << 16);
-      if (!scratch || scratch.length < need) scratch = new Uint8Array(Math.max(need, 1 << 20));
-      C.data = scratch;
-      if (inb) C.data.set(inb, 0);
-      CTL[2] = m.op; CTL[3] = m.a0 | 0; CTL[4] = m.a1 | 0; CTL[5] = m.a2 | 0; CTL[7] = m.a1h | 0;
-      try { await serve(C, m.op); } catch (e) { try { finishNow(C, EIO, 0); } catch (_) {} }
-      const n = (m.op === OP.READ || m.op === OP.READDIR || m.op === OP.STAT) && CTL[6] > 0 ? Math.min(CTL[6], C.data.length) : 0;
-      const out = C.data.slice(0, n);
-      try { port.postMessage({ t: 'reply', id: m.id, res: CTL[6], aux: CTL[7], auxh: CTL[2], data: out.buffer }, [out.buffer]); } catch {}
-    });
-  };
+async function serveSab(C) {
+  const ctl = C.ctl;
+  let last = 0;
+  // waitAsync, not the blocking wait: a blocking Atomics.wait parks this thread
+  // between requests, and queued message events (notably a refreshed the cloud
+  // token) would then never be dispatched -- the loop's own microtask
+  // continuation always beats them to the thread. And with several channels on one
+  // bridge, a blocking wait on one would starve all the others (the host only shares a
+  // bridge where waitAsync exists; a host that does not know channels gets channel 0 alone).
+  const canAsync = typeof Atomics.waitAsync === 'function';
+  while (!C.closed) {
+    if (canAsync) { const r = Atomics.waitAsync(ctl, 0, last); if (r.async) await r.value; }
+    else Atomics.wait(ctl, 0, last);
+    if (C.closed) break;
+    const seq = Atomics.load(ctl, 0); if (seq === last) continue; last = seq;
+    try { await serve(C, ctl[2]); } catch (e) { try { finishNow(C, EIO, 0); } catch (_) {} }
+  }
 }
+
 // C.writable (see mkChan): may this request change something? Only inside the listed folders
 // (and the home's dotfolders: HOME=/root, where programs keep caches and settings).
 const EROFS = -30;
@@ -1373,10 +1364,16 @@ function writeAllowed(C, op, a0, a1) {
     default: return true;
   }
 }
+// Stamped into ctl[5] (the third argument slot, already read into a local) the moment a
+// request is picked up, so the kernel can tell "the bridge is slow" (a cloud-only file
+// being downloaded on open, which can legitimately take a while) from "the bridge is
+// dead" (nothing ever picked the request up). Must match the kernel's SLOW_MARK.
+const BRIDGE_BUSY = 0x7ea7;
 async function handle(C, op) {
   const ctl = C.ctl, data = C.data;
   const a0 = ctl[3], a1 = ctl[4], a2 = ctl[5];
   const off = (a1 >>> 0) + (ctl[7] | 0) * TWO32;   // a1 as a 64-bit offset/size (READ, WRITE, TRUNC)
+  Atomics.store(ctl, 5, BRIDGE_BUSY);
   if (!root) return finish(C, EIO, 0);         // no OPFS in this browser/context
   if (C.writable && !writeAllowed(C, op, a0, a1)) return finish(C, EROFS, 0);
   try {
@@ -2120,7 +2117,7 @@ self.onmessage = async (ev) => {
     C.closed = true; chans.delete(C.id);
     closeChannelIds(C);
     if (C.locks) { for (const l of C.locks.values()) l.release(); C.locks.clear(); }
-    if (C.port) { try { C.port.close(); } catch {} }
+    if (C.ctl) { try { Atomics.notify(C.ctl, 0); } catch {} }   // wake its serve loop so it ends
     return;
   }
   if (m.t !== 'sab') return;
@@ -2131,13 +2128,9 @@ self.onmessage = async (ev) => {
   const old = chans.get(id); if (old) { old.closed = true; closeChannelIds(old); if (old.locks) { for (const l of old.locks.values()) l.release(); old.locks.clear(); } }
   const ch = mkChan(id, String(m.scope || '').replace(/^\/+|\/+$/g, ''), m.cf);
   chans.set(id, ch);
-  // The kernel talks to this worker over a MessagePort (servePort); ctl/data are private
-  // scratch the handle() code writes to. A host that sends a SharedArrayBuffer instead is
-  // older than the JSPI-only kernel (walios 2026-12-13): it is not served.
-  const port = m.port || null;
-  if (!port) { chans.delete(id); post(m.ch === undefined ? null : ch, { ready: false, error: 'this bridge takes a MessagePort only (no SharedArrayBuffer channel)' }); return; }
+  ch.ctl = new Int32Array(m.sab, 0, 8); ch.data = new Uint8Array(m.sab, 32);
   await initRoot(m.subdir);
   if (root) await recoverRenames();
   post(m.ch === undefined ? null : ch, { ready: true });
-  servePort(ch, port);
+  serveSab(ch);
 };

@@ -1,0 +1,1331 @@
+{
+"aliases": {
+"--debug-brk=": [
+"--debug-brk"
+],
+"--debug-port": [
+"--inspect-port"
+],
+"--debug=": [
+"--debug"
+],
+"--enable-network-family-autoselection": [
+"--network-family-autoselection"
+],
+"--es-module-specifier-resolution": [
+"--experimental-specifier-resolution"
+],
+"--experimental-permission": [
+"--permission"
+],
+"--inspect-brk-node=": [
+"--inspect-port",
+"--inspect-brk-node"
+],
+"--inspect-brk=": [
+"--inspect-port",
+"--inspect-brk"
+],
+"--inspect-wait=": [
+"--inspect-port",
+"--inspect-wait"
+],
+"--inspect=": [
+"--inspect-port",
+"--inspect"
+],
+"--loader": [
+"--experimental-loader"
+],
+"--print <arg>": [
+"-pe"
+],
+"--prof-process": [
+"--prof-process",
+"--"
+],
+"--report-directory": [
+"--report-dir"
+],
+"--security-reverts": [
+"--security-revert"
+],
+"--trace-events-enabled": [
+"--trace-event-categories",
+"v8,node,node.async_hooks"
+],
+"-C": [
+"--conditions"
+],
+"-c": [
+"--check"
+],
+"-e": [
+"--eval"
+],
+"-h": [
+"--help"
+],
+"-i": [
+"--interactive"
+],
+"-p": [
+"--print"
+],
+"-pe": [
+"--print",
+"--eval"
+],
+"-r": [
+"--require"
+],
+"-v": [
+"--version"
+]
+},
+"node": "node-v22.23.2",
+"options": {
+"--abort-on-uncaught-exception": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 1,
+"value": null
+},
+"--addons": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--allow-addons": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--allow-child-process": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--allow-fs-read": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 7,
+"value": []
+},
+"--allow-fs-write": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 7,
+"value": []
+},
+"--allow-wasi": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--allow-worker": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--build-snapshot": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--build-snapshot-config": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 5,
+"value": ""
+},
+"--check": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--completion-bash": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--conditions": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 7,
+"value": []
+},
+"--cpu-prof": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--cpu-prof-dir": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--cpu-prof-interval": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 4,
+"value": 1000
+},
+"--cpu-prof-name": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--debug": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--debug-arraybuffer-allocations": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--debug-brk": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--deprecation": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--diagnostic-dir": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--disable-proto": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--disable-sigusr1": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--disable-warning": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 7,
+"value": []
+},
+"--disable-wasm-trap-handler": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--disallow-code-generation-from-strings": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 1,
+"value": null
+},
+"--dns-result-order": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--enable-etw-stack-walking": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 1,
+"value": null
+},
+"--enable-fips": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--enable-source-maps": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--entry-url": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--env-file": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 5,
+"value": ""
+},
+"--env-file-if-exists": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 5,
+"value": ""
+},
+"--eval": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 5,
+"value": ""
+},
+"--experimental-abortcontroller": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 0,
+"value": null
+},
+"--experimental-addon-modules": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--experimental-async-context-frame": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--experimental-config-file": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 5,
+"value": ""
+},
+"--experimental-default-config-file": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--experimental-default-type": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--experimental-detect-module": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--experimental-eventsource": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--experimental-fetch": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--experimental-global-customevent": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--experimental-global-navigator": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--experimental-global-webcrypto": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--experimental-import-meta-resolve": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--experimental-inspector-network-resource": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--experimental-json-modules": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 0,
+"value": null
+},
+"--experimental-loader": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 7,
+"value": []
+},
+"--experimental-modules": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 0,
+"value": null
+},
+"--experimental-network-inspection": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--experimental-print-required-tla": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--experimental-repl-await": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--experimental-report": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 0,
+"value": null
+},
+"--experimental-require-module": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--experimental-sea-config": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 5,
+"value": ""
+},
+"--experimental-shadow-realm": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--experimental-specifier-resolution": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 0,
+"value": null
+},
+"--experimental-sqlite": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--experimental-strip-types": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--experimental-test-coverage": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--experimental-test-isolation": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 5,
+"value": "process"
+},
+"--experimental-test-module-mocks": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--experimental-test-snapshots": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 0,
+"value": null
+},
+"--experimental-top-level-await": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 0,
+"value": null
+},
+"--experimental-transform-types": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--experimental-vm-modules": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--experimental-wasi-unstable-preview1": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 0,
+"value": null
+},
+"--experimental-wasm-modules": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 0,
+"value": null
+},
+"--experimental-websocket": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--experimental-webstorage": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--experimental-worker": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 0,
+"value": null
+},
+"--experimental-worker-inspection": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--expose-gc": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 1,
+"value": null
+},
+"--expose-internals": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--extra-info-on-fatal-exception": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--force-async-hooks-checks": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--force-context-aware": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--force-fips": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--force-node-api-uncaught-exceptions-policy": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--frozen-intrinsics": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--global-search-paths": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--harmony-shadow-realm": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 1,
+"value": null
+},
+"--heap-prof": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--heap-prof-dir": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--heap-prof-interval": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 4,
+"value": 524288
+},
+"--heap-prof-name": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--heapsnapshot-near-heap-limit": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 3,
+"value": 0
+},
+"--heapsnapshot-signal": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--help": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--http-parser": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 0,
+"value": null
+},
+"--huge-max-old-generation-size": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 1,
+"value": null
+},
+"--icu-data-dir": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--import": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 7,
+"value": []
+},
+"--input-type": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--insecure-http-parser": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--inspect": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--inspect-brk": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--inspect-brk-node": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--inspect-port": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 6,
+"value": null
+},
+"--inspect-publish-uid": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": "stderr,http"
+},
+"--inspect-wait": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--interactive": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--interpreted-frames-native-stack": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 1,
+"value": null
+},
+"--jitless": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 1,
+"value": null
+},
+"--localstorage-file": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--max-http-header-size": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 4,
+"value": 16384
+},
+"--max-old-space-size": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 1,
+"value": null
+},
+"--max-old-space-size-percentage": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--max-semi-space-size": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 1,
+"value": null
+},
+"--napi-modules": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 0,
+"value": null
+},
+"--network-family-autoselection": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--network-family-autoselection-attempt-timeout": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 4,
+"value": 250
+},
+"--node-memory-debug": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 0,
+"value": null
+},
+"--node-snapshot": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--openssl-config": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--openssl-legacy-provider": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--openssl-shared-config": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--pending-deprecation": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--perf-basic-prof": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 1,
+"value": null
+},
+"--perf-basic-prof-only-functions": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 1,
+"value": null
+},
+"--perf-prof": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 1,
+"value": null
+},
+"--perf-prof-unwinding-info": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 1,
+"value": null
+},
+"--permission": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--preserve-symlinks": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--preserve-symlinks-main": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--print": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--prof": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 1,
+"value": null
+},
+"--prof-process": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--redirect-warnings": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--report-compact": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--report-dir": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--report-exclude-env": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--report-exclude-network": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--report-filename": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--report-on-fatalerror": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--report-on-signal": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--report-signal": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": "SIGUSR2"
+},
+"--report-uncaught-exception": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--require": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 7,
+"value": []
+},
+"--run": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 5,
+"value": ""
+},
+"--secure-heap": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 3,
+"value": 0
+},
+"--secure-heap-min": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 3,
+"value": 2
+},
+"--security-revert": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 7,
+"value": []
+},
+"--snapshot-blob": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--stack-trace-limit": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 3,
+"value": 10
+},
+"--test": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--test-concurrency": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 4,
+"value": 0
+},
+"--test-coverage-branches": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 4,
+"value": 0
+},
+"--test-coverage-exclude": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 7,
+"value": []
+},
+"--test-coverage-functions": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 4,
+"value": 0
+},
+"--test-coverage-include": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 7,
+"value": []
+},
+"--test-coverage-lines": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 4,
+"value": 0
+},
+"--test-force-exit": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--test-name-pattern": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 7,
+"value": []
+},
+"--test-only": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--test-reporter": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 7,
+"value": []
+},
+"--test-reporter-destination": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 7,
+"value": []
+},
+"--test-shard": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--test-skip-pattern": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 7,
+"value": []
+},
+"--test-timeout": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 4,
+"value": 0
+},
+"--test-udp-no-try-send": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--test-update-snapshots": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--throw-deprecation": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--title": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--tls-cipher-list": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-GCM-SHA384:DHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA256:ECDHE-RSA-AES256-SHA384:DHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA256:HIGH:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!PSK:!SRP:!CAMELLIA"
+},
+"--tls-keylog": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--trace-atomics-wait": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--trace-deprecation": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--trace-env": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--trace-env-js-stack": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--trace-env-native-stack": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--trace-event-categories": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--trace-event-file-pattern": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--trace-exit": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--trace-promises": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--trace-require-module": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--trace-sigint": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--trace-sync-io": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--trace-tls": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--trace-uncaught": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--trace-warnings": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--track-heap-objects": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--unhandled-rejections": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": ""
+},
+"--use-bundled-ca": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--use-env-proxy": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--use-largepages": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": "off"
+},
+"--use-openssl-ca": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--use-system-ca": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--v8-options": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--v8-pool-size": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 3,
+"value": 4
+},
+"--verify-base-objects": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--version": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--warnings": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": true
+},
+"--watch": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--watch-kill-signal": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 5,
+"value": "SIGTERM"
+},
+"--watch-path": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 7,
+"value": []
+},
+"--watch-preserve-output": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--zero-fill-buffers": {
+"defaultIsTrue": false,
+"env": 0,
+"type": 2,
+"value": false
+},
+"--tls-max-v1.2": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--tls-max-v1.3": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--tls-min-v1.0": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--tls-min-v1.1": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--tls-min-v1.2": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+},
+"--tls-min-v1.3": {
+"defaultIsTrue": false,
+"env": 1,
+"type": 2,
+"value": false
+}
+}
+}

@@ -1,4 +1,4 @@
-// execve of scripts and binaries, both engines:
+// execve of scripts and binaries:
 //  - a file that starts with '#!' runs its interpreter, whatever bytes follow. walios used to
 //    reject any file with a NUL in its first 256 bytes BEFORE looking for '#!', so a git
 //    fsmonitor hook whose body holds a NUL failed with "hook: applet not found" (exit 127).
@@ -39,9 +39,9 @@ for p in ['/tmp/bin', '/tmp/elf', '/tmp/nul.sh', '/tmp/nope']:
     except OSError as e: print(p, 'errno', e.errno)
 "`;
 
-for (const nocoi of [false, true]) {
-  const tag = nocoi ? '[in-process]' : '[worker]';
-  const rig = await startRig({ nocoi, route });
+{
+  const tag = '[worker]';
+  const rig = await startRig({ route });
   const run = (c) => rig.call('run', 'k', c, 120000);
   try {
     await rig.call('boot', 'k', {});

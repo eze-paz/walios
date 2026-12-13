@@ -11,9 +11,9 @@
 //                     kernel must serve again (apk add + autostart) -- the restart time is kept
 //   every minute      kstats: kernel memory, processes, WISP calls and blocked time
 //
-//   node tests/walios/soak-daemon.mjs [coi|nocoi] [--phone]
+//   node tests/walios/soak-daemon.mjs [--phone]
 //   SOAK_MIN=30 CONC=16 DROP_MIN=4 REAP_MIN=9 KERNEL_DIR=... LOCAL_PKGS='{"rclone":"..."}'
-//   --phone: an Android-like page (mobile viewport/UA, CPU throttled 4x); use with nocoi
+//   --phone: an Android-like page (mobile viewport/UA, CPU throttled 4x)
 // Prints one line per minute and a JSON summary; exit 1 when a pass condition fails:
 //   no hung request (every request ends before its own timeout), no noop failure outside the
 //   fault windows, noop p99 < P99_MS (default 5000), the client of a killed kernel told
@@ -22,7 +22,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import { startRig } from './lib-kernel-rig.mjs';
 
-const ENGINE = process.argv[2] === 'nocoi' ? 'nocoi' : 'coi';
+const ENGINE = 'coi';   // SAB is walios's only engine
 const PHONE = process.argv.includes('--phone');
 const SOAK_MIN = +(process.env.SOAK_MIN || 30), CONC = +(process.env.CONC || 16);
 const DROP_MIN = +(process.env.DROP_MIN || 4), REAP_MIN = +(process.env.REAP_MIN || 9);
@@ -47,7 +47,7 @@ await new Promise((r) => fx.listen(0, '127.0.0.1', r));
 const FS = `:http,url='http://tree.test:${fx.address().port}/tree/',no_head=true:`;
 const SLOWFS = `:http,url='http://tree.test:${fx.address().port}/slow/',no_head=true:`;
 
-const rig = await startRig({ nocoi: ENGINE === 'nocoi', phone: PHONE, wisp: true, wispLoopback: true, wispPorts: '*', wispHosts: { 'tree.test': '10.99.0.3' }, wispNat: { '10.99.0.3': '127.0.0.1' } });
+const rig = await startRig({ phone: PHONE, wisp: true, wispLoopback: true, wispPorts: '*', wispHosts: { 'tree.test': '10.99.0.3' }, wispNat: { '10.99.0.3': '127.0.0.1' } });
 const S = { engine: ENGINE, phone: PHONE, minutes: SOAK_MIN, conc: CONC, noop: { n: 0, fail: 0, failOutsideFault: 0, hung: 0, ms: [] }, list: { n: 0, fail: 0, ms: [] },
   drops: [], reaps: [], restarts: [], mem: [], wisp: [], errors: [] };
 let gen = 0, kid = 'k0', fault = false, stop = false;

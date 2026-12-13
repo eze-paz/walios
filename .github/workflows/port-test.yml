@@ -38,7 +38,7 @@ jobs:
           for f in perl.wasm perllib.tar.gz python_cxx.wasm pylib.tar.gz walios-ext.tar.gz walios-extras.tar.gz walios-numpy.tar.gz clang.wasm llvm-resources.tar.gz; do g rt/$f "$PKG/$f"; done
           g rt/wali-sysroot.tar.gz "$REL/pkgs-2026-10-31/wali-sysroot.tar.gz"
           cp browser/busybox.wasm browser/busybox.links browser/rootfs.tar.gz rt/
-          cp kernel/wali-worker.js kernel/opfs-worker.js kernel/wisp-worker.js kk/
+          cp kernel/wali-worker.js kernel/wali-proc-worker.js kernel/opfs-worker.js kernel/wisp-worker.js kk/
           KIT=$(gh release list -L 50 --json tagName -q '.[].tagName' | grep '^port-kit-' | sort -t- -k3 -n | tail -1)
           echo "kit: $KIT"; gh release download "$KIT" -p port-kit.tar.gz -D work
           CM=$(gh api "repos/${{ github.repository }}/releases?per_page=40" -q '[.[] | select(.tag_name|startswith("farm-")) | select(any(.assets[]; .name=="cmake.pkg.tar.gz"))][0].tag_name'); echo "cmake: $CM"

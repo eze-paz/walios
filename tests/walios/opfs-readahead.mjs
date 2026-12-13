@@ -1,5 +1,5 @@
 // walios/opfs-worker.js sweeps over a dehydrated (cloud-only) tree, at the protocol level (no
-// kernel): a client worker speaks the MessagePort protocol like wali-worker.js's portBridge; the page plays the host
+// kernel): a client worker speaks the SAB protocol like wali-worker.js; the page plays the host
 // (answers 'host-req' cloud-ls); a fake cloud module serves downloads from this server with a
 // delay, and the server counts every download.
 //   sweep    a walk (3 folder listings) lists the tree ONCE recursively, and later folders come
@@ -28,37 +28,34 @@ let pw; try { pw = require('playwright'); } catch (_) { console.log('SKIP: playw
 const CLIENT = `
 const OP = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, CLOSE: 6, UNLINK: 7, MKDIR: 8, RENAME: 10 };
 const te = new TextEncoder(), td = new TextDecoder();
-let port, seq = 0, data = new Uint8Array(0);
-const pending = new Map();
-// One request on the bridge's port, answered in order: {t:'call', id, op, a0, a1, a1h, a2, bytes}
-// -> {t:'reply', id, res, aux, data}. A READ's / READDIR's bytes come back in the reply's data.
+let ctl, data;
 function call(op, a0, a1, a2, bytes) {
-  return new Promise((resolve) => {
-    const id = ++seq;
-    const timer = setTimeout(() => { pending.delete(id); resolve({ res: -999, aux: 0 }); }, 60000);
-    pending.set(id, (m) => { clearTimeout(timer); data = new Uint8Array(m.data || new ArrayBuffer(0)); resolve({ res: m.res, aux: m.aux }); });
-    const copy = bytes ? bytes.slice() : null;
-    port.postMessage({ t: 'call', id, op, a0: a0 | 0, a1: a1 | 0, a1h: 0, a2: a2 | 0, bytes: copy ? copy.buffer : null }, copy ? [copy.buffer] : []);
-  });
+  if (bytes) data.set(bytes, 0);
+  ctl[2] = op; ctl[3] = a0 | 0; ctl[4] = a1 | 0; ctl[5] = a2 | 0; ctl[7] = 0;   // [7] = an offset's high 32 bits
+  const prev = Atomics.load(ctl, 1);
+  Atomics.add(ctl, 0, 1); Atomics.notify(ctl, 0);
+  const t0 = Date.now();
+  while (Atomics.load(ctl, 1) === prev) { if (Date.now() - t0 > 60000) return { res: -999, aux: 0 }; Atomics.wait(ctl, 1, prev, 200); }
+  return { res: ctl[6], aux: ctl[7] };
 }
 const path = (op, p, a1 = 0) => { const b = te.encode(p); return call(op, b.length, a1, 0, b); };
-onmessage = async (e) => {
+onmessage = (e) => {
   const m = e.data;
-  if (m.port) { port = m.port; port.onmessage = (ev) => { const r = ev.data; if (!r || r.t !== 'reply') return; const f = pending.get(r.id); if (f) { pending.delete(r.id); f(r); } }; postMessage({ ok: 1 }); return; }
+  if (m.sab) { ctl = new Int32Array(m.sab, 0, 8); data = new Uint8Array(m.sab, 32); postMessage({ ok: 1 }); return; }
   const out = [];
   for (const s of m.steps) {
     if (s[0] === 'time') out.push(Date.now());
     else if (s[0] === 'cat') {            // open + read whole + close -> text, or 'ERR<n>'
-      const o = await path(OP.OPEN, s[1]);
+      const o = path(OP.OPEN, s[1]);
       if (o.res < 0) { out.push('ERR' + o.res); continue; }
-      const r = await call(OP.READ, o.res, 0, 65536);
+      const r = call(OP.READ, o.res, 0, 65536);
       out.push(r.res >= 0 ? td.decode(data.slice(0, r.res)) : 'ERR' + r.res);
-      await call(OP.CLOSE, o.res, 0, 0);
+      call(OP.CLOSE, o.res, 0, 0);
     }
-    else if (s[0] === 'unlink') out.push((await path(OP.UNLINK, s[1])).res);
-    else if (s[0] === 'mkdir') out.push((await path(OP.MKDIR, s[1])).res);
-    else if (s[0] === 'put') { const o = await path(OP.OPEN, s[1], 1); if (o.res < 0) { out.push('ERR' + o.res); continue; } const b = te.encode(s[2]); out.push((await call(OP.WRITE, o.res, 0, b.length, b)).res); await call(OP.CLOSE, o.res, 0, 0); }
-    else if (s[0] === 'readdir') { const r = await path(OP.READDIR, s[1]); out.push(r.res > 0 ? JSON.parse(td.decode(data.slice(0, r.res))).map((x) => x.n).join(',') : 'ERR' + r.res); }
+    else if (s[0] === 'unlink') out.push(path(OP.UNLINK, s[1]).res);
+    else if (s[0] === 'mkdir') out.push(path(OP.MKDIR, s[1]).res);
+    else if (s[0] === 'put') { const o = path(OP.OPEN, s[1], 1); if (o.res < 0) { out.push('ERR' + o.res); continue; } const b = te.encode(s[2]); out.push(call(OP.WRITE, o.res, 0, b.length, b).res); call(OP.CLOSE, o.res, 0, 0); }
+    else if (s[0] === 'readdir') { const r = path(OP.READDIR, s[1]); out.push(r.res > 0 ? JSON.parse(td.decode(data.slice(0, r.res))).map((x) => x.n).join(',') : 'ERR' + r.res); }
   }
   postMessage(out);
 };`;
@@ -151,9 +148,9 @@ try {
       }
     };
     ob.postMessage({ t: 'cloud', provider: { workerModule: '/fakecloud.js', auth: { token: 'x' }, displayName: 'Fake' }, dehydrated: true, ls: true });
-    const attach = (f) => { const mc = new MessageChannel(); ob.postMessage({ t: 'sab', port: mc.port1, ...f }, [mc.port1]); return mc.port2; };
-    const port0 = attach({});
-    const c = new Worker('/client.js'); await new Promise((r) => { c.onmessage = r; c.postMessage({ port: port0 }, [port0]); });
+    const sab = new SharedArrayBuffer(32 + (1 << 20));
+    ob.postMessage({ t: 'sab', sab });
+    const c = new Worker('/client.js'); await new Promise((r) => { c.onmessage = r; c.postMessage({ sab }); });
     const run = (steps) => new Promise((r) => { c.onmessage = (e) => r(e.data); c.postMessage({ steps }); });
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const has = async (rel) => { try { let d = root; const s = rel.split('/'); for (const x of s.slice(0, -1)) d = await d.getDirectoryHandle(x); await d.getFileHandle(s[s.length - 1]); return true; } catch (_) { return false; } };
@@ -202,8 +199,9 @@ try {
     R.bNext = firstMissing < 0 ? 'none missing' : (await run([['cat', `proj4/e/f${String(firstMissing).padStart(2, '0')}.txt`]]))[0];
     // ---- cf: a Dropbox-folder project's channel on the same bridge
     const CACHE = '.sandpie-cloudcache/t-1';
-    const portF = attach({ ch: 7, scope: CACHE, cf: { team: true, path: '/Team/Acme' } });
-    const cf = new Worker('/client.js'); await new Promise((r) => { cf.onmessage = r; cf.postMessage({ port: portF }, [portF]); });
+    const sabF = new SharedArrayBuffer(32 + (1 << 20));
+    ob.postMessage({ t: 'sab', ch: 7, sab: sabF, scope: CACHE, cf: { team: true, path: '/Team/Acme' } });
+    const cf = new Worker('/client.js'); await new Promise((r) => { cf.onmessage = r; cf.postMessage({ sab: sabF }); });
     const runF = (steps) => new Promise((r) => { cf.onmessage = (e) => r(e.data); cf.postMessage({ steps }); });
     R.f1 = await runF([['readdir', ''], ['cat', 'a.txt'], ['readdir', 'sub'], ['cat', 'sub/b.txt']]);
     await fetch('/cfset?p=' + encodeURIComponent('/Team/Acme/a.txt') + '&c=A2&r=r2');
