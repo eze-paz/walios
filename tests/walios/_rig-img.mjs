@@ -233,7 +233,6 @@ const RIG_PAGE_JS = String.raw`
       if (k.events.length > 500) k.events.shift();
     });
     w.addEventListener('error', (e) => k.events.push({ t: 'worker-error', msg: e.message }));
-    const sabs = false;   // the kernel takes message-port bridges only (JSPI engine, 2026-12-13)
     if (o.opfs) {
       // o.sharedOpfs: ONE opfs-worker for every kernel of the page, a channel each (as sandpie-worker.js _OwChannel)
       const ow = (o.sharedOpfs && window.__sow) || new Worker(base + 'opfs-worker.js'); if (o.sharedOpfs) window.__sow = ow;
@@ -241,8 +240,7 @@ const RIG_PAGE_JS = String.raw`
       ow.addEventListener('message', (ev) => { const d = ev.data; if (d && (d.t === 'stuck' || d.t === 'recovered' || d.t === 'note' || d.t === 'slow' || d.t === 'host-req')) {
         k.events.push(Object.assign({}, d, { from: 'opfs', at: Date.now() }));
         if (d.t === 'host-req') { const ms = (window.RIG_HOST_DELAY || 0); setTimeout(() => ow.postMessage({ t: 'host-res', id: d.id, payload: { ok: true } }), ms); } } });
-      if (sabs) { const sab = new SharedArrayBuffer(32 + (1 << 20)); ow.postMessage({ t: 'sab', sab, scope: o.scope || '', ch: chId }); w.postMessage({ t: 'opfs-sab', sab }); }
-      else { const ch = new MessageChannel(); ow.postMessage({ t: 'sab', port: ch.port2, scope: o.scope || '', ch: chId }, [ch.port2]); w.postMessage({ t: 'opfs-port', port: ch.port1 }, [ch.port1]); }
+      { const ch = new MessageChannel(); ow.postMessage({ t: 'sab', port: ch.port2, scope: o.scope || '', ch: chId }, [ch.port2]); w.postMessage({ t: 'opfs-port', port: ch.port1 }, [ch.port1]); }
       k.ow = ow;
     }
     if (o.wisp) {
@@ -264,12 +262,11 @@ const RIG_PAGE_JS = String.raw`
         if (d.t === 'svc-abort') return;
         k.events.push(Object.assign({}, d, { from: 'wisp', at: Date.now() })); });
       if (o.svc) ww.postMessage({ t: 'svc', hosts: o.svc });
-      if (sabs) { const sab = new SharedArrayBuffer(32 + 65536 + (o.oldSab ? 0 : 4104)); ww.postMessage({ t: 'sab', sab, url, fallback: o.fallback || null }); w.postMessage({ t: 'wisp-sab', sab }); }
-      else { const ch = new MessageChannel(); ww.postMessage({ t: 'sab', port: ch.port2, url, fallback: o.fallback || null }, [ch.port2]); w.postMessage({ t: 'wisp-port', port: ch.port1 }, [ch.port1]); }
+      { const ch = new MessageChannel(); ww.postMessage({ t: 'sab', port: ch.port2, url, fallback: o.fallback || null }, [ch.port2]); w.postMessage({ t: 'wisp-port', port: ch.port1 }, [ch.port1]); }
       k.ww = ww;
     }
     K.set(id, k);
-    return { sabs, coi: !!self.crossOriginIsolated };
+    return { coi: !!self.crossOriginIsolated };   // bridges are MessagePorts: the kernel takes no other kind
   }
   async function run(id, sh, ms, extra) {
     const k = K.get(id); if (!k) throw new Error('no kernel ' + id);

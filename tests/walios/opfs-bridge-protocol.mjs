@@ -1,10 +1,10 @@
-// walios/opfs-worker.js at the protocol level, no kernel: a client worker speaks the SAB
-// protocol exactly as wali-worker.js does (blocking Atomics.wait on its own window).
+// walios/opfs-worker.js at the protocol level, no kernel: a client worker speaks the
+// MessagePort protocol as wali-worker.js's portBridge does ({t:'call'} -> {t:'reply'}, in order).
 //   legacy   a host that knows nothing of channels (the standalone /walios/terminal.html:
-//            one {t:'sab', sab} without `ch`) gets channel 0 and the full op set works:
+//            one {t:'sab', port} without `ch`) gets channel 0 and the full op set works:
 //            MKDIR, OPEN(create), WRITE, CLOSE, READDIR, OPEN, READ (aux = size + 1), RELEASE,
 //            and its change reports arrive as before ('opfs-changed' with rels)
-//   channels two channels on ONE bridge, each with its own SAB and folder scope, run
+//   channels two channels on ONE bridge, each with its own port and folder scope, run
 //            interleaved: each sees its own folder as the root, and a file one channel is
 //            writing reads back through the other (shared writer) with no lock error
 //   detach   a detached channel's writer is closed: an exclusive handle can be taken after
@@ -21,29 +21,32 @@ let pw; try { pw = require('playwright'); } catch (_) { console.log('SKIP: playw
 const CLIENT = `
 const OP = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11 };
 const te = new TextEncoder(), td = new TextDecoder();
-let ctl, data;
+let port, seq = 0, data = new Uint8Array(0);
+const pending = new Map();
+// One request on the bridge's port, answered in order: {t:'call', id, op, a0, a1, a1h, a2, bytes}
+// -> {t:'reply', id, res, aux, data}. A READ's / READDIR's bytes come back in the reply's data.
 function call(op, a0, a1, a2, bytes) {
-  if (bytes) data.set(bytes, 0);
-  ctl[2] = op; ctl[3] = a0 | 0; ctl[4] = a1 | 0; ctl[5] = a2 | 0; ctl[7] = 0;   // [7] = an offset's high 32 bits (else a READ lands at the last answer's aux)
-  const prev = Atomics.load(ctl, 1);
-  Atomics.add(ctl, 0, 1); Atomics.notify(ctl, 0);
-  const t0 = Date.now();
-  while (Atomics.load(ctl, 1) === prev) { if (Date.now() - t0 > 10000) return { res: -999, aux: 0 }; Atomics.wait(ctl, 1, prev, 200); }
-  return { res: ctl[6], aux: ctl[7] };
+  return new Promise((resolve) => {
+    const id = ++seq;
+    const timer = setTimeout(() => { pending.delete(id); resolve({ res: -999, aux: 0 }); }, 10000);
+    pending.set(id, (m) => { clearTimeout(timer); data = new Uint8Array(m.data || new ArrayBuffer(0)); resolve({ res: m.res, aux: m.aux }); });
+    const copy = bytes ? bytes.slice() : null;
+    port.postMessage({ t: 'call', id, op, a0: a0 | 0, a1: a1 | 0, a1h: 0, a2: a2 | 0, bytes: copy ? copy.buffer : null }, copy ? [copy.buffer] : []);
+  });
 }
 const path = (op, p, a1 = 0) => { const b = te.encode(p); return call(op, b.length, a1, 0, b); };
-onmessage = (e) => {
+onmessage = async (e) => {
   const m = e.data;
-  if (m.sab) { ctl = new Int32Array(m.sab, 0, 8); data = new Uint8Array(m.sab, 32); postMessage({ ok: 1 }); return; }
+  if (m.port) { port = m.port; port.onmessage = (ev) => { const r = ev.data; if (!r || r.t !== 'reply') return; const f = pending.get(r.id); if (f) { pending.delete(r.id); f(r); } }; postMessage({ ok: 1 }); return; }
   const out = [];
   for (const s of m.steps) {
-    if (s[0] === 'mkdir') out.push(path(OP.MKDIR, s[1]).res);
-    else if (s[0] === 'open') { const r = path(OP.OPEN, s[1], s[2] || 0); out.push([r.res, r.aux]); self.last = r.res; }
-    else if (s[0] === 'write') { const b = te.encode(s[1]); out.push(call(OP.WRITE, self.last, s[2] || 0, b.length, b).res); }
-    else if (s[0] === 'read') { const r = call(OP.READ, self.last, s[1] || 0, 4096); out.push([r.res, r.aux, r.res > 0 ? td.decode(data.slice(0, r.res)) : '']); }
-    else if (s[0] === 'close') out.push(call(OP.CLOSE, self.last, 0, 0).res);
-    else if (s[0] === 'readdir') { const r = path(OP.READDIR, s[1]); out.push(r.res > 0 ? JSON.parse(td.decode(data.slice(0, r.res))).map((x) => x.n).join(',') : 'ERR' + r.res); }
-    else if (s[0] === 'release') out.push(call(OP.RELEASE, 0, 0, 0).res);
+    if (s[0] === 'mkdir') out.push((await path(OP.MKDIR, s[1])).res);
+    else if (s[0] === 'open') { const r = await path(OP.OPEN, s[1], s[2] || 0); out.push([r.res, r.aux]); self.last = r.res; }
+    else if (s[0] === 'write') { const b = te.encode(s[1]); out.push((await call(OP.WRITE, self.last, s[2] || 0, b.length, b)).res); }
+    else if (s[0] === 'read') { const r = await call(OP.READ, self.last, s[1] || 0, 4096); out.push([r.res, r.aux, r.res > 0 ? td.decode(data.slice(0, r.res)) : '']); }
+    else if (s[0] === 'close') out.push((await call(OP.CLOSE, self.last, 0, 0)).res);
+    else if (s[0] === 'readdir') { const r = await path(OP.READDIR, s[1]); out.push(r.res > 0 ? JSON.parse(td.decode(data.slice(0, r.res))).map((x) => x.n).join(',') : 'ERR' + r.res); }
+    else if (s[0] === 'release') out.push((await call(OP.RELEASE, 0, 0, 0)).res);
   }
   postMessage(out);
 };`;
@@ -68,16 +71,16 @@ try {
     const R = {};
     const root = await navigator.storage.getDirectory();
     try { await root.removeEntry('proto', { recursive: true }); } catch (_) {}
-    const client = async (sab) => { const c = new Worker('/client.js'); await new Promise((r) => { c.onmessage = r; c.postMessage({ sab }); }); return c; };
+    // attach(bridge, fields): a channel on the bridge, served over a MessagePort; the client gets the other end
+    const attach = (w, f) => { const mc = new MessageChannel(); w.postMessage({ t: 'sab', port: mc.port1, ...f }, [mc.port1]); return mc.port2; };
+    const client = async (port) => { const c = new Worker('/client.js'); await new Promise((r) => { c.onmessage = r; c.postMessage({ port }, [port]); }); return c; };
     const run = (c, steps) => new Promise((r) => { c.onmessage = (e) => r(e.data); c.postMessage({ steps }); });
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
     // ---- legacy: one bridge, no channels
     const ob = new Worker('/opfs-worker.js'), msgs = [];
     ob.onmessage = (e) => msgs.push(e.data);
-    const sab0 = new SharedArrayBuffer(32 + (1 << 20));
-    ob.postMessage({ t: 'sab', sab: sab0 });
-    const c0 = await client(sab0);
+    const c0 = await client(attach(ob, {}));
     R.legacy = await run(c0, [['mkdir', 'proto/leg'], ['open', 'proto/leg/a.txt', 1], ['write', 'hello'], ['close'], ['readdir', 'proto/leg'], ['open', 'proto/leg/a.txt'], ['read'], ['close'], ['release']]);
     await wait(500);
     R.legacyReady = msgs.some((m) => m && m.ready === true && m.ch === undefined);
@@ -86,18 +89,14 @@ try {
     // ---- channels: two kernels on ONE bridge, scoped to different folders
     const sb = new Worker('/opfs-worker.js'), smsgs = [];
     sb.onmessage = (e) => smsgs.push(e.data);
-    const sabA = new SharedArrayBuffer(32 + (1 << 20)), sabB = new SharedArrayBuffer(32 + (1 << 20));
-    sb.postMessage({ t: 'sab', ch: 1, sab: sabA, scope: 'proto/A' });
-    sb.postMessage({ t: 'sab', ch: 2, sab: sabB, scope: 'proto/B' });
-    const cA = await client(sabA), cB = await client(sabB);
+    const pA = attach(sb, { ch: 1, scope: 'proto/A' }), pB = attach(sb, { ch: 2, scope: 'proto/B' });
+    const cA = await client(pA), cB = await client(pB);
     R.mk = await run(cA, [['mkdir', ''], ['open', 'mine.txt', 1], ['write', 'from-A'], ['close']]);
     R.mkB = await run(cB, [['mkdir', ''], ['open', 'mine.txt', 1], ['write', 'from-B'], ['close']]);
     R.lsA = await run(cA, [['readdir', ''], ['open', 'mine.txt'], ['read']]);
     R.lsB = await run(cB, [['readdir', ''], ['open', 'mine.txt'], ['read']]);
     // A third channel, unscoped, writes a file that channel 1 (scope proto/A) holds open for writing.
-    const sabC = new SharedArrayBuffer(32 + (1 << 20));
-    sb.postMessage({ t: 'sab', ch: 3, sab: sabC, scope: '' });
-    const cC = await client(sabC);
+    const cC = await client(attach(sb, { ch: 3, scope: '' }));
     R.holdA = await run(cA, [['open', 'shared.txt', 1], ['write', 'AAAA']]);           // stays open (writer)
     R.writeC = await run(cC, [['open', 'proto/A/shared.txt', 1], ['write', 'CC'], ['read'], ['close']]);
     R.readA = await run(cA, [['read']]);

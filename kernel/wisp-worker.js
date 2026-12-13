@@ -1,5 +1,5 @@
-// Browser WISP bridge worker: owns a WebSocket to the WISP relay and gives the
-// (synchronous) OS worker blocking TCP via a SharedArrayBuffer + Atomics.
+// Browser WISP bridge worker: owns a WebSocket to the WISP relay and gives the kernel TCP,
+// one request at a time over a MessagePort ({t:'call'} -> {t:'reply'}, servePort).
 // TCP -> WISP frames over the WebSocket; DNS -> DoH fetch. Mirrors the node
 // sock-bridge op protocol so wali-worker.js uses the same call shape.
 'use strict';
@@ -24,17 +24,6 @@ let ctl, data, ws, wsReady = false, wsErr = false, RELAY;
 // first open/close, 'up', or 'down' (the last attempt failed). The host can repoint a live
 // worker at another relay with {t:'relay', url, fallback}.
 let relayState = 'connecting', relayFails = 0, relayDownSaid = false, wsGen = 0;
-// Readiness table (worker engine): the tail of the SAB, when the host made it big enough,
-// holds one slot per socket -- [id, state] with state 1 readable/closed, 0 not, -1 unknown --
-// so the kernel's poll() reads memory instead of a blocking round trip to this worker (each
-// one used to stop the whole kernel thread; Go's netpoller polls every armed socket every
-// 10 ms). Header: magic, slot count. Absent on an old host's 64 KB SAB: the kernel then polls
-// as before.
-const RMAGIC = 0x57524459, RSLOTS = 512, RBYTES = 8 + RSLOTS * 8;
-let ready = null;
-function rset(id, v) { if (!ready || id <= 0) return; const i = 2 + (id % RSLOTS) * 2; if (Atomics.load(ready, i) !== id) { Atomics.store(ready, i + 1, -1); Atomics.store(ready, i, id); } Atomics.store(ready, i + 1, v); }
-function rclear(id) { if (!ready || id <= 0) return; const i = 2 + (id % RSLOTS) * 2; if (Atomics.load(ready, i) === id) { Atomics.store(ready, i + 1, -1); Atomics.store(ready, i, 0); } }
-const rsync = (id, s) => rset(id, s.rxq.length || s.closed ? 1 : 0);
 const streams = new Map();        // wisp stream id -> {rxq:[Uint8Array], closed, via, rx, tx, spec}
 // Per-connection fallback (desktop app): RELAY is the relay on this PC and FALLBACK this
 // origin's /wisp. A TCP connection the local relay could not open (CLOSE 0x42 before any
@@ -69,11 +58,11 @@ function connectWS() {
   // The relay went away (restart, proxy timeout): every stream is at EOF. Keep the entries,
   // marked closed, until the kernel closes each fd -- they used to be cleared here, and the
   // kernel's next RECV on a vanished id threw inside handle(), which ended the serve loop:
-  // no reply ever again, the kernel parked in Atomics.wait for good.
+  // no reply ever again, the kernel's syscall waiting on it for good.
   w.onclose = () => {
     if (gen !== wsGen) return;                // a relay we switched away from (see switchRelay)
     wsReady = false; relayDown();
-    for (const [id, s] of streams) if (s.via !== 'f' && s.via !== 'o') { s.closed = true; rsync(id, s); }
+    for (const [id, s] of streams) if (s.via !== 'f' && s.via !== 'o') { s.closed = true; }
     _scheduleReconnect();
   };
   w.onmessage = (ev) => onFrame(ev, 'p');
@@ -107,15 +96,14 @@ function switchRelay(url, fallback) {
   const prev = ws, prevReady = wsReady;
   let live = 0;
   for (const s of streams.values()) if ((s.via || 'p') === 'p') { if (prevReady && !s.closed) { s.via = 'o'; live++; } else s.closed = true; }
-  for (const [id, s] of streams) rsync(id, s);
-  if (oldWs) { try { oldWs.onclose = null; oldWs.close(); } catch (_) {} for (const [id, s] of streams) if (s.via === 'o' && !live) { s.closed = true; rsync(id, s); } }
+  if (oldWs) { try { oldWs.onclose = null; oldWs.close(); } catch (_) {} for (const [id, s] of streams) if (s.via === 'o' && !live) { s.closed = true; } }
   oldWs = live ? prev : null;
-  if (oldWs) { oldWs.onclose = () => { for (const [id, s] of streams) if (s.via === 'o') { s.closed = true; rsync(id, s); } oldWs = null; }; oldWs.onmessage = (ev) => onFrame(ev, 'o'); }
+  if (oldWs) { oldWs.onclose = () => { for (const [id, s] of streams) if (s.via === 'o') { s.closed = true; } oldWs = null; }; oldWs.onmessage = (ev) => onFrame(ev, 'o'); }
   else if (prev) { try { prev.onclose = null; prev.close(); } catch (_) {} }
   RELAY = url; FALLBACK = fallback && fallback !== url ? fallback : null;
   wsReady = false; relayState = 'connecting'; relayFails = 0; relayDownSaid = false; _reDelay = 500;
   if (_reTimer) { clearTimeout(_reTimer); _reTimer = null; }
-  if (fb) { try { fb.ws.onclose = null; fb.ws.close(); } catch (_) {} for (const [id, s] of streams) if (s.via === 'f') { s.closed = true; rsync(id, s); } }
+  if (fb) { try { fb.ws.onclose = null; fb.ws.close(); } catch (_) {} for (const [id, s] of streams) if (s.via === 'f') { s.closed = true; } }
   fb = null; localFails = 0; localOk = 0;
   connectWS();
 }
@@ -137,15 +125,15 @@ function onFrame(ev, via) {
     if (type === 0xf9) { const r = serialLists.get(id); if (r) { r.text = new TextDecoder().decode(payload); r.done = true; } return; } // SERIALLIST reply
     if (type === F.DATA) {                                               // DATA
       if (!s) return;
-      if (s.udp) { const u = udpSocks.get(s.udp); if (u) { u.rxq.push(payload.slice()); rset(s.udp, 1); } return; }   // one datagram
+      if (s.udp) { const u = udpSocks.get(s.udp); if (u) { u.rxq.push(payload.slice()); } return; }   // one datagram
       if (!s.rx && via === 'p' && s.spec) localOk++;
-      s.rx = true; s.tx = null; s.rxq.push(payload.slice()); rset(id, 1);
+      s.rx = true; s.tx = null; s.rxq.push(payload.slice());
       s.rxBytes = (s.rxBytes || 0) + payload.length;
       if (!s.rxPaused && s.rxBytes > RX_HIGH) { s.rxPaused = true; rxCtl(id, s, RX_PAUSE); }
     } else if (type === F.CLOSE) {                                       // CLOSE
       if (!s) return;
       if (via === 'p' && s.spec && !s.rx && payload[0] === 0x42 && FALLBACK && s.tx) { localFails++; reroute(id, s); }
-      else { s.closed = true; rset(id, 1); }
+      else { s.closed = true; }
     }
     // CONTINUE (flow control) — ignored (relay buffer is generous)
   }
@@ -181,7 +169,7 @@ function fbOpen() {
     fb.ws.binaryType = 'arraybuffer';
     fb.ws.onopen = () => { fb.ready = true; fb.delay = 500; };
     fb.ws.onerror = () => {};
-    fb.ws.onclose = () => { fb.ready = false; for (const [id, s] of streams) if (s.via === 'f') { s.closed = true; rsync(id, s); } again(); };
+    fb.ws.onclose = () => { fb.ready = false; for (const [id, s] of streams) if (s.via === 'f') { s.closed = true; } again(); };
     fb.ws.onmessage = (ev) => onFrame(ev, 'f');
   };
   const again = () => { if (fb.timer) return; fb.timer = setTimeout(() => { fb.timer = null; go(); }, fb.delay); fb.delay = Math.min(fb.delay * 2, 10000); };
@@ -193,7 +181,7 @@ async function fbReady() { fbOpen(); for (let i = 0; i < 4000 && !fb.ready; i++)
 async function reroute(id, s) {
   s.via = 'f'; s.replaying = true;
   try { self.postMessage({ t: 'wisp-fallback', host: s.host }); } catch (_) {}
-  if (!(await fbReady())) { s.replaying = false; s.closed = true; rset(id, 1); return; }
+  if (!(await fbReady())) { s.replaying = false; s.closed = true; return; }
   wispSend(F.CONNECT, id, s.spec, 'f');
   const kept = s.tx || []; s.tx = null; s.replaying = false;
   for (const b of kept) wispSendData(id, b, 'f');
@@ -247,7 +235,7 @@ async function answerDns(query) {  // -> DNS response carrying a synthetic A rec
   return out;
 }
 
-function finish(res) { Atomics.store(ctl, 6, res | 0); Atomics.store(ctl, 1, Atomics.load(ctl, 0)); Atomics.notify(ctl, 1); }
+function finish(res) { ctl[6] = res | 0; }
 
 // Host policy (sandpie secrets): while a run that uses a secret is going, the host sets
 // the hosts that secret may be sent to, {t:'policy', allow:[...]}; every other outbound
@@ -283,8 +271,8 @@ self.addEventListener('message', (ev) => { const d = ev.data; if (!d || typeof d
 const enc = new TextEncoder(), dec = new TextDecoder();
 function httpConn(id, s, host) {
   let buf = new Uint8Array(0), busy = false, closeAfter = false, dead = false, cur = 0;
-  const push = (b) => { if (dead || !b.length) return; s.rxq.push(b); rset(id, 1); };
-  const end = () => { s.closed = true; rset(id, 1); };
+  const push = (b) => { if (dead || !b.length) return; s.rxq.push(b); };
+  const end = () => { s.closed = true; };
   const cat = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a, 0); o.set(b, a.length); return o; };
   const find = (b, pat, from) => { outer: for (let i = from || 0; i <= b.length - pat.length; i++) { for (let j = 0; j < pat.length; j++) if (b[i + j] !== pat[j]) continue outer; return i; } return -1; };
   const CRLF = [13, 10], HEND = [13, 10, 13, 10];
@@ -362,7 +350,7 @@ async function handle(op) {
         const id = nextStream++;
         const s = { rxq: [], closed: false, via: 'l', rx: true, host, spec: null, tx: null, txBytes: 0 };
         s.http = httpConn(id, s, host);
-        streams.set(id, s); rset(id, 0);
+        streams.set(id, s);
         return finish(id);
       }
     }
@@ -391,7 +379,6 @@ async function handle(op) {
     // spec/tx only where a fallback could still take it (a local connection, a fallback relay set)
     const local = via === 'p' && !!FALLBACK;
     streams.set(id, { rxq: [], closed: false, via, rx: false, host, spec: local ? payload : null, tx: local ? [] : null, txBytes: 0 });
-    rset(id, 0);
     wispSend(0x01, id, payload, via);
     return finish(id);
   }
@@ -441,13 +428,13 @@ async function handle(op) {
   }
   // UDP socket ids come from the stream counter: CLOSE takes one id for both kinds, and a UDP
   // id equal to a TCP stream's closed that stream.
-  if (op === OP.UDP) { const id = nextStream++; udpSocks.set(id, { rxq: [], dests: new Map() }); rset(id, 0); return finish(id); }
+  if (op === OP.UDP) { const id = nextStream++; udpSocks.set(id, { rxq: [], dests: new Map() }); return finish(id); }
   if (op === OP.SENDTO) { // a1=payloadlen a2=addrlen. Port 53: answered here (the name map
     // CONNECT relies on). Desktop app: anything else goes out as a real datagram, one WISP UDP
     // stream per destination. Elsewhere it is dropped, as before.
     const addr = new TextDecoder().decode(data.slice(a1, a1 + a2)); const [dip, portStr] = addr.split('|');
     const st = udpSocks.get(a0); if (!st) return finish(EBADF);
-    if (+portStr === 53) { try { const resp = await answerDns(data.slice(0, a1)); st.rxq.push(resp); rset(a0, 1); } catch {} }
+    if (+portStr === 53) { try { const resp = await answerDns(data.slice(0, a1)); st.rxq.push(resp); } catch {} }
     else if (FALLBACK && !/^127\./.test(dip)) {   // 127.x is the guest's own loopback, never the PC's
       const host = ipToName.get(dip) || dip;
       if (!allowedHost(host)) return finish(ECONNREFUSED);
@@ -470,11 +457,11 @@ async function handle(op) {
     // A real datagram socket blocks until one arrives, as on Linux (callers that want a timeout
     // poll first); the DNS-only one gives up after ~5 s, as before.
     let n = 0; while (!st.rxq.length) { await sleep(2); if (!st.real && ++n > 2500) return finish(0); }
-    const msg = st.rxq.shift(); rset(a0, st.rxq.length ? 1 : 0); const k = Math.min(msg.length, a1, data.length); data.set(msg.subarray(0, k), 0); return finish(k); }
+    const msg = st.rxq.shift(); const k = Math.min(msg.length, a1, data.length); data.set(msg.subarray(0, k), 0); return finish(k); }
   const s = streams.get(a0);
   if (op === OP.SEND) {
     if (!s || s.closed) return finish(EPIPE);
-    if (s.via === 'o' && (!oldWs || oldWs.readyState !== 1)) { s.closed = true; rsync(a0, s); return finish(EPIPE); }
+    if (s.via === 'o' && (!oldWs || oldWs.readyState !== 1)) { s.closed = true; return finish(EPIPE); }
     const b = data.slice(0, Math.min(a1, data.length));
     if (s.http) { s.http.feed(b); return finish(b.length); }
     if (s.tx) { s.txBytes += b.length; if (s.txBytes > TX_KEEP && !s.replaying) s.tx = null; else s.tx.push(b); }   // kept for a replay
@@ -496,10 +483,9 @@ async function handle(op) {
     }
     s.rxBytes = Math.max(0, (s.rxBytes || 0) - k);
     if (s.rxPaused && s.rxBytes < RX_LOW && !s.closed) { s.rxPaused = false; rxCtl(a0, s, RX_RESUME); }
-    rsync(a0, s);
     return finish(k);
   }
-  if (op === OP.POLL) { await sleep(0); const lp = listeners.get(a0); // pump WS events (worker blocks in Atomics.wait between ops)
+  if (op === OP.POLL) { await sleep(0); const lp = listeners.get(a0); // pump WS events
     if (lp !== undefined) { const q = acceptQs.get(lp); return finish(q && q.length ? 1 : 0); }
     if (s) return finish(s.rxq.length || s.closed ? 1 : 0); const u = udpSocks.get(a0); if (u) return finish(u.rxq.length ? 1 : 0);
     return finish(1); }   // unknown id: report readable so the read fails with EBADF instead of polling for ever
@@ -520,17 +506,17 @@ async function handle(op) {
     data.set(b, 0); ctl[7] = b.length; return finish(b.length);
   }
   if (op === OP.CLOSE) {
-    if (s && s.http) { s.http.close(); streams.delete(a0); rclear(a0); }
-    else if (s) { try { if (s.via !== 'f' || (fb && fb.ready)) wispSend(0x04, a0, new Uint8Array([0]), s.via); } catch (_) {} streams.delete(a0); rclear(a0);
+    if (s && s.http) { s.http.close(); streams.delete(a0); }
+    else if (s) { try { if (s.via !== 'f' || (fb && fb.ready)) wispSend(0x04, a0, new Uint8Array([0]), s.via); } catch (_) {} streams.delete(a0);
       if (s.via === 'o' && oldWs && ![...streams.values()].some((x) => x.via === 'o')) { try { oldWs.onclose = null; oldWs.close(); } catch (_) {} oldWs = null; } }
     const u = udpSocks.get(a0);
-    if (u) { for (const sid of u.dests.values()) { if (streams.delete(sid)) { try { wispSend(0x04, sid, new Uint8Array([0]), 'p'); } catch (_) {} } } udpSocks.delete(a0); rclear(a0); }
+    if (u) { for (const sid of u.dests.values()) { if (streams.delete(sid)) { try { wispSend(0x04, sid, new Uint8Array([0]), 'p'); } catch (_) {} } } udpSocks.delete(a0); }
     return finish(0);
   }
   finish(EINVAL);
 }
 
-// Message bridge (kernel without SharedArrayBuffer, see opfs-worker.js servePort):
+// The kernel's bridge (see opfs-worker.js servePort):
 // {t:'call', id, op, a0, a1, a2, bytes} -> {t:'reply', id, res, aux, data}, one at a time.
 function servePort(port) {
   const CTL = new Int32Array(8);
@@ -563,26 +549,6 @@ self.onmessage = async (ev) => {
   FALLBACK = ev.data.fallback && ev.data.fallback !== RELAY ? ev.data.fallback : null;
   connectWS();
   self.postMessage({ ready: true });
-  if (ev.data.port) { servePort(ev.data.port); return; }
-  ctl = new Int32Array(ev.data.sab, 0, 8);
-  const sb = ev.data.sab.byteLength;
-  if (sb >= 32 + 65536 + RBYTES) {   // a host that sized the SAB for the readiness table (32 + 64 KB + RBYTES)
-    data = new Uint8Array(ev.data.sab, 32, sb - 32 - RBYTES);
-    ready = new Int32Array(ev.data.sab, sb - RBYTES, RBYTES / 4);
-    Atomics.store(ready, 1, RSLOTS); Atomics.store(ready, 0, RMAGIC);
-  } else data = new Uint8Array(ev.data.sab, 32);
-  let last = 0;
-  while (true) {
-    // waitAsync (not the blocking Atomics.wait) so this worker's event loop stays
-    // live to deliver ws.onmessage — otherwise a blocked thread never processes
-    // relay->browser frames (PONG/DATA) that arrive while we're parked, which broke
-    // ping (the ICMP PONG was never delivered). One op is ever in flight (the OS
-    // worker blocks on the reply), so this stays a clean request/response loop.
-    const r = Atomics.waitAsync(ctl, 0, last);
-    if (r.async) await r.value;
-    const seq = Atomics.load(ctl, 0); if (seq === last) continue; last = seq;
-    if (ctl[2] === 0) break;
-    // A throw inside handle() must still answer, or the kernel waits for this reply for ever.
-    try { await handle(ctl[2]); } catch (e) { try { finish(-5); } catch (_) {} }   // -5 = EIO
-  }
+  // A host older than the JSPI-only kernel (walios 2026-12-13) sends a SharedArrayBuffer: not served.
+  if (ev.data.port) servePort(ev.data.port);
 };

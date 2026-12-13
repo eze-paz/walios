@@ -5,7 +5,7 @@
 //   node scripts/build-site.mjs --sandpie ../sandpie --extra <dir> --pkg-base <url>
 //
 // Sources:
-//   kernel/                    workers, xterm, selftest, bin/, walios-node-poc/ (node runtime),
+//   kernel/                    workers, xterm, selftest, bin/,
 //                              aports-catalog.json, busybox.links (this repo, the source of truth)
 //   <sandpie> origin/main      modules/walios-backend.js, modules/walios-sitecustomize.py
 //   --extra <dir>              files only the server has: cacert.pem, xzminidec.c,
@@ -14,9 +14,8 @@
 //                              (https://<cdn>/pkgs-YYYY-MM-DD/), see README "Hosting"
 //
 // The site differs from production only where a static host must: no Dropbox sync, no
-// server package cache, WISP relay opt-in, a COOP/COEP service worker, OS images from the
-// CDN with no fallback to sandpie's server, and node's absolute /walios/walios-node-poc/
-// stub path made relative. Every rewrite below must match exactly once, or the build stops: a
+// server package cache, WISP relay opt-in, and OS images from the CDN with no fallback to
+// sandpie's server. Every rewrite below must match exactly once, or the build stops: a
 // silent no-op is how a site copy drifts.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -70,40 +69,24 @@ t = sub(t, '<span class="ver">native wasm</span>', '<span class="ver" id="ver">n
 t = sub(t, /(\n    <button id="pkgbtn">)/,
   '\n    <a id="ghlink" href="https://github.com/eze-paz/walios" title="source, README, how it works" style="margin-left:8px;font:500 11px/1 var(--mono);color:var(--dim);text-decoration:none;border:1px solid var(--line);border-radius:9px;padding:9px 10px">GitHub ↗</a>$1',
   'GitHub link');
-t = sub(t, /<script src="\/modules\/walios-backend\.js\?v=\d+"><\/script>[\s\S]*?<script src="walios-sync\.js\?v=1"><\/script>/,
+t = sub(t, /<script src="\/modules\/walios-backend\.js\?v=[\w-]+"><\/script>[\s\S]*?<script src="walios-sync\.js\?v=\d+"><\/script>/,
   `<script>
 // Site build: OS images and bundles come from the public package release (GitHub Releases
 // behind a Cloudflare Worker), never from this static host or from sandpie's server.
 self.WALIOS_PKG_BASE = ${JSON.stringify(args['pkg-base'])};
-self.WALIOS_NODE_BASE = new URL('walios-node-poc/', document.baseURI).pathname;
 </script>
 <script src="walios-backend.js?v=${wbV}"></script>`, 'backend + dropbox scripts');
 t = sub(t, '<script src="xterm-addon-fit.js"></script>\n<script>', `<script src="xterm-addon-fit.js"></script>
-<!-- Cross-origin isolation shim. The worker-per-process engine needs SharedArrayBuffer,
-     which browsers only expose on a cross-origin-isolated page. A static host (GitHub
-     Pages) sends no COOP/COEP headers, so register a service worker that adds them and
-     reload once. ?noisolation skips this. -->
 <script>
-if (!crossOriginIsolated && 'serviceWorker' in navigator && !/[?&]noisolation\\b/.test(location.search)) {
-  navigator.serviceWorker.register(self.WALIOS_SW || 'coi-sw.js').then((r) => {
-    if (sessionStorage.getItem('coi-reloaded')) return;           // one reload only
-    sessionStorage.setItem('coi-reloaded', '1');
-    if (r.active && !navigator.serviceWorker.controller) location.reload();
-    else navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
-  }).catch(() => {});
-}
-</script>
-<script>
-if (typeof SharedArrayBuffer !== 'function') {
+// The kernel's one engine is JSPI (WebAssembly.Suspending): no cross-origin isolation needed.
+if (typeof WebAssembly.Suspending !== 'function') {
   const el = document.getElementById('term');
   el.style.cssText = 'padding:24px;font:14px/1.6 "IBM Plex Mono",monospace;color:#b9c6cf';
-  el.textContent = ('serviceWorker' in navigator && !/[?&]noisolation\\b/.test(location.search))
-    ? 'walios: enabling cross-origin isolation (one-time reload)…'
-    : 'walios: this page needs cross-origin isolation (SharedArrayBuffer). Serve it with COOP/COEP headers (python3 coi.py) or let coi-sw.js add them.';
-  throw new Error('walios: no SharedArrayBuffer (not cross-origin isolated)');
+  el.textContent = 'walios: this browser has no JSPI (WebAssembly.Suspending). It needs Chromium 137+ (Chrome, Edge), Firefox, or Safari/iOS 27+.';
+  throw new Error('walios: no JSPI');
 }
 </script>
-<script>`, 'COI shim');
+<script>`, 'JSPI check');
 t = sub(t, /opfsWorker\.addEventListener\('message', \(ev\) => \{[\s\S]*?\ndocument\.addEventListener\('visibilitychange'[^\n]*\n/,
   `opfsWorker.addEventListener('message', (ev) => {
   const m = ev.data || {};
@@ -111,10 +94,10 @@ t = sub(t, /opfsWorker\.addEventListener\('message', \(ev\) => \{[\s\S]*?\ndocum
   if (m.t === 'opfs-changed' && m.rels) dropTombs(m.rels);
   else if (m.t === 'opfs-removed' && m.rels) addTombs(m.rels);
 });
-opfsWorker.postMessage({ t: 'sab', sab: opfsSab, dbxToken: null, dbxBeta: false });
+opfsWorker.postMessage({ t: 'sab', port: opfsCh.port2, dbxToken: null, dbxBeta: false }, [opfsCh.port2]);
 `, 'opfs/dropbox block');
-t = sub(t, /const wispSab = new SharedArrayBuffer\(([^;]+)\);[^\n]*\nconst wispWorker = new Worker\('wisp-worker\.js'\);\nconst RELAY_URL = [\s\S]*?wispWorker\.postMessage\(\{ t: 'sab', sab: wispSab, url: RELAY_URL \}\);\n/,
-  (_, size) => `// A static host (GitHub Pages) has no relay, so networking is opt-in: pass
+t = sub(t, /const wispCh = new MessageChannel\(\);\nconst wispWorker = new Worker\('wisp-worker\.js'\);\nconst RELAY_URL = [\s\S]*?wispWorker\.postMessage\(\{ t: 'sab', port: wispCh\.port2, url: RELAY_URL \}, \[wispCh\.port2\]\);\n/,
+  () => `// A static host (GitHub Pages) has no relay, so networking is opt-in: pass
 // ?wisp=wss://your-relay/wisp once (remembered in localStorage) or run relay/
 // wisp-standalone.mjs locally. Without one, sockets fail with ECONNREFUSED.
 const RELAY_URL = (() => {
@@ -122,10 +105,10 @@ const RELAY_URL = (() => {
   try { if (q !== null) { if (q) localStorage.setItem('walios-wisp', q); else localStorage.removeItem('walios-wisp'); } } catch (_) {}
   try { return q || localStorage.getItem('walios-wisp') || ''; } catch (_) { return q || ''; }
 })();
-const wispSab = RELAY_URL ? new SharedArrayBuffer(${size}) : null;
-if (wispSab) { const wispWorker = new Worker('wisp-worker.js'); wispWorker.postMessage({ t: 'sab', sab: wispSab, url: RELAY_URL }); }
+const wispCh = RELAY_URL ? new MessageChannel() : null;
+if (wispCh) { const wispWorker = new Worker('wisp-worker.js'); wispWorker.postMessage({ t: 'sab', port: wispCh.port2, url: RELAY_URL }, [wispCh.port2]); }
 `, 'wisp block');
-t = sub(t, "  worker.postMessage({ t: 'wisp-sab', sab: wispSab });", "  if (wispSab) worker.postMessage({ t: 'wisp-sab', sab: wispSab });", 'wisp-sab post');
+t = sub(t, "  worker.postMessage({ t: 'wisp-port', port: wispCh.port1 }, [wispCh.port1]);", "  if (wispCh) worker.postMessage({ t: 'wisp-port', port: wispCh.port1 }, [wispCh.port1]);", 'wisp-port post');
 t = sub(t, "WB.runMessage({ kind: 'terminal', base: './',", "WB.runMessage({ kind: 'terminal', base: './', fallback: false,", 'no server fallback');
 // The kernel's post() wraps pty output in \r\n, so production's /^\[host\]/ never matches and
 // the loader's debug lines ("[host] loaded ...") land on screen. Send them to the console.
@@ -144,8 +127,6 @@ write(path.join(B, 'terminal.html'), t);
 let idx = sub(t, '<title>walios — terminal</title>', `<title>walios — Linux userland as native WebAssembly</title>
 <meta name="description" content="A real Linux userland (busybox, CPython 3.14 + numpy, node 22, clang 22, git, ssh, X11 and ~1,300 Alpine packages) compiled to WebAssembly, run by a JavaScript syscall kernel in your browser tab. No emulator, no server.">
 <base href="browser/">`, 'index title');
-// the root page needs the ROOT service worker (scope /walios/), not browser/coi-sw.js
-idx = sub(idx, "self.WALIOS_PKG_BASE =", "self.WALIOS_SW = new URL('../coi-sw.js', document.baseURI).href;\nself.WALIOS_PKG_BASE =", 'index SW');
 write(path.join(ROOT, 'index.html'), idx);
 
 console.log(`site built: WORKER_V ${wbV}, packages from ${args['pkg-base']}`);

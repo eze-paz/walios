@@ -13,24 +13,25 @@
 <script>
 'use strict';
 const logEl = document.getElementById('log'), sumEl = document.getElementById('summary');
-const stdinSab = new SharedArrayBuffer(16 + 4096);
-const opfsSab = new SharedArrayBuffer(32 + (1 << 20));
 const opfsWorker = new Worker('opfs-worker.js');
-opfsWorker.postMessage({ t: 'sab', sab: opfsSab });
+let chSeq = 0;   // one OPFS bridge channel (a MessagePort) per run: the kernel takes message-port bridges only
 const MANIFEST = { 'busybox': 'busybox.wasm', 'sh': 'busybox.wasm', 'hush': 'busybox.wasm' };
 
 // one run = fresh wali-worker (like the real pages); resolves with captured output
 function run(argvLine, opts = {}) {
   return new Promise((resolve) => {
     const w = new Worker('wali-worker.js');
+    const ch = ++chSeq, mc = new MessageChannel();
+    opfsWorker.postMessage({ t: 'sab', port: mc.port2, ch }, [mc.port2]);
     let out = '';
-    const timer = setTimeout(() => { w.terminate(); resolve({ out, code: -1, timeout: true }); }, 20000);
+    const done = () => { w.terminate(); opfsWorker.postMessage({ t: 'detach', ch }); };
+    const timer = setTimeout(() => { done(); resolve({ out, code: -1, timeout: true }); }, 20000);
     w.onmessage = (ev) => {
       const m = ev.data;
       if (m.t === 'out') out += m.s;
-      else if (m.t === 'exit') { clearTimeout(timer); w.terminate(); resolve({ out, code: m.code }); }
+      else if (m.t === 'exit') { clearTimeout(timer); done(); resolve({ out, code: m.code }); }
     };
-    w.postMessage({ t: 'opfs-sab', sab: opfsSab });
+    w.postMessage({ t: 'opfs-port', port: mc.port1 }, [mc.port1]);
     w.postMessage({ t: 'run', wasm: 'busybox.wasm', manifest: MANIFEST,
       argv: ['busybox', 'hush', '-c', argvLine], opfs: '/files', ...opts });
   });

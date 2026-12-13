@@ -576,11 +576,8 @@ function bzSweep() {
     if (d && 'value' in d) bzOut(f);
   }
 }
-// Split out of loadTar so a bundle that arrived by another route can be installed too. (The
-// guest is parked in Atomics.wait ON THIS THREAD, so this thread can no longer run its own
-// message handler and the fetch half can never happen here -- the host does fetch+gunzip on
-// its thread and hands the plain tar bytes over a SAB; the guest parses them with this,
-// rather than a second copy of the parser.
+// Split out of loadTar so a bundle that arrived by another route (the host's 'mount-tar', plain
+// tar bytes it fetched and gunzipped) is installed by the same parser.
 function installTar(buf, prefix, onPath, back, rec, view) {
   // ustar, plus the long-path forms GNU tar and pax writers use for paths over 100 bytes:
   // GNU 'L'/'K' (the next entry's name / link target in this entry's data) and pax 'x'
@@ -728,7 +725,7 @@ function vmSnapshot(roots, max) {
 // handle. We fault a directory's LISTING in on first touch of any path under
 // it, and open a per-file handle only when the file is actually read/written â€”
 // so mount cost is O(1) and untouched files hold no exclusive locks. ----
-let opfsMount = null, opfsBr = null, opfsDead = false;   // opfsDead: the bridge never answered; every op is EIO
+let opfsMount = null, opfsBr = null;
 const opfsListWarned = new Set();   // directories whose failed listing was already reported (a failure is retried, the warning is not)
 // dir -> when its OPFS listing was last merged into the VFS. A listing used to be taken
 // ONCE per kernel lifetime, and a kernel lives across runs (the tool reuses it) or for a
@@ -774,9 +771,9 @@ function protectedDelete(S, p) {
   return true;
 }
 const OFS = { READDIR: 1, OPEN: 2, READ: 3, WRITE: 4, TRUNC: 5, CLOSE: 6, UNLINK: 7, MKDIR: 8, RMDIR: 9, RENAME: 10, RELEASE: 11, SETMODE: 12, FSYNC: 13, SYMLINK: 14, RENAMEDIR: 15, STAT: 16, LOCK: 17, UNLOCK: 18, SETMTIME: 19, LINK: 20, SETOWNER: 21, APPEND: 22 };
-// ---- bridges without SharedArrayBuffer (in-process engine) ----
-// The OPFS and WISP workers answer over a MessagePort here (sandpie-worker.js wires
-// one when the page has no SAB; the 'opfs-port' / 'wisp-port' messages). The VFS and
+// ---- bridges: MessagePorts ----
+// The OPFS and WISP workers answer over a MessagePort (the host wires one of each: the
+// 'opfs-port' / 'wisp-port' messages). The VFS and
 // socket code that calls br.call() is synchronous and cannot wait for a message, so a
 // call whose answer is not in hand throws NeedAsync carrying the request's promise. The
 // Suspending import that is running the syscall (see _makeInProcImports) awaits it --
@@ -3962,7 +3959,7 @@ function compileGuest(key, bytes) {
   const b = walifyModule(stripDebug(bytes));
   // every process runs on this thread: the loop-checked copy;
   // the worker engine the module as built
-  modCache.set(key, new WebAssembly.Module((INPROC && irqSafe(b)) || b));
+  modCache.set(key, new WebAssembly.Module(irqSafe(b) || b));
   modBytes.set(key, b.length || b.byteLength || 0);
   modTouch(key);
   modSigs.set(key, parseImportSigs(b));
@@ -3995,7 +3992,6 @@ const inflight = new Set();   // live child task promises
 // syscalls (Process.runInProc). The SharedArrayBuffer worker engine and the hybrid that mixed
 // the two live on branch proto/sab-engine.
 const INPROC_AVAILABLE = typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
-const INPROC = true;   // kept for the code that reads it
 const engStats = { thrCoop: 0 };   // kstats: threads started (taking turns)
 // A module's import/export lists and ABI note, read once per module: WebAssembly.Module.imports()
 // builds a fresh array of a few hundred objects per call, and every process start asked 3 times
