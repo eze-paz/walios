@@ -290,7 +290,9 @@ function boot(libDir, opts = {}) {
     let fn;
     try {
       // eslint-disable-next-line no-new-func
-      fn = new Function('exports', 'require', 'module', 'process', 'internalBinding', 'primordials', src);
+      // named node:<id> as in node, so stack traces read "(node:https:..)" -- agent-base (npm's
+      // HTTP agent) decides http vs https by looking for exactly that frame in new Error().stack
+      fn = new Function('exports', 'require', 'module', 'process', 'internalBinding', 'primordials', src + '\n//# sourceURL=node:' + id);
     } catch (e) {
       throw new Error('compile failed for ' + id + ': ' + e.message);
     }

@@ -148,6 +148,20 @@ function main(rt, sys, arena, trace) {
   // The realm user code sees. In the worker this IS the global scope; here we
   // hand it to compileFunctionForCJSLoader as shadowed parameters.
   rt.realm.console = console;
+  // import() inside a CJS module (bindings.js compileFunctionForCJSLoader rewrites the calls)
+  rt.realm.dynImport = (filename, spec) => {
+    const h = makeEsmHostOnce(rt, trace);
+    if (!h) return Promise.reject(new Error('import() is not available: the ESM loader failed to start'));
+    // Held on the loop's pending count: the import finishes on browser tasks (blob module
+    // loads) that node's loop does not see, and a process whose only work was an import in
+    // flight was retired as idle -- npm then exited 1, silently, about one start in four.
+    const pend = rt.pending || (rt.realm && rt.realm.pending);
+    if (pend) pend.n++;
+    let done = false;
+    const release = () => { if (!done && pend) { done = true; pend.n--; } };
+    try { return h.dynamicImport(String(spec), filename).finally(release); }
+    catch (e) { release(); return Promise.reject(e); }
+  };
   // In the worker realm.global IS globalThis (process-setup.js): its process/console/Buffer
   // are defined below, non-enumerable as in node. Plain assignment here made them
   // enumerable, and test/common's leaked-globals check failed every test on them.

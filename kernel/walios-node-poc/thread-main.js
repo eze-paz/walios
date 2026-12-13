@@ -79,6 +79,19 @@ function threadMain(rt, setup) {
 
   let esmHost;
   const getEsm = () => (esmHost !== undefined ? esmHost : (esmHost = require('./node-main.js').makeEsmHostOnce(rt)));
+  if (rt.realm) rt.realm.dynImport = (filename, spec) => {
+    const h = getEsm();
+    if (!h) return Promise.reject(new Error('import() is not available: the ESM loader failed to start'));
+    // Held on the loop's pending count: the import finishes on browser tasks (blob module
+    // loads) that node's loop does not see, and a process whose only work was an import in
+    // flight was retired as idle -- npm then exited 1, silently, about one start in four.
+    const pend = rt.pending || (rt.realm && rt.realm.pending);
+    if (pend) pend.n++;
+    let done = false;
+    const release = () => { if (!done && pend) { done = true; pend.n--; } };
+    try { return h.dynamicImport(String(spec), filename).finally(release); }
+    catch (e) { release(); return Promise.reject(e); }
+  };
   const fsR = () => R('fs');
 
   function run(message) {

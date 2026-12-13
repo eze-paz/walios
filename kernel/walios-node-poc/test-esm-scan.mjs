@@ -9,13 +9,28 @@ const { scanSpecifiers } = require('./esm.js');
 let pass = 0, fail = 0;
 const NL = String.fromCharCode(10);
 function t(name, src, expected) {
-  const got = scanSpecifiers(src).map((s) => s.value);
+  // specifiers only: import.meta and import( call sites are recorded too, for the compilers
+  const got = scanSpecifiers(src).filter((s) => !s.meta && !s.call).map((s) => s.value);
   const ok = JSON.stringify(got) === JSON.stringify(expected);
   if (ok) { pass++; console.log('  + ' + name); }
   else { fail++; console.log('  - ' + name + NL + '      got ' + JSON.stringify(got) + ' want ' + JSON.stringify(expected)); }
 }
 
 console.log(NL + '=== ESM specifier scanner ===' + NL);
+
+// import( call sites (CJS rewrites them to node's resolver): where they are, not what they load
+function c(name, src, expected) {
+  const got = scanSpecifiers(src).filter((s) => s.call).map((s) => src.slice(s.start, s.end));
+  const ok = JSON.stringify(got) === JSON.stringify(expected);
+  if (ok) { pass++; console.log('  + ' + name); }
+  else { fail++; console.log('  - ' + name + NL + '      got ' + JSON.stringify(got) + ' want ' + JSON.stringify(expected)); }
+}
+c('import( call', 'const m = await import("x");', ['import(']);
+c('import ( with spaces, non-literal argument', 'import (name).then(f);', ['import (']);
+c('two calls (Promise.all)', 'await Promise.all([import("a"), import(b)]);', ['import(', 'import(']);
+c('not a call: import.meta, import x from, obj.import(', 'import a from "x"; f(import.meta.url); o.import("y");', []);
+c('not a call: in a string or a comment', 'const s = "import(x)"; // import(y)' + NL + '/* import(z) */', []);
+c('not a call: importScripts(', 'importScripts("a.js");', []);
 
 t('default import', 'import a from "x";', ['x']);
 t('named import', 'import { a, b } from "x";', ['x']);
@@ -55,7 +70,7 @@ t('import.meta.url', 'const u = import.meta.url;' + NL + 'import a from "x";', [
 }
 {
   const src = 'const m = await import("x");';
-  const s = scanSpecifiers(src)[0];
+  const s = scanSpecifiers(src).find((e) => !e.call);
   if (s && s.dynamic) { pass++; console.log('  + dynamic import flagged as dynamic'); }
   else { fail++; console.log('  - dynamic flag missing'); }
 }

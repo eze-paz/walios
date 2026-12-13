@@ -107,6 +107,10 @@ function scanSpecifiers(src) {
       // node's import.meta for this module -- the blob URL it really runs from is not node's url
       if (w === 'import' && prevSig !== '.') {
         let k = j; while (k < n && /\s/.test(src[k])) k++;
+        // import( ... ) -- a dynamic import CALL, whatever its argument. Recorded so CJS source
+        // (a new Function, which would resolve against the worker's URL) can route it to our
+        // resolver: { start: the keyword, end: just past the paren }.
+        if (src[k] === '(') out.push({ start: i, end: k + 1, call: true });
         if (src[k] === '.') {
           k++; while (k < n && /\s/.test(src[k])) k++;
           if (src.startsWith('meta', k) && !isIdChar(src[k + 4] || '')) {
@@ -195,6 +199,7 @@ function makeEsm(deps) {
       let last = 0;
       let usesMeta = false;
       for (const s of specs) {
+        if (s.call) continue;        // import( itself: only CJS rewrites it (its literal is below)
         out += src.slice(last, s.start);
         if (s.meta) { out += '__waliosImportMeta'; last = s.end; usesMeta = true; continue; }
         let url;

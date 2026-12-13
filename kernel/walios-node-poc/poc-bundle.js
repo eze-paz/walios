@@ -4073,6 +4073,10 @@ function scanSpecifiers(src) {
       // node's import.meta for this module -- the blob URL it really runs from is not node's url
       if (w === 'import' && prevSig !== '.') {
         let k = j; while (k < n && /\s/.test(src[k])) k++;
+        // import( ... ) -- a dynamic import CALL, whatever its argument. Recorded so CJS source
+        // (a new Function, which would resolve against the worker's URL) can route it to our
+        // resolver: { start: the keyword, end: just past the paren }.
+        if (src[k] === '(') out.push({ start: i, end: k + 1, call: true });
         if (src[k] === '.') {
           k++; while (k < n && /\s/.test(src[k])) k++;
           if (src.startsWith('meta', k) && !isIdChar(src[k + 4] || '')) {
@@ -4161,6 +4165,7 @@ function makeEsm(deps) {
       let last = 0;
       let usesMeta = false;
       for (const s of specs) {
+        if (s.call) continue;        // import( itself: only CJS rewrites it (its literal is below)
         out += src.slice(last, s.start);
         if (s.meta) { out += '__waliosImportMeta'; last = s.end; usesMeta = true; continue; }
         let url;
@@ -5391,22 +5396,48 @@ function makeBindings(vfs, trace, realm) {
         vfs.close(fd);
         return b;
       };
-      // Walk up for the nearest package.json, as node's resolver does.
+      // node hands the ESM-side calls a file: URL (getPackageScopeConfig(`${resolved}`)), the
+      // CJS-side ones a path. Walking up a URL by "strip the last /segment" ended at "file:",
+      // which has no slash left, and looped forever: every package "imports" map (#name,
+      // chalk's #ansi-styles) hung the process.
+      const toPath = (p2) => {
+        p2 = String(p2);
+        if (p2.startsWith('file:')) { try { return decodeURIComponent(new URL(p2).pathname); } catch (_) {} }
+        return p2;
+      };
+      const up = (d) => d.replace(/\/[^/]*$/, '');
+      // Walk up for the nearest package.json, as node's resolver does. The 6th element is its
+      // path (node's pjsonPath: exports/imports targets resolve against it).
       const nearest = (start) => {
-        let dir = String(start).replace(/\/[^/]*$/, '');
+        let dir = up(toPath(start));
         for (;;) {
-          const cand = (dir || '') + '/package.json';
+          const cand = dir + '/package.json';
           const r = readPkg(cand);
-          if (r) return { cfg: r, path: cand };
-          if (!dir || dir === '/') return null;
-          dir = dir.replace(/\/[^/]*$/, '');
+          if (r) { r[5] = cand; return { cfg: r, path: cand }; }
+          const next = up(dir);
+          if (!dir || next === dir) return null;
+          dir = next;
         }
       };
       return {
         readPackageJSON: (jsonPath) => readPkg(jsonPath),
         getNearestParentPackageJSON: (p2) => { const n = nearest(p2); return n ? n.cfg : undefined; },
         getNearestParentPackageJSONType: (p2) => { const n = nearest(p2); return n ? [n.cfg[2], n.path] : undefined; },
-        getPackageScopeConfig: (p2) => { const n = nearest(p2); return n ? n.cfg : undefined; },
+        // node's C++: stop at a node_modules boundary; not found -> the path of the last
+        // package.json it looked for (a string), which the caller reports as exists: false.
+        getPackageScopeConfig: (u) => {
+          let dir = up(toPath(u));
+          for (;;) {
+            const cand = dir + '/package.json';
+            if (cand.endsWith('/node_modules/package.json')) return cand;
+            const r = readPkg(cand);
+            if (r) { r[5] = cand; return r; }
+            const next = up(dir);
+            if (!dir || next === dir) return cand;
+            dir = next;
+          }
+        },
+        getPackageType: (u) => { const n = nearest(toPath(u)); return n && n.cfg[2] !== 'none' ? n.cfg[2] : undefined; },
         getPackageJSONScripts: () => undefined,
         getRepresentativeMainPath: () => undefined,
         flushCompileCache: () => {}, setCompileCacheDir: () => {},
@@ -5573,6 +5604,22 @@ function makeBindings(vfs, trace, realm) {
           const nl = content.indexOf(String.fromCharCode(10));
           content = nl < 0 ? '' : content.slice(nl);
         }
+        // import() inside CJS. The module body is a new Function, so V8 would resolve the
+        // specifier against the WORKER's URL ("Failed to resolve module specifier 'chalk'":
+        // npm dies on it at startup). Each call becomes __waliosDynImport(<this file>, ...),
+        // node's resolution for this module. If the rewrite does not parse (a scanner miss),
+        // the original source is compiled instead -- no worse than before.
+        const original = content;
+        if (realm.dynImport && /\bimport\s*\(/.test(content)) {
+          const fileLit = JSON.stringify(String(filename));
+          let out = '', last = 0;
+          for (const s of require('./esm.js').scanSpecifiers(content)) {
+            if (!s.call) continue;
+            out += content.slice(last, s.start) + '__waliosDynImport(' + fileLit + ', ';
+            last = s.end;
+          }
+          if (last) content = out + content.slice(last);
+        }
         // Shadowing as PARAMETERS is not quite what node does: node has these as
         // real globals, which a module-level `const process = ...` may legally
         // shadow. As parameters that same declaration is a redeclaration, and
@@ -5581,7 +5628,7 @@ function makeBindings(vfs, trace, realm) {
         // global and retry -- the module then sees its own binding, as under node.
         const GLOBALS = ['process', 'Buffer', 'console', 'setTimeout', 'setInterval', 'setImmediate',
                          'clearTimeout', 'clearInterval', 'globalThis', 'global'];
-        const CJS = ['require', 'module', 'exports', '__filename', '__dirname'];
+        const CJS = ['require', 'module', 'exports', '__filename', '__dirname', '__waliosDynImport'];
         const valueOf = (n) => (n === 'globalThis' || n === 'global' ? realm.global : realm[n]);
         const gnames = GLOBALS.slice();
         let inner;
@@ -5593,13 +5640,14 @@ function makeBindings(vfs, trace, realm) {
             const m = (e instanceof SyntaxError)
               ? /Identifier '([^']+)' has already been declared/.exec(e.message || '') : null;
             const i = m ? gnames.indexOf(m[1]) : -1;
+            if (i < 0 && content !== original) { content = original; continue; }   // the import() rewrite broke it
             if (i < 0) throw e;                     // a real syntax error in the module
             gnames.splice(i, 1);
           }
         }
         const gvals = gnames.map(valueOf);
         function wrapper(exports, require, module, __filename, __dirname) {
-          return inner.call(this, ...gvals, require, module, exports, __filename, __dirname);
+          return inner.call(this, ...gvals, require, module, exports, __filename, __dirname, realm.dynImport);
         }
         return { __proto__: null, function: wrapper, sourceMapURL: undefined, sourceURL: filename, canParseAsESM: false };
       },
@@ -5744,6 +5792,46 @@ function makeBindings(vfs, trace, realm) {
       return { JSStream };
     })(),
     os: { getHostname: () => 'walios', getOSInformation: () => ['Linux', 'walios', '6.0.0-wasm'], getCPUs: () => [], getFreeMem: () => 2 ** 30, getTotalMem: () => 2 ** 31, getUptime: () => performance.now() / 1000, getLoadAvg: (a) => { a[0] = a[1] = a[2] = 0; }, getInterfaceAddresses: () => [], getHomeDirectory: () => '/root', getUserInfo: () => ({ uid: 0, gid: 0, username: 'root', homedir: '/root', shell: '/bin/sh' }), setPriority: () => 0, getPriority: () => 0, getAvailableParallelism: () => 4, isBigEndian: false },
+    // v8.getHeapStatistics() & co. (npm calls it at startup). Same buffer layout as node's
+    // C++ (node_v8.cc); the numbers are the page's own heap where Chromium reports it
+    // (performance.memory), otherwise fixed plausible values.
+    v8: (() => {
+      const heapStatisticsBuffer = new Float64Array(14);
+      const heapSpaceStatisticsBuffer = new Float64Array(4);
+      const heapCodeStatisticsBuffer = new Float64Array(4);
+      const mem = () => {
+        const m = (typeof performance !== 'undefined' && performance.memory) || null;
+        const limit = (m && m.jsHeapSizeLimit) || 2 ** 32;
+        const total = (m && m.totalJSHeapSize) || 64 * 2 ** 20;
+        const used = (m && m.usedJSHeapSize) || 32 * 2 ** 20;
+        return { limit, total, used };
+      };
+      return {
+        cachedDataVersionTag: () => 0x2a2a2a2a,
+        setFlagsFromString: () => {},
+        setHeapSnapshotNearHeapLimit: () => {},
+        isStringOneByteRepresentation: (str) => !/[^\u0000-\u00ff]/.test(String(str)),
+        updateHeapStatisticsBuffer: () => {
+          const { limit, total, used } = mem(), b = heapStatisticsBuffer;
+          b.fill(0);
+          b[0] = total; b[2] = total; b[3] = Math.max(0, limit - used); b[4] = used; b[5] = limit;
+          b[6] = 8192; b[7] = 8192; b[9] = 1;
+        },
+        updateHeapSpaceStatisticsBuffer: () => { heapSpaceStatisticsBuffer.fill(0); },
+        updateHeapCodeStatisticsBuffer: () => { heapCodeStatisticsBuffer.fill(0); },
+        getCppHeapStatistics: () => ({ committed_size_bytes: 0, resident_size_bytes: 0, used_size_bytes: 0, space_statistics: [], type_names: [], detail_level: 'brief' }),
+        detailLevel: { DETAILED: 'detailed', BRIEF: 'brief' },
+        GCProfiler: class GCProfiler { start() {} stop() { return undefined; } },
+        kTotalHeapSizeIndex: 0, kTotalHeapSizeExecutableIndex: 1, kTotalPhysicalSizeIndex: 2, kTotalAvailableSize: 3,
+        kUsedHeapSizeIndex: 4, kHeapSizeLimitIndex: 5, kMallocedMemoryIndex: 6, kPeakMallocedMemoryIndex: 7,
+        kDoesZapGarbageIndex: 8, kNumberOfNativeContextsIndex: 9, kNumberOfDetachedContextsIndex: 10,
+        kTotalGlobalHandlesSizeIndex: 11, kUsedGlobalHandlesSizeIndex: 12, kExternalMemoryIndex: 13,
+        kHeapSpaces: [],
+        kSpaceSizeIndex: 0, kSpaceUsedSizeIndex: 1, kSpaceAvailableSizeIndex: 2, kPhysicalSpaceSizeIndex: 3,
+        kCodeAndMetadataSizeIndex: 0, kBytecodeAndMetadataSizeIndex: 1, kExternalScriptSourceSizeIndex: 2, kCPUProfilerMetaDataSizeIndex: 3,
+        heapStatisticsBuffer, heapSpaceStatisticsBuffer, heapCodeStatisticsBuffer,
+      };
+    })(),
   };
 
   const stub = (name) => new Proxy({}, {
@@ -6106,7 +6194,9 @@ function boot(libDir, opts = {}) {
     let fn;
     try {
       // eslint-disable-next-line no-new-func
-      fn = new Function('exports', 'require', 'module', 'process', 'internalBinding', 'primordials', src);
+      // named node:<id> as in node, so stack traces read "(node:https:..)" -- agent-base (npm's
+      // HTTP agent) decides http vs https by looking for exactly that frame in new Error().stack
+      fn = new Function('exports', 'require', 'module', 'process', 'internalBinding', 'primordials', src + '\n//# sourceURL=node:' + id);
     } catch (e) {
       throw new Error('compile failed for ' + id + ': ' + e.message);
     }
@@ -8348,6 +8438,19 @@ function threadMain(rt, setup) {
 
   let esmHost;
   const getEsm = () => (esmHost !== undefined ? esmHost : (esmHost = require('./node-main.js').makeEsmHostOnce(rt)));
+  if (rt.realm) rt.realm.dynImport = (filename, spec) => {
+    const h = getEsm();
+    if (!h) return Promise.reject(new Error('import() is not available: the ESM loader failed to start'));
+    // Held on the loop's pending count: the import finishes on browser tasks (blob module
+    // loads) that node's loop does not see, and a process whose only work was an import in
+    // flight was retired as idle -- npm then exited 1, silently, about one start in four.
+    const pend = rt.pending || (rt.realm && rt.realm.pending);
+    if (pend) pend.n++;
+    let done = false;
+    const release = () => { if (!done && pend) { done = true; pend.n--; } };
+    try { return h.dynamicImport(String(spec), filename).finally(release); }
+    catch (e) { release(); return Promise.reject(e); }
+  };
   const fsR = () => R('fs');
 
   function run(message) {
@@ -14165,6 +14268,20 @@ function main(rt, sys, arena, trace) {
   // The realm user code sees. In the worker this IS the global scope; here we
   // hand it to compileFunctionForCJSLoader as shadowed parameters.
   rt.realm.console = console;
+  // import() inside a CJS module (bindings.js compileFunctionForCJSLoader rewrites the calls)
+  rt.realm.dynImport = (filename, spec) => {
+    const h = makeEsmHostOnce(rt, trace);
+    if (!h) return Promise.reject(new Error('import() is not available: the ESM loader failed to start'));
+    // Held on the loop's pending count: the import finishes on browser tasks (blob module
+    // loads) that node's loop does not see, and a process whose only work was an import in
+    // flight was retired as idle -- npm then exited 1, silently, about one start in four.
+    const pend = rt.pending || (rt.realm && rt.realm.pending);
+    if (pend) pend.n++;
+    let done = false;
+    const release = () => { if (!done && pend) { done = true; pend.n--; } };
+    try { return h.dynamicImport(String(spec), filename).finally(release); }
+    catch (e) { release(); return Promise.reject(e); }
+  };
   // In the worker realm.global IS globalThis (process-setup.js): its process/console/Buffer
   // are defined below, non-enumerable as in node. Plain assignment here made them
   // enumerable, and test/common's leaked-globals check failed every test on them.

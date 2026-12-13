@@ -1,0 +1,45 @@
+#!/bin/sh
+# npm -- the real npm, running on walios node. npm is pure JavaScript, so nothing is built:
+# the first call fetches the official npm tarball from the registry, checks its sha512
+# against the pin below, unpacks it into /usr/lib/node_modules/npm and hands over. Later
+# calls in the same kernel go straight to it. Also installed as npx (same file, picked by
+# the name it was called by).
+#
+# Pinned to the npm line node 22 ships with (10.9.x). To move it: take version, tarball and
+# integrity from https://registry.npmjs.org/npm and convert the base64 sha512 to hex.
+NPM_VERSION=10.9.11
+NPM_SHA512=3da90f8750d59cdb9ac567a167d74341cbc1026a49abb9271e20d62864b14f9f15d757035426732e1d8dfa98cc51a4f668a6e3cdfa5b82d73c31731e80dec88c
+NPM_URL="https://registry.npmjs.org/npm/-/npm-$NPM_VERSION.tgz"
+NPM_HOME=/usr/lib/node_modules/npm
+
+if [ ! -f "$NPM_HOME/bin/npm-cli.js" ] || [ "$(cat "$NPM_HOME/.walios-version" 2>/dev/null)" != "$NPM_VERSION" ]; then
+  echo "npm: first use in this Linux, fetching npm $NPM_VERSION..." >&2
+  tmp="/tmp/.npm-install.$$"
+  rm -rf "$tmp" && mkdir -p "$tmp" || exit 1
+  if ! curl -fsSL -o "$tmp/npm.tgz" "$NPM_URL"; then
+    echo "npm: could not download $NPM_URL" >&2; rm -rf "$tmp"; exit 1
+  fi
+  got=$(sha512sum "$tmp/npm.tgz" | cut -d' ' -f1)
+  if [ "$got" != "$NPM_SHA512" ]; then
+    echo "npm: $NPM_URL does not match its pinned sha512 (got $got), not installing it" >&2
+    rm -rf "$tmp"; exit 1
+  fi
+  if ! tar xzf "$tmp/npm.tgz" -C "$tmp"; then
+    echo "npm: could not unpack npm-$NPM_VERSION.tgz" >&2; rm -rf "$tmp"; exit 1
+  fi
+  echo "$NPM_VERSION" > "$tmp/package/.walios-version"
+  # Unpacked aside and moved in at the end, so a second npm started meanwhile never runs a
+  # half-written copy.
+  mkdir -p /usr/lib/node_modules
+  rm -rf "$NPM_HOME.old"; [ -e "$NPM_HOME" ] && mv "$NPM_HOME" "$NPM_HOME.old"
+  mv "$tmp/package" "$NPM_HOME" || { echo "npm: could not install into $NPM_HOME" >&2; rm -rf "$tmp"; exit 1; }
+  rm -rf "$tmp" "$NPM_HOME.old"
+fi
+
+# No update check: the pinned npm is the one that matches this node, and the notice would
+# only tell people to install an npm that needs a newer node.
+export NPM_CONFIG_UPDATE_NOTIFIER="${NPM_CONFIG_UPDATE_NOTIFIER:-false}"
+case "${0##*/}" in
+  npx) exec node "$NPM_HOME/bin/npx-cli.js" "$@" ;;
+  *)   exec node "$NPM_HOME/bin/npm-cli.js" "$@" ;;
+esac
