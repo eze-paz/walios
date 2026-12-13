@@ -1,5 +1,5 @@
 # pjdfstest on real Linux (tmpfs, and libfuse passthrough over it): the reference walios'
-# results are compared with (sandpie tests/walios/e2e-pjdfstest.mjs). Published as release
+# results are compared with (farm/e2e/pjdfstest.mjs --linux). Published as release
 # pjdfstest-linux-N (linux-ram.txt, linux-fuse.txt, summary.txt).
 # Trigger: push of farm/fuse-walios/linux-ref.sh or this file on branch walios-fuse.
 name: pjdfstest-linux
