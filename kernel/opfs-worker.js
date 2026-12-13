@@ -1334,7 +1334,7 @@ async function serve(C, op) {
 // no SAB window here). Only the ops that answer with bytes send any back.
 function servePort(C, port) {
   const CTL = new Int32Array(8);
-  let chain = Promise.resolve();
+  let chain = Promise.resolve(), scratch = null;
   C.port = port;
   port.onmessage = (ev) => {
     const m = ev.data; if (!m || m.t !== 'call') return;
@@ -1342,7 +1342,13 @@ function servePort(C, port) {
       if (C.closed) return;
       const inb = m.bytes ? new Uint8Array(m.bytes) : null;
       C.ctl = CTL; CTL.fill(0);
-      C.data = new Uint8Array(Math.max(1 << 20, inb ? inb.length : 0, m.op === OP.READ ? (m.a2 | 0) : 0));
+      // One scratch buffer per channel, grown when a request needs more: a fresh 1 MB per
+      // message was ~48 GB of garbage over a git clone (41k reads + 6k writes, 2026-12-13) and
+      // 9.5 s of GC on this thread. Requests run one at a time (chain), a stalled one poisons the
+      // channel until it settles (serve), and the reply is a slice: nothing outlives the request.
+      const need = Math.max(inb ? inb.length : 0, m.op === OP.READ ? (m.a2 | 0) : 0, 1 << 16);
+      if (!scratch || scratch.length < need) scratch = new Uint8Array(Math.max(need, 1 << 20));
+      C.data = scratch;
       if (inb) C.data.set(inb, 0);
       CTL[2] = m.op; CTL[3] = m.a0 | 0; CTL[4] = m.a1 | 0; CTL[5] = m.a2 | 0; CTL[7] = m.a1h | 0;
       try { await serve(C, m.op); } catch (e) { try { finishNow(C, EIO, 0); } catch (_) {} }

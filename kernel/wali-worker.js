@@ -2363,7 +2363,87 @@ function portBridge(port, name, fireAndForget, probes) {
     port.postMessage({ t: 'call', id, op, a0: a0 | 0, a1: a1 | 0, a1h: hi32(a1), a2: a2 | 0, bytes: copy ? copy.buffer : null }, copy ? [copy.buffer] : []);
   });
   const unpack = (m) => ({ res: m.res | 0, aux: m.aux | 0, auxh: m.auxh | 0, data: m.data ? new Uint8Array(m.data) : EMPTY_U8 });
+  // OPFS read-ahead (this bridge only: the SAB engine's reads are a synchronous wait, cheap).
+  // Here every READ is a message round trip plus a restart of the syscall, and git reads its
+  // pack and index files a few KB at a time: a clone made ~41,000 of them (2026-12-13). A miss
+  // asks for RA_BYTES and later reads inside that range are answered at once. Invalidation is
+  // here too, where every change passes (wbWrap flushes held writes before any call): a
+  // WRITE/APPEND/TRUNC drops the cache of every handle open on that path, CLOSE drops its
+  // handle's, any tree change (rename, unlink, link...) drops all. Changes made by another
+  // kernel or tab are seen within RA_MS -- the bridge's own read snapshots are SNAP_MS (1 s) old.
+  const RA_BYTES = 256 << 10, RA_MS = 1000, RA_MAX = 32;
+  const ra = new Map();       // handle id -> { pos, len, data, aux, auxh, at, eof }
+  const relOf = new Map();    // handle id -> path it was opened on (from OPEN)
+  const raDrop = (id) => { const rel = relOf.get(id); if (rel === undefined) { ra.delete(id); return; } for (const [h, r] of relOf) if (r === rel) ra.delete(h); };
+  const raKeep = (op) => op === OFS.READ || op === OFS.STAT || op === OFS.READDIR || op === OFS.OPEN || op === OFS.FSYNC || op === OFS.LOCK || op === OFS.UNLOCK || op === OFS.SETMODE || op === OFS.SETOWNER || op === OFS.SETMTIME;
+  const raCall = (a0, a1, a2) => {
+    const c = ra.get(a0);
+    if (c && Date.now() - c.at < RA_MS && a1 >= c.pos && a1 <= c.pos + c.len && (a1 + a2 <= c.pos + c.len || c.eof)) {
+      const off = a1 - c.pos, k = Math.min(a2, c.len - off);
+      return { res: k, aux: c.aux, auxh: c.auxh, data: c.data.subarray(off, off + k) };
+    }
+    const big = Math.min(Math.max(a2, RA_BYTES), 1 << 30);
+    const r = blocking(OFS.READ, a0, a1, big, null);   // throws NeedAsync until the answer is in; the restart lands here again
+    if (r.res <= 0) return r;
+    const size = auxBig(r);
+    ra.delete(a0); ra.set(a0, { pos: a1, len: r.res, data: r.data, aux: r.aux, auxh: r.auxh, at: Date.now(), eof: size > 0 && a1 + r.res >= size - 1 });
+    if (ra.size > RA_MAX) ra.delete(ra.keys().next().value);
+    const k = Math.min(a2, r.res);
+    return { res: k, aux: r.aux, auxh: r.auxh, data: r.data.subarray(0, k) };
+  };
+  const blocking = (op, a0, a1, a2, bytes) => {
+    const key = bridgeKey(name, op, a0, a1, a2, bytes);
+    const hit = bridgeCache.get(key);
+    if (hit) {
+      bridgeCache.delete(key);
+      if (probes) for (const pk of probed.keys()) if (pk.startsWith(name + '|') && pk.split('|')[2] === String(a0 | 0)) probed.delete(pk);
+      return hit;
+    }
+    throw new NeedAsync(send(op, a0, a1, a2, bytes).then((m) => {
+      if (name === 'opfs' && op === OFS.OPEN && (m.res | 0) > 0 && bytes) { try { relOf.set(m.res | 0, td.decode(bytes).split('\0')[0]); } catch (_) {} }
+      bridgeCache.set(key, { ...unpack(m), at: Date.now() });
+    }));
+  };
+  // Socket receive buffer (this bridge only). git reads a pack as pkt-lines -- a 4-byte length,
+  // then up to 64 KB -- so a clone made ~46,000 socket reads, each a round trip plus a restart
+  // of the syscall, while index-pack held the thread between them: a clone took 149 s here
+  // against 53 s on the SAB engine, though the download alone (wget) and index-pack alone were
+  // as fast here as there (2026-12-13). A receive now asks for at least RX_BYTES and the reply
+  // lands in this per-socket buffer, not in bridgeCache: later reads (and the restarted one) are
+  // answered from it at once, and a reply whose syscall went another way is never dropped.
+  // POLL reports readable while it holds bytes or the end; CLOSE drops it.
+  const RX_BYTES = 256 << 10;
+  const rx = new Map();       // socket id -> { q: [Uint8Array], n, eof, err, wait: Promise|null }
+  const rxOf = (id) => { let s = rx.get(id); if (!s) rx.set(id, s = { q: [], n: 0, eof: false, err: 0, wait: null }); return s; };
+  const rxTake = (s, n) => {
+    const k = Math.min(n, s.n), out = new Uint8Array(k); let o = 0;
+    while (o < k) { const c = s.q[0], t = Math.min(c.length, k - o); out.set(c.subarray(0, t), o); o += t; if (t === c.length) s.q.shift(); else s.q[0] = c.subarray(t); }
+    s.n -= k; return { res: k, aux: 0, data: out };
+  };
+  const rxCall = (id, n) => {
+    const s = rxOf(id);
+    if (s.n) return rxTake(s, n);
+    if (s.err) { const e = s.err; s.err = 0; return { res: e, aux: 0, data: EMPTY_U8 }; }
+    if (s.eof) return { res: 0, aux: 0, data: EMPTY_U8 };
+    if (!s.wait) s.wait = send(3, id, Math.max(n | 0, RX_BYTES), 0, null).then((m) => {
+      s.wait = null; const r = m.res | 0;
+      if (r > 0) { s.q.push(m.data ? new Uint8Array(m.data).subarray(0, r) : EMPTY_U8); s.n += r; }
+      else if (r === 0) s.eof = true; else s.err = r;
+    });
+    throw new NeedAsync(s.wait);
+  };
   const call = (op, a0, a1, a2, bytes) => {
+    if (name === 'wisp') {
+      if (op === 3) return rxCall(a0, a1);
+      if (op === 5) { const s = rx.get(a0); if (s && (s.n || s.eof || s.err)) return { res: 1, aux: 0, data: EMPTY_U8 }; }
+      else if (op === 4) rx.delete(a0);
+    }
+    if (name === 'opfs') {
+      if (op === OFS.READ) return raCall(a0, a1, a2);
+      if (op === OFS.WRITE || op === OFS.APPEND || op === OFS.TRUNC) raDrop(a0);
+      else if (op === OFS.CLOSE || op === OFS.RELEASE) { ra.delete(a0); relOf.delete(a0); }
+      else if (!raKeep(op)) ra.clear();
+    }
     const ff = fireAndForget[op];
     if (ff !== undefined) {
       // Answered at once (the syscall cannot wait here), so a failure only shows up when the
@@ -2393,13 +2473,7 @@ function portBridge(port, name, fireAndForget, probes) {
       }
       return e;
     }
-    const hit = bridgeCache.get(key);
-    if (hit) {
-      bridgeCache.delete(key);
-      if (probes) for (const pk of probed.keys()) if (pk.startsWith(name + '|') && pk.split('|')[2] === String(a0 | 0)) probed.delete(pk);
-      return hit;
-    }
-    throw new NeedAsync(send(op, a0, a1, a2, bytes).then((m) => { bridgeCache.set(key, { ...unpack(m), at: Date.now() }); }));
+    return blocking(op, a0, a1, a2, bytes);
   };
   // No SAB window: a read asks for the whole range in one call (a retry must find the
   // one answer it is waiting for, not the first of several chunks). `port` tells the
