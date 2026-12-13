@@ -28,7 +28,8 @@ const LINUX = arg('linux') ? path.resolve(arg('linux')) : null;
 const PLACES = (p => p === 'both' ? ['ram', 'fuse'] : [p])(arg('place', 'ram'));
 const JOBS = +arg('jobs', '2'), OUT = arg('out', 'pjd.json');
 const CHUNK = +arg('chunk', '12');            // test files per kernel
-const CHUNK_MS = +arg('chunk-secs', '1500') * 1000;
+const FILE_SECS = +arg('file-secs', '900');    // one test file (rename/10 on FUSE: ~2,100 checks)
+const CHUNK_MS = +arg('chunk-secs', String(FILE_SECS + 1200)) * 1000;
 for (const f of ['pjdfstest.wasm', 'fuse-passthrough.wasm', 'pjdfstest-tests.tar.gz']) if (!fs.existsSync(path.join(FUSE, f))) { console.error(`--fuse ${FUSE}: no ${f}`); process.exit(2); }
 
 // the test files, from the tarball (names only)
@@ -79,7 +80,7 @@ W=/mnt/p/tmp/pjw` : 'mnt() { return 0; }; W=/tmp/pjw'}
 for f in ${files.join(' ')}; do
   mnt || echo "D $f"
   rm -rf /tmp/pjw; mkdir -p /tmp/pjw; cd $W || { echo "F $f 0 -1 0 1"; echo "N $f cannot cd to $W"; cd /; continue; }
-  s=$(date +%s); timeout 900 sh /pjdfstest/$f > /tmp/pj.out 2>&1 </dev/null; rc=$?; cd /
+  s=$(date +%s); timeout ${FILE_SECS} sh /pjdfstest/$f > /tmp/pj.out 2>&1 </dev/null; rc=$?; cd /
   echo "F $f $(grep -c '^ok' /tmp/pj.out) $(grep -c '^not ok' /tmp/pj.out) $(( $(date +%s) - s )) $rc $(head -1 /tmp/pj.out)"
   grep '^not ok' /tmp/pj.out | sed -E 's/pjdfstest_[0-9a-f]{32}/N/g; s/[0-9a-f]{40,}/H/g; s,(H/)+H?,H,g; s|^|N '"$f"' |'
 done

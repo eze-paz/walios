@@ -43,7 +43,7 @@ jobs:
       - name: fuse passthrough
         if: always()
         shell: bash
-        run: node farm/e2e/pjdfstest.mjs --kernel kernel --rt dl/rt --fuse dl/f --linux dl/linux --place fuse --jobs 3 --out pjd-fuse.json | tee pjd-fuse.log
+        run: node farm/e2e/pjdfstest.mjs --kernel kernel --rt dl/rt --fuse dl/f --linux dl/linux --place fuse --jobs 3 --file-secs 3000 --out pjd-fuse.json | tee pjd-fuse.log
       - name: Summary
         if: always()
         run: |
