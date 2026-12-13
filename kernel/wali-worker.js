@@ -3291,7 +3291,7 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('wali-proc-worker.js?v=pw2');
+      const w = new Worker('wali-proc-worker.js?v=pw3');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
@@ -3450,12 +3450,38 @@ function offerRecycled(modKey, w, memory) {
   // a big program (python, git): one idle worker, not four -- each holds an instance and megabytes of used memory
   const rmax = (modBytes.get(modKey) || 0) > RECYCLE_BIG_MOD ? 1 : RECYCLE_MAX;
   while (q.length >= rmax) { deadWhy.rOver = (deadWhy.rOver || 0) + 1; const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} keepDeadMem(modKey, old.memory); }
-  q.push({ w, memory, memBytes: bytes });
+  const e = { w, memory, memBytes: bytes };
+  q.push(e);
   recycleBytes += bytes;
+  preReincarnate(modKey, e);
   // The last life's stack below the initial stack pointer (which neither the fork copy nor the
   // reset rewrite; stack-first layouts, see deadBelow) is cleared by the WORKER when it is reused:
   // 'reincarnate' carries clearBelow. Done here it scanned ~8 MB on this thread per reuse (~2-3 ms,
   // most of it page faults on never-touched memory) while every other process's syscalls waited.
+}
+// Reset a pooled worker NOW, not when the next process takes it: 'reincarnate' (rebind a fresh
+// control block, reset globals, clear the dead stack) is a round trip to the worker, ~0.2 ms that
+// every fork and every exec waited for (2026-12-14, 200 x busybox true: F.boot 0.21 + X.boot
+// 0.21 ms of a ~2.6 ms spawn). Done here it overlaps with whatever runs next.
+function preReincarnate(modKey, e) {
+  const mod = modCache.get(modKey), PM = mod && planMeta.get(mod);
+  if (!PM || NODE_STUB_RE.test(modKey)) return;
+  let bulk;
+  try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
+  catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
+  const ctl = new SharedArrayBuffer(KCTL.BYTES), L = layoutOf(modKey);
+  let settle; const ready = new Promise((res) => { settle = res; });
+  Object.assign(e, { ctl, bulk, ready, settle: (m) => settle(m), names: PM.names });
+  e.w.onmessage = (ev) => { if (ev.data && ev.data.t === 'ready') settle(ev.data); };
+  e.w.postMessage({ t: 'reincarnate', ctl, names: PM.names, sigs: PM.sigv, bulk, globals: pristineGlobals.get(modKey) || {},
+                    clearBelow: (L && L.spTop > 0) ? Math.floor(L.spTop / PAGE) * PAGE : 0, park: true });
+}
+// Start a parked worker (see preReincarnate; proc worker parkForGo): params in ARGS, then the state.
+const KPARK_RUN = 9, KPARK_REWIND = 10, KPARK_BYE = 11;
+function parkGo(ctl, state, args) {
+  const c32 = new Int32Array(ctl), c64 = new BigInt64Array(ctl), b = KCTL.ARGS >> 3;
+  for (let k = 0; k < args.length; k++) c64[b + k] = BigInt(Math.trunc(args[k] || 0));
+  Atomics.store(c32, 0, state); Atomics.notify(c32, 0);
 }
 function dropSpareAny() {                 // free ONE pinned spare (worker + its memory)
   deadMems.length = 0;
@@ -4475,10 +4501,11 @@ const deadBelow = (modKey, sp) => {
 // A reincarnated worker's reset to the pristine image, page-sparse: copy the image's
 // non-zero runs, clear the pages the previous life left non-zero elsewhere; below the
 // initial stack pointer (stack-first) nothing, as at a fresh start that stack is dead too.
-function restorePages(u8, snap, L) {
+function restorePages(u8, snap, L, memory) {
   const lo = L.spTop > 0 ? Math.floor(L.spTop / PAGE) * PAGE : 0;
   const d32 = new Int32Array(u8.buffer, u8.byteOffset, u8.length >>> 2), W = PAGE >>> 2;
-  const pageNZ = (w0) => { const e = Math.min(w0 + W, d32.length);
+  const fc = memory && (u8.length & (PAGE - 1)) === 0 ? fcpFor(memory, memory) : null;   // SIMD page test (fcp.wat nz)
+  const pageNZ = fc ? (w0) => fc.nz(w0 << 2) !== 0 : (w0) => { const e = Math.min(w0 + W, d32.length);
     let i = w0; for (const e8 = e - 7; i < e8; i += 8) if (d32[i] | d32[i + 1] | d32[i + 2] | d32[i + 3] | d32[i + 4] | d32[i + 5] | d32[i + 6] | d32[i + 7]) return true;
     for (; i < e; i++) if (d32[i]) return true; return false; };
   let dhw = u8.length;
@@ -4499,6 +4526,18 @@ function restorePages(u8, snap, L) {
 // that hold anything, and clear the destination pages that still hold something (a
 // reincarnated worker's previous life) where the source is zero. Same result as
 // fill(0) + set(src[0..hw)), byte for byte.
+// The same copy in wasm (tests/walios/kernel-wasm/fcp.wat): SIMD scans + memory.copy between the two
+// memories, ~3x the JS loop (2026-12-14). One instance per (child memory, parent memory) pair.
+const FCP_WASM = 'AGFzbQEAAAABCgJgAX8Bf2AAAX8CFQIBbQFkAgMBgIAEAW0BcwIDAYCABAMIBwAAAAEBAQAHEgMCbnoAAgJodwAEBGNvcHkABgq0AwdLAQJ/IAAhASAAQYCABGohAgNAIAH9AAQAIAH9AAQQ/VAgAf0ABCAgAf0ABDD9UP1Q/VMEQEEBDwsgAUHAAGohASABIAJJDQALQQALTwECfyAAIQEgAEGAgARqIQIDQCAB/QBEAQAgAf0ARAEQ/VAgAf0ARAEgIAH9AEQBMP1Q/VD9UwRAQQEPCyABQcAAaiEBIAEgAkkNAAtBAAsGACAAEAALMgEBfz8BQRB0IQACQANAIABFDQEgAEGAgARrEAEEQAwCCyAAQYCABGshAAwACwALIAALBAAQAwsyAQF/PwBBEHQhAAJAA0AgAEUNASAAQYCABGsQAARADAILIABBgIAEayEADAALAAsgAAujAQEFfxADIQEQBSECIAEgAiABIAJLGyEDQX8hBSAAIQQCQANAIAQgA08NAQJAIAQgAUkEQCAEEAEEQCAFQQBIBEAgBCEFCwwCCwsgBUEATgRAIAUgBSAEIAVr/AoAAUF/IQULIAQgAkkEQCAEEAAEQCAEQQBBgIAE/AsACwsLIARBgIAEaiEEDAALAAsgBUEATgRAIAUgBSABIAVr/AoAAQsgAQs=';
+let fcpMod; const fcpInst = new WeakMap();
+function fcpFor(dstMem, srcMem) {
+  if (fcpMod === undefined) { try { fcpMod = new WebAssembly.Module(Uint8Array.from(atob(FCP_WASM), (c) => c.charCodeAt(0))); } catch (_) { fcpMod = null; } }
+  if (!fcpMod || !dstMem || !srcMem || !(dstMem.buffer instanceof SharedArrayBuffer) || !(srcMem.buffer instanceof SharedArrayBuffer)) return null;
+  let m = fcpInst.get(dstMem); if (!m) { m = new WeakMap(); fcpInst.set(dstMem, m); }
+  let x = m.get(srcMem);
+  if (x === undefined) { try { x = new WebAssembly.Instance(fcpMod, { m: { d: dstMem, s: srcMem } }).exports; } catch (_) { x = null; } m.set(srcMem, x); }
+  return x;
+}
 function forkCopyPages(dst8, src8, hw, lo = 0) {
   const s32 = new Int32Array(src8.buffer, src8.byteOffset, src8.length >>> 2);
   const d32 = new Int32Array(dst8.buffer, dst8.byteOffset, dst8.length >>> 2);
@@ -9391,16 +9430,20 @@ class Process {
   // runInWorker so the OOM retry path can boot a fresh worker without duplicating it.
   async _bootProcWorker(mod, plan, bulk, spare, st, recw) {
     this._bulk = bulk;
-    const ctl = spare ? spare.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block (offerRecycled keeps none)
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw2');
+    const pre = !!(recw && recw.ctl && recw.names === plan.names);   // reset ahead by preReincarnate
+    const ctl = spare ? spare.ctl : pre ? recw.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw3');
     this.procWorker = w;
     // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
     // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
     // Everything else (cold boot, reincarnation) gets a fresh promise.
     let ready;
     if (spare) { ready = spare.ready; this._procReady = spare.settle; }
+    else if (pre) { ready = recw.ready; this._procReady = recw.settle; }
     else ready = new Promise((res) => { this._procReady = res; });
-    if (recw) { const L = layoutOf(this.modKey);
+    this._parked = pre;
+    if (recw && recw.ctl && !pre) parkGo(recw.ctl, KPARK_BYE, []);   // parked for another plan: back to its event loop first
+    if (recw && !pre) { const L = layoutOf(this.modKey);
       w.postMessage({ t: 'reincarnate', ctl, names: plan.names, sigs: plan.sigv, bulk, globals: pristineGlobals.get(this.modKey) || {},
                       clearBelow: (L && L.spTop > 0) ? Math.floor(L.spTop / PAGE) * PAGE : 0 }); }
     this._ctl = ctl;
@@ -9473,6 +9516,7 @@ class Process {
     // travels through it. Growable SAB is Chrome 111+; fall back to a fixed 32MB.
     let bulk;
     if (spare) { bulk = spare.bulk; }
+    else if (recw && recw.ctl && recw.bulk && recw.names === plan.names) { bulk = recw.bulk; }
     else {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
@@ -9527,7 +9571,7 @@ class Process {
       // Reincarnated worker: wipe the previous life's memory back to the pristine image.
       try { const u8 = new Uint8Array(this.memory.buffer), snap = pristineSnap.get(this.modKey);
         const L = layoutOf(this.modKey);
-        if (L) restorePages(u8, snap, L); else { u8.set(snap); if (u8.length > snap.length) u8.fill(0, snap.length); }
+        if (L) restorePages(u8, snap, L, this.memory); else { u8.set(snap); if (u8.length > snap.length) u8.fill(0, snap.length); }
         this.membuf = null; this.refresh(); } catch (_) {}
     }
 
@@ -9543,6 +9587,9 @@ class Process {
         catch (e) { noteMemCeil(); this._startFailed = true; try { w.terminate(); } catch (_) {} this.retire(); return 137; }   // out of memory (or address space): fork gets EAGAIN
         this.membuf = null; this.refresh();
       }
+      const fc = fcpFor(this.memory, opts.forkFrom.memory);
+      if (fc) fc.copy(deadBelow(this.modKey, opts.sp));
+      else {
       // (32 bits at a time: byte by byte this scan was ~4 ms of a ~15 ms fork of busybox sh)
       let hw = src.length;
       const w32 = new Int32Array(src.buffer, 0, src.length >>> 2);
@@ -9555,11 +9602,15 @@ class Process {
       }
       const dst8 = new Uint8Array(this.memory.buffer);
       forkCopyPages(dst8, src, hw, deadBelow(this.modKey, opts.sp));
+      }
       if (opts.onForkReady) opts.onForkReady();
-      w.postMessage({ t: 'rewind', asyncifyBuf: opts.asyncifyBuf, sp: opts.sp, tls: opts.tls, thread: opts.thread || null });
+      if (this._parked) { const th = opts.thread;
+        parkGo(ctl, KPARK_REWIND, [opts.asyncifyBuf, opts.sp, opts.tls, th ? (th.entry === 'wasi_thread_start' ? 1 : 2) : 0, th ? th.tid : 0, th ? th.startArg : 0]); }
+      else w.postMessage({ t: 'rewind', asyncifyBuf: opts.asyncifyBuf, sp: opts.sp, tls: opts.tls, thread: opts.thread || null });
     } else {
       this.seedGrownTail();
-      w.postMessage({ t: 'run', asyncTail: this._asyncTail || 0 });
+      if (this._parked) parkGo(ctl, KPARK_RUN, [this._asyncTail || 0]);
+      else w.postMessage({ t: 'run', asyncTail: this._asyncTail || 0 });
     }
     const res = await this._serve(w, ctl, plan, bulk, st, true, this.pid);
     for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
@@ -9593,7 +9644,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw2');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw3');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);

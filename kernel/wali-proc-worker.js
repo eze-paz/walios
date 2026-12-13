@@ -33,6 +33,11 @@ Error.stackTraceLimit = 40;   // traps: enough frames to see past libc (free -> 
 const ARGS = 64, RET = 192, MAXARGS = 16;
 const ST_IDLE = 0, ST_REQ = 1, ST_REPLY = 2, ST_DONE = 3, ST_DIE = 4, ST_FORKED = 5;
 const ST_SIGNAL = 6, ST_SIGDONE = 7;
+// A pooled worker reset ahead of use ('reincarnate' with park) waits HERE, on its control block,
+// for the kernel to start it: GO_RUN (ARGS[0] = asyncTail), GO_REWIND (ARGS = asyncifyBuf, sp, tls,
+// thread entry 0/1/2, tid, startArg) or BYE (back to the event loop for an ordinary message).
+// Waiting in the event loop instead, a 'run' postMessage took ~0.3 ms to wake this thread.
+const ST_PARK_GO_RUN = 9, ST_PARK_GO_REWIND = 10, ST_PARK_BYE = 11;
 // CPU accounting (the kernel's walios monitor reads it live): f64 slot CPU_ACC = ms this
 // worker spent running guest code, CPU_SINCE = epoch ms it last started running (0 while it
 // waits on the kernel). Epoch, not performance.now(): each worker has its own time origin.
@@ -708,6 +713,7 @@ self.onmessage = async (ev) => {
     // process never sees another one's data. Here, on this worker's own thread, not the kernel's.
     if (m.clearBelow > 0) clearBelow(inst.exports.memory || gMemory, m.clearBelow);
     self.postMessage({ t: 'ready', ok: true, memory: inst.exports.memory });
+    if (m.park) parkForGo();
     return;
   }
 
@@ -727,6 +733,21 @@ self.onmessage = async (ev) => {
     if (m.mode === 'thread') driveThread(m.entry || 'wasi_thread_start', m.tid, m.startArg); else drive(); }
 
 };
+
+function parkForGo() {
+  for (;;) {
+    const st = Atomics.load(i32, 0), b = ARGS >> 3;
+    if (st === ST_PARK_GO_RUN) { const at = Number(i64[b]); Atomics.store(i32, 0, ST_IDLE); self.onmessage({ data: { t: 'run', asyncTail: at } }); return; }
+    if (st === ST_PARK_GO_REWIND) {
+      const te = Number(i64[b + 3]);
+      const m = { t: 'rewind', asyncifyBuf: Number(i64[b]), sp: Number(i64[b + 1]), tls: Number(i64[b + 2]),
+                  thread: te > 0 ? { entry: te === 1 ? 'wasi_thread_start' : '__wasm_thread_start_libc', tid: Number(i64[b + 4]), startArg: Number(i64[b + 5]) } : null };
+      Atomics.store(i32, 0, ST_IDLE); self.onmessage({ data: m }); return;
+    }
+    if (st === ST_PARK_BYE) { Atomics.store(i32, 0, ST_IDLE); return; }
+    Atomics.wait(i32, 0, st);
+  }
+}
 
 // This worker is ONE THREAD of a process whose main thread runs on another worker over
 // the same shared memory. `entry` is the module's thread trampoline -- wasi-threads
