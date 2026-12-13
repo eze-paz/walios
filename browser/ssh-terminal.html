@@ -34,7 +34,7 @@ document.getElementById('connect').onclick = () => {
   if (running) { term.write('\r\n[already connected]\r\n'); return; }
   running = true; term.clear(); term.focus(); stat.textContent = 'booting…';
   if (worker) worker.terminate();
-  worker = new Worker('wali-worker.js');
+  worker = new Worker('../kernel/wali-worker.js');
   worker.onmessage = (ev) => {
     const m = ev.data;
     if (m.t === 'out') {                                        // pty output -> screen

@@ -1,12 +1,12 @@
 // x86 pilot, walios half: every case plan.mjs made, run in the REAL walios kernel (headless
-// Chromium, both engines) through Blink (blink.wasm, the x86-64 emulator): the package's x86-64
+// Chromium) through Blink (blink.wasm, the x86-64 emulator): the package's x86-64
 // root mounted at /opt/x86_64 and overlaid on / (BLINK_OVERLAYS), the case's program started as
 // `blink -0 PROG ARGV0 ARGS` -- what the kernel's x86 exec hook does for an x86 ELF.
 // Judged like farm e2e: exe/meta = the output the native run printed (program-name words
 // dropped), lang = the import printed __ok, lib = musl's loader resolved it, data = files there.
 //
 //   node farm/x86pilot/run.mjs --cases <dir with cases.json + x/> --rt <busybox.wasm busybox.links
-//        rootfs.tar.gz blink.wasm> --kernel <dir> [--engines coi,nocoi] [--out res.json]
+//        rootfs.tar.gz blink.wasm> --kernel <dir> [--out res.json]
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,7 +17,7 @@ import { execSync } from 'node:child_process';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const CASES = path.resolve(arg('cases')), RT = path.resolve(arg('rt')), KERNEL = path.resolve(arg('kernel'));
-const ENGINES = arg('engines', 'coi,nocoi').split(',');
+const ENGINES = ['coi'];   // SAB is the only engine; results keep the engine key
 const OUT = arg('out', 'x86-results.json');
 const cases = JSON.parse(fs.readFileSync(path.join(CASES, 'cases.json'), 'utf8'));
 const LINKS = fs.readFileSync(path.join(RT, 'busybox.links'), 'utf8').split(/\s+/).filter((l) => l.startsWith('/'));
@@ -64,13 +64,13 @@ function judge(c, r) {
 }
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.gz': 'application/gzip' };
-const serve = (coi) => http.createServer((req, res) => {
+const serve = () => http.createServer((req, res) => {
   const u = decodeURIComponent(req.url.split('?')[0]);
   const file = u === '/' || u === '/harness.html' ? path.join(HERE, '../e2e/harness.html')
     : u.startsWith('/rt/') ? path.join(RT, u.slice(4)) : u.startsWith('/x/') ? path.join(CASES, 'x', u.slice(3)) : path.join(KERNEL, u.slice(1));
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end('nf'); return; }
   const h = { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'max-age=3600' };
-  if (coi) Object.assign(h, { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' });
+  Object.assign(h, { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' });
   res.writeHead(200, h); fs.createReadStream(file).pipe(res);
 });
 const ENV = { HOME: '/root', PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', TERM: 'dumb', LC_ALL: 'C.UTF-8', NO_COLOR: '1', BLINK_OVERLAYS: '/opt/x86_64:/' };
@@ -87,7 +87,7 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
 const results = {};
 for (const c of cases) results[c.t] = { kind: c.kind, pkgs: c.pkgs, mb: c.mb, via: c.via, cmd: c.argv ? c.argv.join(' ').slice(0, 100) : undefined, native: c.native ? [c.native.rc, norm(c.native.out).slice(0, 120), !!c.native.broken] : undefined };
 for (const eng of ENGINES) {
-  const server = serve(eng === 'coi'); await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const server = serve(); await new Promise((r) => server.listen(0, '127.0.0.1', r));
   let browser = null, page = null, used = 0;
   const fresh = async () => {
     if (browser) await browser.close().catch(() => {});

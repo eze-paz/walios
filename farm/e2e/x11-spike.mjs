@@ -4,7 +4,7 @@
 //
 //   node farm/e2e/x11-spike.mjs --index <farm index.json URL> --base <full farm index.json URL> \
 //        --kernel <dir: wali-worker.js wali-proc-worker.js opfs-worker.js> --rt <dir: busybox.wasm rootfs.tar.gz> \
-//        [--cache dir] [--out root.png] [--engine coi|nocoi] [--cmd 'extra shell'] [--display walios-x11.js]
+//        [--cache dir] [--out root.png] [--cmd 'extra shell'] [--display walios-x11.js]
 //
 // --display <sandpie modules/walios-x11.js>: the P1 display test. The page opens the X server
 // itself (kernel 'tcp-open': a MessagePort into 127.0.0.1:6000), draws it on a canvas with that
@@ -25,7 +25,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const KERNEL = path.resolve(arg('kernel')), RT = path.resolve(arg('rt'));
 const CACHE = path.resolve(arg('cache', path.join(HERE, '.x11cache'))); fs.mkdirSync(CACHE, { recursive: true });
-const OUT = path.resolve(arg('out', 'x11-root.png')), ENGINE = arg('engine', 'coi');
+const OUT = path.resolve(arg('out', 'x11-root.png'));
 
 const getJson = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' HTTP ' + r.status); return r.json(); };
 const idxs = [];
@@ -88,7 +88,7 @@ const server = http.createServer((req, res) => {
     : u.startsWith('/rt/') ? path.join(RT, u.slice(4)) : files[u] || path.join(KERNEL, u.slice(1));
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end('nf'); return; }
   const h = { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' };
-  if (ENGINE === 'coi') Object.assign(h, { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' });
+  Object.assign(h, { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' });
   res.writeHead(200, h); fs.createReadStream(file).pipe(res);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));

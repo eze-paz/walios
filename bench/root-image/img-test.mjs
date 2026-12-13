@@ -1,6 +1,6 @@
 // /root in a shared disk image (KIMG): /root/sandpie on the OPFS bridge (scope 'sandpie'), the
 // rest of /root in the image, shared by every kernel of the page.
-//   node img-test.mjs <kernel dir> [phases: s,m,f,x,c,b] [trials]      NOCOI=1: in-process engine
+//   node img-test.mjs <kernel dir> [phases: s,m,f,x,c,b] [trials]
 import fs from 'node:fs'; import path from 'node:path'; import { pathToFileURL } from 'node:url';
 const { startRig, checker } = await import(pathToFileURL(process.env.RIG_LIB || 'C:/w/sp-shb/tests/walios/_rig-dsk.mjs').href);
 const PROD = process.env.PROD || 'C:/w/bench-ri/prod';
@@ -13,7 +13,7 @@ const route = (rel, req, res, h) => { let f = null;
   fs.createReadStream(f).pipe(res); return true; };
 const PH = (process.argv[3] || 's,m,f,x,c,b').split(',');
 const C = checker();
-const rig = await startRig({ kernels: { K: process.argv[2] }, route, nocoi: !!process.env.NOCOI });
+const rig = await startRig({ kernels: { K: process.argv[2] }, route });
 const IMG = { disk: '/root', opfs: '/root/sandpie', ...(process.env.DSKVERIFY ? { diskVerify: true } : {}) };
 const MISSED = [];   // DSKVERIFY=1: changes under /root the mutation count did not see
 let kn = 0;

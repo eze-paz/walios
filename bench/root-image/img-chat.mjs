@@ -13,7 +13,7 @@ const route = (rel, req, res, h) => { let f = null;
   fs.createReadStream(f).pipe(res); return true; };
 const PH = (process.argv[3] || 'n,w,o,r').split(',');
 const C = checker();
-const rig = await startRig({ kernels: { K: process.argv[2] }, route, nocoi: !!process.env.NOCOI });
+const rig = await startRig({ kernels: { K: process.argv[2] }, route });
 let kn = 0;
 const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'sandpie', base: '/k/K/' }); return id; };
 const IMG = (o) => Object.assign({ disk: '/root', opfs: '/root/sandpie' }, o || {});

@@ -1,6 +1,6 @@
 # x86 pilot: the catalog packages walios has no working port of (farm/x86pilot/targets.txt),
 # run as Alpine edge's own x86-64 builds through Blink (blink.wasm) in the real walios kernel
-# (headless Chromium, both engines). How far "every package, some emulated" would get.
+# (headless Chromium). How far "every package, some emulated" would get.
 # Results: release x86pilot-<run> (summary.txt, x86pilot.json) and the job summary.
 name: x86pilot
 on:

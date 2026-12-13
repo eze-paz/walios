@@ -1,10 +1,10 @@
 // Farm e2e: every package a farm run built, run in the REAL walios kernel (wali-worker.js in
-// headless Chromium), in both engines -- the farm's own check is one `--version` on the Node
+// headless Chromium) -- the farm's own check is one `--version` on the Node
 // host, which says a program starts, not that walios runs it.
 //
 //   node farm/e2e/run.mjs --farm <dir: index.json + its files> --rt <dir: runtimes> \
 //        --kernel <dir: wali-worker.js wali-proc-worker.js opfs-worker.js> \
-//        [--shard i/n] [--engines coi,nocoi] [--only a,b] [--catalog farm/ci/catalog.txt] [--out res.json]
+//        [--shard i/n] [--only a,b] [--catalog farm/ci/catalog.txt] [--out res.json]
 //
 // --rt holds busybox.wasm python_cxx.wasm python-ext.tar.gz pylib.tar.gz perl.wasm perllib.tar.gz
 // lua.wasm rootfs.tar.gz. A case per package:
@@ -29,7 +29,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const FARM = path.resolve(arg('farm')), RT = path.resolve(arg('rt')), KERNEL = path.resolve(arg('kernel'));
 const [SHARD, NSHARD] = (arg('shard', '0/1')).split('/').map(Number);
-const ENGINES = arg('engines', 'coi,nocoi').split(',');
+const ENGINES = ['coi'];   // SAB is the only engine; results keep the engine key (merge.mjs, older e2e.json)
 const ONLY = arg('only') ? new Set(arg('only').split(',')) : null;
 const CATALOG = arg('catalog') ? new Set(fs.readFileSync(arg('catalog'), 'utf8').split(/\s+/).filter(Boolean)) : null;
 const OUT = arg('out', 'e2e-results.json');
@@ -193,13 +193,13 @@ function judge(c, r) {
 
 // ---- server: harness + kernel at /, runtimes at /rt/, farm files at /f/ ----
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.gz': 'application/gzip', '.json': 'application/json' };
-const serve = (coi) => http.createServer((req, res) => {
+const serve = () => http.createServer((req, res) => {
   const u = decodeURIComponent(req.url.split('?')[0]);
   let file = u === '/' || u === '/harness.html' ? path.join(HERE, 'harness.html')
     : u.startsWith('/rt/') ? path.join(RT, u.slice(4)) : u.startsWith('/f/') ? path.join(FARM, u.slice(3)) : path.join(KERNEL, u.slice(1));
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end('nf'); return; }
   const h = { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'max-age=3600' };
-  if (coi) Object.assign(h, { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' });
+  Object.assign(h, { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' });
   res.writeHead(200, h); fs.createReadStream(file).pipe(res);
 });
 
@@ -256,7 +256,7 @@ const FRESH_EVERY = +(arg('fresh-every') || 20);
 const OOM = /could not allocate memory|Out of memory/i;
 let leakRetries = 0;
 for (const eng of ENGINES) {
-  const server = serve(eng === 'coi'); await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const server = serve(); await new Promise((r) => server.listen(0, '127.0.0.1', r));
   let browser = null, page = null, used = 0;
   const fresh = async () => {
     if (browser) await browser.close().catch(() => {});

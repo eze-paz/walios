@@ -4,7 +4,7 @@
 //
 //   node farm/e2e/desk-rig.mjs --kernel <dir: wali-worker.js wali-proc-worker.js opfs-worker.js> \
 //        --rt <dir: busybox.wasm busybox.links rootfs.tar.gz> --script <file.sh> \
-//        [--prog name=file.wasm,...] [--tars a.tar.gz,b.tar.gz] [--engine coi|nocoi] [--timeout s]
+//        [--prog name=file.wasm,...] [--tars a.tar.gz,b.tar.gz] [--timeout s]
 //
 // --prog: each program is on the run's manifest under its name (so `name` on PATH runs it).
 // --tars: mounted at / before the script runs, like apk add mounts a package.
@@ -19,7 +19,7 @@ import { execSync } from 'node:child_process';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const KERNEL = path.resolve(arg('kernel')), RT = path.resolve(arg('rt'));
-const ENGINE = arg('engine', 'coi'), TIMEOUT = Number(arg('timeout', '240')) * 1000;
+const TIMEOUT = Number(arg('timeout', '240')) * 1000;
 const SCRIPT = fs.readFileSync(arg('script'), 'utf8');
 
 const files = {}, manifest = {}, tars = [];
@@ -35,7 +35,7 @@ const server = http.createServer((req, res) => {
     : u.startsWith('/rt/') ? path.join(RT, u.slice(4)) : files[u] || path.join(KERNEL, u.slice(1));
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end('nf'); return; }
   const h = { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' };
-  if (ENGINE === 'coi') Object.assign(h, { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' });
+  Object.assign(h, { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' });
   res.writeHead(200, h); fs.createReadStream(file).pipe(res);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));

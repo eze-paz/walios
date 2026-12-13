@@ -1,5 +1,5 @@
 // Concurrent conversations: old engine (/root on the OPFS bridge) vs new engine (/root in the disk image).
-//   node conc-test.mjs <kernel dir> [old|new] [N list, e.g. 1,2,4]      NOCOI=1: in-process engine
+//   node conc-test.mjs <kernel dir> [old|new] [N list, e.g. 1,2,4]
 import fs from 'node:fs'; import path from 'node:path'; import { pathToFileURL } from 'node:url';
 const { startRig } = await import(pathToFileURL(process.env.RIG_LIB || 'C:/w/sp-shb/tests/walios/_rig-dsk.mjs').href);
 const PROD = process.env.PROD || 'C:/w/bench-ri/prod';
@@ -11,7 +11,7 @@ const route = (rel, req, res, h) => { let f = null;
   res.writeHead(200, { ...h, 'content-type': /\.js$/.test(f) ? 'text/javascript' : /\.wasm$/.test(f) ? 'application/wasm' : 'application/octet-stream' });
   fs.createReadStream(f).pipe(res); return true; };
 const MODE = process.argv[3] || 'new', NS = (process.argv[4] || '1,2,4').split(',').map(Number);
-const rig = await startRig({ kernels: { K: process.argv[2] }, route, nocoi: !!process.env.NOCOI });
+const rig = await startRig({ kernels: { K: process.argv[2] }, route });
 const NEW = MODE === 'new';
 const EXTRA = NEW ? { disk: '/root', opfs: '/root/sandpie' } : { opfs: '/root' };
 let kn = 0;
@@ -25,7 +25,7 @@ const work = (d) => `set -e; rm -rf ${d}; mkdir -p ${d}; cd ${d}; i=0; while [ $
 git init -q; git add -A; git -c user.email=a@b -c user.name=a commit -qm one; sed -i s/TODO/DONE/ f1*.txt; git -c user.email=a@b -c user.name=a commit -qam two;
 grep -l DONE *.txt | wc -l > /dev/null; cat *.txt > /dev/null; git log --oneline | wc -l`;
 try {
-  console.log(`== ${MODE} engine (${NEW ? '/root = disk image' : '/root = OPFS bridge'}), ${process.env.NOCOI ? 'in-process' : 'worker'} engine`);
+  console.log(`== ${MODE} engine (${NEW ? '/root = disk image' : '/root = OPFS bridge'})`);
   for (const N of NS) {
     const ks = []; for (let i = 0; i < N; i++) ks.push(await boot());
     await Promise.all(ks.map((k) => run(k, 'true')));   // mount/load

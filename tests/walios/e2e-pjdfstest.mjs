@@ -23,7 +23,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 const engineArg = 'coi', placeArg = process.argv[3] || 'both';   // argv[2]: the engine, always coi now (SAB is walios's only engine)
 const KDIR = process.env.KERNEL_DIR ? fs.realpathSync(process.env.KERNEL_DIR) : '';
-const missing = ['wali-worker.js', 'wali-proc-worker.js', 'busybox.wasm', 'rootfs.tar.gz'].filter((a) => !fs.existsSync(path.join(root, 'browser', a)));
+// /walios/* = the kernel (KERNEL_DIR or kernel/), then browser/ for the boot assets (busybox, rootfs)
+const walDirs = [KDIR || path.join(root, 'kernel'), path.join(root, 'browser')];
+const walFile = (rel) => walDirs.map((d) => path.join(d, rel)).find((f) => fs.existsSync(f)) || path.join(walDirs[0], rel);
+const missing = ['wali-worker.js', 'wali-proc-worker.js', 'busybox.wasm', 'rootfs.tar.gz'].filter((a) => !walDirs.some((d) => fs.existsSync(path.join(d, a))));
 if (missing.length) { console.log('SKIP: walios assets missing - ' + missing.join(', ')); process.exit(0); }
 const require = createRequire(import.meta.url);
 let chromium;
@@ -83,7 +86,7 @@ const serve = (coi) => http.createServer((req, res) => {
   if (coi) Object.assign(h, { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' });
   if (rel === '__fuse/index.json') { res.writeHead(200, { ...h, 'content-type': 'application/json' }); res.end(JSON.stringify(index)); return; }
   let file = rel.startsWith('__fuse/') ? path.join(FDIR, rel.slice(7)) : path.join(root, rel);
-  if (/^walios\/(.+)$/.test(rel)) file = path.join(KDIR || path.join(root, 'browser'), /^walios\/(.+)$/.exec(rel)[1]);
+  if (/^walios\/(.+)$/.test(rel)) file = walFile(/^walios\/(.+)$/.exec(rel)[1]);
   else if (!rel.startsWith('__fuse/') && !file.startsWith(root)) { res.writeHead(404); res.end('nf'); return; }
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end('nf'); return; }
   let body = fs.readFileSync(file);

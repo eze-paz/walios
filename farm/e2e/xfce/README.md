@@ -9,7 +9,7 @@ Run with `farm/e2e/desk-rig.mjs` (real kernel, headless Chromium, coi engine):
 Programs: dbus overlay of farm-2026-11-30-130; glib, inotify-tools, xfconf from farm-2026-12-03-140.
 Data tars: dbus `usr/share/dbus-1 usr/share/xml/dbus-1`; xfconf `usr/lib/xfce4 usr/share/dbus-1` (mode 755).
 
-GLib programs need threads: coi only (nocoi: "creating thread 'gmain': Resource temporarily unavailable").
+GLib programs need threads (walios's SAB engine has them).
 
 Open: xfconfd ignores SIGTERM (libxfce4util's pipe signal handler; settings are still saved by its timer);
 dbus-daemon activation logs "Failed to write data to pipe!" (activation still succeeds);

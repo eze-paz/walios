@@ -15,14 +15,14 @@
 const logEl = document.getElementById('log'), sumEl = document.getElementById('summary');
 const stdinSab = new SharedArrayBuffer(16 + 4096);
 const opfsSab = new SharedArrayBuffer(32 + (1 << 20));
-const opfsWorker = new Worker('opfs-worker.js');
+const opfsWorker = new Worker('../kernel/opfs-worker.js');
 opfsWorker.postMessage({ t: 'sab', sab: opfsSab });
 const MANIFEST = { 'busybox': 'busybox.wasm', 'sh': 'busybox.wasm', 'hush': 'busybox.wasm' };
 
 // one run = fresh wali-worker (like the real pages); resolves with captured output
 function run(argvLine, opts = {}) {
   return new Promise((resolve) => {
-    const w = new Worker('wali-worker.js');
+    const w = new Worker('../kernel/wali-worker.js');
     let out = '';
     const timer = setTimeout(() => { w.terminate(); resolve({ out, code: -1, timeout: true }); }, 20000);
     w.onmessage = (ev) => {

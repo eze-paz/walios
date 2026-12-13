@@ -1,5 +1,5 @@
-# farm e2e: every package a farm release built, run in the real walios kernel (headless Chromium,
-# both engines) -- see farm/e2e/run.mjs. Results: e2e.json on the farm release and the job summary
+# farm e2e: every package a farm release built, run in the real walios kernel (headless Chromium)
+# -- see farm/e2e/run.mjs. Results: e2e.json on the farm release and the job summary
 # ("works X/1660").
 name: farm-e2e
 on:
@@ -125,7 +125,7 @@ jobs:
           # (browser/pylib.tar.gz is gone); the base is the one terminal.html boots with.
           PKG_BASE=$(grep -ao 'WALIOS_PKG_BASE = "[^"]*"' browser/terminal.html | head -1 | cut -d'"' -f2)
           curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/pylib.tar.gz "${PKG_BASE}pylib.tar.gz"
-          cp browser/wali-worker.js browser/wali-proc-worker.js browser/opfs-worker.js dl/kernel/
+          cp kernel/wali-worker.js kernel/wali-proc-worker.js kernel/opfs-worker.js dl/kernel/
           ls -la dl/rt dl/kernel; ls dl/farm | wc -l
       - uses: actions/download-artifact@v4
         continue-on-error: true
