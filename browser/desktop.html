@@ -68,17 +68,8 @@ self.WALIOS_PKG_BASE = "https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-0
 </script>
 <script src="walios-backend.js?v=img37-nosnap"></script>
 <script src="walios-x11.js?v=1"></script>
-<script>
-// Cross-origin isolation (SharedArrayBuffer): the same service-worker shim terminal.html uses.
-if (!crossOriginIsolated && 'serviceWorker' in navigator && !/[?&]noisolation\b/.test(location.search)) {
-  navigator.serviceWorker.register('coi-sw.js').then((r) => {
-    if (sessionStorage.getItem('coi-reloaded')) return;
-    sessionStorage.setItem('coi-reloaded', '1');
-    if (r.active && !navigator.serviceWorker.controller) location.reload();
-    else navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
-  }).catch(() => {});
-}
-</script>
+<!-- Cross-origin isolation (SharedArrayBuffer): the same service-worker shim terminal.html uses. -->
+<script src="coi-register.js?v=1"></script>
 <script>
 (function () {
   'use strict';

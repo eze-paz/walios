@@ -208,7 +208,7 @@ const MANIFEST = WB.manifest(BB);
 // FULL origin OPFS root, so the shell can see/edit this app's files (Pyodide
 // /files, conversations, ...). No subdir sandbox — `rm` here really deletes them.
 const opfsSab = new SharedArrayBuffer(32 + (1 << 20));
-const opfsWorker = new Worker('opfs-worker.js?v=' + WB.WORKER_V);
+const opfsWorker = new Worker('../kernel/opfs-worker.js?v=' + WB.WORKER_V);
 // Everything the shell writes into OPFS has to enter the app's sync ledger, or the
 // next dropbox.js cleanup deletes it as an orphan -- that is what wiped a `git clone`
 // down to its bare directory tree. The worker reports paths (it has no localStorage);
@@ -243,7 +243,7 @@ const RELAY_URL = (() => {
   try { return q || localStorage.getItem('walios-wisp') || ''; } catch (_) { return q || ''; }
 })();
 const wispSab = RELAY_URL ? new SharedArrayBuffer(32 + 65536 + 4104) : null;
-if (wispSab) { const wispWorker = new Worker('wisp-worker.js'); wispWorker.postMessage({ t: 'sab', sab: wispSab, url: RELAY_URL }); }
+if (wispSab) { const wispWorker = new Worker('../kernel/wisp-worker.js'); wispWorker.postMessage({ t: 'sab', sab: wispSab, url: RELAY_URL }); }
 
 // ---- live header gauges. UPTIME ticks page-side; MEM/SPEED/PROCS come from the
 // worker's periodic {t:'stats'} (total wasm memory, syscall counter, live procs). ----
@@ -275,7 +275,7 @@ setInterval(() => { if (!bootAt) return; const t = Math.floor((performance.now()
 
 function boot() {
   running = true; bootAt = performance.now();
-  worker = new Worker('wali-worker.js?v=' + WB.WORKER_V);
+  worker = new Worker('../kernel/wali-worker.js?v=' + WB.WORKER_V);
   worker.postMessage({ t: 'opfs-sab', sab: opfsSab });
   if (wispSab) worker.postMessage({ t: 'wisp-sab', sab: wispSab });
   // The SAME guest->host channel the walios() tool uses (walios-backend.js). It pulls

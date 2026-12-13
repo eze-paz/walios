@@ -164,20 +164,9 @@ self.WALIOS_NODE_BASE = new URL('walios-node-poc/', document.baseURI).pathname;
 <script src="walios-backend.js?v=img37-nosnap"></script>
 <script src="xterm.js"></script>
 <script src="xterm-addon-fit.js"></script>
-<!-- Cross-origin isolation shim. The worker-per-process engine needs SharedArrayBuffer,
-     which browsers only expose on a cross-origin-isolated page. A static host (GitHub
-     Pages) sends no COOP/COEP headers, so register a service worker that adds them and
-     reload once. ?noisolation skips this. -->
-<script>
-if (!crossOriginIsolated && 'serviceWorker' in navigator && !/[?&]noisolation\b/.test(location.search)) {
-  navigator.serviceWorker.register(self.WALIOS_SW || 'coi-sw.js').then((r) => {
-    if (sessionStorage.getItem('coi-reloaded')) return;           // one reload only
-    sessionStorage.setItem('coi-reloaded', '1');
-    if (r.active && !navigator.serviceWorker.controller) location.reload();
-    else navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
-  }).catch(() => {});
-}
-</script>
+<!-- Cross-origin isolation shim (coi-register.js: registers /walios/coi-sw.js, reloads once).
+     ?noisolation skips it. -->
+<script src="coi-register.js?v=1"></script>
 <script>
 if (typeof SharedArrayBuffer !== 'function') {
   const el = document.getElementById('term');
