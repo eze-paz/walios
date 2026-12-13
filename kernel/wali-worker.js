@@ -3306,6 +3306,46 @@ let wasmMemPressure = false;              // set while a start is retrying after
 // the OOM-kill convention (128+9), and the stderr line names the real cause.
 const oomNote = (s) => /out of memory|cannot allocate wasm memory/i.test(s || '')
   ? ' -- OUT OF MEMORY (exit 137, wasm budget exhausted), NOT "command not found" (127)' : '';
+// LEARNED MEMORY CEILING (fork bomb recovery, 2026-12-13). No fixed budget per device: the
+// ceiling is what the live processes held the last time a start ran out of memory on THIS
+// device. Near it, fork / posix_spawn / pthread_create fail at once with EAGAIN (Linux at its
+// process limit) instead of retrying and OOM-killing to make room: that kept a fork bomb at the
+// ceiling for good, so no new command could start, not even the one that kills it.
+// FORK_RESERVE stays free for a new run from the host (its sh, a kill). The ceiling is forgotten
+// MEM_CEIL_MS after the last OOM, so a device with room is never held back by an old one.
+let memCeil = 0, memCeilAt = 0, memCeilRefused = 0;
+// killall generations: a process belongs to the generation it (or the process it forked or
+// spawned from) started in. The host's killall ends every older generation, including children
+// whose fork was already in flight when it ran (a fork bomb outlived a single pass), and an
+// older generation's fork / spawn / thread gets EAGAIN. Daemons (autostart servers) are spared.
+let killGen = 0, runSeq = 0;
+const killedGen = (P) => P.gen < killGen && !isDaemon(P);
+const MEM_CEIL_MS = 60000, FORK_RESERVE = 48 << 20;
+function liveProcBytes() { let n = 0; for (const P of procs.values()) { try { n += P.memory ? P.memory.buffer.byteLength : 0; } catch (_) {} } return n; }
+function noteMemCeil() {
+  const n = liveProcBytes();
+  if (!memCeil || Date.now() - memCeilAt > MEM_CEIL_MS || n < memCeil) memCeil = n;
+  memCeilAt = Date.now();
+}
+// Room for a new process or thread of `extra` bytes asked by P. The last FORK_RESERVE below the
+// ceiling is for every run but the one holding the most memory (a run = a process the host
+// started, or a daemon, with everything forked or spawned from it: Process.runId, never reused,
+// unlike sids -- pids restart for each run): a fork bomb fills the tab up to the reserve, and
+// the next run's own pipelines (and the kill) still fit.
+function forkRoom(extra, P) {
+  if (!memCeil) return true;
+  if (Date.now() - memCeilAt > MEM_CEIL_MS) { memCeil = 0; return true; }
+  const live = liveProcBytes();
+  if (live + (extra || 0) + FORK_RESERVE <= memCeil) return true;
+  if (P && live + (extra || 0) <= memCeil) {
+    const by = new Map();
+    for (const Q of procs.values()) { let b = 0; try { b = Q.memory ? Q.memory.buffer.byteLength : 0; } catch (_) {} by.set(Q.runId, (by.get(Q.runId) || 0) + b); }
+    let top = 0; for (const v of by.values()) if (v > top) top = v;
+    if ((by.get(P.runId) || 0) < top) return true;
+  }
+  if (!memCeilRefused++) post(`[host] near this tab's memory ceiling (${procs.size} processes, ${Math.round(memCeil / 1048576)} MB): new processes and threads get EAGAIN until some exit\n`, 2);
+  return false;
+}
 // WORKER REINCARNATION: a process worker whose guest exited cleanly is not terminated --
 // it is parked here and handed to the NEXT process of the same module: kernel restores its
 // linear memory from the pristine snapshot (captured at first 'ready'), worker resets
@@ -6163,6 +6203,8 @@ function unwrapJS(e) {
 
 // ================= Process =================
 class Process {
+  gen = killGen;   // see killedGen
+  runId = ++runSeq;   // see forkRoom; fork and posix_spawn children take their parent's
   // The fd table is per PROCESS -- except inside a vfork child window, where the thread
   // that called fork() runs the child branch on a COPY (see sys 'fork'); every OTHER
   // thread keeps seeing the parent's table. The copy used to be installed process-wide,
@@ -9295,7 +9337,8 @@ class Process {
       // validation). Treat it like the worker-side OOM: free one pinned spare, wait for a live
       // process to exit, retry; then fail THIS process with 137, naming the real cause.
       const s = String((e && e.message) || e);
-      if (/could not allocate|out of memory|cannot allocate/i.test(s)) {
+      if (/could not allocate|out of memory|cannot allocate/i.test(s)) noteMemCeil();
+      if (/could not allocate|out of memory|cannot allocate/i.test(s) && !(opts && opts.forkFrom)) {   // a fork child fails fast: fork gets EAGAIN
         wasmMemPressure = true;
         for (let attempt = 1; attempt <= 3 && !plan; attempt++) {
           dropSpareAny();
@@ -9305,7 +9348,7 @@ class Process {
         }
         wasmMemPressure = false;
       }
-      if (!plan) { const oom = oomNote(s); post(`[host] pid ${this.pid} failed to start: ${s}${oom}\n`, 2); this.retire(); return oom ? 137 : 127; }
+      if (!plan) { const oom = oomNote(s); this._startFailed = true; if (!(opts && opts.forkFrom)) post(`[host] pid ${this.pid} failed to start: ${s}${oom}\n`, 2); this.retire(); return oom ? 137 : 127; }
     }
     if (!plan) { post(`[host] no import signatures for ${this.modKey} (compiled without bytes)\n`, 2); return 127; }
     this._plan = plan;
@@ -9326,7 +9369,8 @@ class Process {
     // [oom-lab] An instantiate OOM is TRANSIENT: the tab's wasm budget is exhausted
     // right now, not this binary broken. Free one pinned spare memory, wait for a
     // live process to exit, and retry on a fresh cold worker (bounded retries).
-    if (!r.ok && /out of memory|cannot allocate wasm memory/i.test(r.error || '')) {
+    if (!r.ok && /out of memory|cannot allocate wasm memory/i.test(r.error || '')) noteMemCeil();
+    if (!r.ok && /out of memory|cannot allocate wasm memory/i.test(r.error || '') && !(opts && opts.forkFrom)) {   // a fork child fails fast: fork gets EAGAIN
       wasmMemPressure = true;
       for (let attempt = 1; attempt <= 3 && !r.ok; attempt++) {
         try { w.terminate(); } catch (_) {}   // a failed boot worker is dead weight: it may pin a memory (WebKit frees terminated-worker memories lazily)
@@ -9359,7 +9403,7 @@ class Process {
     // Start the NEXT ones warming while this process runs -- a shell or a build is the same
     // few modules over and over, so the guess is nearly always right.
     try { if (!wasmMemPressure) prepareSpare(this.modKey, plan); } catch (_) {}
-    if (!r.ok) { const oom = oomNote(r.error); post(`[host] pid ${this.pid} failed to start: ${r.error}${oom}\n`, 2); w.terminate(); this.retire(); return oom ? 137 : 127; }
+    if (!r.ok) { const oom = oomNote(r.error); this._startFailed = true; if (!(opts && opts.forkFrom)) post(`[host] pid ${this.pid} failed to start: ${r.error}${oom}\n`, 2); w.terminate(); this.retire(); return oom ? 137 : 127; }
     this.memory = r.memory; this.membuf = null; this.refresh();
     if (r.globals && !pristineGlobals.has(this.modKey)) pristineGlobals.set(this.modKey, r.globals);
     if (!pristineSnap.has(this.modKey)) {
@@ -9426,6 +9470,7 @@ class Process {
       return -1;
     }
     if (!isNode && !WebAssembly.Module.exports(mod).some((e) => e.name === entry)) { post(`[host] pid ${this.pid}: no ${entry} export; cannot start a thread\n`, 2); return -1; }
+    if (killedGen(this) || !forkRoom(0, this)) return -1;   // being killed, or near the learned memory ceiling: pthread_create EAGAIN
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
@@ -9649,6 +9694,8 @@ class Process {
         // (git-lfs too) hung. The child, like on Linux, is a copy of just the calling thread;
         // it rewinds through that thread's entry instead of _start (proc worker driveThread).
         if (!isMain) this.curTid = tid;   // the child inherits THIS thread's signal mask
+        let parentBytes = 0; try { parentBytes = this.memory.buffer.byteLength; } catch (_) {}
+        if (killedGen(this) || !forkRoom(parentBytes, this)) { reply(BigInt(-E.AGAIN)); continue; }   // being killed, or near the learned memory ceiling
         const childPid = allocPid();
         const child = this.spawnForkChildMeta(childPid);
         const buf = Number(i64[KCTL.RET >> 3]);
@@ -9660,6 +9707,7 @@ class Process {
         const boot = new Promise((res) => { started = res; });
         const task = child.runInWorker({ forkFrom: this, asyncifyBuf: buf, sp, tls, thread, onForkReady: started })
           .then((code) => {
+            if (child._startFailed) { releaseFds(child.fds); this.childTasks.delete(childPid); return code; }   // never ran: fork answered EAGAIN
             this.reaped.set(childPid, code);
             if (STRACE) stracePost(`[strace ${childPid}] exited ${code} (fork child of ${this.pid})\n`, 2);
             releaseFds(child.fds);
@@ -9670,7 +9718,7 @@ class Process {
         inflight.add(task); task.finally(() => inflight.delete(task));
         this.childTasks.set(childPid, task);
         await Promise.race([boot, task]);
-        reply(BigInt(childPid));
+        reply(BigInt(child._startFailed ? -E.AGAIN : childPid));
         continue;
       }
       if (state === KCTL.REQ && names[Atomics.load(i32, 1)] === '@.dlbytes') {
@@ -9720,10 +9768,11 @@ class Process {
         let childFds;
         try { childFds = spawnFdTable(this.fds, spec); }
         catch (e) { reply(BigInt(-(e && e.badf ? E.BADF : E.INVAL))); continue; }
+        if (killedGen(this) || !forkRoom(0, this)) { releaseFds(childFds); reply(BigInt(-E.AGAIN)); continue; }   // being killed, or near the learned memory ceiling
         const proc = new Process(target.key, target.argv, ev || this.env, childFds, this.cwd.p);
         if (this.cred) proc.cred = { ...this.cred };
         proc.umask = this.umask;   // POSIX: inherited (every child started with 022: git's shared-repo dirs came out 755 under umask 002)
-        proc.ppid = this.pid; proc.pgid = this.pgid; proc.sid = this.sid;
+        proc.ppid = this.pid; proc.pgid = this.pgid; proc.sid = this.sid; proc.gen = this.gen; proc.runId = this.runId;
         if (a4 >>> 16 & 1) { proc.pgid = proc.pid; proc.sid = proc.pid; }   // POSIX_SPAWN_SETSID
         const childPid = proc.pid;
         if (STRACE) stracePost(`[strace ${this.pid}] posix_spawn(${JSON.stringify(path)}) = ${childPid}
@@ -9868,6 +9917,7 @@ class Process {
   spawnForkChildMeta(childPid) {
     const child = new Process(this.modKey, this.argv, this.env, new Map(), this.cwd.p);
     procs.delete(child.pid);
+    child.gen = this.gen; child.runId = this.runId;
     child.pid = childPid; child.pgid = this.pgid; child.sid = this.sid; child.ppid = this.pid; child.cred = { ...this.cred }; child.umask = this.umask;
     for (const [b, at] of this.shmAt) child.shmAt.set(b, { seg: at.seg, shadow: at.shadow.slice() });
     procs.set(childPid, child);
@@ -10328,7 +10378,11 @@ self.onmessage = async (ev) => {
     // had already done, every time. groupExit() is the same teardown exit_group uses, so a
     // parked wait4 or a blocked read is released rather than left hanging.
     // 137 = 128 + SIGKILL, what a shell reports for a killed job.
-    for (const P of [...procs.values()]) { if (isDaemon(P)) continue; try { P.groupExit(137); } catch (_) {} }
+    // Every generation up to now (see killedGen): this pass, then a few more for the children
+    // whose fork was in flight (a fork bomb), which inherit the old generation.
+    const g = ++killGen;
+    const pass = () => { for (const P of [...procs.values()]) { if (isDaemon(P) || P.gen >= g) continue; try { P.groupExit(137); } catch (_) {} } };
+    pass(); for (let i = 1; i <= 20; i++) setTimeout(pass, i * 100);
     self.postMessage({ t: 'killed-all' });
     return; }
   // SUSPEND / RESUME. killall preserves the FILESYSTEM but destroys the RUN: a ./configure

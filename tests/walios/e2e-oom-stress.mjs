@@ -57,7 +57,8 @@ import time; time.sleep(3); print('ok')`;
 
 const CASES = [
   { name: 'procs', ms: 90000, sh: 'n=0; i=0; while [ $i -lt 200 ]; do sleep 5 & i=$((i+1)); done; for p in $(jobs -p); do wait $p && n=$((n+1)); done; echo "started 200, finished ok $n"' },
-  // the shell returns at once and the bomb grows in the background: measure for holdMs, then killall
+  // the shell returns at once and the bomb grows in the background: measure for holdMs, run a
+  // command while it runs, then the host's killall (what sandpie sends at a deadline or Stop)
   { name: 'bomb', ms: 20000, holdMs: 20000, sh: 'b(){ b | b & }; b' },
   { name: 'threads', ms: 90000, sh: `cat > /tmp/t.py <<'EOF'\n${PY_THREADS}\nEOF\npython3 /tmp/t.py` },
   { name: 'parallel', ms: 90000, sh: `cat > /tmp/h.py <<'EOF'\n${PY_HOLD}\nEOF\nok=0; for i in $(seq 16); do python3 /tmp/h.py > /tmp/h$i.out 2>&1 & done; wait; echo "ok: $(cat /tmp/h*.out | grep -c '^ok$')/16"; grep -hv '^ok$' /tmp/h*.out | sort | uniq -c | head -5` },
@@ -88,9 +89,19 @@ try {
     try { r = await rig.call('run', 'k', c.sh, c.ms); } catch (e) { r = { code: 'page-error', out: '', err: String(e.message || e).slice(0, 200) }; }
     if (c.holdMs && !stopped) {
       await new Promise((res) => setTimeout(res, c.holdMs));
-      const n = await rig.call('run', 'k', 'ls -d /proc/[0-9]* | wc -l', 15000).catch((e) => ({ code: 'page-error', out: String(e.message || e) }));
-      console.log(`  after ${c.holdMs} ms: processes ${(n.out || '').trim()} (code ${n.code})`);
-      if (!stopped) await rig.call('run', 'k', 'killall -9 sh 2>/dev/null; true', 30000).catch(() => {});
+      // while the bomb still runs: a new command must start (the kernel keeps room for it)
+      const n = await rig.call('run', 'k', 'echo alive-during; ls -d /proc/[0-9]* | wc -l', 15000).catch((e) => ({ code: 'page-error', out: String(e.message || e) }));
+      console.log(`  after ${c.holdMs} ms, bomb still running: code ${n.code}, ${JSON.stringify((n.out || '').trim())}`);
+      if (!stopped) t.check(c.name + ': a new command starts while it runs', n.code === 0 && /alive-during/.test(n.out || ''), JSON.stringify(n).slice(0, 300));
+      // then stop it the way sandpie does at a deadline or Stop: the host's killall (no new process needed)
+      if (!stopped) await rig.page.evaluate(() => { for (const [, k] of window.RIG.K) k.w.postMessage({ t: 'killall' }); });
+      await new Promise((res) => setTimeout(res, 3000));
+      if (!stopped) {
+        const left = await rig.call('run', 'k', 'ls -d /proc/[0-9]* | wc -l', 15000).catch((e) => ({ code: 'page-error', out: String(e.message || e) }));
+        const n = parseInt(left.out, 10);
+        console.log(`  3 s after the host killall: ${n} processes`);
+        t.check(c.name + ': the host killall leaves none of it running', left.code === 0 && n <= 5, JSON.stringify(left).slice(0, 200));
+      }
     }
     clearInterval(timer);
     const out = ((r.out || '') + ' ' + (r.err || '')).replace(/\s+/g, ' ').trim().slice(0, 300);
