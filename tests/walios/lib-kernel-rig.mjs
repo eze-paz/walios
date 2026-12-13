@@ -2,7 +2,7 @@
 // workers) driven straight from a small page in HEADLESS Chromium -- no sandpie app, no
 // model, nothing on the screen. Used by the e2e-reliab-*.mjs and soak-*.mjs tests.
 //
-//   const rig = await startRig({ nocoi, kernelDir, wisp, cdnCache, phone });
+//   const rig = await startRig({ kernelDir, wisp, cdnCache, phone });   (always cross-origin isolated: SAB is walios's only engine)
 //   const k = await rig.page.evaluate(...)   // or the helpers below
 //   await rig.close();
 //
@@ -59,7 +59,7 @@ function fetchBuf(url) {
 }
 
 export async function startRig(o = {}) {
-  const nocoi = !!o.nocoi;
+  if (o.nocoi) throw new Error('startRig: nocoi is gone -- walios needs a cross-origin isolated page (SharedArrayBuffer is its only engine)');
   const kdir = o.kernelDir || process.env.KERNEL_DIR || '';
   const cache = o.cdnCache || path.join(os.tmpdir(), 'walios-rig-cdn');
   fs.mkdirSync(cache, { recursive: true });
@@ -85,8 +85,8 @@ export async function startRig(o = {}) {
   const server = http.createServer(async (req, res) => {
     stats.requests++;
     const rel = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '');
-    const h = { 'cache-control': 'no-store', 'cross-origin-resource-policy': 'cross-origin' };
-    if (!nocoi) Object.assign(h, { 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' });
+    const h = { 'cache-control': 'no-store', 'cross-origin-resource-policy': 'cross-origin',
+      'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' };
     try {
       if (rel === '__rig.html') { res.writeHead(200, { ...h, 'content-type': 'text/html' }); return res.end(RIG_HTML); }
       if (rel === '__rig.js') { res.writeHead(200, { ...h, 'content-type': 'text/javascript' }); return res.end(RIG_PAGE_JS); }
@@ -215,21 +215,20 @@ const RIG_PAGE_JS = String.raw`
     });
     w.addEventListener('error', (e) => k.events.push({ t: 'worker-error', msg: e.message }));
     const sabs = typeof SharedArrayBuffer === 'function';
+    if (!sabs) throw new Error('rig: no SharedArrayBuffer (the page is not cross-origin isolated)');
     if (o.opfs) {
       const ow = new Worker(base + 'opfs-worker.js');
       ow.addEventListener('message', (ev) => { const d = ev.data; if (d && (d.t === 'stuck' || d.t === 'recovered' || d.t === 'note' || d.t === 'slow' || d.t === 'host-req')) {
         k.events.push(Object.assign({}, d, { from: 'opfs', at: Date.now() }));
         if (d.t === 'host-req') { const ms = (window.RIG_HOST_DELAY || 0); setTimeout(() => ow.postMessage({ t: 'host-res', id: d.id, payload: { ok: true } }), ms); } } });
-      if (sabs) { const sab = new SharedArrayBuffer(32 + (1 << 20)); ow.postMessage({ t: 'sab', sab, scope: '' }); w.postMessage({ t: 'opfs-sab', sab }); }
-      else { const ch = new MessageChannel(); ow.postMessage({ t: 'sab', port: ch.port2, scope: '' }, [ch.port2]); w.postMessage({ t: 'opfs-port', port: ch.port1 }, [ch.port1]); }
+      { const sab = new SharedArrayBuffer(32 + (1 << 20)); ow.postMessage({ t: 'sab', sab, scope: '' }); w.postMessage({ t: 'opfs-sab', sab }); }
       k.ow = ow;
     }
     if (o.wisp) {
       const url = o.wisp === true ? (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/wisp' : o.wisp;
       const ww = new Worker(base + 'wisp-worker.js');
       ww.addEventListener('message', (ev) => { const d = ev.data; if (d && d.t) k.events.push(Object.assign({}, d, { from: 'wisp', at: Date.now() })); });
-      if (sabs) { const sab = new SharedArrayBuffer(32 + 65536 + (o.oldSab ? 0 : 4104)); ww.postMessage({ t: 'sab', sab, url, fallback: o.fallback || null }); w.postMessage({ t: 'wisp-sab', sab }); }
-      else { const ch = new MessageChannel(); ww.postMessage({ t: 'sab', port: ch.port2, url, fallback: o.fallback || null }, [ch.port2]); w.postMessage({ t: 'wisp-port', port: ch.port1 }, [ch.port1]); }
+      { const sab = new SharedArrayBuffer(32 + 65536 + (o.oldSab ? 0 : 4104)); ww.postMessage({ t: 'sab', sab, url, fallback: o.fallback || null }); w.postMessage({ t: 'wisp-sab', sab }); }
       k.ww = ww;
     }
     K.set(id, k);

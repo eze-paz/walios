@@ -1328,36 +1328,6 @@ async function serve(C, op) {
   }
 }
 
-// Message bridge (kernel without SharedArrayBuffer): {t:'call', id, op, a0, a1, a2, bytes}
-// -> {t:'reply', id, res, aux, data}. One request at a time, in order, exactly like the
-// SAB loop; `data` is sized per request (a read wants its whole range at once: there is
-// no SAB window here). Only the ops that answer with bytes send any back.
-function servePort(C, port) {
-  const CTL = new Int32Array(8);
-  let chain = Promise.resolve(), scratch = null;
-  C.port = port;
-  port.onmessage = (ev) => {
-    const m = ev.data; if (!m || m.t !== 'call') return;
-    chain = chain.then(async () => {
-      if (C.closed) return;
-      const inb = m.bytes ? new Uint8Array(m.bytes) : null;
-      C.ctl = CTL; CTL.fill(0);
-      // One scratch buffer per channel, grown when a request needs more: a fresh 1 MB per
-      // message was ~48 GB of garbage over a git clone (41k reads + 6k writes, 2026-12-13) and
-      // 9.5 s of GC on this thread. Requests run one at a time (chain), a stalled one poisons the
-      // channel until it settles (serve), and the reply is a slice: nothing outlives the request.
-      const need = Math.max(inb ? inb.length : 0, m.op === OP.READ ? (m.a2 | 0) : 0, 1 << 16);
-      if (!scratch || scratch.length < need) scratch = new Uint8Array(Math.max(need, 1 << 20));
-      C.data = scratch;
-      if (inb) C.data.set(inb, 0);
-      CTL[2] = m.op; CTL[3] = m.a0 | 0; CTL[4] = m.a1 | 0; CTL[5] = m.a2 | 0; CTL[7] = m.a1h | 0;
-      try { await serve(C, m.op); } catch (e) { try { finishNow(C, EIO, 0); } catch (_) {} }
-      const n = (m.op === OP.READ || m.op === OP.READDIR || m.op === OP.STAT) && CTL[6] > 0 ? Math.min(CTL[6], C.data.length) : 0;
-      const out = C.data.slice(0, n);
-      try { port.postMessage({ t: 'reply', id: m.id, res: CTL[6], aux: CTL[7], auxh: CTL[2], data: out.buffer }, [out.buffer]); } catch {}
-    });
-  };
-}
 async function serveSab(C) {
   const ctl = C.ctl;
   let last = 0;
@@ -2147,8 +2117,7 @@ self.onmessage = async (ev) => {
     C.closed = true; chans.delete(C.id);
     closeChannelIds(C);
     if (C.locks) { for (const l of C.locks.values()) l.release(); C.locks.clear(); }
-    if (C.ctl && !C.port) { try { Atomics.notify(C.ctl, 0); } catch {} }   // wake its serve loop so it ends
-    if (C.port) { try { C.port.close(); } catch {} }
+    if (C.ctl) { try { Atomics.notify(C.ctl, 0); } catch {} }   // wake its serve loop so it ends
     return;
   }
   if (m.t !== 'sab') return;
@@ -2159,14 +2128,9 @@ self.onmessage = async (ev) => {
   const old = chans.get(id); if (old) { old.closed = true; closeChannelIds(old); if (old.locks) { for (const l of old.locks.values()) l.release(); old.locks.clear(); } }
   const ch = mkChan(id, String(m.scope || '').replace(/^\/+|\/+$/g, ''), m.cf);
   chans.set(id, ch);
-  // No SharedArrayBuffer on the page (no cross-origin isolation): the kernel runs its
-  // in-process engine and talks to this worker over a MessagePort instead (see
-  // servePort); ctl/data are then private scratch the same handle() code writes to.
-  const port = m.port || null;
-  if (!port) { ch.ctl = new Int32Array(m.sab, 0, 8); ch.data = new Uint8Array(m.sab, 32); }
+  ch.ctl = new Int32Array(m.sab, 0, 8); ch.data = new Uint8Array(m.sab, 32);
   await initRoot(m.subdir);
   if (root) await recoverRenames();
   post(m.ch === undefined ? null : ch, { ready: true });
-  if (port) { servePort(ch, port); return; }
   serveSab(ch);
 };

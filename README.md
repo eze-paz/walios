@@ -143,10 +143,9 @@ instead is what made it fast enough for agents.
 - **node** is not a wasm guest. `node-stub.wasm` declares the syscall imports, and the
   kernel starts `node-proc-worker.js` in its place, where node's real JavaScript library
   runs over the same syscalls as every other process.
-- **Without SharedArrayBuffer** (a page that is not cross-origin isolated, e.g. an Android
-  WebView), the kernel has a second engine. It runs processes in-kernel and suspends them at
-  blocking syscalls with JSPI. The public page instead installs a tiny service worker
-  (`coi-sw.js`) that adds COOP/COEP, so the worker engine runs on GitHub Pages.
+- **SharedArrayBuffer is required** (a cross-origin isolated page): the worker engine is the
+  only one. The public page installs a tiny service worker (`coi-sw.js`) that adds COOP/COEP,
+  so it runs on GitHub Pages; a page that cannot be isolated cannot run walios.
 - **Python C extensions.** `python_cxx.wasm` exports a complete libc + libc++ and loads
   numpy, pandas, lxml, Pillow, matplotlib and friends as PIC wasm side modules through
   `dlopen`. Package bundles are tarballs mounted lazily on the first import miss.

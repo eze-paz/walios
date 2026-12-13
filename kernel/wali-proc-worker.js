@@ -51,8 +51,7 @@ let ffiImp = null;                 // libffi calls/closures, run here where the 
 
 // libffi for walios guests (walios/build/libffi/ffi.c): calls by a signature only known at
 // run time, and closures, through the guest's own function table. exp() = the instance's
-// exports (memory, __indirect_function_table). jspi: the guest runs on a JSPI stack, so a
-// call or closure goes through WebAssembly.promising and may suspend inside (a syscall).
+// exports (memory, __indirect_function_table).
 // Signatures: sig[0] = result ('v' none, 'i' i32, 'j' i64, 'f' f32, 'd' f64), then the
 // parameters; values travel in 8-byte slots.
 // blink.wasm's x86-64 translator (-DBLINK_WASMJIT, Blink fork eze-paz/blink@walios blink/wasmjit.c;
@@ -90,7 +89,7 @@ function walijitImports(getInst, getMem, warn) {
   };
 }
 
-function waliFfiImports(exp, jspi) {
+function waliFfiImports(exp) {
   const VT = { i: 0x7f, j: 0x7e, f: 0x7d, d: 0x7c };
   const freeIdx = [];
   const dv = () => new DataView(exp().memory.buffer);
@@ -127,18 +126,10 @@ function waliFfiImports(exp, jspi) {
   const invoke = (f, sig, vals) => { const N = fpN(f, sig.length - 1);
     if (!N) return f(...vals);
     const r = f(...abiArgs(sig, vals, N)); return sig[0] === 'v' ? undefined : fromAbi(sig[0], r); };
-  const invokeP = async (f, sig, vals) => { const N = fpN(f, sig.length - 1), p = WebAssembly.promising(f);
-    if (!N) return p(...vals);
-    const r = await p(...abiArgs(sig, vals, N)); return sig[0] === 'v' ? undefined : fromAbi(sig[0], r); };
-  const call = jspi
-    ? new WebAssembly.Suspending(async (fn, sigP, slots, ret) => {
-      const sig = sigOf(sigP), r = await invokeP(tbl().get(fn), sig, args(sig, slots));
-      if (sig[0] !== 'v') wr(dv(), sig[0], ret, r);
-    })
-    : (fn, sigP, slots, ret) => {
-      const sig = sigOf(sigP), r = invoke(tbl().get(fn), sig, args(sig, slots));
-      if (sig[0] !== 'v') wr(dv(), sig[0], ret, r);
-    };
+  const call = (fn, sigP, slots, ret) => {
+    const sig = sigOf(sigP), r = invoke(tbl().get(fn), sig, args(sig, slots));
+    if (sig[0] !== 'v') wr(dv(), sig[0], ret, r);
+  };
   const closure = (idx, sigP, clo, bufFn, enterFn) => {
     const sig = sigOf(sigP), n = sig.length - 1, T = tbl();
     const N = fpN(T.get(bufFn), 2);   // the guest is fpcast-emu'd: the closure takes the uniform type too
@@ -147,9 +138,7 @@ function waliFfiImports(exp, jspi) {
       const b = invoke(T.get(bufFn), 'iii', [0, 8 * (n + 1)]), d = dv(); a.forEach((v, i) => wr(d, sig[i + 1], b + 8 * (i + 1), v)); return b; };
     const done = (b) => { const r = sig[0] === 'v' ? undefined : rd(dv(), sig[0], b); invoke(T.get(bufFn), 'iii', [b, 0]);
       return N ? (sig[0] === 'v' ? 0n : toAbi(sig[0], r)) : r; };
-    const h = jspi
-      ? new WebAssembly.Suspending(async (...a) => { const b = fill(a); await invokeP(T.get(enterFn), 'vii', [clo, b]); return done(b); })
-      : (...a) => { const b = fill(a); invoke(T.get(enterFn), 'vii', [clo, b]); return done(b); };
+    const h = (...a) => { const b = fill(a); invoke(T.get(enterFn), 'vii', [clo, b]); return done(b); };
     T.set(idx, wasmFn(N ? 'j' + 'j'.repeat(N) : sig, h));
     return 0;
   };
@@ -546,7 +535,7 @@ self.onmessage = async (ev) => {
       // friends return i32), which is why the kernel ships a per-import signature.
       if (full === 'env.__wali_dlopen') { imports[mod][nm] = (p) => dlopen(Number(p)); continue; }
       if (full === 'env.__wali_dlsym') { imports[mod][nm] = (h, sp) => dlsym(Number(h), Number(sp)); continue; }
-      if (full.startsWith('env.__wali_ffi_')) { ffiImp = ffiImp || waliFfiImports(() => inst.exports, false); imports[mod][nm] = ffiImp[nm]; continue; }   // libffi (walios/build/libffi)
+      if (full.startsWith('env.__wali_ffi_')) { ffiImp = ffiImp || waliFfiImports(() => inst.exports); imports[mod][nm] = ffiImp[nm]; continue; }   // libffi (walios/build/libffi)
       if (full === 'wali.__stackhop') { imports[mod][nm] = stackHop; continue; }
       if (mod === 'walijit') {   // blink.wasm's translator: works on this instance's own table, never the kernel
         jitImp = jitImp || walijitImports(() => inst, () => inst.exports.memory || gMemory, (t) => console.warn(t.trim()));

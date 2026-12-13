@@ -153,8 +153,7 @@ function onFrame(ev, via) {
 // DATA in pieces of at most DATA_MAX bytes. Chromium sends a large WebSocket message as several
 // frames (a first frame plus continuations), and the relays (sandpie-server wisp.js, the desktop
 // app's) took each FRAME as one WISP message: the continuations were misread and dropped, so any
-// single write() above ~64 KB lost bytes silently (a 300 KB POST arrived 300 bytes short on the
-// worker engine and 170 KB short on the in-process one, whose bridge sends a whole write at once).
+// single write() above ~64 KB lost bytes silently (a 300 KB POST arrived 300 bytes short).
 const DATA_MAX = 16384;
 // Receive flow control (0xfa, a walios extension the relays understand; older relays ignore
 // it). WISP has no flow control from relay to client, so a download faster than the guest
@@ -486,8 +485,7 @@ async function handle(op) {
     while (!s.rxq.length && !s.closed) await sleep(1);
     if (!s.rxq.length) return finish(0);  // closed = EOF
     // Every queued frame up to the asked size (never past the SAB window), not just the first:
-    // relay frames are small (a git clone's 147 MB came as ~23,000 RECVs of ~6 KB), and on the
-    // message bridge each RECV is a round trip plus a restart of the guest's read.
+    // relay frames are small (a git clone's 147 MB came as ~23,000 RECVs of ~6 KB).
     const lim = Math.min(a1, data.length); let k = 0;
     while (k < lim && s.rxq.length) {
       const out = s.rxq.shift(), t = Math.min(out.length, lim - k);
@@ -530,40 +528,12 @@ async function handle(op) {
   finish(EINVAL);
 }
 
-// Message bridge (kernel without SharedArrayBuffer, see opfs-worker.js servePort):
-// {t:'call', id, op, a0, a1, a2, bytes} -> {t:'reply', id, res, aux, data}, one at a time.
-function servePort(port) {
-  const CTL = new Int32Array(8);
-  let chain = Promise.resolve(), scratch = null;
-  port.onmessage = (ev) => {
-    const m = ev.data; if (!m || m.t !== 'call') return;
-    chain = chain.then(async () => {
-      const inb = m.bytes ? new Uint8Array(m.bytes) : null;
-      ctl = CTL; ctl.fill(0);
-      // one scratch buffer, grown when needed (a fresh 1 MB per message was GC churn: 4.5 s of
-      // this thread over a git clone); requests run one at a time and the reply is a slice
-      const need = Math.max(inb ? inb.length : 0, (m.op === OP.RECV || m.op === OP.RECVFROM) ? (m.a1 | 0) : 0, 1 << 16);
-      if (!scratch || scratch.length < need) scratch = new Uint8Array(Math.max(need, 1 << 20));
-      data = scratch;
-      if (inb) data.set(inb, 0);
-      ctl[2] = m.op; ctl[3] = m.a0 | 0; ctl[4] = m.a1 | 0; ctl[5] = m.a2 | 0;
-      try { await handle(m.op); } catch (e) { try { finish(-5); } catch (_) {} }   // -5 = EIO
-      let n = 0;
-      if ((m.op === OP.RECV || m.op === OP.RECVFROM) && ctl[6] > 0) n = Math.min(ctl[6], data.length);
-      else if ((m.op === OP.ACCEPT || m.op === OP.SERIALLIST) && ctl[7] > 0) n = Math.min(ctl[7], data.length);
-      const out = data.slice(0, n);
-      port.postMessage({ t: 'reply', id: m.id, res: ctl[6], aux: ctl[7], data: out.buffer }, [out.buffer]);
-    });
-  };
-}
-
 self.onmessage = async (ev) => {
   if (!ev.data || ev.data.t !== 'sab' || RELAY) return;
   RELAY = ev.data.url || defaultRelay();
   FALLBACK = ev.data.fallback && ev.data.fallback !== RELAY ? ev.data.fallback : null;
   connectWS();
   self.postMessage({ ready: true });
-  if (ev.data.port) { servePort(ev.data.port); return; }
   ctl = new Int32Array(ev.data.sab, 0, 8);
   const sb = ev.data.sab.byteLength;
   if (sb >= 32 + 65536 + RBYTES) {   // a host that sized the SAB for the readiness table (32 + 64 KB + RBYTES)

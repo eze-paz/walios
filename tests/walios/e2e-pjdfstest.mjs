@@ -1,10 +1,10 @@
 // pjdfstest, all of it, on walios: every test file of every suite, on walios' own RAM fs
-// (/tmp) and through libfuse passthrough over it (/mnt/p/tmp), in either engine. It keeps
+// (/tmp) and through libfuse passthrough over it (/mnt/p/tmp). It keeps
 // every failing check's text ("tried 'mkdir ...', expected 0, got EACCES") so the failures can
 // be read by cause. pjdfstest and the FUSE programs come from the farm (release fuse-walios-N,
 // as tests/walios/e2e-fuse.mjs).
 //
-//   node tests/walios/e2e-pjdfstest.mjs [coi|nocoi] [ram|fuse|both]
+//   node tests/walios/e2e-pjdfstest.mjs [coi] [ram|fuse|both]
 //     PJD_SUITES="mkdir rename/00 ..."   default: every suite
 //     PJD_OUT=<file.json>                the results (default tests/walios/.fuse-cache/pjd-<engine>.json)
 //     PJD_EXPECT=<file.json>             fail unless every check passes that is not listed
@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
-const engineArg = process.argv[2] || 'nocoi', placeArg = process.argv[3] || 'both';
+const engineArg = 'coi', placeArg = process.argv[3] || 'both';   // argv[2]: the engine, always coi now (SAB is walios's only engine)
 const KDIR = process.env.KERNEL_DIR ? fs.realpathSync(process.env.KERNEL_DIR) : '';
 const missing = ['wali-worker.js', 'wali-proc-worker.js', 'busybox.wasm', 'rootfs.tar.gz'].filter((a) => !fs.existsSync(path.join(root, 'browser', a)));
 if (missing.length) { console.log('SKIP: walios assets missing - ' + missing.join(', ')); process.exit(0); }
@@ -190,7 +190,7 @@ async function run(coi, place) {
   return res;
 }
 
-const engines = engineArg === 'both' ? [true, false] : [engineArg === 'coi'];
+const engines = [true];
 const places = placeArg === 'both' ? ['ram', 'fuse'] : [placeArg];
 const all = {};
 for (const coi of engines) for (const place of places) {
