@@ -3158,6 +3158,7 @@ function fileWrite(f, pos, bytes, app) {
 
 // ================= global kernel state =================
 let nextPid = 100, syscallTotal = 0, procCount = 0;
+let kReqs = 0;   // requests served from process workers since the kernel started (kstats: round trips; syscallTotal resets per run)
 // The next free pid. Each run starts counting at 100 again, but processes from earlier runs live
 // on (anything started with &, the X server and window manager the display autostarts), and a
 // pid handed out twice overwrote the older process in `procs`: it vanished from ps, kill and
@@ -3205,7 +3206,7 @@ function statsSnapshot(t0) {
                  ...(P._threads && P._threads.length ? { thr: P._threads.map((w) => w._ph || '?').join(',') } : {}) });
   }
   let cpuLiveMs = 0; for (const r of cpuLive) cpuLiveMs += cpuOfRec(r);
-  return { t: 'stats', mem, procs: procs.size, syscalls: syscallTotal, ms: performance.now() - t0,
+  return { t: 'stats', mem, procs: procs.size, syscalls: syscallTotal, reqs: kReqs, ms: performance.now() - t0,
            engine: 'workers', cores: (self.navigator && navigator.hardwareConcurrency) || 0,
            cpuMs: cpuDoneMs + cpuLiveMs, kBusyMs, running, threads, vfs: vfsBytes(), list };
 }
@@ -9671,6 +9672,7 @@ class Process {
     // INSIDE the guest and makes its own syscalls, so the nested loop in callGuest
     // has to serve them with exactly this code.
     const serveReq = async () => {
+      kReqs++;
       const idx = Atomics.load(i32, 1), argc = Atomics.load(i32, 2);
       const pk = parms[idx];
       const args = [];
