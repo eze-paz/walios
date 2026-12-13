@@ -1,0 +1,32 @@
+# git.wasm speed variants (farm/ci/gittests/speed.sh) for an index-pack / clone A/B in walios.
+# Published as a prerelease gitspeed-<run>; nothing ships from it.
+name: git-speed
+on:
+  push:
+    branches: [git-fast]
+    paths: ['farm/ci/gittests/speed.sh', '.github/workflows/git-speed.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  TC: ${{ github.workspace }}/../wali-tc
+  TC_KEY: wali-tc-llvm22.1.3-pkgs-2026-10-31-x1-v43-ilp32
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with: { path: '${{ env.TC }}', key: '${{ env.TC_KEY }}' }
+      - name: build variants
+        run: bash farm/ci/gittests/speed.sh "$TC" out
+      - name: publish
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: |
+          tag=gitspeed-${{ github.run_number }}
+          gh release create "$tag" out/git-*.wasm --prerelease --title "$tag" --target "$GITHUB_SHA" \
+            --notes "git.wasm speed variants (farm/ci/gittests/speed.sh); not shipped"
