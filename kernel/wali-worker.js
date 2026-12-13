@@ -4189,7 +4189,7 @@ const KCTL = { BYTES: 512, ARGS: 64, RET: 192, MAXARGS: 16, IDLE: 0, REQ: 1, REP
 // syscalls: Process.runInProc. The run message's `engine: 'inproc'` forces that engine on
 // an isolated page too (how the tests exercise it).
 const INPROC_AVAILABLE = typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
-let INPROC = typeof SharedArrayBuffer !== 'function';
+const INPROC = false;   // SAB is the only engine (walios 2026-12-13): every process runs in a worker of its own
 // HYBRID (COI pages): each new program picks its engine when it starts. In-process (no worker
 // start, no syscall round trips: about half the time of a worker for short commands) only when
 // nothing could need the CPU beside it: no live process outside its own line (itself, its
@@ -4197,7 +4197,7 @@ let INPROC = typeof SharedArrayBuffer !== 'function';
 // and no threads (thread-capable modules always get a worker; git copes with EAGAIN). A
 // program that spins without syscalls holds the kernel thread; with no one else to serve and
 // its waiter parked, only kills/timeouts are late (see the notes on the branch).
-const HYBRID = !(self.WALI_HYBRID === 0);
+const HYBRID = false;   // removed with the in-process engine
 const HYB_DECIDE_MS = 15;   // how long a new program waits for its parent to block in wait4
 let hybStats = { inproc: 0, worker: 0, forkW: 0, why: '' };
 // A module's import/export lists and ABI note, read once per module: WebAssembly.Module.imports()
@@ -11447,8 +11447,8 @@ self.onmessage = async (ev) => {
   if (m.t === 'wisp-sab') { wispSab = m.sab; return; }
   if (m.t === 'host-read') { hostRead = m.mount ? { mount: m.mount } : null; return; }
   if (m.t === 'host-read-r') { const r = hostReadWait.get(m.id); if (r) { hostReadWait.delete(m.id); r(m.b ? new Uint8Array(m.b) : null); } return; }
-  if (m.t === 'wisp-port') { wispPort = m.port; return; }   // no SharedArrayBuffer on the page: message bridges (portBridge)
-  if (m.t === 'opfs-port') { opfsPort = m.port; return; }
+  // A host from the JSPI-only days (walios 2026-12-13) sends message-port bridges: not served.
+  if (m.t === 'wisp-port' || m.t === 'opfs-port') { post(`[host] ${m.t}: message-port bridges are gone (SAB is the only engine); reload the page\n`, 2); return; }
   if (m.t === 'add-pkg') { // register a package into the live manifest -> runnable (lazy-compiled on first exec)
     if (m.name && m.url) {
       manifest[m.name] = m.url; pkgAdded.add(m.name);
@@ -11580,9 +11580,9 @@ self.onmessage = async (ev) => {
     if (m.rows) winRows = m.rows;
     STRACE = !!m.strace;
     opfsEpoch = Date.now();   // listings from earlier runs are refreshed on first use (see opfsLoadDir)
-    if (m.engine === 'inproc') INPROC = true;
-    if (INPROC && !INPROC_AVAILABLE) throw new Error('this browser has neither SharedArrayBuffer (cross-origin isolation) nor JSPI (WebAssembly.Suspending); walios cannot run here');
-    if (INPROC) post(`[host] engine: in-process (JSPI${typeof SharedArrayBuffer === 'function' ? ', forced' : ', no SharedArrayBuffer'})\n`, 2);
+    // One engine: a worker per process, blocking on SharedArrayBuffer. A page that is not
+    // cross-origin isolated (an Android app before 1.9.1, a WebView without the allowlist) has no SAB.
+    if (typeof SharedArrayBuffer !== 'function') throw new Error('walios needs a cross-origin isolated page (SharedArrayBuffer); this page is not isolated, so walios cannot run here');
     artFallback = m.artFallback || {};   // CDN url -> this server's copy (see fetchArt); before the first tar
     // Blob: tars are the saved-kernel snapshot (host IndexedDB handback, _waliosVmRestore).
     // A corrupt or evicted one (iOS evicts IndexedDB under memory pressure) must not throw
