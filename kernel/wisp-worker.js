@@ -485,8 +485,15 @@ async function handle(op) {
     if (!s) return finish(EBADF);
     while (!s.rxq.length && !s.closed) await sleep(1);
     if (!s.rxq.length) return finish(0);  // closed = EOF
-    let out = s.rxq.shift(); const k = Math.min(out.length, a1, data.length);   // never past the SAB window
-    data.set(out.subarray(0, k), 0); if (k < out.length) s.rxq.unshift(out.subarray(k));
+    // Every queued frame up to the asked size (never past the SAB window), not just the first:
+    // relay frames are small (a git clone's 147 MB came as ~23,000 RECVs of ~6 KB), and on the
+    // message bridge each RECV is a round trip plus a restart of the guest's read.
+    const lim = Math.min(a1, data.length); let k = 0;
+    while (k < lim && s.rxq.length) {
+      const out = s.rxq.shift(), t = Math.min(out.length, lim - k);
+      data.set(out.subarray(0, t), k); k += t;
+      if (t < out.length) s.rxq.unshift(out.subarray(t));
+    }
     s.rxBytes = Math.max(0, (s.rxBytes || 0) - k);
     if (s.rxPaused && s.rxBytes < RX_LOW && !s.closed) { s.rxPaused = false; rxCtl(a0, s, RX_RESUME); }
     rsync(a0, s);
@@ -527,13 +534,17 @@ async function handle(op) {
 // {t:'call', id, op, a0, a1, a2, bytes} -> {t:'reply', id, res, aux, data}, one at a time.
 function servePort(port) {
   const CTL = new Int32Array(8);
-  let chain = Promise.resolve();
+  let chain = Promise.resolve(), scratch = null;
   port.onmessage = (ev) => {
     const m = ev.data; if (!m || m.t !== 'call') return;
     chain = chain.then(async () => {
       const inb = m.bytes ? new Uint8Array(m.bytes) : null;
       ctl = CTL; ctl.fill(0);
-      data = new Uint8Array(Math.max(1 << 20, inb ? inb.length : 0, (m.op === OP.RECV || m.op === OP.RECVFROM) ? (m.a1 | 0) : 0));
+      // one scratch buffer, grown when needed (a fresh 1 MB per message was GC churn: 4.5 s of
+      // this thread over a git clone); requests run one at a time and the reply is a slice
+      const need = Math.max(inb ? inb.length : 0, (m.op === OP.RECV || m.op === OP.RECVFROM) ? (m.a1 | 0) : 0, 1 << 16);
+      if (!scratch || scratch.length < need) scratch = new Uint8Array(Math.max(need, 1 << 20));
+      data = scratch;
       if (inb) data.set(inb, 0);
       ctl[2] = m.op; ctl[3] = m.a0 | 0; ctl[4] = m.a1 | 0; ctl[5] = m.a2 | 0;
       try { await handle(m.op); } catch (e) { try { finish(-5); } catch (_) {} }   // -5 = EIO
