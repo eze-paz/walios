@@ -6200,7 +6200,36 @@ function initWisp() {
     const v = Atomics.load(rdy, i + 1);
     return Atomics.load(rdy, i) === id ? v : -1;
   };
+  // Socket receive buffer. git reads a pack as pkt-lines (a 4-byte length, then up to 64 KB):
+  // ~46,000 reads in a clone of sandpie, each a round trip to wisp-worker.js that held this whole
+  // kernel thread. A RECV now asks for the full window; what the caller did not take waits here
+  // and the next reads are answered without a round trip. POLL says readable while bytes wait
+  // here (the worker's own queue, and its readiness table, no longer hold them); CLOSE drops them.
+  const rx = new Map();   // socket id -> { buf, off }
+  const rxRecv = (a0, a1) => {
+    const s = rx.get(a0);
+    if (s) {
+      const k = Math.min(a1 | 0, s.buf.length - s.off), out = s.buf.subarray(s.off, s.off + k);
+      s.off += k; if (s.off >= s.buf.length) rx.delete(a0);
+      wispStat.rxHit = (wispStat.rxHit || 0) + 1;
+      return { res: k, aux: 0, data: out };
+    }
+    return null;
+  };
   const call = (op, a0, a1, a2, bytes) => {
+    if (op === 3) {
+      if (a1 <= 0) return rx.has(a0) ? { res: 0, aux: 0, data: wdata } : callRaw(op, a0, a1, a2, bytes);
+      const hit = rxRecv(a0, a1); if (hit) return hit;
+      if (a1 >= wdata.length) return callRaw(op, a0, a1, a2, bytes);
+      const r = callRaw(op, a0, wdata.length, a2, bytes);
+      if (r.res > a1) { rx.set(a0, { buf: wdata.slice(a1, r.res), off: 0 }); return { res: a1, aux: r.aux, data: wdata }; }
+      return r;
+    }
+    if (op === 5 && rx.has(a0)) return { res: 1, aux: 0, data: wdata };
+    if (op === 4) rx.delete(a0);
+    return callRaw(op, a0, a1, a2, bytes);
+  };
+  const callRaw = (op, a0, a1, a2, bytes) => {
     if (op === 5) { const v = fastPoll(a0); if (v >= 0) { wispStat.fast++; return { res: v, aux: 0, data: wdata }; } }
     // never past the data window (a write() bigger than it threw a RangeError out of the
     // syscall): a stream socket takes a partial write, the caller sends the rest
