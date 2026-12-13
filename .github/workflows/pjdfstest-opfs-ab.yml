@@ -30,7 +30,7 @@ jobs:
       - name: Kernel dir (main's kernel; the bridge of this side)
         run: |
           mkdir -p kab
-          for f in wali-worker.js wali-proc-worker.js; do git show origin/main:kernel/$f > kab/$f; done
+          for f in wali-worker.js; do git show origin/main:kernel/$f > kab/$f; done
           if [ "${{ matrix.side }}" = main ]; then git show origin/main:kernel/opfs-worker.js > kab/opfs-worker.js; else cp kernel/opfs-worker.js kab/; fi
           md5sum kab/*
       - name: pjdfstest on /root

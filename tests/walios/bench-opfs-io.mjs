@@ -18,7 +18,7 @@ let A = process.env.A_DIR;
 if (!A) {
   fs.mkdirSync(tmpA, { recursive: true });
   const W = path.resolve(repoRoot, '..', '..', '..', '..', 'walios-reliab');
-  for (const f of ['wali-worker.js', 'wali-proc-worker.js', 'opfs-worker.js', 'wisp-worker.js'])
+  for (const f of ['wali-worker.js', 'opfs-worker.js', 'wisp-worker.js'])
     fs.writeFileSync(path.join(tmpA, f), execSync(`git -C "${W}" show origin/main:kernel/${f}`, { maxBuffer: 1 << 26 }));
   A = tmpA;
 }

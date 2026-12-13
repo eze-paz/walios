@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = path.resolve(process.env.SANDPIE_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'sandpie'));
 const srvA = path.resolve(repoRoot, '..', 'sandpie-server'), srvB = path.resolve(repoRoot, '..', '..', '..', '..', 'sandpie-server');
 const srv = fs.existsSync(path.join(srvA, 'wisp.js')) ? srvA : srvB;
-const ASSETS = ['wali-worker.js', 'wali-proc-worker.js', 'opfs-worker.js', 'wisp-worker.js', 'busybox.wasm', 'rootfs.tar.gz',
+const ASSETS = ['wali-worker.js', 'opfs-worker.js', 'wisp-worker.js', 'busybox.wasm', 'rootfs.tar.gz',
   'python_cxx.wasm', 'pylib.tar.gz', 'walios-ext.tar.gz', 'walios-extras.tar.gz'];
 const missing = ASSETS.filter(a => !fs.existsSync(path.join(repoRoot, 'walios', a)));
 if (missing.length) { console.log('SKIP: walios assets missing - ' + missing.join(', ')); process.exit(0); }

@@ -214,7 +214,7 @@ const RIG_PAGE_JS = String.raw`
       if (k.events.length > 500) k.events.shift();
     });
     w.addEventListener('error', (e) => k.events.push({ t: 'worker-error', msg: e.message }));
-    const sabs = typeof SharedArrayBuffer === 'function';
+    const sabs = false;   // the kernel takes message-port bridges only (JSPI engine, 2026-12-13)
     if (o.opfs) {
       const ow = new Worker(base + 'opfs-worker.js');
       ow.addEventListener('message', (ev) => { const d = ev.data; if (d && (d.t === 'stuck' || d.t === 'recovered' || d.t === 'note' || d.t === 'slow' || d.t === 'host-req')) {

@@ -39,13 +39,9 @@ function sub(s, from, to, what) {
 }
 
 // ---- kernel files, verbatim (wali-worker.js gets one rewrite) ----
-for (const f of ['wali-proc-worker.js', 'opfs-worker.js', 'wisp-worker.js', 'xterm.js', 'xterm.css', 'xterm-addon-fit.js', 'selftest.html'])
+for (const f of ['opfs-worker.js', 'wisp-worker.js', 'xterm.js', 'xterm.css', 'xterm-addon-fit.js', 'selftest.html'])
   fs.copyFileSync(path.join(K, f), path.join(B, f));
-// kernel/ may already carry the site form (abb60dd synced it back from browser/): keep it then.
-const SITE_NODE_URL = "const NODE_WORKER_URL = new URL('walios-node-poc/node-proc-worker.js', self.location.href).href;   // site build: next to this worker";
-const kw = read(path.join(K, 'wali-worker.js'));
-write(path.join(B, 'wali-worker.js'), kw.includes(SITE_NODE_URL) ? kw : sub(kw,
-  "const NODE_WORKER_URL = '/walios-node-poc/node-proc-worker.js';", SITE_NODE_URL, 'wali-worker NODE_WORKER_URL'));
+write(path.join(B, 'wali-worker.js'), read(path.join(K, 'wali-worker.js')));
 fs.rmSync(path.join(B, 'bin'), { recursive: true, force: true });
 fs.cpSync(path.join(K, 'bin'), path.join(B, 'bin'), { recursive: true });
 for (const f of ['cacert.pem', 'xzminidec.c']) fs.copyFileSync(path.join(X, f), path.join(B, f));
@@ -60,17 +56,12 @@ write(path.join(B, 'pkgcache', 'index.json'), JSON.stringify(cache, null, 1) + '
 // ---- from sandpie: boot code, python shim ----
 let wb = show('modules/walios-backend.js').toString();
 wb = sub(wb, "fetch('/modules/walios-sitecustomize.py?v=5')", "fetch(base + 'walios-sitecustomize.py?v=5')", 'backend sitecustomize');
-wb = sub(wb, "node: '/walios/walios-node-poc/node-stub.wasm',", "node: (g.WALIOS_NODE_BASE || '/walios/walios-node-poc/') + 'node-stub.wasm',", 'backend node stub');
 // GitHub release asset names cannot contain '/': publishing openssh/ssh.wasm stores it as
 // openssh.ssh.wasm, so the CDN only has the flattened name.
 wb = sub(wb, "const OSSH = 'openssh/',", "const OSSH = 'openssh.',", 'backend openssh prefix');
 write(path.join(B, 'walios-backend.js'), wb);
 write(path.join(B, 'walios-sitecustomize.py'), show('modules/walios-sitecustomize.py'));
-const NODE = path.join(B, 'walios-node-poc');
-fs.rmSync(NODE, { recursive: true, force: true });
-for (const f of ['node-proc-worker.js', 'poc-bundle.js', 'node-lib.json.gz', 'constants.json', 'node-options.json',
-                 'node-stub.wasm', 'crypto.wasm', 'zlib.wasm', 'http2.wasm'])
-  fs.copyFileSync(path.join(K, 'walios-node-poc', f), path.join(NODE, f));
+fs.rmSync(path.join(B, 'walios-node-poc'), { recursive: true, force: true });   // ran on the worker engine (branch proto/sab-engine)
 
 // ---- terminal.html: production page + the static-host patches ----
 const wbV = (wb.match(/WORKER_V = '([^']+)'/) || [])[1];

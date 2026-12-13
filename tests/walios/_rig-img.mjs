@@ -233,7 +233,7 @@ const RIG_PAGE_JS = String.raw`
       if (k.events.length > 500) k.events.shift();
     });
     w.addEventListener('error', (e) => k.events.push({ t: 'worker-error', msg: e.message }));
-    const sabs = typeof SharedArrayBuffer === 'function';
+    const sabs = false;   // the kernel takes message-port bridges only (JSPI engine, 2026-12-13)
     if (o.opfs) {
       // o.sharedOpfs: ONE opfs-worker for every kernel of the page, a channel each (as sandpie-worker.js _OwChannel)
       const ow = (o.sharedOpfs && window.__sow) || new Worker(base + 'opfs-worker.js'); if (o.sharedOpfs) window.__sow = ow;

@@ -16,7 +16,7 @@ let A = process.env.A_DIR;
 if (!A) {
   A = path.join(process.env.TEMP || '/tmp', 'bench-kernel-A'); fs.mkdirSync(A, { recursive: true });
   const W = path.resolve(repoRoot, '..', '..', '..', '..', 'walios-reliab');
-  for (const f of ['wali-worker.js', 'wali-proc-worker.js', 'opfs-worker.js', 'wisp-worker.js'])
+  for (const f of ['wali-worker.js', 'opfs-worker.js', 'wisp-worker.js'])
     fs.writeFileSync(path.join(A, f), execSync(`git -C "${W}" show origin/main:kernel/${f}`, { maxBuffer: 1 << 26 }));
 }
 const B = process.env.B_DIR || path.join(repoRoot, 'kernel');

@@ -122,11 +122,8 @@ instead is what made it fast enough for agents.
         v
  wali-worker.js  -- KERNEL --  VFS, process table, ptys, signals, sockets,
         |                      dlopen loader, lazy tar mounts, OPFS bridge
-        |   SharedArrayBuffer control block per process
-        +-- wali-proc-worker.js   process 1 (e.g. ash)      \ one Web Worker
-        +-- wali-proc-worker.js   process 2 (e.g. python3)  | per Linux process;
-        +-- node-proc-worker.js   process 3 (node)          / blocking syscalls
-                                                              park in Atomics.wait
+        |   every process runs on this thread: blocking syscalls
+        |   suspend the guest's stack with JSPI (WebAssembly.Suspending)
  opfs-worker.js   /root on the Origin Private File System (persistent)
  wisp-worker.js   TCP/UDP/ICMP/DNS over one WebSocket to a WISP relay
 ```
@@ -134,19 +131,15 @@ instead is what made it fast enough for agents.
 - **ABI.** Guests import `wali.SYS_<name>` with x86-64 syscall numbers and struct layouts.
   The farm's packages are ILP32 (`long` and pointers 32-bit), and the kernel marshals both
   layouts, so unmodified musl programs work.
-- **Processes.** Every process has its own worker and instance. The kernel never blocks.
-  A blocking syscall sets a flag in the shared control block, and the process worker waits
-  on it while the kernel serves everyone else. `fork()` is an Asyncify unwind of the caller,
-  a copy of its linear memory into a fresh instance, and a rewind of both
-  (`musl-patches/asyncify-fork.md`). `vfork`+`execve` is the cheap path, and it is what
-  busybox uses.
-- **node** is not a wasm guest. `node-stub.wasm` declares the syscall imports, and the
-  kernel starts `node-proc-worker.js` in its place, where node's real JavaScript library
-  runs over the same syscalls as every other process.
-- **Without SharedArrayBuffer** (a page that is not cross-origin isolated, e.g. an Android
-  WebView), the kernel has a second engine. It runs processes in-kernel and suspends them at
-  blocking syscalls with JSPI. The public page instead installs a tiny service worker
-  (`coi-sw.js`) that adds COOP/COEP, so the worker engine runs on GitHub Pages.
+- **Processes.** Every process is its own wasm instance on the kernel's thread. A blocking
+  syscall returns a promise and JSPI (`WebAssembly.Suspending`) suspends the guest's stack
+  until it settles, while the kernel serves everyone else. Processes take turns at syscalls;
+  loop checks added to each program stop one that computes without them. Threads take turns
+  the same way. `fork()` is an Asyncify unwind of the caller, a copy of its linear memory
+  into a fresh instance, and a rewind of both (`musl-patches/asyncify-fork.md`).
+  `vfork`+`execve` is the cheap path, and it is what busybox uses. JSPI is needed: Chromium
+  137+, Firefox, Safari/iOS 27+. The engine that ran each process on its own worker over
+  SharedArrayBuffer (and the node runtime that used it) is on branch `proto/sab-engine`.
 - **Python C extensions.** `python_cxx.wasm` exports a complete libc + libc++ and loads
   numpy, pandas, lxml, Pillow, matplotlib and friends as PIC wasm side modules through
   `dlopen`. Package bundles are tarballs mounted lazily on the first import miss.
@@ -175,7 +168,7 @@ adds CORS.
 
 | path | what |
 |---|---|
-| `kernel/` | the kernel and terminal as production serves them: `wali-worker.js` (syscalls, VFS, process table, ptys, dlopen, mounts), `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`, `bin/` |
+| `kernel/` | the kernel and terminal as production serves them: `wali-worker.js` (syscalls, VFS, process table, ptys, dlopen, mounts), `opfs-worker.js`, `wisp-worker.js`, `bin/` |
 | `index.html`, `browser/` | the public site, generated from `kernel/` by `scripts/build-site.mjs` |
 | `scripts/build-site.mjs`, `scripts/site-smoke.mjs` | rebuild the site from the production sources; headless smoke test of it |
 | `bench/python/` | the Python CPU benchmark and its runners for native, walios, Pyodide, v86, container2wasm, TabLinux and WebVM |
