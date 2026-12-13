@@ -1,11 +1,11 @@
 # walios farm: CasADi (algorithmic differentiation + numerical optimization) for Python, with
 # Ipopt (the farm's: MUMPS + reference LAPACK, Fortran), SUNDIALS (CasADi's bundled copy),
-# CSparse, TinyXML (no qpOASES: it needs CasADi's LAPACK interface). Built static: its plugins are linked into the module and
+# CSparse, TinyXML, LAPACK (the farm's reference LAPACK), qpOASES and blockSQP. Built static: its plugins are linked into the module and
 # registered at import (static-plugins.cmake), instead of dlopen()ed one by one. SWIG_IMPORT: the
 # wrapper the sdist carries (no SWIG on the build host).
 pkgname=py3-casadi
 pkgver=3.8.2
-pkgrel=0
+pkgrel=1
 pkgdesc="CasADi: algorithmic differentiation and numeric optimization"
 url="https://casadi.org"
 arch="all"
@@ -18,11 +18,21 @@ source="https://files.pythonhosted.org/packages/93/d0/f314fa0cad00aec881a645d3ce
 
 build() {
 	cat "$srcdir"/static-plugins.cmake >> CMakeLists.txt
+	# LAPACK: the farm's reference LAPACK + BLAS (Fortran) and the Fortran runtime, named up front
+	# (FindLAPACK would link-test with the C driver, without the Fortran runtime)
+	sed -i '1i set(LAPACK_LIBRARIES -llapack -lblas -lflang_rt.runtime -lm)' CMakeLists.txt
 	# 32-bit size_t is unsigned long on wasm32 (as on Emscripten, which CasADi already handles):
 	# unsigned int needs its own (de)serializer overloads
 	sed -i 's/defined(__EMSCRIPTEN__) ||/defined(__EMSCRIPTEN__) || defined(__wasm__) ||/' \
 		casadi/core/serializing_stream.hpp casadi/core/serializing_stream.cpp
 	grep -c '__wasm__' casadi/core/serializing_stream.hpp casadi/core/serializing_stream.cpp >&2
+	# the same for the LAPACK/BLAS callers (CasADi's LAPACK plugins, qpOASES): the hidden CHARACTER
+	# lengths of the Fortran ABI, which CasADi passes on Emscripten (a call without them would
+	# reach a routine of another type)
+	sed -i 's/^#ifdef __EMSCRIPTEN__$/#if defined(__EMSCRIPTEN__) || defined(__wasm__)/' \
+		external_packages/qpOASES/include/qpOASES/Matrices.hpp casadi/interfaces/lapack/lapack_lu.hpp \
+		casadi/interfaces/lapack/lapack_qr.hpp casadi/interfaces/blas_classic/blas_classic.hpp
+	grep -c '__wasm__' external_packages/qpOASES/include/qpOASES/Matrices.hpp casadi/interfaces/lapack/lapack_lu.hpp casadi/interfaces/lapack/lapack_qr.hpp >&2
 	for w in swig/python/target3/source/casadiPYTHON_wrap.cxx swig/python/target3/source/casadiPYTHON_wrap_gil_release.cxx; do
 		[ -f "$w" ] || continue
 		grep -q '^SWIG_init(void) {$' "$w" || { echo "no SWIG_init in $w" >&2; return 1; }
@@ -31,7 +41,7 @@ build() {
 			-e 's/^SWIG_init(void) {$/SWIG_init(void) {\n  walios_casadi_static_plugins();/' "$w"
 	done
 	# (setup.py's own args first: SWIG_IMPORT, WITH_PYTHON, WITH_SELFCONTAINED...)
-	export CASADI_SETUP_CMAKE_ARGS="-DENABLE_STATIC=ON;-DENABLE_SHARED=OFF;-DWITH_DL=OFF;-DWITH_DEEPBIND=OFF;-DWITH_IPOPT=ON;-DWITH_SUNDIALS=ON;-DWITH_BUILD_SUNDIALS=ON;-DWITH_CSPARSE=ON;-DWITH_BUILD_CSPARSE=ON;-DWITH_TINYXML=ON;-DWITH_BUILD_TINYXML=ON;-DWITH_QPOASES=OFF;-DWITH_BLOCKSQP=OFF;-DWITH_LAPACK=OFF;-DWITH_OPENMP=OFF;-DWITH_THREAD=OFF;-DCMAKE_BUILD_TYPE=Release"
+	export CASADI_SETUP_CMAKE_ARGS="-DENABLE_STATIC=ON;-DENABLE_SHARED=OFF;-DWITH_DL=OFF;-DWITH_DEEPBIND=OFF;-DWITH_IPOPT=ON;-DWITH_SUNDIALS=ON;-DWITH_BUILD_SUNDIALS=ON;-DWITH_CSPARSE=ON;-DWITH_BUILD_CSPARSE=ON;-DWITH_TINYXML=ON;-DWITH_BUILD_TINYXML=ON;-DWITH_QPOASES=ON;-DWITH_NO_QPOASES_BANNER=ON;-DWITH_BLOCKSQP=ON;-DWITH_LAPACK=ON;-DWITH_OPENMP=OFF;-DWITH_THREAD=OFF;-DCMAKE_BUILD_TYPE=Release"
 	gpep517 build-wheel --wheel-dir .dist --output-fd 3 3>&1 >&2
 }
 
