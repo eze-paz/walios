@@ -1356,7 +1356,7 @@ function dskReplayH(h, from, to, trust, seen) {
   dskDirMetaApply(dm);
   return { at, n };
 }
-const dskBlobPossible = () => !!(dsk.blobOk && typeof FileReaderSync === 'function' && typeof SharedArrayBuffer === 'function' && typeof Atomics === 'object');
+const dskBlobPossible = () => !!(dsk.blobOk && typeof FileReaderSync === 'function');   // SAB: checked at boot (the only engine)
 async function dskImageBytes(dir) {   // the larger of the two image files (the active one holds the workspace)
   let n = 0;
   for (const name of ['a.img', 'b.img']) { try { n = Math.max(n, (await (await dir.getFileHandle(name)).getFile()).size); } catch (_) {} }
@@ -10409,8 +10409,6 @@ self.onmessage = async (ev) => {
   if (m.t === 'wisp-sab') { wispSab = m.sab; return; }
   if (m.t === 'host-read') { hostRead = m.mount ? { mount: m.mount } : null; return; }
   if (m.t === 'host-read-r') { const r = hostReadWait.get(m.id); if (r) { hostReadWait.delete(m.id); r(m.b ? new Uint8Array(m.b) : null); } return; }
-  // A host from before walios 2026-12-13 may send message-port bridges: not served (SAB only).
-  if (m.t === 'wisp-port' || m.t === 'opfs-port') { post(`[host] ${m.t}: message-port bridges are gone (SAB is the only engine); reload the page\n`, 2); return; }
   if (m.t === 'add-pkg') { // register a package into the live manifest -> runnable (lazy-compiled on first exec)
     if (m.name && m.url) {
       manifest[m.name] = m.url; pkgAdded.add(m.name);
