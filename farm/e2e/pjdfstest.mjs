@@ -130,10 +130,13 @@ async function place(where) {
   const res = {}, queue = [];
   for (let i = 0; i < FILES.length; i += CHUNK) queue.push(FILES.slice(i, i + CHUNK));
   const lane = async (n) => {
-    let page = null;
+    // a new context (its own renderer process) per chunk: a page frees a finished kernel's
+    // wasm memories only when it collects garbage, and reserved shared memories pile up
+    // until WebAssembly.Memory() fails (the 12-14 CI run: 58 files never started)
+    let page = null, ctx = null;
     const fresh = async () => {
-      if (page) await page.close().catch(() => {});
-      page = await browser.newPage();
+      if (ctx) await ctx.close().catch(() => {});
+      ctx = await browser.newContext(); page = await ctx.newPage();
       page.on('crash', () => console.log(`  [lane ${n}] page crashed`));
       await page.goto(URL0);
       if (await page.evaluate(() => window.walEngine) !== 'coi') throw new Error('harness page is not cross-origin isolated');
@@ -153,12 +156,12 @@ async function place(where) {
         res[left[0]] = { ok: 0, nok: -1, secs: 0, rc: -1, plan: '', fails: [why + ': ' + String(r.out || '').slice(-300)], todo: 0 };
         console.log(`  ${where} ${left[0]}: DID NOT FINISH (${why})`);
         if (left.length > 1) queue.unshift(left.slice(1));
-        if (r.crash || r.timeout) await fresh();
       }
       for (const f of files) if (res[f] && res[f].nok >= 0) console.log(`  ${where} ${f}: ${res[f].ok} ok ${res[f].nok} not ok (${res[f].secs} s)`);
       void before;
+      if (queue.length) await fresh();
     }
-    await page.close().catch(() => {});
+    await ctx.close().catch(() => {});
   };
   await Promise.all(Array.from({ length: JOBS }, (_, i) => lane(i)));
   return res;
