@@ -4002,6 +4002,24 @@ const planMeta = new WeakMap();   // WebAssembly.Module -> { sigs, names, sigv, 
 // setImmediate (node) and MessageChannel (browsers) reschedule in microseconds; a lost
 // wakeup is impossible with a waiter QUEUE (a single onmessage slot loses the first
 // resolver when two serve loops yield concurrently: shell + fork child).
+// Zero a range of a process's memory. TypedArray.fill on shared memory runs at ~4 GB/s; wasm's
+// memory.fill is a plain memset (~32 GB/s). Anonymous mmaps are zeroed here, and git maps and
+// unmaps a buffer per object: a clone of sandpie zeroes 3.6 GB (4.3 s of this thread at the old
+// speed), its index-pack 7-10 GB. One tiny module per memory: (import "e" "m" shared memory)
+// (func f (memory.fill)).
+const memZeroFns = new WeakMap();
+const MEMZERO_WASM = new Uint8Array([0,0x61,0x73,0x6d,1,0,0,0, 1,7,1,0x60,3,0x7f,0x7f,0x7f,0, 2,11,1,1,0x65,1,0x6d,2,3,0,0x80,0x80,4,
+  3,2,1,0, 7,5,1,1,0x66,0,0, 10,13,1,11,0,0x20,0,0x20,1,0x20,2,0xfc,0x0b,0,0x0b]);
+let memZeroMod;
+function memZero(memory, u8, base, len) {
+  let f = memZeroFns.get(memory);
+  if (f === undefined) {
+    f = null;
+    try { memZeroMod = memZeroMod || new WebAssembly.Module(MEMZERO_WASM); f = new WebAssembly.Instance(memZeroMod, { e: { m: memory } }).exports.f; } catch (_) {}   // not a shared wasm32 memory: plain fill
+    memZeroFns.set(memory, f);
+  }
+  if (f) f(base, 0, len); else u8.fill(0, base, base + len);
+}
 const yieldNow = (typeof setImmediate === 'function') ? () => new Promise((res) => setImmediate(res))
   : (() => { const ch = new MessageChannel(); const waiters = [];
       ch.port1.onmessage = () => { const ws = waiters.splice(0); for (const r of ws) r(); };
@@ -4464,9 +4482,12 @@ function forkCopyPages(dst8, src8, hw, lo = 0) {
 }
 const PROC_FILES = ['walios-disk', 'walios-mem', 'cpuinfo', 'loadavg', 'meminfo', 'mounts', 'stat', 'uptime', 'version'];
 const procComm = (P) => P.comm || String((P.argv && P.argv[0]) || '?').split('/').pop().slice(0, 15);   // comm: prctl(PR_SET_NAME)
-// The CPU count is what sched_getaffinity reports (1), so nproc, os.cpu_count() and
-// /proc/cpuinfo agree. Raising it would make `make -j$(nproc)` start one clang per core.
-const PROC_CPUS = 1;
+// The CPU count: the machine's cores, as Linux reports them. Every process and thread is its
+// own worker, so they do run in parallel; nproc, os.cpu_count(), /proc/cpuinfo and
+// sched_getaffinity all say this, and git, make -j$(nproc), xz -T0 size their threads from it.
+// It was 1, which kept git's index-pack on one thread. Too many jobs for the memory is the
+// runtime OOM handling's business, as on Linux -- not a smaller CPU count.
+const PROC_CPUS = Math.max(1, Math.min(1024, (self.navigator && navigator.hardwareConcurrency) | 0 || 1));
 const procUid = (P) => (P.cred && P.cred.euid) || 0;
 function procFdTarget(h) {
   return h.pty !== undefined ? (h.master ? '/dev/ptmx' : '/dev/pts/' + h.pty) : h.path ? h.path : h.std !== undefined ? '/dev/tty'
@@ -6682,7 +6703,7 @@ class Process {
       const base = fl[i].base;
       if (fl[i].len === need) fl.splice(i, 1); else { fl[i].base += need; fl[i].len -= need; }
       this.refresh();
-      this.u8.fill(0, base, base + need);   // an anonymous mapping must read as zero
+      memZero(this.memory, this.u8, base, need);   // an anonymous mapping must read as zero
       this.mmapLive.set(base, need);
       return base;
     }
@@ -6756,7 +6777,7 @@ class Process {
       if (be > end) this.mmapLive.set(end, be - end);
     }
     this.mmapLive.set(addr, end - addr);
-    this.refresh(); this.u8.fill(0, addr, end);
+    this.refresh(); memZero(this.memory, this.u8, addr, end - addr);
     return true;
   }
   // a fresh program on a memory an earlier one grew (a recycled worker's, a handed-on dead one):
@@ -8232,7 +8253,10 @@ class Process {
           if (S.dv.getInt32(uaddr, true) !== val) return err(E.AGAIN);
           return 0n; }
         return 0n; }
-      case 'sched_getaffinity': { S.i64(a[2], 1n); return 8n; }
+      case 'sched_getaffinity': { // a mask of PROC_CPUS cpus; Linux copies its cpumask (whole longs) and returns its size
+        const n = Math.ceil(PROC_CPUS / 64) * 8; if ((a[1] >>> 0) < n) return err(E.INVAL);
+        S.refresh(); S.u8.fill(0, a[2], a[2] + n); for (let i = 0; i < PROC_CPUS; i++) S.u8[a[2] + (i >> 3)] |= 1 << (i & 7);
+        return BigInt(n); }
       // Scheduling and robust-futex calls a single-CPU, non-real-time Linux answers trivially.
       // They reached the kernel only through musl's typed wrappers before; now raw syscall()
       // dispatches them too (runtimes/sysroot32/syscalls-extra.py), so they must not ENOSYS.
