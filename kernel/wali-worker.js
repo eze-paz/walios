@@ -3274,6 +3274,8 @@ function takeSpare(modKey, readyOnly) {
 function prepareSpare(modKey, plan) {
   poolUsed = Date.now();
   if (!plan || NODE_STUB_RE.test(modKey)) return;
+  // near the learned ceiling a new spare would take the reserve kept for the next run (see forkRoom)
+  if (memCeil && Date.now() - memCeilAt <= MEM_CEIL_MS && ((memCeilN && liveMemCount() + 1 + FORK_RESERVE_N > memCeilN) || liveProcBytes() + FORK_RESERVE > memCeil)) return;
   const mod = modCache.get(modKey);
   if (!mod) return;
   const lim = plan.memory ? (modSharedMem.get(modKey) || { initial: 256, maximum: LOWMEM ? 2048 : 16384 }) : null;
@@ -3304,7 +3306,8 @@ function prepareSpare(modKey, plan) {
 let wasmMemPressure = false;              // set while a start is retrying after OOM
 // An OOM start-failure must not masquerade as 127 ("command not found"): exit 137 is
 // the OOM-kill convention (128+9), and the stderr line names the real cause.
-const oomNote = (s) => /out of memory|cannot allocate wasm memory/i.test(s || '')
+const OOM_RE = /out of memory|cannot allocate wasm memory|could not allocate|unable to grow/i;
+const oomNote = (s) => OOM_RE.test(s || '')
   ? ' -- OUT OF MEMORY (exit 137, wasm budget exhausted), NOT "command not found" (127)' : '';
 // LEARNED MEMORY CEILING (fork bomb recovery, 2026-12-13). No fixed budget per device: the
 // ceiling is what the live processes held the last time a start ran out of memory on THIS
@@ -3314,6 +3317,18 @@ const oomNote = (s) => /out of memory|cannot allocate wasm memory/i.test(s || ''
 // FORK_RESERVE stays free for a new run from the host (its sh, a kill). The ceiling is forgotten
 // MEM_CEIL_MS after the last OOM, so a device with room is never held back by an old one.
 let memCeil = 0, memCeilAt = 0, memCeilRefused = 0;
+// On phones the limit is usually ADDRESS SPACE, not RAM: V8 reserves a large fixed range for
+// every shared wasm memory (guard regions; ~10 GB each, ~320 GB for a renderer on a Poco F5 with
+// 4.7 GB of RAM still free), so it runs out after a few dozen memories whatever their size. The
+// count of memories held at the failure is learned as a second ceiling (memCeilN).
+let memCeilN = 0;
+const FORK_RESERVE_N = 3;
+function liveMemCount() {
+  let n = 0; for (const P of procs.values()) if (P.memory) n++;
+  for (const q of spares.values()) for (const sp of q) if (sp.memory) n++;
+  for (const q of recycled.values()) n += q.length;
+  return n + deadMems.length;
+}
 // killall generations: a process belongs to the generation it (or the process it forked or
 // spawned from) started in. The host's killall ends every older generation, including children
 // whose fork was already in flight when it ran (a fork bomb outlived a single pass), and an
@@ -3324,7 +3339,9 @@ const MEM_CEIL_MS = 60000, FORK_RESERVE = 48 << 20;
 function liveProcBytes() { let n = 0; for (const P of procs.values()) { try { n += P.memory ? P.memory.buffer.byteLength : 0; } catch (_) {} } return n; }
 function noteMemCeil() {
   const n = liveProcBytes();
-  if (!memCeil || Date.now() - memCeilAt > MEM_CEIL_MS || n < memCeil) memCeil = n;
+  const fresh = !memCeil || Date.now() - memCeilAt > MEM_CEIL_MS;
+  if (fresh || n < memCeil) memCeil = n;
+  const c = liveMemCount(); if (fresh || !memCeilN || c < memCeilN) memCeilN = c;
   memCeilAt = Date.now();
 }
 // Room for a new process or thread of `extra` bytes asked by P. The last FORK_RESERVE below the
@@ -3334,16 +3351,18 @@ function noteMemCeil() {
 // the next run's own pipelines (and the kill) still fit.
 function forkRoom(extra, P) {
   if (!memCeil) return true;
-  if (Date.now() - memCeilAt > MEM_CEIL_MS) { memCeil = 0; return true; }
-  const live = liveProcBytes();
-  if (live + (extra || 0) + FORK_RESERVE <= memCeil) return true;
-  if (P && live + (extra || 0) <= memCeil) {
+  if (Date.now() - memCeilAt > MEM_CEIL_MS) { memCeil = 0; memCeilN = 0; return true; }
+  // near the count ceiling, idle pooled memories go first (they hold address space too)
+  if (memCeilN && liveMemCount() + 1 + FORK_RESERVE_N > memCeilN) dropSpareAny();
+  const live = liveProcBytes(), cnt = liveMemCount();
+  if (live + (extra || 0) + FORK_RESERVE <= memCeil && (!memCeilN || cnt + 1 + FORK_RESERVE_N <= memCeilN)) return true;
+  if (P && live + (extra || 0) <= memCeil && (!memCeilN || cnt + 1 <= memCeilN)) {
     const by = new Map();
     for (const Q of procs.values()) { let b = 0; try { b = Q.memory ? Q.memory.buffer.byteLength : 0; } catch (_) {} by.set(Q.runId, (by.get(Q.runId) || 0) + b); }
     let top = 0; for (const v of by.values()) if (v > top) top = v;
     if ((by.get(P.runId) || 0) < top) return true;
   }
-  if (!memCeilRefused++) post(`[host] near this tab's memory ceiling (${procs.size} processes, ${Math.round(memCeil / 1048576)} MB): new processes and threads get EAGAIN until some exit\n`, 2);
+  if (!memCeilRefused++) post(`[host] near this tab's memory ceiling (${procs.size} processes, ${Math.round(memCeil / 1048576)} MB, ${memCeilN} memories): new processes and threads get EAGAIN until some exit\n`, 2);
   return false;
 }
 // WORKER REINCARNATION: a process worker whose guest exited cleanly is not terminated --
@@ -5498,6 +5517,7 @@ async function fuseFdSys(S, name, a, h) {
     case 'mmap': {                              // a private copy of the range (no shared mappings of FUSE files)
       if (f.dir) return err(E.ACCES);
       const len = a[1] >>> 0, base = S.mmapAlloc(len);
+      if (base < 0) return BigInt(base);
       const b = await fuseReadAt(ctx, f, Number(a[5]), len); if (typeof b === 'number') return err(b);
       S.wbytes(base, b); return BigInt(base); }
     case 'getdents64': return fuseGetdents(ctx, h, a);
@@ -6668,7 +6688,7 @@ class Process {
     }
     this.refresh();
     const base = this.membuf.byteLength;
-    this.memory.grow(need / PAGE);
+    try { this.memory.grow(need / PAGE); } catch (e) { noteMemCeil(); return -E.NOMEM; }   // the tab is out of memory or address space: malloc gets NULL
     this.refresh();
     this.mmapLive.set(base, need);
     return base;
@@ -6710,7 +6730,7 @@ class Process {
     if (end > size) {
       const pages = Math.ceil((end - size) / PAGE);
       if (size + pages * PAGE > this.mmapMaxBytes()) return false;
-      try { this.memory.grow(pages); } catch (_) { return false; }
+      try { this.memory.grow(pages); } catch (_) { noteMemCeil(); return false; }
       this.refresh();
       // the new memory past the range (and before it, when the address was a hint past the end)
       // is free mapping space
@@ -7856,7 +7876,8 @@ class Process {
         return BigInt(seg.id); }
       case 'shmat': { const seg = shmById.get(a[0] | 0); if (!seg) return err(E.INVAL);
         S.refresh(); const base = S.membuf.byteLength;
-        S.memory.grow(Math.ceil(seg.size / PAGE)); S.refresh();
+        try { S.memory.grow(Math.ceil(seg.size / PAGE)); } catch (e) { noteMemCeil(); return err(E.NOMEM); }
+        S.refresh();
         S.wbytes(base, seg.buf);
         S.shmAt.set(base, { seg, shadow: seg.buf.slice() });
         return BigInt(base); }
@@ -9337,8 +9358,8 @@ class Process {
       // validation). Treat it like the worker-side OOM: free one pinned spare, wait for a live
       // process to exit, retry; then fail THIS process with 137, naming the real cause.
       const s = String((e && e.message) || e);
-      if (/could not allocate|out of memory|cannot allocate/i.test(s)) noteMemCeil();
-      if (/could not allocate|out of memory|cannot allocate/i.test(s) && !(opts && opts.forkFrom)) {   // a fork child fails fast: fork gets EAGAIN
+      if (OOM_RE.test(s)) noteMemCeil();
+      if (OOM_RE.test(s) && !(opts && opts.forkFrom)) {   // a fork child fails fast: fork gets EAGAIN
         wasmMemPressure = true;
         for (let attempt = 1; attempt <= 3 && !plan; attempt++) {
           dropSpareAny();
@@ -9369,8 +9390,8 @@ class Process {
     // [oom-lab] An instantiate OOM is TRANSIENT: the tab's wasm budget is exhausted
     // right now, not this binary broken. Free one pinned spare memory, wait for a
     // live process to exit, and retry on a fresh cold worker (bounded retries).
-    if (!r.ok && /out of memory|cannot allocate wasm memory/i.test(r.error || '')) noteMemCeil();
-    if (!r.ok && /out of memory|cannot allocate wasm memory/i.test(r.error || '') && !(opts && opts.forkFrom)) {   // a fork child fails fast: fork gets EAGAIN
+    if (!r.ok && OOM_RE.test(r.error || '')) noteMemCeil();
+    if (!r.ok && OOM_RE.test(r.error || '') && !(opts && opts.forkFrom)) {   // a fork child fails fast: fork gets EAGAIN
       wasmMemPressure = true;
       for (let attempt = 1; attempt <= 3 && !r.ok; attempt++) {
         try { w.terminate(); } catch (_) {}   // a failed boot worker is dead weight: it may pin a memory (WebKit frees terminated-worker memories lazily)
@@ -9423,7 +9444,11 @@ class Process {
       // there.
       const src = new Uint8Array(opts.forkFrom.memory.buffer);
       const need = src.length - this.memory.buffer.byteLength;
-      if (need > 0) { this.memory.grow(Math.ceil(need / PAGE)); this.membuf = null; this.refresh(); }
+      if (need > 0) {
+        try { this.memory.grow(Math.ceil(need / PAGE)); }
+        catch (e) { noteMemCeil(); this._startFailed = true; try { w.terminate(); } catch (_) {} this.retire(); return 137; }   // out of memory (or address space): fork gets EAGAIN
+        this.membuf = null; this.refresh();
+      }
       // (32 bits at a time: byte by byte this scan was ~4 ms of a ~15 ms fork of busybox sh)
       let hw = src.length;
       const w32 = new Int32Array(src.buffer, 0, src.length >>> 2);
@@ -10382,7 +10407,7 @@ self.onmessage = async (ev) => {
     // whose fork was in flight (a fork bomb), which inherit the old generation.
     const g = ++killGen;
     const pass = () => { for (const P of [...procs.values()]) { if (isDaemon(P) || P.gen >= g) continue; try { P.groupExit(137); } catch (_) {} } };
-    pass(); for (let i = 1; i <= 20; i++) setTimeout(pass, i * 100);
+    pass(); for (let i = 1; i <= 50; i++) setTimeout(pass, i * 100);   // 5 s: a phone starts a process in ~0.5-2 s
     self.postMessage({ t: 'killed-all' });
     return; }
   // SUSPEND / RESUME. killall preserves the FILESYSTEM but destroys the RUN: a ./configure

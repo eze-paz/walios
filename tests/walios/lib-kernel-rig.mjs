@@ -86,7 +86,9 @@ export async function startRig(o = {}) {
     stats.requests++;
     const rel = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '');
     const h = { 'cache-control': 'no-store', 'cross-origin-resource-policy': 'cross-origin',
-      'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' };
+      'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp',
+      // the Android WebView isolates only an allowlisted origin that also sends this (as sandpie.app does)
+      'document-isolation-policy': 'isolate-and-require-corp' };
     try {
       if (rel === '__rig.html') { res.writeHead(200, { ...h, 'content-type': 'text/html' }); return res.end(RIG_HTML); }
       if (rel === '__rig.js') { res.writeHead(200, { ...h, 'content-type': 'text/javascript' }); return res.end(RIG_PAGE_JS); }
@@ -148,6 +150,26 @@ export async function startRig(o = {}) {
   let chromium;
   try { ({ chromium } = require('playwright')); } catch (_) { ({ chromium } = require(path.join(execSync('npm root -g').toString().trim(), 'playwright'))); }
   // Headless, always (CLAUDE.md: tests never open a window in front of the owner).
+  // o.cdp (e.g. 'http://127.0.0.1:9334'): drive a REAL phone's WebView over DevTools instead of a
+  // local browser -- the sandpie debug app (com.gasn2.sandpie.dev, allowlists http://127.0.0.1:8139),
+  // with `adb forward tcp:9334 localabstract:webview_devtools_remote_<pid>` and `adb reverse
+  // tcp:8139 tcp:8139`, and o.port 8139. Nothing is launched on this PC; close() disconnects.
+  if (o.cdp) {
+    const browser = await chromium.connectOverCDP(o.cdp);
+    const ctx = browser.contexts()[0];
+    const page = ctx.pages()[0] || await ctx.newPage();
+    const logs = [];
+    page.on('console', (m) => { logs.push(m.type() + ': ' + m.text()); if (logs.length > 2000) logs.shift(); });
+    page.on('pageerror', (e) => logs.push('pageerror: ' + e.message));
+    const base = 'http://127.0.0.1:' + port;
+    await page.goto(base + '/__rig.html');
+    await page.waitForFunction(() => window.RIG && window.RIG.ready, null, { timeout: 120000 });
+    const close = async () => { try { await browser.close(); } catch (_) {} await new Promise((r) => server.close(r)); };
+    const call = (fn, ...args) => page.evaluate(([fn, args]) => window.RIG[fn](...args), [fn, args]);
+    const dropRelay = () => { const n = wsSocks.size; for (const s of wsSocks) { try { s.destroy(); } catch (_) {} } return n; };
+    const blockRelay = (on) => { relayBlocked = !!on; if (on) dropRelay(); };
+    return { browser, page, port, base, logs, close, stats, call, dropRelay, blockRelay, server, wispUrl: 'ws://127.0.0.1:' + port + '/wisp' };
+  }
   const browser = await chromium.launch({ headless: true, args: o.args || [] });
   const ctxOpts = o.phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3,
     userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36' } : {};
