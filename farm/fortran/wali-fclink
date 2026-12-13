@@ -8,6 +8,8 @@ for a in "$@"; do [ "$prev" = -o ] && out=$a; prev=$a; done
 "$@" || exit $?
 [ -f "$out" ] || exit 0
 head -c4 "$out" | grep -q asm || exit 0
+# (most links have nothing to fix: the stub names are in the name section)
+grep -aq 'signature_mismatch:' "$out" || exit 0
 keep=()
 for n in $(python3 "$HERE/wali-fixsig" --missing "$out"); do keep+=("-Wl,--export-if-defined=$n"); done
 if [ ${#keep[@]} -gt 0 ]; then "$@" "${keep[@]}" 2>/dev/null || exit $?; fi

@@ -58,6 +58,18 @@ if [ ! -x binaryen/bin/wasm-opt ]; then
   fetch https://github.com/WebAssembly/binaryen/releases/download/version_$BINARYEN_VER/binaryen-version_$BINARYEN_VER-$BN_ARCH.tar.gz bn.tgz
   mkdir -p binaryen && tar xzf bn.tgz -C binaryen --strip-components=1 && rm bn.tgz
 fi
+# Fortran: flang 23.1.4 with r-wasm's wasm32 patches and farm/flang-compiler/fix-int64.sh (our build,
+# release flang-compiler-N), its runtime (flang-rt, PIC) and the drivers in farm/fortran
+# (wali-gfortran = FC/F77/F90, wali-fclink + wali-fixsig), packed by farm/fortran/build.sh
+# (workflow flang-probe -> release fortran-toolchain-N). The compiler is an x86-64 Linux program:
+# the arm64 runner has no Fortran.
+FORTRAN_TAG=${WALI_FORTRAN_TAG:-fortran-toolchain-1}
+# (none: no Fortran -- farm/fortran/build.sh, which makes it)
+if [ $HOSTARCH = x64 ] && [ "$FORTRAN_TAG" != none ] && [ ! -x flang/bin/flang ]; then
+  fetch $REL/$FORTRAN_TAG/flang-walios.tar.gz fl.tgz
+  rm -rf flang && mkdir flang && tar xzf fl.tgz -C flang --strip-components=1 && rm -f fl.tgz
+  flang/bin/flang --version | head -1
+fi
 # Go for walios (build-one.sh's Go path, makedepends go): the newest go-walios release's
 # GOROOT -- the patched toolchain's Linux tools (bin, pkg/tool/linux_amd64) and the
 # linux/wasm std (pkg/linux_wasm) it built. Recipes' build() runs GOOS=linux GOARCH=wasm.
@@ -184,6 +196,7 @@ export WALI_TC=$TC WALI_LLVM=$L WALI_SYSROOT=$S WALI_ABI=$ABI WALI_TARGET="$TGT"
 export CC=$TC/bin/wali-cc CXX=$TC/bin/wali-c++ LD=$TC/bin/wali-ld
 export AR=$TC/bin/wali-ar RANLIB=$L/llvm-ranlib NM=$L/llvm-nm STRIP=$TC/bin/wali-strip OBJCOPY=$L/llvm-objcopy
 export CMAKE_TOOLCHAIN_FILE=$TC/wali.cmake
+$( [ -x "$TC/flang/bin/wali-gfortran" ] && echo "export FC=$TC/flang/bin/wali-gfortran F77=$TC/flang/bin/wali-gfortran F90=$TC/flang/bin/wali-gfortran" )
 export PATH=$TC/bin:\$PATH
 EOF
 # One driver for compile and link. Compile flags = the ones python_cxx.wasm is built with
@@ -231,6 +244,12 @@ for a in "\$@"; do
   case "\$a" in -o|*.c|*.cc|*.cpp|*.cxx|*.C|*.o|*.obj|*.s|*.S|*.a|*.so|*.lo|*.bc|-) io=1;; esac
   [ "\$prev" = -o ] && out="\$a"; prev="\$a"
 done
+# Fortran in the link (or anything else whose calls disagree with the definition): wasm-ld turns
+# a call with another argument list into a trapping "signature_mismatch:<name>" stub; wali-fclink
+# runs this link and rewrites those stubs into forwarders (farm/fortran/wali-fixsig). Fortran
+# code passes CHARACTER lengths as hidden extra arguments that C definitions (and some Fortran
+# callers: MUMPS' mpi_bcast stub) do not take.
+[ \$link = 1 ] && [ -z "\${WALI_FCLINK_IN:-}" ] && [ -x $TC/flang/bin/wali-fclink ] && WALI_FCLINK_IN=1 exec $TC/flang/bin/wali-fclink "\$0" "\$@"
 # The linker's version, as a GNU-style linker reports it: wasm-ld takes GNU ld's options but says
 # only "LLD 22.x", where ELF lld adds "(compatible with GNU linkers)" -- muon picks its linker
 # for clang by that word and found none (fribidi, elinks, bubblewrap, quickjs-ng: "unable to
@@ -922,6 +941,7 @@ cat > wali.meson <<EOF
 [binaries]
 c = '$TC/bin/wali-cc'
 cpp = '$TC/bin/wali-c++'
+$( [ -x "$TC/flang/bin/wali-gfortran" ] && echo "fortran = '$TC/flang/bin/wali-gfortran'" )
 ar = '$L/llvm-ar'
 strip = '$TC/bin/wali-strip'
 nm = '$L/llvm-nm'
@@ -991,6 +1011,7 @@ set(CMAKE_SYSTEM_PROCESSOR wasm32)
 set(CMAKE_CROSSCOMPILING_EMULATOR /usr/local/bin/wali-run)
 set(CMAKE_C_COMPILER $TC/bin/wali-cc)
 set(CMAKE_CXX_COMPILER $TC/bin/wali-c++)
+$( [ -x "$TC/flang/bin/wali-gfortran" ] && echo "set(CMAKE_Fortran_COMPILER $TC/flang/bin/wali-gfortran)" )
 set(CMAKE_AR $L/llvm-ar CACHE FILEPATH "")
 set(CMAKE_RANLIB $L/llvm-ranlib CACHE FILEPATH "")
 # The farm's overlay of already-built deps (build-one.sh exports WALI_OVERLAY), so

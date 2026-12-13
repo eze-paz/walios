@@ -1,5 +1,6 @@
 #!/bin/bash
-# Fortran for walios, spike.
+# Fortran for walios: the farm's Fortran toolchain (release fortran-toolchain-N, fetched by
+# farm/ci/toolchain.sh).
 #  1. the compiler: r-wasm's patched LLVM flang (wasm32 code generation; upstream flang answers
 #     "target not implemented"), taken out of their Docker image with the shared libraries it
 #     needs, so it runs on any x86-64 Linux through its own loader
@@ -26,23 +27,26 @@ CREL=$(cat "$HERE/compiler.txt" 2>/dev/null || true)
 if [ -n "$CREL" ]; then
   curl -sSfL --retry 6 "https://github.com/eze-paz/walios/releases/download/$CREL/flang-bin.tar.gz" | tar xz -C fl || exit 1
   echo "compiler: $CREL"
-  # libraries it needs that the image compiler did not (libquadmath): from this machine
-  for l in $(ldd fl/bin/flang | grep -o '/[^ ]*\.so[^ ]*'); do [ -e "fl/lib/$(basename "$l")" ] || cp -L "$l" fl/lib/; done
+  # built on ubuntu-24.04, as the farm's runners are: it runs on their own libraries (the
+  # image's loader and libraries are not shipped)
+  rm -rf fl/lib
 fi
 # The compiler was built on a newer glibc than the build machine may have: it gets its own loader
 # and libraries. (Not a wrapper around the loader: the driver reads /proc/self/exe for its
 # name and install directory, and under the loader it started as clang.) The loader path is
 # absolute, so relocate.sh runs again after unpacking elsewhere.
+[ -z "$CREL" ] && {
 cat > fl/relocate.sh <<'EOF'
 #!/bin/sh
 D=$(cd "$(dirname "$0")" && pwd)
 patchelf --set-interpreter "$D/lib/ld-linux-x86-64.so.2" --set-rpath '$ORIGIN/../lib' "$D/bin/flang"
 EOF
-chmod +x fl/bin/flang fl/relocate.sh && sh fl/relocate.sh; ls -la fl/lib fl/bin
+chmod +x fl/relocate.sh && sh fl/relocate.sh; }
+chmod +x fl/bin/flang; ls -la fl/bin
 F=$W/fl/bin/flang; $F --version || { echo "compiler does not run here"; exit 1; }
 
 step "toolchain"
-bash "$HERE/../ci/toolchain.sh" "$W/tc" > "$OUT/toolchain.log" 2>&1 || { tail -20 "$OUT/toolchain.log"; exit 1; }
+WALI_FORTRAN_TAG=none bash "$HERE/../ci/toolchain.sh" "$W/tc" > "$OUT/toolchain.log" 2>&1 || { tail -20 "$OUT/toolchain.log"; exit 1; }
 # shellcheck disable=SC1091
 source "$W/tc/env.sh"; env | grep -E '^(CC|CXX|AR|RANLIB|WALI_|CMAKE_TOOLCHAIN|LD)=' | cut -c1-200
 cat "$W/tc/wali.cmake" 2>/dev/null | head -30

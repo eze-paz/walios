@@ -7,7 +7,9 @@ FLANG=${WALI_FLANG:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/flang}
 RT=${WALI_FLANG_RT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/wasm/lib/libflang_rt.runtime.a}
 LINKER=${WALI_FC_LINKER:-${CXX:-wali-c++}}
 TGT=(--target=wasm32-unknown-emscripten)
-[ -n "${WALI_SIDE:-}" ] && TGT+=(-fPIC)
+# Position-independent always, as the farm's C is: a library's archive may end up in a Python
+# extension (a side module), and a program links PIC objects as well.
+TGT+=(-fPIC)
 
 # One source file to an object.
 # COMMON blocks: flang emits them with "common" linkage, which standard wasm objects do not have --
@@ -78,4 +80,4 @@ if [ ${#srcs[@]} -gt 0 ]; then
     objs+=("$o")
   done
 fi
-"$(dirname "$FLANG")/wali-fclink" "$LINKER" ${verbose:+-v} "${objs[@]}" "${link[@]}" ${out:+-o "$out"} "$RT" -lm
+WALI_FCLINK_IN=1 "$(dirname "$FLANG")/wali-fclink" "$LINKER" ${verbose:+-v} "${objs[@]}" "${link[@]}" ${out:+-o "$out"} "$RT" -lm

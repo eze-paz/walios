@@ -20,4 +20,4 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           [ -n "$(ls dist 2>/dev/null)" ] || exit 0
-          gh release create "fortran-spike-$GITHUB_RUN_NUMBER" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "fortran-spike-$GITHUB_RUN_NUMBER" --notes "Fortran spike (branch flang-spike)" dist/*
+          gh release create "fortran-toolchain-$GITHUB_RUN_NUMBER" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "fortran-toolchain-$GITHUB_RUN_NUMBER" --notes "Fortran toolchain for the farm (flang + runtime + wali-gfortran), farm/fortran/build.sh" dist/*
