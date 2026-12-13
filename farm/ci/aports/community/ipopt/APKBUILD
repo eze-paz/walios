@@ -1,0 +1,36 @@
+# walios farm: Ipopt (Interior Point OPTimizer, C++) over MUMPS and reference LAPACK, static:
+# libipopt.a, coin-or headers, ipopt.pc. The ipopt program (AMPL .nl files) needs ASL: not built.
+pkgname=ipopt
+pkgver=3.14.17
+pkgrel=0
+pkgdesc="Interior Point OPTimizer for large-scale nonlinear optimization"
+url="https://github.com/coin-or/Ipopt"
+arch="all"
+license="EPL-2.0"
+options="!check"
+depends="mumps lapack flang-rt"
+makedepends="mumps-dev lapack-dev flang-rt"
+subpackages="$pkgname-dev"
+source="Ipopt-$pkgver.tar.gz::https://github.com/coin-or/Ipopt/archive/refs/tags/releases/$pkgver.tar.gz"
+
+build() {
+	./configure --host=wasm32-unknown-linux-musl --build=x86_64-pc-linux-gnu --prefix=/usr \
+		--disable-shared --enable-static --with-lapack-lflags="-llapack -lblas" \
+		--without-hsl --without-asl --without-spral --disable-java --disable-linear-solver-loader \
+		--disable-sipopt CC="$CC" CXX="$CXX" F77="${FC:?no Fortran compiler}" FC="$FC" \
+		CXXFLAGS="-O2" CFLAGS="-O2" >&2
+	make -j"$(nproc)" >&2
+}
+
+package() {
+	make DESTDIR="$pkgdir" install >&2
+	rm -f "$pkgdir"/usr/lib/*.la
+	# a static library's users link its dependencies too (pkg-config --libs without --static:
+	# cyipopt's setup.py)
+	sed -i -E 's/^Libs: (.*)$/Libs: \1 -lcoinmumps -llapack -lblas -lflang_rt.runtime -lm/' "$pkgdir"/usr/lib/pkgconfig/ipopt.pc
+	cat "$pkgdir"/usr/lib/pkgconfig/ipopt.pc >&2
+}
+
+sha512sums="
+7fdc8ee2475322f43c62769e4ee4591c4d4859159b3d3081e5ba11d3d5676b4b1929ca90f080f06f67405a4d583b1a4d0517d6b848a7bd47064076db1aa42a5d  Ipopt-3.14.17.tar.gz
+"

@@ -1,0 +1,83 @@
+#!/bin/bash
+# wali-gfortran -- the Fortran compiler driver for walios builds (FC/F77/F90).
+# Compiles with the patched flang (FLANG, wasm32 objects) and links through the C++ driver of
+# the farm toolchain with the Fortran runtime, the way gfortran links through gcc with
+# libgfortran: configure scripts and cmake use the Fortran compiler as a linker too.
+FLANG=${WALI_FLANG:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/flang}
+RT=${WALI_FLANG_RT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/wasm/lib/libflang_rt.runtime.a}
+LINKER=${WALI_FC_LINKER:-${CXX:-wali-c++}}
+TGT=(--target=wasm32-unknown-emscripten)
+# Position-independent always, as the farm's C is: a library's archive may end up in a Python
+# extension (a side module), and a program links PIC objects as well.
+TGT+=(-fPIC)
+
+# One source file to an object.
+# COMMON blocks: flang emits them with "common" linkage, which standard wasm objects do not have --
+# the patched LLVM writes its own symbol kind for it, and then only its own (patched, LLVM 23)
+# linker and archiver read the object (llvm-ar 22: "invalid symbol type"). So the object is made
+# in two steps, through LLVM IR, with every common global turned into a weak definition: all
+# standard tools read that. (Where units declare one COMMON block with different sizes, the
+# linker keeps the first definition, not the largest as "common" would.)
+fc_object() {   # fc_object <src> <obj> [compile flags...]
+  local src=$1 obj=$2 ll; shift 2
+  ll=$(mktemp --suffix=.ll) || return 1
+  "$FLANG" "${TGT[@]}" "$@" -S -emit-llvm "$src" -o "$ll" || { rm -f "$ll"; return 1; }
+  if grep -q '^@.* = common ' "$ll"; then
+    sed -i -E 's/^(@[^ ]+ = )common /\1weak /' "$ll"
+    "$FLANG" "${TGT[@]}" -c "$ll" -o "$obj"
+  else
+    "$FLANG" "${TGT[@]}" "$@" -c "$src" -o "$obj"
+  fi
+  local rc=$?; rm -f "$ll"; return $rc
+}
+
+# asked about itself (alone on the command line): the compiler answers
+if [ $# -eq 1 ]; then case "$1" in --version|-v|-dumpversion|-dumpmachine|--help) exec "$FLANG" "${TGT[@]}" "$1";; esac; fi
+mode=link; comp=(); link=(); srcs=(); out=; verbose=
+while [ $# -gt 0 ]; do
+  a=$1; shift
+  case "$a" in
+    -c|-S|-E|-fsyntax-only) mode=compile; comp+=("$a");;
+    -print-*) exec "$FLANG" "${TGT[@]}" "$a" "$@";;
+    # -v with work to do: configure and cmake read the LINK line it prints for the libraries
+    # Fortran code needs (FLIBS, implicit link libraries) -- so it goes to the real link
+    -v) verbose=1;;
+    -o) out=$1; shift;;
+    -o*) out=${a#-o};;
+    # gfortran options flang does not have (and does not need)
+    -fallow-argument-mismatch|-fno-second-underscore|-fno-f2c|-ffpe-summary=*|-fcray-pointer|-fno-range-check|-frecord-marker=*|-fmax-errors=*|-fno-aggressive-loop-optimizations|-fno-optimize-sibling-calls|-std=legacy|-ff2c|-fno-underscoring-NOT) ;;
+    -l*|-L*|-Wl,*|-shared|-static|-pthread|-rdynamic|-s|-nostdlib|-nostartfiles) link+=("$a");;
+    -Xlinker) link+=("$a" "$1"); shift;;
+    *.f|*.F|*.f90|*.F90|*.f95|*.F95|*.f03|*.F03|*.f08|*.F08|*.for|*.FOR|*.ftn|*.fpp|*.FPP) srcs+=("$a");;
+    *.o|*.a|*.so|*.lo|*.obj) if [ $mode = compile ]; then comp+=("$a"); else link+=("$a"); fi;;
+    *) comp+=("$a");;
+  esac
+done
+
+if [ $mode = compile ]; then
+  [ -n "$verbose" ] && comp+=(-v)
+  only_c=1; rest=()
+  for a in "${comp[@]}"; do case "$a" in -S|-E|-fsyntax-only) only_c=;; -c) ;; *) rest+=("$a");; esac; done
+  if [ -z "$only_c" ]; then
+    [ -n "$out" ] && comp+=(-o "$out")
+    exec "$FLANG" "${TGT[@]}" "${comp[@]}" "${srcs[@]}"
+  fi
+  for s in "${srcs[@]}"; do
+    o=$out; [ -n "$o" ] || { o=${s##*/}; o=${o%.*}.o; }
+    fc_object "$s" "$o" "${rest[@]}" || exit $?
+  done
+  exit 0
+fi
+
+# link: the sources first (if any), then every object through the C++ driver
+tmp=; objs=()
+if [ ${#srcs[@]} -gt 0 ]; then
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  i=0
+  for s in "${srcs[@]}"; do
+    o="$tmp/$((i++)).o"
+    fc_object "$s" "$o" "${comp[@]}" || exit $?
+    objs+=("$o")
+  done
+fi
+WALI_FCLINK_IN=1 "$(dirname "$FLANG")/wali-fclink" "$LINKER" ${verbose:+-v} "${objs[@]}" "${link[@]}" ${out:+-o "$out"} "$RT" -lm

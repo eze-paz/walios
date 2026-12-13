@@ -1,0 +1,34 @@
+# walios farm: MUMPS (sequential, Fortran 90 + C), coin-or's ThirdParty-Mumps build
+# (libcoinmumps.a, coin-or/mumps headers), the sparse solver Ipopt uses. get.Mumps downloads the
+# MUMPS source itself and patches it. No pthreads: its I/O thread calls pthread_exit, which a
+# Python extension cannot import from the runtime (py3-cyipopt, F1), and Ipopt keeps MUMPS in core.
+pkgname=mumps
+_tpver=3.0.15
+pkgver=5.9.2
+pkgrel=0
+pkgdesc="MUltifrontal Massively Parallel sparse direct Solver (sequential, coin-or build)"
+url="https://mumps-solver.org/"
+arch="all"
+license="CECILL-C"
+options="!check"
+depends="lapack flang-rt"
+makedepends="lapack-dev flang-rt"
+source="ThirdParty-Mumps-$_tpver.tar.gz::https://github.com/coin-or-tools/ThirdParty-Mumps/archive/refs/tags/releases/$_tpver.tar.gz"
+
+build() {
+	./get.Mumps >&2
+	./configure --host=wasm32-unknown-linux-musl --build=x86_64-pc-linux-gnu --prefix=/usr \
+		--disable-shared --enable-static --without-metis --disable-openmp --disable-pthread-mumps \
+		--with-lapack-lflags="-llapack -lblas" \
+		CC="$CC" FC="${FC:?no Fortran compiler}" F77="$FC" CFLAGS="-O2" FCFLAGS="-O2" FFLAGS="-O2" >&2
+	make -j"$(nproc)" >&2
+}
+
+package() {
+	make DESTDIR="$pkgdir" install >&2
+	rm -f "$pkgdir"/usr/lib/*.la
+}
+
+sha512sums="
+c82133294aebdd4884a15dd8eacec27225e8852e682c6f8425351dcfe3db739ee2bc08aecfdade2eb74fca3d4cd1207839ee32c86b991a0bcd326f66610523bf  ThirdParty-Mumps-3.0.15.tar.gz
+"

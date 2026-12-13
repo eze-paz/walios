@@ -1,0 +1,23 @@
+name: flang-probe
+on:
+  push:
+    branches: [flang-spike]
+    paths: ['farm/fortran/**', '.github/workflows/flang-probe.yml']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxml2 ninja-build cmake file patchelf >/dev/null
+          OUT=$GITHUB_WORKSPACE/dist bash farm/fortran/build.sh
+      - name: Release
+        if: always()
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          [ -n "$(ls dist 2>/dev/null)" ] || exit 0
+          gh release create "fortran-toolchain-$GITHUB_RUN_NUMBER" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "fortran-toolchain-$GITHUB_RUN_NUMBER" --notes "Fortran toolchain for the farm (flang + runtime + wali-gfortran), farm/fortran/build.sh" dist/*

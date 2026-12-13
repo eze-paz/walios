@@ -1,0 +1,27 @@
+# walios farm: cyipopt, the Python interface to Ipopt (scipy.optimize-style minimize_ipopt), linked
+# against the farm's static Ipopt + MUMPS + reference LAPACK + the Fortran runtime.
+pkgname=py3-cyipopt
+pkgver=1.8.0
+pkgrel=0
+pkgdesc="Python wrapper for the Ipopt optimization package"
+url="https://github.com/mechmotum/cyipopt"
+arch="all"
+license="EPL-2.0"
+options="!check"
+depends="python3 py3-numpy py3-scipy"
+makedepends="ipopt-dev mumps-dev lapack-dev flang-rt py3-gpep517 py3-setuptools py3-wheel py3-installer py3-cython py3-numpy-dev"
+source="https://files.pythonhosted.org/packages/d0/3c/61357aa87bb6df2605fdc32664779a67c46102b7790596d4a90afdc3de6a/cyipopt-$pkgver.tar.gz"
+
+build() {
+	pkg-config --libs --cflags ipopt >&2
+	gpep517 build-wheel --wheel-dir .dist --output-fd 3 3>&1 >&2
+}
+
+package() {
+	python3 -m installer -d "$pkgdir" .dist/*.whl
+	find "$pkgdir" -name tests -type d -prune -exec rm -rf {} +
+}
+
+sha512sums="
+c904ad78f06bd5e5752d8d3bc4e5882d1bdf803b234edc4d74cbce6f93bd443253fc84eb56a85a21d5232c6692271e2df9a707fc34c76dee294f75996cf82c2a  cyipopt-1.8.0.tar.gz
+"

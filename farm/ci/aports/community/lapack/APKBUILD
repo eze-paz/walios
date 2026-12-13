@@ -1,0 +1,33 @@
+# walios farm: reference BLAS + LAPACK, compiled from Fortran (farm toolchain FC = wali-gfortran),
+# as static archives: libblas.a, liblapack.a. Fortran calling conventions (hidden CHARACTER
+# lengths), which Fortran callers (MUMPS, Ipopt) need; the farm's OpenBLAS is the C translation.
+# The Makefile build: cmake's FortranCInterface reads symbol names out of a linked test program,
+# and a linked wasm program has none ("Failed to recognize symbols").
+pkgname=lapack
+pkgver=3.12.1
+pkgrel=0
+pkgdesc="Linear Algebra PACKage (reference BLAS + LAPACK, Fortran)"
+url="https://www.netlib.org/lapack/"
+arch="all"
+license="BSD-3-Clause"
+options="!check"
+depends="flang-rt"
+makedepends="flang-rt"
+provides="blas"
+source="lapack-$pkgver.tar.gz::https://github.com/Reference-LAPACK/lapack/archive/refs/tags/v$pkgver.tar.gz"
+
+build() {
+	cp make.inc.example make.inc
+	make -j"$(nproc)" blaslib lapacklib FC="${FC:?no Fortran compiler}" FFLAGS="-O2" FFLAGS_DRV="-O2" \
+		FFLAGS_NOOPT="-O0" LDFLAGS= AR="$WALI_LLVM/llvm-ar" ARFLAGS=cr RANLIB="$WALI_LLVM/llvm-ranlib" \
+		TIMER=INT_CPU_TIME >&2
+}
+
+package() {
+	install -Dm644 librefblas.a "$pkgdir"/usr/lib/libblas.a
+	install -Dm644 liblapack.a "$pkgdir"/usr/lib/liblapack.a
+}
+
+sha512sums="
+9749976d773830eb635498611c7f1247af8dece23fe8c08446243aa39bdcc20dd35fdc670345643cd1ec6828e379d5c2152009817e0b486c10fd89a06602e0fb  lapack-3.12.1.tar.gz
+"

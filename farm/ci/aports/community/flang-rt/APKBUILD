@@ -1,0 +1,21 @@
+# walios farm: the Fortran runtime (flang-rt, static) that Fortran-compiled code links against.
+# Not built here: it is the farm toolchain's own (farm/fortran/build.sh, release
+# fortran-toolchain-N, built from the same patched source as the compiler), shipped as a package so
+# that the deps' archives of a C/C++ link (a Python extension over Ipopt) carry it.
+pkgname=flang-rt
+pkgver=23.1.4
+pkgrel=0
+pkgdesc="Fortran runtime library (flang) for walios"
+url="https://flang.llvm.org/"
+arch="all"
+license="Apache-2.0 WITH LLVM-exception"
+options="!check"
+source=""
+
+build() {
+	ls -la "${WALI_TC:?}"/flang/wasm/lib/libflang_rt.runtime.a >&2
+}
+
+package() {
+	install -Dm644 "$WALI_TC"/flang/wasm/lib/libflang_rt.runtime.a "$pkgdir"/usr/lib/libflang_rt.runtime.a
+}
