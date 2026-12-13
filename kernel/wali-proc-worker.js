@@ -215,7 +215,74 @@ class ProcExit { constructor(code) { this.code = code; } }
 // A host call. The kernel is on another thread with its own event loop, so it can serve
 // this while other processes run; we just block until the reply lands.
 const SPIN_MS = 0.05;   // hostCall: poll this long for the reply before Atomics.wait (see below)
+// Anonymous mappings, reused here. git's index-pack maps and unmaps a buffer per object (about
+// 25,000 mmap+munmap pairs for sandpie's pack): each was two round trips to the kernel thread,
+// which also zeroed the range. An unmapped private anonymous range now stays mapped in the
+// kernel's books and waits here; the next anonymous mmap of the same size (up to twice its
+// size) takes it back, zeroed, without a trip. Anything that could disagree with the kernel's
+// view first gives every waiting range back: fork (the child would inherit them), mremap, an
+// mmap at a fixed or hinted address, an munmap that overlaps one.
+const ANON_MAX_N = 64, ANON_MAX_B = 64 << 20;
+const anonCache = [];          // [{ base, len }] mapped in the kernel, unused by the program
+const anonLive = new Map();    // base -> { len, req }: anonymous mmaps this worker made (len = the range, req = what was asked)
+let anonCacheB = 0, anonMunmapIdx = -1, anonZeroFn;
+const ANON_FLUSH = new Set(['SYS_fork', 'SYS_vfork', 'SYS_clone', 'SYS_clone3', 'SYS_mremap']);
+let anonFlushIdx = null;
+const anonNeed = (len) => Math.max(PAGE, Math.ceil(len / PAGE) * PAGE);
+function anonZero(base, len) {
+  if (anonZeroFn === undefined) {
+    anonZeroFn = null;
+    const mem = gMemory || (inst && inst.exports.memory);
+    try { anonZeroFn = new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array([0,0x61,0x73,0x6d,1,0,0,0, 1,7,1,0x60,3,0x7f,0x7f,0x7f,0,
+      2,11,1,1,0x65,1,0x6d,2,3,0,0x80,0x80,4, 3,2,1,0, 7,5,1,1,0x66,0,0, 10,13,1,11,0,0x20,0,0x20,1,0x20,2,0xfc,0x0b,0,0x0b])), { e: { m: mem } }).exports.f; } catch (_) {}
+  }
+  if (anonZeroFn) anonZeroFn(base, 0, len);
+  else new Uint8Array((gMemory || inst.exports.memory).buffer).fill(0, base, base + len);
+}
+function anonFlush() {
+  while (anonCache.length) { const c = anonCache.pop(); anonCacheB -= c.len; hostCallRaw(anonMunmapIdx, [c.base, c.len]); }
+}
+function anonForget(addr, len) {   // the kernel is about to change [addr, addr+len): no entry may describe it any more
+  for (const [b, e] of anonLive) if (addr < b + e.len && b < addr + len) anonLive.delete(b);
+  for (const c of anonCache) if (addr < c.base + c.len && c.base < addr + len) { anonFlush(); break; }
+}
+function anonMmap(idx, a) {
+  const addr = Number(a[0]) >>> 0, len = Number(a[1]) >>> 0, fl = Number(a[3]) | 0;
+  if (len && !addr && (fl & 0x23) === 0x22 && !(fl & 0x100010) && (gMemory || inst)) {   // MAP_PRIVATE|MAP_ANONYMOUS, no FIXED / FIXED_NOREPLACE
+    const need = anonNeed(len);
+    let bi = -1;
+    for (let i = 0; i < anonCache.length; i++) { const l = anonCache[i].len;
+      if (l === need) { bi = i; break; }
+      if (l > need && l <= 2 * need && (bi < 0 || l < anonCache[bi].len)) bi = i; }
+    if (bi >= 0) {
+      const c = anonCache.splice(bi, 1)[0]; anonCacheB -= c.len;
+      anonZero(c.base, need);   // the rest of a larger range is zeroed when it is handed out again
+      anonLive.set(c.base, { len: c.len, req: need });
+      return BigInt(c.base);
+    }
+    const r = hostCallRaw(idx, a);
+    if (r > 0n) anonLive.set(Number(r), { len: need, req: need });
+    return r;
+  }
+  if (addr || (fl & 0x100010)) { anonFlush(); if (addr && len) anonForget(addr, anonNeed(len)); }
+  return hostCallRaw(idx, a);
+}
+function anonMunmap(idx, a) {
+  const addr = Number(a[0]) >>> 0, len = Number(a[1]) >>> 0, e = anonLive.get(addr);
+  if (e && anonNeed(len) === e.req) {
+    anonLive.delete(addr);
+    if (anonCache.length < ANON_MAX_N && anonCacheB + e.len <= ANON_MAX_B) { anonCache.push({ base: addr, len: e.len }); anonCacheB += e.len; return 0n; }
+    return hostCallRaw(idx, [addr, e.len]);
+  }
+  if (len) anonForget(addr, anonNeed(len));
+  return hostCallRaw(idx, a);
+}
 function hostCall(idx, args) {
+  if (anonCache.length && anonFlushIdx.has(idx)) anonFlush();
+  if (anonFlushIdx && anonFlushIdx.has(idx) && names[idx] === 'wali.SYS_mremap') anonForget(Number(args[0]) >>> 0, anonNeed(Number(args[1]) >>> 0));
+  return hostCallRaw(idx, args);
+}
+function hostCallRaw(idx, args) {
   const n = Math.min(args.length, MAXARGS);
   // Loud, not silent: a dropped argument is a pointer the kernel never sees.
   if (args.length > MAXARGS && !warned.has('argc:' + idx)) { warned.add('argc:' + idx); warn('import ' + names[idx] + ' passes ' + args.length + ' args; only ' + MAXARGS + ' fit the control block'); }
@@ -523,6 +590,9 @@ self.onmessage = async (ev) => {
     i32 = new Int32Array(ctl);
     i64 = new BigInt64Array(ctl);
     f64 = new Float64Array(ctl);
+    anonMunmapIdx = names.indexOf('wali.SYS_munmap');
+    anonFlushIdx = new Set(); names.forEach((n, i) => { if (n.startsWith('wali.') && ANON_FLUSH.has(n.slice(5))) anonFlushIdx.add(i); });
+    if (anonMunmapIdx < 0) anonFlushIdx = new Set();
     const imports = {};
     for (let i = 0; i < names.length; i++) {
       const full = names[i], dot = full.indexOf('.');
@@ -543,6 +613,8 @@ self.onmessage = async (ev) => {
         continue;
       }   // a fresh stack for a deep recursion (farm/ci/stackhop.mjs)
       if (full.startsWith('@.')) continue;             // kernel-only op, not a wasm import
+      if (mod === 'wali' && sig === 1 && nm === 'SYS_mmap') { imports[mod][nm] = (...a) => anonMmap(idx, a); continue; }
+      if (mod === 'wali' && sig === 1 && nm === 'SYS_munmap') { imports[mod][nm] = (...a) => anonMunmap(idx, a); continue; }
       if (nm === 'SYS_fork' && WebAssembly.Module.exports(m.mod).some((e) => e.name === 'asyncify_start_unwind')) {
         // fork() has to unwind the calling stack, and the stack lives here now -- so the
         // Asyncify half runs locally and the kernel is only asked for a pid once the
@@ -628,6 +700,9 @@ self.onmessage = async (ev) => {
     bulkOp = names.indexOf('@.dlbytes');
     i32 = new Int32Array(ctl); i64 = new BigInt64Array(ctl); f64 = new Float64Array(ctl);
     dlHandles.length = 0; asyncifyBuf = 0; asyncTail = 0; forkState = 'none'; forkRet = 0n;
+    anonCache.length = 0; anonCacheB = 0; anonLive.clear();   // the previous process's ranges: its memory is restored from the snapshot
+    anonMunmapIdx = names.indexOf('wali.SYS_munmap');
+    anonFlushIdx = new Set(); names.forEach((n, i) => { if (n.startsWith('wali.') && ANON_FLUSH.has(n.slice(5))) anonFlushIdx.add(i); });
     for (const n in m.globals) { try { inst.exports[n].value = m.globals[n]; } catch (_) {} }
     // The previous life's stack below the initial stack pointer: zero its dirty pages so the next
     // process never sees another one's data. Here, on this worker's own thread, not the kernel's.
