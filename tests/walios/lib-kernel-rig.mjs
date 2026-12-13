@@ -260,6 +260,8 @@ const RIG_PAGE_JS = String.raw`
     const k = K.get(id); if (!k) throw new Error('no kernel ' + id);
     while (k.cur) await new Promise((r) => setTimeout(r, 20));
     const msg = await B.runMessage(Object.assign({ kind: 'tool', argv: ['sh', '-c', sh], pkgs, autostart: false }, extra || {}));
+    // test-only fields the backend's runMessage does not carry
+    for (const f of ['footprintBudgetMB', 'strace']) if (extra && extra[f] !== undefined) msg[f] = extra[f];
     if (k.runs++) msg.tars = [];   // a kernel installs a run's tars on EVERY run: first run only (as sandpie does)
     return new Promise((resolve) => {
       const c = { out: '', err: '', t0: performance.now(), resolve };

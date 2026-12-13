@@ -3349,19 +3349,56 @@ function noteMemCeil() {
 // started, or a daemon, with everything forked or spawned from it: Process.runId, never reused,
 // unlike sids -- pids restart for each run): a fork bomb fills the tab up to the reserve, and
 // the next run's own pipelines (and the kill) still fit.
+// iOS FOOTPRINT BUDGET (2026-12-13). Safari's page process is killed by jetsam, with no warning
+// and no catchable error, when its footprint (memory written to, not reserved) passes the
+// WebContent limit: WebKit's MemoryFootprintMonitor enforces ~1.5 GB soft / 2 GB hard on current
+// iPhones. So on iOS the kernel keeps what it holds -- process memories, pooled and kept
+// memories, in-RAM files -- under 1.5 GB, checked before every fork, spawn, thread and mmap.
+// Elsewhere 0 (none): the limits there are learned (memCeil). Tests: the run message's
+// footprintBudgetMB.
+let FOOTPRINT_BUDGET = LOWMEM ? 1536 * 1048576 : 0, footRefused = 0;
+let fileBytesC = 0, fileBytesAt = 0;
+function fileBytes() {   // in-RAM file data, recounted at most once a second (a walk of every file)
+  if (Date.now() - fileBytesAt > 1000) {
+    let n = 0; for (const f of files.values()) { if (!f) continue; const d = czPlain(f); if (d) n += d.byteLength || 0; if (f.cz) n += f.cz.byteLength || 0; }
+    fileBytesC = n; fileBytesAt = Date.now();
+  }
+  return fileBytesC;
+}
+function heldBytes() {
+  let n = liveProcBytes() + recycleBytes;
+  for (const q of spares.values()) for (const sp of q) { try { n += sp.memory ? sp.memory.buffer.byteLength : 0; } catch (_) {} }
+  for (const d of deadMems) { try { n += d.m.buffer.byteLength; } catch (_) {} }
+  return n + fileBytes();
+}
+// true when P's run is not the one holding the most process memory (it may use the reserve)
+function notTopRun(P) {
+  const by = new Map();
+  for (const Q of procs.values()) { let b = 0; try { b = Q.memory ? Q.memory.buffer.byteLength : 0; } catch (_) {} by.set(Q.runId, (by.get(Q.runId) || 0) + b); }
+  let top = 0; for (const v of by.values()) if (v > top) top = v;
+  return (by.get(P.runId) || 0) < top;
+}
+// room for `extra` more bytes under the footprint budget; `P` (a process asking to fork or
+// start a thread) keeps FORK_RESERVE free unless it is not the biggest run. mmap passes no P:
+// it may use the whole budget.
+function footprintRoom(extra, P, forProc) {
+  if (!FOOTPRINT_BUDGET) return true;
+  const want = (extra || 0) + (forProc ? FORK_RESERVE : 0);
+  if (heldBytes() + want > FOOTPRINT_BUDGET) { dropSpareAny(); fileBytesAt = 0; }
+  const left = FOOTPRINT_BUDGET - heldBytes() - (extra || 0);
+  if (left >= (forProc ? FORK_RESERVE : 0) || (forProc && P && left >= 0 && notTopRun(P))) return true;
+  if (!footRefused++) post(`[host] near this device's memory budget (${Math.round(FOOTPRINT_BUDGET / 1048576)} MB, the iOS page limit): ${forProc ? 'new processes and threads get EAGAIN' : 'mmap gets ENOMEM'} until some memory is freed\n`, 2);
+  return false;
+}
 function forkRoom(extra, P) {
+  if (!footprintRoom(extra, P, true)) return false;
   if (!memCeil) return true;
   if (Date.now() - memCeilAt > MEM_CEIL_MS) { memCeil = 0; memCeilN = 0; return true; }
   // near the count ceiling, idle pooled memories go first (they hold address space too)
   if (memCeilN && liveMemCount() + 1 + FORK_RESERVE_N > memCeilN) dropSpareAny();
   const live = liveProcBytes(), cnt = liveMemCount();
   if (live + (extra || 0) + FORK_RESERVE <= memCeil && (!memCeilN || cnt + 1 + FORK_RESERVE_N <= memCeilN)) return true;
-  if (P && live + (extra || 0) <= memCeil && (!memCeilN || cnt + 1 <= memCeilN)) {
-    const by = new Map();
-    for (const Q of procs.values()) { let b = 0; try { b = Q.memory ? Q.memory.buffer.byteLength : 0; } catch (_) {} by.set(Q.runId, (by.get(Q.runId) || 0) + b); }
-    let top = 0; for (const v of by.values()) if (v > top) top = v;
-    if ((by.get(P.runId) || 0) < top) return true;
-  }
+  if (P && live + (extra || 0) <= memCeil && (!memCeilN || cnt + 1 <= memCeilN) && notTopRun(P)) return true;
   if (!memCeilRefused++) post(`[host] near this tab's memory ceiling (${procs.size} processes, ${Math.round(memCeil / 1048576)} MB, ${memCeilN} memories): new processes and threads get EAGAIN until some exit\n`, 2);
   return false;
 }
@@ -6709,6 +6746,7 @@ class Process {
     }
     this.refresh();
     const base = this.membuf.byteLength;
+    if (!footprintRoom(need)) return -E.NOMEM;   // iOS footprint budget
     try { this.memory.grow(need / PAGE); } catch (e) { noteMemCeil(); return -E.NOMEM; }   // the tab is out of memory or address space: malloc gets NULL
     this.refresh();
     this.mmapLive.set(base, need);
@@ -6751,6 +6789,7 @@ class Process {
     if (end > size) {
       const pages = Math.ceil((end - size) / PAGE);
       if (size + pages * PAGE > this.mmapMaxBytes()) return false;
+      if (!footprintRoom(pages * PAGE)) return false;   // iOS footprint budget
       try { this.memory.grow(pages); } catch (_) { noteMemCeil(); return false; }
       this.refresh();
       // the new memory past the range (and before it, when the address was a hint past the end)
@@ -7897,6 +7936,7 @@ class Process {
         return BigInt(seg.id); }
       case 'shmat': { const seg = shmById.get(a[0] | 0); if (!seg) return err(E.INVAL);
         S.refresh(); const base = S.membuf.byteLength;
+        if (!footprintRoom(Math.ceil(seg.size / PAGE) * PAGE)) return err(E.NOMEM);   // iOS footprint budget
         try { S.memory.grow(Math.ceil(seg.size / PAGE)); } catch (e) { noteMemCeil(); return err(E.NOMEM); }
         S.refresh();
         S.wbytes(base, seg.buf);
@@ -10505,6 +10545,7 @@ self.onmessage = async (ev) => {
     if (m.cols) winCols = m.cols;
     if (m.rows) winRows = m.rows;
     STRACE = !!m.strace;
+    if (m.footprintBudgetMB > 0) FOOTPRINT_BUDGET = m.footprintBudgetMB * 1048576;   // tests: the iOS footprint budget on any browser
     opfsEpoch = Date.now();   // listings from earlier runs are refreshed on first use (see opfsLoadDir)
     // One engine: a worker per process, blocking on SharedArrayBuffer. A page that is not
     // cross-origin isolated (an Android app before 1.9.1, a WebView without the allowlist) has no SAB.

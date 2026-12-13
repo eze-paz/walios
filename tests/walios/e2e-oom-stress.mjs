@@ -33,6 +33,9 @@ function phoneAvailMB() {
     return Math.round(+/(\d+)/.exec(o)[1] / 1024); } catch (_) { return -1; }
 }
 let phoneAvail0 = 0;
+// FOOT_MB: force the iOS footprint budget (normally 1536 MB on iOS only) on this browser
+const EXTRA = process.env.FOOT_MB ? { footprintBudgetMB: +process.env.FOOT_MB } : undefined;
+const BIG_MB = +(process.env.BIG_MB || 2048);   // bigalloc case: one allocation this large
 const PAR_N = +(process.env.PAR_N || 16);   // parallel case: this many python3 processes
 const ONLY = process.env.ONLY ? new Set(process.env.ONLY.split(',')) : null;
 const t = checker();
@@ -68,6 +71,13 @@ for j in range(0, len(b), 4096): b[j] = 1
 import time; time.sleep(3); print('ok')`;
 
 const CASES = [
+  // one allocation past the budget: python must get MemoryError, the tab must live
+  { name: 'bigalloc', ms: 90000, sh: `python3 -c "
+try:
+    b = bytearray(${BIG_MB} << 20); print('allocated', len(b) >> 20, 'MB')
+except MemoryError:
+    print('MemoryError')
+"` },
   { name: 'procs', ms: 90000, sh: 'n=0; i=0; while [ $i -lt 200 ]; do sleep 5 & i=$((i+1)); done; for p in $(jobs -p); do wait $p && n=$((n+1)); done; echo "started 200, finished ok $n"' },
   // the shell returns at once and the bomb grows in the background: measure for holdMs, run a
   // command while it runs, then the host's killall (what sandpie sends at a deadline or Stop)
@@ -84,7 +94,7 @@ if (CDP) console.log('phone page', JSON.stringify(await rig.page.evaluate(() => 
 let guardHit = false;
 try {
   await rig.call('boot', 'k', { wisp: false, opfs: false });
-  const warm = await rig.call('run', 'k', 'echo alive; python3 -c "print(1)"', 120000);
+  const warm = await rig.call('run', 'k', 'echo alive; python3 -c "print(1)"', 120000, EXTRA);
   console.log('warm-up:', warm.code, JSON.stringify((warm.out || '').trim()), warm.ms + ' ms');
   const base = browserMB();
   console.log(`browser RAM at rest ${base} MB; PC free ${Math.round(os.freemem() / 2 ** 20)} MB; guard ${GUARD_MB} MB`);
@@ -105,19 +115,19 @@ try {
     let r;
     // watchdog: a page that stops answering (a hung renderer) must fail the case, not hang the test
     const hung = new Promise((res) => setTimeout(() => res({ code: 'page-hung', out: '', err: 'no answer from the page in ' + (c.ms + 30000) + ' ms; last page log: ' + rig.logs.slice(-8).join(' | ') }), c.ms + 30000));
-    try { r = await Promise.race([rig.call('run', 'k', c.sh, c.ms), hung]); } catch (e) { r = { code: 'page-error', out: '', err: String(e.message || e).slice(0, 200) }; }
+    try { r = await Promise.race([rig.call('run', 'k', c.sh, c.ms, EXTRA), hung]); } catch (e) { r = { code: 'page-error', out: '', err: String(e.message || e).slice(0, 200) }; }
     if (r.code === 'page-hung') { console.log(`${c.name}: PAGE HUNG\n  ${r.err.slice(0, 1500)}`); t.check(c.name + ': the page keeps answering', false, 'hung'); break; }
     if (c.holdMs && !stopped) {
       await new Promise((res) => setTimeout(res, c.holdMs));
       // while the bomb still runs: a new command must start (the kernel keeps room for it)
-      const n = await rig.call('run', 'k', 'echo alive-during; ls -d /proc/[0-9]* | wc -l', 15000).catch((e) => ({ code: 'page-error', out: String(e.message || e) }));
+      const n = await rig.call('run', 'k', 'echo alive-during; ls -d /proc/[0-9]* | wc -l', 15000, EXTRA).catch((e) => ({ code: 'page-error', out: String(e.message || e) }));
       console.log(`  after ${c.holdMs} ms, bomb still running: code ${n.code}, ${JSON.stringify((n.out || '').trim())}`);
       if (!stopped) t.check(c.name + ': a new command starts while it runs', n.code === 0 && /alive-during/.test(n.out || ''), JSON.stringify(n).slice(0, 300));
       // then stop it the way sandpie does at a deadline or Stop: the host's killall (no new process needed)
       if (!stopped) await rig.page.evaluate(() => { for (const [, k] of window.RIG.K) k.w.postMessage({ t: 'killall' }); });
       await new Promise((res) => setTimeout(res, 6000));
       if (!stopped) {
-        const left = await rig.call('run', 'k', 'ls -d /proc/[0-9]* | wc -l', 15000).catch((e) => ({ code: 'page-error', out: String(e.message || e) }));
+        const left = await rig.call('run', 'k', 'ls -d /proc/[0-9]* | wc -l', 15000, EXTRA).catch((e) => ({ code: 'page-error', out: String(e.message || e) }));
         const n = parseInt(left.out, 10);
         console.log(`  6 s after the host killall: ${n} processes`);
         t.check(c.name + ': the host killall leaves none of it running', left.code === 0 && n <= 5, JSON.stringify(left).slice(0, 200));
@@ -128,9 +138,9 @@ try {
     if (crashed) { t.check(c.name + ': the page was not killed', false, 'renderer crashed'); break; }
     console.log(`${c.name}: code ${r.code} in ${Date.now() - t0} ms; browser peak ${peak} MB (rest ${base}); PC free min ${Math.round(minFree)} MB\n  ${out}`);
     if (stopped) { t.check(c.name + ': stayed inside the PC guard', false, 'free RAM fell below ' + GUARD_MB + ' MB'); break; }
-    const a = await rig.call('run', 'k', 'echo alive', 15000).catch((e) => ({ code: 'page-error', out: String(e.message || e) }));
+    const a = await rig.call('run', 'k', 'echo alive', 15000, EXTRA).catch((e) => ({ code: 'page-error', out: String(e.message || e) }));
     t.check(c.name + ': the tab survived and the kernel answers after it', a.code === 0 && /alive/.test(a.out || ''), JSON.stringify(a).slice(0, 200));
-    const mem = await rig.call('run', 'k', 'cat /proc/walios-mem 2>/dev/null | head -12', 15000).catch(() => null);
+    const mem = await rig.call('run', 'k', 'cat /proc/walios-mem 2>/dev/null | head -12', 15000, EXTRA).catch(() => null);
     if (mem && mem.out) console.log('  /proc/walios-mem: ' + mem.out.replace(/\s+/g, ' ').slice(0, 300));
   }
 } finally {
