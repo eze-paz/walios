@@ -2420,13 +2420,21 @@ function portBridge(port, name, fireAndForget, probes) {
     while (o < k) { const c = s.q[0], t = Math.min(c.length, k - o); out.set(c.subarray(0, t), o); o += t; if (t === c.length) s.q.shift(); else s.q[0] = c.subarray(t); }
     s.n -= k; return { res: k, aux: 0, data: out };
   };
+  // A POLL probe answered before this socket's bytes moved into the buffer above still says
+  // "readable" for PROBE_FRESH_MS. Once the buffer is drained, that stale answer sent a RECV
+  // for bytes that were never coming; the worker waits for data (the bridge answers in order),
+  // so an idle keep-alive connection held every socket of the kernel until it closed: rclone's
+  // Dropbox mount took 60 s and runs timed out (2026-12-13). The old path dropped a socket's
+  // probes when its RECV answer was used; this one does the same whenever bytes are taken or land.
+  const rxProbesDrop = (id) => { if (!probes) return; const sid = String(id | 0);
+    for (const pk of probed.keys()) if (pk.startsWith(name + '|') && pk.split('|')[2] === sid) probed.delete(pk); };
   const rxCall = (id, n) => {
     const s = rxOf(id);
-    if (s.n) return rxTake(s, n);
+    if (s.n) { rxProbesDrop(id); return rxTake(s, n); }
     if (s.err) { const e = s.err; s.err = 0; return { res: e, aux: 0, data: EMPTY_U8 }; }
     if (s.eof) return { res: 0, aux: 0, data: EMPTY_U8 };
     if (!s.wait) s.wait = send(3, id, Math.max(n | 0, RX_BYTES), 0, null).then((m) => {
-      s.wait = null; const r = m.res | 0;
+      s.wait = null; const r = m.res | 0; rxProbesDrop(id);
       if (r > 0) { s.q.push(m.data ? new Uint8Array(m.data).subarray(0, r) : EMPTY_U8); s.n += r; }
       else if (r === 0) s.eof = true; else s.err = r;
     });
@@ -2435,7 +2443,8 @@ function portBridge(port, name, fireAndForget, probes) {
   const call = (op, a0, a1, a2, bytes) => {
     if (name === 'wisp') {
       if (op === 3) return rxCall(a0, a1);
-      if (op === 5) { const s = rx.get(a0); if (s && (s.n || s.eof || s.err)) return { res: 1, aux: 0, data: EMPTY_U8 }; }
+      if (op === 5) { const s = rx.get(a0); if (s && (s.n || s.eof || s.err)) return { res: 1, aux: 0, data: EMPTY_U8 };
+        if (s && s.wait) return { res: 0, aux: 0, data: EMPTY_U8 }; }   // a RECV is out: nothing to read until it lands (a POLL would queue behind it)
       else if (op === 4) rx.delete(a0);
     }
     if (name === 'opfs') {
