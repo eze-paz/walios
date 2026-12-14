@@ -3303,7 +3303,7 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('wali-proc-worker.js?v=pw7');
+      const w = new Worker('wali-proc-worker.js?v=pw8');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
@@ -4004,6 +4004,23 @@ const argI32 = (x) => Number(typeof x === 'bigint' ? BigInt.asIntN(32, x) : x) |
 const lockWaits = (name, a) => name === 'fcntl' ? (argI32(a[1]) === 7 || argI32(a[1]) === 38)
   : name === 'flock' ? ((argI32(a[1]) & 4) === 0 && (argI32(a[1]) & ~4) !== 8) : false;
 const isBlocking = (name, a) => BLOCKING.has(name) || ((name === 'fcntl' || name === 'flock') && lockWaits(name, a));
+// The serve loop's synchronous path (_serveLoop, FAST_*): what kind of import idx is. 1: an ordinary
+// syscall, its handler answers at once (or with a promise: a FUSE file). 2: read/readv, the same when
+// the fd cannot make it wait (readNoWait). 3: fcntl/flock, the same unless they wait for a lock.
+// -1: everything else goes through serveReq (blocking calls, exit, and what the loop takes itself).
+const FAST_SLOW = new Set(['exit', 'exit_group', 'posix_spawn', 'execve', 'execveat', 'fork', 'vfork', 'clone', 'clone3']);
+function fastKind(nm) {
+  if (!nm || !nm.startsWith('wali.SYS_')) return -1;
+  const s = nm.slice(9);
+  if (s === 'read' || s === 'readv') return 2;
+  if (s === 'fcntl' || s === 'flock') return 3;
+  if (s === 'mmap') return 5;   // its handler takes the i64 arguments as BigInt (_sysHandler)
+  return (BLOCKING.has(s) || FAST_SLOW.has(s)) ? -1 : 1;
+}
+// sysAsync('read') goes straight to sys for these: nothing to wait for (a plain file, a device,
+// a pipe that has data or is at EOF).
+const readNoWait = (h) => !h || h.nonblock || (!h.fusedev && h.std !== 0 && !h.hostcall && h.pty === undefined && !h.ino && !h.tfd && !h.sock
+  && (!h.fifo || h.fifo.chunks.length > 0 || fifoEOF(h.fifo)) && (!h.spair || h.spair.rd.chunks.length > 0 || h.spair.rd.writers <= 0));
 // Binaries linked against the OLDER wali-musl, whose fork() is plain musl _Fork(): it
 // expects the syscall itself to return twice, which only Asyncify can do here. Without
 // it the vfork protocol below would hand such a binary a pid it never treats as "run
@@ -7591,6 +7608,14 @@ class Process {
         // no path: an anonymous inode (eventfd, epoll, timerfd, inotify, signalfd) -- Linux says mode 0600, no type
         if (typeof h.path !== 'string') { S.putStat(a[1], { size: 0, mode: 0o600 }); return 0n; }
         return S.statPath(h.path, a[1]); }
+      default: return S.sys0_1(name, a);
+    }
+  }
+  // (sys0, continued: V8 optimizes a function only below a bytecode size the whole switch was far over,
+  //  so every syscall ran its handler in the slower tiers; split by hand, 2026-12-14)
+  sys0_1(name, a) {
+    const S = this;
+    switch (name) {
       case 'stat': case 'lstat': { const p = S.atPath(-100, S.cstr(a[0])); let m;
         if (p === '/dev/ptmx') { S.putStat(a[1], ptyStatObj(0, true)); return 0n; }
         if ((m = p.match(/^\/dev\/pts\/(\d+)$/))) { if (!ptys.has(+m[1])) return err(E.NOENT); S.putStat(a[1], ptyStatObj(+m[1], false)); return 0n; }
@@ -7796,6 +7821,14 @@ class Process {
         dropTarget(); rmEntry(pb); rmEntry(pa);
         { const par = parentOf(pb); mkdirp(par); dirs.get(par).add(baseOf(pb)); dirTouch(par); }
         files.set(pb, f); f.ctimeMs = Date.now(); return 0n; }
+      default: return S.sys0_2(name, a);
+    }
+  }
+  // (sys0, continued: V8 optimizes a function only below a bytecode size the whole switch was far over,
+  //  so every syscall ran its handler in the slower tiers; split by hand, 2026-12-14)
+  sys0_2(name, a) {
+    const S = this;
+    switch (name) {
       case 'chdir': { let p = S.atPath(-100, S.cstr(a[0]));
         if (isProcPath(p)) { const n = procNode(S, p, true); if (!n) return err(E.NOENT);
           if (n.kind === 'dir') { S.cwd.p = n.path; return 0n; }
@@ -7969,6 +8002,14 @@ class Process {
             try { const r = br.call(OFS.SETMTIME, pb.length, Math.floor(ms / 1000) | 0, ms % 1000, pb); if (r.res >= 0) { f.opfsM = ms; f.ownWrite = false; } } catch (_) {} }
         }
         return 0n; }
+      default: return S.sys0_3(name, a);
+    }
+  }
+  // (sys0, continued: V8 optimizes a function only below a bytecode size the whole switch was far over,
+  //  so every syscall ran its handler in the slower tiers; split by hand, 2026-12-14)
+  sys0_3(name, a) {
+    const S = this;
+    switch (name) {
       case 'statfs': case 'fstatfs': { const sp2 = a[1]; S.refresh();
         S.u8.fill(0, sp2, sp2 + 120);
         S.i64(sp2, 0x858458f6n); S.i64(sp2 + 8, 4096n); S.i64(sp2 + 16, 1n << 20n);
@@ -8130,6 +8171,14 @@ class Process {
           off += reclen; st.pos++;
         }
         return BigInt(off); }
+      default: return S.sys0_4(name, a);
+    }
+  }
+  // (sys0, continued: V8 optimizes a function only below a bytecode size the whole switch was far over,
+  //  so every syscall ran its handler in the slower tiers; split by hand, 2026-12-14)
+  sys0_4(name, a) {
+    const S = this;
+    switch (name) {
       case 'ioctl': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF); S.refresh(); const req = a[1] >>> 0;
         if (req === 0x5421) { const on = S.r32(a[2]) !== 0; h.nonblock = on; if (h.sock) h.sock.nonblock = on; return 0n; } // FIONBIO
         if (req === 0x541b) { let n = 0; // FIONREAD: bytes available to read
@@ -8292,6 +8341,14 @@ class Process {
               if (t.intervalMs > 0) { t.deadline = Date.now() + t.intervalMs; t.to = setTimeout(fire, t.intervalMs); } else { t.deadline = 0; t.to = null; } };
             t.to = setTimeout(fire, vMs); } }
         return 0n; }
+      default: return S.sys0_5(name, a);
+    }
+  }
+  // (sys0, continued: V8 optimizes a function only below a bytecode size the whole switch was far over,
+  //  so every syscall ran its handler in the slower tiers; split by hand, 2026-12-14)
+  sys0_5(name, a) {
+    const S = this;
+    switch (name) {
       case 'timerfd_gettime': { const h = S.fds.get(a[0]); if (!h || !h.tfd) return err(E.BADF); S.refresh();
         S.wrTs(a[1], h.tfd.intervalMs); S.wrTs(a[1] + 16, h.tfd.deadline ? Math.max(0, h.tfd.deadline - Date.now()) : 0);
         return 0n; }
@@ -8475,6 +8532,14 @@ class Process {
         if (off < 0 || len <= 0) return err(E.INVAL);
         if (off + len > h.file.size) { const r = S.sys('ftruncate', [a[0], BigInt(off + len)]); if (r < 0n) return r; }
         return 0n; }
+      default: return S.sys0_6(name, a);
+    }
+  }
+  // (sys0, continued: V8 optimizes a function only below a bytecode size the whole switch was far over,
+  //  so every syscall ran its handler in the slower tiers; split by hand, 2026-12-14)
+  sys0_6(name, a) {
+    const S = this;
+    switch (name) {
       case 'set_robust_list': return 0n;
       case 'get_robust_list': { if (a[1]) S.i32(a[1], 0); if (a[2]) S.i32(a[2], 12); return 0n; }   // (head, len) of a struct robust_list_head
       case 'sched_getparam': { if (a[1]) S.i32(a[1], 0); return 0n; }
@@ -8626,6 +8691,14 @@ class Process {
         if (a[1]) { const n = writeSockaddr(S, a[1], { ip: pip || '0.0.0.0', port: +pport || 0 }); if (a[2]) S.i32(a[2], n); }
         const g = S.allocFd(); S.fds.set(g, { sock: { id: r.res, dom: h.sock.dom, nonblock: !!(a[3] & 0x800) }, cloexec: !!(a[3] & 0x80000) });
         return BigInt(g); }
+      default: return S.sys0_7(name, a);
+    }
+  }
+  // (sys0, continued: V8 optimizes a function only below a bytecode size the whole switch was far over,
+  //  so every syscall ran its handler in the slower tiers; split by hand, 2026-12-14)
+  sys0_7(name, a) {
+    const S = this;
+    switch (name) {
       case 'connect': { const h = S.fds.get(a[0]); if (!h || !h.sock) return err(E.BADF); S.refresh();
         if (h.sock.unix) return unixConnect(S, h, a[1], a[2] >>> 0);
         const dst = readSockaddr(S, a[1]);
@@ -9524,7 +9597,7 @@ class Process {
     this._bulk = bulk;
     const pre = !!(recw && recw.ctl && recw.names === plan.names);   // reset ahead by preReincarnate
     const ctl = spare ? spare.ctl : pre ? recw.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw7');
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw8');
     this.procWorker = w;
     // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
     // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
@@ -9740,7 +9813,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw7');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw8');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
@@ -9953,8 +10026,48 @@ class Process {
     // loop alive, which is the whole point: postMessage, timers and other processes'
     // replies all still get through while this one is parked.
     let justServed = false;
+    const fastK = plan.fastK || (plan.fastK = new Int8Array(names.length));
+    let fastRun = 0;
     for (;;) {
       const state = Atomics.load(i32, 0);
+      // The common syscall, served right here: serveReq is an async function raced against
+      // 'gone', so every call paid two promises and a microtask turn -- most of a ~3 us round trip
+      // (dd bs=1: 3.0 us per syscall here, 0.1 natively; 2026-12-14). Same steps as serveReq's
+      // non-blocking branch. A microtask turn every 16 calls still lets other processes' resolved
+      // waits (a pipe reader this write just woke) run as before.
+      if (state === KCTL.REQ && !STRACE && (++fastRun & 15)) {
+        const idx = Atomics.load(i32, 1);
+        let k = fastK[idx]; if (k === 0) k = fastK[idx] = fastKind(names[idx]);
+        if (k > 0 && !(isMain && this.sig.pending.size)) {
+          this.curTid = tid;
+          // (an i32 parameter is the low word of its sign-extended slot: read as such, no BigInt made)
+          const argc = Atomics.load(i32, 2), pk = parms[idx], b = KCTL.ARGS >> 3, b32 = KCTL.ARGS >> 2, args = new Array(argc);
+          // An i64 one as the Number _sysHandler would make of it (i64arg), from its two words. mmap's stay BigInt.
+          for (let j = 0; j < argc; j++) {
+            if (pk[j] !== I64) { args[j] = i32[b32 + 2 * j]; continue; }
+            if (k === 5) { args[j] = i64[b + j]; continue; }
+            const lo = i32[b32 + 2 * j], v = i32[b32 + 2 * j + 1] * 4294967296 + (lo >>> 0);
+            args[j] = Number.isSafeInteger(v) ? v : lo;
+          }
+          if (k === 1 || k === 5 || (k === 2 ? readNoWait(this.fds.get(args[0])) : !lockWaits(names[idx].slice(9), args))) {
+            kReqs++;
+            if (isMain) this.sigDelivered = false;
+            let ret;
+            try {
+              const h = handlers[idx] || (handlers[idx] = this._sysHandler(names[idx].slice(9)));
+              const tk = performance.now(); let v;
+              try { v = h(...args); } finally { const dk = performance.now() - tk; kBusyMs += dk; this.sysMs = (this.sysMs || 0) + dk; }
+              if (v && typeof v.then === 'function') { v = await Promise.race([v, gone]); if (exited) break; this.curTid = tid; }
+              ret = (typeof v === 'bigint') ? v : BigInt(Math.trunc(Number(v) || 0));
+            } catch (e0) {
+              const e = unwrapJS(e0);
+              if (e instanceof ExitError) { dieWith(e); justServed = true; continue; }
+              post(`[host] pid ${this.pid} syscall ${names[idx]}: ${e.stack || e}\n`, 2); ret = -1n;
+            }
+            reply(ret); justServed = true; continue;
+          }
+        }
+      }
       if (state === KCTL.DONE) break;
       if (state === KCTL.FORKED) {
         // The guest has unwound and wants a child. Build it, boot its worker and copy the

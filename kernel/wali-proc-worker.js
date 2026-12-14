@@ -43,7 +43,8 @@ const ST_PARK_GO_RUN = 9, ST_PARK_GO_REWIND = 10, ST_PARK_BYE = 11;
 // waits on the kernel). Epoch, not performance.now(): each worker has its own time origin.
 const CPU_ACC = 32, CPU_SINCE = 33;   // bytes 256 / 264 of the control block
 let f64 = null;
-const nowE = () => performance.timeOrigin + performance.now();
+const T_ORIGIN = performance.timeOrigin;
+const nowE = () => T_ORIGIN + performance.now();
 function cpuGo() { if (f64) f64[CPU_SINCE] = nowE(); }
 function cpuPark() { if (f64) { const s0 = f64[CPU_SINCE]; if (s0 > 0) { f64[CPU_ACC] += nowE() - s0; f64[CPU_SINCE] = 0; } } }
 const ASYNC_PAGES = 16, PAGE = 65536;   // 1MB Asyncify unwind buffer, as in the kernel
@@ -293,7 +294,9 @@ function hostCallRaw(idx, args) {
   if (args.length > MAXARGS && !warned.has('argc:' + idx)) { warned.add('argc:' + idx); warn('import ' + names[idx] + ' passes ' + args.length + ' args; only ' + MAXARGS + ' fit the control block'); }
   for (let k = 0; k < n; k++) {
     const a = args[k];
-    i64[(ARGS >> 3) + k] = (typeof a === 'bigint') ? a : BigInt(Math.trunc(a));
+    // an int32 Number (every i32 parameter): both words written directly, sign-extended, no BigInt made
+    if (typeof a === 'number' && (a | 0) === a) { const j = (ARGS >> 2) + 2 * k; i32[j] = a; i32[j + 1] = a < 0 ? -1 : 0; }
+    else i64[(ARGS >> 3) + k] = (typeof a === 'bigint') ? a : BigInt(Math.trunc(a));
   }
   cpuPark();
   Atomics.store(i32, 2, n);

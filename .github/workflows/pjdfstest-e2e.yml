@@ -8,8 +8,13 @@ name: pjdfstest-e2e
 on:
   workflow_dispatch:
   push:
+<<<<<<< HEAD
     branches: [main]
     paths: ['kernel/wali-worker.js', 'kernel/wali-proc-worker.js', 'farm/e2e/pjdfstest.mjs', 'farm/e2e/harness.html', '.github/workflows/pjdfstest-e2e.yml']
+=======
+    branches: [perf/worker-reincarnation, spawn-fast]
+    paths: ['.github/workflows/pjdfstest-e2e.yml', 'tests/walios/e2e-pjdfstest.mjs', 'kernel/**']
+>>>>>>> 1f0e8e6 (kernel: syscalls served synchronously in the serve loop, sys0 split, no BigInts for int args)
 permissions: { contents: read }
 concurrency: { group: pjdfstest-e2e, cancel-in-progress: true }
 jobs:
