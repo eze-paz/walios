@@ -6365,6 +6365,18 @@ function unwrapJS(e) {
 }
 
 // ================= Process =================
+// exitGuard(fn): run fn ~300 ms from now (at most ~400). One timer serves every pending guard.
+const exitGuards = []; let exitGuardTimer = 0;
+function exitGuard(fn) {
+  exitGuards.push({ at: performance.now() + 300, fn });
+  if (!exitGuardTimer) exitGuardTimer = setTimeout(exitGuardRun, 300);
+}
+function exitGuardRun() {
+  exitGuardTimer = 0; const now = performance.now(); let k = 0;
+  for (; k < exitGuards.length && exitGuards[k].at <= now + 1; k++) { try { exitGuards[k].fn(); } catch (_) {} }
+  exitGuards.splice(0, k);
+  if (exitGuards.length) exitGuardTimer = setTimeout(exitGuardRun, Math.max(1, exitGuards[0].at - now));
+}
 class Process {
   gen = killGen;   // see killedGen
   runId = ++runSeq;   // see forkRoom; fork and posix_spawn children take their parent's
@@ -9795,9 +9807,10 @@ class Process {
       // its own code can catch and swallow, then makes its next syscall as if alive --
       // `timeout`'s SIGTERM, even kill -9, then never ended it. An exit does not need the
       // process's cooperation on Linux: if it is not gone shortly, end it from here.
-      if (isMain) { const code = e.code; setTimeout(() => {
+      // (one shared timer for all of them: a setTimeout per exit was ~0.05 ms of every process)
+      if (isMain) { const code = e.code; exitGuard(() => {
         if (!exited && procs.get(this.pid) === this && Atomics.load(i32, 0) !== KCTL.DONE) this.groupExit(code);
-      }, 300); }
+      }); }
     };
     const serveReq = async () => {
       kReqs++;
