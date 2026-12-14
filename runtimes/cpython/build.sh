@@ -68,6 +68,15 @@ grep -q wali_trampoline.h $TH || { echo "build.sh: could not patch $TH" >&2; exi
 OH=Python-$PY_VER/Include/internal/pycore_object.h
 sed -i 's|^#if !(defined(__EMSCRIPTEN__) && defined(PY_CALL_TRAMPOLINE))$|#if !(defined(__EMSCRIPTEN__) \&\& defined(PY_CALL_TRAMPOLINE)) \&\& !(defined(__wasm__) \&\& !defined(__EMSCRIPTEN__))|' $OH
 grep -q '!(defined(__wasm__) && !defined(__EMSCRIPTEN__))' $OH || { echo "build.sh: could not patch $OH" >&2; exit 1; }
+# Tail calls: 3.14 insists on clang's preserve_none calling convention as well as musttail, and
+# clang has no preserve_none for wasm (#error). wasm's return_call needs no register convention:
+# keep musttail, drop preserve_none.
+if [ "${PY_TAILCALL:-0}" = 1 ]; then
+  CM=Python-$PY_VER/Python/ceval_macros.h
+  sed -i -e 's|^#       if !_Py__has_attribute(preserve_none) \|\| !_Py__has_attribute(musttail)$|#       if !(defined(__wasm__) \|\| _Py__has_attribute(preserve_none)) \|\| !_Py__has_attribute(musttail)|' \
+         -e 's|^#   define Py_PRESERVE_NONE_CC __attribute__((preserve_none))$|#   ifdef __wasm__\n#   define Py_PRESERVE_NONE_CC\n#   else\n#   define Py_PRESERVE_NONE_CC __attribute__((preserve_none))\n#   endif|' $CM
+  grep -q 'defined(__wasm__) || _Py__has_attribute(preserve_none)' $CM && grep -q '^#   ifdef __wasm__$' $CM || { echo "build.sh: could not patch $CM" >&2; exit 1; }
+fi
 [ -d zlib-$ZLIB_VER ] || { curl -sSL https://zlib.net/fossils/zlib-$ZLIB_VER.tar.gz | tar xz; }
 if [ ! -d llvm-src ]; then
   git clone -q --depth 1 --branch llvmorg-$LLVM_VER --filter=blob:none --sparse https://github.com/llvm/llvm-project.git llvm-src
