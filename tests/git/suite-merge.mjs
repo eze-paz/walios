@@ -36,3 +36,12 @@ for (const n of bad) {
 }
 fs.writeFileSync(path.join(out, 'failures.log'), logs);
 console.log(md);
+// The totals and the scripts that did not pass as annotations: the run page shows them, and they can be
+// read without signing in (artifacts and the job summary need a token)
+if (process.env.GITHUB_ACTIONS) {
+  console.log(`::notice title=git suite::${names.length} scripts: ${Object.entries(by).map(([k, v]) => `${v} ${k}`).join(', ')}; tests ${tot.pass} passed, ${tot.fail} failed, ${tot.skip} skipped, ${tot.known} known`);
+  for (const n of bad.slice(0, 40)) {
+    const r = results[n];
+    console.log(`::warning title=${n}::${r.status} (pass ${r.pass} fail ${r.fail}) ${(r.failures || []).slice(0, 3).join('; ').slice(0, 300) || (r.tail || '').trim().split('\n').slice(-2).join(' / ').slice(0, 300)}`);
+  }
+}
