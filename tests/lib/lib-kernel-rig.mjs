@@ -94,7 +94,13 @@ export async function startRig(o = {}) {
     try {
       if (rel === '__rig.html') { res.writeHead(200, { ...h, 'content-type': 'text/html' }); return res.end(RIG_HTML); }
       if (rel === '__rig.js') { res.writeHead(200, { ...h, 'content-type': 'text/javascript' }); return res.end(RIG_PAGE_JS); }
-      if (rel === '__package-index.json') { res.writeHead(200, { ...h, 'content-type': 'application/json' }); return res.end(JSON.stringify(idx)); }
+      if (rel === '__package-index.json') {
+        // o.indexCacheControl: serve the index as a host once did (sandpie-server: 'public, max-age=86400')
+        const body = JSON.stringify(idx), etag = '"' + createRequire(import.meta.url)('node:crypto').createHash('sha1').update(body).digest('hex') + '"';
+        if (o.indexCacheControl && req.headers['if-none-match'] === etag) { res.writeHead(304, { ...h, 'cache-control': o.indexCacheControl, etag }); return res.end(); }
+        res.writeHead(200, { ...h, 'content-type': 'application/json', ...(o.indexCacheControl ? { 'cache-control': o.indexCacheControl, etag } : {}) });
+        return res.end(body);
+      }
       if (rel.startsWith('__localpkg/')) { const n = rel.slice(11).replace(/.wasm$/, ''); if (localPkgs[n]) { res.writeHead(200, { ...h, 'content-type': 'application/wasm' }); return fs.createReadStream(localPkgs[n]).pipe(res); } }
       if (rel.startsWith('cdn/')) { const f = await cdnGet(rel.slice(4)); res.writeHead(200, { ...h, 'content-type': MIME[path.extname(rel)] || 'application/octet-stream' }); return fs.createReadStream(f).pipe(res); }
       if (o.route) { const r = await o.route(rel, req, res, h); if (r) return; }
