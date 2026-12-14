@@ -1,8 +1,6 @@
 name: flang-probe
 on:
-  push:
-    branches: [flang-spike]
-    paths: ['farm/fortran/**', '.github/workflows/flang-probe.yml']
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
