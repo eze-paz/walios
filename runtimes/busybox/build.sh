@@ -4,7 +4,7 @@
 # Linux (WSL Ubuntu 24.04 works); needs curl git nodejs.
 #
 #   build.sh [workdir]     -> <workdir>/busybox.wasm, <workdir>/busybox.links
-#   # then bump WB.BUSYBOX ('busybox.wasm?v=...') in sandpie/modules/walios-backend.js
+#   # then bump WB.BUSYBOX ('busybox.wasm?v=...') in kernel/walios-backend.js
 #
 # Toolchain: $WALI_TC (an existing farm toolchain dir) or one set up in <workdir>/tc by
 # farm/ci/toolchain.sh from github.com/eze-paz/walios (LLVM 22.1.3 + the walios sysroot);

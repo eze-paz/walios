@@ -64,8 +64,12 @@ const typeOf = (params, result) => {
 
 // --- imports -----------------------------------------------------------------
 const imports = [];
+// 64-bit parameters (file offsets and lengths): declared i64, so the kernel reads both words. As
+// i32 the kernel took the low word only: a write at 4 GB + 5 landed at 5 (2026-12-14).
+const I64_PARAMS = { lseek: [1], pread64: [3], pwrite64: [3], ftruncate: [1], truncate: [1] };
 for (const [name, argc] of SYSCALLS) {
-  imports.push([...str('wali'), ...str('SYS_' + name), 0x00, ...uleb(typeOf(Array(argc).fill(I32), I64))]);
+  const params = Array(argc).fill(I32); for (const k of I64_PARAMS[name] || []) params[k] = I64;
+  imports.push([...str('wali'), ...str('SYS_' + name), 0x00, ...uleb(typeOf(params, I64))]);
 }
 for (const [name, params, result] of WALI_MISC) {
   imports.push([...str('wali'), ...str(name), 0x00, ...uleb(typeOf(params, result))]);

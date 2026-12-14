@@ -10,8 +10,5 @@ toolchain (`farm/ci/toolchain.sh`); `WALI_ABI=ilp32` builds for the walios ILP32
 starts a run. These files are mirrored from the sandpie repository (`walios/build`), where
 they are maintained.
 
-`cpython-v11/` is the recipe the deployed `python_cxx.wasm` (sandpie `?v=11`, then `?v=12` =
-the same build with the NUL-separated env reader) came from: sandpie 473f496f's
-`walios/build/cpython`. `cpython/` has moved on since (libc closure exports, call
-trampolines) and builds a different binary. `"cpython_dir": "runtimes/cpython-v11"` in
-`request.json` picks it.
+`cpython/` builds the served `python_cxx.wasm` (sandpie `?v=14`). Older recipes are in git
+history; `"cpython_dir"` in `request.json` can point a run at another recipe directory.

@@ -68,7 +68,7 @@ const PKG_BASE = 'https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-10-31/';
   `walios-backend.js` is bumped, publish a new tag and move `PKG_BASE` to it in the same
   commit.
 - **Cache-busters:** the switch commit must also bump `walios-backend.js?v=` in
-  `modules/sandpie-worker.js` (and that worker's `?v=` in `sandpie.html`). Otherwise
+  `modules/sandpie-worker.js` (and that worker's `?v=` in `sandpie.html`), both in the sandpie repo. Otherwise
   browsers keep the cached loader.
 
 ## Test

@@ -454,8 +454,9 @@ function relinkForThread(snap) {
     if (r.tlsBase >= 0 && typeof sideInst.exports.__wasm_init_tls === 'function') {
       const ts = sideInst.exports.__tls_size ? sideInst.exports.__tls_size.value : 0;
       const ta = Math.max(sideInst.exports.__tls_align ? sideInst.exports.__tls_align.value : 16, 16);
-      const raw = mem.buffer.byteLength;
-      mem.grow(Math.ceil((ts + ta) / PAGE) || 1);
+      // the old size grow() returns, not a byteLength read before it: the kernel and this
+      // process's other threads grow the same shared memory at the same time
+      const raw = mem.grow(Math.ceil((ts + ta) / PAGE) || 1) * PAGE;
       tlsBase = (raw + ta - 1) & ~(ta - 1);
       new Uint8Array(mem.buffer).fill(0, tlsBase, tlsBase + ts);
       sideInst.exports.__wasm_init_tls(tlsBase);
@@ -501,8 +502,7 @@ function dlopen1(pathPtr) {
       // honour the module's data alignment (malloc only guarantees 16B, SIMD statics want more).
       ph = 'grow';
       const align = 1 << (info.memalign || 0);
-      const raw = exp.memory.buffer.byteLength;
-      exp.memory.grow(Math.ceil((info.memsize + align) / PAGE));
+      const raw = exp.memory.grow(Math.ceil((info.memsize + align) / PAGE)) * PAGE;   // the old size, atomically
       memBase = align > 1 ? ((raw + align - 1) & ~(align - 1)) : raw;
       new Uint8Array(exp.memory.buffer).fill(0, memBase, memBase + info.memsize);
     }
@@ -557,8 +557,7 @@ function dlopen1(pathPtr) {
       ph = 'init_tls';
       const ts = sideInst.exports.__tls_size ? sideInst.exports.__tls_size.value : 0;
       const ta = Math.max(sideInst.exports.__tls_align ? sideInst.exports.__tls_align.value : 16, 16);
-      const raw = exp.memory.buffer.byteLength;
-      exp.memory.grow(Math.ceil((ts + ta) / PAGE) || 1);
+      const raw = exp.memory.grow(Math.ceil((ts + ta) / PAGE) || 1) * PAGE;   // the old size, atomically
       const tb = (raw + ta - 1) & ~(ta - 1);
       new Uint8Array(exp.memory.buffer).fill(0, tb, tb + ts);
       sideInst.exports.__wasm_init_tls(tb);
@@ -641,7 +640,7 @@ self.onmessage = async (ev) => {
         imports[mod][nm] = () => {
           if (forkState === 'rewinding') { inst.exports.asyncify_stop_rewind(); forkState = 'none'; return forkRet; }
           if (!asyncifyBuf && asyncTail) { asyncifyBuf = asyncTail; asyncTail = 0; }   // a reused memory: the kernel set 1 MB of its grown tail aside
-          if (!asyncifyBuf) { const old = inst.exports.memory.buffer.byteLength; inst.exports.memory.grow(ASYNC_PAGES); asyncifyBuf = old; }
+          if (!asyncifyBuf) { asyncifyBuf = inst.exports.memory.grow(ASYNC_PAGES) * PAGE; }   // the old size, atomically
           const d = new DataView(inst.exports.memory.buffer);
           d.setUint32(asyncifyBuf, asyncifyBuf + 8, true);
           d.setUint32(asyncifyBuf + 4, asyncifyBuf + ASYNC_PAGES * PAGE, true);
@@ -768,10 +767,12 @@ function restoreFromImage(memory, R) {
     for (const e8 = e - 7; i < e8; i += 8) if (d32[i] | d32[i + 1] | d32[i + 2] | d32[i + 3] | d32[i + 4] | d32[i + 5] | d32[i + 6] | d32[i + 7]) return true;
     for (; i < e; i++) if (d32[i]) return true; return false; };
   const lo = R.lo, runs = R.runs;
-  let dhw = u8.length;
-  for (let a = Math.floor((u8.length - 1) / PAGE) * PAGE; a >= lo; a -= PAGE) { if (pageNZ(a >>> 2)) break; dhw = a; }
+  // R.hi: nothing at or above it is cleared here (the kernel zeroes mmapped blocks as it hands them out)
+  const top = R.hi > 0 ? Math.min(u8.length, R.hi) : u8.length;
+  let dhw = top;
+  for (let a = Math.floor((top - 1) / PAGE) * PAGE; a >= lo; a -= PAGE) { if (pageNZ(a >>> 2)) break; dhw = a; }
   let r = 0;
-  for (let a = lo; a < Math.max(dhw, R.hw); a += PAGE) {
+  for (let a = lo, e = Math.min(Math.max(dhw, R.hw), top); a < e; a += PAGE) {
     while (r < runs.length && runs[r][1] <= a) r++;
     if (r < runs.length && runs[r][0] <= a) continue;
     if (a < dhw && pageNZ(a >>> 2)) u8.fill(0, a, Math.min(a + PAGE, u8.length));

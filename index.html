@@ -4,7 +4,7 @@
 <meta name="description" content="A real Linux userland (busybox, CPython 3.14 + numpy, node 22, clang 22, git, ssh, X11 and ~1,300 Alpine packages) compiled to WebAssembly, run by a JavaScript syscall kernel in your browser tab. No emulator, no server.">
 <base href="browser/">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="xterm.css">
+<link rel="stylesheet" href="../kernel/xterm.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
@@ -161,11 +161,11 @@
 // behind a Cloudflare Worker), never from this static host or from sandpie's server.
 self.WALIOS_SW = new URL('../coi-sw.js', document.baseURI).href;
 self.WALIOS_PKG_BASE = "https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-03/";
-self.WALIOS_NODE_BASE = new URL('walios-node-poc/', document.baseURI).pathname;
+self.WALIOS_NODE_BASE = new URL('../kernel/walios-node-poc/', document.baseURI).pathname;
 </script>
 <script src="walios-backend.js?v=vfs47-exitself"></script>
-<script src="xterm.js"></script>
-<script src="xterm-addon-fit.js"></script>
+<script src="../kernel/xterm.js"></script>
+<script src="../kernel/xterm-addon-fit.js"></script>
 <!-- Cross-origin isolation shim. The worker-per-process engine needs SharedArrayBuffer,
      which browsers only expose on a cross-origin-isolated page. A static host (GitHub
      Pages) sends no COOP/COEP headers, so register a service worker that adds them and

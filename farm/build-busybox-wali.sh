@@ -9,7 +9,7 @@
 #
 #   bash scripts/build-busybox-wali.sh            # -> ~/busybox-1.36.1/busybox (wasm)
 #   cp ~/busybox-1.36.1/busybox walios/busybox.wasm
-#   # then bump WB.BUSYBOX ('busybox.wasm?v=netN') in sandpie/modules/walios-backend.js
+#   # then bump WB.BUSYBOX ('busybox.wasm?v=netN') in kernel/walios-backend.js
 #
 # IMPORTANT: the libc this links must be built against the CURRENT wali-musl headers.
 # The Sep-2026 libc.a had frexpl/strtod compiled for an 80-bit long double layout while

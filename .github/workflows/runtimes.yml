@@ -39,7 +39,7 @@ jobs:
           node -e '
             const i = process.env.EV === "push" ? require("./runtimes/request.json") : JSON.parse(process.env.IN || "{}");
             const abi = i.abi || "ilp32", only = (i.only || "busybox lua perl cpython").trim();
-            // cpython_dir: another recipe directory (runtimes/cpython-v11 = the one the deployed binary came from)
+            // cpython_dir: another recipe directory under runtimes/ (default runtimes/cpython)
             const cpy = i.cpython_dir || "runtimes/cpython";
             if (!/^runtimes\/cpython[\w-]*$/.test(cpy)) throw new Error("cpython_dir: " + cpy);
             if (!["wali", "ilp32"].includes(abi)) throw new Error("abi: " + abi);

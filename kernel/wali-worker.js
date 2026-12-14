@@ -3320,7 +3320,11 @@ function takeSpare(modKey, readyOnly) {
 }
 function prepareSpare(modKey, plan) {
   poolUsed = Date.now();
-  if (!plan || NODE_STUB_RE.test(modKey)) return;
+  if (!plan) return;
+  // node: once a node process shared lib/ (nodeLibShared), one spare (SPARE_POOL: its 16 MB scratch
+  // memory is over 160 pages), already past init and compiling the builtins a boot needs
+  const isNode = NODE_STUB_RE.test(modKey);
+  if (isNode && !nodeLibShared) return;
   // near the learned ceiling a new spare would take the reserve kept for the next run (see forkRoom)
   if (memCeil && Date.now() - memCeilAt <= MEM_CEIL_MS && ((memCeilN && liveMemCount() + 1 + FORK_RESERVE_N > memCeilN) || liveProcBytes() + FORK_RESERVE > memCeil)) return;
   const mod = modCache.get(modKey);
@@ -3329,7 +3333,8 @@ function prepareSpare(modKey, plan) {
   if (lim && lim.initial > SPARE_MAX_PAGES) return;
   const list = spares.get(modKey) || [];
   spares.set(modKey, list);
-  const want = SPARE_POOL(lim);
+  // node: two -- back-to-back node starts took the one spare before it had warmed (2026-12-14)
+  const want = isNode ? (LOWMEM ? 0 : 2) : SPARE_POOL(lim);
   while (list.length < want) {
     try {
       const memory = lim ? (takeDeadMem(lim) || (deadWhy.newSpare++, new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true }))) : null;
@@ -3337,14 +3342,15 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('wali-proc-worker.js?v=pw10');
+      const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw11');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
       // The worker is silent after 'ready' until it is told to run, so buffering one message is enough.
       w.onmessage = (ev) => { if (ev.data && ev.data.t === 'ready') { sp.isReady = !!ev.data.ok; settle(ev.data); } };
       w.onerror = () => { settle({ ok: false, error: 'spare worker failed' }); const i = list.indexOf(sp); if (i >= 0) list.splice(i, 1); };
-      w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory });
+      w.postMessage(isNode ? { t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory, nodeLib: nodeLibShared, spare: true, nodeWarm: nodeWarmIds || undefined }
+                           : { t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory });
       list.push(sp);
     } catch (_) { return; }
   }
@@ -3526,13 +3532,22 @@ function preReincarnate(modKey, e) {
   // ~0.16 ms of every exec, 2026-12-14). Needs the image in shared memory (takePristine).
   const snap = pristineSnap.get(modKey);
   const restore = (L && snap && snap.buffer instanceof SharedArrayBuffer)
-    ? { snap: snap.buffer, len: snap.length, lo: L.spTop > 0 ? Math.floor(L.spTop / PAGE) * PAGE : 0, runs: L.snapRuns, hw: L.snapHW } : null;
+    ? { snap: snap.buffer, len: snap.length, lo: L.spTop > 0 ? Math.floor(L.spTop / PAGE) * PAGE : 0, runs: L.snapRuns, hw: L.snapHW, hi: restoreHi(modKey) } : null;
   // The import names and signatures go once per worker and plan: structured-cloning them for
   // every process was most of this function's cost. The SIMD page test (fcp.wat) goes once.
   const same = e.w.__names === PM.names; e.w.__names = PM.names;
   if (restore && !e.w.__fcp && fcpFor(e.memory, e.memory)) { restore.fcp = fcpMod; e.w.__fcp = true; }
   e.w.postMessage({ t: 'reincarnate', ctl, names: same ? null : PM.names, sigs: same ? null : PM.sigv, bulk, globals: pristineGlobals.get(modKey) || {},
                     clearBelow: (L && L.spTop > 0) ? Math.floor(L.spTop / PAGE) * PAGE : 0, park: true, restore });
+}
+// The restore clears nothing at or above the module's initial memory size: memory there is reached
+// only through mmap (brk never grows; stacks, TLS and malloc arenas are mmapped), and the next
+// life's mmap zeroes every block it hands out that is not known zero (seedGrownTail adds the tail
+// as not known zero; mmapClaim always zeroes). Clearing it here too zeroed it twice -- python
+// leaves 20-60 MB above its initial size, ~9 ms of scan and fill per reuse (2026-12-14).
+function restoreHi(modKey) {
+  const lim = modSharedMem.get(modKey);
+  return mmapPool && lim && lim.initial > 0 ? lim.initial * PAGE : 0;
 }
 // Start a parked worker (see preReincarnate; proc worker parkForGo): params in ARGS, then the state.
 const KPARK_RUN = 9, KPARK_REWIND = 10, KPARK_BYE = 11;
@@ -3761,7 +3776,16 @@ const modSharedMem = new Map(); // key -> {initial, maximum} for a shared env.me
 // env.memory, purely so _workerPlan() can derive names/sigs/memory the way it does
 // for any guest; the node worker never instantiates it. See walios-node-poc/.
 const NODE_STUB_RE = /node-stub\.wasm/;
-const NODE_WORKER_URL = new URL('walios-node-poc/node-proc-worker.js', self.location.href).href;   // site build: next to this worker
+const NODE_WORKER_URL = new URL('walios-node-poc/node-proc-worker.js?v=nl3', self.location.href).href;
+// node's lib/ (4.3 MB of sources): the first node worker fetches, inflates and parses
+// node-lib.json.gz and hands it back as one SharedArrayBuffer of UTF-8 sources + an index
+// ({t:'node-lib'}); every later node worker gets that in 'init' and decodes only the modules it
+// requires. Each node start fetched + parsed the whole bundle itself: 170-430 ms (2026-12-14).
+let nodeLibShared = null;
+// The builtin ids the last node boot compiled, in order ({t:'node-warm'}): a node spare compiles
+// them while it waits, so the next boot finds them ready (~50 ms of a cold worker's start).
+let nodeWarmIds = null;
+const nodeLibTake = (m) => { if (!nodeLibShared && m.sab instanceof SharedArrayBuffer && Array.isArray(m.index)) nodeLibShared = { sab: m.sab, index: m.index }; };   // site build: next to this worker
 const modSigs = new Map();      // key -> Map('module.name' -> {params, results, retI64}) for the process-worker proxy
 
 // A wasm binary's ABI from its `wali.abi` custom section ("ilp32": walios ILP32, 32-bit long;
@@ -7034,18 +7058,33 @@ class Process {
     for (let i = 0; i < fl.length; i++) {
       if (fl[i].len < need) continue;
       const base = fl[i].base;
+      const z = fl[i].z;
       if (fl[i].len === need) fl.splice(i, 1); else { fl[i].base += need; fl[i].len -= need; }
       this.refresh();
-      memZero(this.memory, this.u8, base, need);   // an anonymous mapping must read as zero
+      if (!z) memZero(this.memory, this.u8, base, need);   // an anonymous mapping must read as zero (z: never written since the grow)
       this.mmapLive.set(base, need);
       return base;
     }
-    this.refresh();
-    const base = this.membuf.byteLength;
     if (!footprintRoom(need)) return -E.NOMEM;   // iOS footprint budget
-    try { this.memory.grow(need / PAGE); } catch (e) { noteMemCeil(); return -E.NOMEM; }   // the tab is out of memory or address space: malloc gets NULL
+    // GROW AHEAD. memory.grow costs ~80-110 us per call whatever its size (V8, shared memory,
+    // 2026-12-14): python3 grew 64 KB at a time, 83-88 times (7.4 ms) per start. Grow by a sixteenth
+    // of the memory (256 KB-8 MB: python3 now grows 4-8 times, a busybox memory ends ~0.5 MB bigger) and keep the rest as free mapping space marked zero (fresh pages
+    // are), so handing it out later neither grows nor fills. Falls back to the exact size at
+    // the module maximum or the footprint budget.
+    // The base is what grow() returns (the old size), never the byteLength read here (only the
+    // ahead size uses it): the memory is shared, and the process's thread workers grow it too
+    // (side-module TLS blocks, dlopen) -- between a read and the grow, both sides took the same
+    // pages (HiGHS's MIP threads: heap corruption in scipy.optimize.milp).
+    this.refresh();
+    const size = this.membuf.byteLength;
+    let grow = need, base;
+    const ahead = Math.min(8 << 20, Math.max(256 << 10, Math.ceil(size / 16 / PAGE) * PAGE));
+    if (mmapPool && ahead > need && size + ahead <= this.mmapMaxBytes() && footprintRoom(ahead)) grow = ahead;
+    try { base = this.memory.grow(grow / PAGE) * PAGE; }
+    catch (e) { if (grow === need) { noteMemCeil(); return -E.NOMEM; } grow = need; try { base = this.memory.grow(need / PAGE) * PAGE; } catch (e2) { noteMemCeil(); return -E.NOMEM; } }   // the tab is out of memory or address space: malloc gets NULL
     this.refresh();
     this.mmapLive.set(base, need);
+    if (grow > need) this.mmapFreeAdd(base + need, grow - need, true);
     return base;
   }
   // ---- mmap at an address (MAP_FIXED, MAP_FIXED_NOREPLACE, hints) ----
@@ -7086,21 +7125,25 @@ class Process {
       const pages = Math.ceil((end - size) / PAGE);
       if (size + pages * PAGE > this.mmapMaxBytes()) return false;
       if (!footprintRoom(pages * PAGE)) return false;   // iOS footprint budget
-      try { this.memory.grow(pages); } catch (_) { noteMemCeil(); return false; }
+      let old;
+      try { old = this.memory.grow(pages) * PAGE; } catch (_) { noteMemCeil(); return false; }
       this.refresh();
+      // A thread worker grew the shared memory since the read above (see mmapAlloc): the pages
+      // this grow added start later. They are free mapping space; try again from the new end.
+      if (old !== size) { this.mmapFreeAdd(old, pages * PAGE, true); return this.mmapClaim(addr, end); }
       // the new memory past the range (and before it, when the address was a hint past the end)
-      // is free mapping space
-      const nsize = this.membuf.byteLength;
-      if (addr > size) this.mmapFreeAdd(size, addr - size);
-      if (nsize > end) this.mmapFreeAdd(end, nsize - end);
+      // is free mapping space -- ours only up to what this grow added
+      const nsize = old + pages * PAGE;
+      if (addr > size) this.mmapFreeAdd(size, addr - size, true);
+      if (nsize > end) this.mmapFreeAdd(end, nsize - end, true);
     }
     // out of the free list
     const fl = this.mmapFree, out = [];
     for (const b of fl) {
       const be = b.base + b.len;
       if (be <= addr || b.base >= end) { out.push(b); continue; }
-      if (b.base < addr) out.push({ base: b.base, len: addr - b.base });
-      if (be > end) out.push({ base: end, len: be - end });
+      if (b.base < addr) out.push({ base: b.base, len: addr - b.base, z: b.z });
+      if (be > end) out.push({ base: end, len: be - end, z: b.z });
     }
     this.mmapFree = out;
     // out of overlapping live mappings
@@ -7127,14 +7170,16 @@ class Process {
       if (n - n0 >= ab) { this._asyncTail = n0; if (n - n0 > ab) this.mmapFreeAdd(n0 + ab, n - n0 - ab); }
       else if (n > n0) this.mmapFreeAdd(n0, n - n0); } catch (_) {}
   }
-  mmapFreeAdd(base, len) {
+  // z: the range is known to be all zero (memory grown and never handed out). A merged block is
+  // zero only if both halves are.
+  mmapFreeAdd(base, len, z = false) {
     if (len <= 0) return;
     const fl = this.mmapFree;
     let lo = 0, hi = fl.length;
     while (lo < hi) { const mid = (lo + hi) >> 1; if (fl[mid].base < base) lo = mid + 1; else hi = mid; }
-    fl.splice(lo, 0, { base, len });
-    if (lo + 1 < fl.length && fl[lo].base + fl[lo].len === fl[lo + 1].base) { fl[lo].len += fl[lo + 1].len; fl.splice(lo + 1, 1); }
-    if (lo > 0 && fl[lo - 1].base + fl[lo - 1].len === fl[lo].base) { fl[lo - 1].len += fl[lo].len; fl.splice(lo, 1); }
+    fl.splice(lo, 0, { base, len, z });
+    if (lo + 1 < fl.length && fl[lo].base + fl[lo].len === fl[lo + 1].base) { fl[lo].len += fl[lo + 1].len; fl[lo].z = fl[lo].z && fl[lo + 1].z; fl.splice(lo + 1, 1); }
+    if (lo > 0 && fl[lo - 1].base + fl[lo - 1].len === fl[lo].base) { fl[lo - 1].len += fl[lo].len; fl[lo - 1].z = fl[lo - 1].z && fl[lo].z; fl.splice(lo, 1); }
   }
   mmapLiveOverlaps(addr, end) { for (const [b, l] of this.mmapLive) if (b < end && b + l > addr) return true; return false; }
   // mmap(addr, len, prot, flags, fd, off) -> base or -errno
@@ -7172,9 +7217,9 @@ class Process {
     const fl = this.mmapFree;
     let lo = 0, hi = fl.length;
     while (lo < hi) { const mid = (lo + hi) >> 1; if (fl[mid].base < base) lo = mid + 1; else hi = mid; }
-    fl.splice(lo, 0, { base, len: n });
+    fl.splice(lo, 0, { base, len: n, z: false });   // written by the guest: zeroed when handed out again
     if (lo + 1 < fl.length && fl[lo].base + fl[lo].len === fl[lo + 1].base) { fl[lo].len += fl[lo + 1].len; fl.splice(lo + 1, 1); }
-    if (lo > 0 && fl[lo - 1].base + fl[lo - 1].len === fl[lo].base) { fl[lo - 1].len += fl[lo].len; fl.splice(lo, 1); }
+    if (lo > 0 && fl[lo - 1].base + fl[lo - 1].len === fl[lo].base) { fl[lo - 1].len += fl[lo].len; fl[lo - 1].z = false; fl.splice(lo, 1); }
   }
 
   dlopen(guestPath) {
@@ -7201,9 +7246,7 @@ class Process {
         // memory.grow is a pure JS-side operation, and `case 'mmap'` allocates with
         // exactly this base+grow pattern, so the two allocators stay consistent.
         _ph = 'grow';
-        this.refresh();
-        const raw = this.membuf.byteLength;
-        this.memory.grow(Math.ceil((info.memsize + align) / 65536));
+        const raw = this.memory.grow(Math.ceil((info.memsize + align) / 65536)) * 65536;   // the old size, atomically (see mmapAlloc)
         memBase = align > 1 ? ((raw + align - 1) & ~(align - 1)) : raw;
         // grown pages are zero, but be explicit: the module's BSS must start zeroed
         this.refresh(); this.u8.fill(0, memBase, memBase + info.memsize);
@@ -7264,9 +7307,7 @@ class Process {
         _ph = 'init_tls';
         const ts = inst.exports.__tls_size ? inst.exports.__tls_size.value : 0;
         const ta = Math.max(inst.exports.__tls_align ? inst.exports.__tls_align.value : 16, 16);
-        this.refresh();
-        const raw = this.membuf.byteLength;
-        this.memory.grow(Math.ceil((ts + ta) / 65536) || 1);
+        const raw = this.memory.grow(Math.ceil((ts + ta) / 65536) || 1) * 65536;   // the old size, atomically (see mmapAlloc)
         const tb = (raw + ta - 1) & ~(ta - 1);
         this.refresh(); this.u8.fill(0, tb, tb + ts);
         inst.exports.__wasm_init_tls(tb);
@@ -8266,9 +8307,9 @@ class Process {
         }
         return BigInt(seg.id); }
       case 'shmat': { const seg = shmById.get(a[0] | 0); if (!seg) return err(E.INVAL);
-        S.refresh(); const base = S.membuf.byteLength;
         if (!footprintRoom(Math.ceil(seg.size / PAGE) * PAGE)) return err(E.NOMEM);   // iOS footprint budget
-        try { S.memory.grow(Math.ceil(seg.size / PAGE)); } catch (e) { noteMemCeil(); return err(E.NOMEM); }
+        let base;   // the old size, atomically (see mmapAlloc)
+        try { base = S.memory.grow(Math.ceil(seg.size / PAGE)) * PAGE; } catch (e) { noteMemCeil(); return err(E.NOMEM); }
         S.refresh();
         S.wbytes(base, seg.buf);
         S.shmAt.set(base, { seg, shadow: seg.buf.slice() });
@@ -8312,8 +8353,13 @@ class Process {
           const pk = st.kinds && st.kinds.get(nm);
           const type = pk ? (pk === 'dir' ? 4 : pk === 'link' ? 10 : 8)
                      : dirs.has(full) || full === '/proc' || nm === '.' || nm === '..' ? 4 : (fe && fe.sym !== undefined) ? 10 : 8; // DT_DIR/DT_LNK/DT_REG
+          // d_ino is the entry's st_ino, as on Linux. It was 1 for every entry, and bash's getcwd
+          // (it walks "..", matching d_ino against stat(".")) found no match outside "/":
+          // "shell-init: error retrieving current directory" on every bash start.
+          const ino = nm === '.' ? inoOf(h.path) : nm === '..' ? inoOf(h.path === '/' ? '/' : h.path.slice(0, h.path.lastIndexOf('/')) || '/')
+                    : fe ? inoOf(fe) : inoOf(full);
           const r = base + off;
-          dv.setUint32(r, 1, true); dv.setUint32(r + 4, 0, true); dv.setUint32(r + 8, st.pos + 1, true); dv.setUint32(r + 12, 0, true);
+          dv.setUint32(r, ino >>> 0, true); dv.setUint32(r + 4, Math.floor(ino / 4294967296), true); dv.setUint32(r + 8, st.pos + 1, true); dv.setUint32(r + 12, 0, true);
           dv.setUint16(r + 16, reclen, true); u8[r + 18] = type;
           if (nb) u8.set(nb, r + 19); else for (let i = 0; i < nlen; i++) u8[r + 19 + i] = nm.charCodeAt(i);
           u8[r + 19 + nlen] = 0;
@@ -9746,7 +9792,7 @@ class Process {
     this._bulk = bulk;
     const pre = !!(recw && recw.ctl && recw.names === plan.names);   // reset ahead by preReincarnate
     const ctl = spare ? spare.ctl : pre ? recw.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw10');
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw11');
     this.procWorker = w;
     // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
     // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
@@ -9768,13 +9814,15 @@ class Process {
       if (m.t === 'warn') { post('[host] ' + m.s + '\n', 2); return; }
       if (m.t === 'trap') { st.trap = true; post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
       if (m.t === 'node-thread') { this.nodeThreadRoute(m, this.pid); return; }
+      if (m.t === 'node-lib') { nodeLibTake(m); return; }
+      if (m.t === 'node-warm') { if (Array.isArray(m.ids)) nodeWarmIds = m.ids; return; }
       if (m.t === 'exit') { st.exit = m.code; st.dl = m.dl; st.exitSelf = true; if (st.onExit) st.onExit(); }   // the guest itself said it is done: its worker is idle
     };
     if (NODE_STUB_RE.test(this.modKey)) this._nodeMain = w;
     w.onerror = (ev) => {
                           post(`[host] process worker for pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           if (st.exit === null) st.exit = 139; Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
-    if (!spare && !recw) w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory });
+    if (!spare && !recw) w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory, nodeLib: NODE_STUB_RE.test(this.modKey) ? nodeLibShared : undefined });
     const r = await ready;
     return { w, ctl, st, r, recw };
   }
@@ -9962,7 +10010,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw10');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw11');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
@@ -9975,6 +10023,7 @@ class Process {
         else if (m.t === 'dl-state') this.dlState = m;
         else if (m.t === 'trap') post(`[host] thread ${tid} of pid ${this.pid}: ${m.error}\n`, 2);
         else if (m.t === 'node-thread') this.nodeThreadRoute(m, tid)
+        else if (m.t === 'node-lib') nodeLibTake(m)
         else if (m.t === 'exit') { w._gotExit = true; if (w._exitSeen) w._exitSeen(); } };
     });
     w.onerror = (ev) => { post(`[host] thread ${tid} of pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
@@ -9983,7 +10032,7 @@ class Process {
     // thread's start function can live in one -- Tcl's notifier thread, started from inside
     // _tkinter.so -- and a new instance of the main module alone has no such table slot: the
     // thread never ran and its creator waited for it forever (tkinter's first update()).
-    w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk: this._bulk, memory: this.memory, dl: this.dlState || undefined });
+    w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk: this._bulk, memory: this.memory, dl: this.dlState || undefined, nodeLib: isNode ? nodeLibShared : undefined });
     ready.then((r) => {
       if (!r.ok) { post(`[host] thread ${tid} of pid ${this.pid} failed to start: ${r.error}\n`, 2); return; }
       w._ph = 'run'; w.postMessage({ t: 'run', mode: 'thread', entry, tid, startArg: Number(startArg) });

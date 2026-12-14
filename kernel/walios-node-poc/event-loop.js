@@ -189,17 +189,22 @@ function makeLoop(realm) {
 // isDead(): the kernel has already ended this process (a signal: `timeout`'s SIGTERM, kill
 // -9). A JS process notices only on its next syscall, and one idling in its loop makes
 // none -- so the loop asks, and returns at once.
-async function runToCompletion(rt, { quietMs = 120, stuckMs = 120000, onWarn = () => {}, sleep, isDead = () => false } = {}) {
+async function runToCompletion(rt, { quietMs = 120, idleMs = 10, stuckMs = 120000, onWarn = () => {}, sleep, isDead = () => false } = {}) {
   const pending = rt.pending, process = rt.process;
   const wait = sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  // idleMs: a loop that has had NOTHING pending since main returned (node -e 1, a script that
+  // only computes and prints) ends after idleMs of quiet, not quietMs. The long rule is for the
+  // dips of a busy loop (a count that touches zero between two async steps); waiting it out cost
+  // every short node command 120 ms (2026-12-14). Once anything was pending, quietMs as before.
+  let everBusy = pending.n > 0;
   for (;;) {
     let quietSince = null, lastN = pending.n, lastChange = Date.now(), dumped = false;
     for (;;) {
       if (isDead()) return;
       if (pending.n !== lastN) { lastN = pending.n; lastChange = Date.now(); }
-      if (pending.n > 0) quietSince = null;
+      if (pending.n > 0) { quietSince = null; everBusy = true; }
       else if (quietSince === null) quietSince = Date.now();
-      else if (Date.now() - quietSince >= quietMs) break;
+      else if (Date.now() - quietSince >= (everBusy ? quietMs : idleMs)) break;
       if (Date.now() - lastChange >= stuckMs) { onWarn('node: no progress for ' + (stuckMs / 1000) + 's, giving up on the event loop'); return; }
       // WALIOS_DEBUG_LOOP=1: after 3 s without progress, say what is holding the loop open
       if (!dumped && pending.n > 0 && Date.now() - lastChange >= 3000 && process && process.env && process.env.WALIOS_DEBUG_LOOP) {
@@ -209,14 +214,17 @@ async function runToCompletion(rt, { quietMs = 120, stuckMs = 120000, onWarn = (
           + ' holders=' + JSON.stringify(pending.holders ? [...pending.holders.values()] : []) + '\n';
         try { rt.realm.rawStderr(s); } catch (_) {}
       }
-      await wait(1);
+      // Busy and unchanged (a server listening, a long timer): look less often, up to every 20 ms
+      // -- polling every 1 ms kept an idle node process busy (~3% of a core, 2026-12-14). The real
+      // work runs on node's own loop; this only decides when the process is over (quietMs: 120).
+      await wait(pending.n > 0 ? Math.min(20, 1 + ((Date.now() - lastChange) >> 5)) : 1);
     }
     if (!process || process._exiting || typeof process.emit !== 'function') return;
     // 'beforeExit' with the exit code; if a listener scheduled work, the loop goes on
     const before = pending.n;
     try { process.emit('beforeExit', typeof process.exitCode === 'number' ? process.exitCode : 0); } catch (e) { pending.onError(e); }
     await wait(1);
-    if (pending.n > 0 || pending.n !== before) continue;
+    if (pending.n > 0 || pending.n !== before) { everBusy = true; continue; }
     process._exiting = true;
     try { process.emit('exit', typeof process.exitCode === 'number' ? process.exitCode : 0); } catch (e) { pending.onError(e); }
     return;

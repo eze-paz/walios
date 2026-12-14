@@ -317,7 +317,7 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
   // v=10: posix_spawn on the kernel's spawn syscall (wali_spawn.c): os.system,
   // os.posix_spawn(p) and C popen()/system() work instead of failing on __clone.
   // v=11: posix_spawn(setsid=True) reaches the kernel (fdmapLen flag bit).
-  // v=12: v=11's recipe (eze-paz/walios runtimes/cpython-v11) with the NUL-separated env
+  // v=12: v=11's recipe (runtimes/cpython-v11, removed 2026-12-14: see git history) with the NUL-separated env
   // reader: environment values containing newlines reach Python. Needs WORKER_V vfs5+.
   // 2026-11-26 ILP32 flip: python_cxx v13, perl v4 (+perllib v3), lua v3, pylib v4 and the
   // bundles (numpy v5, mpl v5, docs v7, extras v7) are the farm's 32-bit-long ABI, so farm

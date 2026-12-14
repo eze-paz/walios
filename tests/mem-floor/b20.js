@@ -1,4 +1,4 @@
-  await load('/modules/walios-backend.js'); await load('/__rig.js'); while (!window.RIG) await sl(50);
+  await load('/walios/walios-backend.js'); await load('/__rig.js'); while (!window.RIG) await sl(50);
   const CMD = 'echo a | grep a | wc -l; x=$(sh -c "echo sub"); echo $x; git --version; python3 -c "print(6*7)"; ls / | head -3';
   for (const id of ['k', 'k2']) {
     await RIG.boot(id, { opfs: true, wisp: true, base: '/k/K/' }); await RIG.run(id, 'true', 60000);

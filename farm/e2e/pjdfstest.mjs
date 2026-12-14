@@ -5,14 +5,17 @@
 // recorded as "did not finish", and the rest go on in a new kernel.
 //
 //   node farm/e2e/pjdfstest.mjs --kernel kernel --rt browser --fuse <dir> [--linux <dir>]
-//        [--place ram|fuse|both] [--suites "chmod rename/09 ..."] [--jobs 2] [--out pjd.json]
+//        [--place ram|fuse|opfs|both] [--suites "chmod rename/09 ..."] [--jobs 2] [--out pjd.json]
 //
 // --rt     busybox.wasm busybox.links rootfs.tar.gz
 // --fuse   pjdfstest.wasm fuse-passthrough.wasm pjdfstest-tests.tar.gz (release fuse-walios-N)
 // --linux  linux-ram.txt linux-fuse.txt (release pjdfstest-linux-N: the same scripts on real
 //          Linux, farm/fuse-walios/linux-ref.sh). With it, a failure Linux does not also have
 //          is a regression and the exit code is 1; without it, any failure is.
-// ram = /tmp (the kernel's own file system); fuse = libfuse passthrough over it (/mnt/p/tmp).
+// ram = /tmp (the kernel's own file system); fuse = libfuse passthrough over it (/mnt/p/tmp);
+// opfs = /root on the kernel's OPFS bridge (kernel/opfs-worker.js). The bridge is not
+// POSIX-complete and Linux has no such place, so opfs is reported, never gated: compare two
+// runs with each other (pjdfstest-opfs-ab.yml: main's bridge vs a branch's).
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -76,10 +79,10 @@ ${place === 'fuse' ? `mnt() { ls /mnt/p/tmp >/dev/null 2>&1 && return 0
   fuse-passthrough -f -s -o default_permissions,allow_other /mnt/p >>/tmp/pjpt.log 2>&1 &
   ${WAITMNT}; return 1; }
 mnt
-W=/mnt/p/tmp/pjw` : 'mnt() { return 0; }; W=/tmp/pjw'}
+W=/mnt/p/tmp/pjw` : place === 'opfs' ? 'mnt() { return 0; }; W=/root/pjw' : 'mnt() { return 0; }; W=/tmp/pjw'}
 for f in ${files.join(' ')}; do
   mnt || echo "D $f"
-  rm -rf /tmp/pjw; mkdir -p /tmp/pjw; cd $W || { echo "F $f 0 -1 0 1"; echo "N $f cannot cd to $W"; cd /; continue; }
+  rm -rf /tmp/pjw; mkdir -p /tmp/pjw; case "$W" in /root/*) rm -rf $W; mkdir -p $W;; esac; cd $W || { echo "F $f 0 -1 0 1"; echo "N $f cannot cd to $W"; cd /; continue; }
   s=$(date +%s); timeout ${FILE_SECS} sh /pjdfstest/$f > /tmp/pj.out 2>&1 </dev/null; rc=$?; cd /
   echo "F $f $(grep -c '^ok' /tmp/pj.out) $(grep -c '^not ok' /tmp/pj.out) $(( $(date +%s) - s )) $rc $(head -1 /tmp/pj.out)"
   grep '^not ok' /tmp/pj.out | sed -E 's/pjdfstest_[0-9a-f]{32}/N/g; s/[0-9a-f]{40,}/H/g; s,(H/)+H?,H,g; s|^|N '"$f"' |'
@@ -93,6 +96,7 @@ const runMsg = (files, place) => ({
   tars: [['/rt/rootfs.tar.gz', '/'], ['/f/pjdfstest-tests.tar.gz', '/']],
   env: { HOME: '/root', PATH: '/bin:/usr/bin:/usr/sbin:/sbin', TERM: 'dumb', LC_ALL: 'C.UTF-8' },
   cwd: '/', argv: ['busybox', 'sh', '-c', script(files, place)], appletLinks: LINKS,
+  ...(place === 'opfs' ? { opfs: '/root' } : {}),
 });
 
 function parse(out, res) {
@@ -121,7 +125,7 @@ const browser = await chromium.launch({ headless: true, ...(process.env.BROWSER_
 // --sh '<script>': debugging -- run it in one kernel after the same setup, print what it printed
 if (arg('sh')) {
   const page = await browser.newPage(); await page.goto(URL0);
-  const m = runMsg([], 'ram'); m.argv = ['busybox', 'sh', '-c', script([], 'ram').replace('echo CHUNKEND', '') + '\n' + arg('sh')];
+  const m = runMsg([], PLACES[0]); m.argv = ['busybox', 'sh', '-c', script([], PLACES[0]).replace('echo CHUNKEND', '') + '\n' + arg('sh')];
   const r = await page.evaluate(([m]) => window.walRun(m, 120000), [m]);
   console.log(r.out, '\n[exit ' + r.code + ']');
   await browser.close(); server.close(); process.exit(0);
@@ -192,9 +196,9 @@ for (const where of PLACES) {
     if (x.nok < 0) { extra.push(`${f}: did not finish`); continue; }
     for (const l of x.fails) { const n = /^not ok (\d+)/.exec(l)?.[1]; if (!n) { extra.push(`${f}: ${l}`); continue; } if (!lx || !lx.has(f + ':' + n)) extra.push(`${f} ${l}`); }
   }
-  console.log(`${k}: ${extra.length} failures ${lx ? 'Linux does not have' : '(no Linux reference given)'}`);
+  console.log(`${k}: ${extra.length} failures ${where === 'opfs' ? '(opfs: not gated)' : lx ? 'Linux does not have' : '(no Linux reference given)'}`);
   for (const l of extra.slice(0, 80)) console.log('  ' + l.slice(0, 240));
-  regressions += extra.length;
+  if (where !== 'opfs') regressions += extra.length;   // opfs: reported only (see the top)
 }
 fs.writeFileSync(OUT, JSON.stringify(all, null, 1));
 console.log('results: ' + OUT);

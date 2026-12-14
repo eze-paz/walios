@@ -2,12 +2,10 @@
 # and pjdfstest, built with the farm toolchain (farm/ci/toolchain.sh), published as release
 # fuse-walios-N (libfuse first, pjdfstest added when it is built).
 # They test FUSE in the walios kernel (sandpie docs/plans/walios-fuse-rclone.md, phase 1).
-# Trigger: push of farm/fuse-walios/** on branch walios-fuse.
+# Trigger: run it by hand (workflow_dispatch).
 name: fuse-walios
 on:
-  push:
-    branches: [walios-fuse]
-    paths: [farm/fuse-walios/**, .github/workflows/fuse-walios.yml]
+  workflow_dispatch:
 permissions: { contents: write }
 concurrency: { group: fuse-walios, cancel-in-progress: true }
 env:

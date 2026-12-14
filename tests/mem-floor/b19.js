@@ -1,4 +1,4 @@
-  await load('/modules/walios-backend.js'); await load('/__rig.js'); while (!window.RIG) await sl(50);
+  await load('/walios/walios-backend.js'); await load('/__rig.js'); while (!window.RIG) await sl(50);
   await RIG.boot('k', { opfs: true, wisp: true, base: '/k/K/' }); await RIG.run('k', 'true', 60000);
   const T = async (name, cmd) => { const t = Date.now(); const r = await RIG.run('k', cmd, 100000); await note(name + ' ' + (Date.now() - t) + ' ms ' + r.out.trim().slice(-300).replace(/\n/g, ' | ')); };
   await T('py-first', 'python3 -c "import json,re,os,hashlib,decimal,email,http.client,unittest,csv,sqlite3; print(1)"');

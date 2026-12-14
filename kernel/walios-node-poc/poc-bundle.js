@@ -4573,13 +4573,29 @@ function makeBindings(vfs, trace, realm) {
       try { return statArray(vfs.lstatPath ? vfs.lstatPath(path) : vfs.statPath(path), bigint); }
       catch (e) { if (throwIfNoEntry === false && e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')) return undefined; throw e; }
     }),
+    // (path | fd, flags). An fd is read from where it stands and left open (fs.readFileSync(0) is
+    // stdin: it was taken for a file named "0"). Reads go on until EOF: st.size is only the first
+    // read's size (a pipe, a growing file, /proc's size-0 files read as "").
     readFileUtf8: wrap('open')((path) => {
-      const st = vfs.statPath(path);
-      const fd = vfs.open(path, 0, 0);
-      const b = new Uint8Array(st.size);
-      vfs.read(fd, b, 0, st.size, 0);
-      vfs.close(fd);
-      return td.decode(b);
+      const isFd = typeof path === 'number';
+      let size = 0;
+      if (!isFd) { try { size = vfs.statPath(path).size; } catch (_) {} }
+      const fd = isFd ? path : vfs.open(path, 0, 0);
+      try {
+        const parts = []; let total = 0, pos = isFd ? null : 0, cap = size > 0 ? size + 1 : 65536;
+        for (;;) {
+          const b = new Uint8Array(cap);
+          const n = vfs.read(fd, b, 0, cap, pos);
+          if (!(n > 0)) break;
+          parts.push(n === cap ? b : b.subarray(0, n)); total += n;
+          if (pos !== null) pos += n;
+          cap = 65536;
+        }
+        if (parts.length === 1) return td.decode(parts[0]);
+        const all = new Uint8Array(total); let o = 0;
+        for (const p of parts) { all.set(p, o); o += p.length; }
+        return td.decode(all);
+      } finally { if (!isFd) vfs.close(fd); }
     }),
     // mkdir(path, mode, recursive): recursive creates each missing component, tolerates
     // existing DIRECTORIES (not files), and returns the first one it created -- as node's
@@ -5954,7 +5970,10 @@ function boot(libDir, opts = {}) {
   if (!primSrc) throw new Error('primordials source not available');
   const primordials = {};
   // eslint-disable-next-line no-new-func
-  new Function('exports', 'primordials', primSrc)({}, primordials);
+  // (a node spare compiled it ahead: node-proc-worker.js warmBuiltins)
+  const primFn = opts.precompiled && opts.precompiled.get('\0primordials');
+  if (primFn) opts.precompiled.delete('\0primordials');
+  (primFn || new Function('exports', 'primordials', primSrc))({}, primordials);
   // node's other per-context scripts (internal/per_context/domexception) run later, on first use,
   // over the same primordials (messaging.js: node's own DOMException, not the platform's)
   realm.primordials = primordials;
@@ -6196,7 +6215,9 @@ function boot(libDir, opts = {}) {
       // eslint-disable-next-line no-new-func
       // named node:<id> as in node, so stack traces read "(node:https:..)" -- agent-base (npm's
       // HTTP agent) decides http vs https by looking for exactly that frame in new Error().stack
-      fn = new Function('exports', 'require', 'module', 'process', 'internalBinding', 'primordials', src + '\n//# sourceURL=node:' + id);
+      fn = opts.precompiled && opts.precompiled.get(id);   // compiled ahead by a node spare, from this same source
+      if (fn) opts.precompiled.delete(id);
+      else fn = new Function('exports', 'require', 'module', 'process', 'internalBinding', 'primordials', src + '\n//# sourceURL=node:' + id);
     } catch (e) {
       throw new Error('compile failed for ' + id + ': ' + e.message);
     }
@@ -6300,7 +6321,14 @@ function makeArena(mem, base) {
     reset: () => { top = base; },
     alloc(n) { const p = top; top = (top + n + 7) & ~7; return p; },
     bytes(b) { const p = api.alloc(b.length); new Uint8Array(mem.buffer).set(b, p); return p; },
+    // A short ASCII string (nearly every path) goes in byte by byte; anything else through
+    // TextEncoder (encodeInto will not write into shared memory). Was 16% of a statSync.
     cstr(s) {
+      const L = s.length;
+      if (L <= 512) {
+        let ascii = true; for (let i = 0; i < L; i++) if (s.charCodeAt(i) > 0x7f) { ascii = false; break; }
+        if (ascii) { const p = api.alloc(L + 1), u8 = new Uint8Array(mem.buffer); for (let i = 0; i < L; i++) u8[p + i] = s.charCodeAt(i); u8[p + L] = 0; return p; }
+      }
       const b = new TextEncoder().encode(s);
       const p = api.alloc(b.length + 1);
       const u8 = new Uint8Array(mem.buffer);
@@ -13752,17 +13780,22 @@ function makeLoop(realm) {
 // isDead(): the kernel has already ended this process (a signal: `timeout`'s SIGTERM, kill
 // -9). A JS process notices only on its next syscall, and one idling in its loop makes
 // none -- so the loop asks, and returns at once.
-async function runToCompletion(rt, { quietMs = 120, stuckMs = 120000, onWarn = () => {}, sleep, isDead = () => false } = {}) {
+async function runToCompletion(rt, { quietMs = 120, idleMs = 10, stuckMs = 120000, onWarn = () => {}, sleep, isDead = () => false } = {}) {
   const pending = rt.pending, process = rt.process;
   const wait = sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  // idleMs: a loop that has had NOTHING pending since main returned (node -e 1, a script that
+  // only computes and prints) ends after idleMs of quiet, not quietMs. The long rule is for the
+  // dips of a busy loop (a count that touches zero between two async steps); waiting it out cost
+  // every short node command 120 ms (2026-12-14). Once anything was pending, quietMs as before.
+  let everBusy = pending.n > 0;
   for (;;) {
     let quietSince = null, lastN = pending.n, lastChange = Date.now(), dumped = false;
     for (;;) {
       if (isDead()) return;
       if (pending.n !== lastN) { lastN = pending.n; lastChange = Date.now(); }
-      if (pending.n > 0) quietSince = null;
+      if (pending.n > 0) { quietSince = null; everBusy = true; }
       else if (quietSince === null) quietSince = Date.now();
-      else if (Date.now() - quietSince >= quietMs) break;
+      else if (Date.now() - quietSince >= (everBusy ? quietMs : idleMs)) break;
       if (Date.now() - lastChange >= stuckMs) { onWarn('node: no progress for ' + (stuckMs / 1000) + 's, giving up on the event loop'); return; }
       // WALIOS_DEBUG_LOOP=1: after 3 s without progress, say what is holding the loop open
       if (!dumped && pending.n > 0 && Date.now() - lastChange >= 3000 && process && process.env && process.env.WALIOS_DEBUG_LOOP) {
@@ -13772,14 +13805,17 @@ async function runToCompletion(rt, { quietMs = 120, stuckMs = 120000, onWarn = (
           + ' holders=' + JSON.stringify(pending.holders ? [...pending.holders.values()] : []) + '\n';
         try { rt.realm.rawStderr(s); } catch (_) {}
       }
-      await wait(1);
+      // Busy and unchanged (a server listening, a long timer): look less often, up to every 20 ms
+      // -- polling every 1 ms kept an idle node process busy (~3% of a core, 2026-12-14). The real
+      // work runs on node's own loop; this only decides when the process is over (quietMs: 120).
+      await wait(pending.n > 0 ? Math.min(20, 1 + ((Date.now() - lastChange) >> 5)) : 1);
     }
     if (!process || process._exiting || typeof process.emit !== 'function') return;
     // 'beforeExit' with the exit code; if a listener scheduled work, the loop goes on
     const before = pending.n;
     try { process.emit('beforeExit', typeof process.exitCode === 'number' ? process.exitCode : 0); } catch (e) { pending.onError(e); }
     await wait(1);
-    if (pending.n > 0 || pending.n !== before) continue;
+    if (pending.n > 0 || pending.n !== before) { everBusy = true; continue; }
     process._exiting = true;
     try { process.emit('exit', typeof process.exitCode === 'number' ? process.exitCode : 0); } catch (e) { pending.onError(e); }
     return;

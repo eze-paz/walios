@@ -11,7 +11,7 @@ const PlatformURL = globalThis.URL;   // node's URL replaces the global (process
 // node-stub.wasm exists purely so the kernel's _workerPlan() can derive names, sigs
 // and the shared memory the way it does for any guest. We ignore m.mod entirely.
 
-importScripts('poc-bundle.js?v=npm1');   // vfs / bindings / boot / kernel-vfs. ?v=: bump with EVERY bundle change (unversioned, the server lets browsers cache it a day)
+importScripts('poc-bundle.js?v=nl6');   // vfs / bindings / boot / kernel-vfs. ?v=: bump with EVERY bundle change (unversioned, the server lets browsers cache it a day)
 // Everything below in one function scope: a classic worker's top-level functions and vars
 // become ENUMERABLE, NON-configurable globals, which node user code then saw as leaked
 // globals (hostCall, runNode, trace...).
@@ -21,9 +21,14 @@ const require = self.__pocRequire;
 // ---- control block, mirrored from wali-proc-worker.js -----------------------
 const ARGS = 64, RET = 192, MAXARGS = 16;
 const ST_IDLE = 0, ST_REQ = 1, ST_REPLY = 2, ST_DONE = 3, ST_DIE = 4;
+const SPIN_MS = 0.05;   // hostCall: poll this long for the reply before Atomics.wait
 
 let ctl = null, i32 = null, i64 = null, names = null, sigv = null, memory = null;
 let libSources = null, libPromise = null;
+// Builtins this boot decoded, in order (reported to the kernel for the next spare), and the ones a
+// spare compiled ahead (boot's opts.precompiled: id -> function, '\0primordials' for primordials).
+const decodedIds = [];
+let precompiled = null, runStarted = false;
 
 // ---- worker_threads: this worker may be a THREAD of a node process ---------------------------
 // The kernel starts a thread as another node worker on the same memory with {t:'run',
@@ -53,14 +58,21 @@ function hostCall(idx, args) {
   const n = Math.min(args.length, MAXARGS);
   for (let k = 0; k < n; k++) {
     const a = args[k];
-    i64[(ARGS >> 3) + k] = (typeof a === 'bigint') ? a : BigInt(Math.trunc(a));
+    // an int32 Number: both words written directly, sign-extended, no BigInt made (as wali-proc-worker.js)
+    if (typeof a === 'number' && (a | 0) === a) { const j = (ARGS >> 2) + 2 * k; i32[j] = a; i32[j + 1] = a < 0 ? -1 : 0; }
+    else i64[(ARGS >> 3) + k] = (typeof a === 'bigint') ? a : BigInt(Math.trunc(a));
   }
   Atomics.store(i32, 2, n);
   Atomics.store(i32, 1, idx);
   Atomics.store(i32, 0, ST_REQ);
   Atomics.notify(i32, 0);
-  for (;;) {
-    const st = Atomics.load(i32, 0);
+  // Poll before sleeping, as wali-proc-worker.js does: most calls are answered within a few
+  // microseconds, and waking out of Atomics.wait costs ~25 us on its own -- a statSync was
+  // 190-520 us on a loaded PC, 80-100 with this (2026-12-14). A call that really blocks (a read
+  // on an empty pipe, sleep) burns at most SPIN_MS, then sleeps.
+  let st = Atomics.load(i32, 0);
+  if (st === ST_REQ) { const t0 = performance.now(); while ((st = Atomics.load(i32, 0)) === ST_REQ && performance.now() - t0 < SPIN_MS) {} }
+  for (;; st = Atomics.load(i32, 0)) {
     if (st === ST_REPLY) break;
     if (st === ST_DIE) throw new ProcExit(Atomics.load(i32, 3) & 0xff);
     // SIGNAL (6): a handler we registered (signal_wrap -> rt_sigaction) is due. Node runs
@@ -147,6 +159,26 @@ for (const [name, impl] of [
   }
 }
 
+// lib/ as the kernel keeps it for every node process: one SAB of UTF-8 sources, index [[id, off, len]].
+function shareLib(lib) {
+  const enc = new TextEncoder(), parts = [], index = []; let off = 0;
+  for (const id of Object.keys(lib)) { if (typeof lib[id] !== 'string') continue; const b = enc.encode(lib[id]); parts.push(b); index.push([id, off, b.length]); off += b.length; }
+  const sab = new SharedArrayBuffer(off), u8 = new Uint8Array(sab); let o = 0;
+  for (const b of parts) { u8.set(b, o); o += b.length; }
+  self.postMessage({ t: 'node-lib', sab, index });
+}
+// ...and back: an object with one lazy property per module (enumerable, so Object.keys and `in`
+// see every id). TextDecoder will not read a shared buffer, hence the slice.
+function sharedLib(L) {
+  const u8 = new Uint8Array(L.sab), dec = new TextDecoder(), lib = {};
+  for (const [id, off, len] of L.index) {
+    Object.defineProperty(lib, id, { enumerable: true, configurable: true,
+      get() { decodedIds.push(id); const v = dec.decode(u8.slice(off, off + len)); Object.defineProperty(lib, id, { value: v, enumerable: true, writable: true, configurable: true }); return v; },
+      set(v) { Object.defineProperty(lib, id, { value: v, enumerable: true, writable: true, configurable: true }); } });
+  }
+  return lib;
+}
+
 self.onmessage = async (ev) => {
   const m = ev.data;
   if (m.t === 'node-thread') { onLinkMessage(m); return; }
@@ -168,17 +200,29 @@ self.onmessage = async (ev) => {
     // saw no writers, took EOF and exited, readers dropped to 0, and node's first
     // write to fd 1 came back EPIPE + SIGPIPE (exit 141). A wasm guest instantiates
     // synchronously and never opens that window.
+    // The kernel's copy of lib/ (another node process parsed it): no fetch, no parse; each module
+    // is decoded when it is first required (see sharedLib).
+    if (m.nodeLib && m.nodeLib.sab instanceof SharedArrayBuffer) {
+      const lib = sharedLib(m.nodeLib);
+      libPromise = Promise.resolve(lib); self.postMessage({ t: 'ready', ok: true, memory });
+      if (m.spare && Array.isArray(m.nodeWarm)) warmBuiltins(lib, m.nodeWarm);
+      return;
+    }
     libPromise = (async () => {
       // The gzipped bundle is what ships (883KB vs 3967KB). DecompressionStream is
       // already a dependency, so inflating it costs nothing we were not paying.
       const gz = await fetch(new PlatformURL('./node-lib.json.gz', self.location.href));
+      let lib;
       if (gz.ok) {
         const stream = gz.body.pipeThrough(new DecompressionStream('gzip'));
-        return JSON.parse(await new Response(stream).text());
+        lib = JSON.parse(await new Response(stream).text());
+      } else {
+        const r = await fetch(new PlatformURL('./node-lib.json', self.location.href));
+        if (!r.ok) throw new Error('node-lib.json ' + r.status + ' (and .gz ' + gz.status + ')');
+        lib = await r.json();
       }
-      const r = await fetch(new PlatformURL('./node-lib.json', self.location.href));
-      if (!r.ok) throw new Error('node-lib.json ' + r.status + ' (and .gz ' + gz.status + ')');
-      return r.json();
+      try { shareLib(lib); } catch (_) {}   // for the next node processes (an old kernel ignores it)
+      return lib;
     })();
     self.postMessage({ t: 'ready', ok: true, memory });
     return;
@@ -186,6 +230,7 @@ self.onmessage = async (ev) => {
 
   if (m.t === 'run') {
     trace('run received');
+    runStarted = true;
     if (m.mode === 'thread') threadMode = { tid: m.tid | 0, parentTid: m.startArg | 0 };
     let code = 0;
     if (!libSources) {
@@ -258,10 +303,36 @@ self.onmessage = async (ev) => {
 // worker error with the loop still "busy", so the kernel never heard the process end and
 // the parent waited forever on a child that had already called process.exit(0).
 // After reporting, the worker stops: no 'beforeExit'/'exit' or timer may run after exit.
+// A spare compiles, a few modules at a time, what the last boot used -- the same strings boot.js
+// compiles (requireBuiltin, primordials), so boot takes the functions as they are. The run, when
+// it comes, stops it: whatever is not compiled by then boot compiles itself, as before.
+function warmBuiltins(lib, ids) {
+  precompiled = new Map();
+  let i = 0;
+  const step = () => {
+    if (runStarted) return;
+    const end = Math.min(ids.length, i + 24);   // ~10 ms a step: the most a run waits for one
+    for (; i < end; i++) {
+      const k = ids[i];
+      if (typeof k !== 'string' || !(k in lib)) continue;
+      try {
+        if (k === 'internal/per_context/primordials') { precompiled.set('\0primordials', new Function('exports', 'primordials', lib[k])); continue; }
+        // boot asks for `x` and reads lib['x/index'] when lib has no `x`: the source URL names x
+        const id = k.endsWith('/index') && !(k.slice(0, -6) in lib) ? k.slice(0, -6) : k;
+        if (!precompiled.has(id)) precompiled.set(id, new Function('exports', 'require', 'module', 'process', 'internalBinding', 'primordials', lib[k] + '\n//# sourceURL=node:' + id));
+      } catch (_) {}
+    }
+    if (i < ids.length) setTimeout(step, 0);
+  };
+  setTimeout(step, 0);
+}
+
 let finished = false;
 function finishProcess(code) {
   if (finished) return;
   finished = true;
+  // the builtins this boot used, for the kernel's next node spare to compile ahead
+  if (!threadMode && decodedIds.length) { try { self.postMessage({ t: 'node-warm', ids: decodedIds.slice(0, 400) }); } catch (_) {} }
   // a thread ends itself only: its Worker handle hears the exit code; the process lives on
   if (threadMode) { try { threadLink.send(threadMode.parentTid, { kind: 'exit', code: code | 0 }); } catch (_) {} }
   Atomics.store(i32, 3, code | 0);
@@ -348,7 +419,7 @@ async function runNode() {
   try {
     vfs = new KernelVfs(sys, arena);
 
-    const bootOpts = { sources: libSources, vfs, shimFactories, sys, mem: arena, trace, threadLink, thread: threadMode, loadWasm };
+    const bootOpts = { sources: libSources, vfs, shimFactories, sys, mem: arena, trace, threadLink, thread: threadMode, loadWasm, precompiled };
     // a thread's options are its execArgv (inherited from the parent by default), not argv
     if (threadMode) bootOpts.cli = require('./cli-options.js').parseCli(setup.execArgv || []);
     rt = boot(null, bootOpts);

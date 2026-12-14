@@ -103,13 +103,29 @@ function makeBindings(vfs, trace, realm) {
       try { return statArray(vfs.lstatPath ? vfs.lstatPath(path) : vfs.statPath(path), bigint); }
       catch (e) { if (throwIfNoEntry === false && e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')) return undefined; throw e; }
     }),
+    // (path | fd, flags). An fd is read from where it stands and left open (fs.readFileSync(0) is
+    // stdin: it was taken for a file named "0"). Reads go on until EOF: st.size is only the first
+    // read's size (a pipe, a growing file, /proc's size-0 files read as "").
     readFileUtf8: wrap('open')((path) => {
-      const st = vfs.statPath(path);
-      const fd = vfs.open(path, 0, 0);
-      const b = new Uint8Array(st.size);
-      vfs.read(fd, b, 0, st.size, 0);
-      vfs.close(fd);
-      return td.decode(b);
+      const isFd = typeof path === 'number';
+      let size = 0;
+      if (!isFd) { try { size = vfs.statPath(path).size; } catch (_) {} }
+      const fd = isFd ? path : vfs.open(path, 0, 0);
+      try {
+        const parts = []; let total = 0, pos = isFd ? null : 0, cap = size > 0 ? size + 1 : 65536;
+        for (;;) {
+          const b = new Uint8Array(cap);
+          const n = vfs.read(fd, b, 0, cap, pos);
+          if (!(n > 0)) break;
+          parts.push(n === cap ? b : b.subarray(0, n)); total += n;
+          if (pos !== null) pos += n;
+          cap = 65536;
+        }
+        if (parts.length === 1) return td.decode(parts[0]);
+        const all = new Uint8Array(total); let o = 0;
+        for (const p of parts) { all.set(p, o); o += p.length; }
+        return td.decode(all);
+      } finally { if (!isFd) vfs.close(fd); }
     }),
     // mkdir(path, mode, recursive): recursive creates each missing component, tolerates
     // existing DIRECTORIES (not files), and returns the first one it created -- as node's

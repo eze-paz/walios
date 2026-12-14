@@ -1,4 +1,4 @@
-  await load('/modules/walios-backend.js'); await load('/__rig.js'); while (!window.RIG) await sl(50);
+  await load('/walios/walios-backend.js'); await load('/__rig.js'); while (!window.RIG) await sl(50);
   await RIG.boot('k', { opfs: true, wisp: true, base: '/k/K/' }); await RIG.run('k', 'true', 60000);
   for (const c of ['timeout 1 sh -c "while :; do :; done"; echo rc=$?; echo after | cat',
     'sleep 30 & p=$!; sleep 0.2; kill $p; wait $p; echo killed=$?; echo x | wc -c',

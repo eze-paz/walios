@@ -11,7 +11,7 @@ on:
     branches: [main, spawn-fast]
     paths: ['kernel/wali-worker.js', 'kernel/wali-proc-worker.js', 'farm/e2e/pjdfstest.mjs', 'farm/e2e/harness.html', '.github/workflows/pjdfstest-e2e.yml']
 permissions: { contents: read }
-concurrency: { group: pjdfstest-e2e, cancel-in-progress: true }
+concurrency: { group: 'pjdfstest-e2e-${{ github.ref }}', cancel-in-progress: true }   # per branch: a spawn-fast push no longer cancels main's gate
 jobs:
   pjd:
     runs-on: ubuntu-24.04
@@ -48,6 +48,8 @@ jobs:
         if: always()
         run: |
           { echo '```'; cat dl/linux/summary.txt 2>/dev/null | sed 's/^/linux /'; grep -h -E '^(== |coi/)' pjd-ram.log pjd-fuse.log 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # totals and failures as annotations too: readable without signing in (check-runs/<job>/annotations)
+          for f in pjd-ram.log pjd-fuse.log; do [ -f $f ] && echo "::notice title=$f::$(grep -E '^(== |coi/)|^  |DID NOT FINISH' $f | grep -v ' ok [0-9]* not ok' | head -60 | cut -c1-200 | awk '{printf "%s%%0A", $0}')"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: pjd-results, path: 'pjd-*.json' }
