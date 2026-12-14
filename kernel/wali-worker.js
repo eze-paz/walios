@@ -3770,7 +3770,7 @@ const modSharedMem = new Map(); // key -> {initial, maximum} for a shared env.me
 // env.memory, purely so _workerPlan() can derive names/sigs/memory the way it does
 // for any guest; the node worker never instantiates it. See walios-node-poc/.
 const NODE_STUB_RE = /node-stub\.wasm/;
-const NODE_WORKER_URL = new URL('walios-node-poc/node-proc-worker.js?v=nl1', self.location.href).href;
+const NODE_WORKER_URL = new URL('walios-node-poc/node-proc-worker.js?v=nl2', self.location.href).href;
 // node's lib/ (4.3 MB of sources): the first node worker fetches, inflates and parses
 // node-lib.json.gz and hands it back as one SharedArrayBuffer of UTF-8 sources + an index
 // ({t:'node-lib'}); every later node worker gets that in 'init' and decodes only the modules it
