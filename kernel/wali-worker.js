@@ -2971,7 +2971,17 @@ function lockDrop(pred) {
   if (woke) lockWake();
 }
 // Is this open file description still referenced by an fd of any process?
-function ofdLive(ofd) { for (const p of procs.values()) for (const h of p.fds.values()) if (h && h.off === ofd) return true; return false; }
+// Every table counts: the process's own (_fds) and each vfork window's copy. p.fds is only the
+// table of the RUNNING context, so inside a vfork window it showed the child's copy alone, and
+// the child closing its inherited fd (subprocess's close_fds, exec's O_CLOEXEC) dropped the
+// PARENT's flock: CPython's fcntl.flock locked nothing once it spawned a process.
+function ofdLive(ofd) {
+  for (const p of procs.values()) {
+    for (const h of p._fds.values()) if (h && h.off === ofd) return true;
+    if (p.childStack) for (const c of p.childStack) if (c.fds) for (const h of c.fds.values()) if (h && h.off === ofd) return true;
+  }
+  return false;
+}
 // struct flock (musl, 64-bit off_t): short l_type @0, short l_whence @2, off_t l_start @8,
 // off_t l_len @16, pid_t l_pid @24. -> { type, s, e } in absolute bytes, or null (EINVAL).
 function readFlock(S, ptr, h) {
