@@ -697,7 +697,13 @@ self.onmessage = async (ev) => {
     }
     let globals = null;
     try { globals = {};
-      for (const g of WebAssembly.Module.exports(m.mod)) if (g.kind === 'global') { try { globals[g.name] = inst.exports[g.name].value; } catch (_) {} }
+      // Only the MUTABLE ones: the reset assigns each of them at every reuse, and an immutable one throws
+      // there. python exports 1,050 globals (the addresses a PIC build exports), nearly all immutable:
+      // a TypeError with a stack trace each was ~25 ms of every warm python start (2026-12-14). The test
+      // write here throws too, once per worker, with stack traces off so a throw costs ~1 us.
+      const lim = Error.stackTraceLimit; Error.stackTraceLimit = 0;
+      try { for (const g of WebAssembly.Module.exports(m.mod)) if (g.kind === 'global') { try { const x = inst.exports[g.name], v = x.value; x.value = v; globals[g.name] = v; } catch (_) {} } }
+      finally { Error.stackTraceLimit = lim; }
     } catch (_) {}
     self.postMessage({ t: 'ready', ok: true, memory, globals });
     return;
@@ -716,7 +722,8 @@ self.onmessage = async (ev) => {
     anonCache.length = 0; anonCacheB = 0; anonLive.clear();   // the previous process's ranges: its memory is restored from the snapshot
     anonMunmapIdx = names.indexOf('wali.SYS_munmap');
     anonFlushIdx = new Set(); names.forEach((n, i) => { if (n.startsWith('wali.') && ANON_FLUSH.has(n.slice(5))) anonFlushIdx.add(i); });
-    for (const n in m.globals) { try { inst.exports[n].value = m.globals[n]; } catch (_) {} }
+    { const lim = Error.stackTraceLimit; Error.stackTraceLimit = 0;   // (mutable ones only, see init; cheap throws if not)
+      try { for (const n in m.globals) { try { inst.exports[n].value = m.globals[n]; } catch (_) {} } } finally { Error.stackTraceLimit = lim; } }
     // The previous life's stack below the initial stack pointer: zero its dirty pages so the next
     // process never sees another one's data. Here, on this worker's own thread, not the kernel's.
     if (m.clearBelow > 0) clearBelow(inst.exports.memory || gMemory, m.clearBelow);
