@@ -211,3 +211,42 @@ try:
     _install()
 except Exception:
     pass          # never let this break interpreter startup
+
+
+def _cache_self():
+    """Write THIS file's .pyc, once per kernel.
+
+    site imports this module before _bytecode_cache() above turns writing on, so it was
+    compiled from source at every python3 start: 7-12 ms of a 32 ms `python3 -c pass`
+    (17-20 ms with the .pyc; native 13-16). Checked-hash, so the import system re-hashes
+    the source each start and a newer copy the host seeds is never shadowed by a stale .pyc.
+    """
+    try:
+        import _frozen_importlib_external as _be
+    except ImportError:
+        return
+    src = __file__
+    if not src or not src.endswith(".py") or src.startswith("/root/"):
+        return
+    import _imp   # (importlib.util.source_hash, without importing importlib.util; 3.14 renamed the key)
+    key = getattr(_imp, "pyc_magic_number_token", None) or _be._RAW_MAGIC_NUMBER
+    with open(src, "rb") as f:
+        data = f.read()
+    h = _imp.source_hash(key, data)
+    pyc = _be.cache_from_source(src)
+    try:
+        with open(pyc, "rb") as f:
+            head = f.read(16)
+        if head[:4] == _be.MAGIC_NUMBER and head[8:16] == h:
+            return            # current: written by an earlier python3 in this kernel
+    except OSError:
+        pass
+    code = compile(data, src, "exec", dont_inherit=True)
+    os.makedirs(os.path.dirname(pyc), exist_ok=True)
+    _be._write_atomic(pyc, _be._code_to_hash_pyc(code, h, True), 0o644)
+
+
+try:
+    _cache_self()
+except Exception:
+    pass

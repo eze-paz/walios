@@ -586,7 +586,7 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
         // On the default path for every python in the guest, so an import miss can ask
         // the host for the bundle. Without it numpy/pandas/PIL/docx simply did not exist
         // in the walios() tool while the terminal had them.
-        try { const r = await fetch('/modules/walios-sitecustomize.py?v=5'); if (r.ok) blobs['/site-packages/_shims/sitecustomize.py'] = await r.arrayBuffer(); } catch (_) {}
+        try { const r = await fetch('/modules/walios-sitecustomize.py?v=6'); if (r.ok) blobs['/site-packages/_shims/sitecustomize.py'] = await r.arrayBuffer(); } catch (_) {}
       }
       Object.assign(blobs, o.blobs || {});
       const env = Object.assign(
