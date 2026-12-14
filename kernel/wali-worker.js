@@ -9067,7 +9067,12 @@ class Process {
       if (!stillRunning) return err(E.CHILD);
       if (a[2] & 1) return 0n; // WNOHANG
       const w = await S.sigRace(res => S.waitWaiters.push(() => res('ev')));
-      if (w === 'sig') { const v = await S.onSigWakeAsync(true); if (v !== null) return v; }
+      // Linux's do_wait looks for a child to reap BEFORE it looks at pending signals: a child
+      // whose exit also raised SIGCHLD is returned, and the handler runs on the way out (here:
+      // at the next syscall). Running it first made every shell's wait4 come back EINTR and
+      // go round again (2026-12-14).
+      if (w === 'sig') { if (want > 0 ? S.reaped.has(want) : S.reaped.size > 0) continue;
+        const v = await S.onSigWakeAsync(true); if (v !== null) return v; }
     }
   }
   async pollAsync(name, a) {
