@@ -1,4 +1,4 @@
-﻿# walios kernel/ — the single source of truth
+# walios kernel/ — the single source of truth
 
 This directory is the walios kernel and everything a page needs to run it:
 
@@ -13,8 +13,8 @@ are settings the host sets before loading it (see the top of `walios-backend.js`
 
 ## Hosts
 
-- **The public site** (GitHub Pages): `scripts/build-site.mjs` builds `browser/` + `index.html`
-  from this folder.
+- **The public site** (GitHub Pages): `index.html` + `browser/`, edited by hand (see the top-level
+  README).
 - **sandpie** serves a checkout of this repo at `/walios/` (workers, binaries, bundles; not the
   pages) and keeps byte-identical copies of the boot library in its `modules/`
   (`node tools/walios-boot-sync.mjs` in eze-paz/sandpie copies them from here). Deploy there:
