@@ -4084,8 +4084,24 @@ function stripDebug(bytes) {
     return out;
   } catch (_) { return bytes; }
 }
+// One program, one key: the same bytes reached two ways -- a manifest URL and a file of a package
+// (git: `git` on PATH is the boot program, while git's own helpers run /usr/libexec/git-core/git,
+// the package's copy) -- compiled twice and kept two sets of everything held per key (compiled
+// code, warm spare workers, recycled workers with their memory, pristine snapshots): +140 MB
+// for a git clone. compileGuest records each key's content print; vfsWasmKey runs a file whose
+// bytes match a compiled key under that key.
+const printKey = new Map();         // content print -> the key compiled from those bytes
+const vfsAlias = new Map();         // vfs key -> the key it runs as
+function contentPrint(b) {          // length + two independent 32-bit hashes over every byte
+  const n4 = b.length >>> 2, w = new Int32Array(b.buffer, b.byteOffset, (b.byteOffset & 3) ? 0 : n4);
+  let h1 = 0x811c9dc5 | 0, h2 = 0x9747b28c | 0, i = 0;
+  if (w.length) for (; i < n4; i++) { const x = w[i]; h1 = Math.imul(h1 ^ x, 16777619); h2 = Math.imul(h2 ^ x, 0x5bd1e995); h2 ^= h2 >>> 13; }
+  for (i = w.length ? n4 * 4 : 0; i < b.length; i++) { const x = b[i]; h1 = Math.imul(h1 ^ x, 16777619); h2 = Math.imul(h2 ^ x, 0x5bd1e995); h2 ^= h2 >>> 13; }
+  return b.length + ':' + (h1 >>> 0).toString(36) + ':' + (h2 >>> 0).toString(36);
+}
 // Compile a guest module and record what the process workers need from its bytes.
 function compileGuest(key, bytes) {
+  printKey.set(contentPrint(bytes), key);
   const b = walifyModule(stripDebug(bytes));
   modCache.set(key, new WebAssembly.Module(b));
   modBytes.set(key, b.length || b.byteLength || 0);
@@ -8497,7 +8513,10 @@ class Process {
         const lo = (x) => Number(BigInt.asUintN(32, BigInt(x || 0)));
         if (a[1] === 2) { h.cloexec = !!(lo(a[2]) & 1); return 0n; }     // F_SETFD (FD_CLOEXEC)
         if (a[1] === 3) return BigInt(2 | (h.nonblock ? 0x800 : 0));
-        if (a[1] === 4) { h.nonblock = !!(lo(a[2]) & 0x800); return 0n; }
+        // F_SETFL: a socket's reads and writes test h.sock.nonblock (as FIONBIO sets it). Setting only
+        // h.nonblock left a socket made non-blocking this way blocking: c-ares (the farm's curl, so
+        // git's https helper) reads its DNS socket until EAGAIN, and that last read waited 5 s.
+        if (a[1] === 4) { h.nonblock = !!(lo(a[2]) & 0x800); if (h.sock) h.sock.nonblock = h.nonblock; return 0n; }
         if (a[1] === 5 || a[1] === 6 || a[1] === 7 || a[1] === 36 || a[1] === 37 || a[1] === 38) return lockTry(S, 'fcntl', [a[0], a[1], a[2]]);
         return 0n; }
       case 'flock': return lockTry(S, 'flock', a);
@@ -10875,8 +10894,12 @@ function vfsWasmKey(p, cwd) {
   if (!(head[0] === 0 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d)) return null;
   if (!((f.mode ?? 0o100755) & 0o111)) return null;   // not executable: the EACCES path below
   const key = 'vfs:' + vp + '@' + f.size + ':' + Math.floor(f.mtimeMs || 0);
+  { const k = vfsAlias.get(key); if (k && modCache.has(k)) return k; }
   if (!modCache.has(key)) {
-    try { compileGuest(key, ((f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size)).slice()); }
+    const bytes = ((f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size)).slice();
+    const same = printKey.get(contentPrint(bytes));
+    if (same && same !== key && modCache.has(same)) { vfsAlias.set(key, same); return same; }
+    try { compileGuest(key, bytes); }
     catch (e) { post(`[host] ${vp}: not a loadable wasm program (${e.message || e}), running the built-in\n`, 2); return null; }
   }
   return key;

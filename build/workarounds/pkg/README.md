@@ -1,8 +1,10 @@
 # Whole packages (index kind `pkg`)
 
 A farm package normally reaches `apk` as ONE program (`<pkg>.wasm`, named by its smoke test):
-openssh was only `scp`. A directory here makes build-one.sh also publish everything the package
-installs as `<pkg>.pkg.tar.gz`, index kind `pkg` with a `bins` list; `apk add` mounts it at `/`.
+openssh was only `scp`. build-one.sh also publishes everything the package installs as
+`<pkg>.pkg.tar.gz`, index kind `pkg` with a `bins` list (`apk add` mounts it at `/`), on its own when
+the package installs helpers it runs itself (anything in `usr/libexec`: git), and for the packages
+with a directory here, whose other programs are in `bin/`.
 
 - `exclude`  tar --exclude patterns, one per line (`#` comments): files walios cannot use.
   Headers, static libraries, pkg-config files, docs and info pages are always left out.
