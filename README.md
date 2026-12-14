@@ -1,5 +1,14 @@
 # walios
 
+> **This is the `hybrid-jspi-sab` branch, not mainline.** It keeps the older hybrid kernel:
+> two engines side by side, SharedArrayBuffer workers (one Web Worker per process,
+> syscalls over SAB + Atomics) plus an in-process engine built on JSPI (WebAssembly
+> JavaScript Promise Integration), with short-lived processes and pipelines running
+> in-process. It can be faster than mainline on some workloads, but it needs JSPI, which
+> is not yet available in every browser. Mainline (`main`) runs only the SAB worker
+> engine, which works in any cross-origin isolated page. This branch is kept for
+> reference and experiments and does not get mainline's later fixes.
+
 **A full Linux computer in a browser tab: no install, no server, and fast enough for AI
 agents to actually use.**
 
