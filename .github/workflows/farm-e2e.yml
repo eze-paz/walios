@@ -7,7 +7,7 @@ on:
   #   { "tag": "farm-...", "busybox": "runtimes-...", "python": "runtimes-...", "perl": "runtimes-...", "lua": "runtimes-...", "shards": 8 }
   # (each runtime release holds only what that run rebuilt, so each runtime names its own)
   push:
-    branches: [main]
+    branches: [main, futex-ship, futex-base]
     paths: ['farm/e2e/request.json']
   workflow_dispatch:
 
@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: farm-e2e
+  group: farm-e2e-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -158,4 +158,6 @@ jobs:
           node farm/e2e/merge.mjs res index.json farm/ci/catalog.txt e2e.json | tee summary.txt
           { echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           # (the upload is one API call; when the hour's API quota is spent, retry for up to 10 min)
-          for t in $(seq 1 20); do gh release upload "$TAG" --clobber e2e.json && break; sleep 30; done
+          # branch runs (an A/B) publish their own prerelease, never over the farm release's e2e.json
+          R="e2e-${GITHUB_REF_NAME}-${{ github.run_number }}"
+          for t in $(seq 1 20); do gh release create "$R" e2e.json summary.txt --prerelease --title "$R" --target "$GITHUB_SHA" --notes "farm e2e on branch ${GITHUB_REF_NAME}" && break; sleep 30; done

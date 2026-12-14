@@ -5,7 +5,7 @@
     "perl": "runtimes-ilp32-2026-11-22-19",
     "lua": "runtimes-ilp32-2026-11-02-3",
     "shards": 12,
-    "note": "e2e: main after the farm/xfce merge + browser/ signal fix (r112 index; pylib from the CDN)",
+    "note": "e2e A/B: futex in the process worker (futex-ship) vs main (futex-base)",
     "overlays": [
         "farm-2026-11-23-86",
         "farm-2026-11-23-87",
