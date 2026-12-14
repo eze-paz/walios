@@ -10,7 +10,7 @@ on:
     paths: ['.github/workflows/bench-malloc.yml']
   workflow_dispatch:
 permissions: { contents: write }
-env: { GITREL: gitspeed-6 }
+env: { GITREL: gitspeed-7 }
 jobs:
   bench:
     runs-on: ubuntu-24.04
@@ -35,12 +35,11 @@ jobs:
           git clone -q --bare https://github.com/curl/curl "$RUNNER_TEMP/srv/curl.git"
           git -C "$RUNNER_TEMP/srv/curl.git" repack -a -d -q
           du -sh "$RUNNER_TEMP/srv/curl.git/objects/pack"; nproc
-      - name: Kernel variants (one kernel, this branch's; B gets the mimalloc git.wasm in its dir)
+      - name: Kernel variants (this branch's kernel; each dir gets its own git.wasm)
         run: |
-          mkdir -p "$RUNNER_TEMP/k-A" "$RUNNER_TEMP/k-B"; cp kernel/*.js "$RUNNER_TEMP/k-A/"; cp kernel/*.js "$RUNNER_TEMP/k-B/"
-          curl -sSfL -o "$RUNNER_TEMP/k-A/git-2.45.3-w4.wasm" "https://github.com/eze-paz/walios/releases/download/$GITREL/git-o2.wasm"
-          curl -sSfL -o "$RUNNER_TEMP/k-B/git-2.45.3-w4.wasm" "https://github.com/eze-paz/walios/releases/download/$GITREL/git-o2-mi.wasm"
-          ls -la "$RUNNER_TEMP/k-A" "$RUNNER_TEMP/k-B" | grep wasm
+          for v in A:o2-mi B:o2-mi-simd C:o2-mi-zng; do d="$RUNNER_TEMP/k-${v%%:*}"; mkdir -p "$d"; cp kernel/*.js "$d/"
+            curl -sSfL -o "$d/git-2.45.3-w4.wasm" "https://github.com/eze-paz/walios/releases/download/$GITREL/git-${v#*:}.wasm"; done
+          ls -la $RUNNER_TEMP/k-*/git-*.wasm
       - name: Bench
         env:
           WALIOS_ASSETS: ${{ runner.temp }}/assets
@@ -51,7 +50,7 @@ jobs:
           RIG_LOCAL_ART: git-2.45.3-w4.wasm   # git.wasm from each kernel's dir, not Dropbox
           OUT: bench-ipack.json
         run: |
-          KERNELS="A=$RUNNER_TEMP/k-A,B=$RUNNER_TEMP/k-B" node tests/walios/bench-ipack-ab.mjs 2>&1 | tee bench-ipack.txt; grep -c "\[rig\] served" bench-ipack.txt; grep "\[rig\] served" bench-ipack.txt | sort | uniq -c
+          KERNELS="A=$RUNNER_TEMP/k-A,B=$RUNNER_TEMP/k-B,C=$RUNNER_TEMP/k-C" node tests/walios/bench-ipack-ab.mjs 2>&1 | tee bench-ipack.txt; grep -c "\[rig\] served" bench-ipack.txt; grep "\[rig\] served" bench-ipack.txt | sort | uniq -c
       - name: Native git on this runner (same repo, same workload)
         if: always()
         env:
@@ -77,4 +76,4 @@ jobs:
         run: |
           [ -f bench-ipack.txt ] || echo "bench did not run" > bench-ipack.txt
           gh release create "bench-malloc-${{ github.run_number }}-${{ matrix.work }}" bench-ipack.txt $(ls bench-ipack.json 2>/dev/null) --prerelease \
-            --title "bench-malloc-${{ github.run_number }}-${{ matrix.work }}" --target "$GITHUB_SHA" --notes "git A/B on the futex-local kernel: A = git -O2 (musl malloc), B = git -O2 + mimalloc"
+            --title "bench-malloc-${{ github.run_number }}-${{ matrix.work }}" --target "$GITHUB_SHA" --notes "git A/B on the futex-local kernel: A = git o2-mi, B = o2-mi-simd (-msimd128), C = o2-mi-zng (zlib-ng); futex-fc kernel"
