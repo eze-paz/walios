@@ -50,6 +50,25 @@ jobs:
           OUT: bench-ipack.json
         run: |
           KERNELS="A=$RUNNER_TEMP/k-A,B=$PWD/kernel" node tests/walios/bench-ipack-ab.mjs 2>&1 | tee bench-ipack.txt
+      - name: Native git on this runner (same repo, same workload)
+        if: always()
+        env:
+          REPO: ${{ runner.temp }}/srv/curl.git
+          WORK: ${{ matrix.work }}
+        run: |
+          set +e
+          ms() { local s=$(date +%s%N); "$@" >/dev/null 2>&1; echo $(( ($(date +%s%N)-s)/1000000 )); }
+          med() { printf '%s\n' "$@" | sort -n | sed -n "$(( ($#+1)/2 ))p"; }
+          cd "$RUNNER_TEMP"; P=$(ls "$REPO"/objects/pack/*.pack | head -1); rm -rf ne && git init -q ne
+          git daemon --export-all --reuseaddr --base-path="$(dirname "$REPO")" --listen=127.0.0.1 --port=9418 & D=$!; sleep 1
+          T=()
+          for i in 1 2 3 4 5; do case "$WORK" in
+            ip1) T+=($(cd ne && rm -f /tmp/n.idx && ms git index-pack --threads=1 -o /tmp/n.idx "$P"));;
+            ip3) T+=($(cd ne && rm -f /tmp/n.idx && ms git index-pack --threads=3 -o /tmp/n.idx "$P"));;
+            clone) rm -rf nc; T+=($(ms git clone -n -q git://127.0.0.1:9418/$(basename "$REPO") nc));;
+          esac; done
+          kill $D
+          echo "NATIVE $(git --version) $WORK ms: median $(med "${T[@]}") all ${T[*]}" | tee -a "$GITHUB_WORKSPACE/bench-ipack.txt"
       - name: Publish
         if: always()
         env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
