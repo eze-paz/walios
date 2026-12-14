@@ -25,8 +25,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/assets" "$RUNNER_TEMP/srv"
           curl -sSfL -o "$RUNNER_TEMP/assets/git-2.45.3-w4.wasm" https://github.com/eze-paz/walios/releases/download/gitspeed-1/git-o2.wasm
-          tag=$(gh release list -R eze-paz/walios -L 200 --json tagName -q '.[].tagName' | grep '^gittests-' | head -1)
-          gh release download "$tag" -R eze-paz/walios -p 'git-extras-2.45.3.tar.gz' -O "$RUNNER_TEMP/assets/git-extras.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/assets/git-extras.tar.gz" https://github.com/eze-paz/walios/releases/download/gittests-2.45.3-24/git-extras-2.45.3.tar.gz
+          ls -la "$RUNNER_TEMP/assets"
           git clone -q --bare https://github.com/curl/curl "$RUNNER_TEMP/srv/curl.git"
           git -C "$RUNNER_TEMP/srv/curl.git" repack -a -d -q
           du -sh "$RUNNER_TEMP/srv/curl.git/objects/pack"; nproc
@@ -46,5 +46,6 @@ jobs:
         if: always()
         env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
         run: |
+          [ -f bench-ipack.txt ] || echo "bench did not run" > bench-ipack.txt
           gh release create "bench-ipack-${{ github.run_number }}" bench-ipack.txt $(ls bench-ipack.json 2>/dev/null) --prerelease \
             --title "bench-ipack-${{ github.run_number }}" --target "$GITHUB_SHA" --notes "kernel A/B: A = kernel/ (KSPIN 0.02 ms), B = 0.2 ms, C = 1 ms"
