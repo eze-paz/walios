@@ -17,7 +17,9 @@ const stdinSab = new SharedArrayBuffer(16 + 4096);
 const opfsSab = new SharedArrayBuffer(32 + (1 << 20));
 const opfsWorker = new Worker('../kernel/opfs-worker.js');
 opfsWorker.postMessage({ t: 'sab', sab: opfsSab });
-const MANIFEST = { 'busybox': 'busybox.wasm', 'sh': 'busybox.wasm', 'hush': 'busybox.wasm' };
+// Absolute: the worker lives in ../kernel/ and would resolve a bare name against its own URL.
+const BB = new URL('busybox.wasm', location.href).href;
+const MANIFEST = { 'busybox': BB, 'sh': BB, 'hush': BB };
 
 // one run = fresh wali-worker (like the real pages); resolves with captured output
 function run(argvLine, opts = {}) {
@@ -31,7 +33,7 @@ function run(argvLine, opts = {}) {
       else if (m.t === 'exit') { clearTimeout(timer); w.terminate(); resolve({ out, code: m.code }); }
     };
     w.postMessage({ t: 'opfs-sab', sab: opfsSab });
-    w.postMessage({ t: 'run', wasm: 'busybox.wasm', manifest: MANIFEST,
+    w.postMessage({ t: 'run', wasm: BB, manifest: MANIFEST,
       argv: ['busybox', 'hush', '-c', argvLine], opfs: '/files', ...opts });
   });
 }
@@ -75,9 +77,11 @@ function check(name, ok, detail) {
   const gone = !/selftest-payload/.test(r.out);
   check('unlink visible to a fresh run', gone, r.out);
 
-  // 7. permissions + symlinks as a NON-ROOT user (uid 1000)
-  r = await run('umask 027; echo secret > /f.txt; busybox ln -s /f.txt /l.txt; cat /l.txt; busybox chmod 400 /f.txt; if test -w /f.txt; then echo BAD-writable; else echo not-writable; fi; if test -r /f.txt; then echo readable; fi', { uid: 1000 });
+  // 7. permissions + symlinks as a NON-ROOT user (uid 1000), in a directory it owns: / and /files are root's, as on Linux
+  await run('busybox rm -rf /files/u1000; busybox mkdir /files/u1000; busybox chown 1000 /files/u1000');
+  r = await run('echo secret > /files/u1000/f.txt; busybox ln -s /files/u1000/f.txt /files/u1000/l.txt; cat /files/u1000/l.txt; busybox chmod 400 /files/u1000/f.txt; if test -w /files/u1000/f.txt; then echo BAD-writable; else echo not-writable; fi; if test -r /files/u1000/f.txt; then echo readable; fi', { uid: 1000 });
   check('perms + symlink as uid 1000', /secret/.test(r.out) && /not-writable/.test(r.out) && /readable/.test(r.out) && !/BAD/.test(r.out), r.out);
+  await run('busybox rm -rf /files/u1000');
 
   // 8. mv: directory rename + executable bit preserved across rename
   r = await run('mkdir -p /d1/sub; echo deep > /d1/sub/f.txt; busybox mv /d1 /d2; cat /d2/sub/f.txt; echo bin > /x1; busybox chmod +x /x1; busybox mv /x1 /x2; if test -x /x2; then echo exec-kept; fi');
