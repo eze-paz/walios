@@ -649,6 +649,11 @@ self.onmessage = async (ev) => {
         imports[mod][nm] = (...a) => { const sv = vforkSave(); const r = hostCall(idx, a); if (r > 0n) vforkStacks.push(sv); return r; };
       } else if (sig === 1 && CHILD_DONE_SYS.has(nm)) {
         imports[mod][nm] = (...a) => { const r = hostCall(idx, a); if (r === 0x7e57n && vforkStacks.length) vforkRestore(); return r; };
+      } else if (mod === 'wali' && LOCAL_CALLS[nm]) {
+        const loc = LOCAL_CALLS[nm], big = sig === 1;
+        imports[mod][nm] = (...a) => { const r = localArgv ? loc(nm === '__cl_get_argv_len' ? a[0] : a) : undefined;
+          if (r !== undefined) return big ? BigInt(r) : r;
+          const v = hostCall(idx, a); return big ? v : Number(v); };
       } else if (sig === 1) {
         imports[mod][nm] = (...a) => hostCall(idx, a);
       } else {
@@ -704,7 +709,7 @@ self.onmessage = async (ev) => {
     ctl = m.ctl; if (m.names) { names = m.names; sigs = m.sigs; } bulk = m.bulk;   // null: same as the last life
     bulkOp = names.indexOf('@.dlbytes');
     i32 = new Int32Array(ctl); i64 = new BigInt64Array(ctl); f64 = new Float64Array(ctl);
-    dlHandles.length = 0; asyncifyBuf = 0; asyncTail = 0; forkState = 'none'; forkRet = 0n;
+    dlHandles.length = 0; asyncifyBuf = 0; asyncTail = 0; forkState = 'none'; forkRet = 0n; localArgv = null; localPid = 0;
     anonCache.length = 0; anonCacheB = 0; anonLive.clear();   // the previous process's ranges: its memory is restored from the snapshot
     anonMunmapIdx = names.indexOf('wali.SYS_munmap');
     anonFlushIdx = new Set(); names.forEach((n, i) => { if (n.startsWith('wali.') && ANON_FLUSH.has(n.slice(5))) anonFlushIdx.add(i); });
@@ -732,6 +737,7 @@ self.onmessage = async (ev) => {
   }
 
   if (m.t === 'run') { if (m.mode !== 'thread' && m.asyncTail) asyncTail = m.asyncTail;
+    if (m.mode !== 'thread') takeArgv(m.argvN, m.pid);
     if (m.mode === 'thread') driveThread(m.entry || 'wasi_thread_start', m.tid, m.startArg); else drive(); }
 
 };
@@ -758,10 +764,30 @@ function restoreFromImage(memory, R) {
   for (const [x, y] of runs) if (y > lo) { const f = Math.max(x, lo); u8.set(snap.subarray(f, y), f); }
 }
 
+// libc's start-up calls answered here (see putArgv in the kernel): argv as byte arrays, and the pid
+// for set_tid_address on the main thread. null: ask the kernel (a forked child, an old kernel).
+let localArgv = null, localPid = 0;
+function takeArgv(n, pid) {
+  localArgv = null; localPid = 0;
+  if (!(n > 0) || !bulk || bulk.byteLength < n) return;
+  const dv = new DataView(bulk), u8 = new Uint8Array(bulk), argc = dv.getUint32(0, true), out = []; let o = 4;
+  for (let k = 0; k < argc; k++) { const l = dv.getUint32(o, true); out.push(u8.slice(o + 4, o + 4 + l)); o += 4 + l; }
+  localArgv = out; localPid = pid | 0;
+}
+const LOCAL_CALLS = {
+  __init: () => 0,
+  __cl_get_argc: () => localArgv.length,
+  __cl_get_argv_len: (a) => (localArgv[Number(a)] || EMPTY_U8).length,
+  __cl_copy_argv: (a) => { const b = localArgv[Number(a[1])] || EMPTY_U8, p = Number(a[0]) >>> 0;
+    const m = new Uint8Array((inst.exports.memory || gMemory).buffer); m.set(b, p); m[p + b.length] = 0; return b.length; },
+  SYS_set_tid_address: () => (localPid > 0 ? localPid : undefined),
+};
+const EMPTY_U8 = new Uint8Array(0);
+
 function parkForGo() {
   for (;;) {
     const st = Atomics.load(i32, 0), b = ARGS >> 3;
-    if (st === ST_PARK_GO_RUN) { const at = Number(i64[b]); Atomics.store(i32, 0, ST_IDLE); self.onmessage({ data: { t: 'run', asyncTail: at } }); return; }
+    if (st === ST_PARK_GO_RUN) { const at = Number(i64[b]), an = Number(i64[b + 1]), pid = Number(i64[b + 2]); Atomics.store(i32, 0, ST_IDLE); self.onmessage({ data: { t: 'run', asyncTail: at, argvN: an, pid } }); return; }
     if (st === ST_PARK_GO_REWIND) {
       const te = Number(i64[b + 3]);
       const m = { t: 'rewind', asyncifyBuf: Number(i64[b]), sp: Number(i64[b + 1]), tls: Number(i64[b + 2]),

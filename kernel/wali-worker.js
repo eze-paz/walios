@@ -3292,7 +3292,7 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('wali-proc-worker.js?v=pw5');
+      const w = new Worker('wali-proc-worker.js?v=pw6');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
@@ -3491,6 +3491,16 @@ function preReincarnate(modKey, e) {
 }
 // Start a parked worker (see preReincarnate; proc worker parkForGo): params in ARGS, then the state.
 const KPARK_RUN = 9, KPARK_REWIND = 10, KPARK_BYE = 11;
+// argv into the bulk buffer for the worker (proc worker takeArgv): u32 argc, then per argument
+// u32 length + its bytes. Returns the bytes used, 0 if it does not fit (the kernel answers).
+function putArgv(bulk, argv) {
+  if (!bulk || !argv) return 0;
+  const parts = argv.map((a) => benc(a)); let n = 4; for (const b of parts) n += 4 + b.length;
+  if (bulk.byteLength < n) { if (!bulk.growable || n > bulk.maxByteLength) return 0; try { bulk.grow(n); } catch (_) { return 0; } }
+  const dv = new DataView(bulk), u8 = new Uint8Array(bulk); let o = 4; dv.setUint32(0, parts.length, true);
+  for (const b of parts) { dv.setUint32(o, b.length, true); u8.set(b, o + 4); o += 4 + b.length; }
+  return n;
+}
 function parkGo(ctl, state, args) {
   const c32 = new Int32Array(ctl), c64 = new BigInt64Array(ctl), b = KCTL.ARGS >> 3;
   for (let k = 0; k < args.length; k++) c64[b + k] = BigInt(Math.trunc(args[k] || 0));
@@ -9473,7 +9483,7 @@ class Process {
     this._bulk = bulk;
     const pre = !!(recw && recw.ctl && recw.names === plan.names);   // reset ahead by preReincarnate
     const ctl = spare ? spare.ctl : pre ? recw.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw5');
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw6');
     this.procWorker = w;
     // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
     // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
@@ -9650,8 +9660,12 @@ class Process {
       else w.postMessage({ t: 'rewind', asyncifyBuf: opts.asyncifyBuf, sp: opts.sp, tls: opts.tls, thread: opts.thread || null });
     } else {
       this.seedGrownTail();
-      if (this._parked) parkGo(ctl, KPARK_RUN, [this._asyncTail || 0]);
-      else w.postMessage({ t: 'run', asyncTail: this._asyncTail || 0 });
+      // argv and the pid go along, so the worker answers libc's start-up calls itself
+      // (__init, __cl_get_argc / _argv_len / _copy_argv, set_tid_address): 6+ round trips to this
+      // thread per process start, each one queued behind the start-up work still running here.
+      const an = putArgv(this._bulk, this.argv);
+      if (this._parked) parkGo(ctl, KPARK_RUN, [this._asyncTail || 0, an, this.pid]);
+      else w.postMessage({ t: 'run', asyncTail: this._asyncTail || 0, argvN: an, pid: this.pid });
     }
     const res = await this._serve(w, ctl, plan, bulk, st, true, this.pid);
     for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
@@ -9685,7 +9699,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw5');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw6');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
