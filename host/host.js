@@ -1719,6 +1719,16 @@ class Process {
         fs.writeFileSync(f, Buffer.from(S.env.map((e) => e + '\0').join(''), 'utf8'));
         S.wstr(buf, f, sz); return 1;
       };
+      else if (name === '__get_init_env0') wali[name] = (buf, sz) => {
+        // walios libc since cdc5ab0 (musl-patches/src/env/initenv.c): the NUL-separated
+        // environment straight into libc's buffer. (0, 0) asks for the size; (buf, n) fills it.
+        // Without this the catch-all below answered a BigInt to an i32 import and every program
+        // built on that libc trapped in init_env ("Cannot convert a BigInt value to a number"):
+        // every farm configure test and meson sanity check failed (2026-12-14).
+        const b = Buffer.from(S.env.map((e) => e + '\0').join(''), 'utf8');
+        if (buf && sz >= b.length) { S.refresh(); S.u8.set(b, buf); }
+        return b.length;
+      };
       else if (name === '__get_init_envfile') wali[name] = (buf, sz) => {
         if (!S.env.length) return 0;
         // The env file is newline-separated (wali-musl's init_env), so a value containing a
