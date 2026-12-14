@@ -7,6 +7,9 @@ busybox's NOFORK applets (basename, dirname, which, uname, ...) as plain calls. 
 substitution is ONE simple command that cannot change the shell's state, this runs it in the
 shell with stdout on an anonymous memfd, then hands the memfd to expbackq as the fd to read.
 
+The caller's expansion state (expdest, argbackq, exparg, the IFS region list) is saved around
+the inner command and put back after it.
+
 Taken only when ALL hold (anything else: the ordinary fork):
   - the tree is a single NCMD, with no assignments and no redirections;
   - its command word is a plain literal (no expansion) that is not a shell function;
@@ -92,6 +95,12 @@ static int backq_fast(union node *n, struct backcmd *result)
 	struct jmploc *volatile savehandler;
 	volatile int fd, save1, sveflag;
 	int ex;
+	/* The caller is in the middle of expanding a word (expbackq): the inner command's own
+	 * expansion reuses these globals and frees the IFS region list, so keep the outer's. */
+	char *sv_expdest;
+	struct nodelist *sv_argbackq;
+	struct ifsregion sv_ifsfirst, *sv_ifslastp;
+	struct arglist sv_exparg;
 
 	if (!backq_fast_ok(n))
 		return 0;
@@ -106,6 +115,9 @@ static int backq_fast(union node *n, struct backcmd *result)
 		return 0;
 	}
 	sveflag = eflag;
+	sv_expdest = expdest; sv_argbackq = argbackq; sv_exparg = exparg;
+	sv_ifsfirst = ifsfirst; sv_ifslastp = ifslastp;
+	ifsfirst.next = NULL; ifslastp = NULL;
 	savehandler = exception_handler;
 	ex = setjmp(jmploc.loc);
 	if (!ex) {
@@ -115,6 +127,9 @@ static int backq_fast(union node *n, struct backcmd *result)
 	}
 	exception_handler = savehandler;
 	eflag = sveflag;
+	ifsfree();	/* the inner command's regions, if an error left any */
+	expdest = sv_expdest; argbackq = sv_argbackq; exparg = sv_exparg;
+	ifsfirst = sv_ifsfirst; ifslastp = sv_ifslastp;
 	fflush_all();
 	dup2(save1, 1);
 	close(save1);
