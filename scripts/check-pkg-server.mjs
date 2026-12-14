@@ -7,8 +7,8 @@
 //    Dropbox link: every name must be in OS_FILES (farm/cdn/os-files.mjs writes it);
 //  - a farm index entry is not a Dropbox link, or has a second (fallback) host;
 //  - the repo names Cloudflare's worker host anywhere;
-//  - kernel/ (what hosts serve) gains a binary file: binaries go to Dropbox, not next to the
-//    kernel. The node runtime's small wasm pieces (kernel/walios-node-poc/) are the only ones.
+//  - the repo gains a binary file anywhere: binaries go to Dropbox, never into git. The node
+//    runtime's small wasm pieces (kernel/walios-node-poc/) are the only ones.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -58,11 +58,11 @@ try {
   if (hits) bad.push('Cloudflare worker host named in: ' + hits.split('\n').join(', '));
 } catch { /* git grep exits 1 on no match */ }
 
-// 4. no binaries next to the kernel
-const tracked = execFileSync('git', ['ls-files', 'kernel'], { cwd: root, encoding: 'utf8' }).split('\n');
+// 4. no binaries anywhere in the repo
+const tracked = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n');
 for (const f of tracked) {
   if (!f || f.startsWith('kernel/walios-node-poc/')) continue;
-  if (BIN.test(f) || /\.(so|bin|gz|xz|zst|whl)$/.test(f)) bad.push('binary in kernel/ (put it on Dropbox): ' + f);
+  if (BIN.test(f) || /\.(so|bin|gz|xz|zst|whl)$/.test(f)) bad.push('binary in the repo (put it on Dropbox): ' + f);
 }
 
 if (bad.length) { console.error('Packages must come from Dropbox only (CLAUDE.md):\n  ' + bad.join('\n  ')); process.exit(1); }

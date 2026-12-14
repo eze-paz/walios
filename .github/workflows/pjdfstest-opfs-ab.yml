@@ -30,7 +30,7 @@ jobs:
             curl -fsSL --retry 5 --retry-delay 5 -o "$dir/$f" "https://github.com/${{ github.repository }}/releases/download/$tag/$f" || return 1; done; }
           mkdir -p dl/rt dl/f
           get "$(node -p 'require("./farm/e2e/request.json").busybox')" dl/rt busybox.wasm busybox.links
-          cp browser/rootfs.tar.gz dl/rt/
+          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node farm/cdn/os-files.mjs --url rootfs.tar.gz)"
           get "$FUSE_RELEASE" dl/f pjdfstest.wasm fuse-passthrough.wasm pjdfstest-tests.tar.gz
       - name: Kernel dir (main's kernel; the bridge of this side)
         run: |

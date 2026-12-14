@@ -42,7 +42,7 @@ jobs:
           mkdir -p dl/rt dl/kernel
           get "$(node -e "console.log(require('./farm/e2e/request.json').busybox)")" dl/rt busybox.wasm busybox.links
           get "$BLINK_RELEASE" dl/rt blink.wasm
-          cp browser/rootfs.tar.gz dl/rt/
+          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node farm/cdn/os-files.mjs --url rootfs.tar.gz)"
           cp kernel/wali-worker.js kernel/wali-proc-worker.js kernel/opfs-worker.js dl/kernel/
           ls -la dl/rt dl/kernel
           docker pull -q alpine:edge

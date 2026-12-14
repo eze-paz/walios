@@ -213,7 +213,7 @@ self.WALIOS_NODE_BASE = new URL('../kernel/walios-node-poc/', document.baseURI).
       if (TRACE) { self.WALIOS_STRACE = true; self.__trace = []; }
       const msg = await WB.runMessage({ kind: 'terminal', base: '../kernel/', busybox: WB.BUSYBOX, pkgs: pkgIdx, autostart: false,
         manifest,
-        tars: list.tars.map((p) => [p.url + '?v=' + ASSET_V, '/']).concat([[new URL('desktop-demo.tar.gz?v=9', location.href).href, '/']]),   // absolute: the kernel worker lives in ../kernel/
+        tars: list.tars.map((p) => [p.url + '?v=' + ASSET_V, '/']).concat([[WB.art('desktop-demo.tar.gz'), '/']]),   // absolute: the kernel worker lives in ../kernel/
         env: { WALIOS_DESKTOP: '1', PS1: 'walios:$PWD# ' },   // the terminal's shell inherits it (runMessage leaves it empty without a pty)
         argv: ['busybox', 'sh', '-c', SCRIPT] });
       delete msg.opfs;   // a demo: the guest's /root lives in memory, not in this site's storage

@@ -39,6 +39,7 @@
     "blink.wasm": "https://dl.dropboxusercontent.com/scl/fi/h18vwvwwhq5sfcut4vvh5/blink.wasm?rlkey=n1p02eceuecqv590m9v31pkzf&v=9aabe1ee",
     "busybox.wasm": "https://dl.dropboxusercontent.com/scl/fi/ga0ux2cugvrst0hjralt3/busybox.wasm?rlkey=fw2ta2itm6ju0icvxr35032tk&v=0679aa00",
     "clang.wasm": "https://dl.dropboxusercontent.com/scl/fi/hu8g18ekfninu2wurhtk1/clang.wasm?rlkey=wi999oa93zs059h7jhfag866y&v=a854539a",
+    "desktop-demo.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/kdlgzvq5o1cwdy9levncm/desktop-demo.tar.gz?rlkey=4gu1n4jefqq7jxzqwmoogw9r0&v=af42a389",
     "file-magic.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/1nfjzrpzxnxhny033m26d/file-magic.tar.gz?rlkey=i8551c9odqjy0pk65gxnb5amk&v=d5be1771",
     "file.wasm": "https://dl.dropboxusercontent.com/scl/fi/e0fhax4xij00hh8q6ums2/file.wasm?rlkey=f17vuay84ht6ba0yikq29wkjc&v=cedd980b",
     "git-2.45.3-w4.wasm": "https://dl.dropboxusercontent.com/scl/fi/yzqx3deyvr2nnqn3ymz8u/git-2.45.3-w4.wasm?rlkey=w2q6m8b3ksbmulh50cyto49hy&v=35a18c30",

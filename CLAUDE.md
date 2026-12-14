@@ -17,5 +17,5 @@
   they are in `main`, nothing else.
 - **Enforced on every push.** `scripts/check-pkg-server.mjs` (workflow `pkg-server`) fails a push
   that loads a binary from anywhere but Dropbox, gives a package a second host, names the
-  Cloudflare worker, or commits a binary into `kernel/` (only `kernel/walios-node-poc/`'s small
-  wasm pieces are allowed). Do not weaken or skip it.
+  Cloudflare worker, or commits a binary anywhere in the repo (only `kernel/walios-node-poc/`'s
+  small wasm pieces are allowed). Do not weaken or skip it.
