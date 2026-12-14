@@ -696,8 +696,13 @@ const OPFS_ENUM_FRESH = 300;   // ms: getdents takes a listing this recent as it
 // No appDir (the default): nothing is protected.
 let APP_DIR = '';
 const inAppDir = (rel) => !!APP_DIR && (rel === APP_DIR || rel.startsWith(APP_DIR + '/'));
-// {t:'host-cfg', appDir}: a host's settings, sent before its first run or fsop.
-function hostCfg(m) { if (typeof m.appDir === 'string') APP_DIR = m.appDir.replace(/^\/+|\/+$/g, ''); }
+// {t:'host-cfg', appDir, privateDirs}: a host's settings, sent before its first run or fsop.
+// privateDirs: guest folders ('/root/app/keys') whose OPFS-backed files are private like
+// ~/.ssh's: mode 0600 unless the guest set one (opfsGuessMode), so ssh takes a key kept there.
+function hostCfg(m) {
+  if (typeof m.appDir === 'string') APP_DIR = m.appDir.replace(/^\/+|\/+$/g, '');
+  if (Array.isArray(m.privateDirs)) PRIVATE_DIRS = m.privateDirs.map((d) => norm(String(d), '/')).filter((d) => d !== '/');
+}
 // The OPFS folder the bridge shows at the mount ('opfs-sab' scope; '' = the OPFS root). A host
 // that mounts its app folder itself (scope = appDir, e.g. a disk-image layout with the bridge at
 // /root/<appDir>) has the whole mount protected: the mount-relative path alone has no appDir in it.
@@ -2274,8 +2279,10 @@ function ffFailed(op, a0, r) {
 // record gets a guess here. chmod used to change RAM only, so `chmod 600 ~/.ssh/id_ed25519`
 // was undone by the next boot and ssh refused the key again.
 const OPFS_DEFAULT_MODE = 0o100644;
-function opfsGuessMode(rel) {
+let PRIVATE_DIRS = [];   // host-cfg privateDirs
+function opfsGuessMode(rel, guest) {
   if (/(^|\/)\.ssh\//.test(rel)) return 0o100600;     // ssh refuses a world-readable key; sshd wants 0600 host keys
+  if (guest && PRIVATE_DIRS.some((d) => guest.startsWith(d + '/'))) return 0o100600;   // host-cfg privateDirs
   if (/\.sh$/.test(rel)) return 0o100755;             // a script by name should be runnable by name
   return OPFS_DEFAULT_MODE;
 }
@@ -2804,7 +2811,7 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
           continue;
         }
         files.set(child, { br: opfsRel(child), size: e.s, mtimeMs: e.m, opfsM: e.m, data: null,
-                           mode: e.p !== undefined ? (0o100000 | (e.p & 0o7777)) : opfsGuessMode(opfsRel(child)),
+                           mode: e.p !== undefined ? (0o100000 | (e.p & 0o7777)) : opfsGuessMode(opfsRel(child), child),
                            ...(e.i !== undefined ? { pino: e.i } : {}), ...(e.o ? { uid: e.o[0], gid: e.o[1] } : {}) });
         if (Array.isArray(e.h) && e.hn > 1) { const nf = files.get(child); nf.hlPeers = e.h; nf.hlN = e.hn; linkUnjoined.add(nf); }   // a hard link (bridge LK_KEY): linkJoinAll
       } else if (f.br !== undefined && !f.brId && e.s !== undefined) {
