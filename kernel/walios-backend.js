@@ -179,24 +179,14 @@
                scp: OSSH + 'scp.wasm' + OSSH_V, sftp: OSSH + 'sftp.wasm' + OSSH_V,
                'ssh-keygen': OSSH + 'ssh-keygen.wasm' + OSSH_V, 'ssh-agent': OSSH + 'ssh-agent.wasm' + OSSH_V,
                'ssh-add': OSSH + 'ssh-add.wasm' + OSSH_V, 'ssh-keyscan': OSSH + 'ssh-keyscan.wasm' + OSSH_V,
-               make: 'make.wasm', gmake: 'make.wasm',
                // Blink 1.1 (fork eze-paz/blink@walios 067fc33, walios release blink-wali-69) with the x86-64 -> wasm
                // translator (-DBLINK_WASMJIT -DBLINK_JITCHAIN; kernel walijitImports; ?v=68 = interpreter only):
                // the x86-64 emulator. The kernel hands any x86-64 Linux ELF to it, the way
                // binfmt_misc hands one to qemu-user (wali-worker.js x86ExecRewrite); its root
                // /opt/x86_64 is overlaid on "/". Fetched on the first x86 program.
                blink: art('blink.wasm?v=69'),
-               // Farm builds (Alpine aports -> WALI ILP32, eze-paz/walios release
-               // farm-2026-11-03-29), fetched on first use. ?v= = upstream version. nano reads
-               // terminfo from the data bundle below (Alpine's ncurses-terminfo-base at the same
-               // version: the farm ships binaries only). xz is from branch farm-2026-11-03-34 on
-               // toolchain-2026-11-03-r, whose syscall() answers ENOSYS silently (xz probes
-               // landlock) and whose _start calls exit(), so stdout is flushed.
-               sqlite3: 'sqlite3.wasm?v=3.54.1', zip: 'zip.wasm?v=3.0', nano: 'nano.wasm?v=9.3',
-               xz: 'xz.wasm?v=5.8.4', file: 'file.wasm?v=5.48',   // file: branch farm-2026-11-03-35, same toolchain
-               // rsync: branch farm-2026-11-04-40 with a REAL fork() (sysroot -D__WALI_ASYNCIFY_FORK +
-               // wasm-opt --asyncify): its local receiver is a fork child that never execs.
-               rsync: 'rsync.wasm?v=3.5.1',
+               // make, jq, sqlite3, zip, nano, xz, file and rsync are the farm's current builds, put on
+               // PATH by pkgIndex (BOOT_FARM), not pinned copies here.
                // 126MB, fetched on first use. Named rustc-wasm: `rustc` is the walios kernel/bin wrapper,
                // which answers --version without loading this (exec resolves by basename here).
                'rustc-wasm': 'rustc-threads.wasm',
@@ -226,8 +216,6 @@
       const t = { 'python.wasm': [BUNDLES.stdlib], [MAIN]: [BUNDLES.stdlib, BUNDLES.ext, BUNDLES.extras],
                'rustc-threads.wasm': [['wali-rust-sysroot.tar.gz', '/sysroot']],
                [PERL]: [['perllib.tar.gz?v=3', '/usr/lib/perl5']],
-               'nano.wasm?v=9.3': [['terminfo.tar.gz?v=6.6', '/']],         // /etc/terminfo (xterm, linux, vt100, dumb, ...)
-               'file.wasm?v=5.48': [['file-magic.tar.gz?v=5.48', '/']],     // /usr/share/misc/magic.mgc (Alpine libmagic 5.48)
                // clang's resource dir (builtin headers, compiler-rt) at /usr, the WALI musl
                // headers + libc at /sysroot. rustc's sysroot unions into /sysroot (lib/rustlib/).
                // onig-wali unpacks /opt/wali/{lib/libonig.a,include/oniguruma.h}, which `cc`
@@ -591,6 +579,11 @@
                                                  : { name, tier: 'vm-only', wasm: null, desc: '' });
     },
     async pkgIndex(base, builtin) {
+      // package -> its programs on PATH at boot (set below, after the farm's packages are read)
+      const BOOT_FARM = { ripgrep: ['rg'], make: ['make', 'gmake'], jq: ['jq'], sqlite: ['sqlite3'], zip: ['zip'], nano: ['nano'],
+                          xz: ['xz'], file: ['file'], rsync: ['rsync'] };
+      const BOOT_FARM_TARS = { nano: [['terminfo.tar.gz?v=6.6', '/']],          // /etc/terminfo (xterm, linux, vt100, dumb, ...)
+                               file: [['file-magic.tar.gz?v=5.48', '/']] };     // /usr/share/misc/magic.mgc (Alpine libmagic 5.48)
       base = base || DEFAULT_BASE;
       builtin = builtin || {};
       const idx = await this.packageIndex(base).catch(() => null);
@@ -602,7 +595,9 @@
       // pkgcache first: an in-tab build of X is the newest X (the ?t= is what
       // terminal.html does too -- pkgcache is served no-store but a wasm compile cache
       // keys on the URL).
-      if (cache && Array.isArray(cache.packages)) for (const n of cache.packages) add(n, { url: art('pkgcache/' + n + '.wasm'), kind: 'bin', src: 'pkgcache' });
+      // (a BOOT_FARM program is the farm's build even when an older hand build of it is in pkgcache)
+      const farmHas = (n) => { const e = farm && farm.packages[n]; return !!(e && e.kind === 'exe' && e.file && files[e.file]); };
+      if (cache && Array.isArray(cache.packages)) for (const n of cache.packages) { if (BOOT_FARM[n] && farmHas(n)) continue; add(n, { url: art('pkgcache/' + n + '.wasm'), kind: 'bin', src: 'pkgcache' }); }
       // git: the walios build of git 2.45.3 (eze-paz/walios build/os/git): real fork() (Asyncify),
       // prefix /usr (exec-path /usr/libexec/git-core), the NUL-separated environment reader (imports
       // __get_init_envfile0, which only this kernel generation serves). Under its OWN file name: a tab
@@ -653,8 +648,14 @@
       // Farm programs on PATH at boot, no `apk add` (fetched on their first run, like any
       // manifest entry): rg -- the folder search the agent is told to use (rg -uuu = what grep -r
       // finds; 2,500 ms vs busybox grep's 25,550 ms on a 58 MB Dropbox folder already read ahead).
-      const BOOT_FARM = { ripgrep: 'rg' };
-      for (const [n, cmd] of Object.entries(BOOT_FARM)) { const e = pk[n]; if (e && e.src === 'farm' && e.kind === 'bin' && e.url && !manifest[cmd]) manifest[cmd] = e.url; }
+      // The rest are what a Linux has without asking: the farm's current build of each (they
+      // were pinned copies of older farm builds, and hand builds of make and jq). nano reads
+      // terminfo and file its magic database from a data bundle (the farm ships programs only).
+      for (const [n, cmds] of Object.entries(BOOT_FARM)) {
+        const e = pk[n]; if (!(e && e.src === 'farm' && e.kind === 'bin' && e.url)) continue;
+        for (const cmd of cmds) if (!manifest[cmd]) manifest[cmd] = e.url;
+        if (BOOT_FARM_TARS[n]) lazyTars[e.url] = BOOT_FARM_TARS[n].map(([u, at]) => [art(u), at]);
+      }
       // /etc/apk/packages.tsv -- name, version, kind, size, description, status. What
       // `apk search/list/info` read in the guest; only `apk add` needs the host.
       const clean = (s) => String(s == null ? '' : s).replace(/[\t\r\n]+/g, ' ').trim();

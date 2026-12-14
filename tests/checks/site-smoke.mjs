@@ -42,6 +42,7 @@ const STEPS = [
   ['apk farm pkg', `apk add bash >/dev/null 2>&1; bash -c 'echo BASH \$BASH_VERSION'`, /BASH [45]\./],
   ['catalog', `echo NOTBUILT \$(grep -c 'build-only\$' /etc/apk/packages.tsv)`, /NOTBUILT [1-9]\d*/],
   ['ssh client', 'ssh -V 2>&1', /OpenSSH_10/],
+  ['farm tools', `cd /tmp && rm -rf ft && mkdir ft && cd ft; make --version | grep -q 'GNU Make' && printf 'all:\\n\\t@echo recipe-ran\\n' > Makefile && make | grep -q recipe-ran && echo T make; echo '{\"a\":\"abc\"}' | jq -r '.a | test(\"a.c\")' | grep -q true && echo T jq; [ \"\$(sqlite3 :memory: 'select 6*7')\" = 42 ] && echo T sqlite3; echo hello > z.txt && zip -q z.zip z.txt && file z.zip | grep -q 'Zip archive' && echo T zip file; xz -k z.txt && xz -dc z.txt.xz | grep -q hello && echo T xz; mkdir a && cp z.txt a/ && rsync -a a/ b/ && [ -f b/z.txt ] && echo T rsync; nano --version | grep -q 'GNU nano' && echo T nano ; echo END`, /T make\s+T jq\s+T sqlite3\s+T zip file\s+T xz\s+T rsync\s+T nano\s+END/],
   ['cc', `printf '#include <stdio.h>\\nint main(){puts("CC ok");}' > /tmp/h.c && cc /tmp/h.c -o /tmp/h && /tmp/h`, /^CC ok/m],
 ];
 // --show prints each step's output; --rust adds an in-tab rustc compile (slow: a 126 MB module).

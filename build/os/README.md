@@ -6,7 +6,9 @@ One folder per program that walios builds with its own script, outside the farm:
   (`pyc/` and `python-shims/` repack the Python bundles; `libc-closure.js` is a helper of the lua and perl builds);
 - walios's own programs: `tlswrap/` (its source is here) and `blink/` (the x86 emulator);
 - hand recipes for programs the farm also builds, kept until walios serves the farm build:
-  `git/`, `jq/`, `oniguruma/`, `openssh/`, `openssl/`, `ocrtools/`, `pdftools/`.
+  `git/` (the farm's git is one program, without git-core and the remote helpers), `oniguruma/`
+  (the library the in-tab compiler links jq against), `ocrtools/` and `pdftools/` (the farm does
+  not package these as whole programs yet).
 
 For busybox, lua, perl and CPython, each `*/build.sh` builds from the network and the farm
 toolchain (`build/compiler/toolchain.sh`); `WALI_ABI=ilp32` builds for the walios ILP32 ABI
