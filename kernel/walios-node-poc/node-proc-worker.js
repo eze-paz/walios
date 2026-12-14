@@ -11,7 +11,7 @@ const PlatformURL = globalThis.URL;   // node's URL replaces the global (process
 // node-stub.wasm exists purely so the kernel's _workerPlan() can derive names, sigs
 // and the shared memory the way it does for any guest. We ignore m.mod entirely.
 
-importScripts('poc-bundle.js?v=nl3');   // vfs / bindings / boot / kernel-vfs. ?v=: bump with EVERY bundle change (unversioned, the server lets browsers cache it a day)
+importScripts('poc-bundle.js?v=nl4');   // vfs / bindings / boot / kernel-vfs. ?v=: bump with EVERY bundle change (unversioned, the server lets browsers cache it a day)
 // Everything below in one function scope: a classic worker's top-level functions and vars
 // become ENUMERABLE, NON-configurable globals, which node user code then saw as leaked
 // globals (hostCall, runNode, trace...).
@@ -21,6 +21,7 @@ const require = self.__pocRequire;
 // ---- control block, mirrored from wali-proc-worker.js -----------------------
 const ARGS = 64, RET = 192, MAXARGS = 16;
 const ST_IDLE = 0, ST_REQ = 1, ST_REPLY = 2, ST_DONE = 3, ST_DIE = 4;
+const SPIN_MS = 0.05;   // hostCall: poll this long for the reply before Atomics.wait
 
 let ctl = null, i32 = null, i64 = null, names = null, sigv = null, memory = null;
 let libSources = null, libPromise = null;
@@ -53,14 +54,21 @@ function hostCall(idx, args) {
   const n = Math.min(args.length, MAXARGS);
   for (let k = 0; k < n; k++) {
     const a = args[k];
-    i64[(ARGS >> 3) + k] = (typeof a === 'bigint') ? a : BigInt(Math.trunc(a));
+    // an int32 Number: both words written directly, sign-extended, no BigInt made (as wali-proc-worker.js)
+    if (typeof a === 'number' && (a | 0) === a) { const j = (ARGS >> 2) + 2 * k; i32[j] = a; i32[j + 1] = a < 0 ? -1 : 0; }
+    else i64[(ARGS >> 3) + k] = (typeof a === 'bigint') ? a : BigInt(Math.trunc(a));
   }
   Atomics.store(i32, 2, n);
   Atomics.store(i32, 1, idx);
   Atomics.store(i32, 0, ST_REQ);
   Atomics.notify(i32, 0);
-  for (;;) {
-    const st = Atomics.load(i32, 0);
+  // Poll before sleeping, as wali-proc-worker.js does: most calls are answered within a few
+  // microseconds, and waking out of Atomics.wait costs ~25 us on its own -- a statSync was
+  // 190-520 us on a loaded PC, 80-100 with this (2026-12-14). A call that really blocks (a read
+  // on an empty pipe, sleep) burns at most SPIN_MS, then sleeps.
+  let st = Atomics.load(i32, 0);
+  if (st === ST_REQ) { const t0 = performance.now(); while ((st = Atomics.load(i32, 0)) === ST_REQ && performance.now() - t0 < SPIN_MS) {} }
+  for (;; st = Atomics.load(i32, 0)) {
     if (st === ST_REPLY) break;
     if (st === ST_DIE) throw new ProcExit(Atomics.load(i32, 3) & 0xff);
     // SIGNAL (6): a handler we registered (signal_wrap -> rt_sigaction) is due. Node runs

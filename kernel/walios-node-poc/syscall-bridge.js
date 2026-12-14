@@ -49,7 +49,14 @@ function makeArena(mem, base) {
     reset: () => { top = base; },
     alloc(n) { const p = top; top = (top + n + 7) & ~7; return p; },
     bytes(b) { const p = api.alloc(b.length); new Uint8Array(mem.buffer).set(b, p); return p; },
+    // A short ASCII string (nearly every path) goes in byte by byte; anything else through
+    // TextEncoder (encodeInto will not write into shared memory). Was 16% of a statSync.
     cstr(s) {
+      const L = s.length;
+      if (L <= 512) {
+        let ascii = true; for (let i = 0; i < L; i++) if (s.charCodeAt(i) > 0x7f) { ascii = false; break; }
+        if (ascii) { const p = api.alloc(L + 1), u8 = new Uint8Array(mem.buffer); for (let i = 0; i < L; i++) u8[p + i] = s.charCodeAt(i); u8[p + L] = 0; return p; }
+      }
       const b = new TextEncoder().encode(s);
       const p = api.alloc(b.length + 1);
       const u8 = new Uint8Array(mem.buffer);
