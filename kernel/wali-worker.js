@@ -3213,7 +3213,7 @@ function allocPid() {
 // finished one is folded into P.cpuMs. kBusyMs: time this kernel thread spent inside
 // syscall handlers -- one thread serves every process, so when it saturates they all slow.
 const cpuLive = new Set();
-let kBusyMs = 0, vfsBytesCache = 0, vfsBytesAt = 0;
+let kBusyMs = 0, kTimeTick = 0, vfsBytesCache = 0, vfsBytesAt = 0;
 const KCPU_ACC = 32, KCPU_SINCE = 33;   // f64 slots of the control block (bytes 256/264)
 const nowEpoch = () => performance.timeOrigin + performance.now();
 function cpuOfRec(r) { const since = r.f64[KCPU_SINCE]; return r.f64[KCPU_ACC] + (since > 0 ? Math.max(0, nowEpoch() - since) : 0); }
@@ -4033,10 +4033,15 @@ function kArm(e) {   // the fallback: waitAsync, exactly the old wait
   const q = Atomics.waitAsync(e.i32, 0, e.state);
   if (!q.async) kWake(e); else q.value.then(() => kWake(e));
 }
+// After a call it answered, the poller keeps polling (up to KPOLL_RUN answered calls, or KPOLL_GAP
+// empty passes) before it yields a microtask turn: a clock read and a queueMicrotask per call were
+// ~20% of the kernel thread under dd bs=1 (2026-12-14). It yields at once when it woke a serve loop.
+const KPOLL_RUN = 32, KPOLL_GAP = 64;
 function kPoll() {
   const t0 = performance.now(); if (!kPollSlice) kPollSlice = t0;
+  let run = 0, gap = 0;
   for (let it = 0; ; it++) {
-    let woke = false;
+    let woke = false, hit = false;
     for (let i = KW.length - 1; i >= 0; i--) {
       const e = KW[i], v = Atomics.load(e.i32, 0);
       if (v === e.state) continue;
@@ -4044,15 +4049,21 @@ function kPoll() {
       // An ordinary syscall: answered here (the loop's tryFast), the loop stays parked. Then a
       // microtask turn, so what that call woke (a pipe's reader) runs before we poll on.
       if (v === KCTL.REQ && e.fast && !e.armed) { const r = e.fast();
-        if (r === 1) { e.state = KCTL.REPLY; woke = true; continue; }
+        if (r === 1) { e.state = KCTL.REPLY; hit = true; continue; }
         if (r) { e.served = r; } }
       kWake(e); woke = true;
     }
     if (woke) { kPollLast = performance.now(); queueMicrotask(kPoll); return; }   // after the woken loops ran
+    if (hit) { gap = 0; if (++run < KPOLL_RUN) continue; }
+    if (run && (hit || ++gap >= KPOLL_GAP)) {   // what those calls woke (a pipe's reader) runs now -- and past the slice, the event loop too
+      kPollLast = performance.now();
+      if (kPollLast - kPollSlice > KPOLL_SLICE_MS) { kPollSlice = 0; if (!kPollMC) { kPollMC = new MessageChannel(); kPollMC.port1.onmessage = () => kPoll(); } kPollMC.port2.postMessage(0); }
+      else queueMicrotask(kPoll);
+      return; }
     if (!KW.length) { kPollOn = false; kPollSlice = 0; return; }
     if ((it & 31) === 31) {
       const t = performance.now();
-      if (t - kPollLast > KPOLL_IDLE_MS) { for (const e of KW.slice()) kArm(e); kPollOn = false; kPollSlice = 0; return; }
+      if (!run && t - kPollLast > KPOLL_IDLE_MS) { for (const e of KW.slice()) kArm(e); kPollOn = false; kPollSlice = 0; return; }
       if (t - kPollSlice > KPOLL_SLICE_MS) {   // a turn for the event loop (workers' messages, timers), then on
         kPollSlice = 0;
         if (!kPollMC) { kPollMC = new MessageChannel(); kPollMC.port1.onmessage = () => kPoll(); }
@@ -10170,8 +10181,12 @@ class Process {
       let ret;
       try {
         const h = handlers[idx] || (handlers[idx] = this._sysHandler(names[idx].slice(9)));
-        const tk = performance.now(); let v;
-        try { v = h(...args); } finally { const dk = performance.now() - tk; kBusyMs += dk; this.sysMs = (this.sysMs || 0) + dk; }
+        // (handler time sampled, one call in 8 counted 8 times: two clock reads per call were ~13% of
+        //  the kernel thread under dd bs=1; system time is tick-sampled on Linux too)
+        let v;
+        if ((++kTimeTick & 7) !== 0) v = h(...args);
+        else { const tk = performance.now();
+          try { v = h(...args); } finally { const dk = (performance.now() - tk) * 8; kBusyMs += dk; this.sysMs = (this.sysMs || 0) + dk; } }
         if (v && typeof v.then === 'function') { v.__idx = idx; return v; }
         ret = (typeof v === 'bigint') ? v : BigInt(Math.trunc(Number(v) || 0));
       } catch (e0) {
