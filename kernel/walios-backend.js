@@ -78,9 +78,9 @@
     "pkgs/which.wasm": "https://dl.dropboxusercontent.com/scl/fi/wg2pkfijjci3dl5oyu7n0/which.wasm?rlkey=yw8dvio5pmcmbybnt0csescpv&v=6518a3e0",
     "pkgs/zlib.wasm": "https://dl.dropboxusercontent.com/scl/fi/1a0irwae41melswx2eapi/zlib.wasm?rlkey=p35finbn4fkvor3ss5sb0edtz&v=152bae6c",
     "port-kit.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/84axu2f6w15euojbf4hx9/port-kit.tar.gz?rlkey=dwogl290mhe7sbdekmeq74h9q&v=5e86d72f",
-    "pylib.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/jo7bzjvgwfrpdpzhnwcf0/pylib.tar.gz?rlkey=qqkyeu4np8ru2pg3rjvqyuh0w&v=02190a25",
+    "pylib.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/r0jf3tri66zrl8raafk5a/pylib.tar.gz?rlkey=sl25eqvoertrmphitejqorkfr&v=367ef5d7",
     "python.wasm": "https://dl.dropboxusercontent.com/scl/fi/l6ix48s9m8s1m75zkvz8v/python.wasm?rlkey=1xp0n8ozj0kwdlvwu3qyc00w5&v=7b505a08",
-    "python_cxx.wasm": "https://dl.dropboxusercontent.com/scl/fi/vyukayaarflgnr5ga5xx6/python_cxx.wasm?rlkey=f9wq5q17r7my6o5jck2sfdr1x&v=9fddb386",
+    "python_cxx.wasm": "https://dl.dropboxusercontent.com/scl/fi/aypmdn6yisb73aiekdc94/python_cxx.wasm?rlkey=w5i73ohzq07hgjqr8mx0e9xht&v=347a4c8b",
     "qjs.wasm": "https://dl.dropboxusercontent.com/scl/fi/29dasdnj5ies3zn0y2tvq/qjs.wasm?rlkey=t0uutp8xgltgrelv6qgkle9zc&v=ea6122de",
     "qjsc.wasm": "https://dl.dropboxusercontent.com/scl/fi/vcih0woavbljo0t40oda5/qjsc.wasm?rlkey=hmsddv1t6b6tfotyhugjuwtvh&v=e9a2b224",
     "rclone-proxy1.wasm": "https://dl.dropboxusercontent.com/scl/fi/wie4iluyvzvw1jr1gf0qv/rclone-proxy1.wasm?rlkey=jnitw2nfeyamzbypxdd6y8bbu&v=c9754fb6",
@@ -186,7 +186,7 @@
   // and posix_spawn work. It, perl, lua and the bundles below are the farm's ILP32 (32-bit long)
   // ABI, so farm mod/lib packages dlopen into them. Old bytes stay served from the box's
   // walios/.v/ pins.
-  const MAIN = art('python_cxx.wasm?v=14');
+  const MAIN = art('python_cxx.wasm?v=15');
   // Perl 5.44.0 (eze-paz/walios runtimes/perl/build.sh): core XS modules linked in statically; its
   // library (perllib.tar.gz, privlib /usr/lib/perl5/5.44.0) mounts on first run.
   // XS modules from the farm (auto/*/*.so) load as wasm side modules (DynaLoader).
@@ -199,7 +199,7 @@
   // Every package bundle, with the mount point it unpacks to.
   const BUNDLES = {
     // Ships Lib/_sysconfigdata__linux_x86_64-linux-gnu.py, so sysconfig works without the numpy bundle.
-    stdlib:  ['pylib.tar.gz?v=4', '/py'],   // checked-hash .pyc: tar keeps no mtimes, so timestamp .pyc never match
+    stdlib:  ['pylib.tar.gz?v=5', '/py'],   // checked-hash .pyc: tar keeps no mtimes, so timestamp .pyc never match
     ext:     ['walios-ext.tar.gz', '/ext'],
     // certifi (TLS) and packaging (micropip's resolver). (v10: no more _shims/ctypes stub --
     // walios python's own ctypes works, on libffi's WALI port.) Also requests + urllib3 +
