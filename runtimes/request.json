@@ -1,1 +1,1 @@
-{"abi": "ilp32", "only": "cpython", "why": "CPython on the current ILP32 libc (toolchain-2026-12-01-sc): the served python_cxx.wasm (runtimes-ilp32-2026-11-22-18) has the 10-31 libc, which prints 'Invalid syscall var call -- NR n' to stdout for unknown syscall() numbers and lacks the 65 dispatcher syscalls and the real main-thread stack bounds", "try": 1}
+{"abi": "ilp32", "only": "cpython", "cpython_dir": "runtimes/cpython-mp", "why": "experiment: _multiprocessing (named semaphores on wali_sem.c: /dev/shm file + flock), not served", "try": 1}
