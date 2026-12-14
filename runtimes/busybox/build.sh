@@ -88,6 +88,8 @@ CC="$CCBASE -O2 -D__WALI_LIBC_INTERNAL -pthread -fwasm-exceptions -mllvm -wasm-e
 # so neither default is changed on a guess.
 LD="$WALI_LLVM/clang ${WALI_TARGET:---target=wasm32-unknown-linux-muslwali} --sysroot=$WALI_SYSROOT -nostdlib"   # -r applet-combine: no memory flags (they conflict with -r)
 cd busybox-$BB_VER
+# BB_BACKQ_FAST (default 1): a simple $(...) runs in the shell, output on a memfd (ash-backq-fast.py)
+if [ "${BB_BACKQ_FAST:-1}" = 1 ] && ! grep -q backq_fast shell/ash.c; then python3 "$HERE/ash-backq-fast.py" shell/ash.c; fi
 
 set_y() { local k="$1"; sed -i "s|^# ${k} is not set|${k}=y|; s|^${k}=.*|${k}=y|" .config; grep -q "^${k}=y" .config || echo "${k}=y" >> .config; }
 set_n() { local k="$1"; sed -i "s|^${k}=.*|# ${k} is not set|" .config; grep -qE "^(# )?${k}( is not set|=)" .config || echo "# ${k} is not set" >> .config; }
