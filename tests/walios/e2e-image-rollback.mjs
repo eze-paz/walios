@@ -1,5 +1,5 @@
-// The way back out of the disk image (wali-worker.js dskExport, the host's fsop 'export';
-// sandpie-worker.js _wsfsInit runs it when _IMG_ROLLBACK is set or SandpieWsfs.rollback() asked):
+// The way back out of the disk image (wali-worker.js dskExport, the host's fsop 'export', which a
+// host runs to roll a workspace back out of the image):
 // a plain-OPFS workspace moves into the image, changes there (edits, a delete, chmod, a symlink,
 // an mtime, an odd name), then the export -- plain OPFS must be what the image held, with the
 // bridge's metadata, the app store untouched, the image emptied and the old layout kept.
@@ -21,7 +21,7 @@ const C = checker();
 const rig = await startRig({ kernels: { K: KDIR }, route });
 let kn = 0;
 const boot = async (scope) => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope, base: '/k/K/' }); return id; };
-const MIG = { disk: '/root', opfs: '/root/sandpie', diskMigrate: { skip: ['.sandpie-cloudcache', 'sandpie_config.json'] } };
+const MIG = { disk: '/root', opfs: '/root/app', diskMigrate: { skip: ['.app-cloudcache', 'app_config.json'] } };
 const clean = (s) => String(s || '').replace(/\[host\] (OPFS lazily|loaded|engine)[^\n]*\n/g, '');
 const run = async (id, c, o) => { const r = await rig.call('run', id, c, 120000, o); r.err = clean(r.err); return r; };
 const show = (r) => JSON.stringify(r.out) + ' ' + String(r.err).slice(0, 400);
@@ -44,12 +44,12 @@ try {
     const root = await navigator.storage.getDirectory();
     const put = async (rel, text) => { const ps = rel.split('/'); let d = root; for (const s of ps.slice(0, -1)) d = await d.getDirectoryHandle(s, { create: true }); const w = await (await d.getFileHandle(ps.at(-1), { create: true })).createWritable(); await w.write(text); await w.close(); };
     await put('docs/a.txt', 'alpha'); await put('old.txt', 'deleted later'); await put('gone/x.txt', 'whole folder deleted later');
-    await put('bin/run.sh', '#!/bin/sh\necho ran\n'); await put('sandpie/keep.txt', 'app store'); await put('.sandpie-cloudcache/c', 'cache');
+    await put('bin/run.sh', '#!/bin/sh\necho ran\n'); await put('app/keep.txt', 'app store'); await put('.app-cloudcache/c', 'cache');
     await new Promise((res) => { const q = indexedDB.open('walios-fsmeta', 1); q.onupgradeneeded = () => q.result.createObjectStore('modes');
-      q.onsuccess = () => { const tx = q.result.transaction('modes', 'readwrite'), s = tx.objectStore('modes'); s.put(0o755, 'bin/run.sh'); s.put(0o600, 'sandpie/keep.txt'); tx.oncomplete = () => { q.result.close(); res(); }; }; });
+      q.onsuccess = () => { const tx = q.result.transaction('modes', 'readwrite'), s = tx.objectStore('modes'); s.put(0o755, 'bin/run.sh'); s.put(0o600, 'app/keep.txt'); tx.oncomplete = () => { q.result.close(); res(); }; }; });
   });
   // 2. into the image, and changed there
-  const A = await boot('sandpie');
+  const A = await boot('app');
   let r = await run(A, 'cat /root/docs/a.txt', MIG);
   C.check('the workspace moved into the image', r.out === 'alpha' && /moved into the disk image/.test(r.err), show(r));
   r = await run(A, [
@@ -63,10 +63,10 @@ try {
   // 3. the export
   // two kernels with the image mounted (two tabs) export at the same moment: one moves it out,
   // the other finds that done inside the lock and writes nothing (its view is stale)
-  const A2 = await boot('sandpie');
+  const A2 = await boot('app');
   r = await run(A2, 'echo mounted', MIG);
   C.check('a second kernel has the image mounted', r.code === 0 && /mounted/.test(r.out), show(r));
-  const EXP = { op: 'export', skip: ['.sandpie-cloudcache', 'sandpie_config.json'], disk: '/root', opfs: '/root/sandpie' };
+  const EXP = { op: 'export', skip: ['.app-cloudcache', 'app_config.json'], disk: '/root', opfs: '/root/app' };
   const [x1, x2] = await Promise.all([rig.call('fsop', A, EXP), rig.call('fsop', A2, EXP)]);
   const x = x1 && x1.already ? x2 : x1, xo = x1 && x1.already ? x1 : x2;
   C.check('two exports at once: one exports, the other finds it done', x && x.ok && !x.already && xo && xo.ok && xo.already === true, JSON.stringify([x1, x2]));
@@ -78,7 +78,7 @@ try {
   C.check('new files, folders and odd names are there', p.files['new/key'] === 'secret\n' && p.files['new/deep/d.txt'] === 'dated\n' && p.dirs.includes('emptydir') && p.files['new/b\uf05cs.txt'] === 'odd\n', JSON.stringify(Object.keys(p.files)) + ' ' + p.dirs);
   C.check('modes, a symlink, an mtime and an owner in walios-fsmeta', p.meta['new/key'] === 0o600 && p.meta['bin/run.sh'] === 0o755 && p.meta['new/link'] === 0o120777 && p.files['new/link'] === '../docs/a.txt'
     && Array.isArray(p.meta['~mt:new/deep/d.txt']) && p.meta['~mt:new/deep/d.txt'][0] === Date.UTC(2001, 1, 3, 4, 5, 6) && JSON.stringify(p.meta['~ow:new/deep']) === '[1000,1000]', JSON.stringify(p.meta));
-  C.check('the app store and skipped folders are untouched', p.files['sandpie/keep.txt'] === 'app store' && p.meta['sandpie/keep.txt'] === 0o600 && p.files['.sandpie-cloudcache/c'] === 'cache', JSON.stringify(p.meta));
+  C.check('the app store and skipped folders are untouched', p.files['app/keep.txt'] === 'app store' && p.meta['app/keep.txt'] === 0o600 && p.files['.app-cloudcache/c'] === 'cache', JSON.stringify(p.meta));
   C.check('the image is emptied and marked rolled back', p.img['a.img'] === 0 && !p.img['migrated.json'] && /"reason":"rollback"/.test(p.img['legacy.json'] || ''), JSON.stringify(p.img));
   r = await run(A, 'echo after > /root/after.txt; echo M', MIG);
   const p2 = await plain();
@@ -88,15 +88,15 @@ try {
   const B = await boot('');
   r = await run(B, 'cat /root/docs/a.txt; stat -c %a /root/new/key; readlink /root/new/link; cat /root/new/link; stat -c %Y /root/new/deep/d.txt; stat -c %u /root/new/deep; cat "/root/new/b\\\\s.txt"; test -e /root/old.txt || echo noold', { opfs: '/root' });
   C.check('the bridge (main\'s layout) sees the workspace as the image had it', r.out === 'changed\n600\n../docs/a.txt\nchanged\n' + Date.UTC(2001, 1, 3, 4, 5, 6) / 1000 + '\n1000\nodd\nnoold\n', show(r));
-  const S = await boot('sandpie');
-  r = await rig.call('fsop', S, { op: 'state', disk: '/root', opfs: '/root/sandpie', diskMigrate: MIG.diskMigrate });
+  const S = await boot('app');
+  r = await rig.call('fsop', S, { op: 'state', disk: '/root', opfs: '/root/app', diskMigrate: MIG.diskMigrate });
   C.check('the image stays off in this browser (no new migration)', r.ok && r.image === false && r.legacy && r.legacy.reason === 'rollback', JSON.stringify(r));
   await rig.call('terminate', S);
   // 5. a workspace that does not fit twice in the browser's storage stays on the bridge (quota faked low)
-  const Q = await boot('sandpie');
-  r = await run(Q, 'ls /root | head -2', { disk: '/root', opfs: '/root/sandpie', diskStore: '.img-q', diskMigrate: { skip: ['.sandpie-cloudcache', '.walios-image'], quota: 1 } });
+  const Q = await boot('app');
+  r = await run(Q, 'ls /root | head -2', { disk: '/root', opfs: '/root/app', diskStore: '.img-q', diskMigrate: { skip: ['.app-cloudcache', '.walios-image'], quota: 1 } });
   C.check('it says why', /does not fit a second time/.test(r.err), show(r));
-  r = await rig.call('fsop', Q, { op: 'state', disk: '/root', opfs: '/root/sandpie', diskStore: '.img-q' });
+  r = await rig.call('fsop', Q, { op: 'state', disk: '/root', opfs: '/root/app', diskStore: '.img-q' });
   C.check('not enough storage for a second copy: no migration, the bridge stays', r.ok && r.image === false && r.legacy && r.legacy.reason === 'quota', JSON.stringify(r));
 } catch (e) { C.check('no exception', false, e && e.stack || e); }
 finally { await rig.close(); }

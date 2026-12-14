@@ -1,4 +1,4 @@
-// Run the WISP relay on its own, without the rest of sandpie.
+// Run the WISP relay on its own, without a host app around it.
 //
 // app.js refuses to boot without SSO configured (deliberately — it must never
 // come up unauthenticated), which makes it a poor way to exercise one endpoint.

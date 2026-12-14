@@ -3,8 +3,7 @@
 //   make-index.js <results-dir> <tag> > index.json      (a markdown summary goes to stderr)
 // index.json: {tag, built, toolchain, packages:{name:{ver,kind,file,size,sha256,smoke,secs}},
 //              failed:{name:{ver,reason,secs}}}
-// A walios host resolves file against the index's own URL, https://<cdn>/<tag>/index.json
-// (walios/cdn in sandpie). A release holds ~1000 files, so past SPILL runnable packages the
+// A walios host resolves file against the index's own URL, https://<cdn>/<tag>/index.json. A release holds ~1000 files, so past SPILL runnable packages the
 // rest go to release <tag>-b: their file is ../<tag>-b/<pkg>.wasm, and <dir>/spill.txt
 // lists them for the publish step.
 'use strict';

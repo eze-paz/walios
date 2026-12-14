@@ -5,7 +5,7 @@
 //             autostarts from argv ['rclone', 'rcd', ...] with need:'rclone' -- it used to run
 //             on busybox ("rclone: applet not found") and every client was refused; a refusal
 //             now says why; packages registered before a run survive the next run's manifest
-//             (what sandpie now does with a restored VM's packages).
+//             (what a host does with a restored VM's packages).
 //  relay      a kernel whose WISP relay is dead fails fast (DNS SERVFAIL, connect ENETUNREACH,
 //             'relay-down' to the host) instead of answering made-up 10.x addresses and hanging;
 //             repointed at a live relay ({t:'relay'}) it works without a new kernel.
@@ -65,7 +65,7 @@ async function engine() {
       await rig.call('autostart', 'a', [{ ports: [5598], argv: ['sh', '-c', 'exit 7'] }]);
       r = await rig.call('http', 'a', 5598, req('x'), 20000);
       C.check(`${tag} autostart: a server that dies is reported with its exit code`, !r.ok && /exited with code 7/.test(r.why || ''), JSON.stringify(r));
-      // packages registered before a run (sandpie: a restored VM's) survive the next run
+      // packages registered before a run (e.g. a restored VM's) survive the next run
       await rig.call('boot', 'b', {});
       await rig.page.evaluate(() => { const k = window.RIG.K.get('b'); k.w.postMessage({ t: 'add-pkg', name: 'jq', url: location.origin + '/cdn/' + 'never-fetched.wasm' }); });
       r = await rig.call('run', 'b', 'command -v jq; echo run1', 60000);

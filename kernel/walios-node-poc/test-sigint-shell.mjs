@@ -10,7 +10,7 @@
 // `sleep` takes the DEFAULT action for SIGINT; `ping` installs a handler and exits
 // on its own. Running both says which.
 //
-// Run: node kernel/walios-node-poc/test-sigint-shell.mjs [--headed]   (was sandpie tests/walios/e2e-sigint-shell.mjs)
+// Run: node kernel/walios-node-poc/test-sigint-shell.mjs [--headed]
 import { spawn, execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 

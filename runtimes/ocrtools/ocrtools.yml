@@ -72,8 +72,8 @@ jobs:
         run: |
           ls -la art
           tag=ocrtools-$(date -u +%F)-${GITHUB_RUN_NUMBER}
-          # index.json in the farm's shape: kind 'pkg' = a tarball mounted at / (sandpie
-          # modules/walios-backend.js), under the Alpine names too. tesseract depends on its data.
+          # index.json in the farm's shape: kind 'pkg' = a tarball mounted at / (kernel/walios-backend.js),
+          # under the Alpine names too. tesseract depends on its data.
           cd art && TAG=$tag node -e '
             const fs = require("fs"), cp = require("child_process"), crypto = require("crypto");
             const VER = { tesseract: "5.5.0", "tesseract-data": "4.0.0-best_int" };

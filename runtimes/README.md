@@ -7,8 +7,7 @@ toolchain (`farm/ci/toolchain.sh`); `WALI_ABI=ilp32` builds for the walios ILP32
 
 `.github/workflows/runtimes.yml` runs them on GitHub runners and publishes a
 `runtimes-<abi>-<date>-<run>` release; committing `runtimes/request.json` (`{"abi": ..., "only": ...}`)
-starts a run. These files are mirrored from the sandpie repository (`walios/build`), where
-they are maintained.
+starts a run. They are maintained here.
 
-`cpython/` builds the served `python_cxx.wasm` (sandpie `?v=14`). Older recipes are in git
+`cpython/` builds the served `python_cxx.wasm` (`?v=14` in kernel/walios-backend.js). Older recipes are in git
 history; `"cpython_dir"` in `request.json` can point a run at another recipe directory.

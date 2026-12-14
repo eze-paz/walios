@@ -2,7 +2,7 @@
 // The run message's `disk` (e.g. '/root') is a mount whose files live in this kernel's RAM
 // filesystem and are kept in one OPFS image (folder m.diskStore, default '.walios-image', at
 // the OPFS root), shared by every kernel of this origin: other conversations, other tabs.
-// The OPFS bridge mount (m.opfs, e.g. /root/sandpie: the app's own files) stays inside it and
+// The OPFS bridge mount (m.opfs, e.g. /root/app: the app's own files) stays inside it and
 // is never saved in the image.
 // Image: two files a.img / b.img, each a 64-byte header (magic, version, generation, valid)
 // plus records (DIR, FILE, META, SYM, DEL, MOVE), each with its length and a CRC32. The valid
@@ -459,7 +459,7 @@ async function dskMarker(dir, name, body) {
   const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(body); await w.close();
 }
 async function dskMigrate(o) {
-  const skip = new Set(['sandpie', dsk.store, ...(o.skip || [])]);
+  const skip = new Set(['app', dsk.store, ...(o.skip || [])]);
   dsk.inflight++;   // the lock stays here for the whole walk
   const job = async () => {
     await dskAcquire();

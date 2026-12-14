@@ -1,5 +1,5 @@
 # walios build farm: Alpine aports -> wasm32-wali, built in parallel on GitHub runners,
-# published as a release that the walios package CDN serves (walios/cdn in sandpie).
+# published as a release; farm/cdn/dropbox-mirror.js puts its packages on Dropbox.
 # Up to 28 waves follow the dependency graph (Alpine's goes 25 deep); libraries built in a wave reach the next ones as
 # overlay artifacts. See farm/ci/.
 name: farm

@@ -1,8 +1,8 @@
 // port test rig (port-test.yml): `port <pkg>` inside the real walios kernel, in headless
 // Chromium, with everything it needs mounted the way `apk add` would (no network here: the
 // package's source release and its pure-Python build requirements are passed in as files,
-// through PORT_SDIST_DIR and PORT_PIP_ARGS). No sandpie host either, so `port` builds and
-// installs but cannot keep the result; the keeping is sandpie's (checked in the app).
+// through PORT_SDIST_DIR and PORT_PIP_ARGS). No host either, so `port` builds and
+// installs but cannot keep the result; keeping it is the host's job.
 //
 //   node farm/port/run.mjs --rt <dir> --kernel <dir> --work <dir> [--case coolprop] [--minutes 120]
 //
@@ -30,8 +30,8 @@ const server = http.createServer((req, res) => {
     'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' });
   fs.createReadStream(file).pipe(res);
 });
-// --net: real network for the guest through sandpie's own WISP relay (relay/, a copy of
-// sandpie desktop/wisp): `port` then downloads from PyPI and the build's own fetches (cmake
+// --net: real network for the guest through a WISP relay (relay/, a copy of
+// the repo's relay/): `port` then downloads from PyPI and the build's own fetches (cmake
 // FetchContent, git) go out as they do in the app. Without it the rig is offline.
 const NET = process.argv.includes('--net');
 if (NET) createRequire(import.meta.url)('./relay/wisp.js').attachWisp(server, { log() {}, warn: console.warn, error: console.error }, null, null, { config: { hosts: ['*'], ports: ['*'] } });
@@ -41,7 +41,7 @@ const NL = '\n', enc = (s) => Buffer.from(s);
 const blobs = {};
 for (const n of ['cc', 'ar', 'ranlib', 'ld', 'nm', 'strip', 'objdump', 'pip', 'port']) blobs['/usr/bin/' + n] = fs.readFileSync(path.join(BIN, n));
 blobs['/usr/bin/pip3'] = blobs['/usr/bin/pip'];
-// git and TLS trust as the sandpie hosts seed them (walios-backend.js tlsEnv + /etc/gitconfig)
+// git and TLS trust as hosts seed them (walios-backend.js tlsEnv + /etc/gitconfig)
 blobs['/etc/ssl/certs/ca-certificates.crt'] = fs.readFileSync(path.join(WORK, 'ca-certificates.crt'));
 blobs['/etc/gitconfig'] = enc(`[safe]
 	directory = *
@@ -86,7 +86,7 @@ const ENV = { HOME: '/root', PATH: '/usr/local/bin:/bin:/usr/bin:/py/bin', TERM:
   PYTHONHOME: '/py', PYTHONPATH: '/site-packages/_shims:/py/Lib:/ext:/site-packages', PYTHONDONTWRITEBYTECODE: '1',
   SSL_CERT_FILE: '/etc/ssl/certs/ca-certificates.crt', CURL_CA_BUNDLE: '/etc/ssl/certs/ca-certificates.crt',
   GIT_CONFIG_GLOBAL: '/etc/gitconfig', GIT_TERMINAL_PROMPT: '0', GIT_EXEC_PATH: '/usr/libexec/git-core',
-  PORT_NOHOST: '1', // the rig has no sandpie host: an unanswered hostcall read blocks
+  PORT_NOHOST: '1', // the rig has no host: an unanswered hostcall read blocks
   ...(NET ? {} : { PORT_SDIST_DIR: '/w/sdist', PORT_PIP_ARGS: '--no-index --find-links /w/wheels' }) };
 // pip itself: the rig's python has no network for ensurepip's extras, so pip runs from its wheel
 const PIPWHL = ls('wheels').find((x) => /^pip-.*.whl$/.test(x));

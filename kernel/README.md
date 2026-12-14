@@ -15,10 +15,7 @@ are settings the host sets before loading it (see the top of `walios-backend.js`
 
 - **The public site** (GitHub Pages): `index.html` + `browser/`, edited by hand (see the top-level
   README).
-- **sandpie** serves a checkout of this repo at `/walios/` (workers, binaries, bundles; not the
-  pages) and keeps byte-identical copies of the boot library in its `modules/`
-  (`node tools/walios-boot-sync.mjs` in eze-paz/sandpie copies them from here). Deploy there:
-  push to main, then `ssh sandpie 'cd /opt/walios && git fetch && git merge origin/main'`
-  (merge, never rebase: the checkout has local commits), and bump `WORKER_V` in
-  `walios-backend.js` so browsers reload the workers. sandpie-server serves this checkout
-  (`WALIOS_DIR=/opt/walios/kernel`) and keeps no copy of its own.
+- **An app that embeds walios** serves a checkout of this repo (workers, binaries, bundles) next to
+  its own pages and keeps byte-identical copies of the boot library, configured through the host
+  settings. Bump `WORKER_V` in `walios-backend.js` with any worker change so browsers reload the
+  workers; a host that keeps tabs open across a deploy pins the older workers by version.

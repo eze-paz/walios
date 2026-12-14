@@ -1,5 +1,5 @@
 // A walios kernel rig for reliability tests: the real wali-worker.js (plus its OPFS and WISP
-// workers) driven straight from a small page in HEADLESS Chromium -- no sandpie app, no
+// workers) driven straight from a small page in HEADLESS Chromium -- no host app, no
 // model, nothing on the screen. Used by the e2e-reliab-*.mjs and soak-*.mjs tests.
 //
 //   const rig = await startRig({ kernelDir, wisp, cdnCache, phone });   (always cross-origin isolated: SAB is walios's only engine)
@@ -14,7 +14,7 @@
 //   http(id, port, req, ms)  page -> guest loopback TCP (the 'tcp-open' bridge): raw request
 //                            bytes in, { ok, status, body, ms, why } out
 //   relay(id, url, fallback) point a live kernel's WISP worker at another relay
-//   terminate(id)            drop the kernel (as sandpie's reaper does)
+//   terminate(id)            drop the kernel (as a host's reaper does)
 //   events(id)               kernel messages the rig did not consume (bridge-dead, stuck, ...)
 //
 // Package files (rclone is 67 MB) are fetched from the walios CDN once and kept in
@@ -34,7 +34,7 @@ import { fileURLToPath } from 'node:url';
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Where the page's files come from, in this repo:
 //   /walios/<f>                   kernel/ (the source), then WALIOS_ASSETS (files only the box serves,
-//                                 e.g. a dir filled by eze-paz/sandpie tests/walios/fetch-assets.sh), then browser/
+//                                 e.g. a copy of a host's /walios/), then browser/
 const WAL_DIRS = [path.join(repoRoot, 'kernel'), process.env.WALIOS_ASSETS, path.join(repoRoot, 'browser')].filter(Boolean).map((d) => path.resolve(d));
 const walFile = (name) => { for (const d of WAL_DIRS) { const f = path.join(d, name); if (fs.existsSync(f) && !fs.statSync(f).isDirectory()) return f; } return null; };
 const served = (f) => [repoRoot, ...WAL_DIRS].some((d) => f.startsWith(d));
@@ -236,7 +236,7 @@ const RIG_PAGE_JS = String.raw`
     const sabs = typeof SharedArrayBuffer === 'function';
     if (!sabs) throw new Error('rig: no SharedArrayBuffer (the page is not cross-origin isolated)');
     if (o.opfs) {
-      // o.sharedOpfs: ONE opfs-worker for every kernel of the page, a channel each (as sandpie-worker.js _OwChannel)
+      // o.sharedOpfs: ONE opfs-worker for every kernel of the page, a channel each (as a host may share one)
       const ow = (o.sharedOpfs && window.__sow) || new Worker(base + 'opfs-worker.js'); if (o.sharedOpfs) window.__sow = ow;
       ow.postMessage(hostCfg);
       const chId = o.sharedOpfs ? (window.__sowN = (window.__sowN || 0) + 1) : undefined; k.owShared = !!o.sharedOpfs;
@@ -278,7 +278,7 @@ const RIG_PAGE_JS = String.raw`
     if (extra && extra.disk) msg.disk = extra.disk;
     if (extra && extra.opfs !== undefined) msg.opfs = extra.opfs;   // null: no OPFS mount (a kernel whose /root is something else)
     if (extra) for (const key of ['diskPrefix', 'diskWritable', 'diskMigrate', 'diskStore', 'diskVerify', 'cwd', 'binds', 'diskAs', 'diskCache', 'diskShare', 'diskBlob', 'diskFailReload']) if (extra[key] !== undefined) msg[key] = extra[key];
-    if (k.runs++) msg.tars = [];   // a kernel installs a run's tars on EVERY run: first run only (as sandpie does)
+    if (k.runs++) msg.tars = [];   // a kernel installs a run's tars on EVERY run: first run only (as a host does)
     return new Promise((resolve) => {
       const c = { out: '', err: '', t0: performance.now(), resolve };
       c.timer = setTimeout(() => { if (k.cur !== c) return; k.cur = null; try { k.w.postMessage({ t: 'killall' }); } catch (_) {} resolve({ code: 'timeout', out: c.out, err: c.err, ms: Math.round(performance.now() - c.t0) }); }, ms || 120000);
@@ -314,7 +314,7 @@ const RIG_PAGE_JS = String.raw`
         else if (m.t === 'eof') fin(m.why ? { ok: false, why: 'eof: ' + m.why } : { ok: true });
         else if (m.t === 'refused') fin({ ok: false, why: 'refused: ' + (m.why || '') }); };
       p.start();
-      B.tcpRelay(k.w, ch.port2, port, k.conns);   // as sandpie does: the host can end it (terminate)
+      B.tcpRelay(k.w, ch.port2, port, k.conns);   // the host can end it (terminate)
     });
   }
   window.RIG = { boot, run, fsop, opfsList, kstats, opfsMsg, autostart, relay, terminate, events, http, K, ready: true };

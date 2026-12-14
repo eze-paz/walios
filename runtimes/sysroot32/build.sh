@@ -31,7 +31,7 @@ git -C "$M" clean -qfdx
 # vfork protocol (__wali_fork.c), execve/_Exit returning to the fork site, SSIZE_MAX,
 # pthread_getattr_np's main-thread stack = the linker's shadow stack (src/thread/wasm32).
 # Inside a walios checkout (runtimes/sysroot32 here) its own musl-patches are used, so a branch
-# builds its own libc changes; elsewhere (sandpie's copy of this recipe) main's are cloned.
+# builds its own libc changes; elsewhere main's are cloned.
 P=$W/walios-patches
 if [ -d "$HERE/../../musl-patches/src" ]; then P=$(cd "$HERE/../.." && pwd)
 elif [ ! -d "$P/musl-patches" ]; then

@@ -19,9 +19,9 @@ const route = (rel, req, res, h) => { let f = null;
 const C = checker();
 const rig = await startRig({ kernels: { K: KDIR }, route, disk: true });
 let kn = 0;
-const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'sandpie', base: '/k/K/' }); return id; };
+const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'app', base: '/k/K/' }); return id; };
 // NOSHARE=1: no shared handles even on Chromium -- blob reads, with Chromium's File invalidation (as WebKit's)
-const IMG = (o) => Object.assign({ disk: '/root', opfs: '/root/sandpie' }, process.env.NOSHARE === '1' ? { diskShare: false } : {}, o || {});
+const IMG = (o) => Object.assign({ disk: '/root', opfs: '/root/app' }, process.env.NOSHARE === '1' ? { diskShare: false } : {}, o || {});
 // A process that could not start for want of memory (this browser holds ~15 kernels by the end)
 // is the test rig's ceiling, not the image's: the command runs again, and every retry is logged.
 let retries = 0;

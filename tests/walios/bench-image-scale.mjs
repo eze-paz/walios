@@ -26,8 +26,8 @@ const jsMB = () => rig.page.evaluate(async () => { if (!self.crossOriginIsolated
 const MB = (b) => (b / 1048576).toFixed(0) + ' MB';
 const rig = await startRig({ kernels: { K: KDIR }, route, disk: true });
 let kn = 0;
-const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'sandpie', base: '/k/K/' }); return id; };
-const MIG = { disk: '/root', opfs: '/root/sandpie', diskMigrate: { skip: ['.sandpie-cloudcache', 'sandpie_config.json'] } };
+const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'app', base: '/k/K/' }); return id; };
+const MIG = { disk: '/root', opfs: '/root/app', diskMigrate: { skip: ['.app-cloudcache', 'app_config.json'] } };
 const est = () => rig.page.evaluate(async () => { const e = await navigator.storage.estimate(); return { usage: e.usage, quota: e.quota }; });
 try {
   console.log(`seeding ${SMALL} x ${SMALL_KB} KB + ${BIG} x ${BIG_MB} MB = ${MB(SMALL * SMALL_KB * 1024 + BIG * BIG_MB * 1048576)}`);
@@ -68,7 +68,7 @@ try {
   console.log(`a kernel without the image (bridge): ${r.out.trim()} files; browser +${browserMB() - m0} MB`);
   await rig.call('terminate', P);
   t = Date.now();
-  const x = await rig.call('fsop', A, { op: 'export', skip: MIG.diskMigrate.skip, disk: '/root', opfs: '/root/sandpie' }, 30 * 60000);
+  const x = await rig.call('fsop', A, { op: 'export', skip: MIG.diskMigrate.skip, disk: '/root', opfs: '/root/app' }, 30 * 60000);
   const e2 = await est();
   console.log(`export (rollback): ${((Date.now() - t) / 1000).toFixed(1)} s ${JSON.stringify(x)}; storage after ${MB(e2.usage)}`);
 } finally { await rig.close(); }

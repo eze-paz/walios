@@ -17,7 +17,7 @@
 #
 #   bash scripts/build-git-wali.sh
 #   # -> ~/git-out/git.wasm, git-remote-https.wasm, git-remote-http.wasm (memory imported)
-#   # then copy them over the box's /opt/sandpie-server/walios/pkgcache/*.wasm
+#   # then publish them with the farm (they are packages: see CLAUDE.md)
 set -euo pipefail
 SRC="${SRC:-$HOME/git-wali/git-2.45.3}"
 WCC="${WCC:-$HOME/git-wali/wali-cc}"

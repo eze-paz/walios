@@ -199,12 +199,12 @@ function decodeFrames(buf) {
  * @param log           console-like
  * @param verifySession optional `(req) => user|null`. When supplied, a valid
  *                      signed-in session is sufficient authorisation, which is
- *                      how this runs in sandpie: a WebSocket upgrade is an
+ *                      how a host app runs it: a WebSocket upgrade is an
  *                      ordinary HTTP request and carries the session cookie,
  *                      so the relay inherits SSO instead of needing a second,
  *                      separately-managed shared secret.
  * @param onOpen        optional `(socket, user) => void`, called once per accepted
- *                      connection (sandpie meters its bytes for the traffic profile).
+ *                      connection (a host can meter its bytes).
  */
 function attachWisp(server, log = console, verifySession = null, onOpen = null, opts = null) {
   server.on('upgrade', (req, socket, head) => {

@@ -1,4 +1,4 @@
-// /root in a shared disk image (KIMG): /root/sandpie on the OPFS bridge (scope 'sandpie'), the
+// /root in a shared disk image (KIMG): /root/app on the OPFS bridge (scope 'app'), the
 // rest of /root in the image, shared by every kernel of the page.
 //   node img-test.mjs <kernel dir> [phases: s,m,f,x,c,b] [trials]
 import fs from 'node:fs'; import path from 'node:path'; import { pathToFileURL } from 'node:url';
@@ -14,35 +14,35 @@ const route = (rel, req, res, h) => { let f = null;
 const PH = (process.argv[3] || 's,m,f,x,c,b').split(',');
 const C = checker();
 const rig = await startRig({ kernels: { K: process.argv[2] }, route });
-const IMG = { disk: '/root', opfs: '/root/sandpie', ...(process.env.DSKVERIFY ? { diskVerify: true } : {}) };
+const IMG = { disk: '/root', opfs: '/root/app', ...(process.env.DSKVERIFY ? { diskVerify: true } : {}) };
 const MISSED = [];   // DSKVERIFY=1: changes under /root the mutation count did not see
 let kn = 0;
-const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'sandpie', base: '/k/K/' }); return id; };
+const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'app', base: '/k/K/' }); return id; };
 const run = async (id, c, ms) => { const r = await rig.call('run', id, c, ms || 300000, IMG);
   for (const l of String(r.err || '').split('\n')) if (/MISSED/.test(l)) MISSED.push(c.slice(0, 70) + ' :: ' + l); return r; };
-const fsop = (id, m) => rig.call('fsop', id, Object.assign({ disk: '/root', opfs: '/root/sandpie' }, m));
+const fsop = (id, m) => rig.call('fsop', id, Object.assign({ disk: '/root', opfs: '/root/app' }, m));
 const clean = (s) => String(s || '').replace(/\[host\] (OPFS lazily|loaded|engine)[^\n]*\n/g, '');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const disk = async (id) => (await run(id, 'cat /proc/walios-disk')).out;
 const field = (t, k) => { const m = new RegExp('^' + k + ' (.*)$', 'm').exec(t); return m ? m[1] : null; };
-const SNAP = (d) => `cd ${d} && find . -path ./sandpie -prune -o -print | LC_ALL=C sort | while read f; do stat -c '%n %a %s %Y %F' "$f"; done; find . -path ./sandpie -prune -o -type f -print | LC_ALL=C sort | xargs md5sum`;
+const SNAP = (d) => `cd ${d} && find . -path ./app -prune -o -print | LC_ALL=C sort | while read f; do stat -c '%n %a %s %Y %F' "$f"; done; find . -path ./app -prune -o -type f -print | LC_ALL=C sort | xargs md5sum`;
 function diff(a, b) { const x = a.split('\n'), y = b.split('\n'); const out = []; for (let i = 0; i < Math.max(x.length, y.length); i++) if (x[i] !== y[i]) out.push('- ' + x[i] + '\n+ ' + y[i]); return out.slice(0, 12).join('\n'); }
 try {
   if (PH.includes('s')) {
-    console.log('== s: one kernel; /root in the image, /root/sandpie on OPFS');
+    console.log('== s: one kernel; /root in the image, /root/app on OPFS');
     const a = await boot();
-    let r = await run(a, String.raw`set -e; cd /root; mkdir -p proj/src; echo hello > proj/src/a.txt; ln -s src/a.txt proj/l; chmod 600 proj/src/a.txt; git init -q repo && cd repo && echo 1 > f && git add f && git -c user.email=a@b -c user.name=a commit -qm one; mkdir -p /root/sandpie/notes; echo app > /root/sandpie/notes/n.txt; grep -E ' /root' /proc/mounts`);
-    C.check('setup; /root is the disk image, /root/sandpie the OPFS bridge', r.code === 0 && /\/root ext4/.test(r.out) && /\/root\/sandpie opfs/.test(r.out), r.out + clean(r.err));
-    const ls = await rig.call('opfsList', 'sandpie/notes').catch((e) => String(e));
-    C.check('a file in /root/sandpie is a plain OPFS file (sandpie/notes/n.txt)', JSON.stringify(ls) === '["n.txt"]', JSON.stringify(ls));
+    let r = await run(a, String.raw`set -e; cd /root; mkdir -p proj/src; echo hello > proj/src/a.txt; ln -s src/a.txt proj/l; chmod 600 proj/src/a.txt; git init -q repo && cd repo && echo 1 > f && git add f && git -c user.email=a@b -c user.name=a commit -qm one; mkdir -p /root/app/notes; echo app > /root/app/notes/n.txt; grep -E ' /root' /proc/mounts`);
+    C.check('setup; /root is the disk image, /root/app the OPFS bridge', r.code === 0 && /\/root ext4/.test(r.out) && /\/root\/app opfs/.test(r.out), r.out + clean(r.err));
+    const ls = await rig.call('opfsList', 'app/notes').catch((e) => String(e));
+    C.check('a file in /root/app is a plain OPFS file (app/notes/n.txt)', JSON.stringify(ls) === '["n.txt"]', JSON.stringify(ls));
     const top = await rig.call('opfsList', '');
     C.check('/root/proj is NOT an OPFS file (it is in the image)', !top.includes('proj') && top.includes('.walios-image'), JSON.stringify(top));
     const A = (await run(a, SNAP('/root'))).out; await rig.call('terminate', a);
     const b = await boot(); await run(b, 'true');
     const B = (await run(b, SNAP('/root'))).out;
     C.check('a new kernel sees the same /root', A === B && /proj\/src\/a.txt/.test(B), diff(A, B));
-    r = await run(b, 'cat /root/sandpie/notes/n.txt; cd /root/repo && git log --oneline | wc -l');
-    C.check('/root/sandpie and the repo are there', r.out === 'app\n1\n', r.out + clean(r.err));
+    r = await run(b, 'cat /root/app/notes/n.txt; cd /root/repo && git log --oneline | wc -l');
+    C.check('/root/app and the repo are there', r.out === 'app\n1\n', r.out + clean(r.err));
     await rig.call('terminate', b);
   }
   if (PH.includes('m')) {
@@ -83,8 +83,8 @@ try {
     C.check('write through fsop; another kernel sees it', r.ok && ra.out === 'written by the app\n', JSON.stringify(r) + ra.out + clean(ra.err));
     r = await fsop(b, { op: 'list', path: '/root/hf' });
     C.check('list through fsop', r.ok && r.entries.map((e) => e.name + ':' + e.type).sort().join(',') === 'k:file,new:dir', JSON.stringify(r));
-    r = await fsop(b, { op: 'read', path: '/root/sandpie/notes/n.txt' });
-    C.check('fsop refuses /root/sandpie (that is plain OPFS)', !r.ok && /EXDEV/.test(r.error), JSON.stringify(r));
+    r = await fsop(b, { op: 'read', path: '/root/app/notes/n.txt' });
+    C.check('fsop refuses /root/app (that is plain OPFS)', !r.ok && /EXDEV/.test(r.error), JSON.stringify(r));
     await rig.call('terminate', a); await rig.call('terminate', b);
   }
   if (PH.includes('x')) {
@@ -181,7 +181,7 @@ try {
     await run(k, 'rm -rf /root/ov'); await rig.call('terminate', k);
   }
   if (PH.includes('b')) {
-    console.log('== b: speed, /root (image) vs /root/sandpie (OPFS bridge) vs /tmp');
+    console.log('== b: speed, /root (image) vs /root/app (OPFS bridge) vs /tmp');
     const k = await boot();
     const loop = (n, b) => `i=0; while test $i -lt ${n}; do ${b}; i=$((i+1)); done`;
     const W = [
@@ -193,7 +193,7 @@ try {
       ['git status x5', (D) => `cd ${D}/g && ${loop(5, 'git status --short >/dev/null')}`],
       ['write 1 MB x 20', (D) => `mkdir -p ${D}/b; ${loop(20, `head -c 1000000 /dev/zero > ${D}/b/x$i`)}; rm -rf ${D}/b`],
     ];
-    const DS = ['/root/bb', '/root/sandpie/bb', '/tmp/bb'], t = {};
+    const DS = ['/root/bb', '/root/app/bb', '/tmp/bb'], t = {};
     const TR = +(process.argv[4] || 3);
     for (let i = 0; i < TR; i++) for (const [n, f] of W) for (const D of (i % 2 ? [...DS].reverse() : DS)) {
       const r = await run(k, `mkdir -p ${D}; ${f(D)}`); ((t[n] ??= {})[D] ??= []).push(r.code === 0 ? r.ms : 'E' + r.code + ':' + clean(r.err).slice(-100)); }
@@ -203,7 +203,7 @@ try {
     for (const [n] of W) { const m = DS.map((d) => med(t[n][d])); m.forEach((x, j) => tot[j] += x); console.log('   ' + n.padEnd(26) + m.map((x) => String(x).padStart(10)).join('') + '   ' + JSON.stringify(DS.map((d) => t[n][d].filter((x) => typeof x !== 'number')).flat())); }
     console.log('   ' + 'TOTAL'.padEnd(26) + tot.map((x) => String(x).padStart(10)).join('') + `   image = ${(tot[0] / tot[2]).toFixed(2)}x tmp, bridge = ${(tot[1] / tot[2]).toFixed(2)}x tmp`);
     const s = await disk(k); console.log('   passes ' + field(s, 'passes') + ', open ' + field(s, 'open_ms') + ' scan ' + field(s, 'scan_ms') + ' read ' + field(s, 'read_ms') + ' write ' + field(s, 'write_ms') + ' ms');
-    await run(k, 'rm -rf /root/bb /root/sandpie/bb');
+    await run(k, 'rm -rf /root/bb /root/app/bb');
   }
 } finally { await rig.close(); }
 if (process.env.DSKVERIFY) { console.log(`verify: ${MISSED.length} missed`); for (const m of MISSED.slice(0, 20)) console.log('   ' + m); if (MISSED.length) C.failed++; }

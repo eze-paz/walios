@@ -53,9 +53,9 @@ npx wrangler@4.20.0 deploy
 - **Local test without an account:** `npx wrangler@4.20.0 dev` serves on
   `http://127.0.0.1:8787`.
 
-## Switch sandpie to the CDN
+## Switch a host to the CDN
 
-`PKG_BASE` in `modules/walios-backend.js`:
+`PKG_BASE` in `kernel/walios-backend.js`:
 
 ```js
 const PKG_BASE = 'https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-10-31/';
@@ -71,7 +71,7 @@ const PKG_BASE = 'https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-10-31/';
   `walios-backend.js` is bumped, publish a new tag and move `PKG_BASE` to it in the same
   commit.
 - **Cache-busters:** the switch commit must also bump `walios-backend.js?v=` in
-  `modules/sandpie-worker.js` (and that worker's `?v=` in `sandpie.html`), both in the sandpie repo. Otherwise
+  the host's own loader (and whatever version stamps load it). Otherwise
   browsers keep the cached loader.
 
 ## Test
@@ -86,10 +86,10 @@ node tests/walios/e2e-pkg-cdn.mjs - both
 - **Both:** they run the walios shell (python + numpy) and `run_python` (numpy + pandas)
   in both engines, and fail if any artifact came from the wrong origin.
 
-## Dropbox mirror (sandpie's default since 2026-12-08)
+## Dropbox mirror (the default since 2026-12-08)
 
 The CDN worker is blocked by some Spanish ISPs while Cloudflare IPs are blocked. Then
-every cold walios boot waited ~21 s on the farm index. sandpie now reads
-`kernel/farm-index/<tag>.json`, served from its own server. In that copy every package is a
+every cold walios boot waited ~21 s on the farm index. Hosts now read
+`kernel/farm-index/<tag>.json`, served next to the kernel. In that copy every package is a
 public Dropbox link, and the CDN is the fallback. To make one for a new tag, run
 `farm/cdn/dropbox-mirror.js` (instructions in its header).

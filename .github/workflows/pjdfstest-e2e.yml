@@ -1,5 +1,5 @@
 # pjdfstest (POSIX file-system conformance) on this branch's kernel/, kernel only: the farm e2e
-# harness page boots it in headless Chromium (farm/e2e/pjdfstest.mjs), no sandpie app in between.
+# harness page boots it in headless Chromium (farm/e2e/pjdfstest.mjs), no host app in between.
 # ram = the kernel's own file system (/tmp); fuse = libfuse passthrough over it.
 # Gate: a failure that real Linux does not also have (release pjdfstest-linux-N: the same test
 # scripts on tmpfs and on the same passthrough, farm/fuse-walios/linux-ref.sh) fails the job.

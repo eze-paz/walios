@@ -11,6 +11,6 @@
 - **No Cloudflare, not even as a fallback.** Nothing fetches packages through Cloudflare (the old
   `walios-pkgs` Worker), no index entry carries an `alt` URL, and no fallback host exists. Never
   add one back.
-- **Never put packages on the sandpie box.** No binaries in the box's walios checkout, no
-  commits made on the box, no "same-origin fallback" copies. The box serves this repo's files as
+- **Never put packages on a host's server.** No binaries in a server's walios checkout, no
+  commits made on a server, no "same-origin fallback" copies. A server serves this repo's files as
   they are in `main`, nothing else.

@@ -19,8 +19,8 @@ const route = (rel, req, res, h) => { let f = null;
 const C = checker();
 const rig = await startRig({ kernels: { K: KDIR }, route, disk: true });
 let kn = 0;
-const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'sandpie', base: '/k/K/' }); return id; };
-const IMG = { disk: '/root', opfs: '/root/sandpie', ...(process.env.NOSHARE === '1' ? { diskShare: false } : {}) };   // NOSHARE=1: blob reads on Chromium
+const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'app', base: '/k/K/' }); return id; };
+const IMG = { disk: '/root', opfs: '/root/app', ...(process.env.NOSHARE === '1' ? { diskShare: false } : {}) };   // NOSHARE=1: blob reads on Chromium
 const run = async (id, c, ms = 180000) => rig.call('run', id, c, ms, IMG);
 const show = (r) => JSON.stringify(r.out).slice(0, 400) + ' ' + String(r.err || '').slice(0, 300);
 const stat = async (id) => { const r = await run(id, 'cat /proc/walios-disk'); const m = {}; for (const l of r.out.split('\n')) { const i = l.indexOf(' '); if (i > 0) m[l.slice(0, i)] = l.slice(i + 1); } return m; };

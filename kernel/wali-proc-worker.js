@@ -251,7 +251,7 @@ class ProcExit { constructor(code) { this.code = code; } }
 // this while other processes run; we just block until the reply lands.
 const SPIN_MS = 0.05;   // hostCall: poll this long for the reply before Atomics.wait (see below)
 // Anonymous mappings, reused here. git's index-pack maps and unmaps a buffer per object (about
-// 25,000 mmap+munmap pairs for sandpie's pack): each was two round trips to the kernel thread,
+// 25,000 mmap+munmap pairs for a large repo's pack): each was two round trips to the kernel thread,
 // which also zeroed the range. An unmapped private anonymous range now stays mapped in the
 // kernel's books and waits here; the next anonymous mmap of the same size (up to twice its
 // size) takes it back, zeroed, without a trip. Anything that could disagree with the kernel's

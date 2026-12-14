@@ -6,7 +6,7 @@
 const OP = { CONNECT: 1, SEND: 2, RECV: 3, CLOSE: 4, POLL: 5, UDP: 6, SENDTO: 7, RECVFROM: 8, PING: 9, LISTEN: 10, ACCEPT: 11, PINGPOLL: 12,
   SERIALCFG: 13, SIGNALS: 14, SERIALLIST: 15 };
 // Desktop app only (the relay on this PC, see FALLBACK below): real UDP datagrams (WISP stream
-// type 0x02, one stream per destination) and serial ports (sandpie extension 0x80 / 0xF7-0xF9,
+// type 0x02, one stream per destination) and serial ports (walios extension 0x80 / 0xF7-0xF9,
 // desktop/wisp/udp-serial.js). Elsewhere UDP stays DNS-only and serial ports do not exist.
 const serialLists = new Map();    // request id -> {text, done} (0xf9 reply)
 let nextSerialList = 1;
@@ -151,7 +151,7 @@ function onFrame(ev, via) {
   }
 }
 // DATA in pieces of at most DATA_MAX bytes. Chromium sends a large WebSocket message as several
-// frames (a first frame plus continuations), and the relays (sandpie-server wisp.js, the desktop
+// frames (a first frame plus continuations), and the relays (relay/wisp.js, the desktop
 // app's) took each FRAME as one WISP message: the continuations were misread and dropped, so any
 // single write() above ~64 KB lost bytes silently (a 300 KB POST arrived 300 bytes short).
 const DATA_MAX = 16384;
@@ -248,7 +248,7 @@ async function answerDns(query) {  // -> DNS response carrying a synthetic A rec
 
 function finish(res) { Atomics.store(ctl, 6, res | 0); Atomics.store(ctl, 1, Atomics.load(ctl, 0)); Atomics.notify(ctl, 1); }
 
-// Host policy (sandpie secrets): while a run that uses a secret is going, the host sets
+// Host policy (e.g. a host's secrets): while a run that uses a secret is going, the host sets
 // the hosts that secret may be sent to, {t:'policy', allow:[...]}; every other outbound
 // connection and ping is refused. allow:null lifts it. "*.x.com" = any subdomain of x.com.
 // DNS still answers (so the refusal is a clean ECONNREFUSED, not a lookup failure).

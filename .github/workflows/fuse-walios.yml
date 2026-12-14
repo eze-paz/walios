@@ -1,7 +1,7 @@
 # FUSE test filesystems for walios: libfuse 3 examples (hello, passthrough, ...), fusermount3
 # and pjdfstest, built with the farm toolchain (farm/ci/toolchain.sh), published as release
 # fuse-walios-N (libfuse first, pjdfstest added when it is built).
-# They test FUSE in the walios kernel (sandpie docs/plans/walios-fuse-rclone.md, phase 1).
+# They test FUSE in the walios kernel (phase 1 of FUSE + rclone in walios).
 # Trigger: run it by hand (workflow_dispatch).
 name: fuse-walios
 on:

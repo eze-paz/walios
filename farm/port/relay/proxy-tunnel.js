@@ -2,7 +2,7 @@
 // DESKTOP ONLY. Opens a TCP stream to host:port through the proxy the app's own connections
 // use (Electron session.resolveProxy → a Chromium proxy list such as
 // "PROXY corp:8080; DIRECT"). The relay's sockets are raw Node sockets, which ignore the
-// Windows proxy settings; on a PC whose only way out is a proxy, sandpie itself worked
+// Windows proxy settings; on a PC whose only way out is a proxy, the host app itself worked
 // (Chromium) while every walios connection failed.
 //
 // Entries are tried in order: DIRECT, PROXY/HTTPS (HTTP CONNECT, plain or over TLS),

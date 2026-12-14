@@ -66,8 +66,8 @@
 <script>
 self.WALIOS_PKG_BASE = "https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-03/";
 </script>
-<script src="walios-backend.js?v=img37-nosnap"></script>
-<script src="walios-x11.js?v=1"></script>
+<script src="walios-backend.js?v=img38-names"></script>
+<script src="walios-x11.js?v=2"></script>
 <!-- Cross-origin isolation (SharedArrayBuffer): the same service-worker shim terminal.html uses. -->
 <script src="coi-register.js?v=1"></script>
 <script>
@@ -158,7 +158,7 @@ self.WALIOS_PKG_BASE = "https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-0
 
   let worker = null, sess = null;
   function connect() {
-    const X = self.SandpieX11, canvas = $('x');
+    const X = self.WaliosX11, canvas = $('x');
     canvas.width = SW; canvas.height = SH;
     const ch = new MessageChannel(), fch = new MessageChannel();
     const s = X.attach(ch.port1, canvas, { log: (m) => log('[x11] ' + m + '\n'), fbufPort: fch.port1 });

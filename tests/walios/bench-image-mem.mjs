@@ -36,8 +36,8 @@ const jsBy = () => rig.page.evaluate(async () => {
   for (const [k, v] of Object.entries(by)) if (v > 512 * 1024) out[k] = +(v / 1048576).toFixed(1);
   return out; }).catch((e) => ({ err: String(e).slice(0, 200) }));
 let kn = 0, prev = 0;
-const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'sandpie', base: '/k/K/' }); return id; };
-const MIG = { disk: '/root', opfs: '/root/sandpie', diskMigrate: { skip: ['.sandpie-cloudcache', 'sandpie_config.json'] } };
+const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'app', base: '/k/K/' }); return id; };
+const MIG = { disk: '/root', opfs: '/root/app', diskMigrate: { skip: ['.app-cloudcache', 'app_config.json'] } };
 const step = async (name) => { await new Promise((r) => setTimeout(r, 1500)); const b = browserMB(), j = await jsBy();
   console.log(`${name.padEnd(34)} browser ${String(b).padStart(5)} MB (+${b - prev})  js ${JSON.stringify(j)}`); prev = b; };
 try {

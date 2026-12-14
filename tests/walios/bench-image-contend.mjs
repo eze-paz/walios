@@ -17,8 +17,8 @@ const route = (rel, req, res, h) => { let f = null;
   fs.createReadStream(f).pipe(res); return true; };
 const rig = await startRig({ kernels: { K: KDIR }, route, disk: true });
 let kn = 0;
-const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'sandpie', base: '/k/K/' }); return id; };
-const IMG = { disk: '/root', opfs: '/root/sandpie', ...(process.env.NOSHARE === '1' ? { diskShare: false } : {}) };
+const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'app', base: '/k/K/' }); return id; };
+const IMG = { disk: '/root', opfs: '/root/app', ...(process.env.NOSHARE === '1' ? { diskShare: false } : {}) };
 const time = async (id, sh) => { const t = Date.now(); const r = await rig.call('run', id, sh, 20 * 60000, IMG); return { s: (Date.now() - t) / 1000, out: r.out.trim().slice(0, 60) }; };
 const stat = async (id) => { const r = await rig.call('run', id, 'cat /proc/walios-disk', 60000, IMG); const m = {}; for (const l of r.out.split('\n')) { const i = l.indexOf(' '); if (i > 0) m[l.slice(0, i)] = l.slice(i + 1); } return m; };
 try {

@@ -1,4 +1,4 @@
-// sandpie /modules/walios-x11.js — a small X11 client that shows a walios X server on a canvas.
+// walios-x11.js — a small X11 client that shows a walios X server on a canvas.
 //
 // An X server in walios (Xvfb, from the farm's xorg-server package) listens on the guest's
 // loopback 127.0.0.1:6000+N. The kernel hands the page a connection to it as a MessagePort
@@ -11,7 +11,7 @@
 // Nothing here is walios-specific beyond the transport: { postMessage({t:'data', b}),
 // onmessage <- {t:'data'|'eof'|'refused'|'open'} }.
 //
-// CLASSIC script. SandpieX11.attach(port, canvas, opts) -> session
+// CLASSIC script. WaliosX11.attach(port, canvas, opts) -> session
 //   session: { ready: Promise<{width,height,vendor}>, close(), stats, onclose }
 (function (root) {
   'use strict';
@@ -358,5 +358,5 @@
     return session;
   }
 
-  root.SandpieX11 = { attach, keysymOf };
+  root.WaliosX11 = { attach, keysymOf };
 })(typeof self !== 'undefined' ? self : this);

@@ -4,7 +4,7 @@
 //   0x02 UDP     standard WISP: the stream is a connected UDP socket to host:port, and every
 //                DATA frame is one datagram, both ways. Off on the server, whose public address
 //                must not send UDP for anyone (amplification).
-//   0x80 SERIAL  sandpie extension: host = a COM port name ("COM3"); DATA frames are the bytes
+//   0x80 SERIAL  walios extension: host = a COM port name ("COM3"); DATA frames are the bytes
 //                read and written. walios opens /dev/ttyS<N> as COM<N+1> (the WSL convention).
 //                Control frames, client → relay, on the stream's id:
 //                  0xF7 SERIALCFG [baud:u32][dataBits:u8][parity:u8 0 none 1 odd 2 even

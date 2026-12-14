@@ -1,5 +1,5 @@
 #!/bin/bash
-# pjdfstest on real Linux, as a reference for walios (sandpie docs/plans/walios-fuse-rclone.md):
+# pjdfstest on real Linux, as a reference for walios:
 # the same test scripts walios runs (release fuse-walios-N's pjdfstest-tests.tar.gz), the
 # pjdfstest program and libfuse's passthrough example built natively, run as root on tmpfs
 # (walios' RAM filesystem's counterpart) and through passthrough over that tmpfs

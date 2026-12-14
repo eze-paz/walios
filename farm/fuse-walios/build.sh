@@ -1,8 +1,8 @@
 #!/bin/bash
 # libfuse 3 examples (hello, hello_ll, passthrough, passthrough_ll, passthrough_fh, null...),
 # fusermount3, and pjdfstest, built for walios with the farm toolchain. Used by
-# .github/workflows/fuse-walios.yml. Their purpose: test FUSE in the walios kernel (sandpie
-# docs/plans/walios-fuse-rclone.md, phase 1).
+# .github/workflows/fuse-walios.yml. Their purpose: test FUSE in the walios kernel (phase 1
+# of FUSE + rclone in walios).
 #   STAGE=libfuse|pjdfstest build.sh <toolchain dir> <out dir>
 set -uo pipefail
 TC=$(realpath "$1"); OUT=$(realpath -m "$2"); mkdir -p "$OUT"

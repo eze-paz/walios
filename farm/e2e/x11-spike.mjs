@@ -6,7 +6,7 @@
 //        --kernel <dir: wali-worker.js wali-proc-worker.js opfs-worker.js> --rt <dir: busybox.wasm rootfs.tar.gz> \
 //        [--cache dir] [--out root.png] [--cmd 'extra shell'] [--display walios-x11.js]
 //
-// --display <sandpie modules/walios-x11.js>: the P1 display test. The page opens the X server
+// --display <kernel/walios-x11.js>: the P1 display test. The page opens the X server
 // itself (kernel 'tcp-open': a MessagePort into 127.0.0.1:6000), draws it on a canvas with that
 // client, moves the pointer (xeyes must follow), types and clicks into x11-keyprobe.py's
 // window (it logs what arrives), and the canvas is compared with xwd's dump of the same screen.

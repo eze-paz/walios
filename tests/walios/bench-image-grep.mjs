@@ -14,15 +14,15 @@ const route = (rel, req, res, h) => { let f = null;
   res.writeHead(200, { ...h, 'content-type': /\.js$/.test(f) ? 'text/javascript' : 'application/octet-stream' });
   fs.createReadStream(f).pipe(res); return true; };
 const rig = await startRig({ kernels: { K: KDIR }, route, disk: true });
-const IMG = { disk: '/root', opfs: '/root/sandpie' };
+const IMG = { disk: '/root', opfs: '/root/app' };
 const run = (id, c) => rig.call('run', id, c, 20 * 60000, IMG);
 const time = async (id, c) => { const t = Date.now(); const r = await run(id, c); return ((Date.now() - t) / 1000).toFixed(2) + ' s ' + r.out.trim().slice(0, 40); };
 try {
-  await rig.call('boot', 'w', { opfs: true, scope: 'sandpie', base: '/k/K/' });
+  await rig.call('boot', 'w', { opfs: true, scope: 'app', base: '/k/K/' });
   let t = Date.now();
   await run('w', `mkdir -p /root/g; cd /root/g; head -c ${KB * 1024} /dev/zero | tr '\\0' a > /tmp/one; for d in $(seq 0 ${Math.ceil(N / 500) - 1}); do mkdir $d; for i in $(seq 500); do cp /tmp/one $d/$i; done; done; find . -type f | wc -l`);
   console.log(`${N} x ${KB} KB written in ${((Date.now() - t) / 1000).toFixed(1)} s`);
-  await rig.call('boot', 'r', { opfs: true, scope: 'sandpie', base: '/k/K/' });
+  await rig.call('boot', 'r', { opfs: true, scope: 'app', base: '/k/K/' });
   console.log('mount + true      ' + await time('r', 'true'));
   for (let i = 1; i <= 3; i++) console.log(`grep -rl zzz #${i}   ` + await time('r', 'grep -rl zzz /root/g | wc -l'));
   for (let i = 1; i <= 2; i++) console.log(`cat all #${i}       ` + await time('r', 'find /root/g -type f -exec cat {} + | wc -c'));

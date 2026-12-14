@@ -33,7 +33,7 @@ let root = null, rootReady = null;
 
 // ---- channels ----------------------------------------------------------------
 const chans = new Map();                      // ch id -> channel
-// A scope of the form "*<folder>\n<folder>…" (sandpie-worker: a chat that may write in several
+// A scope of the form "*<folder>\n<folder>…" (a host: a chat that may write in several
 // workspace folders, its own and the user's projects): /root is the whole workspace, and writes
 // are refused (EROFS) outside those folders. Reads go anywhere, as with no scope.
 function mkChan(id, scope0, cf) {
@@ -48,13 +48,13 @@ function post(C, m) { try { self.postMessage(C ? Object.assign(m, { ch: C.id }) 
 // Optional scope (per channel): every guest path is resolved under this OPFS folder
 // ("projects/x"), so /root is that folder and nothing outside it is reachable. Unlike `subdir`,
 // rels stay full workspace paths, so the cloud index, hydration and change reports all keep
-// working unchanged. Set by the spawner (sandpie-worker: a conversation's folder).
+// working unchanged. Set by the spawner (e.g. a conversation's folder).
 // The home's dotfolders stay the home's in a scoped kernel: ~/.ssh is the workspace-root
 // .ssh whatever the conversation's folder is (ssh reads $HOME/.ssh, and HOME=/root is the
 // folder). Everything else under /root stays confined to the folder.
-// Lean harness (>>> lean, sandpie-harness-nostore): memory, skills and routines are plain
-// files the model writes under /root/sandpie, so there /root/sandpie is the APP's store
-// whatever the folder (before, a scoped kernel wrote <folder>/sandpie/memory/..., which the
+// Shared app store ('share-store', with host-cfg appDir): files the model writes under
+// /root/<appDir> (memory, skills, routines) are the APP's store whatever the folder
+// (otherwise a scoped kernel would write <folder>/<appDir>/..., which the
 // app never reads). Off by default: a scoped kernel cannot see the app's store.
 let shareStore = false;
 // A host's settings ({t:'host-cfg'}, sent once after the worker starts; none by default):
@@ -91,8 +91,8 @@ const S = (C, rel) => { const scope = C.scope; const r = String(rel || '').repla
 //     on it is answered EIO at once. Poisoned rather than "carry on", because the stalled
 //     request still owns the channel's ctl/data window -- if it ever woke up it would write a
 //     stale answer over a later request's. The host detaches a poisoned channel with its
-//     kernel and the next run boots a fresh kernel on a fresh channel (sandpie-worker.js,
-//     k.sick). Other channels are not affected: they never wait on each other.
+//     kernel and the next run boots a fresh kernel on a fresh channel (the host
+//     retires it). Other channels are not affected: they never wait on each other.
 let debugStall = '';                          // test hook, see 'debug-stall'
 let debugNoMove = false;                      // test hook: behave like a browser without handle.move()
 let debugEio = '';                            // test hook, see 'debug-eio'
@@ -129,7 +129,7 @@ function note(C, msg) {
 // Paths the guest deleted. Listing a cloud-only file (above) means the guest can
 // see files whose bytes are still in the cloud -- and `rm` on one used to remove
 // nothing and then re-list it from the index, so the file looked undeletable. The
-// remote delete goes through the app's own handshake (Sandpie 'file:deleted' ->
+// remote delete goes through the app's own handshake (the host's delete event ->
 // the sync provider's onFileDeleted), but that is asynchronous and needs a token, while `rm`
 // has to look like it worked NOW. So a deleted path is remembered here and
 // suppressed from every cloud-index merge; the page persists the set and replays it
@@ -175,20 +175,20 @@ function reportRemoved(C, rel) {
 }
 
 // ---- dehydrated (cloud-only) files ----------------------------------------
-// sandpie's cloud sync is on-demand: a file can exist in the user's cloud storage and
+// A host's cloud sync may be on-demand: a file can exist in the user's cloud storage and
 // have NO bytes in OPFS at all. Those files were invisible to the guest, so a
-// directory full of them listed EMPTY -- `ls /root/sandpie/secrets` looked like
+// directory full of them listed EMPTY -- `ls /root/<app>/secrets` looked like
 // data loss when the data was merely not downloaded yet. So:
 //   listing  -> the cloud INDEX (the sync provider writes it to IndexedDB; the store is
 //               named in the provider config) is merged in,
 //               giving the real name/size/mtime with no network at all;
 //   opening  -> the bytes are pulled down on first touch (get_temporary_link ->
-//               the provider's worker module (self.SandpieCloud.download), the same
+//               the provider's worker module (self.WaliosCloud.download), the same
 //               path the file tools use).
 //
 // Provider-neutral: the spawner posts {t:'cloud', provider} (the sync provider's
-// worker config, see core.js SandpieCloudWorkerClient); this bridge importScripts
-// provider.workerModule and talks to self.SandpieCloud only.
+// worker config); this bridge importScripts
+// provider.workerModule and talks to self.WaliosCloud only.
 // Placeholders are only ever shown when we hold a token to hydrate them with, so
 // the guest never sees a file it cannot then read.
 
@@ -460,7 +460,7 @@ function setCloud(provider, lazy, ls) {
 let cloudKey = null;
 // ---- cloud-only files: listed live, one folder at a time ----
 // There is no cloud index. The host answers "what is in this cloud folder" (askHost 'cloud-ls',
-// sandpie-worker.js _cloudLs: one list_folder call through the app worker's cloud client). A folder's answer is
+// the host's cloud client: one list_folder call). A folder's answer is
 // kept LS_TTL_MS, so one `ls -l` (READDIR, then a stat per entry) costs one call, not one per
 // entry; a later command sees the cloud as it is then. Only an on-demand ("dehydrated")
 // workspace has cloud-only files; an eager one lists OPFS alone, as before.
@@ -850,7 +850,7 @@ function caseClash(C, rel) {
     + ' treats them as ONE file, so in the cloud one will replace the other. Rename one of them.');
 }
 // ---- installed shared apps: the team hub's listing, not OPFS's ----------------
-// sandpie/shared-installed/<app>/... mirrors the team hub (sharing.js), and the hub is the
+// <sharedDir>/<app>/... mirrors the host's shared-app hub, and the hub is the
 // ONLY source of truth for what exists there. OPFS holds just the files fetched so far, and
 // may hold leftovers of apps the hub dropped; the workspace cloud index never covers this
 // folder. So, once the host has sent the hub's file list ('shared-index', every run start):
@@ -898,7 +898,7 @@ function sharedForget(rel) {
   const cut = lr.lastIndexOf('/'); const pd = sharedDirs.get(lr.slice(0, cut));
   if (pd) pd.delete(lr.slice(cut + 1));
 }
-// A round trip to the host (sandpie-worker.js 'host-req'); null on timeout or no host answer.
+// A round trip to the host ('host-req'); null on timeout or no host answer.
 const hostWaits = new Map(); let hostSeq = 0;
 // Never past the request's own budget (C.deadline, set by serve): one request can ask the host
 // several times in a row (a cloud listing per directory of a path), and each wait had its own

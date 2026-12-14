@@ -38,8 +38,8 @@ try {
     ['git grep', 'cd /root/proj && git -c user.name=b -c user.email=b@b -c core.fsmonitor=false grep -l zzz | wc -l'],
   ];
 
-  const img = await boot('sandpie');
-  const IMG = { disk: '/root', opfs: '/root/sandpie', diskMigrate: { skip: ['.sandpie-cloudcache', 'sandpie_config.json'] }, ...(process.env.NOSHARE === '1' ? { diskShare: false } : {}) };   // NOSHARE=1: blob reads on Chromium
+  const img = await boot('app');
+  const IMG = { disk: '/root', opfs: '/root/app', diskMigrate: { skip: ['.app-cloudcache', 'app_config.json'] }, ...(process.env.NOSHARE === '1' ? { diskShare: false } : {}) };   // NOSHARE=1: blob reads on Chromium
   await time(img, 'rm -rf /tmp/proj && cp -r /root/proj /tmp/proj', IMG);
   console.log('op'.padEnd(36) + '/tmp (RAM)'.padStart(14) + 'image'.padStart(10) + '   image/tmp');
   for (const [name, sh] of OPS) {

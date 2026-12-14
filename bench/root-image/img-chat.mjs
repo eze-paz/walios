@@ -15,11 +15,11 @@ const PH = (process.argv[3] || 'n,w,o,r').split(',');
 const C = checker();
 const rig = await startRig({ kernels: { K: process.argv[2] }, route });
 let kn = 0;
-const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'sandpie', base: '/k/K/' }); return id; };
-const IMG = (o) => Object.assign({ disk: '/root', opfs: '/root/sandpie' }, o || {});
+const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'app', base: '/k/K/' }); return id; };
+const IMG = (o) => Object.assign({ disk: '/root', opfs: '/root/app' }, o || {});
 const clean = (s) => String(s || '').replace(/\[host\] (OPFS lazily|loaded|engine)[^\n]*\n/g, '');
 const run = async (id, c, o) => { const r = await rig.call('run', id, c, 120000, IMG(o)); r.err = clean(r.err); return r; };
-const fsop = (id, m) => rig.call('fsop', id, Object.assign({ disk: '/root', opfs: '/root/sandpie' }, m));
+const fsop = (id, m) => rig.call('fsop', id, Object.assign({ disk: '/root', opfs: '/root/app' }, m));
 const show = (r) => JSON.stringify(r.out) + ' ' + r.err.slice(0, 400);
 try {
   if (PH.includes('n')) {
@@ -95,8 +95,8 @@ try {
     C.check('mv onto an existing name needs overwrite', !r.ok && /EEXIST/.test(r.error), JSON.stringify(r));
     r = await fsop(A, { op: 'rm', path: '/root' });
     C.check('the workspace itself cannot be removed', !r.ok, JSON.stringify(r));
-    r = await fsop(A, { op: 'write', path: '/root/sandpie/x', text: 'x' });
-    C.check('sandpie/ is not on the image', !r.ok && /EXDEV/.test(r.error), JSON.stringify(r));
+    r = await fsop(A, { op: 'write', path: '/root/app/x', text: 'x' });
+    C.check('app/ is not on the image', !r.ok && /EXDEV/.test(r.error), JSON.stringify(r));
     r = await fsop(A, { op: 'rm', path: '/root/o', recursive: true });
     C.check('rm -r', r.ok, JSON.stringify(r));
     await rig.call('terminate', A);
@@ -123,8 +123,8 @@ try {
       await put('link', 'docs/a.txt');
       await put('b\uf05cs.txt', 'backslash');
       await put('empty/.keep', '');
-      await put('sandpie/keep.txt', 'app');
-      await put('.sandpie-cloudcache/c', 'cache');
+      await put('app/keep.txt', 'app');
+      await put('.app-cloudcache/c', 'cache');
       await put('.walios-mv-123', 'leftover');
       await new Promise((res) => { const q = indexedDB.open('walios-fsmeta', 1); q.onupgradeneeded = () => q.result.createObjectStore('modes');
         q.onsuccess = () => { const tx = q.result.transaction('modes', 'readwrite'), s = tx.objectStore('modes');
@@ -133,10 +133,10 @@ try {
       return true;
     });
     C.check('seeded a plain-OPFS workspace', seeded === true);
-    const MIG = { diskMigrate: { skip: ['.sandpie-cloudcache', 'sandpie_config.json'] } };
+    const MIG = { diskMigrate: { skip: ['.app-cloudcache', 'app_config.json'] } };
     const A = await boot();
-    let r = await run(A, 'cat /root/docs/a.txt; echo; stat -c "%a %Y" /root/docs/a.txt; stat -c "%a %u" /root/docs; stat -c %a /root/bin/run.sh; /root/bin/run.sh; readlink /root/link; cat "/root/b\\s.txt"; echo; test -d /root/empty && echo emptydir; cat /root/sandpie/keep.txt; echo; ls -A /root | sort | tr "\\n" " "', MIG);
-    C.check('files, modes, mtimes, owners, symlinks and odd names came across', r.out === 'alpha\n644 1234567\n700 1000\n755\nran\ndocs/a.txt\nbackslash\nemptydir\napp\n.ssh b\\s.txt bin docs empty link sandpie ' || r.out === 'alpha\n644 1234567\n700 1000\n755\nran\ndocs/a.txt\nbackslash\nemptydir\napp\nb\\s.txt bin docs empty link sandpie ', show(r));
+    let r = await run(A, 'cat /root/docs/a.txt; echo; stat -c "%a %Y" /root/docs/a.txt; stat -c "%a %u" /root/docs; stat -c %a /root/bin/run.sh; /root/bin/run.sh; readlink /root/link; cat "/root/b\\s.txt"; echo; test -d /root/empty && echo emptydir; cat /root/app/keep.txt; echo; ls -A /root | sort | tr "\\n" " "', MIG);
+    C.check('files, modes, mtimes, owners, symlinks and odd names came across', r.out === 'alpha\n644 1234567\n700 1000\n755\nran\ndocs/a.txt\nbackslash\nemptydir\napp\n.ssh b\\s.txt bin docs empty link app ' || r.out === 'alpha\n644 1234567\n700 1000\n755\nran\ndocs/a.txt\nbackslash\nemptydir\napp\nb\\s.txt bin docs empty link app ', show(r));
     C.check('it said so', /moved into the disk image: \d+ files/.test(r.err), r.err);
     const top = await rig.call('opfsList', '');
     C.check('the originals are still there', top.includes('docs') && top.includes('bin'), JSON.stringify(top));
@@ -149,7 +149,7 @@ try {
     await rig.call('terminate', A); await rig.call('terminate', B);
     // a migration that stopped half way runs again; a too-large workspace stays on the bridge
     const L = await boot();
-    r = await run(L, 'ls /root | head -3', { diskStore: '.img-big', diskMigrate: { skip: ['.sandpie-cloudcache', '.walios-image'], max: 10 } });
+    r = await run(L, 'ls /root | head -3', { diskStore: '.img-big', diskMigrate: { skip: ['.app-cloudcache', '.walios-image'], max: 10 } });
     r = await fsop(L, { op: 'state', diskStore: '.img-big' });
     C.check('too large: the host is told to keep the bridge', r.ok && r.image === false && r.legacy && r.legacy.bytes > 10, JSON.stringify(r));
   }

@@ -154,16 +154,16 @@
   <div id="pkglist"></div>
 </div></div>
 
-<!-- Shared with sandpie's run_python: same CPython, same package bundles, same env.
-     Source of truth is the sandpie repo (modules/walios-backend.js). -->
+<!-- The boot library every walios host runs: same CPython, same package bundles, same env.
+     Source of truth: kernel/walios-backend.js (browser/ keeps the site's copy). -->
 <script>
 // Site build: OS images and bundles come from the public package release (GitHub Releases
-// behind a Cloudflare Worker), never from this static host or from sandpie's server.
+// behind a Cloudflare Worker), never from this static host.
 self.WALIOS_SW = new URL('../coi-sw.js', document.baseURI).href;
 self.WALIOS_PKG_BASE = "https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-03/";
 self.WALIOS_NODE_BASE = new URL('../kernel/walios-node-poc/', document.baseURI).pathname;
 </script>
-<script src="walios-backend.js?v=vfs47-exitself"></script>
+<script src="walios-backend.js?v=img38-names"></script>
 <script src="../kernel/xterm.js"></script>
 <script src="../kernel/xterm-addon-fit.js"></script>
 <!-- Cross-origin isolation shim. The worker-per-process engine needs SharedArrayBuffer,
@@ -198,7 +198,7 @@ const fit = new FitAddon.FitAddon(); term.loadAddon(fit);
 term.open(document.getElementById('term')); fit.fit(); term.focus();
 
 let worker = null, running = false;
-const WB = self.WALIOS_BACKEND;   // shared with sandpie's run_python (must come first: everything below reads it)
+const WB = self.WALIOS_BACKEND;   // the boot library (must come first: everything below reads it)
 const BB = WB.BUSYBOX;            // one busybox for every host; the version (and what changed in it) lives in walios-backend.js
 // Programs: the shared set (WB.manifest: busybox, python, lua, qjs/qjsc, ssh, make, rustc, clang).
 // Nothing host-specific is left.

@@ -1,5 +1,5 @@
 // A walios kernel rig for reliability tests: the real wali-worker.js (plus its OPFS and WISP
-// workers) driven straight from a small page in HEADLESS Chromium -- no sandpie app, no
+// workers) driven straight from a small page in HEADLESS Chromium -- no host app, no
 // model, nothing on the screen. Used by the e2e-reliab-*.mjs and soak-*.mjs tests.
 //
 //   const rig = await startRig({ kernelDir, wisp, cdnCache, phone });   (always cross-origin isolated: SAB is walios's only engine)
@@ -14,7 +14,7 @@
 //   http(id, port, req, ms)  page -> guest loopback TCP (the 'tcp-open' bridge): raw request
 //                            bytes in, { ok, status, body, ms, why } out
 //   relay(id, url, fallback) point a live kernel's WISP worker at another relay
-//   terminate(id)            drop the kernel (as sandpie's reaper does)
+//   terminate(id)            drop the kernel (as a host's reaper does)
 //   events(id)               kernel messages the rig did not consume (bridge-dead, stuck, ...)
 //
 // Package files (rclone is 67 MB) are fetched from the walios CDN once and kept in
@@ -34,7 +34,7 @@ import { fileURLToPath } from 'node:url';
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Where the page's files come from, in this repo:
 //   /walios/<f>                   kernel/ (the source), then WALIOS_ASSETS (files only the box serves,
-//                                 e.g. a dir filled by eze-paz/sandpie tests/walios/fetch-assets.sh), then browser/
+//                                 e.g. a copy of a host's /walios/), then browser/
 const WAL_DIRS = [path.join(repoRoot, 'kernel'), process.env.WALIOS_ASSETS, path.join(repoRoot, 'browser')].filter(Boolean).map((d) => path.resolve(d));
 const walFile = (name) => { for (const d of WAL_DIRS) { const f = path.join(d, name); if (fs.existsSync(f) && !fs.statSync(f).isDirectory()) return f; } return null; };
 const served = (f) => [repoRoot, ...WAL_DIRS].some((d) => f.startsWith(d));
@@ -83,7 +83,7 @@ export async function startRig(o = {}) {
     const rel = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '');
     const h = { 'cache-control': 'no-store', 'cross-origin-resource-policy': 'cross-origin',
       'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp',
-      // the Android WebView isolates only an allowlisted origin that also sends this (as sandpie.app does)
+      // the Android WebView isolates only an allowlisted origin that also sends this (as a host's server does)
       'document-isolation-policy': 'isolate-and-require-corp' };
     try {
       if (rel === '__rig.html') { res.writeHead(200, { ...h, 'content-type': 'text/html' }); return res.end(RIG_HTML); }
@@ -147,7 +147,7 @@ export async function startRig(o = {}) {
   try { ({ chromium } = require('playwright')); } catch (_) { ({ chromium } = require(path.join(execSync('npm root -g').toString().trim(), 'playwright'))); }
   // Headless, always (CLAUDE.md: tests never open a window in front of the owner).
   // o.cdp (e.g. 'http://127.0.0.1:9334'): drive a REAL phone's WebView over DevTools instead of a
-  // local browser -- the sandpie debug app (com.gasn2.sandpie.dev, allowlists http://127.0.0.1:8139),
+  // local browser -- an Android debug app whose WebView allowlists http://127.0.0.1:8139,
   // with `adb forward tcp:9334 localabstract:webview_devtools_remote_<pid>` and `adb reverse
   // tcp:8139 tcp:8139`, and o.port 8139. Nothing is launched on this PC; close() disconnects.
   if (o.cdp) {
@@ -263,7 +263,7 @@ const RIG_PAGE_JS = String.raw`
     const msg = await B.runMessage(Object.assign({ kind: 'tool', argv: ['sh', '-c', sh], pkgs, autostart: false }, extra || {}));
     // test-only fields the backend's runMessage does not carry
     for (const f of ['footprintBudgetMB', 'strace']) if (extra && extra[f] !== undefined) msg[f] = extra[f];
-    if (k.runs++) msg.tars = [];   // a kernel installs a run's tars on EVERY run: first run only (as sandpie does)
+    if (k.runs++) msg.tars = [];   // a kernel installs a run's tars on EVERY run: first run only (as a host does)
     return new Promise((resolve) => {
       const c = { out: '', err: '', t0: performance.now(), resolve };
       c.timer = setTimeout(() => { if (k.cur !== c) return; k.cur = null; try { k.w.postMessage({ t: 'killall' }); } catch (_) {} resolve({ code: 'timeout', out: c.out, err: c.err, ms: Math.round(performance.now() - c.t0) }); }, ms || 120000);
@@ -297,7 +297,7 @@ const RIG_PAGE_JS = String.raw`
         else if (m.t === 'eof') fin(m.why ? { ok: false, why: 'eof: ' + m.why } : { ok: true });
         else if (m.t === 'refused') fin({ ok: false, why: 'refused: ' + (m.why || '') }); };
       p.start();
-      B.tcpRelay(k.w, ch.port2, port, k.conns);   // as sandpie does: the host can end it (terminate)
+      B.tcpRelay(k.w, ch.port2, port, k.conns);   // the host can end it (terminate)
     });
   }
   window.RIG = { boot, run, kstats, opfsMsg, autostart, relay, terminate, events, http, K, ready: true };

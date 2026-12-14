@@ -1,9 +1,9 @@
-// Memory vs speed of one walios kernel on typical sandpie agent commands, run in rounds with
+// Memory vs speed of one walios kernel on typical agent commands, run in rounds with
 // think-time gaps between them (packages reused across rounds). One fresh headless browser per
 // run; prints per-command times per round and the browser's private memory after each round.
 //
 //   node bench/mem-diet/ab.mjs <kernel dir> <label> [rounds=3] [gapMs=15000]
-//   env RIG = path to sandpie's tests/walios/_rig-img.mjs (default C:/w/sp-mem/...)
+//   env RIG = path to tests/walios/_rig-img.mjs (default C:/w/sp-mem/...)
 import { execFileSync } from 'node:child_process'; import { pathToFileURL } from 'node:url'; import fs from 'node:fs'; import path from 'node:path';
 const RIG = process.env.RIG || 'C:/w/sp-mem/tests/walios/_rig-img.mjs';
 const { startRig } = await import(pathToFileURL(RIG).href);

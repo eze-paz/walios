@@ -24,16 +24,16 @@
   // tabs keep running the old kernel: a security fix is not deployed until this moves.
   // Deploy the workers to the server first, then bump. Never reuse a value.
   // What each version changed: this file's git log.
-  const WORKER_V = 'sab12';   // sab12: poll/select/epoll_wait evaluate the CALLER's fd table after a wait (a sibling thread's vfork window made a parked poll see the child's table: POLLNVAL on a closed CLOEXEC fd; the XFCE panel's GLib inotify aborted when it launched an app).   // sab11: sab11: host settings replace the sandpie names (host-cfg appDir/sharedDir/cacheDir, self.WaliosCloud, host-listed services, WALIOS_* env); sab10: memory grows take their base from grow()'s return value -- thread workers and the kernel grew the shared memory at once and took the same pages (scipy milp/linprog, signal czt heap corruption) (walios bec5e8e).   // sab9: mmap grows ahead + known-zero free blocks, cheaper pooled restore, node: lib/ shared per kernel, two warm spare node workers, faster fs calls, 64-bit offsets (walios a7858a1).   // sab8: spawn-fast -- syscalls answered by a shared kernel poller, path/stat caches, warm python start (mutable globals only), process workers reset ahead of use (walios spawn-fast).   // sab7: process workers reuse anonymous mmaps, socket receive buffer, kstats reqs (walios 238cd5e).   // sab6: SAB-only tidy -- no message-port guard, no redundant SAB check in the disk image (walios 17d6dd2).   // sab5: iOS footprint budget -- 1.5 GB (the WebContent jetsam limit), checked before every fork, spawn, thread and mmap (walios afcf393).   // sab4: real CPU count (nproc = cores), mmap zeroing via memory.fill (walios ae134bf).   // sab3: phone out-of-memory is address space -- grow failures are OOM (EAGAIN/ENOMEM, not fatal), memory-count ceiling (walios a25cb72).   // sab2: fork bomb recovery -- learned memory ceiling, EAGAIN near it, killall ends in-flight forks (walios 8d1f5e4).   // sab1: SAB is the kernel's only engine (no hybrid, no in-process JSPI engine), node is back, SAB bridges only (walios sab-only).   // img52-pool: workers and in-process instances pooled at exit, stored bundles reused across kernels, one compiled copy per program (walios e839147)
+  const WORKER_V = 'sab12';   // sab12: poll/select/epoll_wait evaluate the CALLER's fd table after a wait (a sibling thread's vfork window made a parked poll see the child's table: POLLNVAL on a closed CLOEXEC fd; the XFCE panel's GLib inotify aborted when it launched an app).   // sab11: sab11: host settings replace app-specific names (host-cfg appDir/sharedDir/cacheDir, self.WaliosCloud, host-listed services, WALIOS_* env); sab10: memory grows take their base from grow()'s return value -- thread workers and the kernel grew the shared memory at once and took the same pages (scipy milp/linprog, signal czt heap corruption) (walios bec5e8e).   // sab9: mmap grows ahead + known-zero free blocks, cheaper pooled restore, node: lib/ shared per kernel, two warm spare node workers, faster fs calls, 64-bit offsets (walios a7858a1).   // sab8: spawn-fast -- syscalls answered by a shared kernel poller, path/stat caches, warm python start (mutable globals only), process workers reset ahead of use (walios spawn-fast).   // sab7: process workers reuse anonymous mmaps, socket receive buffer, kstats reqs (walios 238cd5e).   // sab6: SAB-only tidy -- no message-port guard, no redundant SAB check in the disk image (walios 17d6dd2).   // sab5: iOS footprint budget -- 1.5 GB (the WebContent jetsam limit), checked before every fork, spawn, thread and mmap (walios afcf393).   // sab4: real CPU count (nproc = cores), mmap zeroing via memory.fill (walios ae134bf).   // sab3: phone out-of-memory is address space -- grow failures are OOM (EAGAIN/ENOMEM, not fatal), memory-count ceiling (walios a25cb72).   // sab2: fork bomb recovery -- learned memory ceiling, EAGAIN near it, killall ends in-flight forks (walios 8d1f5e4).   // sab1: SAB is the kernel's only engine (no hybrid, no in-process JSPI engine), node is back, SAB bridges only (walios sab-only).   // img52-pool: workers and in-process instances pooled at exit, stored bundles reused across kernels, one compiled copy per program (walios e839147)
 
   // Where the OS images and package bundles (every .wasm and .tar.gz named below) come
-  // from. '' = next to wali-worker.js, i.e. this server's /walios/ -- sandpie's own copies,
+  // from. '' = next to wali-worker.js, i.e. this server's /walios/ -- the host's own copies,
   // the default. A base ending in '/' fetches them from the public walios package release
   // instead (eze-paz/walios farm/cdn/README.md): `${PKG_BASE}busybox.wasm`. The release tag in that
   // base is the version, so the ?v= cache-busters are dropped there. Switching is this one
   // string, or self.WALIOS_PKG_BASE set before this file loads (how the e2e points at a
   // local proxy). Workers, bin/ scripts, cacert.pem and the package index stay on /walios/.
-  // Sandpie's own hosts also send wali-worker.js the CDN url -> /walios/ copy map
+  // A host that serves copies also sends wali-worker.js the CDN url -> /walios/ copy map
   // (ART_LOCAL, as artFallback) so a CDN outage falls back to this server; a host that
   // must not touch this server (the public walios site) passes fallback:false.
   const PKG_BASE = typeof g.WALIOS_PKG_BASE === 'string' ? g.WALIOS_PKG_BASE : '';
@@ -101,8 +101,8 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
   // git-extras: scalar, git-shell, git-http-backend, git-daemon,
   // mounted the first time git runs (kept out of the boot-time git-core).
   const GIT_WASM = 'git-2.45.3-w4.wasm', GIT_EXTRAS = 'git-extras.tar.gz?v=3';   // w4: built with libcurl; git-extras v3 adds git-remote-http(s)/ftp(s) + git-http-fetch from the same tree
-  // rclone for the Dropbox mount (sandpie-worker.js _waliosCloudPrefix): the build WITH the host
-  // proxy patch (WALIOS_DROPBOX_PROXY: its Dropbox calls go to dropbox.sandpie, the host adds the real
+  // rclone for the Dropbox mount (a host's cloud mount): the build WITH the host
+  // proxy patch (WALIOS_DROPBOX_PROXY: its Dropbox calls go to a name the host serves, the host adds the real
   // token). Under its own name: pkgcache/rclone.wasm is an older build without the patch, whose
   // calls carry the guest's placeholder token (every path under /root answers EIO).
   const RCLONE_WASM = 'rclone-proxy1.wasm?v=1';   // ?v: the kernel keeps it in Cache Storage (67 MB: past what the HTTP cache keeps)
@@ -343,8 +343,8 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
     //   argv, cwd, pty, cols, rows   as in the run message
     // The busybox root module; BB_VER above names the build. What each build added: this file's git log.
     BUSYBOX: art('busybox.wasm?v=' + BB_VER),
-    // Has this browser's workspace moved into the disk image (sandpie-worker.js _wsfsInit)?
-    // Then /root outside sandpie/ lives there, for every host: the app's kernels and the
+    // Has this browser's workspace moved into the disk image?
+    // Then /root outside the app folder lives there, for every host: the app's kernels and the
     // terminal. Only the app moves a workspace in; a host that finds no image keeps plain OPFS.
     rootImage() {
       if (this._rootImageP) return this._rootImageP;
@@ -377,7 +377,7 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
     async runMessage(o) {
       const base = o.base || '/walios/';
       // the terminal: /root is the disk image and IMAGE_FILES_AT the host's store (its bridge is
-      // scoped to sandpie/), as in the app's whole-workspace kernels (sandpie-worker _imgRunOpts)
+      // scoped to the app folder), as in a host's whole-workspace kernels
       const img = o.kind === 'terminal' && await this.rootImage();
       const bb = o.busybox || this.BUSYBOX;
       const pkgs = o.pkgs ? await o.pkgs : null;
@@ -406,8 +406,8 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
         t: 'run', wasm: bb,
         strace: !!g.WALIOS_STRACE,   // debugging: self.WALIOS_STRACE = true logs every syscall to stderr
         manifest: Object.assign({}, pkgs ? pkgs.manifest : {}, this.manifest(bb), o.manifest || {}),
-        // o.tars: extra boot tars after the rootfs (a conversation's saved VM state, see
-        // sandpie-worker.js _waliosVm*). The kernel installs a run message's tars on EVERY run,
+        // o.tars: extra boot tars after the rootfs (a conversation's saved VM state,
+        // kept by the host). The kernel installs a run message's tars on EVERY run,
         // so a host passes them on a kernel's first run only.
         // git-core.tar.gz: git 2.45.3's scripted commands for GIT_EXEC_PATH (built by eze-paz/walios
         // farm/ci/gittests): `git submodule` and friends.
@@ -439,7 +439,7 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
       // Both need nothing but node.
       await Promise.all(['cc', 'wfetch', 'wextract', 'build-pkg', 'ar', 'ranlib', 'ld',
                          'nm', 'strip', 'objdump', 'pkg-config', 'npm', 'npm-lite', 'pip', 'rustc', 'apk-x86', 'port'].map(async (n) => {
-        // ?v= is cached immutable for a year (sandpie-server app.js): bump it with ANY bin/
+        // ?v= is cached immutable for a year (by a host that pins versions): bump it with ANY bin/
         // change.
         const buf = await this.bootFile((base || '/walios/') + 'bin/' + n + '?v=15'); if (buf) b['/usr/bin/' + n] = buf;
       }));
@@ -617,7 +617,7 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
       const FARM_KINDS = ['exe', 'pkg', 'mod', 'lib'];
       // Builds newer than the farm index, pinned here until the next index carries them.
       // rclone go-walios-16: its Dropbox SDK honours WALIOS_DROPBOX_PROXY (Dropbox through the
-      // host, which keeps the token: sandpie-worker.js _waliosCloudPrefix).
+      // host, which keeps the token).
       // Only over an older farm build (a newer index, or a test's own rclone, wins).
       { const rc = farm && farm.packages && farm.packages.rclone, m = rc && /go-walios-(\d+)\//.exec(rc.file || ''); if (m && +m[1] < 16) farm.packages.rclone = Object.assign({}, rc, { file: '../go-walios-16/rclone.wasm', ver: '1.76.0-sp1', size: 67364658, sha256: 'c9754fb69410d56b0fdd3fa1343c2d62ca4f9de5cc2a0dd0430834bd5278cdd7' }); }
       if (farm && farm.packages) for (const [n, e] of Object.entries(farm.packages)) {

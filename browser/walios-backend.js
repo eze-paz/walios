@@ -1,11 +1,10 @@
 // Single source of truth for the walios Python backend.
 //
-// Consumed by BOTH modules/sandpie-worker.js (run_python + the walios shell tool, via
-// importScripts) and /walios/terminal.html (via a <script> tag), so the interactive
-// terminal can never drift onto a different CPython than the one the agent runs. It had:
+// The public site's copy of the walios boot library (source: kernel/walios-backend.js), loaded by
+// its pages with a <script> tag, so the terminal and every host run the same CPython. It had:
 // python -> the old stdlib-only python.wasm, worker ?v=dlopen6, no certifi, no matplotlib.
 //
-// Plain classic script on purpose â€” sandpie-worker.js is a classic Worker and cannot
+// Plain classic script on purpose â€” a host's classic Worker (importScripts) cannot
 // `import`, so this assigns onto the global instead of exporting.
 
 (function (g) {
@@ -72,7 +71,7 @@
   // worker alive with its handles; the next run's fresh bridge could not open those files
   // and the kernel said "in the cloud but could not be downloaded" -- a git repo that had
   // just been cloned "became not a git repository". Hosts must terminate the bridge when
-  // they kill a kernel (sandpie-worker does now).
+  // they kill a kernel.
   // dlopen24: clang as a GUEST. The kernel's page-side compiler bridge (cc/ar/wfetch/
   // wextract forwarded to the terminal page) is gone; yowasp's LLVM runs as an ordinary
   // WASI process (clang.wasm, shared memory). Needed for that: real per-file inodes in
@@ -117,9 +116,9 @@
 // holding ?v=devexec35 kept running the kernel from BEFORE it -- node's child_process
 // broken, and no way to tell from the page that it was serving a stale worker.
 // devexec37: the SAME miss, with teeth. protectedDelete() -- the gate that stops a guest
-// deleting /root/sandpie (the app's own conversations, memory, secrets, skills) -- shipped
+// deleting the app's own folder (its conversations, memory, secrets, skills) -- shipped
 // in d0fb1d5 WITHOUT a bump, so every browser kept the pre-guard kernel at ?v=devexec36.
-// A day later a model ran `rm -rf sandpie && git clone ...` 8 times and the ungated cached
+// A day later a model ran `rm -rf <that folder> && git clone ...` 8 times and the ungated cached
 // worker let it through, costing one user ~100 conversations (and, via sync, on every
 // device they owned). This bump carries that gate AND its WASI-ABI half (path_unlink_file /
 // path_remove_directory / path_rename went straight to rmEntry with no check).
@@ -152,20 +151,20 @@
 // writes share one handle per file ('readwrite-unsafe' on Chromium), a write that meets an
 // outside lock goes to a private copy saved on close. (bridge3: released files reopen, real errno.)
 // android1: versioned assets in Cache Storage; port-mode failed writes surface (next write/close + a FAILED line).
-// lean1: opfs-worker shareStore (/root/sandpie = the app's store in scoped kernels under >>> lean).
+// lean1: opfs-worker shareStore (the app's store shared by scoped kernels).
 // pysnap1: python3 starts from a snapshot of an already-imported interpreter (pySnapPick); side
-// modules' TLS blocks and the wali.abi check reach the server copy (they were only in sandpie's).
+// modules' TLS blocks and the wali.abi check reach the server copy (they were only in a host's).
 // pysnap2: python snapshots in the in-process (JSPI, Android) engine too; picker waits out bridge fetches.
-// pysnap3: a restored python3 keeps sitecustomize's /usr/lib/sandpie last on sys.path, as a cold one does.
+// pysnap3: a restored python3 keeps sitecustomize's host module folder last on sys.path, as a cold one does.
 // readv1: readv on a regular file is one fileRead then a scatter (restart-safe in the in-process
 // engine: mutool read /root PDFs as shifted bytes and a false EOF on Android).
 // lean2: shellfs download budget (EDQUOT from the OPFS and Dropbox-folder bridges, one note per command).
 // lean3: lean2 merged into main (readv1 + the shellfs download budget).
 // lean9: errno ENXIO defined (open("/dev/tty") without a controlling terminal trapped bash).
 // vfs2: O_CREAT|O_EXCL decided by the OPFS bridge (git locks across tabs), FSYNC op, unlink(dir)
-// EISDIR. (vfs1 is burned: it was requested before sandpie-server served these workers, so
+// EISDIR. (vfs1 is burned: it was requested before the server served these workers, so
 // browsers may hold lean9 bytes under it -- versioned workers cache immutable for a year.
-// /walios/ is served from sandpie-server's copy: push the workers THERE first, then bump.)
+// deploy the workers first, then bump.)
 // vfs3: POSIX on the OPFS mount -- fsync, persistent symlinks, rename(dir), record locks/flock,
 // 64-bit offsets, cross-tab coherence (bridge ops 14-18). The server copy went out first.
 // vfs4: one inode/mtime per file across kernels, directory owners+modes, umask inheritance,
@@ -183,16 +182,16 @@
 // vfs8: wali.__stackhop (git w4's deep recursion continues on a fresh stack, t6700),
 // FUTEX_REQUEUE moves waiters (musl condvars: git grep --threads deadlocked), CLOCK_REALTIME
 // and gettimeofday below 1ms (mkdtemp retries). wali-proc-worker.js?v=tfork6.
-WORKER_V = 'img38-polltid';   // img38-polltid: kernel/ poll, select and epoll_wait use the caller's fd table after a wait (the desktop's panel died when it launched an app).   // img37-nosnap: browser/ runs the main kernel (copy of kernel/ at walios 26e6ce3); the desktop demo's xfce-* fork is gone. vfs50-untar: boot and package tars keep paths over 100 bytes (GNU long names, pax headers, hard links), VM snapshots keep long names (bd488d7; farm e2e A/B e2e-untar-76: 0 regressions). vfs49-sigwake: a signal woken on a non-main thread waits for the main thread (browser/ copy, as kernel/). vfs48-xfce: farm/xfce kernel merge (thread signal wake, epoll ET, TIOCPKT, close_range, inotify). vfs47-exitself: a process ended from outside (killall at a tool deadline, OOM kill, a thread's exit_group) no longer hands its dead worker to the next process (the next 1-4 commands after a deadline hung; walios 3109d6f, hotfix without a farm A/B at the owner's request).   // vfs46-reincfix: the served kernel gains working worker reincarnation (the vfs45 bytes never reached the box; the reincarnation hang -- a spare's ready promise overwritten, a recycled worker without a control block -- fixed in walios 5cb5b38, merged 5dc07ac; farm e2e A/B 8: 0 status differences over 1364 packages x 2 engines; wali-proc-worker.js?v=tfork7).   // vfs45-reinc: worker reincarnation (clean-exit proc workers are parked and reused: no WebAssembly.instantiate per spawn; memory-bounded 512MB pool) + yieldNow (serve-loop reschedule without the setTimeout timer floor); keeps vfs44's sigforce   // vfs43-sig: a death by signal is a signaled wait status (node's child.signalCode), posix_spawn's mapped fds drop FD_CLOEXEC like dup2 (walios a880710; farm e2e A/B 0 differences). vfs42-rmfix: vfs42-rmfix: rm of a cloud-only file whose folder has no local copy; shared apps list real sizes (host shared-list); cloud listings dropped on each config post again (kept ones hid the guest's own writes in a Dropbox folder) (walios e6e297c). vfs41-walk: opfs-worker read-ahead fixes -- walks start below the workspace root, trees stay alive while files are read, listings survive config re-posts (walios 5f123dd). vfs40-sc: mmap honours MAP_FIXED / MAP_FIXED_NOREPLACE / free-range hints, mremap grows in place + MREMAP_FIXED, memfd_create, preadv/pwritev/fallocate on files, trivial sched_*/getcpu/sync/time syscalls (walios 1090f15; served file verified on the box). vfs39-noroot: vfs39-noroot: the bridge never lists the whole workspace recursively (walios adde1b9). vfs38-cf: Dropbox-folder projects use the workspace's opfs-worker over a cache (channel cf: listing, read-ahead, rev check on open, writes reported for upload; walks per channel; walios 389b4d0). vfs37-sweep: opfs-worker sweeps over dehydrated cloud trees -- one capped recursive listing per walk, background read-ahead 12 at a time, listing revs in 'hydrated' (walios bf6538d; real Dropbox 1,097 files: cold grep -r 848.5 s -> 144.1 s). vfs36-mremap: mremap as Linux -- EFAULT for an unmapped old range, ENOMEM growing without MREMAP_MAYMOVE, moved/shrunk mappings free their old pages (walios a83c171; farm e2e A/B 1148 = 1148 programs, both engines). vfs35-reliab: /root passes all of pjdfstest on both engines (permissions and owners kept by the bridge, inode numbers, hard links share one inode, unlinked-open files keep their bytes, special files), write-behind for /root writes (errors at the next write/fsync/close), faster process start (spare pool 4), no spurious EEXIST on in-process re-runs (walios f9606a6, on top of vfs34-nodethr).   // vfs34-nodethr: threads of a node process (worker_threads: a node worker on the same memory, nodeThreadRoute), port 0 = ephemeral port, shutdown(2) gives local peers EOF, UDP on the loopback inside the kernel (walios 23b0d4c). vfs33-pcmnt: hidden directories of the OPFS mount (m.opfsHidden: the desktop's whole-PC /root/.mnt, linked at /mnt) + no Dropbox note for EROFS (walios 2137826). vfs32-mf: opfs-worker multi-folder scope ("*" + folders, one per line: /root = whole workspace, writes only in the listed folders; walios 70e4a5d). vfs31: opfs-worker lists cloud folders live (host cloud-ls, no cloud index; older hosts keep their index).   // vfs30: link() without an OPFS mount (was EXDEV), eventfd/eventfd2, NETLINK_ROUTE (getifaddrs: lo); vfs29: clamp declared --max-memory on iOS; vfs28: iOS stateless mode - no VM/python snapshots saved, restored or built on iPhone (every command boots cold; an OOM can never poison the next boot).    // vfs27: iOS LOWMEM profile - 128MB per-process wasm cap, spare pool off (jetsam OOM loop)   // vfs26: OOM retry terminates each failed boot worker (they pinned memories) + OOM-kill fallback kills the youngest live process when nothing frees memory on its own (iPhone: first OOM then every start OOMs forever). // vfs25: kernel redeployed server-side (production walios kernel lived in the sandpie-server repo and was stale tfork5; clients that fetched ?v=vfs24 during the deploy window cached the OLD bytes immutable for a year -- 2026-11-29 OOM-repro validation crash; versioned .js now serves max-age=60 must-revalidate so this class is dead). // vfs24: a wasm-OOM start-failure exits 137 with the cause on stderr (not 127 'command not found'). vfs23: kernel OOM-retry at proc start (drop a pinned spare, wait, re-boot). vfs22: rootfs.tar.gz ?v=2 so fetchArt Cache-Stores it (the unversioned rootfs re-downloaded on every cold boot: iPhone 84s first call, 2026-11-29); boot tars fetched concurrently in wali-worker. // vfs21 (X11 display, walios-x11): 'listening'/'tcp-open' (the page connects to a guest loopback server: the X display pane; wali-proc-worker.js?v=tfork6: threads re-link the process's side modules; membarrier), 'fbuf-open' (the page reads Xvfb's -fbdir framebuffer out of the process's SharedArrayBuffer: zero-copy display), Xvfb+jwm autostart on the first client (m.autostart; unixConnect kicks it); vfs20: wali-worker saved-kernel-snapshot boot guard (blob: tars caught, vm-snap-bad to host; iPhone exit-127 loop); vfs19: walios-go-lp64 merged (LP64 ABI for Go linux/wasm binaries: wali.abi lp64 -> 8-byte pointers/iovecs/msghdr, rclone; FUSE readv/writev iov paths ABI-aware); keeps vfs18's FUSE mounts   // vfs17: a real wasm file at an explicit path runs that file (apk openssh's ssh), lseek on /dev/null = 0; vfs16: AF_UNIX stream sockets + SO_PEERCRED (ssh-agent), poll() idle-listener fix; vfs15: write() on a connected UDP socket is a datagram (Go DNS); vfs14: /dev/ttyS<N> serial ports + real UDP (desktop relay); vfs13: dlsym(RTLD_DEFAULT) global search (ILP32 runtimes); vfs12: opfs-worker lists/fetches/deletes sandpie/shared-installed from the team hub (the box had it first)
+WORKER_V = 'img38-polltid';   // img38-polltid: kernel/ poll, select and epoll_wait use the caller's fd table after a wait (the desktop's panel died when it launched an app).   // img37-nosnap: browser/ runs the main kernel (copy of kernel/ at walios 26e6ce3); the desktop demo's xfce-* fork is gone. vfs50-untar: boot and package tars keep paths over 100 bytes (GNU long names, pax headers, hard links), VM snapshots keep long names (bd488d7; farm e2e A/B e2e-untar-76: 0 regressions). vfs49-sigwake: a signal woken on a non-main thread waits for the main thread (browser/ copy, as kernel/). vfs48-xfce: farm/xfce kernel merge (thread signal wake, epoll ET, TIOCPKT, close_range, inotify). vfs47-exitself: a process ended from outside (killall at a tool deadline, OOM kill, a thread's exit_group) no longer hands its dead worker to the next process (the next 1-4 commands after a deadline hung; walios 3109d6f, hotfix without a farm A/B at the owner's request).   // vfs46-reincfix: the served kernel gains working worker reincarnation (the vfs45 bytes never reached the box; the reincarnation hang -- a spare's ready promise overwritten, a recycled worker without a control block -- fixed in walios 5cb5b38, merged 5dc07ac; farm e2e A/B 8: 0 status differences over 1364 packages x 2 engines; wali-proc-worker.js?v=tfork7).   // vfs45-reinc: worker reincarnation (clean-exit proc workers are parked and reused: no WebAssembly.instantiate per spawn; memory-bounded 512MB pool) + yieldNow (serve-loop reschedule without the setTimeout timer floor); keeps vfs44's sigforce   // vfs43-sig: a death by signal is a signaled wait status (node's child.signalCode), posix_spawn's mapped fds drop FD_CLOEXEC like dup2 (walios a880710; farm e2e A/B 0 differences). vfs42-rmfix: vfs42-rmfix: rm of a cloud-only file whose folder has no local copy; shared apps list real sizes (host shared-list); cloud listings dropped on each config post again (kept ones hid the guest's own writes in a Dropbox folder) (walios e6e297c). vfs41-walk: opfs-worker read-ahead fixes -- walks start below the workspace root, trees stay alive while files are read, listings survive config re-posts (walios 5f123dd). vfs40-sc: mmap honours MAP_FIXED / MAP_FIXED_NOREPLACE / free-range hints, mremap grows in place + MREMAP_FIXED, memfd_create, preadv/pwritev/fallocate on files, trivial sched_*/getcpu/sync/time syscalls (walios 1090f15; served file verified on the box). vfs39-noroot: vfs39-noroot: the bridge never lists the whole workspace recursively (walios adde1b9). vfs38-cf: Dropbox-folder projects use the workspace's opfs-worker over a cache (channel cf: listing, read-ahead, rev check on open, writes reported for upload; walks per channel; walios 389b4d0). vfs37-sweep: opfs-worker sweeps over dehydrated cloud trees -- one capped recursive listing per walk, background read-ahead 12 at a time, listing revs in 'hydrated' (walios bf6538d; real Dropbox 1,097 files: cold grep -r 848.5 s -> 144.1 s). vfs36-mremap: mremap as Linux -- EFAULT for an unmapped old range, ENOMEM growing without MREMAP_MAYMOVE, moved/shrunk mappings free their old pages (walios a83c171; farm e2e A/B 1148 = 1148 programs, both engines). vfs35-reliab: /root passes all of pjdfstest on both engines (permissions and owners kept by the bridge, inode numbers, hard links share one inode, unlinked-open files keep their bytes, special files), write-behind for /root writes (errors at the next write/fsync/close), faster process start (spare pool 4), no spurious EEXIST on in-process re-runs (walios f9606a6, on top of vfs34-nodethr).   // vfs34-nodethr: threads of a node process (worker_threads: a node worker on the same memory, nodeThreadRoute), port 0 = ephemeral port, shutdown(2) gives local peers EOF, UDP on the loopback inside the kernel (walios 23b0d4c). vfs33-pcmnt: hidden directories of the OPFS mount (m.opfsHidden: the desktop's whole-PC /root/.mnt, linked at /mnt) + no Dropbox note for EROFS (walios 2137826). vfs32-mf: opfs-worker multi-folder scope ("*" + folders, one per line: /root = whole workspace, writes only in the listed folders; walios 70e4a5d). vfs31: opfs-worker lists cloud folders live (host cloud-ls, no cloud index; older hosts keep their index).   // vfs30: link() without an OPFS mount (was EXDEV), eventfd/eventfd2, NETLINK_ROUTE (getifaddrs: lo); vfs29: clamp declared --max-memory on iOS; vfs28: iOS stateless mode - no VM/python snapshots saved, restored or built on iPhone (every command boots cold; an OOM can never poison the next boot).    // vfs27: iOS LOWMEM profile - 128MB per-process wasm cap, spare pool off (jetsam OOM loop)   // vfs26: OOM retry terminates each failed boot worker (they pinned memories) + OOM-kill fallback kills the youngest live process when nothing frees memory on its own (iPhone: first OOM then every start OOMs forever). // vfs25: kernel redeployed server-side (production walios kernel lived in a host's repo and was stale tfork5; clients that fetched ?v=vfs24 during the deploy window cached the OLD bytes immutable for a year -- 2026-11-29 OOM-repro validation crash; versioned .js now serves max-age=60 must-revalidate so this class is dead). // vfs24: a wasm-OOM start-failure exits 137 with the cause on stderr (not 127 'command not found'). vfs23: kernel OOM-retry at proc start (drop a pinned spare, wait, re-boot). vfs22: rootfs.tar.gz ?v=2 so fetchArt Cache-Stores it (the unversioned rootfs re-downloaded on every cold boot: iPhone 84s first call, 2026-11-29); boot tars fetched concurrently in wali-worker. // vfs21 (X11 display, walios-x11): 'listening'/'tcp-open' (the page connects to a guest loopback server: the X display pane; wali-proc-worker.js?v=tfork6: threads re-link the process's side modules; membarrier), 'fbuf-open' (the page reads Xvfb's -fbdir framebuffer out of the process's SharedArrayBuffer: zero-copy display), Xvfb+jwm autostart on the first client (m.autostart; unixConnect kicks it); vfs20: wali-worker saved-kernel-snapshot boot guard (blob: tars caught, vm-snap-bad to host; iPhone exit-127 loop); vfs19: walios-go-lp64 merged (LP64 ABI for Go linux/wasm binaries: wali.abi lp64 -> 8-byte pointers/iovecs/msghdr, rclone; FUSE readv/writev iov paths ABI-aware); keeps vfs18's FUSE mounts   // vfs17: a real wasm file at an explicit path runs that file (apk openssh's ssh), lseek on /dev/null = 0; vfs16: AF_UNIX stream sockets + SO_PEERCRED (ssh-agent), poll() idle-listener fix; vfs15: write() on a connected UDP socket is a datagram (Go DNS); vfs14: /dev/ttyS<N> serial ports + real UDP (desktop relay); vfs13: dlsym(RTLD_DEFAULT) global search (ILP32 runtimes); vfs12: opfs-worker lists/fetches/deletes the shared-apps folder from the host's hub (the box had it first)
 
   // Where the OS images and package bundles (every .wasm and .tar.gz named below) come
-  // from. '' = next to wali-worker.js, i.e. this server's /walios/ -- sandpie's own copies,
+  // from. '' = next to wali-worker.js, i.e. this server's /walios/ -- the host's own copies,
   // the default. A base ending in '/' fetches them from the public walios package release
   // instead (walios/cdn/README.md): `${PKG_BASE}busybox.wasm`. The release tag in that
   // base is the version, so the ?v= cache-busters are dropped there. Switching is this one
   // string, or self.WALIOS_PKG_BASE set before this file loads (how the e2e points at a
   // local proxy). Workers, bin/ scripts, cacert.pem and the package index stay on /walios/.
-  // Sandpie's own hosts also send wali-worker.js the CDN url -> /walios/ copy map
+  // A host that serves copies also sends wali-worker.js the CDN url -> /walios/ copy map
   // (ART_LOCAL, as artFallback) so a CDN outage falls back to this server; a host that
   // must not touch this server (the public walios site) passes fallback:false.
   const PKG_BASE = typeof g.WALIOS_PKG_BASE === 'string' ? g.WALIOS_PKG_BASE : '';
@@ -498,8 +497,8 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
       // therefore asyncio â€” works.
       // Hosts that cannot do this (the node one) simply never set the flag, and
       // walios-repl.py's _loop_usable() then drives coroutines directly.
-      e.SANDPIE_ASYNCIO = '1';
-      e.SANDPIE_LAZY_PKGS = JSON.stringify(LAZY_PKGS);
+      e.WALIOS_ASYNCIO = '1';
+      e.WALIOS_LAZY_PKGS = JSON.stringify(LAZY_PKGS);
       // Autoconf reads $CONFIG_SITE before anything else and, failing that, only
       // $prefix/share/config.site -- where prefix is the PACKAGE's --prefix (default
       // /usr/local), not ours. So the file has to be named explicitly or configure would
@@ -553,15 +552,15 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
     //   lazyTars    host additions, keyed by module url
     //   blobs       host additions, path -> ArrayBuffer/Uint8Array; win over the defaults
     //   env         host additions; win over the defaults
-    //   rpc         seed sitecustomize + SANDPIE_HOST_RPC=1 so python can ask for bundles
+    //   rpc         seed sitecustomize + WALIOS_HOST_RPC=1 so python can ask for bundles
     //               over the frame channel (default true; the REPL brings its own)
-    //   fallback    false = no CDN -> /walios/ fallback map (hosts that are not sandpie)
+    //   fallback    false = no CDN -> /walios/ fallback map (hosts that serve no copies)
     //   argv, cwd, pty, cols, rows   as in the run message
     // v=net5: linked against a libc whose long double code matches the compiler's 128-bit
     // layout (the old libc.a had frexpl/strtod built for the 80-bit layout: printf %f and
     // seq recursed to a stack overflow, awk floats and sort -n returned garbage). Also:
     // long options, ls colours (on a tty only), base64, md5sum/sha1sum/sha256sum, stat -c.
-    // Built by sandpie-server/scripts/build-busybox-wali.sh. v=net4 was the fuller-coreutils build.
+    // Built by farm/build-busybox-wali.sh. v=net4 was the fuller-coreutils build.
     // v=net6: same build plus --export=__stack_pointer/__tls_base, which the kernel needs to
     // hand an Asyncify fork child its parent's stack pointer (busybox `timeout` killed nothing
     // before: the grandchild's frames landed on top of the ones it inherited).
@@ -593,7 +592,7 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
         // On the default path for every python in the guest, so an import miss can ask
         // the host for the bundle. Without it numpy/pandas/PIL/docx simply did not exist
         // in the walios() tool while the terminal had them.
-        try { const r = await fetch(base + 'walios-sitecustomize.py?v=6'); if (r.ok) blobs['/site-packages/_shims/sitecustomize.py'] = await r.arrayBuffer(); } catch (_) {}
+        try { const r = await fetch(base + 'walios-sitecustomize.py?v=7'); if (r.ok) blobs['/site-packages/_shims/sitecustomize.py'] = await r.arrayBuffer(); } catch (_) {}
       }
       Object.assign(blobs, o.blobs || {});
       const env = Object.assign(
@@ -602,7 +601,7 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
           // git's scripted commands (git submodule, git-sh-setup, mergetool...) live here (git-core.tar.gz
           // below); the binary's own exec-path is the build prefix, which does not exist in walios.
           GIT_EXEC_PATH: '/usr/libexec/git-core' },
-        rpc ? { SANDPIE_HOST_RPC: '1' } : {},
+        rpc ? { WALIOS_HOST_RPC: '1' } : {},
         this.env(o.kind),
         // AFTER env(): its SSL_CERT_FILE points at certifi, which only exists once python's
         // companion tar is mounted, and git/wget need trust before that.
@@ -612,8 +611,8 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
         t: 'run', wasm: bb,
         strace: !!g.WALIOS_STRACE,   // debugging: self.WALIOS_STRACE = true logs every syscall to stderr
         manifest: Object.assign({}, pkgs ? pkgs.manifest : {}, this.manifest(bb), o.manifest || {}),
-        // o.tars: extra boot tars after the rootfs (a conversation's saved VM state, see
-        // sandpie-worker.js _waliosVm*). The kernel installs a run message's tars on EVERY run,
+        // o.tars: extra boot tars after the rootfs (a conversation's saved VM state,
+        // kept by the host). The kernel installs a run message's tars on EVERY run,
         // so a host passes them on a kernel's first run only.
         // git-core.tar.gz: git 2.45.3's scripted commands for GIT_EXEC_PATH (built by eze-paz/walios
         // farm/ci/gittests). Without it `git submodule` was 'not a git command'.
@@ -629,7 +628,7 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
         artFallback: PKG_BASE && o.fallback !== false ? Object.assign({}, ART_LOCAL) : undefined,
         env, cwd: o.cwd || '/root', argv: o.argv, pty: !!o.pty, cols: o.cols || 120, rows: o.rows || 40,
         // Python snapshots (wali-worker.js pySnapPick): only for a host that shares them across
-        // its kernels (sandpie-worker.js _pySnapMsg).
+        // its kernels.
         pySnap: o.pySnap ? { layers: this.PY_SNAP_LAYERS } : undefined,
         autostart: o.autostart === false ? undefined : X11_AUTOSTART,
       };
@@ -659,7 +658,7 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
     // The shell tools every host seeds into /usr/bin: the `cc` driver wrapper (also `gcc`),
     // wfetch/wextract (the fetch + unpack steps build-pkg uses; they were page requests
     // only the terminal answered) and build-pkg itself (an Alpine aport -> a wasm binary,
-    // in-guest). Source of truth: sandpie-server/walios/bin/*, served under /walios/bin/.
+    // in-guest). Source of truth: kernel/bin/*, served under /walios/bin/.
     async toolBlobs(base) {
       const b = {};
       // npm-lite: installs a package from the real npm registry into /node_modules.
@@ -668,7 +667,7 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
       // the poc page and were simply absent in the tool and the terminal.
       await Promise.all(['cc', 'wfetch', 'wextract', 'build-pkg', 'ar', 'ranlib', 'ld',
                          'nm', 'strip', 'objdump', 'pkg-config', 'npm-lite', 'pip', 'rustc'].map(async (n) => {
-        // ?v= is cached immutable for a year (sandpie-server app.js): bump it with ANY bin/
+        // ?v= is cached immutable for a year (by a host that pins versions): bump it with ANY bin/
         // change. v=5: cc links with --export-table (signal handlers were unreachable).
         // v=6: cc calls the raw driver as clang-22, and is `clang` too. v=7: pip (ensurepip on first use). v=9: npm-lite reads bodies as streams (node's own https over real TLS). v=10: npm-lite uses zlib.gunzipSync (node zlib over zlib.wasm).
         try { const r = await fetch((base || '/walios/') + 'bin/' + n + '?v=10'); if (r.ok) b['/usr/bin/' + n] = await r.arrayBuffer(); } catch (_) {}
@@ -808,7 +807,7 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
       // clone warned "templates not found in /home/aezequiel/share/git-core/templates" (the
       // build prefix). Each one cost the model a retry with a workaround flag. Defaults here;
       // a host may pass its own identity via runMessage({ gitUser: { name, email } }).
-      const gu = (this._gitUser && this._gitUser.name) ? this._gitUser : { name: 'walios', email: 'walios@sandpie.invalid' };
+      const gu = (this._gitUser && this._gitUser.name) ? this._gitUser : { name: 'walios', email: 'walios@walios.invalid' };
       b['/etc/gitconfig'] = enc('[safe]\n\tdirectory = *\n[http]\n\tsslCAInfo = ' + this.CA_PATH
                                 + '\n\textraHeader = Connection: close\n'
                                 + '[core]\n\tpager = cat\n\teditor = true\n'

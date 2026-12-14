@@ -1,6 +1,6 @@
 # pjdfstest on /root (the OPFS bridge, kernel/opfs-worker.js): main's bridge vs this branch's,
 # same kernel (main's wali-worker), headless Chromium, kernel only: the farm e2e harness page
-# (farm/e2e/pjdfstest.mjs --place opfs), no sandpie app in between. The
+# (farm/e2e/pjdfstest.mjs --place opfs), no host app in between. The
 # bridge on /root is not POSIX-complete, so the gate is "no check fails on the branch that
 # passes on main", not a Linux comparison.
 name: pjdfstest-opfs-ab

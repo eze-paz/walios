@@ -20,8 +20,8 @@ const browserMB = () => { try {
 const settle = () => new Promise((r) => setTimeout(r, 1500));
 const rig = await startRig({ kernels: { K: KDIR }, disk: true });
 let kn = 0;
-const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'sandpie', base: '/k/K/' }); return id; };
-const MIG = { disk: '/root', opfs: '/root/sandpie', diskMigrate: { skip: ['.sandpie-cloudcache', 'sandpie_config.json'] } };
+const boot = async () => { const id = 'k' + (++kn); await rig.call('boot', id, { opfs: true, scope: 'app', base: '/k/K/' }); return id; };
+const MIG = { disk: '/root', opfs: '/root/app', diskMigrate: { skip: ['.app-cloudcache', 'app_config.json'] } };
 const total = SMALL * SMALL_KB * 1024 + BIG * BIG_MB * 1048576;
 try {
   console.log(`workspace: ${SMALL} x ${SMALL_KB} KB + ${BIG} x ${BIG_MB} MB = ${(total / 1048576).toFixed(0)} MB, ${SMALL + BIG} files; coi=${await rig.page.evaluate(() => self.crossOriginIsolated)}`);

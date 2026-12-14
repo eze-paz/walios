@@ -200,7 +200,7 @@ $( [ -x "$TC/flang/bin/wali-gfortran" ] && echo "export FC=$TC/flang/bin/wali-gf
 export PATH=$TC/bin:\$PATH
 EOF
 # One driver for compile and link. Compile flags = the ones python_cxx.wasm is built with
-# (walios/build/cpython/build.sh in sandpie); a link adds the flags every walios guest
+# (runtimes/cpython); a link adds the flags every walios guest
 # needs: shared+imported memory (the kernel owns it), 8 MB stack (64 KB overflows into
 # misleading OOB traps), exported growable table (signal handlers), and libc + builtins.
 # Executables are static, so a -shared link (libtool, meson, cmake shared libs) produces a
@@ -211,7 +211,7 @@ EOF
 # wasm-ld pulls from each archive exactly the members something needs.
 # -fno-builtin-lrint/lround: LLVM's wasm32 backend lowers them as returning i32, but long is
 # 64-bit on WALI, so calls disagree with libm's definitions ("function signature mismatch:
-# lround") and the module fails to load (found building Perl: walios/build/perl in sandpie).
+# lround") and the module fails to load (found building Perl: runtimes/perl).
 # PGO flags are dropped: there is no profile runtime (libclang_rt.profile.a) for wasm, so
 # Alpine's profile-guided builds (zstd) failed to link and installed half a package. Without
 # them the build is the same program, unprofiled.

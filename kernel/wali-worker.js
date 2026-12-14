@@ -573,7 +573,7 @@ function installTar(buf, prefix, onPath, back, rec, view) {
     off += Math.ceil(size / 512) * 512;
   }
 }
-// ---- per-conversation VM state (host: sandpie-worker.js _waliosVm*) ----
+// ---- per-conversation VM state (kept by the host) ----
 // A conversation's kernel is dropped after its idle timeout, and everything it held in RAM
 // went with it: /tmp, a `make install` into /usr/local, /opt, packages added with `apk add`.
 // The host asks for this snapshot after runs, stores it locally (IndexedDB, never synced) and
@@ -724,7 +724,7 @@ const auxBig = (r) => r.auxh ? (r.aux >>> 0) + r.auxh * 4294967296 : r.aux;
 // The run message's `disk` (e.g. '/root') is a mount whose files live in this kernel's RAM
 // filesystem and are kept in one OPFS image (folder m.diskStore, default '.walios-image', at
 // the OPFS root), shared by every kernel of this origin: other conversations, other tabs.
-// The OPFS bridge mount (m.opfs, e.g. /root/sandpie: the app's own files) stays inside it and
+// The OPFS bridge mount (m.opfs, e.g. /root/<app>: the app's own files) stays inside it and
 // is never saved in the image.
 // Image: two files a.img / b.img, each a 64-byte header (magic, version, generation, valid)
 // plus records (DIR, FILE, META, SYM, DEL, MOVE), each with its length and a CRC32. The valid
@@ -1846,7 +1846,7 @@ async function dskMigrate(o) {
     const ip = (r) => dsk.iunder + r.split(DSK_BS).join('\\');
     const own = (r) => { const v = meta.ow.get(r); return v ? [v[0] >>> 0, v[1] >>> 0] : [0, 0]; };
     list.sort((a, b) => (a[0] < b[0] ? -1 : 1));   // parents first
-    // progress for the host (sandpie: the start-up splash's bar): files and bytes moved so far,
+    // progress for the host (e.g. a start-up progress bar): files and bytes moved so far,
     // at most ~5 times a second, and once at the start and the end of the copy
     const nf = list.reduce((n, x) => n + (x[2] === 'f' ? 1 : 0), 0);
     let progAt = 0;
@@ -2371,7 +2371,7 @@ function initOpfs() {
         opfsDead = true; post('[host] the OPFS bridge did not answer in 20s; /' + (opfsMount || 'root').replace(/^\//, '') + ' is unavailable (EIO) from now on\n', 2);
         // Tell the host: opfsDead is permanent for this kernel, and a warm kernel (the Python
         // REPL, the walios() tool's) used to stay EIO on every /root access until it was reaped.
-        // The host retires it like a bridge that reported 'stuck' (sandpie-worker.js k.sick).
+        // The host retires it like a bridge that reported 'stuck'.
         try { self.postMessage({ t: 'bridge-dead', bridge: 'opfs', ms: waited }); } catch {}
         return { res: -E.IO, aux: 0, data: bdata };
       }
@@ -2463,7 +2463,7 @@ const pendingLinks = new Map();       // new path -> { src: source file object, 
 // Covered: CREATE DELETE MODIFY ATTRIB OPEN CLOSE_WRITE CLOSE_NOWRITE MOVED_FROM/TO (with cookie)
 // DELETE_SELF MOVE_SELF IGNORED, ISDIR, ONESHOT, MASK_ADD/MASK_CREATE, ONLYDIR/DONT_FOLLOW, the
 // overflow event. Not: IN_ACCESS (every read would pay for it), changes made outside the guest
-// (a file edited in the sandpie app under /root). GLib's file monitors (GTK, XFCE) use it.
+// (a file the host app edited under /root). GLib's file monitors (GTK, XFCE) use it.
 const IN = { ACCESS: 1, MODIFY: 2, ATTRIB: 4, CLOSE_WRITE: 8, CLOSE_NOWRITE: 0x10, OPEN: 0x20, MOVED_FROM: 0x40, MOVED_TO: 0x80,
   CREATE: 0x100, DELETE: 0x200, DELETE_SELF: 0x400, MOVE_SELF: 0x800, Q_OVERFLOW: 0x4000, IGNORED: 0x8000,
   ONLYDIR: 0x1000000, DONT_FOLLOW: 0x2000000, EXCL_UNLINK: 0x4000000, MASK_CREATE: 0x10000000, MASK_ADD: 0x20000000, ISDIR: 0x40000000, ONESHOT: 0x80000000 };
@@ -4258,7 +4258,7 @@ const planMeta = new WeakMap();   // WebAssembly.Module -> { sigs, names, sigv, 
 // resolver when two serve loops yield concurrently: shell + fork child).
 // Zero a range of a process's memory. TypedArray.fill on shared memory runs at ~4 GB/s; wasm's
 // memory.fill is a plain memset (~32 GB/s). Anonymous mmaps are zeroed here, and git maps and
-// unmaps a buffer per object: a clone of sandpie zeroes 3.6 GB (4.3 s of this thread at the old
+// unmaps a buffer per object: a clone of a large repo zeroes 3.6 GB (4.3 s of this thread at the old
 // speed), its index-pack 7-10 GB. One tiny module per memory: (import "e" "m" shared memory)
 // (func f (memory.fill)).
 const memZeroFns = new WeakMap();
@@ -4409,7 +4409,7 @@ function fifoOpen(f, acc) {                // an open() of a named pipe node: th
 }
 function wakePipe(fifo) { if (fifo.readWaiters && fifo.readWaiters.length) { const w = fifo.readWaiters; fifo.readWaiters = []; for (const f of w) f(); } }
 // ---- servers started on their first client ----
-// The host registers a server per port/socket path (sandpie: the X display -- 127.0.0.1:6000
+// The host registers a server per port/socket path (e.g. the X display -- 127.0.0.1:6000
 // and /tmp/.X11-unix/X0 -- served by Xvfb + a window manager). A connect() that finds nobody
 // listening there starts it ONCE, if its program (need) is installed, and waits until it
 // listens (sysAsync 'connect'; at most AUTOSTART_MS). So `DISPLAY=:0 xeyes` just works, and
@@ -4856,7 +4856,7 @@ function procStat(n) {
 // translation while bindLive is 0.
 const mountTab = [];                  // longest path first
 let mountSeq = 0, fuseLive = 0, bindLive = 0, fuseConnSeq = 0, fuseFilesOpen = 0;
-// Host reads (2026-12-07): the host can already hold a file of a FUSE mount it set up (sandpie: a
+// Host reads (2026-12-07): the host can already hold a file of a FUSE mount it set up (e.g. a
 // Dropbox folder's files read ahead in one zip, for rclone's mount at /root). It names that mount
 // ({t:'host-read', mount}); a read-only open of a regular file there asks it first ({t:'host-read-q',
 // id, key, size, mtime} with what the daemon shows) and, given bytes of exactly that size, serves the
@@ -6460,7 +6460,7 @@ function initWisp() {
     return Atomics.load(rdy, i) === id ? v : -1;
   };
   // Socket receive buffer. git reads a pack as pkt-lines (a 4-byte length, then up to 64 KB):
-  // ~46,000 reads in a clone of sandpie, each a round trip to wisp-worker.js that held this whole
+  // ~46,000 reads in a clone of a large repo, each a round trip to wisp-worker.js that held this whole
   // kernel thread. A RECV now asks for the full window; what the caller did not take waits here
   // and the next reads are answered without a round trip. POLL says readable while bytes wait
   // here (the worker's own queue, and its readiness table, no longer hold them); CLOSE drops them.
@@ -11160,7 +11160,7 @@ self.onmessage = async (ev) => {
     }
     // Bind mounts the host asks for (m.binds: [[source, target], ...]), as `mount --bind` makes
     // them (the guest's busybox has no mount applet): the home's ~/.ssh and caches kept out of an
-    // rclone /root (sandpie-worker.js _waliosCloudPrefix). Once per kernel; both ends are made.
+    // rclone /root (a host's cloud mount). Once per kernel; both ends are made.
     for (const b of (Array.isArray(m.binds) ? m.binds : [])) {
       const sp = norm(String(b && b[0] || ''), '/'), tp = norm(String(b && b[1] || ''), '/');
       if (sp === '/' || tp === '/' || underPath(sp, tp) || underPath(tp, sp) || mountTab.some((x) => x.path === tp)) continue;
@@ -11196,7 +11196,7 @@ self.onmessage = async (ev) => {
     if (m.blobs) for (const [p, buf] of Object.entries(m.blobs)) { const u = new Uint8Array(buf);
       addFile(norm(p, '/'), u, (u.length > 1 && u[0] === 0x23 && u[1] === 0x21) ? 0o100755 : 0o100644); }
     // Symlinks the host wants in place before the guest runs, e.g. /files -> /root so the
-    // paths the Pyodide backend taught the model ("/files/sandpie/scripts/x.py") resolve
+    // paths the Pyodide backend taught the model ("/files/app/scripts/x.py") resolve
     // here too: both roots are the same OPFS directory.
     if (m.links) for (const [p, tgt] of Object.entries(m.links)) { const lp = norm(p, '/');
       if (!files.has(lp) && !dirs.has(lp)) { addFile(lp, new Uint8Array(0), 0o120777); files.get(lp).sym = tgt; } }

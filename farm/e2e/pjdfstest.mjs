@@ -1,6 +1,6 @@
 // pjdfstest (the POSIX file-system conformance suite) in the REAL walios kernel, kernel only:
 // farm/e2e/harness.html boots kernel/ in headless Chromium (cross-origin isolated), as the farm
-// e2e does -- no sandpie app in between. Each run message is a fresh kernel that runs a chunk
+// e2e does -- no host app in between. Each run message is a fresh kernel that runs a chunk
 // of test files; a chunk that times out or crashes the page costs the file it was in, which is
 // recorded as "did not finish", and the rest go on in a new kernel.
 //

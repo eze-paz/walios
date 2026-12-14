@@ -1,7 +1,7 @@
 # Go for walios: a GOOS=linux GOARCH=wasm port of Go (syscalls = WALI imports, imported
 # shared memory, single-threaded runtime like wasip1). Applies farm/go-walios/go-walios.patch
 # to Go, builds the toolchain, compiles probes and std for linux/wasm, publishes them.
-# Trigger: push farm/go-walios/** . Plan: sandpie docs/plans/walios-fuse-rclone.md.
+# Trigger: push farm/go-walios/** .
 name: go-walios
 on:
   push:

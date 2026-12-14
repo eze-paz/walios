@@ -270,7 +270,7 @@ export WALI_PERL_INC="$OVERLAY/usr/share/perl5/vendor_perl:$OVERLAY/usr/share/pe
 case "$pkg" in perl-*) ;; *) export PERL_MM_OPT="CC=$CC LD=$CC INSTALLDIRS=vendor INSTALLVENDORLIB=/usr/share/perl5/vendor_perl INSTALLVENDORARCH=/usr/lib/perl5/vendor_perl INSTALLVENDORBIN=/usr/bin INSTALLVENDORSCRIPT=/usr/bin";; esac
 # Lua C modules (recipes looping over $_luaversions): built for Lua 5.4 only, what walios'
 # lua.wasm is, as wasm side modules it dlopen()s -- PIC, importing only lua.wasm's exports
-# (lua-exports.txt, from walios/build/lua in sandpie). Alpine installs them from the
+# (lua-exports.txt, from runtimes/lua). Alpine installs them from the
 # lua5.X-<name> subpackage functions, so the farm runs the 5.4 one into $pkgdir.
 LUAMOD="" LUASUB=""
 if [ -z "$NOARCH" ] && grep -q '^_luaversions=' "$bdir/APKBUILD"; then
@@ -290,7 +290,7 @@ if grep -q '^# *define OPENSSL_NO_ENGINE' "$WALI_SYSROOT/include/openssl/configu
   sed -i 's/[[:space:]]*--with-ssl-engine\b//' "$bdir/APKBUILD"
 fi
 # Perl XS modules (perl-*, not noarch): side modules perl.wasm's DynaLoader dlopen()s,
-# importing only its exports (perl-exports.txt, from walios/build/perl in sandpie). The
+# importing only its exports (perl-exports.txt, from runtimes/perl). The
 # recipe's `perl Makefile.PL` runs on the runner's perl and writes the host's Config into
 # the Makefile; MakeMaker ignores PERL_INC/CCFLAGS arguments, so make's own command-line
 # overrides (through MAKEFLAGS, which every make in the recipe sees) point it at walios
@@ -602,7 +602,7 @@ done
 # ("'/usr/lib/libXdmcp.la' is not a valid libtool archive"); Alpine deletes them too.
 find "$pkgdir" -name '*.la' -delete 2>/dev/null
 # Perl modules installed by the runner's (Debian's) perl land in its arch dirs; walios perl
-# reads Alpine's (PERL5LIB in sandpie's walios-backend.js), so they move there.
+# reads Alpine's (PERL5LIB in kernel/walios-backend.js), so they move there.
 for d in "$pkgdir"/usr/lib/x86_64-linux-gnu/perl5/5.* "$pkgdir"/usr/lib/x86_64-linux-gnu/perl/5.* "$pkgdir"/usr/local/lib/x86_64-linux-gnu/perl/5.*; do
   [ -d "$d" ] || continue
   mkdir -p "$pkgdir/usr/lib/perl5/vendor_perl" && cp -a "$d/." "$pkgdir/usr/lib/perl5/vendor_perl/" && rm -rf "$d"

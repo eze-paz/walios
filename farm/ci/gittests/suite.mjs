@@ -1,8 +1,8 @@
 // git's own test suite (all of t/t[0-9]*.sh, git 2.45.3) in the real walios kernel: headless
-// Chromium, the per-process engine (cross-origin isolated, like sandpie), one fresh kernel per
-// script through farm/e2e/harness.html. The run message mirrors what sandpie's walios-backend.js
+// Chromium, the per-process engine (cross-origin isolated, like every host), one fresh kernel per
+// script through farm/e2e/harness.html. The run message mirrors what kernel/walios-backend.js
 // builds: rootfs + git-core.tar.gz at /, git on PATH (/bin/git), perl, GIT_EXEC_PATH, $HOME
-// /root on OPFS -- where the trash directories go, as in sandpie (/root is the workspace).
+// /root on OPFS -- where the trash directories go, as in a host (/root is the workspace).
 //
 //   node farm/ci/gittests/suite.mjs --rt <dir> --kernel <dir> [--shard i/n] [--only t0000-basic,...]
 //        [--timeout 1800] [--out res.json]
@@ -60,7 +60,7 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(file).pipe(res);
 });
 
-// scalar, git-shell, git-http-backend, git-daemon (sandpie mounts them when git first runs)
+// scalar, git-shell, git-http-backend, git-daemon (the boot library mounts them when git first runs)
 const HAS_EXTRAS = fs.existsSync(path.join(RT, 'git-extras.tar.gz'));
 const LINKS = fs.readFileSync(path.join(RT, 'busybox.links'), 'utf8').split(/\s+/).filter((l) => l.startsWith('/'));
 const ENV = { HOME: '/root', TERM: 'dumb', PATH: '/usr/local/bin:/bin:/usr/bin', HOSTNAME: 'walios', LC_ALL: 'C.UTF-8', NO_COLOR: '1',
@@ -77,7 +77,7 @@ const cmdFor = (name) => [
   'echo "__rc=$?"',
   `if grep -q "^not ok" test-results/${name}.out 2>/dev/null; then echo __LOG__; tail -c ${LOG_TAIL} test-results/${name}.out; fi`,
 ].join('\n');
-// The files sandpie's walios-backend.js seeds for git (tlsBlobs): the dashed transport helpers
+// The files kernel/walios-backend.js seeds for git (tlsBlobs): the dashed transport helpers
 // git runs by name through PATH (a local fetch/push: sh -c "git-upload-pack '<dir>'"), its
 // gitconfig (test-lib sets GIT_CONFIG_NOSYSTEM, so the suite ignores that one) and templates.
 const BLOB_TEXT = {

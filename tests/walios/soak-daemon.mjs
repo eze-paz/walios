@@ -6,7 +6,7 @@
 //                     a local fixture) and a local listing of /tmp
 //   every DROP_MIN    the relay WebSocket is cut during a recursive network listing: that
 //                     request must end (ok or error) instead of hanging, and the next one work
-//   every REAP_MIN    the kernel is killed (as sandpie's reaper / a sick kernel does) while a
+//   every REAP_MIN    the kernel is killed (as a host's reaper does with a sick kernel) while a
 //                     slow request is in flight: the client must learn at once, and a fresh
 //                     kernel must serve again (apk add + autostart) -- the restart time is kept
 //   every minute      kstats: kernel memory, processes, WISP calls and blocked time

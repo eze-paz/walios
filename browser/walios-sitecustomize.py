@@ -20,7 +20,7 @@ a plain `python3 -c "import numpy"` gets the same packages the REPL does, wherev
 runs. The framing is the same one soffice.py already uses: a base64 JSON frame on fd 1,
 the reply as a base64 JSON line on fd 0.
 
-It is INERT unless the host says it is listening (SANDPIE_HOST_RPC=1). The terminal
+It is INERT unless the host says it is listening (WALIOS_HOST_RPC=1). The terminal
 does not set it — there the bundles are already mounted, nothing would answer a frame,
 and emitting one into a pty would just corrupt the user's screen.
 """
@@ -70,17 +70,17 @@ try:
 except Exception:
     pass
 
-# The app's own Python modules (`import soffice`: Office -> PDF through the page's
-# LibreOffice) live in /usr/lib/sandpie, seeded by the host. Only the old warm interpreter
-# (run_python, removed 2026-11-08) put that folder on the path; every python3 needs it now.
-if os.path.isdir("/usr/lib/sandpie") and "/usr/lib/sandpie" not in sys.path:
-    sys.path.append("/usr/lib/sandpie")
+# The host's own Python modules, seeded by the host: the folders in WALIOS_PY_PATH
+# (':'-separated) go on every python3's path, after the standard ones.
+for _d in os.environ.get("WALIOS_PY_PATH", "").split(":"):
+    if _d and os.path.isdir(_d) and _d not in sys.path:
+        sys.path.append(_d)
 
 
 def _install():
-    if os.environ.get("SANDPIE_HOST_RPC") != "1":
+    if os.environ.get("WALIOS_HOST_RPC") != "1":
         return                                  # no host is listening for frames
-    raw = os.environ.get("SANDPIE_LAZY_PKGS")
+    raw = os.environ.get("WALIOS_LAZY_PKGS")
     if not raw or raw.strip() in ("{}", "null"):
         return
 

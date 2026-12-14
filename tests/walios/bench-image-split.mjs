@@ -38,8 +38,8 @@ try {
   const bridge = await boot('');
   const plain = { opfs: '/root' };
   await time(bridge, 'true', plain);
-  const img = await boot('sandpie');
-  const IMG = { disk: '/root', opfs: '/root/sandpie', diskMigrate: { skip: ['.sandpie-cloudcache', 'sandpie_config.json'] }, ...(process.env.NOSHARE === '1' ? { diskShare: false } : {}) };   // NOSHARE=1: blob reads on Chromium
+  const img = await boot('app');
+  const IMG = { disk: '/root', opfs: '/root/app', diskMigrate: { skip: ['.app-cloudcache', 'app_config.json'] }, ...(process.env.NOSHARE === '1' ? { diskShare: false } : {}) };   // NOSHARE=1: blob reads on Chromium
   const mig = await time(img, 'true', IMG);
   console.log(`${N} files x ${KB} KB; migration ${mig.s.toFixed(1)} s`);
   console.log('op'.padEnd(36) + 'bridge (main)'.padStart(14) + 'image'.padStart(10) + '   x');

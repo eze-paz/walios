@@ -2,8 +2,7 @@
 # git's own test suite for walios: git 2.45.3 (the git walios ships) built with the farm's
 # WALI toolchain, only for its test helpers (t/helper/test-tool, test-fake-ssh) and
 # GIT-BUILD-OPTIONS. The suite then runs INSIDE walios against walios's own git
-# (GIT_TEST_INSTALLED), as a measure of how well the kernel serves git (sandpie
-# tests/walios/e2e-git-testsuite.mjs).
+# (GIT_TEST_INSTALLED), as a measure of how well the kernel serves git (farm/ci/gittests/suite.mjs).
 #   build.sh <toolchain-dir> <out-dir>
 set -euo pipefail
 TC=$(realpath -m "$1"); OUT=$(realpath -m "$2")
@@ -83,7 +82,7 @@ ls -la t/helper/test-tool t/helper/test-fake-ssh t/unit-tests/bin/t-basic
 tar czf "$OUT/git-tests-$GITV.tar.gz" --exclude='t/perf' t GIT-BUILD-OPTIONS templates contrib Makefile COPYING mergetools po/is.po
 # git's scripted commands (git submodule, git-sh-setup, mergetool, ...) for walios's exec path:
 # walios shipped only the git binary, so `git submodule` was "not a git command". Installed at
-# /usr/libexec/git-core (GIT_EXEC_PATH) by sandpie's walios-backend.js.
+# /usr/libexec/git-core (GIT_EXEC_PATH) by kernel/walios-backend.js.
 SCRIPTS="git-submodule git-sh-setup git-sh-i18n git-mergetool--lib git-merge-octopus git-merge-one-file git-merge-resolve git-mergetool git-quiltimport git-request-pull git-web--browse git-difftool--helper git-filter-branch"
 make "${MAKEVARS[@]}" $SCRIPTS git-sh-i18n--envsubst
 mkdir -p ../gc/usr/libexec/git-core && cp $SCRIPTS git-sh-i18n--envsubst ../gc/usr/libexec/git-core/ && cp -r mergetools ../gc/usr/libexec/git-core/
@@ -98,7 +97,7 @@ head -1 ../gc/usr/libexec/git-core/git-submodule
 # shipped git uses the vfork protocol, whose child branch runs inside the parent until it
 # execs -- and git's child sets its die/warn routines before exec, which then stuck in the
 # parent ("warn() should not be called in child", t3600). Same tree, rebuilt with the define,
-# then wasm-opt --asyncify on SYS_fork. Published as git-asyncfork.wasm for sandpie to A/B.
+# then wasm-opt --asyncify on SYS_fork. Published as git-asyncfork.wasm for an A/B.
 cd "$OLDPWD" 2>/dev/null || true
 cd "$(dirname "$OUT")/work/git-$GITV"
 # (libc.a already carries the walios env reader: see the top)
@@ -116,7 +115,7 @@ ls -la "$OUT/git-asyncfork.wasm"
 # git's other programs, where a Linux install puts them (git 2.45 `make install`, prefix=/usr):
 # scalar and git-shell in /usr/bin (git-shell also in the exec-path), git-http-backend and
 # git-daemon in /usr/libexec/git-core. Same tree and flags as git; each forks, so each gets
-# the Asyncify pass too. Their own git-extras.tar.gz (~3 MB): sandpie mounts it when git first
+# the Asyncify pass too. Their own git-extras.tar.gz (~3 MB): the boot library mounts it when git first
 # runs, so the boot-time git-core.tar.gz (scripts, iconv) stays small.
 EXTRA="scalar git-shell git-http-backend git-daemon git-remote-http git-http-fetch"
 make -j"$(nproc)" "${MAKEVARS[@]}" prefix=/usr CFLAGS="-O2 -I$PWD/../zinst/include -D__WALI_ASYNCIFY_FORK" $EXTRA

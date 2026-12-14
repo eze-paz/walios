@@ -5,7 +5,7 @@
 //   node tests/walios/e2e-oom-stress.mjs            (headless; KERNEL_DIR / WALIOS_ASSETS as lib-kernel-rig)
 //   PHONE=1   phone profile (small viewport, touch, CPU throttled 2x)
 //   ONLY=bomb,threads   run only these cases
-//   CDP=http://127.0.0.1:9334 ADB_SERIAL=<serial>   on a real phone: the sandpie debug app's WebView
+//   CDP=http://127.0.0.1:9334 ADB_SERIAL=<serial>   on a real phone: an Android debug app's WebView
 //            (see lib-kernel-rig o.cdp; adb forward + reverse set up first). Memory is then the
 //            phone's: how far MemAvailable fell; the PC guard does not apply.
 //
@@ -80,7 +80,7 @@ except MemoryError:
 "` },
   { name: 'procs', ms: 90000, sh: 'n=0; i=0; while [ $i -lt 200 ]; do sleep 5 & i=$((i+1)); done; for p in $(jobs -p); do wait $p && n=$((n+1)); done; echo "started 200, finished ok $n"' },
   // the shell returns at once and the bomb grows in the background: measure for holdMs, run a
-  // command while it runs, then the host's killall (what sandpie sends at a deadline or Stop)
+  // command while it runs, then the host's killall (what a host sends at a deadline or Stop)
   { name: 'bomb', ms: 20000, holdMs: 20000, sh: 'b(){ b | b & }; b' },
   { name: 'threads', ms: 90000, sh: `cat > /tmp/t.py <<'EOF'\n${PY_THREADS}\nEOF\npython3 /tmp/t.py` },
   { name: 'parallel', ms: 90000, sh: `cat > /tmp/h.py <<'EOF'\n${PY_HOLD}\nEOF\nok=0; for i in $(seq ${PAR_N}); do python3 /tmp/h.py > /tmp/h$i.out 2>&1 & done; wait; echo "ok: $(cat /tmp/h*.out | grep -c '^ok$')/${PAR_N}"; grep -hv '^ok$' /tmp/h*.out | sort | uniq -c | head -5` },
@@ -123,7 +123,7 @@ try {
       const n = await rig.call('run', 'k', 'echo alive-during; ls -d /proc/[0-9]* | wc -l', 15000, EXTRA).catch((e) => ({ code: 'page-error', out: String(e.message || e) }));
       console.log(`  after ${c.holdMs} ms, bomb still running: code ${n.code}, ${JSON.stringify((n.out || '').trim())}`);
       if (!stopped) t.check(c.name + ': a new command starts while it runs', n.code === 0 && /alive-during/.test(n.out || ''), JSON.stringify(n).slice(0, 300));
-      // then stop it the way sandpie does at a deadline or Stop: the host's killall (no new process needed)
+      // then stop it the way a host does at a deadline or Stop: the host's killall (no new process needed)
       if (!stopped) await rig.page.evaluate(() => { for (const [, k] of window.RIG.K) k.w.postMessage({ t: 'killall' }); });
       await new Promise((res) => setTimeout(res, 6000));
       if (!stopped) {
