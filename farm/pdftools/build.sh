@@ -14,8 +14,8 @@
 #   build.sh <workdir> <poppler|mupdf|qpdf|deps>
 #
 # Toolchain: $WALI_TC = a farm toolchain (eze-paz/walios farm/ci/toolchain.sh): wali-cc /
-# wali-c++ wrappers, the ILP32 sysroot with libc++, a cmake toolchain file. Runs on GitHub
-# Actions (eze-paz/walios .github/workflows/pdftools.yml), Ubuntu 24.04.
+# wali-c++ wrappers, the ILP32 sysroot with libc++, a cmake toolchain file. Built on Ubuntu 24.04
+# (GitHub Actions); no workflow builds it now (the last release is pdftools-2026-11-05-2).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 R=$(realpath -m "${1:?usage: build.sh <workdir> <component>}")
