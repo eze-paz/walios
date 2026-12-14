@@ -20,8 +20,5 @@ are settings the host sets before loading it (see the top of `walios-backend.js`
   (`node tools/walios-boot-sync.mjs` in eze-paz/sandpie copies them from here). Deploy there:
   push to main, then `ssh sandpie 'cd /opt/walios && git fetch && git merge origin/main'`
   (merge, never rebase: the checkout has local commits), and bump `WORKER_V` in
-  `walios-backend.js` so browsers reload the workers. `eze-paz/sandpie-server` also carries a copy
-  in `walios/`:
-
-      GITHUB_TOKEN=... node scripts/kernel-sync.mjs push server   # -> sandpie-server/walios
-      GITHUB_TOKEN=... node scripts/kernel-sync.mjs check         # byte-for-byte
+  `walios-backend.js` so browsers reload the workers. sandpie-server serves this checkout
+  (`WALIOS_DIR=/opt/walios/kernel`) and keeps no copy of its own.
