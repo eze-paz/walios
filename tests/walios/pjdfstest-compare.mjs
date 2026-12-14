@@ -1,4 +1,4 @@
-// Compare a walios pjdfstest run (tests/walios/e2e-pjdfstest.mjs results JSON) with the run of
+// Compare a walios pjdfstest run (farm/e2e/pjdfstest.mjs results JSON) with the run of
 // the same test scripts on real Linux (eze-paz/walios release pjdfstest-linux-N:
 // linux-ram.txt = tmpfs, linux-fuse.txt = libfuse passthrough over tmpfs; both as root).
 // A failing check is "as Linux" when Linux fails the same check of the same file the same way
@@ -12,7 +12,7 @@ import path from 'node:path';
 const [resFile, linDir] = process.argv.slice(2);
 const list = process.argv.includes('--list');
 const res = JSON.parse(fs.readFileSync(resFile, 'utf8'));
-// (as e2e-pjdfstest.mjs shortens walios' lines: names -> N, long hex runs -> H; numbers of 4+
+// (as farm/e2e/pjdfstest.mjs shortens walios' lines: names -> N, long hex runs -> H; numbers of 4+
 // digits -- inodes, times -- differ between runs)
 const norm = (l) => l.replace(/pjdfstest_[0-9a-f]{32}/g, 'N').replace(/[0-9a-f]{40,}/g, 'H').replace(/(H\/)+H?/g, 'H').replace(/\b\d{4,}\b/g, '#').trim();
 function readLinux(place) {
