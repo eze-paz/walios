@@ -95,6 +95,7 @@ export async function startRig(o = {}) {
       if (kdir && rel.startsWith('walios/') && KERNEL_FILES.has(rel.slice(7))) file = path.join(kdir, rel.slice(7));
       // o.kernels {name: dir}: a second (third...) kernel in the same page, at /k/<name>/ (boot's base)
       const km = o.kernels ? /^k\/([A-Za-z0-9_-]+)\/(.+)$/.exec(rel) : null;
+      if (process.env.RIG_LOCAL_ART && process.env.RIG_LOCAL_ART.split(',').some((n) => rel.endsWith(n))) console.log('[rig] served ' + rel);
       if (km && o.kernels[km[1]]) {
         const kf = path.join(o.kernels[km[1]], km[2]);
         if (KERNEL_FILES.has(km[2]) && fs.existsSync(kf)) { res.writeHead(200, { ...h, 'content-type': 'text/javascript' }); return res.end(fs.readFileSync(kf)); }
@@ -106,7 +107,16 @@ export async function startRig(o = {}) {
       if (!served(file) && !(kdir && file.startsWith(path.resolve(kdir)))) { res.writeHead(404); return res.end('nf'); }
       if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end('nf'); }
       let body = fs.readFileSync(file);
-      if (rel === 'walios/walios-backend.js') body = Buffer.concat([Buffer.from(prefix), body]);
+      if (rel === 'walios/walios-backend.js') {
+        // RIG_LOCAL_ART: these OS_FILES names come from the rig, not Dropbox -- relative to each kernel, so
+        // a kernel dir can carry its own copy (o.kernels; a git.wasm A/B)
+        for (const n of (process.env.RIG_LOCAL_ART || '').split(',').filter(Boolean)) {
+          const t = body.toString('utf8'), re = new RegExp('\\n\\s*"' + n.replace(/[.?*+]/g, '\\$&') + '":\\s*"[^"]*",');
+          if (!re.test(t)) throw new Error('RIG_LOCAL_ART: no OS_FILES entry ' + n);
+          body = Buffer.from(t.replace(re, ''));
+        }
+        body = Buffer.concat([Buffer.from(prefix), body]);
+      }
       res.writeHead(200, { ...h, 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
       res.end(body);
     } catch (e) { try { res.writeHead(500); res.end(String(e)); } catch (_) {} }

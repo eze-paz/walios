@@ -48,9 +48,10 @@ jobs:
           REPO: ${{ runner.temp }}/srv/curl.git
           TRIALS: '5'
           WORK: ${{ matrix.work }}
+          RIG_LOCAL_ART: git-2.45.3-w4.wasm   # git.wasm from each kernel's dir, not Dropbox
           OUT: bench-ipack.json
         run: |
-          KERNELS="A=$RUNNER_TEMP/k-A,B=$RUNNER_TEMP/k-B" node tests/walios/bench-ipack-ab.mjs 2>&1 | tee bench-ipack.txt
+          KERNELS="A=$RUNNER_TEMP/k-A,B=$RUNNER_TEMP/k-B" node tests/walios/bench-ipack-ab.mjs 2>&1 | tee bench-ipack.txt; grep -c "\[rig\] served" bench-ipack.txt; grep "\[rig\] served" bench-ipack.txt | sort | uniq -c
       - name: Native git on this runner (same repo, same workload)
         if: always()
         env:
