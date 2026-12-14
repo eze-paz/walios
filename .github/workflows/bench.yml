@@ -5,13 +5,19 @@ name: bench
 on:
   workflow_dispatch:
     inputs:
-      base: { description: 'kernel to compare against (git ref)', default: 'main' }
-      rounds: { description: 'rounds', default: '7' }
+      base:
+        description: kernel to compare against (git ref)
+        default: main
+      rounds:
+        description: rounds
+        default: "7"
   push:
     branches: [spawn-fast]
     paths: ['kernel/wali-worker.js', 'kernel/wali-proc-worker.js', 'farm/e2e/bench.mjs', '.github/workflows/bench.yml']
 permissions: { contents: read }
-concurrency: { group: bench-${{ github.ref }}, cancel-in-progress: true }
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   bench:
     runs-on: ubuntu-24.04
@@ -51,6 +57,8 @@ jobs:
         if: always()
         run: |
           { echo '```'; sed -n '/^min (median)/,$p' bench-kernel.log; echo; sed -n '/^min (median)/,$p' bench-py.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # the tables as annotations too: readable without signing in (check-runs/<job>/annotations)
+          for f in bench-kernel.log bench-py.log; do [ -f $f ] && echo "::notice title=$f::$(sed -n '/^min (median)/,$p' $f | awk '{printf "%s%%0A", $0}')"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: bench, path: 'bench-*.*' }
