@@ -41,6 +41,8 @@ jobs:
         run: |
           mkdir -p dist
           cp "$RUNNER_TEMP/py/python_cxx.wasm" "dist/python-tail${{ matrix.tail }}.wasm" || true
+          # third variant: the same binary through binaryen -O3 (features detected from the module)
+          if [ -f "$RUNNER_TEMP/py/python_cxx.wasm" ]; then ( time "$RUNNER_TEMP/tc/binaryen/bin/wasm-opt" -O3 "$RUNNER_TEMP/py/python_cxx.wasm" -o "dist/python-tail${{ matrix.tail }}-o3.wasm" ) > "dist/tail${{ matrix.tail }}-o3.txt" 2>&1 || true; fi
           for f in "$RUNNER_TEMP"/py/*.log; do [ -f "$f" ] && tail -n 60 "$f" > "dist/tail${{ matrix.tail }}-$(basename "$f").txt"; done; true
           grep -i "tail" "$RUNNER_TEMP/py/cross-py/pyconfig.h" > "dist/tail${{ matrix.tail }}-pyconfig.txt" || true
           cp "$RUNNER_TEMP/build-stdout.txt" "dist/tail${{ matrix.tail }}-stdout.txt" || true
