@@ -8,7 +8,7 @@ name: pjdfstest-e2e
 on:
   workflow_dispatch:
   push:
-    branches: [main, spawn-fast, pjd-standalone]
+    branches: [main, spawn-fast]
     paths: ['kernel/wali-worker.js', 'kernel/wali-proc-worker.js', 'farm/e2e/pjdfstest.mjs', 'farm/e2e/harness.html', '.github/workflows/pjdfstest-e2e.yml']
 permissions: { contents: read }
 concurrency: { group: 'pjdfstest-e2e-${{ github.ref }}', cancel-in-progress: true }   # per branch: a spawn-fast push no longer cancels main's gate

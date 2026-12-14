@@ -7,7 +7,7 @@ name: pjdfstest-opfs-ab
 on:
   workflow_dispatch:
   push:
-    branches: [storage/phase1, pjd-standalone]
+    branches: [storage/phase1]
     paths: ['.github/workflows/pjdfstest-opfs-ab.yml', 'kernel/opfs-worker.js', 'farm/e2e/pjdfstest.mjs', 'farm/e2e/harness.html']
 permissions: { contents: read }
 concurrency: { group: pjdfstest-opfs-ab, cancel-in-progress: true }
