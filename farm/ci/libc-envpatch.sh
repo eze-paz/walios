@@ -1,11 +1,11 @@
 #!/bin/bash
 # libc-envpatch.sh <toolchain-dir> [sysroot-tarball]
 #
-# Swap walios' environment reader (musl-patches/src/env/initenv.c: a NUL-separated
+# Swap walios' environment reader (farm/libc/src/env/initenv.c: a NUL-separated
 # environment from __get_init_envfile0, so values may contain newlines) into the libc.a of a
 # farm toolchain (farm/ci/toolchain.sh, either ABI) and, if given, into a sysroot tarball too
 # (the CPython recipe takes one). For builds whose sysroot release predates the reader; a
-# sysroot built from musl-patches has it already. Programs linked afterwards import
+# sysroot built from farm/libc has it already. Programs linked afterwards import
 # __get_init_envfile0, which only kernels that serve it can run.
 set -euo pipefail
 TC=$(realpath -m "${1:?usage: libc-envpatch.sh <toolchain-dir> [sysroot-tarball]}")
@@ -21,7 +21,7 @@ patch_libc() {
   local libc=$1 mem
   mem=$("$WALI_LLVM/llvm-ar" t "$libc" | grep -E '^initenv\.l?o$' | head -1)
   [ -n "$mem" ] || { echo "libc-envpatch: no initenv member in $libc" >&2; exit 1; }
-  "$CC" -c -O2 -I"$W" "$REPO/musl-patches/src/env/initenv.c" -o "$W/$mem"
+  "$CC" -c -O2 -I"$W" "$REPO/farm/libc/src/env/initenv.c" -o "$W/$mem"
   ( cd "$W" && "$WALI_LLVM/llvm-ar" r "$libc" "$mem" )
   echo "libc-envpatch: $libc <- $mem (ABI ${WALI_ABI:-?})"
 }

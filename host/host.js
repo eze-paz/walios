@@ -1743,7 +1743,7 @@ class Process {
       const name = im.name;
       if (name === '__init' || name === '__deinit') wali[name] = () => 0;
       else if (name === '__get_init_envfile0') wali[name] = (buf, sz) => {
-        // walios libc (musl-patches/src/env/initenv.c): NUL-separated, so values may contain
+        // walios libc (farm/libc/src/env/initenv.c): NUL-separated, so values may contain
         // newlines. Older binaries import __get_init_envfile (below).
         if (!S.env.length) return 0;
         const f = path.join(require('os').tmpdir(), `wali_env0_${process.pid}_${S.pid}`);
@@ -1751,7 +1751,7 @@ class Process {
         S.wstr(buf, f, sz); return 1;
       };
       else if (name === '__get_init_env0') wali[name] = (buf, sz) => {
-        // walios libc since cdc5ab0 (musl-patches/src/env/initenv.c): the NUL-separated
+        // walios libc since cdc5ab0 (farm/libc/src/env/initenv.c): the NUL-separated
         // environment straight into libc's buffer. (0, 0) asks for the size; (buf, n) fills it.
         // Without this the catch-all below answered a BigInt to an i32 import and every program
         // built on that libc trapped in init_env ("Cannot convert a BigInt value to a number"):

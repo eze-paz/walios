@@ -138,7 +138,7 @@ instead is what made it fast enough for agents.
   A blocking syscall sets a flag in the shared control block, and the process worker waits
   on it while the kernel serves everyone else. `fork()` is an Asyncify unwind of the caller,
   a copy of its linear memory into a fresh instance, and a rewind of both
-  (`musl-patches/asyncify-fork.md`). `vfork`+`execve` is the cheap path, and it is what
+  (`farm/libc/asyncify-fork.md`). `vfork`+`execve` is the cheap path, and it is what
   busybox uses.
 - **node** is not a wasm guest. `node-stub.wasm` declares the syscall imports, and the
   kernel starts `node-proc-worker.js` in its place, where node's real JavaScript library
@@ -186,7 +186,7 @@ immutable. CI downloads every file from both mirrors and checks they match. See
 | `farm/ci/` | the package farm: Alpine aports to WALI on GitHub Actions, one release per run |
 | `farm/go-walios/` | the Go port (patch on Go 1.27, syscall table generated from the WALI spec) |
 | `runtimes/` | build scripts for busybox, CPython, perl, lua, libffi and the ILP32 sysroot |
-| `musl-patches/` | the Asyncify `fork`, `execve`, `_Exit` and setjmp changes against wali-musl |
+| `farm/libc/` | walios's changes to WALI's musl, built into every package's libc: `fork`/`execve`/`_Exit` and setjmp for wasm, the NUL-separated environment reader, the main thread's stack bounds |
 | `host/` | a Node.js host for the same binaries (used by the native test suite) |
 | `tests/c/` | C regression tests run under the Node host (`tests/c/run.sh`): fs, pipes, pty, signals, epoll, shm, creds, ... |
 | `tests/e2e/` | browser end-to-end tests of the kernel and the OPFS bridge (headless Chromium; `node tests/e2e/<name>.mjs`) |

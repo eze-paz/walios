@@ -11,7 +11,7 @@ mkdir -p "$OUT" work && cd work
 bash "$HERE/../toolchain.sh" "$TC"
 # shellcheck disable=SC1091
 source "$TC/env.sh"
-# libc: the walios env reader (musl-patches/src/env/initenv.c: a NUL-separated environment from
+# libc: the walios env reader (farm/libc/src/env/initenv.c: a NUL-separated environment from
 # __get_init_envfile0, so values may contain newlines) swapped into this job's libc.a BEFORE
 # anything links -- the sysroot release predates it. Every wasm built below (the test helpers,
 # git-sh-i18n--envsubst, iconv, git) imports __get_init_envfile0.

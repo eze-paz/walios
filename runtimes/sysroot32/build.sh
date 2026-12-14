@@ -26,20 +26,21 @@ if [ ! -d "$M/.git" ]; then
 fi
 git -C "$M" checkout -q -f 243ec00c3ffb910375db487d7eb24ea76d1e2c9f
 git -C "$M" clean -qfdx
-# walios' libc changes, as WALI's sysroot has them (eze-paz/walios musl-patches): real
+# walios' libc changes, as WALI's sysroot has them (eze-paz/walios farm/libc): real
 # setjmp/longjmp over wasm-EH (src/setjmp/wasm32/rt.c), fork()/vfork() as macros over the
 # vfork protocol (__wali_fork.c), execve/_Exit returning to the fork site, SSIZE_MAX,
 # pthread_getattr_np's main-thread stack = the linker's shadow stack (src/thread/wasm32).
-# Inside a walios checkout (runtimes/sysroot32 here) its own musl-patches are used, so a branch
+# Inside a walios checkout (runtimes/sysroot32 here) its own farm/libc is used, so a branch
 # builds its own libc changes; elsewhere main's are cloned.
 P=$W/walios-patches
-if [ -d "$HERE/../../musl-patches/src" ]; then P=$(cd "$HERE/../.." && pwd)
-elif [ ! -d "$P/musl-patches" ]; then
+if [ -d "$HERE/../../farm/libc/src" ]; then P=$(cd "$HERE/../.." && pwd)
+elif [ ! -d "$P/farm/libc" ]; then
+  rm -rf "$P"   # a clone from before the move (it had musl-patches/, no farm/libc)
   git clone -q --depth 1 --filter=blob:none --sparse https://github.com/eze-paz/walios.git "$P"
-  git -C "$P" sparse-checkout set musl-patches
+  git -C "$P" sparse-checkout set farm/libc
 fi
-git -C "$M" apply "$P/musl-patches/wali-musl.tracked.patch"
-( cd "$P/musl-patches" && find src -type f -name '*.c' | while read -r f; do mkdir -p "$M/$(dirname "$f")"; cp "$f" "$M/$f"; done )
+git -C "$M" apply "$P/farm/libc/wali-musl.tracked.patch"
+( cd "$P/farm/libc" && find src -type f -name '*.c' | while read -r f; do mkdir -p "$M/$(dirname "$f")"; cp "$f" "$M/$f"; done )
 
 # --- the arch: WALI's wasm32 with long = 32
 A=$M/arch/wasm32
@@ -63,7 +64,7 @@ grep -q 'Invalid syscall var call' "$A/syscall_var.h" && { echo "sysroot32: the 
 # 140 of 357; the rest answered ENOSYS in libc): see syscalls-extra.py.
 python3 "$HERE/syscalls-extra.py" "$M"
 mkdir -p "$M/src/unistd/wasm32"; cp "$HERE/src/lseek.c" "$M/src/unistd/wasm32/lseek.c"
-# -D__WALI_ASYNCIFY_FORK: the opt-out walios musl-patches/asyncify-fork.md describes. Such a
+# -D__WALI_ASYNCIFY_FORK: the opt-out walios farm/libc/asyncify-fork.md describes. Such a
 # program gets musl's real fork() (_Fork -> SYS_fork, returning twice once the binary is run
 # through wasm-opt --asyncify), and vfork() is that fork. For programs whose child runs on
 # without exec (rsync's local receiver): the default fork() macro runs the child branch inside

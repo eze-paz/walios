@@ -16,7 +16,7 @@ Alpine's 32-bit ports build and test every package against. `time_t`, `off_t`, `
 ## Build
 
 `build.sh [workdir]` (WSL/Linux; LLVM 22.1.3 release binaries): wali-musl 243ec00 plus walios'
-`musl-patches` (eze-paz/walios), with `arch/wasm32` changed as below; libc++/libc++abi/libunwind;
+`farm/libc` (eze-paz/walios), with `arch/wasm32` changed as below; libc++/libc++abi/libunwind;
 OpenSSL 3.0.16; compiler-rt builtins from WALI's sysroot. Output `wali32-sysroot.tar.gz` (the farm
 toolchain fetches it as a toolchain release asset under `WALI_ABI=ilp32`).
 

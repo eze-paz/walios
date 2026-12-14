@@ -9502,7 +9502,7 @@ class Process {
       }
       const name = im.name;
       if (name === '__init' || name === '__deinit') wali[name] = () => 0;
-      // walios libc (musl-patches/src/env/initenv.c, 2026-12-14): the environment copied straight
+      // walios libc (farm/libc/src/env/initenv.c, 2026-12-14): the environment copied straight
       // into the caller's buffer -- one call (usually answered by the process worker itself,
       // see putArgv) instead of a file to create, open, fstat, read and close. Returns the bytes
       // needed; copies only when size covers them.
@@ -9512,7 +9512,7 @@ class Process {
         return out.length;
       };
       else if (name === '__get_init_envfile0') wali[name] = (buf, sz) => {
-        // walios libc (musl-patches/src/env/initenv.c): the environment as a NUL-separated file,
+        // walios libc (farm/libc/src/env/initenv.c): the environment as a NUL-separated file,
         // like /proc/self/environ -- values may contain newlines (a multi-line GIT_EDITOR,
         // autoconf's as_nl). Binaries built before it import __get_init_envfile below.
         if (!S.env.length) return 0;

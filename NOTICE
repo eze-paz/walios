@@ -5,7 +5,7 @@ their own licenses:
 
 - WALI (WebAssembly Linux Interface) and wali-musl: MIT.
   https://github.com/arjunr2/WALI  (the ABI, syscall numbering and musl port;
-  musl itself is MIT). walios's musl patches are under musl-patches/.
+  musl itself is MIT). walios's musl patches are under farm/libc/.
 - BusyBox: GPL-2.0 (busybox.wasm, pkgs/busybox.wasm: on the package server). Built by
   farm/build-busybox-wali.sh from unmodified upstream sources.
 - CPython 3.14: PSF-2.0 (python_cxx.wasm, pylib.tar.gz).
