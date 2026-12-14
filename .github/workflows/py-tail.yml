@@ -31,7 +31,8 @@ jobs:
           bash farm/ci/toolchain.sh "$RUNNER_TEMP/tc"
           bash farm/ci/libc-envpatch.sh "$RUNNER_TEMP/tc" "$RUNNER_TEMP/sysroot.tar.gz"
       - name: python_cxx.wasm
-        run: bash runtimes/cpython/build.sh "$RUNNER_TEMP/sysroot.tar.gz" "$RUNNER_TEMP/py"
+        run: bash runtimes/cpython/build.sh "$RUNNER_TEMP/sysroot.tar.gz" "$RUNNER_TEMP/py" 2>&1 | tee "$RUNNER_TEMP/build-stdout.txt"; exit ${PIPESTATUS[0]}
+        shell: bash
       - name: Logs on failure
         if: failure()
         run: for f in "$RUNNER_TEMP"/py/*.log; do echo "== $f"; tail -n 80 "$f"; done; true
@@ -42,6 +43,8 @@ jobs:
           cp "$RUNNER_TEMP/py/python_cxx.wasm" "dist/python-tail${{ matrix.tail }}.wasm" || true
           for f in "$RUNNER_TEMP"/py/*.log; do [ -f "$f" ] && tail -n 60 "$f" > "dist/tail${{ matrix.tail }}-$(basename "$f").txt"; done; true
           grep -i "tail" "$RUNNER_TEMP/py/cross-py/pyconfig.h" > "dist/tail${{ matrix.tail }}-pyconfig.txt" || true
+          cp "$RUNNER_TEMP/build-stdout.txt" "dist/tail${{ matrix.tail }}-stdout.txt" || true
+          grep -n -B3 -A12 " error: " "$RUNNER_TEMP/py/cross-build.log" | head -150 > "dist/tail${{ matrix.tail }}-errors.txt" || true
           ls -la dist
       - uses: actions/upload-artifact@v4
         if: always()
