@@ -1,1 +1,1 @@
-{"gittests":"gittests-2.45.3-23","runtimes":"runtimes-wali-2026-11-18-11","shards":20,"timeout":2700,"why":"link copies on the mount keep the source mtime (t7701); vfs8 kernel as deployed","try":15}
+{"gittests":"gittests-2.56.1-27","runtimes":"runtimes-wali-2026-11-18-11","shards":20,"timeout":2700,"why":"the farm git 2.56.1 (package-index.json packages.git) + the farm iconv; no git-core/git-extras","try":15}

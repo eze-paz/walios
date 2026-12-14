@@ -406,8 +406,8 @@
       const env = Object.assign(
         { HOME: '/root', TERM: o.pty ? 'xterm' : 'dumb', PATH: '/usr/local/bin:/bin:/usr/bin:/py/bin', PS1: o.pty ? 'walios:$PWD$ ' : '', HOSTNAME: 'walios', LC_ALL: 'C.UTF-8',
           DISPLAY: ':0',   // the X display (X11_AUTOSTART): GUI programs just work once xorg-server is installed
-          // git's scripted commands (git submodule, git-sh-setup, mergetool...) live here (git-core.tar.gz
-          // below); the binary's own exec-path is the build prefix, which does not exist in walios.
+          // git's scripted commands (git submodule, git-sh-setup, mergetool...) live here (the git
+          // package, mounted on git's first run; also git's compiled-in exec-path).
           GIT_EXEC_PATH: '/usr/libexec/git-core' },
         rpc ? { WALIOS_HOST_RPC: '1' } : {},
         this.env(o.kind),
@@ -423,12 +423,10 @@
         // o.tars: extra boot tars after the rootfs (a conversation's saved VM state,
         // kept by the host). The kernel installs a run message's tars on EVERY run,
         // so a host passes them on a kernel's first run only.
-        // git-core.tar.gz: git 2.45.3's scripted commands for GIT_EXEC_PATH (built by eze-paz/walios
-        // build/os/git): `git submodule` and friends.
         // rootfs.tar.gz must be versioned: fetchArt only Cache-Stores ?v= urls, so an
         // unversioned rootfs re-downloads on every cold boot (84 s first call on an iPhone).
         // Bump ?v= whenever the served rootfs.tar.gz is rebuilt.
-        tars: [[art('rootfs.tar.gz?v=2'), '/'], [art('git-core.tar.gz?v=4'), '/']].concat(o.tars || []), opfs: img ? set.imageFilesAt : '/root', blobs,
+        tars: [[art('rootfs.tar.gz?v=2'), '/']].concat(o.tars || []), opfs: img ? set.imageFilesAt : '/root', blobs,
         ...(img ? { disk: '/root', diskStore: '.walios-image' } : {}),
         // /files is what the Pyodide backend calls the same OPFS root; a model that
         // learned "/files/..." paths there must not get ENOENT here.
@@ -649,7 +647,9 @@
       // Farm programs on PATH at boot, no `apk add` (fetched on their first run, like any
       // manifest entry): rg -- the folder search the agent is told to use (rg -uuu = what grep -r
       // finds; 2,500 ms vs busybox grep's 25,550 ms on a 58 MB Dropbox folder already read ahead).
-      const BOOT_FARM = { ripgrep: 'rg' };
+      // iconv: GNU libiconv's (Alpine names it gnu-iconv); busybox has no applet. It was a hand-built
+      // iconv.c in the boot-time git-core.tar.gz (git's tests pipe through it, t7102).
+      const BOOT_FARM = { ripgrep: 'rg', 'gnu-libiconv': 'iconv' };
       for (const [n, cmd] of Object.entries(BOOT_FARM)) { const e = pk[n]; if (e && e.src === 'farm' && e.kind === 'bin' && e.url && !manifest[cmd]) manifest[cmd] = e.url; }
       // /etc/apk/packages.tsv -- name, version, kind, size, description, status. What
       // `apk search/list/info` read in the guest; only `apk add` needs the host.

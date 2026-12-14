@@ -45,7 +45,8 @@ for p in node lua rustc objdump tlswrap; do
 done
 
 # --- versions the description asserts ---
-git --version 2>&1 | grep -q '2\.45' && ok git-2.45 "$(git --version 2>&1)" || bad git-2.45 "$(git --version 2>&1 | head -1)"
+git --version 2>&1 | grep -q 'git version 2\.' && ok git-version "$(git --version 2>&1)" || bad git-version "$(git --version 2>&1 | head -1)"
+[ -x /usr/libexec/git-core/git-remote-https ] && ok git-https present || bad git-https absent
 
 # --- qjsc as a node --check equivalent ---
 printf 'function ( {\n' > /tmp/q.js

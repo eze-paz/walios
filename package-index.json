@@ -1280,6 +1280,7 @@
   "farm-2026-12-14-229/py3-scipy.mod.tar.gz": {"sha256":"3c67fa2e7d48274c3b4e84b2425fc84dd5aec8f96100fd451ce7096f1522d471","size":16739770,"dropbox":"https://dl.dropboxusercontent.com/scl/fi/4ihl67am2fdqq5qlw8dbd/py3-scipy.mod.tar.gz?rlkey=u501t3jpps5yyl57bisgt5uvz&v=3c67fa2e","cloudflare":"https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-14-229/py3-scipy.mod.tar.gz?v=3c67fa2e"},
   "farm-2026-12-14-233/git.pkg.tar.gz": {"sha256":"506c10bd4afbc40f28bc6fba16e8838546cf8350bd4c25edb922749c06fca167","size":20185887,"dropbox":"https://dl.dropboxusercontent.com/scl/fi/r85d0lthtwt21jmkbk8i4/git.pkg.tar.gz?rlkey=rjjm76q64olu4nodv46kg0yor&v=506c10bd","cloudflare":"https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-14-233/git.pkg.tar.gz?v=506c10bd"},
   "farm-2026-12-14-233/git.wasm": {"sha256":"c823a571017f95443f492af2d741a79dffa3e0b39083375ec2f8c951b6e8ce88","size":7293354,"dropbox":"https://dl.dropboxusercontent.com/scl/fi/gcvim9raey50cnaxglj62/git.wasm?rlkey=q8g7fw5trtof3yldgdml5ogzs&v=c823a571","cloudflare":"https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-14-233/git.wasm?v=c823a571"},
+  "farm-2026-12-14-234/gnu-libiconv.wasm": {"sha256":"b3a3a8144521ac51b0202faa0fc60116bd9372a2728aff56133840825df53015","size":1188222,"dropbox":"https://dl.dropboxusercontent.com/scl/fi/i97rcclaojx5gel14eo6j/gnu-libiconv.wasm?rlkey=ry6v02r6v5zg42cf04us8gez8&v=b3a3a814","cloudflare":"https://walios-pkgs.gasn2-04a.workers.dev/farm-2026-12-14-234/gnu-libiconv.wasm?v=b3a3a814"},
   "file-magic.tar.gz": {"sha256":"d5be17714ce8ad983521a88b73aae0c2197b57bf6418c04e13c5e0a080e2dfe5","size":523489,"dropbox":"https://dl.dropboxusercontent.com/scl/fi/1nfjzrpzxnxhny033m26d/file-magic.tar.gz?rlkey=i8551c9odqjy0pk65gxnb5amk&v=d5be1771","cloudflare":"https://walios-pkgs.gasn2-04a.workers.dev/os-files/d5be1771-file-magic.tar.gz?v=d5be1771"},
   "file.wasm": {"sha256":"cedd980b8fb141f084078bcd3908feba1c7eecb95cb678186bbdd153bad8c51e","size":367293,"dropbox":"https://dl.dropboxusercontent.com/scl/fi/e0fhax4xij00hh8q6ums2/file.wasm?rlkey=f17vuay84ht6ba0yikq29wkjc&v=cedd980b","cloudflare":"https://walios-pkgs.gasn2-04a.workers.dev/os-files/cedd980b-file.wasm?v=cedd980b"},
   "fuse-walios-8/pjdfstest.wasm": {"sha256":"57a7f68dd596168c26841be9834af75f290d7124ad2524debc2f3024764a437d","size":116039,"dropbox":"https://dl.dropboxusercontent.com/scl/fi/90txqeqkeagwaffrllbco/pjdfstest.wasm?rlkey=xg358d3zd9ait0xlgvnydd6bi&v=57a7f68d","cloudflare":"https://walios-pkgs.gasn2-04a.workers.dev/fuse-walios-8/pjdfstest.wasm?v=57a7f68d"},
@@ -1672,6 +1673,7 @@
   "gitolite": {"ver":"3.6.15","kind":"mod","file":"farm-2026-11-27-91/gitolite.mod.tar.gz","secs":0,"deps":["git","perl"]},
   "glib": {"ver":"2.90.2","kind":"exe","file":"farm-2026-11-30-130/glib.wasm","secs":178,"smoke":"gapplication: unrecognized command: --version"},
   "gmp": {"ver":"6.3.0","kind":"lib","secs":40},
+  "gnu-libiconv": {"ver":"1.18","kind":"exe","file":"farm-2026-12-14-234/gnu-libiconv.wasm","secs":23,"smoke":"gnu-iconv: iconv (GNU libiconv 1.18)"},
   "gnutls": {"ver":"3.8.14","kind":"exe","file":"farm-2026-11-30-130/gnutls.wasm","secs":84,"smoke":"certtool: certtool 3.8.14"},
   "goaccess": {"ver":"1.12","kind":"exe","file":"farm-2026-11-27-91/goaccess.wasm","secs":45,"smoke":"goaccess: GoAccess - 1.12."},
   "gor": {"ver":"1.0","kind":"exe","file":"go-walios-12/gor.wasm"},
@@ -4485,7 +4487,8 @@
   "hugo",
   "minio",
   "miniflux",
-  "delve"
+  "delve",
+  "gnu-libiconv"
  ],
  "prebuilt": {
   "bc": {"file":"pkgs/bc.wasm","desc":"arbitrary-precision calculator"},
