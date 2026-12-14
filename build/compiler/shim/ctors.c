@@ -5,7 +5,7 @@
    GObject constructor then registered its fundamental types a second time on pango's
    fontconfig thread and aborted ("cannot register existing fundamental type 'gchar'").
    Referencing __wasm_call_ctors here turns those wrappers off (CPython's runtime does the
-   same: build/programs/cpython/wali_start.c). Every program link wraps __main_void
+   same: build/os/cpython/wali_start.c). Every program link wraps __main_void
    (-Wl,--wrap=__main_void, toolchain.sh), which pulls this member in. */
 extern void __wasm_call_ctors(void);
 extern int __real___main_void(void);

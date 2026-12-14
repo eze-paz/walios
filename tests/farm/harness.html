@@ -49,7 +49,7 @@ const walRun1 = (msg, ms) => new Promise((resolve) => {
   };
   w.onerror = (e) => { clearTimeout(timer); w.terminate(); resolve({ out: out + '\n[harness] worker error: ' + (e.message || e), code: -2 }); };
   w.postMessage({ t: 'opfs-sab', sab: opfsSab });
-  // window.walWispUrl (a rig that runs a WISP relay, e.g. build/programs/port-kit/run.mjs): sockets, as the
+  // window.walWispUrl (a rig that runs a WISP relay, e.g. build/compiler/port-kit/run.mjs): sockets, as the
   // hosts give them (a wisp-worker beside the kernel, sharing a SAB)
   if (window.walWispUrl) {
     const sab = new SharedArrayBuffer(32 + 65536 + 4104);

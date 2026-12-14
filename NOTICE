@@ -7,7 +7,7 @@ their own licenses:
   https://github.com/arjunr2/WALI  (the ABI, syscall numbering and musl port;
   musl itself is MIT). walios's musl patches are under build/compiler/libc/.
 - BusyBox: GPL-2.0 (busybox.wasm, pkgs/busybox.wasm: on the package server). Built by
-  build/programs/busybox/build-wsl.sh from unmodified upstream sources.
+  build/os/busybox/build-wsl.sh from unmodified upstream sources.
 - CPython 3.14: PSF-2.0 (python_cxx.wasm, pylib.tar.gz).
 - LLVM / clang / lld 22: Apache-2.0 with LLVM exception (clang.wasm,
   llvm-resources.tar.gz; core build by the YoWASP project, converted to shared

@@ -194,7 +194,7 @@ One level down:
 |---|---|
 | `kernel/` | the kernel workers (`wali-worker.js`: syscalls, VFS, process table, ptys, mounts; `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`), the boot library a page loads (`walios-backend.js`), `bin/` (the scripts placed in the Linux image: `cc`, `pip`, `npm`...), `node/` (node on the page's own V8), `wasm/` (hand-written wasm helpers) |
 | `build/compiler/` | the compiler and libc: `toolchain.sh`, walios's changes to WALI's musl (`libc/`), the ILP32 sysroot, libffi, the Go port (`go/`), Fortran |
-| `build/programs/` | one folder per program built by its own script: busybox, CPython, perl, lua, git, openssh, jq, the root filesystem... |
+| `build/os/` | one folder per program built by its own script: busybox, CPython, perl, lua, git, openssh, jq, the root filesystem... |
 | `build/workarounds/` | every package that needs more than its name: recipe overrides (`aports/`), packaging rules (`pkg/`), per-package flag lists. The goal is for this folder to shrink |
 | `build/farm/` | the GitHub Actions jobs that build Alpine's packages and publish them (`cdn/`: the mirrors) |
 | `tests/c/` | C regression tests run under the Node host (`tests/c/run.sh`): fs, pipes, pty, signals, epoll, shm, creds... |
@@ -248,7 +248,7 @@ with the WALI toolchain.
 
 - **The farm** (`build/farm/`, `.github/workflows/farm.yml`) builds Alpine aports in parallel
   shards and publishes each run as a `farm-*` release with an `index.json`.
-- **Runtimes** (`build/programs/`) are busybox, CPython, perl, lua and libffi.
+- **Runtimes** (`build/os/`) are busybox, CPython, perl, lua and libffi.
 - **clang.wasm** is [YoWASP](https://yowasp.org/)'s LLVM 22 build, converted to import a shared
   memory (threads need it). It is served from the package mirrors like the other OS images.
 

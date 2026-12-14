@@ -1,12 +1,12 @@
-# git's test suite helpers for walios (build/programs/git/gittests/build.sh): builds git 2.45.3's
+# git's test suite helpers for walios (build/os/git/build.sh): builds git 2.45.3's
 # t/helper programs with the WALI toolchain and publishes t/ + helpers as a release asset
-# (git-tests-<ver>.tar.gz). A commit that changes build/programs/git/gittests/request.json runs it (the
+# (git-tests-<ver>.tar.gz). A commit that changes build/os/git/request.json runs it (the
 # token that pushes cannot dispatch workflows).
 name: git-tests
 on:
   push:
     branches: [main]
-    paths: ['build/programs/git/gittests/request.json', 'build/programs/git/gittests/build.sh', '.github/workflows/git-tests.yml']
+    paths: ['build/os/git/request.json', 'build/os/git/build.sh', '.github/workflows/git-tests.yml']
   workflow_dispatch:
 
 permissions:
@@ -29,10 +29,10 @@ jobs:
       - uses: actions/cache/restore@v4
         with: { path: '${{ env.TC }}', key: '${{ env.TC_KEY }}' }
       - name: build test helpers
-        run: bash build/programs/git/gittests/build.sh "$TC" out
+        run: bash build/os/git/build.sh "$TC" out
       - name: publish
         env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
         run: |
           tag=gittests-2.45.3-${{ github.run_number }}
           gh release create "$tag" out/git-tests-2.45.3.tar.gz out/git-core-2.45.3.tar.gz out/git-extras-2.45.3.tar.gz out/git-asyncfork.wasm --prerelease --title "$tag" \
-            --notes "git 2.45.3 test suite (t/ + WALI test helpers) for walios; built by build/programs/git/gittests/build.sh"
+            --notes "git 2.45.3 test suite (t/ + WALI test helpers) for walios; built by build/os/git/build.sh"

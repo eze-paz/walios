@@ -2,20 +2,20 @@
 # git's own test suite for walios: git 2.45.3 (the git walios ships) built with the farm's
 # WALI toolchain, only for its test helpers (t/helper/test-tool, test-fake-ssh) and
 # GIT-BUILD-OPTIONS. The suite then runs INSIDE walios against walios's own git
-# (GIT_TEST_INSTALLED), as a measure of how well the kernel serves git (build/programs/git/gittests/suite.mjs).
+# (GIT_TEST_INSTALLED), as a measure of how well the kernel serves git (tests/git/suite.mjs).
 #   build.sh <toolchain-dir> <out-dir>
 set -euo pipefail
 TC=$(realpath -m "$1"); OUT=$(realpath -m "$2")
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 mkdir -p "$OUT" work && cd work
-bash "$HERE/../../../compiler/toolchain.sh" "$TC"
+bash "$HERE/../../compiler/toolchain.sh" "$TC"
 # shellcheck disable=SC1091
 source "$TC/env.sh"
 # libc: the walios env reader (build/compiler/libc/src/env/initenv.c: a NUL-separated environment from
 # __get_init_envfile0, so values may contain newlines) swapped into this job's libc.a BEFORE
 # anything links -- the sysroot release predates it. Every wasm built below (the test helpers,
 # git-sh-i18n--envsubst, iconv, git) imports __get_init_envfile0.
-bash "$HERE/../../../compiler/libc-envpatch.sh" "$TC"
+bash "$HERE/../../compiler/libc-envpatch.sh" "$TC"
 GITV=2.45.3 ZV=1.3.1
 fetch() { curl -sSfL --retry 8 --retry-all-errors --retry-delay 10 -o "$2" "$1"; }
 
@@ -58,7 +58,7 @@ MAKEVARS=(
   NO_UNIX_SOCKETS=YesPlease NO_INSTALL_HARDLINKS=YesPlease HAVE_ALLOCA_H=YesPlease
   NO_MMAP= NO_PTHREADS=
   # --export=__stack_pointer / __tls_base: a forked child rewinds on a fresh instance and the
-  # kernel hands it the parent's values through these (build/programs/busybox/build.sh, same reason).
+  # kernel hands it the parent's values through these (build/os/busybox/build.sh, same reason).
   # Without them the child ran on the MAIN thread's TLS: a fork from a thread (git's filters
   # and async helpers run on a pthread) saw pthread_self() as the wrong thread and musl's
   # fork() looped forever walking the thread list.
@@ -107,8 +107,8 @@ make -j"$(nproc)" "${MAKEVARS[@]}" prefix=/usr CFLAGS="-O2 -I$PWD/../zinst/inclu
 # stackhop (build/compiler/stackhop.mjs): a deep recursion continues on a fresh stack instead of
 # overflowing the browser's ~1 MB one (fast-import writing a 4100-deep tree, t6700). Before
 # Asyncify, which then also unwinds through wali.__stackhop (a fork() inside a hopped segment).
-( cd "$HERE/../../../compiler" && [ -d node_modules/binaryen ] || npm i --no-save --no-audit --no-fund binaryen@123.0.0 >/dev/null )
-node "$HERE/../../../compiler/stackhop.mjs" git git.sh.wasm
+( cd "$HERE/../../compiler" && [ -d node_modules/binaryen ] || npm i --no-save --no-audit --no-fund binaryen@123.0.0 >/dev/null )
+node "$HERE/../../compiler/stackhop.mjs" git git.sh.wasm
 "$TC/binaryen/bin/wasm-opt" --asyncify --pass-arg=asyncify-imports@wali.SYS_fork,wali.__stackhop -O2 git.sh.wasm -o "$OUT/git-asyncfork.wasm"
 node -e 'const m=new WebAssembly.Module(require("fs").readFileSync(process.argv[1])); const i=WebAssembly.Module.imports(m).map(x=>x.name); console.log("env import:", i.filter(n=>/init_envfile/.test(n)).join(","))' "$OUT/git-asyncfork.wasm"
 ls -la "$OUT/git-asyncfork.wasm"

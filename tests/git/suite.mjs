@@ -4,7 +4,7 @@
 // builds: rootfs + git-core.tar.gz at /, git on PATH (/bin/git), perl, GIT_EXEC_PATH, $HOME
 // /root on OPFS -- where the trash directories go, as in a host (/root is the workspace).
 //
-//   node build/programs/git/gittests/suite.mjs --rt <dir> --kernel <dir> [--shard i/n] [--only t0000-basic,...]
+//   node tests/git/suite.mjs --rt <dir> --kernel <dir> [--shard i/n] [--only t0000-basic,...]
 //        [--timeout 1800] [--out res.json]
 //
 // --rt: busybox.wasm busybox.links perl.wasm perllib.tar.gz rootfs.tar.gz git.wasm
@@ -21,7 +21,7 @@ import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const HARNESS = path.join(HERE, '../../../../tests/farm/harness.html');
+const HARNESS = path.join(HERE, '../farm/harness.html');
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const RT = path.resolve(arg('rt')), KERNEL = path.resolve(arg('kernel'));
 const [SHARD, NSHARD] = arg('shard', '0/1').split('/').map(Number);

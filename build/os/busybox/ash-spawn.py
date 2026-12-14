@@ -35,7 +35,7 @@ def sub(old, new, count=1):
 
 HELPER = r'''
 #if defined(__wasm__)
-/* walios: see build/programs/busybox/ash-spawn.py */
+/* walios: see build/os/busybox/ash-spawn.py */
 __attribute__((import_module("wali"), import_name("SYS_posix_spawn")))
 long __wali_sys_posix_spawn(const char *path, char *const argv[], char *const envp[], const int *fdmap, int len);
 /* pid > 0, or -1: take the fork path */
@@ -102,7 +102,7 @@ sub('''			INT_OFF;
 
 PIPE = r"""
 #if defined(__wasm__)
-/* walios: a plain pipeline element started with posix_spawn (build/programs/busybox/ash-spawn.py).
+/* walios: a plain pipeline element started with posix_spawn (build/os/busybox/ash-spawn.py).
  * Its words are expanded HERE, in the shell, so only words whose expansion has no side effect
  * qualify: no ${v=x} ${v:=x} ${v?x}, no $((...)), not under set -u or set -x. */
 static int pipe_word_ok(const char *p)

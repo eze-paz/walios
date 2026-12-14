@@ -209,7 +209,7 @@ X=""; [ "${WALI_ABI:-ilp32}" = ilp32 ] && X=32
 # (.cpython-314-x86_64-linux-gnu.so) -- whose pyconfig.h the workflow swapped for walios
 # Python's (the toolchain's ABI). Its compiler is `gcc`, i.e. the wasm wrapper, so
 # with WALI_SIDE a C extension links as a wasm side module importing only python_cxx.wasm's
-# exports (python-exports.txt = build/programs/cpython/main-exports.txt).
+# exports (python-exports.txt = build/os/cpython/main-exports.txt).
 PYPKG=""; grep -qE 'gpep517|python3 -m (build|installer)|python3 setup\.py' "$bdir/APKBUILD" && { PYPKG=1; export WALI_SIDE="$HERE/python-exports$X.txt"
   # (setuptools/meson take these over the compiler recorded in the host Python's sysconfig)
   export LDSHARED="$CC -shared" LDCXXSHARED="$CXX -shared"
@@ -270,7 +270,7 @@ export WALI_PERL_INC="$OVERLAY/usr/share/perl5/vendor_perl:$OVERLAY/usr/share/pe
 case "$pkg" in perl-*) ;; *) export PERL_MM_OPT="CC=$CC LD=$CC INSTALLDIRS=vendor INSTALLVENDORLIB=/usr/share/perl5/vendor_perl INSTALLVENDORARCH=/usr/lib/perl5/vendor_perl INSTALLVENDORBIN=/usr/bin INSTALLVENDORSCRIPT=/usr/bin";; esac
 # Lua C modules (recipes looping over $_luaversions): built for Lua 5.4 only, what walios'
 # lua.wasm is, as wasm side modules it dlopen()s -- PIC, importing only lua.wasm's exports
-# (lua-exports.txt, from build/programs/lua). Alpine installs them from the
+# (lua-exports.txt, from build/os/lua). Alpine installs them from the
 # lua5.X-<name> subpackage functions, so the farm runs the 5.4 one into $pkgdir.
 LUAMOD="" LUASUB=""
 if [ -z "$NOARCH" ] && grep -q '^_luaversions=' "$bdir/APKBUILD"; then
@@ -290,7 +290,7 @@ if grep -q '^# *define OPENSSL_NO_ENGINE' "$WALI_SYSROOT/include/openssl/configu
   sed -i 's/[[:space:]]*--with-ssl-engine\b//' "$bdir/APKBUILD"
 fi
 # Perl XS modules (perl-*, not noarch): side modules perl.wasm's DynaLoader dlopen()s,
-# importing only its exports (perl-exports.txt, from build/programs/perl). The
+# importing only its exports (perl-exports.txt, from build/os/perl). The
 # recipe's `perl Makefile.PL` runs on the runner's perl and writes the host's Config into
 # the Makefile; MakeMaker ignores PERL_INC/CCFLAGS arguments, so make's own command-line
 # overrides (through MAKEFLAGS, which every make in the recipe sees) point it at walios

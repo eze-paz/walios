@@ -52,7 +52,7 @@ fi
 # no arm_*.h, so neither does this one.
 rm -f $P/lib/clang/*/include/arm_*.h
 # binaryen: wasm-opt --asyncify for the build/workarounds/asyncify-fork.txt programs (132 understands
-# wasm exceptions, as build/programs/busybox needs too).
+# wasm exceptions, as build/os/busybox needs too).
 BINARYEN_VER=132
 if [ ! -x binaryen/bin/wasm-opt ]; then
   fetch https://github.com/WebAssembly/binaryen/releases/download/version_$BINARYEN_VER/binaryen-version_$BINARYEN_VER-$BN_ARCH.tar.gz bn.tgz
@@ -125,7 +125,7 @@ fi
 if [ ! -f sysroot/include/linux/version.h ]; then
   fetch $REL/$XTAG/wali-linux-headers.tar.gz x2.tgz && tar xzf x2.tgz -C sysroot && rm x2.tgz    # include/{linux,asm,asm-generic,...}
 fi
-# walios perl.wasm's C headers and Config (build/programs/perl): what an XS module
+# walios perl.wasm's C headers and Config (build/os/perl): what an XS module
 # compiles against (build-one.sh points MakeMaker's PERL_INC here).
 if [ ! -f perl-core/5.44.0/wasm32-linux/CORE/perl.h ]; then
   mkdir -p perl-core && fetch $REL/$XTAG/perl-core$([ "$ABI" = ilp32 ] && echo 32).tar.gz pc.tgz && tar xzf pc.tgz -C perl-core && rm pc.tgz
@@ -200,7 +200,7 @@ $( [ -x "$TC/flang/bin/wali-gfortran" ] && echo "export FC=$TC/flang/bin/wali-gf
 export PATH=$TC/bin:\$PATH
 EOF
 # One driver for compile and link. Compile flags = the ones python_cxx.wasm is built with
-# (build/programs/cpython); a link adds the flags every walios guest
+# (build/os/cpython); a link adds the flags every walios guest
 # needs: shared+imported memory (the kernel owns it), 8 MB stack (64 KB overflows into
 # misleading OOB traps), exported growable table (signal handlers), and libc + builtins.
 # Executables are static, so a -shared link (libtool, meson, cmake shared libs) produces a
@@ -211,7 +211,7 @@ EOF
 # wasm-ld pulls from each archive exactly the members something needs.
 # -fno-builtin-lrint/lround: LLVM's wasm32 backend lowers them as returning i32, but long is
 # 64-bit on WALI, so calls disagree with libm's definitions ("function signature mismatch:
-# lround") and the module fails to load (found building Perl: build/programs/perl).
+# lround") and the module fails to load (found building Perl: build/os/perl).
 # PGO flags are dropped: there is no profile runtime (libclang_rt.profile.a) for wasm, so
 # Alpine's profile-guided builds (zstd) failed to link and installed half a package. Without
 # them the build is the same program, unprofiled.

@@ -31,10 +31,10 @@ for (const name of new Set(tracked.map((f) => f.split('/')[0])))
 for (const d of [...FOLDERS, ...children('build').filter((c) => isDir('build/' + c)).map((c) => 'build/' + c)])
   if (!has(d + '/README.md')) errors.push(`${d}/ has no README.md`);
 // 3
-for (const d of ['build', 'tests', 'build/compiler', 'build/programs', 'build/workarounds']) {
+for (const d of ['build', 'tests', 'build/compiler', 'build/os', 'build/workarounds']) {
   const loose = children(d).filter((c) => !isDir(d + '/' + c) && !['README.md', 'request.json'].includes(c));
   const allowed = { 'build/compiler': /^(toolchain\.sh|libc-envpatch\.sh|instrument-preempt\.sh|stackhop\.mjs|wali-ld)$/,
-    'build/programs': /^libc-closure\.js$/, 'build/workarounds': /^(abi-flags|asyncify-fork|fpcast-all)\.txt$/ }[d];
+    'build/os': /^libc-closure\.js$/, 'build/workarounds': /^(abi-flags|asyncify-fork|fpcast-all)\.txt$/ }[d];
   for (const f of loose) if (!allowed || !allowed.test(f)) errors.push(`${d}/${f}: a loose file next to folders; put it in the folder it belongs to`);
 }
 // 4

@@ -1,4 +1,4 @@
-# `port` in the real kernel in headless Chromium (build/programs/port-kit/run.mjs): the build kit, cmake,
+# `port` in the real kernel in headless Chromium (build/compiler/port-kit/run.mjs): the build kit, cmake,
 # samurai and Cython mounted as `apk add` would, the source release and the pure-Python build
 # requirements passed in as files (the rig has no network). Branch port only.
 name: port-test
@@ -54,11 +54,11 @@ jobs:
           echo "pure build requirements: $REQ"
           pip download -q -d work/wheels --only-binary :all: --python-version 3.14 --implementation py --abi none --platform any $REQ setuptools wheel pip
           ls -la rt work work/sdist work/wheels
-          cd build/programs/port-kit && npm init -y >/dev/null && npm i --no-save playwright@1.63.0 >/dev/null
+          cd build/compiler/port-kit && npm init -y >/dev/null && npm i --no-save playwright@1.63.0 >/dev/null
           npx playwright install --with-deps chromium >/dev/null
       - name: port in the tab
         run: |
-          node build/programs/port-kit/run.mjs --rt rt --kernel kk --work work --case "${{ github.event.inputs.case || 'probe,hello,coolprop' }}" --minutes 180 --net 2>&1 | tee port-test.log
+          node build/compiler/port-kit/run.mjs --rt rt --kernel kk --work work --case "${{ github.event.inputs.case || 'probe,hello,coolprop' }}" --minutes 180 --net 2>&1 | tee port-test.log
       - if: always()
         name: Publish log
         run: |

@@ -15,7 +15,7 @@
 # The recipe reproduces the recorded GIT-CFLAGS of the previous build (same curl/ssl/zlib
 # builds under ~/curl-wali, same wali-cc wrapper) minus NO_PTHREADS. Run in WSL:
 #
-#   bash build/programs/git/build-wsl.sh
+#   bash build/os/git/build-wsl.sh
 #   # -> ~/git-out/git.wasm, git-remote-https.wasm, git-remote-http.wasm (memory imported)
 #   # then publish them: build/farm/cdn/publish.mjs (they are packages, never committed)
 set -euo pipefail

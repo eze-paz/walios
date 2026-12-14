@@ -39,7 +39,7 @@ def sub(old, new, count=1):
 
 FAST = r'''
 #if defined(__wasm__)
-/* walios: see build/programs/busybox/ash-backq-fast.py */
+/* walios: see build/os/busybox/ash-backq-fast.py */
 #include <sys/mman.h>
 static int backq_word_ok(const char *p, int literal)
 {

@@ -4,7 +4,7 @@
 // through PORT_SDIST_DIR and PORT_PIP_ARGS). No host either, so `port` builds and
 // installs but cannot keep the result; keeping it is the host's job.
 //
-//   node build/programs/port-kit/run.mjs --rt <dir> --kernel <dir> --work <dir> [--case coolprop] [--minutes 120]
+//   node build/compiler/port-kit/run.mjs --rt <dir> --kernel <dir> --work <dir> [--case coolprop] [--minutes 120]
 //
 // <work>: port-kit.tar.gz, cmake.pkg.tar.gz, samurai.wasm, cython.mod.tar.gz, sdist/, wheels/
 import http from 'node:http';
@@ -30,11 +30,14 @@ const server = http.createServer((req, res) => {
     'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' });
   fs.createReadStream(file).pipe(res);
 });
-// --net: real network for the guest through a WISP relay (relay/, a copy of
-// the repo's network/): `port` then downloads from PyPI and the build's own fetches (cmake
+// --net: real network for the guest through the repo's WISP relay (network/wisp.js, which reads
+// its settings from the environment): `port` then downloads from PyPI and the build's own fetches (cmake
 // FetchContent, git) go out as they do in the app. Without it the rig is offline.
 const NET = process.argv.includes('--net');
-if (NET) createRequire(import.meta.url)('./relay/wisp.js').attachWisp(server, { log() {}, warn: console.warn, error: console.error }, null, null, { config: { hosts: ['*'], ports: ['*'] } });
+if (NET) {
+  Object.assign(process.env, { WISP_ENABLED: '1', WISP_ALLOW_HOSTS: '*', WISP_ALLOW_PORTS: '*' });
+  createRequire(import.meta.url)('../../../network/wisp.js').attachWisp(server, { log() {}, warn: console.warn, error: console.error });
+}
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 
 const NL = '\n', enc = (s) => Buffer.from(s);

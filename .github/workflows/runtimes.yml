@@ -1,13 +1,13 @@
 # walios runtimes -- busybox, lua, perl, CPython (+ its stdlib C extensions) -- built from the
-# recipes in build/programs/ (maintained here) and
+# recipes in build/os/ (maintained here) and
 # published as a release the box copies its runtime files from.
 name: runtimes
 on:
-  # A commit that changes build/programs/request.json runs this with the inputs in it (same keys as
+  # A commit that changes build/os/request.json runs this with the inputs in it (same keys as
   # below), so a run can be asked for without Actions API rights.
   push:
     branches: [main]
-    paths: ['build/programs/request.json']
+    paths: ['build/os/request.json']
   workflow_dispatch:
     inputs:
       abi: { description: 'wali (64-bit long) or ilp32 (32-bit long)', required: false, default: 'ilp32' }
@@ -30,17 +30,17 @@ jobs:
       cpy: ${{ steps.in.outputs.cpy }}
     steps:
       - uses: actions/checkout@v4
-        with: { sparse-checkout: build/programs }
+        with: { sparse-checkout: build/os }
       - id: in
         env:
           EV: ${{ github.event_name }}
           IN: ${{ toJSON(inputs) }}
         run: |
           node -e '
-            const i = process.env.EV === "push" ? require("./build/programs/request.json") : JSON.parse(process.env.IN || "{}");
+            const i = process.env.EV === "push" ? require("./build/os/request.json") : JSON.parse(process.env.IN || "{}");
             const abi = i.abi || "ilp32", only = (i.only || "busybox lua perl cpython").trim();
-            // cpython_dir: another recipe directory under build/programs/ (default build/programs/cpython)
-            const cpy = i.cpython_dir || "build/programs/cpython";
+            // cpython_dir: another recipe directory under build/os/ (default build/os/cpython)
+            const cpy = i.cpython_dir || "build/os/cpython";
             if (!/^build\/programs\/cpython[\w-]*$/.test(cpy)) throw new Error("cpython_dir: " + cpy);
             if (!["wali", "ilp32"].includes(abi)) throw new Error("abi: " + abi);
             const tag = "runtimes-" + abi + "-" + new Date().toISOString().slice(0, 10) + "-" + process.env.GITHUB_RUN_NUMBER;
@@ -70,7 +70,7 @@ jobs:
         run: bash build/compiler/libc-envpatch.sh "$RUNNER_TEMP/tc"
       - name: Build ${{ matrix.rt }}
         if: contains(needs.inputs.outputs.only, matrix.rt)
-        run: WALI_TC="$RUNNER_TEMP/tc" bash build/programs/${{ matrix.rt }}/build.sh "$RUNNER_TEMP/out"
+        run: WALI_TC="$RUNNER_TEMP/tc" bash build/os/${{ matrix.rt }}/build.sh "$RUNNER_TEMP/out"
       - name: Logs on failure
         if: failure()
         run: for f in "$RUNNER_TEMP"/out/*.log "$RUNNER_TEMP"/out/src/*.log; do [ -f "$f" ] && { echo "== $f"; tail -n 60 "$f"; }; done; true
@@ -175,6 +175,6 @@ jobs:
           # (retried for up to ~30 min: this token's hourly API quota can be spent by the farm's runs)
           for t in $(seq 1 30); do
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-              --title "$TAG" --notes "walios runtimes, ABI ${{ needs.inputs.outputs.abi }}, built by run ${{ github.run_id }} from build/programs/ at ${GITHUB_SHA::7}." dist/* && exit 0
+              --title "$TAG" --notes "walios runtimes, ABI ${{ needs.inputs.outputs.abi }}, built by run ${{ github.run_id }} from build/os/ at ${GITHUB_SHA::7}." dist/* && exit 0
             gh release delete "$TAG" -R "$GITHUB_REPOSITORY" -y --cleanup-tag 2>/dev/null; sleep 60
           done; exit 1

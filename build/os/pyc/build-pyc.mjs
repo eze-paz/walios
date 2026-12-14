@@ -2,7 +2,7 @@
 // (python_cxx 3.14.7 -- guarantees the bytecode format), inside the real kernel in headless
 // Chromium (tests/lib/lib-kernel-rig.mjs: this repo's kernel/ and boot library, no host app).
 // Writes one tar of <py|sp>/<path>/__pycache__/<mod>.cpython-314.pyc entries; then run
-// build/programs/pyc/merge_pyc.py to put them into the bundle tarballs (it verifies every pyc's
+// build/os/pyc/merge_pyc.py to put them into the bundle tarballs (it verifies every pyc's
 // embedded source hash against the bundle's own .py).
 //
 // Why: walios sets PYTHONDONTWRITEBYTECODE and its tar mounts do not keep mtimes, so a
@@ -10,7 +10,7 @@
 // WALIOS_ASSETS: the Python bundles the box serves at /walios/ (python_cxx.wasm, pylib.tar.gz,
 // walios-ext.tar.gz, walios-extras.tar.gz) -- MUST be the served ones (md5 them first).
 //
-//   PYC_OUT=/path/pyc-build.tar WALIOS_ASSETS=<dir> node build/programs/pyc/build-pyc.mjs
+//   PYC_OUT=/path/pyc-build.tar WALIOS_ASSETS=<dir> node build/os/pyc/build-pyc.mjs
 //   PYC_LIMIT=20   smoke test: compile only the first 20 files of each bundle
 import fs from 'node:fs';
 import path from 'node:path';

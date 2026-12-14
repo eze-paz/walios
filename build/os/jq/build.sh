@@ -24,7 +24,7 @@ ONIG_STAGE=${ONIG_STAGE:-~/onigbuild/stage/opt/wali}
 [ -x "$W/llvm/bin/clang" ] || { echo "no WALI clang at $W/llvm/bin/clang"; exit 1; }
 
 if [ ! -f "$ONIG_STAGE/lib/libonig.a" ]; then
-  echo "liboniguruma not staged at $ONIG_STAGE -- run build/programs/oniguruma/build.sh first"
+  echo "liboniguruma not staged at $ONIG_STAGE -- run build/os/oniguruma/build.sh first"
   exit 1
 fi
 

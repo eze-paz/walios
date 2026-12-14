@@ -1,4 +1,4 @@
-# The build kit `port` uses inside walios (build/programs/port-kit/make-kit.sh): the farm's toolchain
+# The build kit `port` uses inside walios (build/compiler/port-kit/make-kit.sh): the farm's toolchain
 # repacked for the tab. Run by hand only; publishes release port-kit-<run>.
 name: port-kit
 on:
@@ -23,8 +23,8 @@ jobs:
         with: { path: '${{ env.TC }}', key: '${{ steps.key.outputs.tc }}' }
       - if: steps.tc.outputs.cache-hit != 'true'
         run: sudo apt-get install -y -qq libbsd-dev >/dev/null && bash build/compiler/toolchain.sh "$TC"
-      - run: bash build/programs/port-kit/make-kit.sh "$RUNNER_TEMP/kit"
+      - run: bash build/compiler/port-kit/make-kit.sh "$RUNNER_TEMP/kit"
       - env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           T=port-kit-${{ github.run_number }}
-          gh release create "$T" --prerelease --target "${{ github.sha }}" -t "$T" -n "port build kit (build/programs/port-kit/make-kit.sh)" "$RUNNER_TEMP/kit/port-kit.tar.gz"
+          gh release create "$T" --prerelease --target "${{ github.sha }}" -t "$T" -n "port build kit (build/compiler/port-kit/make-kit.sh)" "$RUNNER_TEMP/kit/port-kit.tar.gz"

@@ -262,6 +262,7 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
 
     const streams = new Map();
     let rx = head && head.length ? Buffer.from(head) : Buffer.alloc(0);
+    let frag = null, fragLen = 0;   // a message arriving in several frames (see the data handler)
     let closed = false;
 
     const sendFrame = buf => {
@@ -489,8 +490,19 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
       for (const f of frames) {
         if (f.opcode === 0x8) return shutdown();          // close
         if (f.opcode === 0x9) { sendFrame(f.payload, 0xA); continue; } // ping
-        if (f.opcode !== 0x2 && f.opcode !== 0x0) continue; // binary/continuation only
-        if (f.payload.length >= 5) onWisp(f.payload);
+        // One WISP message = one WebSocket MESSAGE, which a browser may send as several frames
+        // (a first frame with FIN clear, then continuations): Chromium does for large ones. Taking
+        // each frame as a whole message misreads a continuation and drops it -- a guest write()
+        // above ~64 KB arrived short. Reassemble first (bounded by MAX_FRAME).
+        if (f.opcode === 0x2) {
+          if (f.fin) { frag = null; if (f.payload.length >= 5) onWisp(f.payload); }
+          else { frag = [f.payload]; fragLen = f.payload.length; }
+          continue;
+        }
+        if (f.opcode !== 0x0 || !frag) continue;           // binary + continuation only
+        frag.push(f.payload); fragLen += f.payload.length;
+        if (fragLen > MAX_FRAME) return shutdown();
+        if (f.fin) { const m = Buffer.concat(frag); frag = null; if (m.length >= 5) onWisp(m); }
       }
     });
     socket.on('error', shutdown);

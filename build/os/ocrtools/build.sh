@@ -16,7 +16,7 @@
 #   build.sh <workdir> <tesseract|tessdata|deps>
 #
 # Toolchain: $WALI_TC = a farm toolchain (eze-paz/walios build/compiler/toolchain.sh), as for
-# build/programs/pdftools. Runs on GitHub Actions (.github/workflows/ocrtools.yml, started by hand).
+# build/os/pdftools. Runs on GitHub Actions (.github/workflows/ocrtools.yml, started by hand).
 set -euo pipefail
 R=$(realpath -m "${1:?usage: build.sh <workdir> <component>}")
 WHAT=${2:?component: tesseract tessdata deps}

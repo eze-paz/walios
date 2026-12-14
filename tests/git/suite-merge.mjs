@@ -1,5 +1,5 @@
 // Merge suite.mjs shard results into one results.json + a markdown summary.
-//   node build/programs/git/gittests/suite-merge.mjs <dir with gittests-*.json> <out-dir>
+//   node tests/git/suite-merge.mjs <dir with gittests-*.json> <out-dir>
 import fs from 'node:fs';
 import path from 'node:path';
 
