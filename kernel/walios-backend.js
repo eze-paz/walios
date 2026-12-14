@@ -54,7 +54,7 @@
   // alone stalled every cold boot ~21 s where Cloudflare IPs are blocked (Spain, match days).
   // If both are unreachable, `apk add` of a farm package fails; everything built in keeps working.
 const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
-    : '/walios/farm-index/farm-2026-12-13-92m-merge-r117-odr.json';
+    : '/walios/farm-index/farm-2026-12-14-92m-merge-r118-gees.json';
   // The index is fetched with this timeout, so an unreachable host costs seconds, not a boot.
   const FARM_INDEX_TIMEOUT_MS = 8000;
   const ART_LOCAL = {};
