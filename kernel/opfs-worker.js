@@ -149,7 +149,11 @@ function flushChanged(C) {
 }
 function reportChange(C, rel) {
   if (!C || C.hydrating || !rel) return;
-  if (C.cf) cfRevs.set(relLo(rel), 'local');   // written here: never replaced by the folder's copy
+  if (C.cf) {
+    cfRevs.set(relLo(rel), 'local');   // written here: never replaced by the folder's copy
+    const wlo = relLo(rel), wcut = wlo.lastIndexOf('/');
+    wroteAt.set(wcut < 0 ? '' : wlo.slice(0, wcut), Date.now());
+  }
   C.changed.add(String(rel).replace(/^\/+/, ''));
   if (C.changeTimer) return;
   C.changeTimer = setTimeout(() => { C.changeTimer = null; flushChanged(C); }, 250);
@@ -646,6 +650,10 @@ const raFly = new Map();
 // rev the cached copy came from, or 'local' (written here; its upload is the host's). An open
 // checks it against the folder's listing (cfFresh).
 const cfRevs = new Map();
+// When a folder was last written by the chat (lower-case dir -> ms): the deletion sweep below
+// waits this out, so a file written and uploaded just now is not swept while the folder's
+// cached listing (LS_TTL_MS) still predates its upload.
+const wroteAt = new Map();
 // The guest touched rel (any open): a read-ahead over its tree/folder is still wanted.
 function raTouch(C, lo) {
   const s = C.ra, now = Date.now();
@@ -1433,8 +1441,10 @@ async function handle(C, op) {
         let cloudOnly = 0;
         const kids = await lsDir(C, rel, true);
         // A Dropbox-folder channel: a cached copy (not written here) whose file the folder no
-        // longer lists was deleted there -- it goes, as on the next open (cfFresh).
-        if (C.cf && kids && cloudArgs(C, relLo(rel)).cf) {
+        // longer lists was deleted there -- it goes, as on the next open (cfFresh). It waits
+        // out the listing cache after a write: a file the chat just wrote and uploaded is
+        // missing from a cached listing, not from the folder.
+        if (C.cf && kids && cloudArgs(C, relLo(rel)).cf && Date.now() - (wroteAt.get(relLo(rel)) || 0) >= LS_TTL_MS) {
           const dirLo = relLo(rel);
           for (let i = out.length - 1; i >= 0; i--) {
             const e = out[i]; if (e.d) continue;
