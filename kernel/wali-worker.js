@@ -3429,7 +3429,7 @@ function takeRecycled(modKey) {
   recycleBytes -= e.memBytes || 0;
   return e;   // its dead stack is cleared by the worker itself on 'reincarnate' (clearBelow)
 }
-function offerRecycled(modKey, w, memory) {
+function offerRecycled(modKey, w, memory, bulk) {
   poolUsed = Date.now();
   let bytes = 0; try { bytes = memory ? memory.buffer.byteLength : 0; } catch (_) {}
   const snap = pristineSnap.get(modKey);
@@ -3450,7 +3450,7 @@ function offerRecycled(modKey, w, memory) {
   // a big program (python, git): one idle worker, not four -- each holds an instance and megabytes of used memory
   const rmax = (modBytes.get(modKey) || 0) > RECYCLE_BIG_MOD ? 1 : RECYCLE_MAX;
   while (q.length >= rmax) { deadWhy.rOver = (deadWhy.rOver || 0) + 1; const old = q.shift(); recycleBytes -= old.memBytes || 0; try { old.w.terminate(); } catch (_) {} keepDeadMem(modKey, old.memory); }
-  const e = { w, memory, memBytes: bytes };
+  const e = { w, memory, memBytes: bytes, bulk0: bulk };
   q.push(e);
   recycleBytes += bytes;
   preReincarnate(modKey, e);
@@ -3466,9 +3466,11 @@ function offerRecycled(modKey, w, memory) {
 function preReincarnate(modKey, e) {
   const mod = modCache.get(modKey), PM = mod && planMeta.get(mod);
   if (!PM || NODE_STUB_RE.test(modKey)) return;
-  let bulk;
-  try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
-  catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
+  // the previous life's dlopen staging buffer: only a carrier, its contents never matter (a new
+  // growable 1 MB SAB per process was the second biggest item of the kernel profile)
+  let bulk = e.bulk0; e.bulk0 = null;
+  if (!bulk) { try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
+               catch (_) { bulk = new SharedArrayBuffer(32 << 20); } }
   const ctl = new SharedArrayBuffer(KCTL.BYTES), L = layoutOf(modKey);
   let settle; const ready = new Promise((res) => { settle = res; });
   Object.assign(e, { ctl, bulk, ready, settle: (m) => settle(m), names: PM.names });
@@ -4016,7 +4018,7 @@ function modMeta(mod) {
 const DEADMEM_MAX = 6, DEADMEM_GROWN = 3 << 20, DEADMEM_GAP = 16, DEADMEM_COOL_MS = 200;
 const deadMems = [];   // { m, lo, t, initial, maximum }
 let retireN = 0;
-let deadMemKept = 0, deadMemReused = 0, deadMemLost = 0, gcNudges = 0;
+let deadMemKept = 0, deadMemReused = 0, deadMemLost = 0, gcNudges = 0, retireNudgeLost = 0;
 const deadWhy = { full: 0, layout: 0, size: 0, dup: 0, other: 0, newSpare: 0, newProc: 0, maxLen: 0 };
 // A memory that could not be kept (list full, grown too far) is garbage only the collector frees,
 // and nothing tells the collector: a dead 8 MB wasm memory weighs a few bytes on the JS heap. The
@@ -6333,9 +6335,10 @@ const SIGEXIT = 0x1000;
 // an exit status as a byte, as Linux keeps it -- but a death by signal keeps its SIGEXIT mark
 const exitByte = (code) => (code >= SIGEXIT ? code : code & 0xff);
 const exitCodeOf = (code) => (code >= SIGEXIT ? 128 + ((code - SIGEXIT) & 0x7f) : code);
-// Thrown on every exit, so built without a stack trace: capturing one was ~2.5% of the kernel
-// thread under a 200-spawn loop, and no one reads it.
-class ExitError extends Error { constructor(code, group) { const l = Error.stackTraceLimit; Error.stackTraceLimit = 0; try { super('exit'); } finally { Error.stackTraceLimit = l; } this.code = code; this.group = !!group; } }   // group: exit_group/proc_exit -- the whole process, not just the calling thread
+// Thrown on every exit. NOT an Error: capturing a stack was ~2.5% of the kernel thread under a
+// 200-spawn loop, and the stackTraceLimit dance that avoided it was itself the top function of
+// the kernel profile in a $(...) loop (2026-12-14: 112 of ~860 ms). No one reads its stack.
+class ExitError { constructor(code, group) { this.code = code; this.group = !!group; this.message = 'exit'; } toString() { return 'ExitError: exit ' + this.code; } }   // group: exit_group/proc_exit -- the whole process, not just the calling thread
 // A JS exception thrown from an import and crossing wasm frames comes back wrapped in a
 // WebAssembly.Exception carrying the JS tag, so `e instanceof ExitError` is FALSE on the
 // SYNCHRONOUS path: a clean exit(0) was reported as a trap (exit 139). Measured -- even
@@ -6396,7 +6399,7 @@ class Process {
     // paths still resolve against "/", not the shell's cwd: wasi-libc has no cwd of its
     // own -- pass absolute paths to WASI programs.)
     { const mod = modCache.get(modKey);
-      if (mod && WebAssembly.Module.imports(mod).some(i => i.module === 'wasi_snapshot_preview1')
+      if (mod && modMeta(mod).needWasi
           && ![...fdTable.values()].some(h => h && h.preopen)) {
         if (!fdTable.has(3)) { fdTable.set(3, { preopen: '/', dir: true, path: '/' }); this.nextFd = Math.max(this.nextFd, 4); }
         else post('[host] wasi: fd 3 is already open, so no "/" preopen could be installed -- this program cannot open files by path\n', 2);
@@ -6436,7 +6439,11 @@ class Process {
     procs.set(this.pid, this);
   }
   retire() {
-    if ((++retireN & 7) === 0) gcNudge();   // 8, not 16: with less garbage per process start V8 collects less often by itself
+    // 8, not 16: with less garbage per process start V8 collects less often by itself. Only when a
+    // memory was really let go since the last nudge (or every 64th): with workers and memories
+    // recycled there is nothing for the collector to find, and the 8 x 32 MB buffers were ~0.2 ms
+    // of every process in a $(...) loop (2026-12-14).
+    if ((++retireN & 7) === 0 && (deadMemLost !== retireNudgeLost || (retireN & 63) === 0)) { retireNudgeLost = deadMemLost; gcNudge(); }
     if (this.ppid && this.ppid !== this.pid) { const c = procCpu(this); exitRu.set(this.pid, { u: c.u + (this.cu || 0), s: c.s + (this.cs || 0) }); }
     if (lockTab.size) { const me = this.pid; procs.delete(this.pid);
       lockDrop((f, l) => (l.kind === 'posix' && l.owner === me) || (l.kind !== 'posix' && !ofdLive(l.owner))); }
@@ -10016,9 +10023,9 @@ class Process {
         // (2026-12-06, 'busybox true' x200, kernel timeline via tests/walios/prof-syscall.mjs).
         // Wait for that only when the new image would otherwise boot a worker cold; with a pooled
         // one ready, start the image now and pool this worker when its 'exit' lands (~1 ms later).
-        const memW = this.memory, keyW = this.modKey;
+        const memW = this.memory, keyW = this.modKey, bulkW = this._bulk;
         const recycleW = (ok) => { st.onExit = null;
-          if (ok && !st.trap && !st.dl && !(this._threads && this._threads.length) && memW) offerRecycled(keyW, w, memW);
+          if (ok && !st.trap && !st.dl && !(this._threads && this._threads.length) && memW) offerRecycled(keyW, w, memW, bulkW);
           else { try { w.terminate(); } catch (_) {} } };
         const exitW = st.exitSelf ? Promise.resolve(true) : new Promise((res) => { const t = setTimeout(() => res(false), 100); st.onExit = () => { clearTimeout(t); res(true); }; });
         const pooled = (recycled.get(target.key) || []).length + (spares.get(target.key) || []).length;
@@ -10061,7 +10068,7 @@ class Process {
     // outside -- groupExit (killall at a tool deadline, the OOM killer, a thread's exit_group)
     // -- is already terminated, or may still sit in Atomics.wait: reused, the next process of
     // this module never got 'ready' and hung until its own deadline.
-    if (isMain && st.exitSelf && !st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256) { deadWhy.eNow = (deadWhy.eNow || 0) + 1; offerRecycled(this.modKey, w, this.memory); }
+    if (isMain && st.exitSelf && !st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256) { deadWhy.eNow = (deadWhy.eNow || 0) + 1; offerRecycled(this.modKey, w, this.memory, this._bulk); }
     // A node THREAD posts its exit report to its parent just before DONE; terminate() here
     // dropped it whenever it was not dispatched yet, and the parent's Worker never fired
     // 'exit'. threadSpawn ends that worker once its last message ({t:'exit'}) has arrived.
@@ -10071,10 +10078,10 @@ class Process {
     // them), each costing a new worker and a memory left to cool. Its worker and memory are pooled
     // when the message lands; one that never says so (killed while running) ends as before.
     else if (isMain && !exited && !st.trap && !st.dl && !(this._threads && this._threads.length) && code >= 0 && code < 256 && !NODE_STUB_RE.test(this.modKey)) {
-      const memW = this.memory, keyW = this.modKey;
+      const memW = this.memory, keyW = this.modKey, bulkW = this._bulk;
       const t = setTimeout(() => { st.onExit = null; deadWhy.eTimeout = (deadWhy.eTimeout || 0) + 1; try { w.terminate(); } catch (_) {} keepDeadMem(keyW, memW, true); }, 100);
       st.onExit = () => { clearTimeout(t); st.onExit = null;
-        if (!st.trap && !st.dl) { st.exitLate = true; deadWhy.eLate = (deadWhy.eLate || 0) + 1; offerRecycled(keyW, w, memW); } else { try { w.terminate(); } catch (_) {} keepDeadMem(keyW, memW, true); } };
+        if (!st.trap && !st.dl) { st.exitLate = true; deadWhy.eLate = (deadWhy.eLate || 0) + 1; offerRecycled(keyW, w, memW, bulkW); } else { try { w.terminate(); } catch (_) {} keepDeadMem(keyW, memW, true); } };
     }
     else if (isMain || !NODE_STUB_RE.test(this.modKey)) { try { w.terminate(); } catch (_) {} { const k = "eKill" + (exited ? "G" : "") + (st.exit !== null ? "X" : "") + (st.trap ? "T" : "") + (isMain ? "" : "t"); deadWhy[k] = (deadWhy[k] || 0) + 1; }
       if (isMain && !st.dl && !(this._threads && this._threads.length)) keepDeadMem(this.modKey, this.memory, true); }
