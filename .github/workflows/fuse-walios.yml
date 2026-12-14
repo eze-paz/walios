@@ -29,7 +29,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq autoconf automake libtool pkgconf ninja-build >/dev/null
           python3 -m pip install -q meson; meson --version
-          printf '#!/bin/sh\nWALI_HOST_ENV=1 exec timeout -k 5 120 node %s "$@"\n' "$PWD/host/host.js" | sudo tee /usr/local/bin/wali-run >/dev/null
+          printf '#!/bin/sh\nWALI_HOST_ENV=1 exec timeout -k 5 120 node %s "$@"\n' "$PWD/tests/host/host.js" | sudo tee /usr/local/bin/wali-run >/dev/null
           sudo chmod +x /usr/local/bin/wali-run
       # stdin is /dev/null: a build step that reads stdin (a configure probe run through
       # wali-run) otherwise waits for ever -- run 2 sat 40 minutes in "Build libfuse".

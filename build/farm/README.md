@@ -27,7 +27,7 @@ results as a release. Each run plans and builds once and publishes once.
 - **`build-one.sh`:** builds one aport.
   - **Build:** it runs the recipe's own `prepare`/`build`/`package` with the WALI toolchain
     injected, plus the gnulib no-signals overlay.
-  - **Smoke test:** the main executable must run `--version` on `host/host.js` without
+  - **Smoke test:** the main executable must run `--version` on `tests/host/host.js` without
     trapping.
   - **Outputs:** a result row, the `.wasm`, and an `.overlay.tar.gz` of what it installed.
 - **`make-index.js`:** writes the published package index, `index.json`. For each package

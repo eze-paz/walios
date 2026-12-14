@@ -12,7 +12,7 @@ pkg="$1"; OVERLAY=$(realpath -m "$2"); OUT=$(realpath -m "$3")
 HERE=$(cd "$(dirname "$0")" && pwd)
 : "${WALI_TC:?source the toolchain env.sh first}"
 APORTS="https://git.alpinelinux.org/aports/plain"
-HOST="node $HERE/../../host/host.js"
+HOST="node $HERE/../../tests/host/host.js"
 mkdir -p "$OUT" "$OVERLAY/usr/include" "$OVERLAY/usr/lib" "$OVERLAY/lib"
 # A static-inline <error.h> some package installs would clash with every gnulib error.c;
 # libwali-farm.a provides the real error()/error_at_line().

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke test of tesseract on the node WALI host (eze-paz/walios host/host.js via $WALI_RUN):
+# Smoke test of tesseract on the node WALI host (eze-paz/walios tests/host/host.js via $WALI_RUN):
 # known Spanish, Catalan and English text rendered to PNG (one clean, one rotated + noisy JPEG),
 # OCR'd with the tessdata_fast models, checked word by word. The packages' usr/share must be
 # under /usr/share on the runner (the workflow copies it), as `apk add` mounts it in walios.

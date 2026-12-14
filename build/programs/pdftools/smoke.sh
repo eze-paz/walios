@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke test of the PDF tools on the node WALI host (eze-paz/walios host/host.js via
+# Smoke test of the PDF tools on the node WALI host (eze-paz/walios tests/host/host.js via
 # $WALI_RUN), against a 3-page ReportLab PDF with an embedded PNG and JPEG and non-embedded
 # Helvetica/Times text -- the kind of file walios users hand these tools.
 #   smoke.sh <pkg dir with <name>/usr/...> <component>

@@ -9,7 +9,7 @@
 #
 # Toolchain: $WALI_TC (a farm toolchain dir) or one set up in <workdir>/tc by
 # build/compiler/toolchain.sh. Blink's ./configure compiles AND runs probe programs, so the
-# host must run wasm (binfmt_misc -> host/host.js, as the farm runners do).
+# host must run wasm (binfmt_misc -> tests/host/host.js, as the farm runners do).
 #
 # First milestone settings:
 #  - 32-bit host mode (Blink's own page tables + TLB, its armv7/i386 path): no linear
@@ -57,7 +57,7 @@ git reset -q --hard && git clean -qfdx
 # The TLB at 1024 entries is a small extra. Block cache caveat: stores into code pages go unseen.
 BLINK_SPEED="-DBLINK_ICACHE_ENTRIES=8192 -DBLINK_BLOCKCACHE -DBLINK_TLB_ENTRIES=1024"
 # The translator (fork blink/wasmjit.c): hot blocks become wasm, compiled by the host (walios kernel
-# walijitImports, host/host.js jit*); chained exits. CoolProp import on the runner ~40 s vs ~300 s
+# walijitImports, tests/host/host.js jit*); chained exits. CoolProp import on the runner ~40 s vs ~300 s
 # interpreted. Not BLINK_WINDOW: its 1 GB guest window is in every x86 process, and an asyncify fork
 # copies all of it. -DBLINK_NOJIT (bench variants) builds the interpreter only.
 case " ${BLINK_XCFLAGS:-} " in *BLINK_NOJIT*) ;; *) BLINK_SPEED="$BLINK_SPEED -DBLINK_WASMJIT -DBLINK_JITCHAIN" ;; esac

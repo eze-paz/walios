@@ -3,7 +3,7 @@
 # usr/lib/libffi.a, usr/lib/pkgconfig/libffi.pc, unpacked into the farm toolchain's sysroot
 # (build/compiler/toolchain.sh). libffi's own wasm32 target is Emscripten-only (its calls and
 # closures are JS glue); ffi.c here is the WALI one, where the kernel does the calls
-# (__wali_ffi_*: walios/wali-worker.js, wali-proc-worker.js, the farm's host/host.js).
+# (__wali_ffi_*: walios/wali-worker.js, wali-proc-worker.js, the farm's tests/host/host.js).
 #
 #   build.sh [workdir]   -> <workdir>/libffi-wali.tar.gz
 #   WALI_ABI=ilp32 build.sh [workdir]   -> <workdir>/libffi-wali32.tar.gz (walios ILP32 ABI)

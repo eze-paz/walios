@@ -117,12 +117,12 @@ jobs:
           python3 --version; gpep517 --help >/dev/null && echo gpep517 ok
           grep -q 'define SIZEOF_VOID_P 4' "$inc/pyconfig.h" && echo "pyconfig.h: walios"
           meson --version
-          # wasm binaries run on the host through host/host.js (binfmt_misc): recipes that
+          # wasm binaries run on the host through tests/host/host.js (binfmt_misc): recipes that
           # build a helper with $CC and run it mid-build (libcap's _makenames, code
           # generators) used to die with "Exec format error".
           # With native-mode configure (build/farm/config.site) every configure test program runs here too;
           # one that hangs (a blocking read, a busy wait) is ended after 2 minutes.
-          printf '#!/bin/sh\nWALI_HOST_ENV=1 exec timeout -k 5 120 node %s "$@"\n' "$PWD/host/host.js" | sudo tee /usr/local/bin/wali-run >/dev/null
+          printf '#!/bin/sh\nWALI_HOST_ENV=1 exec timeout -k 5 120 node %s "$@"\n' "$PWD/tests/host/host.js" | sudo tee /usr/local/bin/wali-run >/dev/null
           sudo chmod +x /usr/local/bin/wali-run
           [ -e /proc/sys/fs/binfmt_misc/register ] || sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
           echo ':wasm:M::\x00asm::/usr/local/bin/wali-run:' | sudo tee /proc/sys/fs/binfmt_misc/register >/dev/null || true

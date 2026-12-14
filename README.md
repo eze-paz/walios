@@ -187,7 +187,7 @@ immutable. CI downloads every file from both mirrors and checks they match. See
 | `build/compiler/go/` | the Go port (patch on Go 1.27, syscall table generated from the WALI spec) |
 | `runtimes/` | build scripts for busybox, CPython, perl, lua, libffi and the ILP32 sysroot |
 | `build/compiler/libc/` | walios's changes to WALI's musl, built into every package's libc: `fork`/`execve`/`_Exit` and setjmp for wasm, the NUL-separated environment reader, the main thread's stack bounds |
-| `host/` | a Node.js host for the same binaries (used by the native test suite) |
+| `tests/host/` | a Node.js host for the same binaries (used by the native test suite) |
 | `tests/c/` | C regression tests run under the Node host (`tests/c/run.sh`): fs, pipes, pty, signals, epoll, shm, creds, ... |
 | `tests/e2e/` | browser end-to-end tests of the kernel and the OPFS bridge (headless Chromium; `node tests/e2e/<name>.mjs`) |
 | `tests/vfs/` | the VFS provider protocol and its conformance suite (`node tests/vfs/test-run.mjs`) |

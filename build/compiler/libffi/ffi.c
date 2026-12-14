@@ -4,7 +4,7 @@
  * cannot create functions. So this port reduces every call to its wasm-level signature
  * ("i" i32, "j" i64, "f" f32, "d" f64; first char = the result, "v" = none) plus one 8-byte
  * slot per wasm parameter, and the kernel does the rest (walios/wali-worker.js,
- * wali-proc-worker.js and the farm's host/host.js, `__wali_ffi_*`):
+ * wali-proc-worker.js and the farm's tests/host/host.js, `__wali_ffi_*`):
  *   __wali_ffi_call(fn, sig, slots, ret)   calls table[fn] with the slot values
  *   __wali_ffi_table_alloc()               reserves a function-table index (a closure's code)
  *   __wali_ffi_closure(idx, sig, closure, buf, enter)

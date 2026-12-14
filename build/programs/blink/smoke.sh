@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run real x86-64 Linux programs under blink.wasm on a Linux runner, through host/host.js
+# Run real x86-64 Linux programs under blink.wasm on a Linux runner, through tests/host/host.js
 # (node), and print each result with its wall time next to the native run.
 #   smoke.sh <blink.wasm> <host.js> [native-blink]
 # native-blink (optional): Blink built natively with the same configure flags, run with -m

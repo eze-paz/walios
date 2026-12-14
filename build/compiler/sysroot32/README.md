@@ -34,7 +34,7 @@ wasm32-unknown-linux-musl -fno-pic` does both in one call (the farm wrapper's fo
   `k_sigaction`, `struct statfs` (x32's padded layout).
 - Where musl's generic code decides the layout, it is the ILP32 one, and the kernel handles both
   (`Process.L`, `rLong`, `tsNs`, `msgCtl` in `walios/wali-worker.js`, and the farm's
-  `host/host.js`): the `long[]` arrays musl passes for select/pselect6/ppoll timeouts, itimers and
+  `tests/host/host.js`): the `long[]` arrays musl passes for select/pselect6/ppoll timeouts, itimers and
   rusage; a `timespec`'s `tv_nsec` (32-bit, then padding); `sysinfo`, `times`; `msghdr` and
   `cmsghdr` (no padding).
 - The ABI marker: a `wali.abi` custom section containing `ilp32`, assembled into the start files

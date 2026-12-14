@@ -61,7 +61,7 @@ let ffiImp = null;                 // libffi calls/closures, run here where the 
 // Signatures: sig[0] = result ('v' none, 'i' i32, 'j' i64, 'f' f32, 'd' f64), then the
 // parameters; values travel in 8-byte slots.
 // blink.wasm's x86-64 translator (-DBLINK_WASMJIT, Blink fork eze-paz/blink@walios blink/wasmjit.c;
-// host/host.js has the same three). getInst: the calling instance (each thread is its own instance
+// tests/host/host.js has the same three). getInst: the calling instance (each thread is its own instance
 // with its own table, and Blink's block cache is per guest thread, so each one fills its own slots;
 // a fork child's table has none, and Blink drops the parent's in the child). getMem: its memory.
 //  reserve(count): grow the table by count slots, return the first (-1: Blink stops translating);

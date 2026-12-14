@@ -24,7 +24,7 @@ jobs:
           for t in 1 2 3; do sudo timeout 300 apt-get update -qq && break; done
           sudo apt-get install -y -qq libbsd-dev libxml2 ninja-build cmake pkgconf autotools-dev fonts-dejavu-core >/dev/null
           python3 -m pip install -q --user --break-system-packages pillow
-          printf '#!/bin/sh\nexec timeout -k 5 600 node %s "$@"\n' "$PWD/host/host.js" | sudo tee /usr/local/bin/wali-run >/dev/null
+          printf '#!/bin/sh\nexec timeout -k 5 600 node %s "$@"\n' "$PWD/tests/host/host.js" | sudo tee /usr/local/bin/wali-run >/dev/null
           sudo chmod +x /usr/local/bin/wali-run
           [ -e /proc/sys/fs/binfmt_misc/register ] || sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
           echo ':wasm:M::\x00asm::/usr/local/bin/wali-run:' | sudo tee /proc/sys/fs/binfmt_misc/register >/dev/null || true
