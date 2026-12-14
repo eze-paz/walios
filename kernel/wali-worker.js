@@ -205,6 +205,7 @@ function dirSetMode(p, bits) {
   dirModes.set(p, bits & 0o7777);
   if (inOpfs(p) && p !== opfsMount) { const br = initOpfs(); if (br) { try { const pb = te.encode(opfsRel(p)); br.call(OFS.SETMODE, pb.length, bits & 0o7777, 0, pb); } catch (_) {} } }
 }
+const envFileCache = { key: null, out: null };   // __get_init_envfile0
 function addFile(p, data, mode = 0o100644) {
   const parent = p.slice(0, p.lastIndexOf('/')) || '/';
   mkdirp(parent);
@@ -3291,7 +3292,7 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('wali-proc-worker.js?v=pw4');
+      const w = new Worker('wali-proc-worker.js?v=pw5');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
@@ -3481,7 +3482,11 @@ function preReincarnate(modKey, e) {
   const snap = pristineSnap.get(modKey);
   const restore = (L && snap && snap.buffer instanceof SharedArrayBuffer)
     ? { snap: snap.buffer, len: snap.length, lo: L.spTop > 0 ? Math.floor(L.spTop / PAGE) * PAGE : 0, runs: L.snapRuns, hw: L.snapHW } : null;
-  e.w.postMessage({ t: 'reincarnate', ctl, names: PM.names, sigs: PM.sigv, bulk, globals: pristineGlobals.get(modKey) || {},
+  // The import names and signatures go once per worker and plan: structured-cloning them for
+  // every process was most of this function's cost. The SIMD page test (fcp.wat) goes once.
+  const same = e.w.__names === PM.names; e.w.__names = PM.names;
+  if (restore && !e.w.__fcp && fcpFor(e.memory, e.memory)) { restore.fcp = fcpMod; e.w.__fcp = true; }
+  e.w.postMessage({ t: 'reincarnate', ctl, names: same ? null : PM.names, sigs: same ? null : PM.sigv, bulk, globals: pristineGlobals.get(modKey) || {},
                     clearBelow: (L && L.spTop > 0) ? Math.floor(L.spTop / PAGE) * PAGE : 0, park: true, restore });
 }
 // Start a parked worker (see preReincarnate; proc worker parkForGo): params in ARGS, then the state.
@@ -9124,9 +9129,18 @@ class Process {
         // like /proc/self/environ -- values may contain newlines (a multi-line GIT_EDITOR,
         // autoconf's as_nl). Binaries built before it import __get_init_envfile below.
         if (!S.env.length) return 0;
-        const parts = S.env.map((e) => benc(e));
-        const out = new Uint8Array(parts.reduce((n, b) => n + b.length + 1, 0));
-        let o = 0; for (const b of parts) { out.set(b, o); o += b.length + 1; }   // each entry NUL-terminated
+        // A loop starts process after process with the same environment: encode it once
+        // (TextEncoder over the whole env was ~0.05 ms of every process start, 2026-12-14).
+        // Each process still gets its own copy of the bytes.
+        const key = S.env.join("\0");
+        let out = envFileCache.key === key ? envFileCache.out : null;
+        if (!out) {
+          const parts = S.env.map((e) => benc(e));
+          out = new Uint8Array(parts.reduce((n, b) => n + b.length + 1, 0));
+          let o = 0; for (const b of parts) { out.set(b, o); o += b.length + 1; }   // each entry NUL-terminated
+          envFileCache.key = key; envFileCache.out = out;
+        }
+        out = out.slice();
         addFile(`/.wali_env_${S.pid}`, out);
         S.wstr(buf, `/.wali_env_${S.pid}`, sz); return 1;
       };
@@ -9447,7 +9461,7 @@ class Process {
     this._bulk = bulk;
     const pre = !!(recw && recw.ctl && recw.names === plan.names);   // reset ahead by preReincarnate
     const ctl = spare ? spare.ctl : pre ? recw.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw4');
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw5');
     this.procWorker = w;
     // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
     // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
@@ -9458,7 +9472,7 @@ class Process {
     else ready = new Promise((res) => { this._procReady = res; });
     this._parked = pre;
     if (recw && recw.ctl && !pre) parkGo(recw.ctl, KPARK_BYE, []);   // parked for another plan: back to its event loop first
-    if (recw && !pre) { const L = layoutOf(this.modKey);
+    if (recw && !pre) { const L = layoutOf(this.modKey); w.__names = plan.names;
       w.postMessage({ t: 'reincarnate', ctl, names: plan.names, sigs: plan.sigv, bulk, globals: pristineGlobals.get(this.modKey) || {},
                       clearBelow: (L && L.spTop > 0) ? Math.floor(L.spTop / PAGE) * PAGE : 0 }); }
     this._ctl = ctl;
@@ -9659,7 +9673,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw4');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw5');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);

@@ -701,7 +701,7 @@ self.onmessage = async (ev) => {
     // block and reset globals, the dlopen table and fork/asyncify state. Equivalent to a
     // fresh init without the WebAssembly.instantiate -- the largest single cost of a
     // worker-engine process spawn.
-    ctl = m.ctl; names = m.names; sigs = m.sigs; bulk = m.bulk;
+    ctl = m.ctl; if (m.names) { names = m.names; sigs = m.sigs; } bulk = m.bulk;   // null: same as the last life
     bulkOp = names.indexOf('@.dlbytes');
     i32 = new Int32Array(ctl); i64 = new BigInt64Array(ctl); f64 = new Float64Array(ctl);
     dlHandles.length = 0; asyncifyBuf = 0; asyncTail = 0; forkState = 'none'; forkRet = 0n;
@@ -738,10 +738,12 @@ self.onmessage = async (ev) => {
 
 // The kernel's restorePages, here: copy the pristine image's non-zero runs, clear the pages the
 // previous life left non-zero elsewhere, nothing below the initial stack pointer (clearBelow).
+let fcpI = null;   // fcp.wat on this worker's memory (its page test)
 function restoreFromImage(memory, R) {
   const PAGE = 65536, u8 = new Uint8Array(memory.buffer), snap = new Uint8Array(R.snap, 0, R.len);
   const d32 = new Int32Array(memory.buffer, 0, u8.length >>> 2), W = PAGE >>> 2;
-  const pageNZ = (w0) => { const e = Math.min(w0 + W, d32.length); let i = w0;
+  if (R.fcp && !fcpI) { try { fcpI = new WebAssembly.Instance(R.fcp, { m: { d: memory, s: memory } }).exports; } catch (_) { fcpI = null; } }
+  const pageNZ = fcpI && (u8.length & (PAGE - 1)) === 0 ? (w0) => fcpI.nz(w0 << 2) !== 0 : (w0) => { const e = Math.min(w0 + W, d32.length); let i = w0;
     for (const e8 = e - 7; i < e8; i += 8) if (d32[i] | d32[i + 1] | d32[i + 2] | d32[i + 3] | d32[i + 4] | d32[i + 5] | d32[i + 6] | d32[i + 7]) return true;
     for (; i < e; i++) if (d32[i]) return true; return false; };
   const lo = R.lo, runs = R.runs;
