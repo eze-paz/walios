@@ -133,7 +133,19 @@ function benc(s) {
 }
 
 // ================= VFS (global, shared by all processes) =================
-const files = new Map(), dirs = new Map([['/', new Set()]]);
+// files: every set/delete/clear moves nsGen, which keys Process.follow's cache (symlink resolution only
+// reads files; a symlink's target is set right after the entry is, before anything resolves paths).
+let nsGen = 0;
+class FilesMap extends Map {
+  constructor(it) { super(); if (it) for (const [k, v] of it) super.set(k, v); }
+  set(k, v) { nsGen++; return super.set(k, v); }
+  delete(k) { nsGen++; return super.delete(k); }
+  clear() { nsGen++; return super.clear(); }
+}
+const files = new FilesMap(), dirs = new FilesMap([['/', new Set()]]);   // (dirs too: pathCheck's cache)
+// Process.follow's results while nsGen stands still: open() resolved the same path 3 times, each a
+// split + a string per component + a Map lookup per component (~1.5 us of a 6.9 us open, 2026-12-14).
+const followC = new Map(); let followGen = -1;
 function norm(p, cwd) {
   if (!p.startsWith('/')) p = cwd.replace(/\/$/, '') + '/' + p;
   const out = [];
@@ -3161,7 +3173,9 @@ function fileWrite(f, pos, bytes, app) {
   }
   if (f.pages || pos + bytes.length > SPARSE_AT) return sparseWrite(f, pos, bytes);
   if (pos + bytes.length > f.data.length) {
-    const nd = new Uint8Array(Math.max(pos + bytes.length, f.data.length * 2, 4096));
+    // (from 64 bytes, not 4 KB: a typed array this small lives on the JS heap, a 4 KB one gets its own
+    //  backing store -- ~3 us of every first write to a file, echo x > f: 4.5 -> 1.5 us, 2026-12-14)
+    const nd = new Uint8Array(Math.max(pos + bytes.length, f.data.length * 2, 64));
     nd.set(f.data.subarray(0, f.size)); f.data = nd;
   }
   f.data.set(bytes, pos); f.size = Math.max(f.size, pos + bytes.length); f.mtimeMs = f.ctimeMs = Date.now();
@@ -3170,7 +3184,7 @@ function fileWrite(f, pos, bytes, app) {
 
 // ================= global kernel state =================
 let nextPid = 100, syscallTotal = 0, procCount = 0;
-let kReqs = 0;   // requests served from process workers since the kernel started (kstats: round trips; syscallTotal resets per run)
+let kReqs = 0, kSerial = 0;   // kSerial: moves at every syscall (Process.cstr's memo)   // requests served from process workers since the kernel started (kstats: round trips; syscallTotal resets per run)
 // The next free pid. Each run starts counting at 100 again, but processes from earlier runs live
 // on (anything started with &, the X server and window manager the display autostarts), and a
 // pid handed out twice overwrote the older process in `procs`: it vanished from ps, kill and
@@ -6078,7 +6092,23 @@ function unixJoin(h, L) {
   return 0n;
 }
 function pathPtrBad(S, p) { S.refresh(); const a = p >>> 0; return a === 0 || a >= S.u8.length; }
+// pathCheck's answers while files/dirs stand still (nsGen), for root only (no search-permission
+// checks) and outside the OPFS mount (whose listings are faulted in as it walks): ~1.7 us of each
+// path syscall (2026-12-14).
+const pcC = new Map(); let pcGen = -1, pcOpfs = false;
 function pathCheck(S, dirfd, raw, follow) {
+  if (S.cred.euid !== 0 || fuseLive || bindLive || raw === '') return pathCheckWalk(S, dirfd, raw, follow);
+  const base = raw[0] === '/' ? '' : (dirfd | 0) === -100 ? S.cwd.p : null;
+  if (base === null || raw.includes('..') || (opfsMount && inOpfs(base || raw))) return pathCheckWalk(S, dirfd, raw, follow);
+  if (pcGen !== nsGen) { pcC.clear(); pcGen = nsGen; }
+  const key = (follow ? 'F' : 'N') + base + '\0' + raw;
+  let r = pcC.get(key); if (r !== undefined) return r;
+  pcOpfs = false; r = pathCheckWalk(S, dirfd, raw, follow);
+  if (pcGen === nsGen && !pcOpfs) {   // (not a walk that went into the OPFS mount through a symlink)
+    if (pcC.size >= 8192) pcC.clear(); pcC.set(key, r); }
+  return r;
+}
+function pathCheckWalk(S, dirfd, raw, follow) {
   if (raw === '') return E.NOENT;
   if (raw.length >= PATH_MAX / 3 && te.encode(raw).length >= PATH_MAX) return E2.NAMETOOLONG;
   if (raw.length > NAME_MAX / 3) for (const c of raw.split('/')) if (c.length > NAME_MAX / 3 && te.encode(c).length > NAME_MAX) return E2.NAMETOOLONG;
@@ -6101,7 +6131,7 @@ function pathCheck(S, dirfd, raw, follow) {
     // /root: list the directory first (cached; the syscall itself faults the same path), then
     // walk it like RAM -- ENOTDIR through a file, ELOOP, EACCES without search permission
     // were all answered ENOENT or not at all there.
-    if (inOpfs(cur)) opfsFault(cur);
+    if (inOpfs(cur)) { pcOpfs = true; opfsFault(cur); }
     if (!dirs.has(cur)) return 0;
     if (S.cred.euid !== 0 && !credMay(S, dirAttr(cur), 1)) return E.ACCES;
     const nxt = cur === '/' ? '/' + c : cur + '/' + c;
@@ -6860,8 +6890,12 @@ class Process {
   allocFd() { let g = 0; while (this.fds.has(g)) g++; return g; } // POSIX lowest-free fd
   bumpFifo(h) { if (h && h.fifo) { if (h.end === 'w') h.fifo.writers++; else if (h.end === 'r') { h.fifo.readers++; if (h.alsoW) h.fifo.writers++; } } else if (h && h.spair) { h.spair.wr.writers++; h.spair.rd.readers++; } else if (h && (h.fusedev || h.fuse)) fuseFdRetain(h); else if (h && h.ino) h.ino.refs++; }
   refresh() { const buf = this.memory.buffer; if (this.membuf !== buf || (this.u8 && this.u8.byteLength !== buf.byteLength)) { this.membuf = buf; this.u8 = new Uint8Array(buf); this.dv = new DataView(buf); } }
-  cstr(p) { this.refresh(); const u = this.u8, n = u.length; p >>>= 0; let e = p; while (e < n && u[e] !== 0) e++; return td.decode(u.slice(p, e)); }   // (stops at the end of memory: a bad pointer is not an endless loop)
-  wbytes(p, b) { this.refresh(); this.u8.set(b, p); }
+  // (the last one decoded is kept for the rest of the same syscall, kSerial: a path syscall decoded its
+  //  path in sysPathCheck and again in its handler)
+  cstr(p) { p >>>= 0; if (p === this._csP && this._csN === kSerial) return this._csS;
+    this.refresh(); const u = this.u8, n = u.length; let e = p; while (e < n && u[e] !== 0) e++; const s = td.decode(u.slice(p, e));
+    this._csP = p; this._csN = kSerial; this._csS = s; return s; }   // (stops at the end of memory: a bad pointer is not an endless loop)
+  wbytes(p, b) { this.refresh(); this.u8.set(b, p); this._csP = -1; }   // (a write to the guest's memory drops cstr's memo)
   wstr(p, s, max) { const b = te.encode(s); const n = max ? Math.min(b.length, max - 1) : b.length; this.wbytes(p, b.subarray(0, n)); this.u8[p + n] = 0; return n; }
   // argv/env strings: bytes, not UTF-8 (bdec/benc)
   cstrB(p) { this.refresh(); let e = p; while (this.u8[e] !== 0) e++; return bdec(this.u8.slice(p, e)); }
@@ -7248,7 +7282,14 @@ class Process {
     return i <= 0 ? p : this.follow(p.slice(0, i)) + p.slice(i);
   }
   follow(p, depth = 0) { // resolve symlinks (parents + final component), max 40 hops (Linux's MAXSYMLINKS; pathCheck answers ELOOP past it)
-    if (depth > 40) return p;
+    if (depth === 0) {
+      if (followGen !== nsGen) { followC.clear(); followGen = nsGen; }
+      let r = followC.get(p); if (r !== undefined) return r;
+      r = this.follow(p, 1);
+      if (followGen === nsGen) { if (followC.size >= 8192) followC.clear(); followC.set(p, r); }
+      return r;
+    }
+    if (depth > 41) return p;
     const segs = p.split('/').filter(Boolean); let cur = '';
     for (let i = 0; i < segs.length; i++) {
       cur += '/' + segs[i];
@@ -7482,7 +7523,7 @@ class Process {
 
   sys(name, a) { return inoLive ? inoSys(this, name, a) : this.sys0(name, a); }   // inotify: events of the calls that change files
   sys0(name, a) {
-    const S = this;
+    const S = this; kSerial++;
     if (dsk) dskSysHook(name, a);
     if (PATH_ARGS[name] || (fenceOn() && (name === 'fchmod' || name === 'fchown'))) { const pe = sysPathCheck(S, name, a); if (pe) return err(pe); }
     // FUSE: a syscall on a FUSE mount or file is answered with a promise (fuseRoute)
@@ -9995,7 +10036,7 @@ class Process {
       }); }
     };
     const serveReq = async () => {
-      kReqs++;
+      kReqs++; kSerial++;
       const idx = Atomics.load(i32, 1), argc = Atomics.load(i32, 2);
       const pk = parms[idx];
       const args = [];
@@ -10140,6 +10181,7 @@ class Process {
       // (dd bs=1: 3.0 us per syscall here, 0.1 natively; 2026-12-14). Same steps as serveReq's
       // non-blocking branch. A microtask turn every 16 calls still lets other processes' resolved
       // waits (a pipe reader this write just woke) run as before.
+      if (state === KCTL.REQ) kSerial++;
       if (state === KCTL.REQ && (++fastRun & 15)) {
         const r = tryFast();
         if (r === 1 || r === 2) { justServed = true; continue; }
