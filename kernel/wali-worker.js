@@ -9249,6 +9249,7 @@ class Process {
         const { rd, wr, tmo, commit } = S.selectParse(name, a);
         const end = tmo >= 0 ? Date.now() + tmo : Infinity;
         for (;;) {
+          back();   // the caller's fd table again after a wait (see pollAsync)
           if (rd.some(fd => S.selectReady(fd, false)) || wr.some(fd => S.selectReady(fd, true))) return BigInt(commit());
           const remaining = end - Date.now();
           if (remaining <= 0) { commit(); return 0n; }
@@ -9273,6 +9274,7 @@ class Process {
         const evp = a[1], maxev = Math.max(1, Math.min(a[2] | 0, 4096)), tmo = a[3] | 0;
         const end = tmo >= 0 ? Date.now() + tmo : Infinity;
         for (;;) {
+          back();   // the caller's fd table again after a wait (see pollAsync)
           const n = S.epollEval(h.ep, evp, maxev);
           if (n > 0) return BigInt(n);
           const remaining = end - Date.now();
@@ -9345,10 +9347,16 @@ class Process {
   }
   async pollAsync(name, a) {
     const S = this; const nfds = a[1];
+    // Another thread's syscall may be served while this poll is parked, and S.fds keys on
+    // curTid: inside a sibling thread's vfork window it is the CHILD's fd table. Re-evaluated
+    // there, an fd the child closed (CLOEXEC at exec) came back POLLNVAL, so GLib read its
+    // inotify fd with nothing queued and aborted (ik_source_dispatch: iks->is_bored): the XFCE
+    // panel died whenever it launched an app. Put the caller back before every evaluation.
+    const tid = S.curTid;
     S.refresh();
     const timeout = name === 'poll' ? (a[2] | 0)
       : (a[2] ? Math.ceil(S.rLong(a[2], 0) * 1000 + S.rLong(a[2], 1) / 1e6) : -1); // ppoll: musl's long[2] {s, ns} or NULL
-    const evalReady = () => { S.refresh(); let ready = 0; const waitFifos = []; const waitPtys = []; let waitStdin = false, waitSock = false;
+    const evalReady = () => { S.curTid = tid; S.refresh(); let ready = 0; const waitFifos = []; const waitPtys = []; let waitStdin = false, waitSock = false;
       for (let i = 0; i < nfds; i++) {
         const fd = S.r32(a[0] + i * 8), ev = S.dv.getInt16(a[0] + i * 8 + 4, true);
         const h = S.fds.get(fd); let re = 0;
@@ -9394,7 +9402,7 @@ class Process {
         ms = Math.min(ms, remaining);
         if (Number.isFinite(ms)) setTimeout(() => fin(false), ms);
       }); } finally { for (const c of fconns) c.parked--; }
-      if (woke === 'sig') { const v = await S.onSigWakeAsync(false); if (v !== null) return v; }
+      if (woke === 'sig') { S.curTid = tid; const v = await S.onSigWakeAsync(false); if (v !== null) return v; }
     }
   }
 
