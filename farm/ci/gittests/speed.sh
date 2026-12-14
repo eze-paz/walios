@@ -77,7 +77,7 @@ build_variant() {
   if [ "$async" = plain ]; then   # neither stackhop nor Asyncify: index-pack only (fork and deep recursion break)
     "$TC/binaryen/bin/wasm-opt" $wopt git -o "$OUT/git-$name.wasm"; ls -la "$OUT/git-$name.wasm"; return
   fi
-  node "$HERE/../stackhop.mjs" git git.sh.wasm
+  STACKHOP_NAMES=$([ "$name" = o2-names ] && echo 1) node "$HERE/../stackhop.mjs" git git.sh.wasm
   if [ "$async" = yes ]; then
     "$TC/binaryen/bin/wasm-opt" --asyncify --pass-arg=asyncify-imports@wali.SYS_fork,wali.__stackhop $wopt git.sh.wasm -o "$OUT/git-$name.wasm"
   else
