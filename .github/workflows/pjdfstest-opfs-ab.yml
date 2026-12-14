@@ -42,6 +42,7 @@ jobs:
           if [ "${{ matrix.side }}" = main ]; then git show origin/main:kernel/opfs-worker.js > kab/opfs-worker.js; else cp kernel/opfs-worker.js kab/; fi
           md5sum kab/*
       - name: pjdfstest on /root
+        shell: bash   # -o pipefail: the driver's exit code, not tail's
         run: node farm/e2e/pjdfstest.mjs --kernel kab --rt dl/rt --fuse dl/f --place opfs --jobs 4 --out pjd-${{ matrix.side }}.json | tail -60
       - uses: actions/upload-artifact@v4
         if: always()
@@ -67,4 +68,5 @@ jobs:
             for (const n of fb) if (!fa.has(n)) { worse++; console.log("WORSE " + f + " " + [...b[f].fails].find((l) => l.startsWith("not ok " + n + " ")) ); }
             for (const n of fa) if (!fb.has(n)) { better++; console.log("BETTER " + f + " " + n); } }
           console.log(`main ok ${okA}, branch ok ${okB}, files ${Object.keys(a).length}/${Object.keys(b).length}, worse ${worse}, better ${better}`);
+          if (!Object.keys(a).length || !okA) { console.log("main ran no test files"); process.exit(1); }
           process.exit(worse ? 1 : 0);'

@@ -11,7 +11,7 @@ on:
     branches: [main, spawn-fast, pjd-standalone]
     paths: ['kernel/wali-worker.js', 'kernel/wali-proc-worker.js', 'farm/e2e/pjdfstest.mjs', 'farm/e2e/harness.html', '.github/workflows/pjdfstest-e2e.yml']
 permissions: { contents: read }
-concurrency: { group: pjdfstest-e2e, cancel-in-progress: true }
+concurrency: { group: 'pjdfstest-e2e-${{ github.ref }}', cancel-in-progress: true }   # per branch: a spawn-fast push no longer cancels main's gate
 jobs:
   pjd:
     runs-on: ubuntu-24.04
