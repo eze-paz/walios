@@ -73,7 +73,9 @@ build_variant() {
   echo "== variant $name: CFLAGS $opt, wasm-opt $wopt, asyncify $async"
   make "${MAKEVARS[@]}" clean >/dev/null 2>&1 || true
   local t0=$SECONDS
-  make -j"$(nproc)" "${MAKEVARS[@]}" prefix=/usr CFLAGS="$opt -I$PWD/../zinst/include -D__WALI_ASYNCIFY_FORK" git >/dev/null
+  local ld="-L$PWD/../zinst/lib -Wl,--export=__stack_pointer -Wl,--export-if-defined=__tls_base"
+  [ -n "${MI_OBJ:-}" ] && ld="$MI_OBJ $ld"   # mimalloc in front of libc.a: its malloc/free/... replace musl's (musl allows it in a static link)
+  make -j"$(nproc)" "${MAKEVARS[@]}" prefix=/usr CFLAGS="$opt -I$PWD/../zinst/include -D__WALI_ASYNCIFY_FORK" LDFLAGS="$ld" git >/dev/null
   if [ "$async" = plain ]; then   # neither stackhop nor Asyncify: index-pack only (fork and deep recursion break)
     "$TC/binaryen/bin/wasm-opt" $wopt git -o "$OUT/git-$name.wasm"; ls -la "$OUT/git-$name.wasm"; return
   fi
@@ -87,4 +89,13 @@ build_variant() {
 }
 # gitspeed-1 (o2, o3, o2/o3-noasync) measured: -O3 = -O2 = shipped; stackhop without Asyncify crashes.
 # gitspeed-2 (o2-plain): Asyncify + stackhop cost index-pack nothing measurable.
-build_variant o2-names -O2 "-O2 -g" yes   # the shipped recipe with function names, for a CPU profile
+# gitspeed-3..5 (o2-names): the shipped recipe with function names, for a CPU profile.
+# o2 vs o2-mi: musl's malloc is ONE lock for every thread (mallocng): a 3-thread index-pack made
+# ~60% of its 705,000 futex calls on it, where glibc's per-thread arenas make ~4,000. mimalloc
+# (per-thread heaps) linked in front of libc.a; same tree and flags otherwise.
+MIV=2.1.7
+( cd .. && fetch https://github.com/microsoft/mimalloc/archive/refs/tags/v$MIV.tar.gz mi.tgz && tar xzf mi.tgz \
+  && "$CC" -O2 -DNDEBUG -DMI_MALLOC_OVERRIDE -DMI_DEBUG=0 -Imimalloc-$MIV/include -c mimalloc-$MIV/src/static.c -o mimalloc.o )
+ls -la ../mimalloc.o; "$TC/llvm/bin/llvm-nm" ../mimalloc.o 2>/dev/null | grep -E " T (malloc|free|calloc|realloc|aligned_alloc|posix_memalign|malloc_usable_size)$" || true
+build_variant o2 -O2 -O2 yes
+MI_OBJ="$PWD/../mimalloc.o" build_variant o2-mi -O2 -O2 yes
