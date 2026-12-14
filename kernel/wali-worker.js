@@ -8353,8 +8353,13 @@ class Process {
           const pk = st.kinds && st.kinds.get(nm);
           const type = pk ? (pk === 'dir' ? 4 : pk === 'link' ? 10 : 8)
                      : dirs.has(full) || full === '/proc' || nm === '.' || nm === '..' ? 4 : (fe && fe.sym !== undefined) ? 10 : 8; // DT_DIR/DT_LNK/DT_REG
+          // d_ino is the entry's st_ino, as on Linux. It was 1 for every entry, and bash's getcwd
+          // (it walks "..", matching d_ino against stat(".")) found no match outside "/":
+          // "shell-init: error retrieving current directory" on every bash start.
+          const ino = nm === '.' ? inoOf(h.path) : nm === '..' ? inoOf(h.path === '/' ? '/' : h.path.slice(0, h.path.lastIndexOf('/')) || '/')
+                    : fe ? inoOf(fe) : inoOf(full);
           const r = base + off;
-          dv.setUint32(r, 1, true); dv.setUint32(r + 4, 0, true); dv.setUint32(r + 8, st.pos + 1, true); dv.setUint32(r + 12, 0, true);
+          dv.setUint32(r, ino >>> 0, true); dv.setUint32(r + 4, Math.floor(ino / 4294967296), true); dv.setUint32(r + 8, st.pos + 1, true); dv.setUint32(r + 12, 0, true);
           dv.setUint16(r + 16, reclen, true); u8[r + 18] = type;
           if (nb) u8.set(nb, r + 19); else for (let i = 0; i < nlen; i++) u8[r + 19 + i] = nm.charCodeAt(i);
           u8[r + 19 + nlen] = 0;
