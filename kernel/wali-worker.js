@@ -9780,6 +9780,25 @@ class Process {
     // One request, served. Lifted out of the loop because a signal handler runs
     // INSIDE the guest and makes its own syscalls, so the nested loop in callGuest
     // has to serve them with exactly this code.
+    const dieWith = (e) => {
+      // An exit (exit/exit_group/__proc_exit). They used to unwind the GUEST's stack when the instance
+      // lives here. It does not any more, so the guest would take the return
+      // value and keep running. Answer with DIE and let its stub throw.
+      // From a THREAD, exit_group (os._exit, exit(), a fatal error) used to end only
+      // that thread's worker while the main thread kept running.
+      if (!isMain && e.group) this.groupExit(e.code);
+      st.exit = exitByte(e.code);
+      Atomics.store(i32, 3, st.exit | 0);
+      Atomics.store(i32, 0, KCTL.DIE);
+      Atomics.notify(i32, 0);
+      // DIE asks the guest to unwind; a JS guest (node) turns it into an exception that
+      // its own code can catch and swallow, then makes its next syscall as if alive --
+      // `timeout`'s SIGTERM, even kill -9, then never ended it. An exit does not need the
+      // process's cooperation on Linux: if it is not gone shortly, end it from here.
+      if (isMain) { const code = e.code; setTimeout(() => {
+        if (!exited && procs.get(this.pid) === this && Atomics.load(i32, 0) !== KCTL.DONE) this.groupExit(code);
+      }, 300); }
+    };
     const serveReq = async () => {
       kReqs++;
       const idx = Atomics.load(i32, 1), argc = Atomics.load(i32, 2);
@@ -9816,6 +9835,10 @@ class Process {
           { const dk = performance.now() - tk; kBusyMs += dk; this.sysMs = (this.sysMs || 0) + dk; }
           v = await pr;
           this.curTid = tid;    // another thread's syscall may have been served meanwhile (inChild/fds key on it)
+        } else if ((sysname === 'exit_group' || sysname === 'exit') && !this.inChild()) {
+          // the process exit, without throwing ExitError up through sys0: that throw was the
+          // hottest line of sys0 in a spawn loop (2026-12-14). Same handling as the catch below.
+          const c = args[0]; return dieWith(new ExitError(typeof c === 'bigint' ? i64arg(c) : c, sysname === 'exit_group'));
         } else {
           const h = handlers[idx] || (nm.startsWith('wali.SYS_') ? (handlers[idx] = this._sysHandler(nm.slice(9))) : null);
           if (!h) throw new Error('no handler for ' + nm);
@@ -9826,26 +9849,7 @@ class Process {
         ret = (typeof v === 'bigint') ? v : BigInt(Math.trunc(Number(v) || 0));
       } catch (e0) {
         const e = unwrapJS(e0);
-        if (e instanceof ExitError) {
-          // exit/exit_group/__proc_exit unwind the GUEST's stack when the instance
-          // lives here. It does not any more, so the guest would take the return
-          // value and keep running. Answer with DIE and let its stub throw.
-          // From a THREAD, exit_group (os._exit, exit(), a fatal error) used to end only
-          // that thread's worker while the main thread kept running.
-          if (!isMain && e.group) this.groupExit(e.code);
-          st.exit = exitByte(e.code);
-          Atomics.store(i32, 3, st.exit | 0);
-          Atomics.store(i32, 0, KCTL.DIE);
-          Atomics.notify(i32, 0);
-          // DIE asks the guest to unwind; a JS guest (node) turns it into an exception that
-          // its own code can catch and swallow, then makes its next syscall as if alive --
-          // `timeout`'s SIGTERM, even kill -9, then never ended it. An exit does not need the
-          // process's cooperation on Linux: if it is not gone shortly, end it from here.
-          if (isMain) { const code = e.code; setTimeout(() => {
-            if (!exited && procs.get(this.pid) === this && Atomics.load(i32, 0) !== KCTL.DONE) this.groupExit(code);
-          }, 300); }
-          return;
-        }
+        if (e instanceof ExitError) return dieWith(e);
         post(`[host] pid ${this.pid} syscall ${names[idx]}: ${e.stack || e}\n`, 2); ret = -1n;
       }
       if (STRACE) stracePost(`[strace ${this.pid}${tid && tid !== this.pid ? '.' + tid : ''}${this.inChild() ? '>' + this.childStack[this.childStack.length - 1].pid : ''}] ${names[idx].replace(/^wali\.SYS_/, '')}(${args.map(String).join(', ')}) = ${ret}\n`, 2);
