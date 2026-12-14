@@ -64,9 +64,10 @@
 <pre id="log"></pre>
 
 <script>
-self.WALIOS_PKG_BASE = "https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-03/";
+self.WALIOS_FARM_INDEX = new URL('../kernel/farm-index/', document.baseURI).href;
+self.WALIOS_NODE_BASE = new URL('../kernel/walios-node-poc/', document.baseURI).pathname;
 </script>
-<script src="walios-backend.js?v=img38-names"></script>
+<script src="../kernel/walios-backend.js?v=os1"></script>
 <script src="walios-x11.js?v=2"></script>
 <!-- Cross-origin isolation (SharedArrayBuffer): the same service-worker shim terminal.html uses. -->
 <script src="coi-register.js?v=1"></script>
@@ -179,7 +180,7 @@ self.WALIOS_PKG_BASE = "https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-0
     $('go').disabled = true; $('prog').style.display = 'block';
     try {
       stage('Reading the package list…');
-      const list = await (await fetch('desktop-pkgs.json?v=4')).json();
+      const list = await (await fetch('desktop-pkgs.json?v=5')).json();
       await fetchAll(list.tars);
       bar(1);
       stage('Booting the walios kernel…');
@@ -197,7 +198,7 @@ self.WALIOS_PKG_BASE = "https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-0
       };
       // The host channel terminal.html uses: `apk add`, `apk search` (the shared package
       // index) and the other /dev/hostcall ops the guest's tools send.
-      const pkgIdx = WB.pkgIndex('./', WB.manifest(WB.BUSYBOX));
+      const pkgIdx = WB.pkgIndex('../kernel/', WB.manifest(WB.BUSYBOX));
       const chan = WB.hostChannel({ worker, onScreen: onText, pkgs: pkgIdx });
       worker.onmessage = (ev) => {
         const m = ev.data;
@@ -210,7 +211,7 @@ self.WALIOS_PKG_BASE = "https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-0
       for (const [prog, url] of Object.entries(list.programs)) manifest[prog] = url + '?v=' + ASSET_V;
       // ?trace: every syscall (kernel strace) into self.__trace, for debugging in a test harness
       if (TRACE) { self.WALIOS_STRACE = true; self.__trace = []; }
-      const msg = await WB.runMessage({ kind: 'terminal', base: './', fallback: false, busybox: WB.BUSYBOX, pkgs: pkgIdx, autostart: false,
+      const msg = await WB.runMessage({ kind: 'terminal', base: '../kernel/', busybox: WB.BUSYBOX, pkgs: pkgIdx, autostart: false,
         manifest,
         tars: list.tars.map((p) => [p.url + '?v=' + ASSET_V, '/']).concat([[new URL('desktop-demo.tar.gz?v=9', location.href).href, '/']]),   // absolute: the kernel worker lives in ../kernel/
         env: { WALIOS_DESKTOP: '1', PS1: 'walios:$PWD# ' },   // the terminal's shell inherits it (runMessage leaves it empty without a pty)

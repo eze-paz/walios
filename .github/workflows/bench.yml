@@ -42,9 +42,8 @@ jobs:
           git show origin/bb-spawn-out:busybox-nofork1/busybox.wasm > dl/rt/busybox.wasm
           git show origin/bb-spawn-out:busybox-nofork1/busybox.links > dl/rt/busybox.links
           cp browser/rootfs.tar.gz dl/rt/
-          PKG_BASE=$(grep -ao 'WALIOS_PKG_BASE = "[^"]*"' browser/terminal.html | head -1 | cut -d'"' -f2)
-          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/pylib.tar.gz "${PKG_BASE}pylib.tar.gz"
-          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/python_cxx.wasm "${PKG_BASE}python_cxx.wasm"
+          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/pylib.tar.gz "$(node farm/cdn/os-files.mjs --url pylib.tar.gz)"
+          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/python_cxx.wasm "$(node farm/cdn/os-files.mjs --url python_cxx.wasm)"
           for t in 0 1; do for v in "" -o3; do git show "origin/py-tail-out:py-tail$t/python-tail$t$v.wasm" > "dl/py/tail$t$v.wasm" || rm -f "dl/py/tail$t$v.wasm"; done; done
           ls -la dl/rt dl/kbase dl/py; nproc; cat /proc/loadavg
       - name: kernel A/B

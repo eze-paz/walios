@@ -20,8 +20,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
-      PKG: https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-03
-      CDN: https://walios-pkgs.gasn2-04a.workers.dev
       REL: https://github.com/eze-paz/walios/releases/download
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -35,7 +33,7 @@ jobs:
           set -e
           mkdir -p rt kk work/sdist work/wheels
           g() { curl -fsSL --retry 5 --retry-delay 5 -o "$1" "$2"; }
-          for f in perl.wasm perllib.tar.gz python_cxx.wasm pylib.tar.gz walios-ext.tar.gz walios-extras.tar.gz walios-numpy.tar.gz clang.wasm llvm-resources.tar.gz; do g rt/$f "$PKG/$f"; done
+          for f in perl.wasm perllib.tar.gz python_cxx.wasm pylib.tar.gz walios-ext.tar.gz walios-extras.tar.gz walios-numpy.tar.gz clang.wasm llvm-resources.tar.gz; do g rt/$f "$(node farm/cdn/os-files.mjs --url $f)"; done
           g rt/wali-sysroot.tar.gz "$REL/pkgs-2026-10-31/wali-sysroot.tar.gz"
           cp browser/busybox.wasm browser/busybox.links browser/rootfs.tar.gz rt/
           cp kernel/wali-worker.js kernel/wali-proc-worker.js kernel/opfs-worker.js kernel/wisp-worker.js kk/
@@ -43,11 +41,11 @@ jobs:
           echo "kit: $KIT"; gh release download "$KIT" -p port-kit.tar.gz -D work
           CM=$(gh api "repos/${{ github.repository }}/releases?per_page=40" -q '[.[] | select(.tag_name|startswith("farm-")) | select(any(.assets[]; .name=="cmake.pkg.tar.gz"))][0].tag_name'); echo "cmake: $CM"
           gh release download "$CM" -p cmake.pkg.tar.gz -D work
-          g work/samurai.wasm "$CDN/farm-2026-11-27-91-b/samurai.wasm"
-          g work/bash.wasm "$CDN/farm-2026-11-27-91/bash.wasm"
+          g work/samurai.wasm "$REL/farm-2026-11-27-91-b/samurai.wasm"
+          g work/bash.wasm "$REL/farm-2026-11-27-91/bash.wasm"
           g work/git.wasm "$REL/port-rig-1/git-2.45.3-w4.wasm"; g work/git-extras.tar.gz "$REL/port-rig-1/git-extras.tar.gz"
-          g work/git-core.tar.gz "$PKG/git-core.tar.gz"; cp /etc/ssl/certs/ca-certificates.crt work/
-          g work/cython.mod.tar.gz "$CDN/farm-2026-11-30-130/cython.mod.tar.gz"
+          g work/git-core.tar.gz "$(node farm/cdn/os-files.mjs --url git-core.tar.gz)"; cp /etc/ssl/certs/ca-certificates.crt work/
+          g work/cython.mod.tar.gz "$REL/farm-2026-11-30-130/cython.mod.tar.gz"
           P="${{ github.event.inputs.pkg || 'coolprop' }}"
           python -c "import json,sys,urllib.request as u; j=json.load(u.urlopen('https://pypi.org/pypi/$P/json')); s=[x for x in j['urls'] if x['packagetype']=='sdist'][0]; u.urlretrieve(s['url'], 'work/sdist/'+s['filename']); print(s['filename'])"
           REQ=$(python -c "import tarfile,tomllib,glob; t=tarfile.open(glob.glob('work/sdist/*')[0]); m=min((x for x in t.getmembers() if x.name.endswith('/pyproject.toml')), key=lambda x: len(x.name)); print(' '.join(r for r in tomllib.loads(t.extractfile(m).read().decode())['build-system']['requires'] if not r.lower().startswith(('cmake','ninja','cython'))))")

@@ -154,16 +154,14 @@
   <div id="pkglist"></div>
 </div></div>
 
-<!-- The boot library every walios host runs: same CPython, same package bundles, same env.
-     Source of truth: kernel/walios-backend.js (browser/ keeps the site's copy). -->
+<!-- The walios boot library, the same file every host loads (kernel/walios-backend.js). -->
 <script>
-// Site build: OS images and bundles come from the public package release (GitHub Releases
-// behind a Cloudflare Worker), never from this static host.
+// Packages come from the walios package server, Dropbox (the library's OS_FILES and farm index).
 self.WALIOS_SW = new URL('../coi-sw.js', document.baseURI).href;
-self.WALIOS_PKG_BASE = "https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-03/";
+self.WALIOS_FARM_INDEX = new URL('../kernel/farm-index/', document.baseURI).href;
 self.WALIOS_NODE_BASE = new URL('../kernel/walios-node-poc/', document.baseURI).pathname;
 </script>
-<script src="walios-backend.js?v=img38-names"></script>
+<script src="../kernel/walios-backend.js?v=os1"></script>
 <script src="../kernel/xterm.js"></script>
 <script src="../kernel/xterm-addon-fit.js"></script>
 <!-- Cross-origin isolation shim. The worker-per-process engine needs SharedArrayBuffer,
@@ -287,7 +285,7 @@ function boot() {
   // The shared package index (repo + pkgcache + catalog, WB.pkgIndex): backs the frame
   // channel's 'pkg' op so `apk add` works in this shell too, and seeds `apk` + its TSV
   // into the guest below. The manifest merge further down stays as it was.
-  const pkgIdx = WB.pkgIndex('./', MANIFEST);
+  const pkgIdx = WB.pkgIndex('../kernel/', MANIFEST);
   const chan = WB.hostChannel({
     worker,
     onScreen: (t) => term.write(buildWatch ? consumeBuildSentinels(t) : t),
@@ -316,7 +314,7 @@ function boot() {
   window.__cachedPkgs = new Set();
   const markCached = pkgIdx.then((idx) => { for (const [n, e] of Object.entries(idx.pk)) if (e.src === 'pkgcache') window.__cachedPkgs.add(n); }).catch(() => {});
   Promise.all([seed('xzminidec.c', '/usr/lib/xzminidec.c'), markCached])
-    .then(() => WB.runMessage({ kind: 'terminal', base: './', fallback: false, busybox: BB, pkgs: pkgIdx, manifest: MANIFEST,
+    .then(() => WB.runMessage({ kind: 'terminal', base: '../kernel/', busybox: BB, pkgs: pkgIdx, manifest: MANIFEST,
       blobs, argv: ['busybox', 'ash', '-i'], pty: true, cols: term.cols, rows: term.rows }))
     .then((msg) => {
       // The CA bundle is security-critical and fetched best-effort: if /walios/cacert.pem

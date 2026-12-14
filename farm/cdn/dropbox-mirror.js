@@ -1,22 +1,24 @@
 // farm/cdn/dropbox-mirror.js -- mirror a farm index onto Dropbox public links.
 //
-//   DBX_CRED=<cred.json> node farm/cdn/dropbox-mirror.js <farm index.json url> <out-dir>
+//   DBX_CRED=<cred.json> node farm/cdn/dropbox-mirror.js \
+//     https://github.com/eze-paz/walios/releases/download/<farm tag>/index.json <out-dir>
 //   cp <out-dir>/index.json kernel/farm-index/<tag>.json     (served as /walios/farm-index/<tag>.json;
 //                                                             then FARM_INDEX in
 //                                                             kernel/walios-backend.js)
 //
-// Why: the CDN worker (worker.js here) is unreachable from Spanish ISPs while Cloudflare IPs are
-// blocked, and an unreachable index stalled every cold walios boot. The host now serves the
-// index itself (next to the kernel); packages come from public links in the gasn2 Dropbox
-// (/walios-pkgs/<tag>/<file>), with the CDN as the fallback (wali-worker fetchArt, artFallback).
+// Dropbox is the walios package server (CLAUDE.md). The farm's GitHub Release is only where a
+// farm run leaves its build; this copies it, server-side, to public links in the gasn2 Dropbox
+// (/walios-pkgs/<tag>/<file>). No index entry points anywhere else, and there is no fallback
+// host. The host serves the index itself, next to the kernel.
 // Credential: { app_key, refresh_token } of the Dropbox app "walios-pkgs" (scopes files.content.write
 // + sharing.write), kept outside this repo; DBX_CRED is required.
 // Run it where a long job may run (~15 min for a full index, 2 GB), e.g. a PC with a copy of the
 // credential.
-// Resumable: <out-dir>/map.json { cdn url: dropbox url } is saved as it goes.
+// Resumable: <out-dir>/map.json { release url: dropbox url } is saved as it goes.
 // Output index: every `file` = the Dropbox url on dl.dropboxusercontent.com (the one Dropbox host
 // that answers CORS) + &v=<sha8> (wali-worker Cache-Stores ?v= urls; Dropbox itself sends
-// max-age=60), `alt` = the CDN url. Downloads are checked against the index's sha256.
+// max-age=60). Downloads are checked against the index's sha256. A file that could not be
+// mirrored fails the run: the index is written only when every file is on Dropbox.
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const CRED = process.env.DBX_CRED;
@@ -87,18 +89,18 @@ const EXTRA = { rclone: { file: '../go-walios-16/rclone.wasm', ver: '1.76.0-sp1'
   if (m && +m[1] < 16) idx.packages.rclone = Object.assign({}, rc, EXTRA.rclone);
   const mapF = path.join(OUT, 'map.json');
   const map = fs.existsSync(mapF) ? JSON.parse(fs.readFileSync(mapF, 'utf8')) : {};
-  const todo = new Map();                                   // cdn url -> { size, sha256 }
+  const todo = new Map();                                   // release url -> { size, sha256 }
   for (const e of Object.values(idx.packages)) if (e.file) todo.set(new URL(e.file, IDX).href, e);
   const list = [...todo.keys()].filter((u) => !map[u]).sort((a, b) => todo.get(a).size - todo.get(b).size);
   const total = todo.size; let done = total - list.length, bytes = 0, fails = 0; const t0 = Date.now();
   console.log(`files ${total}, to do ${list.length}`);
   const tmp = path.join(OUT, 'tmp'); fs.mkdirSync(tmp, { recursive: true });
   async function one(u) {
-    const rel = new URL(u).pathname.replace(/^\/+/, '');      // farm-2026-11-27-91/x.wasm
+    const rel = new URL(u).pathname.split('/').slice(-2).join('/');   // .../download/farm-2026-11-27-91/x.wasm -> farm-2026-11-27-91/x.wasm
     const local = path.join(tmp, rel.replace(/\//g, '__'));
     for (let i = 0; i < 3; i++) {
       try {
-        const r = await fetch(u); if (!r.ok) throw new Error('cdn ' + r.status);
+        const r = await fetch(u); if (!r.ok) throw new Error('release ' + r.status);
         const buf = Buffer.from(await r.arrayBuffer());
         const want = todo.get(u).sha256;
         if (want && crypto.createHash('sha256').update(buf).digest('hex') !== want) throw new Error('sha256 mismatch');
@@ -123,9 +125,10 @@ const EXTRA = { rclone: { file: '../go-walios-16/rclone.wasm', ver: '1.76.0-sp1'
   for (const e of Object.values(out.packages)) {
     if (!e.file) continue;
     const u = new URL(e.file, IDX).href;
-    if (!map[u]) { miss++; e.file = u; continue; }          // not mirrored: straight to the CDN
-    e.alt = u; e.file = map[u] + '&v=' + String(e.sha256 || 'x').slice(0, 8);
+    if (!map[u]) { miss++; console.log('NOT MIRRORED', u); continue; }
+    e.file = map[u] + '&v=' + String(e.sha256 || 'x').slice(0, 8);
   }
+  if (miss) { console.error(`FAIL: ${miss} file(s) not on Dropbox; no index written (re-run to resume)`); process.exit(1); }
   fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify(out));
   console.log(`DONE ${done}/${total} fails ${fails} unmirrored ${miss} ${(bytes / 1e6).toFixed(0)} MB ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 })().catch((e) => { console.error('FATAL', e.stack || e); process.exit(1); });

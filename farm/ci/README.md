@@ -58,5 +58,5 @@ Rerun those with `pkgs`.
 ## Consuming it
 
 Each release is a frozen snapshot, tagged `farm-YYYY-MM-DD-<run>`. `farm/cdn/dropbox-mirror.js`
-puts its files on the package server, Dropbox (`/walios-pkgs/<tag>/`). The Cloudflare Worker
-(`https://walios-pkgs.gasn2-04a.workers.dev/<tag>/<file>`) is only the fallback. `index.json` maps each package name to its file.
+copies its files to the package server, Dropbox (`/walios-pkgs/<tag>/`), the only place hosts
+fetch them from. `index.json` maps each package name to its file.

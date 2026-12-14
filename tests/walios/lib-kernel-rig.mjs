@@ -17,7 +17,7 @@
 //   terminate(id)            drop the kernel (as a host's reaper does)
 //   events(id)               kernel messages the rig did not consume (bridge-dead, stuck, ...)
 //
-// Package files (rclone is 67 MB) are fetched from the walios CDN once and kept in
+// Package files (rclone is 67 MB) are fetched from the farm's GitHub Releases once and kept in
 // cdnCache (default: the OS temp dir), so a soak does not re-download them.
 //
 // Env: KERNEL_DIR serves wali-worker.js / wali-proc-worker.js / opfs-worker.js /
@@ -38,7 +38,7 @@ export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 const WAL_DIRS = [path.join(repoRoot, 'kernel'), process.env.WALIOS_ASSETS, path.join(repoRoot, 'browser')].filter(Boolean).map((d) => path.resolve(d));
 const walFile = (name) => { for (const d of WAL_DIRS) { const f = path.join(d, name); if (fs.existsSync(f) && !fs.statSync(f).isDirectory()) return f; } return null; };
 const served = (f) => [repoRoot, ...WAL_DIRS].some((d) => f.startsWith(d));
-const CDN = 'https://walios-pkgs.gasn2-04a.workers.dev/';
+const CDN = 'https://github.com/eze-paz/walios/releases/download/';   // the farm's GitHub Releases, downloaded node-side
 const DEFAULT_INDEX = CDN + 'farm-2026-11-30-92m-merge-x11e/index.json';
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.css': 'text/css',
   '.wasm': 'application/wasm', '.gz': 'application/gzip', '.pem': 'text/plain', '.py': 'text/x-python', '.svg': 'image/svg+xml' };

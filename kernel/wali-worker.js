@@ -261,13 +261,6 @@ function rmEntry(p) {
   files.delete(p); dirs.delete(p); dirMtimes.delete(p); dirOwners.delete(p); dirModes.delete(p); dirCtimes.delete(p); dirAtimes.delete(p); dirExact.delete(p);
   const d = dirs.get(parent); if (d) { d.delete(p.slice(p.lastIndexOf('/') + 1)); dirTouch(parent); }
 }
-// Package CDN fallback (walios-backend.js PKG_BASE). The run message maps each CDN url to
-// this server's own copy; a CDN error, non-2xx or no response headers within 8s fetches the
-// copy instead, and after one failure the CDN is skipped for the rest of this kernel's
-// life. Module keys stay the CDN urls either way. Hosts without the map (the public
-// site) fetch the url as-is.
-let artFallback = {};
-let artCdnDown = false;
 // Versioned assets (a url with ?v=, which the server marks immutable) are kept in Cache
 // Storage, not only the browser's HTTP cache. The Android app's WebView did not keep them:
 // one user's phone downloaded pylib.tar.gz (8.9MB) 47 times in a day (2026-11-07), every
@@ -286,7 +279,7 @@ async function fetchArt(url) {
       if (hit) return hit;
     }
   } catch (_) { c = null; }
-  const resp = await fetchArtNet(url);
+  const resp = await fetch(url);   // one host, the package server (Dropbox): no fallback
   if (c && resp && resp.status === 200) {
     try {
       const copy = resp.clone();
@@ -297,21 +290,6 @@ async function fetchArt(url) {
     } catch (_) {}
   }
   return resp;
-}
-async function fetchArtNet(url) {
-  const alt = artFallback[url];
-  if (!alt) return fetch(url);
-  if (!artCdnDown) {
-    const ac = new AbortController(), t = setTimeout(() => ac.abort(), 8000);
-    try {
-      const r = await fetch(url, { signal: ac.signal });
-      clearTimeout(t);
-      if (r.ok) return r;
-      post(`[host] package CDN: HTTP ${r.status} for ${url}; using this server's copy\n`, 2);
-    } catch (e) { clearTimeout(t); post(`[host] package CDN unreachable (${e.name === 'AbortError' ? 'timeout' : e.message || e}); using this server's copies\n`, 2); }
-    artCdnDown = true;
-  }
-  return fetch(alt);
 }
 async function loadTar(url, prefix, onPath) {
   const resp = await fetchArt(url);
@@ -11102,7 +11080,6 @@ self.onmessage = async (ev) => {
     // One engine: a worker per process, blocking on SharedArrayBuffer. A page that is not
     // cross-origin isolated (an Android app before 1.9.1, a WebView without the allowlist) has no SAB.
     if (typeof SharedArrayBuffer !== 'function') throw new Error('walios needs a cross-origin isolated page (SharedArrayBuffer); this page is not isolated, so walios cannot run here');
-    artFallback = m.artFallback || {};   // CDN url -> this server's copy (see fetchArt); before the first tar
     // Blob: tars are the saved-kernel snapshot (host IndexedDB handback, _waliosVmRestore).
     // A corrupt or evicted one (iOS evicts IndexedDB under memory pressure) must not throw
     // out of the boot path and fatally poison EVERY future run of the conversation before
