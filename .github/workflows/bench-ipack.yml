@@ -37,6 +37,7 @@ jobs:
       - name: Bench
         env:
           WALIOS_ASSETS: ${{ runner.temp }}/assets
+          RIG_SERVER_DIR: ${{ github.workspace }}/relay   # the WISP relay (walios's copy of sandpie-server's)
           REPO: ${{ runner.temp }}/srv/curl.git
           TRIALS: '6'
           OUT: bench-ipack.json
