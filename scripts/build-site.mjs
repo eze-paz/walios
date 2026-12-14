@@ -39,7 +39,7 @@ function sub(s, from, to, what) {
 }
 
 // ---- kernel files, verbatim (wali-worker.js gets one rewrite) ----
-for (const f of ['wali-proc-worker.js', 'opfs-worker.js', 'wisp-worker.js', 'xterm.js', 'xterm.css', 'xterm-addon-fit.js', 'selftest.html'])
+for (const f of ['wali-proc-worker.js', 'opfs-worker.js', 'wisp-worker.js', 'selftest.html'])
   fs.copyFileSync(path.join(K, f), path.join(B, f));
 // kernel/ may already carry the site form (abb60dd synced it back from browser/): keep it then.
 const SITE_NODE_URL = "const NODE_WORKER_URL = new URL('walios-node-poc/node-proc-worker.js', self.location.href).href;   // site build: next to this worker";
@@ -66,15 +66,14 @@ wb = sub(wb, "node: '/walios/walios-node-poc/node-stub.wasm',", "node: (g.WALIOS
 wb = sub(wb, "const OSSH = 'openssh/',", "const OSSH = 'openssh.',", 'backend openssh prefix');
 write(path.join(B, 'walios-backend.js'), wb);
 write(path.join(B, 'walios-sitecustomize.py'), show('modules/walios-sitecustomize.py'));
-const NODE = path.join(B, 'walios-node-poc');
-fs.rmSync(NODE, { recursive: true, force: true });
-for (const f of ['node-proc-worker.js', 'poc-bundle.js', 'node-lib.json.gz', 'constants.json', 'node-options.json',
-                 'node-stub.wasm', 'crypto.wasm', 'zlib.wasm', 'http2.wasm'])
-  fs.copyFileSync(path.join(K, 'walios-node-poc', f), path.join(NODE, f));
+// node (walios-node-poc/) and xterm load from ../kernel/ (no copies under browser/).
+fs.rmSync(path.join(B, 'walios-node-poc'), { recursive: true, force: true });
 
 // ---- terminal.html: production page + the static-host patches ----
 const wbV = (wb.match(/WORKER_V = '([^']+)'/) || [])[1];
 let t = read(path.join(K, 'terminal.html'));
+for (const x of ['href="xterm.css"', 'src="xterm.js"', 'src="xterm-addon-fit.js"'])
+  t = sub(t, x, x.replace('"', '"../kernel/'), 'xterm path ' + x);
 t = sub(t, '<span class="ver">native wasm</span>', '<span class="ver" id="ver">native wasm</span>', 'ver id');
 t = sub(t, /(\n    <button id="pkgbtn">)/,
   '\n    <a id="ghlink" href="https://github.com/eze-paz/walios" title="source, README, how it works" style="margin-left:8px;font:500 11px/1 var(--mono);color:var(--dim);text-decoration:none;border:1px solid var(--line);border-radius:9px;padding:9px 10px">GitHub ↗</a>$1',
@@ -84,10 +83,10 @@ t = sub(t, /<script src="\/modules\/walios-backend\.js\?v=\d+"><\/script>[\s\S]*
 // Site build: OS images and bundles come from the public package release (GitHub Releases
 // behind a Cloudflare Worker), never from this static host or from sandpie's server.
 self.WALIOS_PKG_BASE = ${JSON.stringify(args['pkg-base'])};
-self.WALIOS_NODE_BASE = new URL('walios-node-poc/', document.baseURI).pathname;
+self.WALIOS_NODE_BASE = new URL('../kernel/walios-node-poc/', document.baseURI).pathname;
 </script>
 <script src="walios-backend.js?v=${wbV}"></script>`, 'backend + dropbox scripts');
-t = sub(t, '<script src="xterm-addon-fit.js"></script>\n<script>', `<script src="xterm-addon-fit.js"></script>
+t = sub(t, '<script src="../kernel/xterm-addon-fit.js"></script>\n<script>', `<script src="../kernel/xterm-addon-fit.js"></script>
 <!-- Cross-origin isolation shim. The worker-per-process engine needs SharedArrayBuffer,
      which browsers only expose on a cross-origin-isolated page. A static host (GitHub
      Pages) sends no COOP/COEP headers, so register a service worker that adds them and

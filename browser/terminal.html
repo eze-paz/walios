@@ -2,7 +2,7 @@
 <meta charset="utf-8">
 <title>walios — terminal</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="xterm.css">
+<link rel="stylesheet" href="../kernel/xterm.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
@@ -159,11 +159,11 @@
 // Site build: OS images and bundles come from the public package release (GitHub Releases
 // behind a Cloudflare Worker), never from this static host or from sandpie's server.
 self.WALIOS_PKG_BASE = "https://walios-pkgs.gasn2-04a.workers.dev/pkgs-2026-12-03/";
-self.WALIOS_NODE_BASE = new URL('walios-node-poc/', document.baseURI).pathname;
+self.WALIOS_NODE_BASE = new URL('../kernel/walios-node-poc/', document.baseURI).pathname;
 </script>
 <script src="walios-backend.js?v=img37-nosnap"></script>
-<script src="xterm.js"></script>
-<script src="xterm-addon-fit.js"></script>
+<script src="../kernel/xterm.js"></script>
+<script src="../kernel/xterm-addon-fit.js"></script>
 <!-- Cross-origin isolation shim (coi-register.js: registers /walios/coi-sw.js, reloads once).
      ?noisolation skips it. -->
 <script src="coi-register.js?v=1"></script>
