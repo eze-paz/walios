@@ -205,15 +205,16 @@ function dirSetMode(p, bits) {
   dirModes.set(p, bits & 0o7777);
   if (inOpfs(p) && p !== opfsMount) { const br = initOpfs(); if (br) { try { const pb = te.encode(opfsRel(p)); br.call(OFS.SETMODE, pb.length, bits & 0o7777, 0, pb); } catch (_) {} } }
 }
-const envFileCache = { key: null, out: null };   // envBytes
+const envFileCache = { key: null, out: null, arr: null };   // envBytes
 // The environment as NUL-terminated entries, encoded once per distinct environment.
 function envBytes(env) {
+  if (envFileCache.arr === env) return envFileCache.out;   // the same array as last time (rEnvArray)
   const key = env.join('\0');
   if (envFileCache.key === key) return envFileCache.out;
   const parts = env.map((e) => benc(e));
   const out = new Uint8Array(parts.reduce((n, b) => n + b.length + 1, 0));
   let o = 0; for (const b of parts) { out.set(b, o); o += b.length + 1; }   // each entry NUL-terminated
-  envFileCache.key = key; envFileCache.out = out;
+  envFileCache.key = key; envFileCache.out = out; envFileCache.arr = env;
   return out;
 }
 function addFile(p, data, mode = 0o100644) {
@@ -6825,6 +6826,27 @@ class Process {
   // cmsghdr header to 16; ILP32 has neither pad.
   get msgCtl() { return this.lp64 ? { ctl: 32, ctllen: 40, flags: 48, hdr: 16 } : this.ilp32 ? { ctl: 16, ctllen: 20, flags: 24, hdr: 12 } : { ctl: 20, ctllen: 24, flags: 32, hdr: 16 }; }
   rPtrArray(p) { const out = []; for (;;) { const q = this.rP(p); if (!q) break; out.push(this.cstrB(q)); p += this.P; } return out; }
+  // An envp: a shell passes the same environment to every command it starts, and decoding it
+  // string by string was ~0.04 ms of each posix_spawn (2026-12-14). Entries whose bytes match
+  // the last call's are reused; all of them matching returns the very same array (envBytes
+  // then skips its key too).
+  rEnvArray(p) {
+    this.refresh(); const u = this.u8, n = u.length;
+    const C = this._envC || (this._envC = { raw: [], strs: [], arr: null });
+    const out = []; let same = true;
+    for (let i = 0; ; i++, p += this.P) {
+      const q = this.rP(p) >>> 0; if (!q) break;
+      let e = q; while (e < n && u[e] !== 0) e++;
+      const r = C.raw[i];
+      let eq = r !== undefined && r.length === e - q;
+      if (eq) for (let k = 0, L = r.length; k < L; k++) if (r[k] !== u[q + k]) { eq = false; break; }
+      if (eq) out.push(C.strs[i]);
+      else { const b = u.slice(q, e); C.raw[i] = b; C.strs[i] = bdec(b); out.push(C.strs[i]); same = false; }
+    }
+    if (same && C.arr && C.arr.length === out.length) return C.arr;
+    C.raw.length = out.length; C.strs.length = out.length; C.arr = out;
+    return out;
+  }
   // A syscall's path, with symlinks in its PARENT components resolved (the last one is left for
   // the caller: open/stat follow it, lstat/unlink/rename/mkdir do not) -- what Linux does for
   // every path argument. mkdir/unlink/rmdir/rename took the path literally, so `mkdir
@@ -10002,7 +10024,7 @@ class Process {
         let path = '', av = [], ev = null; const spec = [];
         try {
           path = this.cstr(a0); av = this.rPtrArray(a1);
-          ev = a2 ? this.rPtrArray(a2) : null;
+          ev = a2 ? this.rEnvArray(a2) : null;
           for (let k = 0; k < (a4 & 0xffff); k++) spec.push([this.r32(a3 + k * 8), this.r32(a3 + k * 8 + 4)]);
         } catch (_) { reply(BigInt(-E.INVAL)); continue; }
         const target = await resolveExec(path, av, this.cwd.p, this.modKey, 0);
@@ -10046,7 +10068,7 @@ class Process {
         const a0 = Number(i64[KCTL.ARGS >> 3]), a1 = Number(i64[(KCTL.ARGS >> 3) + 1]), a2 = Number(i64[(KCTL.ARGS >> 3) + 2]);
         this.curTid = tid;
         let path = '', av = [], ev = [];
-        try { path = this.cstr(a0); av = this.rPtrArray(a1); ev = a2 ? this.rPtrArray(a2) : []; } catch (_) {}
+        try { path = this.cstr(a0); av = this.rPtrArray(a1); ev = a2 ? this.rEnvArray(a2) : []; } catch (_) {}
         if (STRACE) stracePost(`[strace ${this.pid}${this.inChild() ? '>' + this.childStack[this.childStack.length - 1].pid : ''}] execve(${JSON.stringify(path)}) ...\n`, 2);
         const target = await resolveExec(path, av, this.cwd.p, this.modKey, 0);
         // The await above let other threads' syscalls run, and they move curTid -- which is
