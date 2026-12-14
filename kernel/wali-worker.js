@@ -3291,7 +3291,7 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('wali-proc-worker.js?v=pw3');
+      const w = new Worker('wali-proc-worker.js?v=pw4');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
@@ -3475,8 +3475,14 @@ function preReincarnate(modKey, e) {
   let settle; const ready = new Promise((res) => { settle = res; });
   Object.assign(e, { ctl, bulk, ready, settle: (m) => settle(m), names: PM.names });
   e.w.onmessage = (ev) => { if (ev.data && ev.data.t === 'ready') settle(ev.data); };
+  // The reset to the pristine image (restorePages) on the worker's own thread, now, while it
+  // idles in the pool -- not on the kernel thread on the next process's critical path (it was
+  // ~0.16 ms of every exec, 2026-12-14). Needs the image in shared memory (takePristine).
+  const snap = pristineSnap.get(modKey);
+  const restore = (L && snap && snap.buffer instanceof SharedArrayBuffer)
+    ? { snap: snap.buffer, len: snap.length, lo: L.spTop > 0 ? Math.floor(L.spTop / PAGE) * PAGE : 0, runs: L.snapRuns, hw: L.snapHW } : null;
   e.w.postMessage({ t: 'reincarnate', ctl, names: PM.names, sigs: PM.sigv, bulk, globals: pristineGlobals.get(modKey) || {},
-                    clearBelow: (L && L.spTop > 0) ? Math.floor(L.spTop / PAGE) * PAGE : 0, park: true });
+                    clearBelow: (L && L.spTop > 0) ? Math.floor(L.spTop / PAGE) * PAGE : 0, park: true, restore });
 }
 // Start a parked worker (see preReincarnate; proc worker parkForGo): params in ARGS, then the state.
 const KPARK_RUN = 9, KPARK_REWIND = 10, KPARK_BYE = 11;
@@ -4462,7 +4468,9 @@ function takePristine(modKey, buf, g) {
   if (stackFirst) for (let a = lo - 16 * PAGE; a < lo; a += PAGE) if (nz(a)) { stackFirst = false; break; }
   if (!stackFirst) lo = 0;
   let snap;
-  try { snap = new Uint8Array(new WebAssembly.Memory({ initial: Math.ceil(len / PAGE) }).buffer, 0, len); } catch (_) { return src.slice(); }
+  // shared, so a pooled worker can reset its own memory from it (preReincarnate: restore)
+  try { const np = Math.ceil(len / PAGE); snap = new Uint8Array(new WebAssembly.Memory({ initial: np, maximum: np, shared: true }).buffer, 0, len); }
+  catch (_) { try { snap = new Uint8Array(new WebAssembly.Memory({ initial: Math.ceil(len / PAGE) }).buffer, 0, len); } catch (_) { return src.slice(); } }
   const runs = []; let hw = 0;
   for (let a = lo; a < len; a += PAGE) { if (!nz(a)) continue; const e = Math.min(a + PAGE, len); snap.set(src.subarray(a, e), a); hw = e;
     if (runs.length && runs[runs.length - 1][1] === a) runs[runs.length - 1][1] = e; else runs.push([a, e]); }
@@ -9439,7 +9447,7 @@ class Process {
     this._bulk = bulk;
     const pre = !!(recw && recw.ctl && recw.names === plan.names);   // reset ahead by preReincarnate
     const ctl = spare ? spare.ctl : pre ? recw.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw3');
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw4');
     this.procWorker = w;
     // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
     // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
@@ -9574,7 +9582,7 @@ class Process {
     if (r.globals && !pristineGlobals.has(this.modKey)) pristineGlobals.set(this.modKey, r.globals);
     if (!pristineSnap.has(this.modKey)) {
       try { pristineSnap.set(this.modKey, takePristine(this.modKey, this.memory.buffer, r.globals || pristineGlobals.get(this.modKey))); } catch (_) {}
-    } else if (recw && !(opts && opts.forkFrom)) {
+    } else if (recw && !(opts && opts.forkFrom) && !r.restored) {
       // Reincarnated worker: wipe the previous life's memory back to the pristine image.
       try { const u8 = new Uint8Array(this.memory.buffer), snap = pristineSnap.get(this.modKey);
         const L = layoutOf(this.modKey);
@@ -9651,7 +9659,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw3');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw4');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);

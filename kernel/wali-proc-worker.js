@@ -712,7 +712,9 @@ self.onmessage = async (ev) => {
     // The previous life's stack below the initial stack pointer: zero its dirty pages so the next
     // process never sees another one's data. Here, on this worker's own thread, not the kernel's.
     if (m.clearBelow > 0) clearBelow(inst.exports.memory || gMemory, m.clearBelow);
-    self.postMessage({ t: 'ready', ok: true, memory: inst.exports.memory });
+    let restored = false;
+    if (m.restore) { try { restoreFromImage(inst.exports.memory || gMemory, m.restore); restored = true; } catch (_) {} }
+    self.postMessage({ t: 'ready', ok: true, memory: inst.exports.memory, restored });
     if (m.park) parkForGo();
     return;
   }
@@ -733,6 +735,26 @@ self.onmessage = async (ev) => {
     if (m.mode === 'thread') driveThread(m.entry || 'wasi_thread_start', m.tid, m.startArg); else drive(); }
 
 };
+
+// The kernel's restorePages, here: copy the pristine image's non-zero runs, clear the pages the
+// previous life left non-zero elsewhere, nothing below the initial stack pointer (clearBelow).
+function restoreFromImage(memory, R) {
+  const PAGE = 65536, u8 = new Uint8Array(memory.buffer), snap = new Uint8Array(R.snap, 0, R.len);
+  const d32 = new Int32Array(memory.buffer, 0, u8.length >>> 2), W = PAGE >>> 2;
+  const pageNZ = (w0) => { const e = Math.min(w0 + W, d32.length); let i = w0;
+    for (const e8 = e - 7; i < e8; i += 8) if (d32[i] | d32[i + 1] | d32[i + 2] | d32[i + 3] | d32[i + 4] | d32[i + 5] | d32[i + 6] | d32[i + 7]) return true;
+    for (; i < e; i++) if (d32[i]) return true; return false; };
+  const lo = R.lo, runs = R.runs;
+  let dhw = u8.length;
+  for (let a = Math.floor((u8.length - 1) / PAGE) * PAGE; a >= lo; a -= PAGE) { if (pageNZ(a >>> 2)) break; dhw = a; }
+  let r = 0;
+  for (let a = lo; a < Math.max(dhw, R.hw); a += PAGE) {
+    while (r < runs.length && runs[r][1] <= a) r++;
+    if (r < runs.length && runs[r][0] <= a) continue;
+    if (a < dhw && pageNZ(a >>> 2)) u8.fill(0, a, Math.min(a + PAGE, u8.length));
+  }
+  for (const [x, y] of runs) if (y > lo) { const f = Math.max(x, lo); u8.set(snap.subarray(f, y), f); }
+}
 
 function parkForGo() {
   for (;;) {
