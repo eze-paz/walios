@@ -1,6 +1,6 @@
 // The walios boot library: builds a kernel run message (programs, OS image, CPython and its
 // bundles, env) and drives the guest->host channel. Source of truth: eze-paz/walios
-// kernel/walios-backend.js. kernel/terminal.html loads it with a <script> tag; a host that
+// kernel/walios-backend.js. demos/terminal.html loads it with a <script> tag; a host that
 // embeds walios ships a byte-identical copy, so every host runs the same CPython.
 //
 // Settings: settings.json at the walios root, every setting with its default and what it does.

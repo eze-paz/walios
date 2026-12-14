@@ -1,9 +1,0 @@
-{
- "packages": [
-  "git",
-  "tlswrap",
-  "curl",
-  "openssl",
-  "jq"
- ]
-}

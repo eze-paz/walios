@@ -19,7 +19,7 @@ and no server doing the work: every command is a wasm module, every syscall a JS
 > `apk add` for the package index. The page is static. Outbound networking (`git clone`,
 > `pip`, `npm`, `ssh`) needs a WISP relay of your own, see [Networking](#networking-wisp).
 >
-> **Try the desktop:** <https://eze-paz.github.io/walios/browser/desktop.html>. A full XFCE
+> **Try the desktop:** <https://eze-paz.github.io/walios/demos/desktop.html>. A full XFCE
 > desktop in the tab: terminal, text editor, PDF viewer, task manager and the NetSurf web
 > browser, all Linux programs compiled to wasm. The first start downloads about 195 MB and
 > takes a minute or two. Browsing the web from NetSurf needs a WISP relay too (`?wisp=`).
@@ -93,7 +93,7 @@ allows publishing the results.
 | **node** | node v22: node's own `lib/*.js` runs on the browser's V8 over walios syscalls, with crypto, zlib and TLS compiled to wasm. **2,324 of node v22's 3,856 `test/parallel` tests pass.** `npm-lite` installs packages from the npm registry. |
 | **C/C++** | clang 22 and wasm-ld in the tab (one 75 MB module). `./configure && make` works for autotools packages, and `build-pkg <aport>` builds an Alpine APKBUILD in the tab. |
 | **Go** | A `GOOS=linux GOARCH=wasm` port that targets WALI (`farm/go-walios/`): goroutines, files, DNS/TCP and Go's own TLS. rclone and other Go programs are in the package index. |
-| **X11** | Xvfb, jwm/twm, xterm, xeyes, Tk and a GTK 3 demo are in the index. The [desktop demo](https://eze-paz.github.io/walios/browser/desktop.html) runs XFCE and the NetSurf browser in the tab; on the shell page, `xshot` writes the display to a PNG. |
+| **X11** | Xvfb, jwm/twm, xterm, xeyes, Tk and a GTK 3 demo are in the index. The [desktop demo](https://eze-paz.github.io/walios/demos/desktop.html) runs XFCE and the NetSurf browser in the tab; on the shell page, `xshot` writes the display to a PNG. |
 | **Rust** | `rustc` (a 126 MB module) starts in the tab, but compiling aborts because the sysroot has no Rust standard library for the target yet. This is the area that most needs help. |
 
 ## How it compares
@@ -179,7 +179,7 @@ immutable. CI downloads every file from both mirrors and checks they match. See
 | path | what |
 |---|---|
 | `kernel/` | the kernel and terminal as production serves them: `wali-worker.js` (syscalls, VFS, process table, ptys, dlopen, mounts), `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`, `bin/`; `wasm/`: the hand-written wasm helpers embedded in the workers (`node kernel/wasm/build.mjs` prints them) |
-| `index.html`, `browser/` | the public site (GitHub Pages), edited by hand. Its pages load the kernel, xterm and node from `../kernel/`; `browser/walios-backend.js` is an older copy of the boot library with the static-host changes |
+| `demos/` | the web pages you open: the terminal, the XFCE desktop and the self-test (GitHub Pages serves them; `index.html` at the root sends you to the terminal). They load the kernel from `../kernel/` |
 | `bench/python/` | the Python CPU benchmark and its runners for native, walios, Pyodide, v86, container2wasm, TabLinux and WebVM |
 | `bench/image/`, `bench/kernel/`, `bench/mem-floor/`, `bench/mem-diet/`, `bench/root-image/`, `bench/ps-bench/` | one-off measurements: disk image, kernel A/B and OPFS I/O, RAM per piece of a tab, walios vs PowerShell |
 | `relay/` | the WISP relay (`node relay/wisp-standalone.mjs`) |
@@ -199,8 +199,8 @@ immutable. CI downloads every file from both mirrors and checks they match. See
 
 ```
 git clone https://github.com/eze-paz/walios
-cd walios/browser && python3 coi.py 8765      # static server with COOP/COEP headers
-# open http://127.0.0.1:8765/terminal.html
+cd walios && python3 demos/coi.py 8765        # static server with COOP/COEP headers
+# open http://127.0.0.1:8765/
 ```
 
 Any static server works if it sends `Cross-Origin-Opener-Policy: same-origin` and
@@ -215,7 +215,7 @@ The page has no network until you point it at a relay. Run one:
 cd relay && WISP_ENABLED=1 WISP_ALLOW_HOSTS='github.com,*.githubusercontent.com,pypi.org,files.pythonhosted.org,registry.npmjs.org' node wisp-standalone.mjs 6970
 ```
 
-Then open `terminal.html?wisp=ws://127.0.0.1:6970/wisp` once. The URL is remembered in
+Then open `demos/terminal.html?wisp=ws://127.0.0.1:6970/wisp` once. The URL is remembered in
 localStorage, and an empty `?wisp=` clears it.
 
 - **Allow-list.** The relay only reaches the hosts and ports you allow, and it can require
@@ -227,7 +227,7 @@ localStorage, and an empty `?wisp=` clears it.
 
 - `node tests/checks/site-smoke.mjs` boots the site headless and runs the commands at the top
   of this file. Pass `--url https://eze-paz.github.io/walios/` to test the live page.
-- `browser/selftest.html` runs scripted assertions against a fresh kernel (VFS, OPFS
+- `demos/selftest.html` runs scripted assertions against a fresh kernel (VFS, OPFS
   persistence, permissions as uid 1000, signals, pipes). It reports `pass=N fail=M` in the
   page title.
 

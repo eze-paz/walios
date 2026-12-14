@@ -1,4 +1,4 @@
-# Build trees and farm scratch (never the shipped runtime under browser/)
+# Build trees and farm scratch (binaries are on the package server, never in the repo)
 *.o
 *.a
 build/
@@ -9,6 +9,3 @@ overlay/
 log/
 node_modules/
 tests/build/
-# Too large for GitHub (100MB file cap); fetched out of band
-browser/rustc-threads.wasm
-browser/wali-rust-sysroot.tar.gz

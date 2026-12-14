@@ -34,8 +34,8 @@ import { fileURLToPath } from 'node:url';
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Where the page's files come from, in this repo:
 //   /walios/<f>                   kernel/ (the source), then WALIOS_ASSETS (files only the box serves,
-//                                 e.g. a copy of a host's /walios/), then browser/
-const WAL_DIRS = [path.join(repoRoot, 'kernel'), process.env.WALIOS_ASSETS, path.join(repoRoot, 'browser')].filter(Boolean).map((d) => path.resolve(d));
+//                                 e.g. a copy of a host's /walios/)
+const WAL_DIRS = [path.join(repoRoot, 'kernel'), process.env.WALIOS_ASSETS].filter(Boolean).map((d) => path.resolve(d));
 const walFile = (name) => { for (const d of WAL_DIRS) { const f = path.join(d, name); if (fs.existsSync(f) && !fs.statSync(f).isDirectory()) return f; } return null; };
 const served = (f) => [repoRoot, ...WAL_DIRS].some((d) => f.startsWith(d));
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.css': 'text/css',

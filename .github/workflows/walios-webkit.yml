@@ -1,6 +1,6 @@
 # The walios disk image on WebKit (Safari's engine -- every iPhone browser):
 # blob reads (contents on demand without shared handles), torn tails, crashes. Headless.
-# Kernel: this branch's kernel/; assets (busybox, rootfs): browser/; bin wrappers: kernel/bin.
+# Kernel: this branch's kernel/; assets (busybox, rootfs): the package server; bin wrappers: kernel/bin.
 name: walios-webkit
 # Linux runner: macOS runners are cancelled for this account; WebKit's file system code
 # (FileSystemFileHandle, the storage process) is shared with Safari.

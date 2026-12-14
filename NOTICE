@@ -1,6 +1,6 @@
 walios bundles or builds on third-party work. The source in this repository
 (kernel workers, pages, farm and host scripts, tests) is MIT, see LICENSE.
-The prebuilt binaries under browser/ are compiled from these projects and keep
+The prebuilt binaries on the package server are compiled from these projects and keep
 their own licenses:
 
 - WALI (WebAssembly Linux Interface) and wali-musl: MIT.
@@ -15,12 +15,11 @@ their own licenses:
 - OpenSSL 3.0: Apache-2.0 (inside wali-sysroot.tar.gz, ssh.wasm, pkgcache/*).
 - OpenSSH 9.9: BSD (ssh.wasm). git 2.45: GPL-2.0 (pkgcache/git*.wasm).
   curl: curl license. jq: MIT. oniguruma: BSD. GNU make, sed, grep, tar,
-  findutils, diffutils, m4, patch, cpio, gzip, bc, which: GPL (browser/pkgs/).
+  findutils, diffutils, m4, patch, cpio, gzip, bc, which: GPL (pkgs/).
 - Lua 5.4: MIT (lua.wasm). QuickJS-ng: MIT (qjs.wasm, qjsc.wasm).
 - numpy, pandas, matplotlib, Pillow, lxml, python-docx, openpyxl, reportlab and
   the other wheels in walios-*.tar.gz: their respective BSD/MIT/PSF licenses.
 - xterm.js: MIT. Mozilla CA bundle (cacert.pem): MPL-2.0.
-- xzminidec.c: public domain (from the XZ Embedded / xz-utils project).
 
 Source for GPL components is unmodified upstream; the build recipes are in
 farm/ and the tarball versions are recorded there.

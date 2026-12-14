@@ -2,7 +2,7 @@
 # frontend), static. netsurf-all bundles NetSurf's own libraries (libcss, libdom, hubbub...),
 # which are built here with the wali toolchain too. JavaScript on, through the Duktape
 # bindings -- but Duktape itself is replaced by duk-v8.c, which hands every duk_* call to
-# the walios process worker, so page scripts run on the browser's V8 (browser/duk-v8.js).
+# the walios process worker, so page scripts run on the browser's V8 (kernel/duk-v8.js).
 # The binding generator nsgenbind is a host tool, built first with the runner's gcc. Off: PDF export,
 # GResource and inline pixbufs (host glib-compile-resources / gdk-pixbuf-csource): the
 # resources are installed as files instead.
@@ -102,5 +102,5 @@ package() {
 
 sha512sums="
 f931687e08976ca336762587cc1ac75e45518be62b19d1d31aac3063b92b9666f8a022ff3a183e80c89404ba8ff33458b26521130e96943043085a42291ee283  netsurf-all-3.11.tar.gz
-c25556742cf73e40189cf5fb01da5a98f0ce8bde6b83f3a11f77bb62d00972226bca9eac15f04ed00287f5add68f4bbf03df2be371bce6058a218a96c4d8327d  duk-v8.c
+9ae11dbeeb09cb1b43646542a18b4fda30bf68e7ea7b3210865ffeebdc369a21e3ec0c276824e63bda495a1042406fb5ef4232bc55dab82f6487b14432375008  duk-v8.c
 "

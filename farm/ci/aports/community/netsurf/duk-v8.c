@@ -3,7 +3,7 @@
  *
  * Replaces content/handlers/javascript/duktape/duktape.c. Every duk_* call NetSurf makes
  * becomes an import from the wasm module "duk"; the walios process worker answers it with
- * browser/duk-v8.js, which keeps Duktape's value stacks as JS arrays and runs page scripts
+ * kernel/duk-v8.js, which keeps Duktape's value stacks as JS arrays and runs page scripts
  * on the worker's own V8. Only C-side work stays here: printf formatting, copying strings
  * into memory C can keep a pointer to, and the heap's memory-function table.
  *

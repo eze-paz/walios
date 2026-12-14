@@ -5,7 +5,6 @@ This directory is the walios kernel and everything a page needs to run it:
 - `wali-worker.js`, `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`: the kernel and its bridges
 - `walios-backend.js`, `walios-sitecustomize.py`, `walios-x11.js`: the boot library (run messages,
   CPython and its bundles, the guest->host channel, the X11 display client)
-- `terminal.html`, `selftest.html`: walios's own pages
 - `bin/`, `busybox.links`, `aports-catalog.json`
 
 A host serves the walios repo as it is (this folder, and `settings.json` and `package-index.json`
@@ -15,7 +14,7 @@ overrides any value of `../settings.json` with `self.WALIOS_CONFIG`, set before 
 
 ## Hosts
 
-- **The public site** (GitHub Pages): `index.html` + `browser/`, edited by hand (see the top-level
+- **The public site** (GitHub Pages): `index.html` + `demos/`, edited by hand (see the top-level
   README).
 - **An app that embeds walios** serves a checkout of this repo (the repo root: this folder,
   `settings.json`, `package-index.json`) next to its own pages and keeps byte-identical copies of

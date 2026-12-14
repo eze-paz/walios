@@ -9,7 +9,7 @@
 // separately as the time from page load to the first result line.
 //
 //   native   the runner's own CPython (reference)
-//   walios   this repo's site (index.html + browser/), OS images from the package CDN
+//   walios   this repo's site (index.html + demos/), OS images from the package CDN
 //   pyodide  Pyodide from jsDelivr (PYODIDE_VERSION)
 //   tablinux TabLinux, this project's own RISC-V JIT VM (its live page, TABLINUX_URL)
 //   v86      copy's open-source x86 emulator (wasm JIT), Alpine image built with python3 (V86_DIR)
