@@ -4,9 +4,6 @@
 # Results: release x86pilot-<run> (summary.txt, x86pilot.json) and the job summary.
 name: x86pilot
 on:
-  push:
-    branches: [x86-pilot]
-    paths: ['farm/x86pilot/**', '.github/workflows/x86pilot.yml']
   workflow_dispatch:
     inputs:
       blink: { description: 'blink.wasm release (an A/B runs this once per build)', required: false, default: '' }

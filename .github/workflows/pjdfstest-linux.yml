@@ -1,12 +1,9 @@
 # pjdfstest on real Linux (tmpfs, and libfuse passthrough over it): the reference walios'
 # results are compared with (farm/e2e/pjdfstest.mjs --linux). Published as release
 # pjdfstest-linux-N (linux-ram.txt, linux-fuse.txt, summary.txt).
-# Trigger: push of farm/fuse-walios/linux-ref.sh or this file on branch walios-fuse.
+# Trigger: run it by hand (workflow_dispatch).
 name: pjdfstest-linux
 on:
-  push:
-    branches: [walios-fuse]
-    paths: [farm/fuse-walios/linux-ref.sh, .github/workflows/pjdfstest-linux.yml]
   workflow_dispatch:
 permissions: { contents: write }
 concurrency: { group: pjdfstest-linux, cancel-in-progress: true }

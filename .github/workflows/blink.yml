@@ -3,9 +3,6 @@
 # runner (wasm through host/host.js) and publishes a blink-wali-<run> release.
 name: blink
 on:
-  push:
-    branches: [blink-x86_64, blink-translator]
-    paths: ['runtimes/blink/**', '.github/workflows/blink.yml']
   workflow_dispatch:
 
 permissions:
