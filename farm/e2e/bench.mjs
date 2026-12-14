@@ -4,7 +4,7 @@
 // quiet machine): a loaded desktop swings 2-5x between runs.
 //
 //   node farm/e2e/bench.mjs --rt <dir> --config name=<kernel dir>[@<python wasm>] [--config ...]
-//        [--rounds 5] [--only shell,py] [--out bench.json]
+//        [--rounds 5] [--only shell,py,node] [--native] [--out bench.json]
 //
 // --rt holds busybox.wasm busybox.links rootfs.tar.gz, and for python pylib.tar.gz (the stdlib)
 // and python_cxx.wasm (the default python of a configuration without @).
@@ -25,6 +25,8 @@ const CONFIGS = args('config').map((s) => {
   const m = /^([\w.-]+)=([^@]+)(?:@(.+))?$/.exec(s); if (!m) throw new Error('--config name=<kernel dir>[@<python wasm>]: ' + s);
   return { name: m[1], kernel: path.resolve(m[2]), py: m[3] ? path.resolve(m[3]) : path.join(RT, 'python_cxx.wasm') };
 });
+// --native: the same scripts on this machine itself (sh, python3, node), as a "native" column
+const NATIVE = argv.includes('--native');
 if (!CONFIGS.length) { console.error('no --config'); process.exit(2); }
 const LINKS = fs.readFileSync(path.join(RT, 'busybox.links'), 'utf8').split(/\s+/).filter((l) => l.startsWith('/'));
 
@@ -57,7 +59,7 @@ a=$(T); dd if=/dev/zero of=/dev/null bs=1 count=100000 2>/dev/null; b=$(T); echo
 mkfiles() { mkdir -p d && i=0; while [ $i -lt 300 ]; do echo $i > d/f$i; i=$((i+1)); done; }
 a=$(T); mkfiles; b=$(T); echo "B write300 $(echo "$a $b" | awk '{printf "%.3f", ($2-$1)*1000}')"
 t ls300 50 ls -l d >/dev/null
-t find 50 find /etc /usr -name '*.conf' >/dev/null
+t find 50 find /etc -name '*.conf' >/dev/null
 t sed 100 sed -n '$p' /etc/passwd >/dev/null
 rm -rf d
 `;
@@ -136,10 +138,19 @@ const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ headless: true, ...(process.env.BROWSER_EXE ? { executablePath: process.env.BROWSER_EXE } : {}) });
 
 const res = {};   // config -> name -> [ms...]
+const COLS = [...CONFIGS, ...(NATIVE ? [{ name: 'native' }] : [])];
 const scripts = [...(ONLY.has('shell') ? [['shell', SHELL]] : []), ...(ONLY.has('py') ? [['py', PY]] : []), ...(ONLY.has('node') ? [['node', NODE]] : [])];
 for (let r = 0; r < ROUNDS; r++) {
   // alternate the order each round, so neither configuration always runs first
   const order = r % 2 ? [...CONFIGS].reverse() : CONFIGS;
+  if (NATIVE) for (const [sname, script] of scripts) {
+    let out = '';   // (t() prints on stderr, hence the 2>&1 around the whole script)
+    try { out = execSync('{\n' + script + '\n} 2>&1', { shell: '/bin/sh', cwd: '/tmp', encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300000 }); }
+    catch (e) { out = String(e.stdout || '') + String(e.stderr || ''); }
+    let n = 0;
+    for (const l of out.split('\n')) { const m = /^B (\S+) ([\d.]+)$/.exec(l); if (m) { ((res.native ??= {})[m[1]] ??= []).push(+m[2]); n++; } }
+    console.log(`round ${r} native ${sname}: ${n} measurements`);
+  }
   for (const [sname, script] of scripts) for (const c of order) {
     const ctx = await browser.newContext(); const page = await ctx.newPage();
     await page.goto(`${base}/k/${c.name}/harness.html`);
@@ -155,7 +166,7 @@ const names = [...new Set(Object.values(res).flatMap((x) => Object.keys(x)))];
 const med = (a) => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
 const w = Math.max(...names.map((n) => n.length), 4);
 console.log('\nmin (median) per configuration, ms unless _us; ' + ROUNDS + ' rounds');
-console.log(''.padEnd(w) + CONFIGS.map((c) => c.name.padStart(22)).join(''));
-for (const n of names) console.log(n.padEnd(w) + CONFIGS.map((c) => { const a = res[c.name]?.[n]; return (a ? `${Math.min(...a).toFixed(3)} (${med(a).toFixed(3)})` : '-').padStart(22); }).join(''));
+console.log(''.padEnd(w) + COLS.map((c) => c.name.padStart(22)).join(''));
+for (const n of names) console.log(n.padEnd(w) + COLS.map((c) => { const a = res[c.name]?.[n]; return (a ? `${Math.min(...a).toFixed(3)} (${med(a).toFixed(3)})` : '-').padStart(22); }).join(''));
 fs.writeFileSync(OUT, JSON.stringify(res, null, 1));
 await browser.close(); server.close();

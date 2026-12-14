@@ -48,7 +48,7 @@ jobs:
           for t in 0 1; do for v in "" -o3; do git show "origin/py-tail-out:py-tail$t/python-tail$t$v.wasm" > "dl/py/tail$t$v.wasm" || rm -f "dl/py/tail$t$v.wasm"; done; done
           ls -la dl/rt dl/kbase dl/py; nproc; cat /proc/loadavg
       - name: kernel A/B
-        run: node farm/e2e/bench.mjs --rt dl/rt --config base=dl/kbase --config this=kernel --rounds ${{ github.event.inputs.rounds || '7' }} --out bench-kernel.json | tee bench-kernel.log
+        run: node farm/e2e/bench.mjs --rt dl/rt --config base=dl/kbase --config this=kernel --native --rounds ${{ github.event.inputs.rounds || '7' }} --out bench-kernel.json | tee bench-kernel.log
       - name: python builds
         if: always()
         run: |
