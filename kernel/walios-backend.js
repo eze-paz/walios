@@ -649,7 +649,8 @@
       // finds; 2,500 ms vs busybox grep's 25,550 ms on a 58 MB Dropbox folder already read ahead).
       // iconv: GNU libiconv's (Alpine names it gnu-iconv); busybox has no applet. It was a hand-built
       // iconv.c in the boot-time git-core.tar.gz (git's tests pipe through it, t7102).
-      const BOOT_FARM = { ripgrep: 'rg', 'gnu-libiconv': 'iconv' };
+      // jq: the farm's (with oniguruma regex); it was pkgcache/jq.wasm, a hand build of jq 1.7.1.
+      const BOOT_FARM = { ripgrep: 'rg', 'gnu-libiconv': 'iconv', jq: 'jq' };
       for (const [n, cmd] of Object.entries(BOOT_FARM)) { const e = pk[n]; if (e && e.src === 'farm' && e.kind === 'bin' && e.url && !manifest[cmd]) manifest[cmd] = e.url; }
       // /etc/apk/packages.tsv -- name, version, kind, size, description, status. What
       // `apk search/list/info` read in the guest; only `apk add` needs the host.
