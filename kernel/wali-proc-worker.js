@@ -298,11 +298,15 @@ function hostCallRaw(idx, args) {
     if (typeof a === 'number' && (a | 0) === a) { const j = (ARGS >> 2) + 2 * k; i32[j] = a; i32[j + 1] = a < 0 ? -1 : 0; }
     else i64[(ARGS >> 3) + k] = (typeof a === 'bigint') ? a : BigInt(Math.trunc(a));
   }
-  cpuPark();
+  // (one clock read for the CPU accounting and the spin's start, and the spin's last one for the
+  //  accounting's restart: three or four reads per call were ~10% of a dd bs=1 syscall)
+  let tc = performance.now();
+  if (f64) { const s0 = f64[CPU_SINCE]; if (s0 > 0) { f64[CPU_ACC] += T_ORIGIN + tc - s0; f64[CPU_SINCE] = 0; } }   // cpuPark
   Atomics.store(i32, 2, n);
   Atomics.store(i32, 1, idx);
   Atomics.store(i32, 0, ST_REQ);
   Atomics.notify(i32, 0);
+  let first = true;
   for (;;) {
     let st = Atomics.load(i32, 0);
     // Poll before sleeping. Most host calls are answered within a few microseconds, but
@@ -310,8 +314,9 @@ function hostCallRaw(idx, args) {
     // round trip sleeping at once, 3.1us polling first), and a program that flushes every
     // line -- busybox awk calls fflush after each print -- pays it per line. A call that
     // really blocks (read on an empty pipe, sleep) burns at most SPIN_MS, then sleeps.
-    if (st === ST_REQ) { const t0 = performance.now(); while ((st = Atomics.load(i32, 0)) === ST_REQ && performance.now() - t0 < SPIN_MS) {} }
+    if (st === ST_REQ) { const t0 = first ? tc : performance.now(); while ((st = Atomics.load(i32, 0)) === ST_REQ && (tc = performance.now()) - t0 < SPIN_MS) {} }
     if (st === ST_REPLY) break;
+    first = false;
     // The kernel answers DIE for exit/exit_group/__proc_exit: those calls must never
     // return to the guest, and the kernel can no longer unwind our stack for us.
     if (st === ST_DIE) throw (hopThrown = new ProcExit(Atomics.load(i32, 3) & 0xff));
@@ -352,7 +357,7 @@ function hostCallRaw(idx, args) {
   }
   const ret = i64[RET >> 3];
   Atomics.store(i32, 0, ST_IDLE);
-  cpuGo();
+  if (f64) f64[CPU_SINCE] = T_ORIGIN + (first ? tc : performance.now());   // cpuGo (the spin's last clock read, if it did not sleep)
   return ret;
 }
 
