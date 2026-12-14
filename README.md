@@ -176,24 +176,34 @@ immutable. CI downloads every file from both mirrors and checks they match. See
 
 ## Repository layout
 
+```
+demos/     the web pages you open: the terminal, the XFCE desktop, the self-test
+kernel/    everything that runs inside the browser tab
+build/     how every Linux program gets compiled to wasm
+tests/     tests and speed benchmarks
+network/   the server you run to give walios internet access (git, pip, npm, ssh)
+```
+
+At the root: `index.html` (sends you to the terminal demo), `coi-sw.js` (lets a static host
+run the kernel), `settings.json` (every setting a host can change) and `package-index.json`
+(every package and binary, with its links).
+
+One level down:
+
 | path | what |
 |---|---|
-| `kernel/` | the kernel and terminal as production serves them: `wali-worker.js` (syscalls, VFS, process table, ptys, dlopen, mounts), `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`, `bin/`; `wasm/`: the hand-written wasm helpers embedded in the workers (`node kernel/wasm/build.mjs` prints them) |
-| `demos/` | the web pages you open: the terminal, the XFCE desktop and the self-test (GitHub Pages serves them; `index.html` at the root sends you to the terminal). They load the kernel from `../kernel/` |
-| `tests/bench/python/` | the Python CPU benchmark and its runners for native, walios, Pyodide, v86, container2wasm, TabLinux and WebVM |
-| `tests/bench/image/`, `tests/bench/kernel/`, `tests/bench/mem-floor/`, `tests/bench/mem-diet/`, `tests/bench/root-image/`, `tests/bench/ps-bench/` | one-off measurements: disk image, kernel A/B and OPFS I/O, RAM per piece of a tab, walios vs PowerShell |
-| `network/` | the WISP relay (`node network/wisp-standalone.mjs`) |
-| `build/farm/` | the package farm: Alpine aports to WALI on GitHub Actions, one release per run |
-| `build/compiler/go/` | the Go port (patch on Go 1.27, syscall table generated from the WALI spec) |
-| `runtimes/` | build scripts for busybox, CPython, perl, lua, libffi and the ILP32 sysroot |
-| `build/compiler/libc/` | walios's changes to WALI's musl, built into every package's libc: `fork`/`execve`/`_Exit` and setjmp for wasm, the NUL-separated environment reader, the main thread's stack bounds |
-| `tests/host/` | a Node.js host for the same binaries (used by the native test suite) |
-| `tests/c/` | C regression tests run under the Node host (`tests/c/run.sh`): fs, pipes, pty, signals, epoll, shm, creds, ... |
-| `tests/e2e/` | browser end-to-end tests of the kernel and the OPFS bridge (headless Chromium; `node tests/e2e/<name>.mjs`) |
-| `tests/vfs/` | the VFS provider protocol and its conformance suite (`node tests/vfs/test-run.mjs`) |
-| `tests/lib/` | the rigs the e2e tests and benchmarks boot a kernel with (`lib-kernel-rig.mjs`, `_rig-img.mjs`) |
-| `tests/checks/` | repo checks: `check-pkg-server.mjs` (every push: packages come only from the mirrors) and `site-smoke.mjs` (boots the site headless, local or live with `--url`) |
-| `.github/workflows/` | the farm, the runtimes, the FUSE and pjdfstest suites |
+| `kernel/` | the kernel workers (`wali-worker.js`: syscalls, VFS, process table, ptys, mounts; `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`), the boot library a page loads (`walios-backend.js`), `bin/` (the scripts placed in the Linux image: `cc`, `pip`, `npm`...), `walios-node-poc/` (node on the page's own V8), `wasm/` (hand-written wasm helpers) |
+| `build/compiler/` | the compiler and libc: `toolchain.sh`, walios's changes to WALI's musl (`libc/`), the ILP32 sysroot, libffi, the Go port (`go/`), Fortran |
+| `build/programs/` | one folder per program built by its own script: busybox, CPython, perl, lua, git, openssh, jq, the root filesystem... |
+| `build/workarounds/` | every package that needs more than its name: recipe overrides (`aports/`), packaging rules (`pkg/`), per-package flag lists. The goal is for this folder to shrink |
+| `build/farm/` | the GitHub Actions jobs that build Alpine's packages and publish them (`cdn/`: the mirrors) |
+| `tests/c/` | C regression tests run under the Node host (`tests/c/run.sh`): fs, pipes, pty, signals, epoll, shm, creds... |
+| `tests/e2e/`, `tests/vfs/` | browser end-to-end tests of the kernel and the OPFS bridge; the VFS provider protocol and its conformance suite |
+| `tests/farm/` | every package a farm release built, run in the real kernel (headless Chromium); pjdfstest; the XFCE rig |
+| `tests/bench/` | benchmarks: `python/` (the CPU benchmark against Pyodide, v86, container2wasm, TabLinux, WebVM) and one-off measurements |
+| `tests/checks/` | repo checks run on every push: `check-layout.mjs`, `check-pkg-server.mjs`; and `site-smoke.mjs` (boots the site headless) |
+| `tests/host/`, `tests/lib/` | what tests run on: a Node.js host for the same binaries, and the rigs that boot a kernel in headless Chromium |
+| `tests/fuse/`, `tests/x86pilot/` | the FUSE examples and pjdfstest build; Alpine x86-64 programs under Blink |
 
 ## Run it locally
 
@@ -238,7 +248,7 @@ with the WALI toolchain.
 
 - **The farm** (`build/farm/`, `.github/workflows/farm.yml`) builds Alpine aports in parallel
   shards and publishes each run as a `farm-*` release with an `index.json`.
-- **Runtimes** (`runtimes/`) are busybox, CPython, perl, lua and libffi.
+- **Runtimes** (`build/programs/`) are busybox, CPython, perl, lua and libffi.
 - **clang.wasm** is [YoWASP](https://yowasp.org/)'s LLVM 22 build, converted to import a shared
   memory (threads need it). It is served from the package mirrors like the other OS images.
 

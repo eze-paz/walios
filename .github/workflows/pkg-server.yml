@@ -13,4 +13,5 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      - run: node tests/checks/check-layout.mjs
       - run: node tests/checks/check-pkg-server.mjs
