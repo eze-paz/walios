@@ -1,4 +1,8 @@
-# walios package CDN
+# walios fallback mirror (Cloudflare Worker)
+
+> **Not the package server.** walios packages live on Dropbox (see CLAUDE.md: `/walios-pkgs/<tag>/`,
+> uploaded by `dropbox-mirror.js`). What this page describes, GitHub Releases behind a Cloudflare
+> Worker, is only the fallback: the `alt` URL of each index entry.
 
 Public hosting for the walios OS images and Python package bundles, i.e. every `.wasm`
 and `.tar.gz` that `modules/walios-backend.js` names. Anyone's page can load them, not
