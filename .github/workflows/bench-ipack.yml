@@ -58,4 +58,4 @@ jobs:
         run: |
           [ -f bench-ipack.txt ] || echo "bench did not run" > bench-ipack.txt
           gh release create "bench-ipack-${{ github.run_number }}-${{ matrix.work }}" bench-ipack.txt $(ls bench-ipack.json 2>/dev/null) --prerelease \
-            --title "bench-ipack-${{ github.run_number }}-${{ matrix.work }}" --target "$GITHUB_SHA" --notes "kernel A/B: A = the previous commit's kernel, B / C = this commit's with KSPIN 0.2 / 1 ms"
+            --title "bench-ipack-${{ github.run_number }}-${{ matrix.work }}" --target "$GITHUB_SHA" --notes "kernel A/B: A = the previous commit's kernel, B / C = this kernel (poll only with a spare core) at KSPIN 0.2 / 1 ms"

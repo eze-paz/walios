@@ -3942,6 +3942,14 @@ function kOtherReq(ctl) {
   for (const r of cpuLive) if (r.ctl !== ctl && Atomics.load(r.i32, 0) === KCTL.REQ && !kServing.has(r.ctl)) return true;
   return false;
 }
+// Polling costs a core. Only poll when one is free: fewer guests computing right now (out of
+// a syscall) than the cores left after this thread. On a 4-core machine git index-pack
+// --threads=3 has 3 computing, and a polling kernel took a core from them (22.6 -> 29.6 s).
+function kSpareCore() {
+  let running = 0;
+  for (const r of cpuLive) { const st = Atomics.load(r.i32, 0); if (st !== KCTL.REQ && !kServing.has(r.ctl) && ++running >= PROC_CPUS - 1) return false; }
+  return true;
+}
 const BLOCKING = new Set(['read', 'readv', 'wait4', 'poll', 'ppoll', 'select', 'pselect6', 'epoll_wait', 'epoll_pwait', 'nanosleep', 'clock_nanosleep', 'execve', 'recvmsg', 'recvfrom', 'pause', 'sigsuspend', 'rt_sigsuspend', 'accept', 'accept4', 'futex', 'connect']);
 // fcntl/flock park only when they wait for a lock (F_SETLKW / F_OFD_SETLKW, flock without
 // LOCK_NB). Routing EVERY fcntl through sysAsync cost git ~10% (it calls F_GETFD/F_SETFD on
@@ -9999,7 +10007,8 @@ class Process {
       // behind it (index-pack --threads=3 and clone 20-25% slower with a 0.2 ms poll).
       if (justServed) {
         justServed = false;
-        const t0 = performance.now(); let s2, n = 0;
+        const t0 = performance.now(); let s2 = KCTL.IDLE, n = 0;
+        if (kSpareCore())
         while (((s2 = Atomics.load(i32, 0)) === KCTL.IDLE || s2 === KCTL.REPLY) && performance.now() - t0 < KSPIN_MS && ((++n & 15) || !kOtherReq(ctl))) {}
         if (s2 === KCTL.REQ || s2 === KCTL.DONE || s2 === KCTL.FORKED) continue;
       }
