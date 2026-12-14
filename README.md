@@ -193,7 +193,7 @@ immutable. CI downloads every file from both mirrors and checks they match. See
 | `tests/vfs/` | the VFS provider protocol and its conformance suite (`node tests/vfs/test-run.mjs`) |
 | `tests/lib/` | the rigs the e2e tests and benchmarks boot a kernel with (`lib-kernel-rig.mjs`, `_rig-img.mjs`) |
 | `tests/checks/` | repo checks: `check-pkg-server.mjs` (every push: packages come only from the mirrors) and `site-smoke.mjs` (boots the site headless, local or live with `--url`) |
-| `.github/workflows/` | the farm, the clang build, the FUSE and pjdfstest suites |
+| `.github/workflows/` | the farm, the runtimes, the FUSE and pjdfstest suites |
 
 ## Run it locally
 
@@ -239,8 +239,8 @@ with the WALI toolchain.
 - **The farm** (`farm/ci/`, `.github/workflows/farm.yml`) builds Alpine aports in parallel
   shards and publishes each run as a `farm-*` release with an `index.json`.
 - **Runtimes** (`runtimes/`) are busybox, CPython, perl, lua and libffi.
-- **clang.wasm** comes from `.github/workflows/build-wasm-clang.yml`, which runs on a
-  runner with swap because the final link needs more RAM than a laptop has.
+- **clang.wasm** is [YoWASP](https://yowasp.org/)'s LLVM 22 build, converted to import a shared
+  memory (threads need it). It is served from the package mirrors like the other OS images.
 
 Rule for package work, learned the hard way: when a package fails here, the OS or the
 toolchain is breaking the Linux contract. Fix the loader, the sysroot or the kernel, never
