@@ -7,7 +7,7 @@ name: bench-ipack
 on:
   push:
     branches: [git-fast]
-    paths: ['tests/walios/bench-ipack-ab.mjs', '.github/workflows/bench-ipack.yml']
+    paths: ['tests/walios/bench-ipack-ab.mjs', '.github/workflows/bench-ipack.yml', 'kernel/wali-worker.js']
   workflow_dispatch:
 permissions: { contents: write }
 jobs:
@@ -16,6 +16,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 2 }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Install Playwright + Chromium
@@ -32,8 +33,11 @@ jobs:
           du -sh "$RUNNER_TEMP/srv/curl.git/objects/pack"; nproc
       - name: Kernel variants
         run: |
+          # A = the kernel before this commit; B, C = this commit's kernel with a 0.2 / 1 ms poll
+          mkdir -p "$RUNNER_TEMP/k-A"; for f in wali-worker wali-proc-worker opfs-worker wisp-worker; do git show HEAD~1:kernel/$f.js > "$RUNNER_TEMP/k-A/$f.js"; done
           for v in 0.2 1.0; do d="$RUNNER_TEMP/k-$v"; mkdir -p "$d"; cp kernel/{wali-worker,wali-proc-worker,opfs-worker,wisp-worker}.js "$d/"
             sed -i "s#^const KSPIN_MS = 0.02;#const KSPIN_MS = $v;#" "$d/wali-worker.js"; grep -m1 '^const KSPIN_MS' "$d/wali-worker.js"; done
+          grep -c kOtherReq "$RUNNER_TEMP/k-A/wali-worker.js" "$RUNNER_TEMP/k-0.2/wali-worker.js" || true
       - name: Bench
         env:
           WALIOS_ASSETS: ${{ runner.temp }}/assets
@@ -42,11 +46,11 @@ jobs:
           TRIALS: '6'
           OUT: bench-ipack.json
         run: |
-          KERNELS="A=$PWD/kernel,B=$RUNNER_TEMP/k-0.2,C=$RUNNER_TEMP/k-1.0" node tests/walios/bench-ipack-ab.mjs 2>&1 | tee bench-ipack.txt
+          KERNELS="A=$RUNNER_TEMP/k-A,B=$RUNNER_TEMP/k-0.2,C=$RUNNER_TEMP/k-1.0" node tests/walios/bench-ipack-ab.mjs 2>&1 | tee bench-ipack.txt
       - name: Publish
         if: always()
         env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
         run: |
           [ -f bench-ipack.txt ] || echo "bench did not run" > bench-ipack.txt
           gh release create "bench-ipack-${{ github.run_number }}" bench-ipack.txt $(ls bench-ipack.json 2>/dev/null) --prerelease \
-            --title "bench-ipack-${{ github.run_number }}" --target "$GITHUB_SHA" --notes "kernel A/B: A = kernel/ (KSPIN 0.02 ms), B = 0.2 ms, C = 1 ms"
+            --title "bench-ipack-${{ github.run_number }}" --target "$GITHUB_SHA" --notes "kernel A/B: A = the previous commit's kernel, B / C = this commit's with KSPIN 0.2 / 1 ms"

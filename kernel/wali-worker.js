@@ -3933,6 +3933,15 @@ function compileGuest(key, bytes) {
 // engines; the other two -- and the SAB bridges that existed only to feed a parked
 // kernel -- are gone.)
 const KSPIN_MS = 0.02;   // _serve: poll this long for a process's next request before waitAsync (see there)
+// Control blocks whose request a serve loop is working on right now (a blocking futex or read
+// can keep one in REQ for seconds): kOtherReq does not count those as waiting.
+const kServing = new Set();
+// Another process or thread has a request no serve loop has picked up: the poll in _serveLoop
+// must stop and yield so that loop runs, or it would wait while the kernel spins for someone else.
+function kOtherReq(ctl) {
+  for (const r of cpuLive) if (r.ctl !== ctl && Atomics.load(r.i32, 0) === KCTL.REQ && !kServing.has(r.ctl)) return true;
+  return false;
+}
 const BLOCKING = new Set(['read', 'readv', 'wait4', 'poll', 'ppoll', 'select', 'pselect6', 'epoll_wait', 'epoll_pwait', 'nanosleep', 'clock_nanosleep', 'execve', 'recvmsg', 'recvfrom', 'pause', 'sigsuspend', 'rt_sigsuspend', 'accept', 'accept4', 'futex', 'connect']);
 // fcntl/flock park only when they wait for a lock (F_SETLKW / F_OFD_SETLKW, flock without
 // LOCK_NB). Routing EVERY fcntl through sysAsync cost git ~10% (it calls F_GETFD/F_SETFD on
@@ -9679,7 +9688,7 @@ class Process {
   // it reports DONE. Returns { code } or, when the main thread exec'd a new image,
   // { replaced: <exit code of the image that took over this pid> }.
   async _serve(w, ctl, plan, bulk, st, isMain, tid) {
-    const rec = { P: this, f64: new Float64Array(ctl) };
+    const rec = { P: this, f64: new Float64Array(ctl), i32: new Int32Array(ctl), ctl };
     cpuLive.add(rec);
     try { return await this._serveLoop(w, ctl, plan, bulk, st, isMain, tid); }
     finally { cpuLive.delete(rec); const c = cpuOfRec(rec); this.cpuMs = (this.cpuMs || 0) + c; cpuDoneMs += c; }
@@ -9978,17 +9987,20 @@ class Process {
         // and leave the parent's wait4 with nothing to reap.
         return { replaced: exitByte(code === null ? 127 : code) };
       }
-      if (state === KCTL.REQ) { await Promise.race([serveReq(), gone]); if (exited) break; justServed = true; continue; }
+      if (state === KCTL.REQ) { kServing.add(ctl); try { await Promise.race([serveReq(), gone]); } finally { kServing.delete(ctl); } if (exited) break; justServed = true; continue; }
       // Poll before parking. A guest busy with syscalls sends its next request a few
       // microseconds after our reply, but waitAsync only resumes this loop on a later turn
       // of the event loop: profiled under busybox awk (a flush per printed line), the guest
       // sat 90% in hostCall waiting while this thread was 74% idle. Only right after serving
       // a request, and only for KSPIN_MS, so a quiet process costs the other processes at
-      // most that once before we park as before.
+      // most that once before we park as before. The poll stops at once when another process
+      // or thread has a request waiting (kOtherReq): the kernel is one thread, so polling for
+      // this process while another waits made git's threads and child processes queue
+      // behind it (index-pack --threads=3 and clone 20-25% slower with a 0.2 ms poll).
       if (justServed) {
         justServed = false;
-        const t0 = performance.now(); let s2;
-        while (((s2 = Atomics.load(i32, 0)) === KCTL.IDLE || s2 === KCTL.REPLY) && performance.now() - t0 < KSPIN_MS) {}
+        const t0 = performance.now(); let s2, n = 0;
+        while (((s2 = Atomics.load(i32, 0)) === KCTL.IDLE || s2 === KCTL.REPLY) && performance.now() - t0 < KSPIN_MS && ((++n & 15) || !kOtherReq(ctl))) {}
         if (s2 === KCTL.REQ || s2 === KCTL.DONE || s2 === KCTL.FORKED) continue;
       }
       const q = Atomics.waitAsync(i32, 0, state);
