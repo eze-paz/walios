@@ -3320,7 +3320,11 @@ function takeSpare(modKey, readyOnly) {
 }
 function prepareSpare(modKey, plan) {
   poolUsed = Date.now();
-  if (!plan || NODE_STUB_RE.test(modKey)) return;
+  if (!plan) return;
+  // node: once a node process shared lib/ (nodeLibShared), one spare (SPARE_POOL: its 16 MB scratch
+  // memory is over 160 pages), already past init and compiling the builtins a boot needs
+  const isNode = NODE_STUB_RE.test(modKey);
+  if (isNode && !nodeLibShared) return;
   // near the learned ceiling a new spare would take the reserve kept for the next run (see forkRoom)
   if (memCeil && Date.now() - memCeilAt <= MEM_CEIL_MS && ((memCeilN && liveMemCount() + 1 + FORK_RESERVE_N > memCeilN) || liveProcBytes() + FORK_RESERVE > memCeil)) return;
   const mod = modCache.get(modKey);
@@ -3329,7 +3333,8 @@ function prepareSpare(modKey, plan) {
   if (lim && lim.initial > SPARE_MAX_PAGES) return;
   const list = spares.get(modKey) || [];
   spares.set(modKey, list);
-  const want = SPARE_POOL(lim);
+  // node: two -- back-to-back node starts took the one spare before it had warmed (2026-12-14)
+  const want = isNode ? (LOWMEM ? 0 : 2) : SPARE_POOL(lim);
   while (list.length < want) {
     try {
       const memory = lim ? (takeDeadMem(lim) || (deadWhy.newSpare++, new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true }))) : null;
@@ -3337,14 +3342,15 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('wali-proc-worker.js?v=pw10');
+      const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw10');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
       // The worker is silent after 'ready' until it is told to run, so buffering one message is enough.
       w.onmessage = (ev) => { if (ev.data && ev.data.t === 'ready') { sp.isReady = !!ev.data.ok; settle(ev.data); } };
       w.onerror = () => { settle({ ok: false, error: 'spare worker failed' }); const i = list.indexOf(sp); if (i >= 0) list.splice(i, 1); };
-      w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory });
+      w.postMessage(isNode ? { t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory, nodeLib: nodeLibShared, spare: true, nodeWarm: nodeWarmIds || undefined }
+                           : { t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory });
       list.push(sp);
     } catch (_) { return; }
   }
@@ -3770,12 +3776,15 @@ const modSharedMem = new Map(); // key -> {initial, maximum} for a shared env.me
 // env.memory, purely so _workerPlan() can derive names/sigs/memory the way it does
 // for any guest; the node worker never instantiates it. See walios-node-poc/.
 const NODE_STUB_RE = /node-stub\.wasm/;
-const NODE_WORKER_URL = new URL('walios-node-poc/node-proc-worker.js?v=nl2', self.location.href).href;
+const NODE_WORKER_URL = new URL('walios-node-poc/node-proc-worker.js?v=nl3', self.location.href).href;
 // node's lib/ (4.3 MB of sources): the first node worker fetches, inflates and parses
 // node-lib.json.gz and hands it back as one SharedArrayBuffer of UTF-8 sources + an index
 // ({t:'node-lib'}); every later node worker gets that in 'init' and decodes only the modules it
 // requires. Each node start fetched + parsed the whole bundle itself: 170-430 ms (2026-12-14).
 let nodeLibShared = null;
+// The builtin ids the last node boot compiled, in order ({t:'node-warm'}): a node spare compiles
+// them while it waits, so the next boot finds them ready (~50 ms of a cold worker's start).
+let nodeWarmIds = null;
 const nodeLibTake = (m) => { if (!nodeLibShared && m.sab instanceof SharedArrayBuffer && Array.isArray(m.index)) nodeLibShared = { sab: m.sab, index: m.index }; };   // site build: next to this worker
 const modSigs = new Map();      // key -> Map('module.name' -> {params, results, retI64}) for the process-worker proxy
 
@@ -9797,6 +9806,7 @@ class Process {
       if (m.t === 'trap') { st.trap = true; post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
       if (m.t === 'node-thread') { this.nodeThreadRoute(m, this.pid); return; }
       if (m.t === 'node-lib') { nodeLibTake(m); return; }
+      if (m.t === 'node-warm') { if (Array.isArray(m.ids)) nodeWarmIds = m.ids; return; }
       if (m.t === 'exit') { st.exit = m.code; st.dl = m.dl; st.exitSelf = true; if (st.onExit) st.onExit(); }   // the guest itself said it is done: its worker is idle
     };
     if (NODE_STUB_RE.test(this.modKey)) this._nodeMain = w;

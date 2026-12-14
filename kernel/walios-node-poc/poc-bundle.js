@@ -5970,7 +5970,10 @@ function boot(libDir, opts = {}) {
   if (!primSrc) throw new Error('primordials source not available');
   const primordials = {};
   // eslint-disable-next-line no-new-func
-  new Function('exports', 'primordials', primSrc)({}, primordials);
+  // (a node spare compiled it ahead: node-proc-worker.js warmBuiltins)
+  const primFn = opts.precompiled && opts.precompiled.get('\0primordials');
+  if (primFn) opts.precompiled.delete('\0primordials');
+  (primFn || new Function('exports', 'primordials', primSrc))({}, primordials);
   // node's other per-context scripts (internal/per_context/domexception) run later, on first use,
   // over the same primordials (messaging.js: node's own DOMException, not the platform's)
   realm.primordials = primordials;
@@ -6212,7 +6215,9 @@ function boot(libDir, opts = {}) {
       // eslint-disable-next-line no-new-func
       // named node:<id> as in node, so stack traces read "(node:https:..)" -- agent-base (npm's
       // HTTP agent) decides http vs https by looking for exactly that frame in new Error().stack
-      fn = new Function('exports', 'require', 'module', 'process', 'internalBinding', 'primordials', src + '\n//# sourceURL=node:' + id);
+      fn = opts.precompiled && opts.precompiled.get(id);   // compiled ahead by a node spare, from this same source
+      if (fn) opts.precompiled.delete(id);
+      else fn = new Function('exports', 'require', 'module', 'process', 'internalBinding', 'primordials', src + '\n//# sourceURL=node:' + id);
     } catch (e) {
       throw new Error('compile failed for ' + id + ': ' + e.message);
     }
