@@ -7034,18 +7034,29 @@ class Process {
     for (let i = 0; i < fl.length; i++) {
       if (fl[i].len < need) continue;
       const base = fl[i].base;
+      const z = fl[i].z;
       if (fl[i].len === need) fl.splice(i, 1); else { fl[i].base += need; fl[i].len -= need; }
       this.refresh();
-      memZero(this.memory, this.u8, base, need);   // an anonymous mapping must read as zero
+      if (!z) memZero(this.memory, this.u8, base, need);   // an anonymous mapping must read as zero (z: never written since the grow)
       this.mmapLive.set(base, need);
       return base;
     }
     this.refresh();
     const base = this.membuf.byteLength;
     if (!footprintRoom(need)) return -E.NOMEM;   // iOS footprint budget
-    try { this.memory.grow(need / PAGE); } catch (e) { noteMemCeil(); return -E.NOMEM; }   // the tab is out of memory or address space: malloc gets NULL
+    // GROW AHEAD. memory.grow costs ~80-110 us per call whatever its size (V8, shared memory,
+    // 2026-12-14): python3 grew 64 KB at a time, 83-88 times (7.4 ms) per start. Grow by a sixteenth
+    // of the memory (256 KB-8 MB: python3 now grows 4-8 times, a busybox memory ends ~0.5 MB bigger) and keep the rest as free mapping space marked zero (fresh pages
+    // are), so handing it out later neither grows nor fills. Falls back to the exact size at
+    // the module maximum or the footprint budget.
+    let grow = need;
+    const ahead = Math.min(8 << 20, Math.max(256 << 10, Math.ceil(base / 16 / PAGE) * PAGE));
+    if (mmapPool && ahead > need && base + ahead <= this.mmapMaxBytes() && footprintRoom(ahead)) grow = ahead;
+    try { this.memory.grow(grow / PAGE); }
+    catch (e) { if (grow === need) { noteMemCeil(); return -E.NOMEM; } grow = need; try { this.memory.grow(need / PAGE); } catch (e2) { noteMemCeil(); return -E.NOMEM; } }   // the tab is out of memory or address space: malloc gets NULL
     this.refresh();
     this.mmapLive.set(base, need);
+    if (grow > need) this.mmapFreeAdd(base + need, grow - need, true);
     return base;
   }
   // ---- mmap at an address (MAP_FIXED, MAP_FIXED_NOREPLACE, hints) ----
@@ -7091,16 +7102,16 @@ class Process {
       // the new memory past the range (and before it, when the address was a hint past the end)
       // is free mapping space
       const nsize = this.membuf.byteLength;
-      if (addr > size) this.mmapFreeAdd(size, addr - size);
-      if (nsize > end) this.mmapFreeAdd(end, nsize - end);
+      if (addr > size) this.mmapFreeAdd(size, addr - size, true);
+      if (nsize > end) this.mmapFreeAdd(end, nsize - end, true);
     }
     // out of the free list
     const fl = this.mmapFree, out = [];
     for (const b of fl) {
       const be = b.base + b.len;
       if (be <= addr || b.base >= end) { out.push(b); continue; }
-      if (b.base < addr) out.push({ base: b.base, len: addr - b.base });
-      if (be > end) out.push({ base: end, len: be - end });
+      if (b.base < addr) out.push({ base: b.base, len: addr - b.base, z: b.z });
+      if (be > end) out.push({ base: end, len: be - end, z: b.z });
     }
     this.mmapFree = out;
     // out of overlapping live mappings
@@ -7127,14 +7138,16 @@ class Process {
       if (n - n0 >= ab) { this._asyncTail = n0; if (n - n0 > ab) this.mmapFreeAdd(n0 + ab, n - n0 - ab); }
       else if (n > n0) this.mmapFreeAdd(n0, n - n0); } catch (_) {}
   }
-  mmapFreeAdd(base, len) {
+  // z: the range is known to be all zero (memory grown and never handed out). A merged block is
+  // zero only if both halves are.
+  mmapFreeAdd(base, len, z = false) {
     if (len <= 0) return;
     const fl = this.mmapFree;
     let lo = 0, hi = fl.length;
     while (lo < hi) { const mid = (lo + hi) >> 1; if (fl[mid].base < base) lo = mid + 1; else hi = mid; }
-    fl.splice(lo, 0, { base, len });
-    if (lo + 1 < fl.length && fl[lo].base + fl[lo].len === fl[lo + 1].base) { fl[lo].len += fl[lo + 1].len; fl.splice(lo + 1, 1); }
-    if (lo > 0 && fl[lo - 1].base + fl[lo - 1].len === fl[lo].base) { fl[lo - 1].len += fl[lo].len; fl.splice(lo, 1); }
+    fl.splice(lo, 0, { base, len, z });
+    if (lo + 1 < fl.length && fl[lo].base + fl[lo].len === fl[lo + 1].base) { fl[lo].len += fl[lo + 1].len; fl[lo].z = fl[lo].z && fl[lo + 1].z; fl.splice(lo + 1, 1); }
+    if (lo > 0 && fl[lo - 1].base + fl[lo - 1].len === fl[lo].base) { fl[lo - 1].len += fl[lo].len; fl[lo - 1].z = fl[lo - 1].z && fl[lo].z; fl.splice(lo, 1); }
   }
   mmapLiveOverlaps(addr, end) { for (const [b, l] of this.mmapLive) if (b < end && b + l > addr) return true; return false; }
   // mmap(addr, len, prot, flags, fd, off) -> base or -errno
@@ -7172,9 +7185,9 @@ class Process {
     const fl = this.mmapFree;
     let lo = 0, hi = fl.length;
     while (lo < hi) { const mid = (lo + hi) >> 1; if (fl[mid].base < base) lo = mid + 1; else hi = mid; }
-    fl.splice(lo, 0, { base, len: n });
+    fl.splice(lo, 0, { base, len: n, z: false });   // written by the guest: zeroed when handed out again
     if (lo + 1 < fl.length && fl[lo].base + fl[lo].len === fl[lo + 1].base) { fl[lo].len += fl[lo + 1].len; fl.splice(lo + 1, 1); }
-    if (lo > 0 && fl[lo - 1].base + fl[lo - 1].len === fl[lo].base) { fl[lo - 1].len += fl[lo].len; fl.splice(lo, 1); }
+    if (lo > 0 && fl[lo - 1].base + fl[lo - 1].len === fl[lo].base) { fl[lo - 1].len += fl[lo].len; fl[lo - 1].z = false; fl.splice(lo, 1); }
   }
 
   dlopen(guestPath) {
