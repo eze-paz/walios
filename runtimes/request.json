@@ -1,1 +1,1 @@
-{"abi": "ilp32", "only": "cpython", "cpython_dir": "runtimes/cpython-mp", "why": "experiment: _multiprocessing (named semaphores on wali_sem.c: /dev/shm file + flock), not served", "try": 1}
+{"abi": "ilp32", "only": "cpython", "why": "CPython with _multiprocessing (wali_sem.c), folded from the cpython-mp experiment (runtimes-ilp32-2026-12-14-27, verified in the rig)", "try": 1}

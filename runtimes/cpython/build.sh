@@ -137,7 +137,7 @@ done
 rm -f libz-wali.a && $L/llvm-ar rcs libz-wali.a zobj/*.o
 
 # ---- walios glue ----
-for c in wali_dlfcn wali_start wali_nofork wali_spawn; do $L/clang $WFLAGS -c "$HERE/$c.c" -o $c.o; done
+for c in wali_dlfcn wali_start wali_nofork wali_spawn wali_sem; do $L/clang $WFLAGS -c "$HERE/$c.c" -o $c.o; done
 # (ref.test on a table entry: needs wasm GC, which every engine with JSPI has)
 $L/clang $WFLAGS -mreference-types -mgc -c "$HERE/wali_trampoline.c" -o wali_trampoline.o
 $L/clang $TF -matomics -mbulk-memory -mexception-handling -c "$HERE/cpp_exc.s" -o cpp_exc.o
@@ -166,8 +166,9 @@ PKG_CONFIG_LIBDIR=/nonexistent PKG_CONFIG_PATH= CONFIG_SITE="$HERE/config.site" 
     --with-build-python=$R/host-prefix/bin/python3.14 --prefix=/py --disable-shared --without-ensurepip \
     --with-computed-gotos=no $TAILCFG >../cross-cfg.log 2>&1
 [ -z "$TAILCFG" ] || grep -q "define Py_TAIL_CALL_INTERP 1" pyconfig.h || { echo "cpython: tail-call interpreter not enabled" >&2; grep -i tail ../cross-cfg.log >&2; exit 1; }
+grep -q '^MODULE__MULTIPROCESSING_STATE=yes' Makefile || { echo "cpython: _multiprocessing not enabled:" >&2; grep '^MODULE__MULTIPROCESSING' Makefile >&2; grep -i 'sem_\|multiproc' ../cross-cfg.log >&2; exit 1; }
 grep -q '^MODULE__CTYPES_STATE=yes' Makefile || { echo "cpython: _ctypes not enabled:" >&2; grep -i 'ffi\|ctypes' ../cross-cfg.log >&2; grep '^MODULE__CTYPES' Makefile >&2; exit 1; }
-LF="-Wl,--export-dynamic -Wl,@$R/exports.rsp -Wl,@$R/libc-link.rsp -Wl,--export=__wali_fork_begin -Wl,--wrap=__main_void -Wl,--whole-archive $R/libcxx-prefix/lib/libc++.a $R/libcxx-prefix/lib/libc++abi.a $R/libcxx-prefix/lib/libunwind.a $R/cpp_exc.o $R/wali_dlfcn.o $R/wali_start.o $R/wali_nofork.o $R/wali_spawn.o $R/wali_trampoline.o $R/libc-ldfix.a $R/libz-wali.a -Wl,--no-whole-archive"
+LF="-Wl,--export-dynamic -Wl,@$R/exports.rsp -Wl,@$R/libc-link.rsp -Wl,--export=__wali_fork_begin -Wl,--wrap=__main_void -Wl,--wrap=sem_open,--wrap=sem_close,--wrap=sem_unlink,--wrap=sem_wait,--wrap=sem_trywait,--wrap=sem_timedwait,--wrap=sem_post,--wrap=sem_getvalue -Wl,--whole-archive $R/libcxx-prefix/lib/libc++.a $R/libcxx-prefix/lib/libc++abi.a $R/libcxx-prefix/lib/libunwind.a $R/cpp_exc.o $R/wali_dlfcn.o $R/wali_start.o $R/wali_nofork.o $R/wali_spawn.o $R/wali_sem.o $R/wali_trampoline.o $R/libc-ldfix.a $R/libz-wali.a -Wl,--no-whole-archive"
 sed -i -e "s/^SOABI=.*/SOABI=\t\tcpython-314-x86_64-linux-gnu/" \
        -e "s/^EXT_SUFFIX=.*/EXT_SUFFIX=\t.cpython-314-x86_64-linux-gnu.so/" \
        -e "s/^MULTIARCH=.*/MULTIARCH=\tx86_64-linux-gnu/" \
