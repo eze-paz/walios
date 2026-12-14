@@ -11,7 +11,7 @@ const PlatformURL = globalThis.URL;   // node's URL replaces the global (process
 // node-stub.wasm exists purely so the kernel's _workerPlan() can derive names, sigs
 // and the shared memory the way it does for any guest. We ignore m.mod entirely.
 
-importScripts('poc-bundle.js?v=nl2');   // vfs / bindings / boot / kernel-vfs. ?v=: bump with EVERY bundle change (unversioned, the server lets browsers cache it a day)
+importScripts('poc-bundle.js?v=nl3');   // vfs / bindings / boot / kernel-vfs. ?v=: bump with EVERY bundle change (unversioned, the server lets browsers cache it a day)
 // Everything below in one function scope: a classic worker's top-level functions and vars
 // become ENUMERABLE, NON-configurable globals, which node user code then saw as leaked
 // globals (hostCall, runNode, trace...).
