@@ -1,6 +1,6 @@
-// scripts/check-pkg-server.mjs -- every package and binary comes from the mirrors, through
+// tests/checks/check-pkg-server.mjs -- every package and binary comes from the mirrors, through
 // package-index.json, and from nowhere else. Runs on every push (.github/workflows/pkg-server.yml)
-// and locally: node scripts/check-pkg-server.mjs
+// and locally: node tests/checks/check-pkg-server.mjs
 //
 // Fails when:
 //  - package-index.json is not well formed: a file without a sha256, a size, or a link on every
@@ -15,7 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { ROOT, readIndex, readSettings, problems } from '../farm/cdn/package-index.mjs';
+import { ROOT, readIndex, readSettings, problems } from '../../farm/cdn/package-index.mjs';
 
 const bad = [];
 const idx = readIndex(), settings = readSettings();
@@ -60,7 +60,7 @@ if (!msg.packages || !msg.packages.index || String(msg.packages.mirrors) !== Str
 // 3. mirror links only in the index (and the scripts that write it)
 for (const host of ['dl.dropboxusercontent.com', 'walios-pkgs.' + 'gasn2-04a.workers.dev']) {
   let hits = '';
-  try { hits = execFileSync('git', ['grep', '-l', host, '--', '.', ':!package-index.json', ':!settings.json', ':!farm/cdn/', ':!scripts/check-pkg-server.mjs'], { cwd: ROOT, encoding: 'utf8' }).trim(); } catch { /* exit 1 = no match */ }
+  try { hits = execFileSync('git', ['grep', '-l', host, '--', '.', ':!package-index.json', ':!settings.json', ':!farm/cdn/', ':!tests/checks/check-pkg-server.mjs'], { cwd: ROOT, encoding: 'utf8' }).trim(); } catch { /* exit 1 = no match */ }
   if (hits) bad.push(`${host} named outside package-index.json: ${hits.split('\n').join(', ')}`);
 }
 

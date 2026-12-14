@@ -7,7 +7,7 @@
 # used to live only in ~/build-busybox.sh on one machine; it is in the repo so the binary
 # the box serves can be reproduced.
 #
-#   bash scripts/build-busybox-wali.sh            # -> ~/busybox-1.36.1/busybox (wasm)
+#   bash farm/build-busybox-wali.sh            # -> ~/busybox-1.36.1/busybox (wasm)
 #   cp ~/busybox-1.36.1/busybox walios/busybox.wasm
 #   # then bump WB.BUSYBOX ('busybox.wasm?v=netN') in kernel/walios-backend.js
 #

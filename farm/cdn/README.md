@@ -11,7 +11,7 @@ with its sha256, size and its link on every mirror. Both files are the only plac
 
 The mirrors hold byte-identical files. `.github/workflows/mirrors.yml` proves it on every change to
 `package-index.json` and daily: it downloads every file from every mirror and checks its sha256.
-`scripts/check-pkg-server.mjs` (every push) checks that the index is complete and that nothing
+`tests/checks/check-pkg-server.mjs` (every push) checks that the index is complete and that nothing
 loads a package from anywhere else or commits a binary. Never put a package on a host's server.
 
 The Dropbox credential is `{ app_key, refresh_token }` of the `walios-pkgs` app (scopes

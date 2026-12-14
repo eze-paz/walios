@@ -6,7 +6,7 @@
 //                                                          sha256, a size and a link on every mirror)
 //
 // Imported by the scripts that publish files (publish.mjs, dropbox-mirror.mjs) and by
-// scripts/check-pkg-server.mjs. The file is written with one entry per line, sorted, so a diff
+// tests/checks/check-pkg-server.mjs. The file is written with one entry per line, sorted, so a diff
 // shows exactly which files changed.
 import fs from 'node:fs';
 import path from 'node:path';

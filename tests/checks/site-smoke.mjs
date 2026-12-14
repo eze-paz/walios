@@ -5,7 +5,7 @@
 // and lists every failed request and every OS image fetched from the page host instead of
 // the package CDN.
 //
-//   node scripts/site-smoke.mjs [--url https://eze-paz.github.io/walios/]   (default: local)
+//   node tests/checks/site-smoke.mjs [--url https://eze-paz.github.io/walios/]   (default: local)
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const urlArg = process.argv.indexOf('--url');
 let url = urlArg > 0 ? process.argv[urlArg + 1] : null, server = null;
 

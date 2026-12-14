@@ -9566,7 +9566,7 @@ class Process {
         // from args and calls the user function -- and return its tid (>0), or a negative
         // value that musl maps to EAGAIN. A thread is a second instance of the module on
         // the same shared memory (threadSpawn), so the module must IMPORT its memory
-        // (scripts/wasm-import-memory.mjs converts a binary that defines one). For a binary
+        // (relink with --import-memory if a binary defines its own). For a binary
         // that still defines its memory, threadSpawn answers -1 and Python raises
         // RuntimeError, as before. (The old catch-all returned 0n: SUCCESS with tid 0, and
         // the BigInt tripped a type error that trapped the whole interpreter, exit 139.)
@@ -10050,7 +10050,7 @@ class Process {
     // own would get a private copy -- threads that cannot see each other -- so refuse.
     if (!plan.memory && !isNode) {
       if (!unknownSyscalls.has('threads:' + this.modKey)) { unknownSyscalls.add('threads:' + this.modKey);
-        post(`[host] pid ${this.pid}: this binary defines its own memory, so threads cannot share it -> pthread_create EAGAIN (relink with --import-memory or run scripts/wasm-import-memory.mjs)\n`, 2); }
+        post(`[host] pid ${this.pid}: this binary defines its own memory, so threads cannot share it -> pthread_create EAGAIN (relink with --import-memory)\n`, 2); }
       return -1;
     }
     if (!isNode && !WebAssembly.Module.exports(mod).some((e) => e.name === entry)) { post(`[host] pid ${this.pid}: no ${entry} export; cannot start a thread\n`, 2); return -1; }
