@@ -1,12 +1,12 @@
-# git's test suite helpers for walios (build/os/git/build.sh): builds git 2.45.3's
-# t/helper programs with the WALI toolchain and publishes t/ + helpers as a release asset
-# (git-tests-<ver>.tar.gz). A commit that changes build/os/git/request.json runs it (the
-# token that pushes cannot dispatch workflows).
+# git's test suite helpers for walios (tests/git/helpers.sh): builds the test helpers of the git version
+# walios serves (package-index.json packages.git) with the farm toolchain and publishes t/ + helpers
+# as a release asset (gittests-<ver>-<run>: git-tests-<ver>.tar.gz) for git-suite.yml. A commit that
+# changes tests/git/helpers-request.json runs it (the token that pushes cannot dispatch workflows).
 name: git-tests
 on:
   push:
-    branches: [main]
-    paths: ['build/os/git/request.json', 'build/os/git/build.sh', '.github/workflows/git-tests.yml']
+    branches: [main, 'git/**']   # git/<name>: try a change before main
+    paths: ['tests/git/helpers-request.json', 'tests/git/helpers.sh', '.github/workflows/git-tests.yml']
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,7 @@ concurrency:
 
 env:
   TC: ${{ github.workspace }}/../wali-tc
-  TC_KEY: wali-tc-llvm22.1.3-pkgs-2026-10-31-x1-v43-ilp32
+  TC_KEY: wali-tc-llvm22.1.3-pkgs-2026-10-31-x1-v59sd-ilp32-rfd-vih2-f12
 
 jobs:
   build:
@@ -29,10 +29,11 @@ jobs:
       - uses: actions/cache/restore@v4
         with: { path: '${{ env.TC }}', key: '${{ env.TC_KEY }}' }
       - name: build test helpers
-        run: bash build/os/git/build.sh "$TC" out
+        run: bash tests/git/helpers.sh "$TC" out
       - name: publish
         env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
         run: |
-          tag=gittests-2.45.3-${{ github.run_number }}
-          gh release create "$tag" out/git-tests-2.45.3.tar.gz out/git-core-2.45.3.tar.gz out/git-extras-2.45.3.tar.gz out/git-asyncfork.wasm --prerelease --title "$tag" \
-            --notes "git 2.45.3 test suite (t/ + WALI test helpers) for walios; built by build/os/git/build.sh"
+          V=$(node -p "require('./package-index.json').packages.git.ver")
+          tag=gittests-$V-${{ github.run_number }}
+          gh release create "$tag" out/git-tests-$V.tar.gz --prerelease --title "$tag" \
+            --notes "git $V test suite (t/ + WALI test helpers) for walios; built by tests/git/helpers.sh"
