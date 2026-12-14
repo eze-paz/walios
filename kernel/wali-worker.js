@@ -3982,6 +3982,7 @@ function compileGuest(key, bytes) {
 // engines; the other two -- and the SAB bridges that existed only to feed a parked
 // kernel -- are gone.)
 const KSPIN_MS = 0.02;   // _serve: poll this long for a process's next request before waitAsync (see there)
+const KDIE_SPIN_MS = 0.3;   // _serve: after an exit (DIE), poll this long for the worker's DONE
 const BLOCKING = new Set(['read', 'readv', 'wait4', 'poll', 'ppoll', 'select', 'pselect6', 'epoll_wait', 'epoll_pwait', 'nanosleep', 'clock_nanosleep', 'execve', 'recvmsg', 'recvfrom', 'pause', 'sigsuspend', 'rt_sigsuspend', 'accept', 'accept4', 'futex', 'connect']);
 // fcntl/flock park only when they wait for a lock (F_SETLKW / F_OFD_SETLKW, flock without
 // LOCK_NB). Routing EVERY fcntl through sysAsync cost git ~10% (it calls F_GETFD/F_SETFD on
@@ -10098,8 +10099,12 @@ class Process {
       // most that once before we park as before.
       if (justServed) {
         justServed = false;
-        const t0 = performance.now(); let s2;
-        while (((s2 = Atomics.load(i32, 0)) === KCTL.IDLE || s2 === KCTL.REPLY) && performance.now() - t0 < KSPIN_MS) {}
+        // After an exit answered with DIE, wait here for the worker to unwind and store DONE
+        // (tens of us): parked in waitAsync, this loop saw it only on a later event-loop turn,
+        // ~0.6 ms of every process exit before its parent's wait4 could return (2026-12-14).
+        const t0 = performance.now(); let s2 = Atomics.load(i32, 0);
+        const lim = s2 === KCTL.DIE ? KDIE_SPIN_MS : KSPIN_MS;
+        while (((s2 = Atomics.load(i32, 0)) === KCTL.IDLE || s2 === KCTL.REPLY || s2 === KCTL.DIE) && performance.now() - t0 < lim) {}
         if (s2 === KCTL.REQ || s2 === KCTL.DONE || s2 === KCTL.FORKED) continue;
       }
       const q = Atomics.waitAsync(i32, 0, state);
