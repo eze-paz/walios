@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build walios/src/tlswrap.c for the WALI target -> walios/pkgcache/tlswrap.wasm.
+# Build tlswrap.c (next to this script) for the WALI target -> walios/pkgcache/tlswrap.wasm.
 #
 # RUN ON WSL/Linux with the WALI toolchain at ~/wali/build (llvm + sysroot), same as
 # build-busybox-wali.sh and build-oniguruma-wali.sh.
@@ -7,7 +7,7 @@
 # Replaces a prebuilt tlswrap.wasm that had no source in any repo or on the build box and
 # could not work: it hung on every proxied request. A proxy of the identical shape written
 # in python, run in the same guest, worked first time -- so the fault was in that binary,
-# and with no source there was nothing to fix. See walios/src/tlswrap.c for the full story.
+# and with no source there was nothing to fix. See tlswrap.c for the full story.
 #
 # openssl-shim.c is built the same way and never had a script, so the recipe is here too --
 # but only with `WITH_OPENSSL=1`, deliberately. A stray rebuild would overwrite a working
@@ -16,7 +16,7 @@
 set -e
 
 W=${WALI_BUILD:-~/wali/build}
-SRC=${SRC:-$PWD/walios/src}
+SRC=${SRC:-$(cd "$(dirname "$0")" && pwd)}
 OUT=${OUT:-$PWD/walios/pkgcache}
 
 [ -x "$W/llvm/bin/clang" ] || { echo "no WALI clang at $W/llvm/bin/clang"; exit 1; }

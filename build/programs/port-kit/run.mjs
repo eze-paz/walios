@@ -31,7 +31,7 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(file).pipe(res);
 });
 // --net: real network for the guest through a WISP relay (relay/, a copy of
-// the repo's relay/): `port` then downloads from PyPI and the build's own fetches (cmake
+// the repo's network/): `port` then downloads from PyPI and the build's own fetches (cmake
 // FetchContent, git) go out as they do in the app. Without it the rig is offline.
 const NET = process.argv.includes('--net');
 if (NET) createRequire(import.meta.url)('./relay/wisp.js').attachWisp(server, { log() {}, warn: console.warn, error: console.error }, null, null, { config: { hosts: ['*'], ports: ['*'] } });

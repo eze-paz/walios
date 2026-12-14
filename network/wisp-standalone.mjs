@@ -6,7 +6,7 @@
 // developed and tested locally, and so a deployment that wants *only* the relay
 // has a supported way to run it.
 //
-//   WISP_ENABLED=1 node relay/wisp-standalone.mjs [port]
+//   WISP_ENABLED=1 node network/wisp-standalone.mjs [port]
 //
 // Same env vars as the real thing: WISP_ALLOW_HOSTS, WISP_ALLOW_PORTS,
 // WISP_ALLOW_ORIGINS, WISP_TOKEN.

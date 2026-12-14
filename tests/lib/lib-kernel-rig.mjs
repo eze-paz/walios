@@ -115,10 +115,10 @@ export async function startRig(o = {}) {
       res.end(body);
     } catch (e) { try { res.writeHead(500); res.end(String(e)); } catch (_) {} }
   });
-  // WISP relay for outbound sockets (walios's relay/wisp.js; RIG_SERVER_DIR: another copy), when one is wanted
+  // WISP relay for outbound sockets (walios's network/wisp.js; RIG_SERVER_DIR: another copy), when one is wanted
   if (o.wisp) {
-    const srv = [process.env.RIG_SERVER_DIR, path.join(repoRoot, 'relay')].filter(Boolean).find((d) => fs.existsSync(path.join(d, 'wisp.js')));
-    if (!srv) throw new Error('relay/wisp.js not found (needed for a WISP relay)');
+    const srv = [process.env.RIG_SERVER_DIR, path.join(repoRoot, 'network')].filter(Boolean).find((d) => fs.existsSync(path.join(d, 'wisp.js')));
+    if (!srv) throw new Error('network/wisp.js not found (needed for a WISP relay)');
     process.env.WISP_ENABLED = '1'; process.env.WISP_ALLOW_HOSTS = '*'; process.env.WISP_ALLOW_PORTS = o.wispPorts || process.env.WISP_ALLOW_PORTS || '80,443';
     const require = createRequire(import.meta.url);
     if (o.wispLoopback) {

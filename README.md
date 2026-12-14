@@ -182,7 +182,7 @@ immutable. CI downloads every file from both mirrors and checks they match. See
 | `demos/` | the web pages you open: the terminal, the XFCE desktop and the self-test (GitHub Pages serves them; `index.html` at the root sends you to the terminal). They load the kernel from `../kernel/` |
 | `tests/bench/python/` | the Python CPU benchmark and its runners for native, walios, Pyodide, v86, container2wasm, TabLinux and WebVM |
 | `tests/bench/image/`, `tests/bench/kernel/`, `tests/bench/mem-floor/`, `tests/bench/mem-diet/`, `tests/bench/root-image/`, `tests/bench/ps-bench/` | one-off measurements: disk image, kernel A/B and OPFS I/O, RAM per piece of a tab, walios vs PowerShell |
-| `relay/` | the WISP relay (`node relay/wisp-standalone.mjs`) |
+| `network/` | the WISP relay (`node network/wisp-standalone.mjs`) |
 | `build/farm/` | the package farm: Alpine aports to WALI on GitHub Actions, one release per run |
 | `build/compiler/go/` | the Go port (patch on Go 1.27, syscall table generated from the WALI spec) |
 | `runtimes/` | build scripts for busybox, CPython, perl, lua, libffi and the ILP32 sysroot |
@@ -212,7 +212,7 @@ and reloads once. The OS images still come from the package CDN.
 The page has no network until you point it at a relay. Run one:
 
 ```
-cd relay && WISP_ENABLED=1 WISP_ALLOW_HOSTS='github.com,*.githubusercontent.com,pypi.org,files.pythonhosted.org,registry.npmjs.org' node wisp-standalone.mjs 6970
+cd network && WISP_ENABLED=1 WISP_ALLOW_HOSTS='github.com,*.githubusercontent.com,pypi.org,files.pythonhosted.org,registry.npmjs.org' node wisp-standalone.mjs 6970
 ```
 
 Then open `demos/terminal.html?wisp=ws://127.0.0.1:6970/wisp` once. The URL is remembered in

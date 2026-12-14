@@ -254,7 +254,7 @@ The trick that keeps the kernel untouched is `node-stub.wasm` (603 bytes, built 
 `mkstub.mjs`): a real WALI module declaring the syscall imports and a shared
 `env.memory`. The kernel's `_workerPlan()` derives `names`, `sigs`, `handlers` and the
 memory from it exactly as for any guest; the node worker never instantiates it. Total
-kernel change: **three lines** — see `kernel-changes.md`.
+kernel change: **three lines**, in `kernel/wali-worker.js`.
 
 ## Verified (19/19, `node test-kernel-vfs.mjs ./lib`)
 
@@ -292,7 +292,6 @@ involved. Fixed in `bindings.js`.
 Playwright, and asserts on what ash prints. No human in the loop:
 
 ```bash
-node walios-node-poc/apply-kernel-patch.mjs   # /walios/ is gitignored; see below
 node walios-node-poc/mkstub.mjs
 node walios-node-poc/build.mjs ./walios-node-poc/lib
 node walios-node-poc/test-browser.mjs         # --headed to watch
