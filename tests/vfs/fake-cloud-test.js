@@ -3,7 +3,7 @@
 // { t: 'cloud', provider: { workerModule: 'vfs/fake-cloud-test.js' } } (URL relative to the
 // bridge worker). Counts downloads in self.__fakeDownloads.
 self.__fakeDownloads = 0;
-self.SandpieCloud = {
+self.WaliosCloud = {
   configure() {},
   connected() { return true; },
   workingRoot() { return ''; },

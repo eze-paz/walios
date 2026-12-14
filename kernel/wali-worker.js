@@ -672,36 +672,36 @@ const opfsLoaded = new Map();
 const OPFS_LIST_TTL = 1500;
 const OPFS_ENUM_FRESH = 300;   // ms: getdents takes a listing this recent as it is (see there)
 
-// The app's OWN workspace, inside the OPFS root the guest mounts at /root:
-// sandpie/{config,conversations,memory,scripts,secrets,skills,...}. It is the
-// application's data, not the shell's, and deleting it costs the user their
-// conversations, memory and secrets -- and it propagates to Dropbox as well. A
-// model asked to "clone the sandpie repo" ran `rm -rf /root/sandpie` and wiped
-// exactly that (admin transcript t946ympe-2026-09-08T23-10-34); the warning in the
-// tool description did not stop it, so this is a real gate.
+// The host app's OWN folder on the OPFS bridge (host-cfg appDir, e.g. the app's
+// config/conversations/memory/secrets): the application's data, not the shell's. Deleting
+// it costs the user that data -- and a cloud sync carries the deletion on. A model asked to
+// "clone the repo" of an app of the same name ran `rm -rf` on that folder and wiped it; a
+// warning in the tool description did not stop it, so this is a real gate.
 //
-// Deletion only. Reading and writing there stay allowed, and an INTERNAL rename
-// inside sandpie/ is a legitimate edit -- what is refused is removing the data:
-// unlink, rmdir, and a rename that moves a protected path OUT of the workspace
-// (which sync would then see as a deletion). Escape hatch for a deliberate wipe:
-// touch /root/.allow-sandpie-delete first (a sentinel FILE, not an env var --
-// busybox runs `rm` as an in-process applet, so a `VAR=1 rm` prefix reaches no new
-// process env and an env-based override does not work).
-const APP_DIR = 'sandpie';
+// Deletion only. Reading and writing there stay allowed, and an INTERNAL rename inside
+// the folder is a legitimate edit -- what is refused is removing the data: unlink, rmdir,
+// and a rename that moves a protected path OUT of it (which a sync would then see as a
+// deletion). Escape hatch for a deliberate wipe: touch <mount>/.allow-<appDir>-delete first
+// (a sentinel FILE, not an env var -- busybox runs `rm` as an in-process applet, so a
+// `VAR=1 rm` prefix reaches no new process env and an env-based override does not work).
+// No appDir (the default): nothing is protected.
+let APP_DIR = '';
+const inAppDir = (rel) => !!APP_DIR && (rel === APP_DIR || rel.startsWith(APP_DIR + '/'));
+// {t:'host-cfg', appDir}: a host's settings, sent before its first run or fsop.
+function hostCfg(m) { if (typeof m.appDir === 'string') APP_DIR = m.appDir.replace(/^\/+|\/+$/g, ''); }
 function isAppPath(p) {
   if (!inOpfs(p)) return false;
-  const rel = opfsRel(p);
-  return rel === APP_DIR || rel.startsWith(APP_DIR + '/');
+  return inAppDir(opfsRel(p));
 }
 let protectedWarned = false;
 function protectedDelete(S, p) {
   if (!isAppPath(p)) return false;
-  if (files.has(opfsMount + '/.allow-sandpie-delete')) return false;   // sentinel override
+  if (files.has(opfsMount + '/.allow-' + APP_DIR + '-delete')) return false;   // sentinel override
   if (!protectedWarned) {
     protectedWarned = true;
-    post('walios: refusing to delete /' + opfsRel(p) + " - that is the app's own workspace"
-         + ' (conversations, memory, secrets, skills), not scratch space. If you really'
-         + ' mean it: touch /root/.allow-sandpie-delete first.\n', 2);
+    post('walios: refusing to delete /' + opfsRel(p) + " - that is the app's own data,"
+         + ' not scratch space. If you really mean it: touch ' + opfsMount + '/.allow-' + APP_DIR
+         + '-delete first.\n', 2);
   }
   return true;
 }
@@ -1776,7 +1776,7 @@ async function dskMarker(dir, name, body) {
   const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(body); await w.close();
 }
 async function dskMigrate(o) {
-  const skip = new Set(['sandpie', dsk.store, ...(o.skip || [])]);
+  const skip = new Set([APP_DIR, dsk.store, ...(o.skip || [])].filter(Boolean));
   dsk.inflight++;   // the lock stays here for the whole walk
   const job = async () => {
     await dskAcquire();
@@ -1898,7 +1898,7 @@ async function dskExport(o) {
   return res || { ok: false, error: 'export did not run' };
 }
 async function dskExportRun(o) {
-  const skip = new Set(['sandpie', dsk.store, ...(o.skip || [])]);
+  const skip = new Set([APP_DIR, dsk.store, ...(o.skip || [])].filter(Boolean));
   dsk.inflight++;
   let out = null;
   const job = async () => {
@@ -2075,7 +2075,7 @@ async function dskExportRun(o) {
 // since the migration takes the tab's version; one both changed keeps the image's version and gets
 // the tab's beside it as <name>.conflict-<stamp>. (A file the tab deleted stays in the image.)
 async function dskCatchup(o) {
-  const skip = new Set(['sandpie', dsk.store, ...(o.skip || [])]);
+  const skip = new Set([APP_DIR, dsk.store, ...(o.skip || [])].filter(Boolean));
   const root = await navigator.storage.getDirectory(), sd = await root.getDirectoryHandle(dsk.store, { create: true });
   let mig = null, cu = null;
   try { mig = JSON.parse(await dskMarker(sd, 'migrated.json') || 'null'); } catch (_) {}
@@ -2751,7 +2751,7 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
   if (r.aux > 0 && !opfsCloudWarned.has(p)) {
     opfsCloudWarned.add(p);
     post('walios: ' + r.aux + ' file(s) in /' + opfsRel(p) + ' live only in Dropbox and this tab has no'
-         + ' valid token - they are listed but cannot be read; open sandpie in this browser to reconnect'
+         + ' valid token - they are listed but cannot be read until the app reconnects to Dropbox'
          + String.fromCharCode(10), 2);
   }
   mkdirp(p);
@@ -2884,7 +2884,7 @@ function opfsHandle(f, create, excl) { // lazily open the per-file bridge handle
       // read-only /mnt). The program already says "Read-only file system"; nothing about Dropbox.
       else if (r.res === -30) {}
       else post('walios: /' + f.br + ' is in Dropbox but could not be downloaded (errno '
-           + (-r.res) + ') - it is NOT empty; open sandpie in this browser to refresh the connection\n', 2);
+           + (-r.res) + ') - it is NOT empty; the app has to reconnect to Dropbox\n', 2);
     }
     return 0;
   }
@@ -6251,7 +6251,7 @@ function opfsRO(p) {
   const r = opfsRel(p);
   // (opfs-worker writeAllowed: the home's dot-folders -- HOME=/root keeps caches and settings
   // there -- and the app's own shared folder are writable from every chat)
-  if (r.startsWith('.') || r === 'sandpie' || r.startsWith('sandpie/')) return false;
+  if (r.startsWith('.') || inAppDir(r)) return false;
   return !opfsWritable.some((w) => r === w || r.startsWith(w + '/'));
 }
 // The same rule in a disk image mounted with m.diskWritable (a multi-folder chat on the image):
@@ -6263,7 +6263,7 @@ function dskRO(p) {
   if (!dsk || !dsk.writable || dskSkip(p)) return false;
   const kr = dskRelOf(p); if (kr === null) return false;
   const r = dskIRel(dskOut(p)); if (r === null || r === '') return false;
-  if (r.startsWith('.') || r === 'sandpie' || r.startsWith('sandpie/')) return false;
+  if (r.startsWith('.') || inAppDir(r)) return false;
   return !dskMayWrite(dskOut(p));
 }
 const fenceOn = () => !!(opfsWritable || (dsk && dsk.writable));
@@ -9656,9 +9656,9 @@ class Process {
       path_create_directory: (dirfd, pptr, plen) => { const name = td.decode(S.u8.slice(pptr, pptr + plen));
         const h = S.fds.get(dirfd); const base = h && h.preopen ? h.preopen : S.cwd.p; mkdirp(norm(name, base)); return OK; },
       // protectedDelete on BOTH ABIs. The Linux syscalls (unlink/rmdir/rename) have
-      // gated the app's own workspace since the `rm -rf /root/sandpie` incidents, but
-      // these three went straight to rmEntry() -- so a wasm32-wasi guest could still
-      // delete sandpie/{conversations,memory,secrets,skills}. EPERM is 63 in preview1.
+      // gated the app's own folder since the `rm -rf` incidents, but these three went
+      // straight to rmEntry() -- so a wasm32-wasi guest could still delete it.
+      // EPERM is 63 in preview1.
       path_unlink_file: (dirfd, pptr, plen) => { const name = td.decode(S.u8.slice(pptr, pptr + plen));
         const h = S.fds.get(dirfd); const base = h && h.preopen ? h.preopen : S.cwd.p; const p = norm(name, base);
         if (!files.has(p)) return NOENT;
@@ -11054,6 +11054,7 @@ self.onmessage = async (ev) => {
   if (m.t === 'readfile') { try { const p = norm(m.path, '/'); const f = files.get(p); const isdir = dirs.has(p);
     const kids = isdir ? [...dirs.get(p)].slice(0, 12) : null;
     self.postMessage({ t: 'readfile', path: m.path, size: f ? f.size : -1, isdir, kids }); } catch (e) { self.postMessage({ t: 'readfile', path: m.path, size: -2 }); } return; }
+  if (m.t === 'host-cfg') { hostCfg(m); return; }
   if (m.t === 'fsop') { dskFsop(m); return; }
   // The host is about to read what a run wrote, or has just written into the image itself (a
   // host op called from inside the run: dbx get, soffice, ...): one pass now, so each side sees

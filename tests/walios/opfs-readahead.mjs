@@ -60,8 +60,8 @@ onmessage = (e) => {
   postMessage(out);
 };`;
 
-// The fake cloud (self.SandpieCloud): downloads come from this server.
-const FAKE = `self.SandpieCloud = { cfg: null, configure(c) { this.cfg = c; }, connected() { return !!(this.cfg && this.cfg.auth && this.cfg.auth.token); },
+// The fake cloud (self.WaliosCloud): downloads come from this server.
+const FAKE = `self.WaliosCloud = { cfg: null, configure(c) { this.cfg = c; }, connected() { return !!(this.cfg && this.cfg.auth && this.cfg.auth.token); },
   id() { return 'fake'; }, displayName() { return 'Fake'; }, workingRoot() { return '/ws'; },
   async download(p) { const r = await fetch('/dl?p=' + encodeURIComponent(p)); if (!r.ok) throw new Error('dl ' + r.status); return new Uint8Array(await r.arrayBuffer()); } };`;
 
@@ -124,6 +124,7 @@ try {
       return out;
     };
     const ob = new Worker('/opfs-worker.js'), msgs = [];
+    ob.postMessage({ t: 'host-cfg', cacheDir: '.app-cloudcache' });
     ob.onmessage = (e) => {
       const m = e.data; msgs.push(m);
       if (m && m.t === 'host-req' && m.kind === 'cloud-ls') {
@@ -198,7 +199,7 @@ try {
     const firstMissing = bl.findIndex((x) => !x);
     R.bNext = firstMissing < 0 ? 'none missing' : (await run([['cat', `proj4/e/f${String(firstMissing).padStart(2, '0')}.txt`]]))[0];
     // ---- cf: a Dropbox-folder project's channel on the same bridge
-    const CACHE = '.sandpie-cloudcache/t-1';
+    const CACHE = '.app-cloudcache/t-1';
     const sabF = new SharedArrayBuffer(32 + (1 << 20));
     ob.postMessage({ t: 'sab', ch: 7, sab: sabF, scope: CACHE, cf: { team: true, path: '/Team/Acme' } });
     const cf = new Worker('/client.js'); await new Promise((r) => { cf.onmessage = r; cf.postMessage({ sab: sabF }); });
@@ -218,7 +219,7 @@ try {
     R.f4changed = after.filter((m) => m && m.t === 'opfs-changed' && m.ch === 7).flatMap((m) => m.rels);
     R.f4mkdir = after.filter((m) => m && m.t === 'cf-mkdir' && m.ch === 7).map((m) => m.rel);
     R.f5 = await run([['readdir', '']]);   // the workspace root (channel 0)
-    try { await root.removeEntry('.sandpie-cloudcache', { recursive: true }); } catch (_) {}
+    try { await root.removeEntry('.app-cloudcache', { recursive: true }); } catch (_) {}
     R.recAll = ls.rec.slice();
     for (const n of ['proj', 'proj2', 'proj3', 'proj4']) { try { await root.removeEntry(n, { recursive: true }); } catch (_) {} }
     return R;
@@ -242,9 +243,9 @@ try {
   check('cf: a file changed in the folder is downloaded again', R.f2[0] === 'A2' && dl['/Team/Acme/a.txt'] === 2, [R.f2, dl['/Team/Acme/a.txt']]);
   check('cf: a file deleted in the folder is not listed any more', !/b\.txt/.test(R.f3[0]), R.f3);
   check('cf: ... opening it is ENOENT and its cached copy is gone', /^ERR-2$/.test(R.f3[1]) && !R.f3local, [R.f3, R.f3local]);
-  check('cf: a write is reported for upload (cache rel)', R.f4[0] === 5 && R.f4changed.includes('.sandpie-cloudcache/t-1/new.txt'), [R.f4, R.f4changed]);
-  check('cf: an mkdir is reported too', R.f4mkdir.includes('.sandpie-cloudcache/t-1/empty'), R.f4mkdir);
-  check('cf: the cache never shows at the workspace root', !/sandpie-cloudcache/.test(R.f5[0]), R.f5);
+  check('cf: a write is reported for upload (cache rel)', R.f4[0] === 5 && R.f4changed.includes('.app-cloudcache/t-1/new.txt'), [R.f4, R.f4changed]);
+  check('cf: an mkdir is reported too', R.f4mkdir.includes('.app-cloudcache/t-1/empty'), R.f4mkdir);
+  check('cf: the cache never shows at the workspace root', !/app-cloudcache/.test(R.f5[0]), R.f5);
   // unlink
   check('unlink: both deletes answered 0', R.u1[4] === 0 && R.u1[5] === 0, R.u1);
   check('unlink: deleted files are not listed afterwards', !/f04\.txt|f39\.txt/.test(R.u2[0]) && R.u2[0].split(',').length === 38, R.u2[0]);

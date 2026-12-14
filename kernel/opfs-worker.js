@@ -57,9 +57,15 @@ function post(C, m) { try { self.postMessage(C ? Object.assign(m, { ch: C.id }) 
 // whatever the folder (before, a scoped kernel wrote <folder>/sandpie/memory/..., which the
 // app never reads). Off by default: a scoped kernel cannot see the app's store.
 let shareStore = false;
+// A host's settings ({t:'host-cfg'}, sent once after the worker starts; none by default):
+//   appDir    the app's own folder at the OPFS root, shared by every scope when 'share-store' is on
+//   sharedDir the folder that mirrors the host's shared-app listing ('shared-index')
+//   cacheDir  where the host keeps cloud-folder caches at the OPFS root (never listed as files)
+let APP_DIR = '', SHARED = '', CF_CACHE = '';
+const inAppDir = (r) => !!APP_DIR && (r === APP_DIR || r.startsWith(APP_DIR + '/'));
 let dlBudget = null;                          // shellfs: {files, bytes} per command, or null (no cap)                       // set by the host ('share-store', or on 'sab')
 const HOME_SHARED = ['.ssh'];
-const homeShared = (r) => HOME_SHARED.some((h) => r === h || r.startsWith(h + '/')) || (shareStore && (r === 'sandpie' || r.startsWith('sandpie/')));
+const homeShared = (r) => HOME_SHARED.some((h) => r === h || r.startsWith(h + '/')) || (shareStore && inAppDir(r));
 // OPFS refuses '\' in a name (Linux takes any byte but '/' and NUL): git's tests make
 // 'post\image.txt' and `git submodule add` of a path with a backslash failed EACCES. Every
 // path from the kernel passes through S, which stores a backslash as U+F05C (private use);
@@ -427,7 +433,8 @@ function moveModes(oldRel, newRel) {
 }
 let cloudCfg = null;   // the provider config (null = no cloud)
 const cloudModulesLoaded = new Set();
-function cloud() { const c = self.SandpieCloud; return (c && cloudCfg && c.connected()) ? c : null; }
+// The provider's worker module (cloudCfg.workerModule, importScripts) sets self.WaliosCloud.
+function cloud() { const c = self.WaliosCloud; return (c && cloudCfg && c.connected()) ? c : null; }
 function cloudName() { return (cloudCfg && cloudCfg.displayName) || 'cloud'; }
 function setCloud(provider, lazy, ls) {
   if (provider && provider.workerModule && !cloudModulesLoaded.has(provider.workerModule)) {
@@ -437,7 +444,7 @@ function setCloud(provider, lazy, ls) {
   cloudCfg = provider || null;
   cloudLazy = !!lazy;
   lsHost = !!ls;
-  if (self.SandpieCloud) { try { self.SandpieCloud.configure(cloudCfg); } catch {} }
+  if (self.WaliosCloud) { try { self.WaliosCloud.configure(cloudCfg); } catch {} }
   // Listings were made with the old config -- except an older host's pushed index, which is
   // current already (it pushes every change, see 'cloud-index'). Only a DIFFERENT folder or account
   // drops them: the host posts this config at the start of every walios run (and with each token
@@ -635,7 +642,6 @@ async function seedTree(C, root) {
 // ---- read-ahead ----
 // lower-case rel -> { p, cancelled, writing }: a file coming down in the background.
 const raFly = new Map();
-const CF_CACHE = '.sandpie-cloudcache';   // where the host keeps Dropbox-folder caches (OPFS root)
 // Dropbox-folder channels (C.cf) have no sync engine behind their cache: lower-case rel -> the
 // rev the cached copy came from, or 'local' (written here; its upload is the host's). An open
 // checks it against the folder's listing (cfFresh).
@@ -737,7 +743,7 @@ async function raSettle(rel, gone) {
   if (wait.length) await Promise.all(wait);
 }
 // ---- legacy backend: an older host's whole-workspace index ----
-const IDB_DEFAULT = { db: 'sandpie-dbxfull', store: 'cloudIndex', key: 'index' };   // the provider config's indexStore overrides it
+const IDB_DEFAULT = { db: 'walios-cloud', store: 'cloudIndex', key: 'index' };   // the provider config's indexStore overrides it
 function indexStore() { return Object.assign({}, IDB_DEFAULT, (cloudCfg && cloudCfg.indexStore) || {}); }
 let idxByDir = null;         // lower-case dir path -> Map(lower name -> {n, e})
 let idxByPath = null;        // lower-case rel path -> entry
@@ -852,8 +858,7 @@ function caseClash(C, rel) {
 //   opening -> a file not fetched yet comes down through the host (the page knows the hub),
 //   rm      -> deletes on the hub through the host (owner only), never just the local copy.
 // No list from the host (an older host) = the old behaviour: OPFS as it is.
-const SHARED = 'sandpie/shared-installed';
-const isShared = (rel) => { const r = String(rel).replace(/^\/+/, '').toLowerCase(); return r === SHARED || r.startsWith(SHARED + '/'); };
+const isShared = (rel) => { if (!SHARED) return false; const r = String(rel).replace(/^\/+/, '').toLowerCase(); return r === SHARED || r.startsWith(SHARED + '/'); };
 let sharedDirs = null;                        // dir (lower) -> Map(name lower -> {n, d} | {n, s, m})
 let sharedFiles = null;                       // file (lower) -> true
 // Apps (lower id) whose list holds a file of unknown size: an app never opened on that page is
@@ -863,15 +868,16 @@ let sharedFiles = null;                       // file (lower) -> true
 let sharedUnknown = new Set();
 const sharedAsked = new Set();
 function setShared(files) {
-  if (!Array.isArray(files)) { sharedDirs = sharedFiles = null; return; }
+  if (!Array.isArray(files) || !SHARED) { sharedDirs = sharedFiles = null; return; }
+  const D = SHARED.split('/').length;          // segs[D] is the app
   const dirs = new Map([[SHARED, new Map()]]), fl = new Map();
   sharedUnknown = new Set();
   for (const f of files) {
     const p = String((f && f.path) || '').replace(/^\/+/, '');
     if (!isShared(p) || p.toLowerCase() === SHARED) continue;
     const segs = p.split('/');
-    if (f.size == null && segs[2]) sharedUnknown.add(segs[2].toLowerCase());
-    for (let i = 3; i <= segs.length; i++) {            // sandpie/shared-installed/<app>/...
+    if (f.size == null && segs[D]) sharedUnknown.add(segs[D].toLowerCase());
+    for (let i = D + 1; i <= segs.length; i++) {        // <sharedDir>/<app>/...
       const parent = segs.slice(0, i - 1).join('/').toLowerCase(), name = segs[i - 1];
       if (!dirs.has(parent)) dirs.set(parent, new Map());
       const last = i === segs.length;
@@ -1406,7 +1412,7 @@ async function handle(C, op) {
           const ents = []; for await (const ent of d.entries()) ents.push(ent);
           const dirRel = rel ? rel + '/' : '';
           await Promise.all(ents.map(async ([name, h]) => {
-            if (!rel && name === CF_CACHE) return;   // Dropbox-folder caches (sandpie-worker.js _CF_CACHE): not workspace files
+            if (!rel && CF_CACHE && name === CF_CACHE) return;   // the host's cloud-folder caches: not workspace files
             seen.add(name.toLowerCase());
             if (h.kind === 'directory') { out.push({ n: name, d: 1 }); return; }
             // A file this tab is writing through a private copy: its size is the copy's.
@@ -1451,7 +1457,7 @@ async function handle(C, op) {
           try { await walkDir('.ssh'); hasSsh = true; } catch (_) { hasSsh = !!(await cloudEntry(C, '.ssh')); }
           if (hasSsh) out.push({ n: '.ssh', d: 1 });
         }
-        if (C.scope && rel === C.scope && shareStore && !out.some((e) => e.n === 'sandpie')) out.push({ n: 'sandpie', d: 1 });
+        if (C.scope && rel === C.scope && shareStore && APP_DIR && !APP_DIR.includes('/') && !out.some((e) => e.n === APP_DIR)) out.push({ n: APP_DIR, d: 1 });
         // Not local and nothing indexed under it -- but if the index KNOWS it as a folder
         // (a cloud folder with no local copy and no indexed files, e.g. an empty one),
         // it is an empty directory, not a missing one. The parent listing showed it, so
@@ -2092,6 +2098,11 @@ self.onmessage = async (ev) => {
   // Test hook (tests/walios/e2e-bridge-stall.mjs, via the host's 'walios-debug-stall'): a
   // request whose path contains this substring never settles, standing in for the
   // unexplained stalls seen in prod. Off unless a test sets it.
+  if (m.t === 'host-cfg') {
+    const d = (v) => typeof v === 'string' ? v.replace(/^\/+|\/+$/g, '') : '';
+    APP_DIR = d(m.appDir); SHARED = d(m.sharedDir).toLowerCase(); CF_CACHE = d(m.cacheDir);
+    return;
+  }
   if (m.t === 'share-store') { shareStore = !!m.on; return; }
   if (m.t === 'shared-index') { setShared(m.files); return; }   // the team hub's apps (see setShared)
   if (m.t === 'cf-rev') { if (m.rel && cfRevs.get(relLo(m.rel)) === 'local') cfRevs.set(relLo(m.rel), String(m.rev || '')); return; }

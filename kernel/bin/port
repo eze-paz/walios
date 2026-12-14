@@ -40,7 +40,7 @@ kit() {
   need bash bash   # the kit's drivers are the farm's bash scripts
   [ -x "$KIT/bin/wali-cc" ] && return 0
   say "fetching the build kit"
-  r=$(host kit) || die "no build kit and no sandpie host to fetch it (/dev/hostcall)"
+  r=$(host kit) || die "no build kit and no host to fetch it (/dev/hostcall)"
   okreply "$r" || die "build kit: $(field "$r" error)"
   r=$(hostop mount "{\"url\":\"$(field "$r" url)\",\"prefix\":\"/\"}")
   okreply "$r" || die "build kit: $(field "$r" error)"
@@ -147,7 +147,7 @@ EOF
 
 keep() {   # keep NAME KIND ROOTS-FILE
   roots=$(sed 's/.*/"&"/' "$3" | tr '\n' ',' | sed 's/,$//' | sed 's/\\/\\\\/g')
-  r=$(host save ",\"name\":\"$(esc "$1")\",\"kind\":\"$2\",\"roots\":[$roots]") || { say "$1 is installed in this session (no sandpie host: not kept)"; return 0; }
+  r=$(host save ",\"name\":\"$(esc "$1")\",\"kind\":\"$2\",\"roots\":[$roots]") || { say "$1 is installed in this session (no host to keep it: not kept)"; return 0; }
   okreply "$r" && say "$1 kept: back in every walios session in this browser ($(field "$r" size))" \
     || say "$1 is installed in this session, but keeping it failed: $(field "$r" error)"
 }
@@ -155,7 +155,7 @@ keep() {   # keep NAME KIND ROOTS-FILE
 cmd=${1:-}; [ $# -gt 0 ] && shift
 case "$cmd" in
   ""|-h|--help|help) usage;;
-  list) r=$(host list) || die "no sandpie host"; okreply "$r" || die "$(field "$r" error)"; printf "%s" "$r" | sed -n 's/.*"b64":"\([^"]*\)".*/\1/p' | base64 -d;;
-  rm) [ $# -eq 1 ] || usage; r=$(host rm ",\"name\":\"$(esc "$1")\"") || die "no sandpie host"; okreply "$r" || die "$(field "$r" error)"; say "$1 forgotten (still here until this session ends)";;
+  list) r=$(host list) || die "no host"; okreply "$r" || die "$(field "$r" error)"; printf "%s" "$r" | sed -n 's/.*"b64":"\([^"]*\)".*/\1/p' | base64 -d;;
+  rm) [ $# -eq 1 ] || usage; r=$(host rm ",\"name\":\"$(esc "$1")\"") || die "no host"; okreply "$r" || die "$(field "$r" error)"; say "$1 forgotten (still here until this session ends)";;
   *) [ $# -eq 0 ] || usage; kit; py_port "$cmd";;
 esac

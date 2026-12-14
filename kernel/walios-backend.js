@@ -1,24 +1,30 @@
 // The walios boot library: builds a kernel run message (programs, OS image, CPython and its
 // bundles, env) and drives the guest->host channel. Source of truth: eze-paz/walios
 // kernel/walios-backend.js. kernel/terminal.html loads it with a <script> tag; a host that
-// embeds walios (sandpie) ships a byte-identical copy, so every host runs the same CPython.
+// embeds walios ships a byte-identical copy, so every host runs the same CPython.
 //
 // Host settings, read once when this file loads (set them on the global first):
 //   self.WALIOS_PKG_BASE, self.WALIOS_FARM_INDEX   where packages and the index come from
 //   self.WALIOS_SITECUSTOMIZE   URL of walios-sitecustomize.py (default: next to the kernel)
 //   self.WALIOS_IMAGE_FILES_AT  where a terminal on the disk image mounts the OPFS bridge
 //                               (default /root/files)
+//   self.WALIOS_PY_PATH         folders (':'-separated) every python3 appends to sys.path:
+//                               the host's own modules, seeded in the run's blobs
+// Settings that belong to the kernel, not to this file, go to the workers themselves:
+//   wali-worker.js, opfs-worker.js  {t:'host-cfg', appDir, sharedDir, cacheDir} once spawned
+//   wisp-worker.js                  {t:'svc', hosts} the names the host answers itself
+//   a cloud provider's worker module sets self.WaliosCloud (opfs-worker.js)
 //
-// Plain classic script on purpose â€” sandpie-worker.js is a classic Worker and cannot
+// Plain classic script on purpose â€” a host's classic Worker (importScripts) cannot
 // `import`, so this assigns onto the global instead of exporting.
 
 (function (g) {
   // Cache-buster for the walios workers (wali-worker.js and the rest of /walios/). Browsers
   // cache a versioned worker for a year, so every worker deploy needs a NEW value here or
   // tabs keep running the old kernel: a security fix is not deployed until this moves.
-  // Push the workers to sandpie-server's /walios/ copy first, then bump. Never reuse a value.
+  // Deploy the workers to the server first, then bump. Never reuse a value.
   // What each version changed: this file's git log.
-  const WORKER_V = 'sab10';   // sab10: memory grows take their base from grow()'s return value -- thread workers and the kernel grew the shared memory at once and took the same pages (scipy milp/linprog, signal czt heap corruption) (walios bec5e8e).   // sab9: mmap grows ahead + known-zero free blocks, cheaper pooled restore, node: lib/ shared per kernel, two warm spare node workers, faster fs calls, 64-bit offsets (walios a7858a1).   // sab8: spawn-fast -- syscalls answered by a shared kernel poller, path/stat caches, warm python start (mutable globals only), process workers reset ahead of use (walios spawn-fast).   // sab7: process workers reuse anonymous mmaps, socket receive buffer, kstats reqs (walios 238cd5e).   // sab6: SAB-only tidy -- no message-port guard, no redundant SAB check in the disk image (walios 17d6dd2).   // sab5: iOS footprint budget -- 1.5 GB (the WebContent jetsam limit), checked before every fork, spawn, thread and mmap (walios afcf393).   // sab4: real CPU count (nproc = cores), mmap zeroing via memory.fill (walios ae134bf).   // sab3: phone out-of-memory is address space -- grow failures are OOM (EAGAIN/ENOMEM, not fatal), memory-count ceiling (walios a25cb72).   // sab2: fork bomb recovery -- learned memory ceiling, EAGAIN near it, killall ends in-flight forks (walios 8d1f5e4).   // sab1: SAB is the kernel's only engine (no hybrid, no in-process JSPI engine), node is back, SAB bridges only (walios sab-only).   // img52-pool: workers and in-process instances pooled at exit, stored bundles reused across kernels, one compiled copy per program (walios e839147)
+  const WORKER_V = 'sab11';   // sab11: host settings replace the sandpie names (host-cfg appDir/sharedDir/cacheDir, self.WaliosCloud, host-listed services, WALIOS_* env); sab10: memory grows take their base from grow()'s return value -- thread workers and the kernel grew the shared memory at once and took the same pages (scipy milp/linprog, signal czt heap corruption) (walios bec5e8e).   // sab9: mmap grows ahead + known-zero free blocks, cheaper pooled restore, node: lib/ shared per kernel, two warm spare node workers, faster fs calls, 64-bit offsets (walios a7858a1).   // sab8: spawn-fast -- syscalls answered by a shared kernel poller, path/stat caches, warm python start (mutable globals only), process workers reset ahead of use (walios spawn-fast).   // sab7: process workers reuse anonymous mmaps, socket receive buffer, kstats reqs (walios 238cd5e).   // sab6: SAB-only tidy -- no message-port guard, no redundant SAB check in the disk image (walios 17d6dd2).   // sab5: iOS footprint budget -- 1.5 GB (the WebContent jetsam limit), checked before every fork, spawn, thread and mmap (walios afcf393).   // sab4: real CPU count (nproc = cores), mmap zeroing via memory.fill (walios ae134bf).   // sab3: phone out-of-memory is address space -- grow failures are OOM (EAGAIN/ENOMEM, not fatal), memory-count ceiling (walios a25cb72).   // sab2: fork bomb recovery -- learned memory ceiling, EAGAIN near it, killall ends in-flight forks (walios 8d1f5e4).   // sab1: SAB is the kernel's only engine (no hybrid, no in-process JSPI engine), node is back, SAB bridges only (walios sab-only).   // img52-pool: workers and in-process instances pooled at exit, stored bundles reused across kernels, one compiled copy per program (walios e839147)
 
   // Where the OS images and package bundles (every .wasm and .tar.gz named below) come
   // from. '' = next to wali-worker.js, i.e. this server's /walios/ -- sandpie's own copies,
@@ -31,6 +37,7 @@
   // (ART_LOCAL, as artFallback) so a CDN outage falls back to this server; a host that
   // must not touch this server (the public walios site) passes fallback:false.
   const PKG_BASE = typeof g.WALIOS_PKG_BASE === 'string' ? g.WALIOS_PKG_BASE : '';
+  const PY_PATH = typeof g.WALIOS_PY_PATH === 'string' ? g.WALIOS_PY_PATH : '';
   const SITECUSTOMIZE = typeof g.WALIOS_SITECUSTOMIZE === 'string' ? g.WALIOS_SITECUSTOMIZE : '';
   const IMAGE_FILES_AT = typeof g.WALIOS_IMAGE_FILES_AT === 'string' ? g.WALIOS_IMAGE_FILES_AT : '/root/files';
   // The build farm's package index (eze-paz/walios .github/workflows/farm.yml): one
@@ -279,8 +286,9 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
       // therefore asyncio â€” works.
       // Hosts that cannot do this (the node one) simply never set the flag, and
       // walios-repl.py's _loop_usable() then drives coroutines directly.
-      e.SANDPIE_ASYNCIO = '1';
-      e.SANDPIE_LAZY_PKGS = JSON.stringify(LAZY_PKGS);
+      e.WALIOS_ASYNCIO = '1';
+      e.WALIOS_LAZY_PKGS = JSON.stringify(LAZY_PKGS);
+      if (PY_PATH) e.WALIOS_PY_PATH = PY_PATH;
       // Autoconf reads $CONFIG_SITE before anything else and, failing that, only
       // $prefix/share/config.site -- where prefix is the PACKAGE's --prefix (default
       // /usr/local), not ours. So the file has to be named explicitly or configure would
@@ -329,9 +337,9 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
     //   lazyTars    host additions, keyed by module url
     //   blobs       host additions, path -> ArrayBuffer/Uint8Array; win over the defaults
     //   env         host additions; win over the defaults
-    //   rpc         seed sitecustomize + SANDPIE_HOST_RPC=1 so python can ask for bundles
+    //   rpc         seed sitecustomize + WALIOS_HOST_RPC=1 so python can ask for bundles
     //               over the frame channel (default true; the REPL brings its own)
-    //   fallback    false = no CDN -> /walios/ fallback map (hosts that are not sandpie)
+    //   fallback    false = no CDN -> /walios/ fallback map (hosts that serve no copies)
     //   argv, cwd, pty, cols, rows   as in the run message
     // The busybox root module; BB_VER above names the build. What each build added: this file's git log.
     BUSYBOX: art('busybox.wasm?v=' + BB_VER),
@@ -379,7 +387,7 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
       if (rpc) {
         // On the default path for every python in the guest, so an import miss can ask
         // the host for the bundle.
-        const sc = await this.bootFile((SITECUSTOMIZE || base + 'walios-sitecustomize.py') + '?v=6'); if (sc) blobs['/site-packages/_shims/sitecustomize.py'] = sc;
+        const sc = await this.bootFile((SITECUSTOMIZE || base + 'walios-sitecustomize.py') + '?v=7'); if (sc) blobs['/site-packages/_shims/sitecustomize.py'] = sc;
       }
       Object.assign(blobs, o.blobs || {});
       const env = Object.assign(
@@ -388,7 +396,7 @@ const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
           // git's scripted commands (git submodule, git-sh-setup, mergetool...) live here (git-core.tar.gz
           // below); the binary's own exec-path is the build prefix, which does not exist in walios.
           GIT_EXEC_PATH: '/usr/libexec/git-core' },
-        rpc ? { SANDPIE_HOST_RPC: '1' } : {},
+        rpc ? { WALIOS_HOST_RPC: '1' } : {},
         this.env(o.kind),
         // AFTER env(): its SSL_CERT_FILE points at certifi, which only exists once python's
         // companion tar is mounted, and git/wget need trust before that.

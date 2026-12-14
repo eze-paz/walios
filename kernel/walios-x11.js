@@ -11,7 +11,7 @@
 // Nothing here is walios-specific beyond the transport: { postMessage({t:'data', b}),
 // onmessage <- {t:'data'|'eof'|'refused'|'open'} }.
 //
-// CLASSIC script. SandpieX11.attach(port, canvas, opts) -> session
+// CLASSIC script. WaliosX11.attach(port, canvas, opts) -> session
 //   session: { ready: Promise<{width,height,vendor}>, close(), stats, onclose }
 (function (root) {
   'use strict';
@@ -358,5 +358,5 @@
     return session;
   }
 
-  root.SandpieX11 = { attach, keysymOf };
+  root.WaliosX11 = { attach, keysymOf };
 })(typeof self !== 'undefined' ? self : this);

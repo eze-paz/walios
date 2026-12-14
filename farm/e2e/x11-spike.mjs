@@ -175,7 +175,7 @@ async function displayTest() {
   const ch = new MessageChannel();
   w.postMessage({ t: 'tcp-open', dport: 6000, mp: ch.port2 }, [ch.port2]);
   const canvas = document.createElement('canvas'); document.body.appendChild(canvas);
-  const sess = SandpieX11.attach(ch.port1, canvas, { raf: false, log: L });
+  const sess = WaliosX11.attach(ch.port1, canvas, { raf: false, log: L });
   const tc = performance.now();
   const info = await sess.ready;
   L('connected in ' + Math.round(performance.now() - tc) + ' ms: ' + JSON.stringify(info));

@@ -215,6 +215,10 @@ const RIG_PAGE_JS = String.raw`
     o = o || {};
     const base = o.base || '/walios/';   // where this kernel's workers come from (see startRig o.kernels)
     const w = new Worker(base + 'wali-worker.js');
+    // the host's settings (wali-worker/opfs-worker 'host-cfg'): o.hostCfg, or in these rigs the
+    // OPFS scope is the app's own folder (protected, never migrated into a disk image)
+    const hostCfg = Object.assign({ t: 'host-cfg' }, o.hostCfg || (o.scope ? { appDir: o.scope } : {}));
+    w.postMessage(hostCfg);
     const k = { id, w, runs: 0, cur: null, events: [], ow: null, ww: null, chan: null, kq: new Map(), kseq: 0, conns: new Set() };
     k.chan = B.hostChannel({ worker: w, pkgs, onScreen: (s) => { if (k.cur) k.cur.out += s; } });
     w.addEventListener('message', (ev) => {
@@ -234,6 +238,7 @@ const RIG_PAGE_JS = String.raw`
     if (o.opfs) {
       // o.sharedOpfs: ONE opfs-worker for every kernel of the page, a channel each (as sandpie-worker.js _OwChannel)
       const ow = (o.sharedOpfs && window.__sow) || new Worker(base + 'opfs-worker.js'); if (o.sharedOpfs) window.__sow = ow;
+      ow.postMessage(hostCfg);
       const chId = o.sharedOpfs ? (window.__sowN = (window.__sowN || 0) + 1) : undefined; k.owShared = !!o.sharedOpfs;
       ow.addEventListener('message', (ev) => { const d = ev.data; if (d && (d.t === 'stuck' || d.t === 'recovered' || d.t === 'note' || d.t === 'slow' || d.t === 'host-req')) {
         k.events.push(Object.assign({}, d, { from: 'opfs', at: Date.now() }));

@@ -265,15 +265,14 @@ function allowedHost(host) {
 }
 
 // ---- Host services ----
-// A name under .sandpie (dropbox.sandpie, ...) is a service the HOST answers, as plain HTTP/1.1
-// on port 80: the guest's connection never reaches the relay. The host lists the names it
-// serves ({t:'svc', hosts:[...]}); each request goes up whole as {t:'svc-req', rid, host,
+// A name the host lists ({t:'svc', hosts:[...]}) is a service the HOST answers, as plain
+// HTTP/1.1 on port 80: the guest's connection never reaches the relay; each request goes up whole as {t:'svc-req', rid, host,
 // method, path, headers:[[k,v]], body} and the answer comes back as {t:'svc-res', rid, status,
 // headers}, {t:'svc-data', rid, b} ..., {t:'svc-end', rid, err}. The response is re-framed
 // chunked (or with no body for HEAD/1xx/204/304). Used for Dropbox: the host adds the token,
 // so the guest (rclone) only ever holds a placeholder.
-const HOSTED = /\.sandpie\.?$/i;
 const hostSvc = new Set();
+const HOSTED = { test: (h) => hostSvc.has(String(h).replace(/\.$/, '').toLowerCase()) };
 const svcReqs = new Map();        // rid -> conn
 let nextRid = 1;
 self.addEventListener('message', (ev) => { const d = ev.data; if (!d || typeof d.t !== 'string' || d.t.slice(0, 3) !== 'svc') return;
@@ -354,10 +353,10 @@ function httpConn(id, s, host) {
 async function handle(op) {
   const a0 = ctl[3], a1 = ctl[4], a2 = ctl[5];
   if (op === OP.CONNECT) {
-    { // a host service (a name under .sandpie): no relay involved, so no waiting for one
+    { // a host service (a name the host listed): no relay involved, so no waiting for one
       const [ip, portStr] = new TextDecoder().decode(data.slice(0, a0)).split('|'), host = ipToName.get(ip) || ip;
       if (HOSTED.test(host)) {   // a host service: plain HTTP served by the host, never the relay
-        if (+portStr !== 80 || !hostSvc.has(host)) return finish(ECONNREFUSED);
+        if (+portStr !== 80) return finish(ECONNREFUSED);
         const id = nextStream++;
         const s = { rxq: [], closed: false, via: 'l', rx: true, host, spec: null, tx: null, txBytes: 0 };
         s.http = httpConn(id, s, host);
