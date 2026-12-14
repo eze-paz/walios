@@ -35,6 +35,8 @@ const WORK = [
   ['index-pack --threads=3', (k) => ip(3, k)],
   ['clone -n', (k) => `cd /root && rm -rf c-${k} && git clone -n -q git://10.9.9.9:9418/${RNAME} c-${k} && rm -rf c-${k}`],
 ];
+// WORK: only these workloads (comma-separated prefixes: ip1, ip3, clone), for parallel CI jobs
+if (process.env.WORK) { const want = process.env.WORK.split(','); const key = (n) => n.startsWith('clone') ? 'clone' : 'ip' + n.slice(-1); for (let i = WORK.length - 1; i >= 0; i--) if (!want.includes(key(WORK[i][0]))) WORK.splice(i, 1); }
 const rig = await startRig({ kernels: KS, wisp: true, wispLoopback: true, disk: true, wispPorts: '9418', wispNat: { '10.9.9.9': '127.0.0.1' } });
 const t = {}, hashes = {};
 try {

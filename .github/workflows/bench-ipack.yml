@@ -13,7 +13,10 @@ permissions: { contents: write }
 jobs:
   bench:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { work: [ip1, ip3, clone] }   # one job per workload, in parallel
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 2 }
@@ -33,8 +36,9 @@ jobs:
           du -sh "$RUNNER_TEMP/srv/curl.git/objects/pack"; nproc
       - name: Kernel variants
         run: |
-          # A = the kernel before this commit; B, C = this commit's kernel with a 0.2 / 1 ms poll
-          mkdir -p "$RUNNER_TEMP/k-A"; for f in wali-worker wali-proc-worker opfs-worker wisp-worker; do git show HEAD~1:kernel/$f.js > "$RUNNER_TEMP/k-A/$f.js"; done
+          # A = the kernel before the yielding poll (git-fast 8a7b470); B, C = this kernel with a 0.2 / 1 ms poll
+          git fetch -q --depth=1 origin 8a7b47082b39bb37ef89bf2e84b667db18335a24
+          mkdir -p "$RUNNER_TEMP/k-A"; for f in wali-worker wali-proc-worker opfs-worker wisp-worker; do git show 8a7b47082b39bb37ef89bf2e84b667db18335a24:kernel/$f.js > "$RUNNER_TEMP/k-A/$f.js"; done
           for v in 0.2 1.0; do d="$RUNNER_TEMP/k-$v"; mkdir -p "$d"; cp kernel/{wali-worker,wali-proc-worker,opfs-worker,wisp-worker}.js "$d/"
             sed -i "s#^const KSPIN_MS = 0.02;#const KSPIN_MS = $v;#" "$d/wali-worker.js"; grep -m1 '^const KSPIN_MS' "$d/wali-worker.js"; done
           grep -c kOtherReq "$RUNNER_TEMP/k-A/wali-worker.js" "$RUNNER_TEMP/k-0.2/wali-worker.js" || true
@@ -43,7 +47,8 @@ jobs:
           WALIOS_ASSETS: ${{ runner.temp }}/assets
           RIG_SERVER_DIR: ${{ github.workspace }}/relay   # the WISP relay (walios's copy of sandpie-server's)
           REPO: ${{ runner.temp }}/srv/curl.git
-          TRIALS: '6'
+          TRIALS: '4'
+          WORK: ${{ matrix.work }}
           OUT: bench-ipack.json
         run: |
           KERNELS="A=$RUNNER_TEMP/k-A,B=$RUNNER_TEMP/k-0.2,C=$RUNNER_TEMP/k-1.0" node tests/walios/bench-ipack-ab.mjs 2>&1 | tee bench-ipack.txt
@@ -52,5 +57,5 @@ jobs:
         env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
         run: |
           [ -f bench-ipack.txt ] || echo "bench did not run" > bench-ipack.txt
-          gh release create "bench-ipack-${{ github.run_number }}" bench-ipack.txt $(ls bench-ipack.json 2>/dev/null) --prerelease \
-            --title "bench-ipack-${{ github.run_number }}" --target "$GITHUB_SHA" --notes "kernel A/B: A = the previous commit's kernel, B / C = this commit's with KSPIN 0.2 / 1 ms"
+          gh release create "bench-ipack-${{ github.run_number }}-${{ matrix.work }}" bench-ipack.txt $(ls bench-ipack.json 2>/dev/null) --prerelease \
+            --title "bench-ipack-${{ github.run_number }}-${{ matrix.work }}" --target "$GITHUB_SHA" --notes "kernel A/B: A = the previous commit's kernel, B / C = this commit's with KSPIN 0.2 / 1 ms"
