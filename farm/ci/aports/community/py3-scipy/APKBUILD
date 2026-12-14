@@ -42,6 +42,7 @@ prepare() {
 }
 
 build() {
+	{ node --version; env | wc -lc; env | cut -d= -f1 | tr "\n" " "; echo; printf "int main(){return 0;}" > /tmp/t.c && wali-cc /tmp/t.c -o /tmp/t.exe && /usr/local/bin/wali-run /tmp/t.exe; echo "probe rc=$?"; env -i PATH=$PATH /usr/local/bin/wali-run /tmp/t.exe; echo "probe clean-env rc=$?"; } >&2 || true
 	# a link through a response file skips the farm's side-module link (wali-cc reads its
 	# arguments, not @file): unuran_wrapper's 200 objects went that way
 	export MESON_RSP_THRESHOLD=10000000
