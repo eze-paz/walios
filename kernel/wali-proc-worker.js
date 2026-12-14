@@ -709,7 +709,7 @@ self.onmessage = async (ev) => {
     ctl = m.ctl; if (m.names) { names = m.names; sigs = m.sigs; } bulk = m.bulk;   // null: same as the last life
     bulkOp = names.indexOf('@.dlbytes');
     i32 = new Int32Array(ctl); i64 = new BigInt64Array(ctl); f64 = new Float64Array(ctl);
-    dlHandles.length = 0; asyncifyBuf = 0; asyncTail = 0; forkState = 'none'; forkRet = 0n; localArgv = null; localPid = 0;
+    dlHandles.length = 0; asyncifyBuf = 0; asyncTail = 0; forkState = 'none'; forkRet = 0n; localArgv = null; localPid = 0; localEnv = null;
     anonCache.length = 0; anonCacheB = 0; anonLive.clear();   // the previous process's ranges: its memory is restored from the snapshot
     anonMunmapIdx = names.indexOf('wali.SYS_munmap');
     anonFlushIdx = new Set(); names.forEach((n, i) => { if (n.startsWith('wali.') && ANON_FLUSH.has(n.slice(5))) anonFlushIdx.add(i); });
@@ -766,12 +766,13 @@ function restoreFromImage(memory, R) {
 
 // libc's start-up calls answered here (see putArgv in the kernel): argv as byte arrays, and the pid
 // for set_tid_address on the main thread. null: ask the kernel (a forked child, an old kernel).
-let localArgv = null, localPid = 0;
+let localArgv = null, localPid = 0, localEnv = null;
 function takeArgv(n, pid) {
-  localArgv = null; localPid = 0;
+  localArgv = null; localPid = 0; localEnv = null;
   if (!(n > 0) || !bulk || bulk.byteLength < n) return;
   const dv = new DataView(bulk), u8 = new Uint8Array(bulk), argc = dv.getUint32(0, true), out = []; let o = 4;
   for (let k = 0; k < argc; k++) { const l = dv.getUint32(o, true); out.push(u8.slice(o + 4, o + 4 + l)); o += 4 + l; }
+  localEnv = null; if (o + 4 <= n) { const l = dv.getUint32(o, true); if (o + 4 + l <= n) localEnv = u8.slice(o + 4, o + 4 + l); }
   localArgv = out; localPid = pid | 0;
 }
 const LOCAL_CALLS = {
@@ -781,6 +782,9 @@ const LOCAL_CALLS = {
   __cl_copy_argv: (a) => { const b = localArgv[Number(a[1])] || EMPTY_U8, p = Number(a[0]) >>> 0;
     const m = new Uint8Array((inst.exports.memory || gMemory).buffer); m.set(b, p); m[p + b.length] = 0; return b.length; },
   SYS_set_tid_address: () => (localPid > 0 ? localPid : undefined),
+  __get_init_env0: (a) => { if (!localEnv) return undefined; const p = Number(a[0]) >>> 0;
+    if (p && (Number(a[1]) | 0) >= localEnv.length) new Uint8Array((inst.exports.memory || gMemory).buffer).set(localEnv, p);
+    return localEnv.length; },
 };
 const EMPTY_U8 = new Uint8Array(0);
 

@@ -205,7 +205,17 @@ function dirSetMode(p, bits) {
   dirModes.set(p, bits & 0o7777);
   if (inOpfs(p) && p !== opfsMount) { const br = initOpfs(); if (br) { try { const pb = te.encode(opfsRel(p)); br.call(OFS.SETMODE, pb.length, bits & 0o7777, 0, pb); } catch (_) {} } }
 }
-const envFileCache = { key: null, out: null };   // __get_init_envfile0
+const envFileCache = { key: null, out: null };   // envBytes
+// The environment as NUL-terminated entries, encoded once per distinct environment.
+function envBytes(env) {
+  const key = env.join('\0');
+  if (envFileCache.key === key) return envFileCache.out;
+  const parts = env.map((e) => benc(e));
+  const out = new Uint8Array(parts.reduce((n, b) => n + b.length + 1, 0));
+  let o = 0; for (const b of parts) { out.set(b, o); o += b.length + 1; }   // each entry NUL-terminated
+  envFileCache.key = key; envFileCache.out = out;
+  return out;
+}
 function addFile(p, data, mode = 0o100644) {
   const parent = p.slice(0, p.lastIndexOf('/')) || '/';
   mkdirp(parent);
@@ -3292,7 +3302,7 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker('wali-proc-worker.js?v=pw6');
+      const w = new Worker('wali-proc-worker.js?v=pw7');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
@@ -3493,12 +3503,14 @@ function preReincarnate(modKey, e) {
 const KPARK_RUN = 9, KPARK_REWIND = 10, KPARK_BYE = 11;
 // argv into the bulk buffer for the worker (proc worker takeArgv): u32 argc, then per argument
 // u32 length + its bytes. Returns the bytes used, 0 if it does not fit (the kernel answers).
-function putArgv(bulk, argv) {
+function putArgv(bulk, argv, env) {
   if (!bulk || !argv) return 0;
   const parts = argv.map((a) => benc(a)); let n = 4; for (const b of parts) n += 4 + b.length;
+  const eb = env && env.length ? envBytes(env) : new Uint8Array(0); n += 4 + eb.length;   // then the environment (__get_init_env0)
   if (bulk.byteLength < n) { if (!bulk.growable || n > bulk.maxByteLength) return 0; try { bulk.grow(n); } catch (_) { return 0; } }
   const dv = new DataView(bulk), u8 = new Uint8Array(bulk); let o = 4; dv.setUint32(0, parts.length, true);
   for (const b of parts) { dv.setUint32(o, b.length, true); u8.set(b, o + 4); o += 4 + b.length; }
+  dv.setUint32(o, eb.length, true); u8.set(eb, o + 4);
   return n;
 }
 function parkGo(ctl, state, args) {
@@ -9147,6 +9159,15 @@ class Process {
       }
       const name = im.name;
       if (name === '__init' || name === '__deinit') wali[name] = () => 0;
+      // walios libc (musl-patches/src/env/initenv.c, 2026-12-14): the environment copied straight
+      // into the caller's buffer -- one call (usually answered by the process worker itself,
+      // see putArgv) instead of a file to create, open, fstat, read and close. Returns the bytes
+      // needed; copies only when size covers them.
+      else if (name === '__get_init_env0') wali[name] = (buf, sz) => {
+        const out = S.env.length ? envBytes(S.env) : new Uint8Array(0);
+        if (buf && (sz | 0) >= out.length) S.wbytes(buf, out);
+        return out.length;
+      };
       else if (name === '__get_init_envfile0') wali[name] = (buf, sz) => {
         // walios libc (musl-patches/src/env/initenv.c): the environment as a NUL-separated file,
         // like /proc/self/environ -- values may contain newlines (a multi-line GIT_EDITOR,
@@ -9155,15 +9176,7 @@ class Process {
         // A loop starts process after process with the same environment: encode it once
         // (TextEncoder over the whole env was ~0.05 ms of every process start, 2026-12-14).
         // Each process still gets its own copy of the bytes.
-        const key = S.env.join("\0");
-        let out = envFileCache.key === key ? envFileCache.out : null;
-        if (!out) {
-          const parts = S.env.map((e) => benc(e));
-          out = new Uint8Array(parts.reduce((n, b) => n + b.length + 1, 0));
-          let o = 0; for (const b of parts) { out.set(b, o); o += b.length + 1; }   // each entry NUL-terminated
-          envFileCache.key = key; envFileCache.out = out;
-        }
-        out = out.slice();
+        let out = envBytes(S.env).slice();
         addFile(`/.wali_env_${S.pid}`, out);
         S.wstr(buf, `/.wali_env_${S.pid}`, sz); return 1;
       };
@@ -9484,7 +9497,7 @@ class Process {
     this._bulk = bulk;
     const pre = !!(recw && recw.ctl && recw.names === plan.names);   // reset ahead by preReincarnate
     const ctl = spare ? spare.ctl : pre ? recw.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw6');
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw7');
     this.procWorker = w;
     // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
     // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
@@ -9664,7 +9677,7 @@ class Process {
       // argv and the pid go along, so the worker answers libc's start-up calls itself
       // (__init, __cl_get_argc / _argv_len / _copy_argv, set_tid_address): 6+ round trips to this
       // thread per process start, each one queued behind the start-up work still running here.
-      const an = putArgv(this._bulk, this.argv);
+      const an = putArgv(this._bulk, this.argv, this.env);
       if (this._parked) parkGo(ctl, KPARK_RUN, [this._asyncTail || 0, an, this.pid]);
       else w.postMessage({ t: 'run', asyncTail: this._asyncTail || 0, argvN: an, pid: this.pid });
     }
@@ -9700,7 +9713,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw6');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw7');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);

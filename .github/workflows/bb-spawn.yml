@@ -4,7 +4,7 @@ name: bb-spawn
 on:
   push:
     branches: [spawn-fast]
-    paths: ['runtimes/busybox/**', '.github/workflows/bb-spawn.yml']
+    paths: ['runtimes/busybox/**', 'musl-patches/src/env/**', '.github/workflows/bb-spawn.yml']
 permissions: { contents: write }
 concurrency: { group: bb-spawn, cancel-in-progress: true }
 jobs:
