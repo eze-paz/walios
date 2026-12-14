@@ -1,4 +1,4 @@
-  await load('/modules/walios-backend.js'); await load('/__rig.js'); while (!window.RIG) await sl(50);
+  await load('/walios/walios-backend.js'); await load('/__rig.js'); while (!window.RIG) await sl(50);
   await RIG.boot('k', { opfs: true, wisp: true, base: '/k/K/' }); await RIG.run('k', 'true', 60000);
   const T = async (name, body) => { const t = Date.now(); const r = await RIG.run('k', 'i=0; while [ $i -lt 100 ]; do ' + body + '; i=$((i+1)); done; echo ok', 100000); await note(name + ' ' + (Date.now() - t) + ' ms ' + r.out.trim().slice(-20).replace(/\n/g, ' ') + (r.err || '').slice(0, 80)); };
   await T('warm', 'cat /etc/passwd >/dev/null');

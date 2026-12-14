@@ -1,5 +1,5 @@
 // Publish a snapshot of every walios artifact (the .wasm and .tar.gz files
-// modules/walios-backend.js names) as one GitHub Release, which worker.js then serves.
+// kernel/walios-backend.js names) as one GitHub Release, which worker.js then serves.
 //
 //   node farm/cdn/publish-release.mjs --list
 //   node farm/cdn/publish-release.mjs --tag pkgs-2026-10-31 --src <dir> [--repo eze-paz/walios]
@@ -22,7 +22,7 @@ const repo = args.repo || 'eze-paz/walios';
 // loader fetches. Absolute paths (/walios/walios-node-poc/...) are not artifacts.
 function artifacts() {
   globalThis.self = globalThis;
-  const src = fs.readFileSync(path.join(process.env.SANDPIE_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../sandpie'), 'modules/walios-backend.js'), 'utf8');
+  const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../kernel/walios-backend.js'), 'utf8');
   new Function(src)();
   const B = globalThis.WALIOS_BACKEND, s = new Set();
   const add = (u) => { if (u && !u.startsWith('/') && !/^[a-z]+:/i.test(u)) s.add(u.replace(/\?.*$/, '')); };
@@ -75,4 +75,4 @@ const upload = async (name, data, type) => {
 };
 for (const f of files) await upload(f, fs.readFileSync(path.join(args.src, f)), f.endsWith('.wasm') ? 'application/wasm' : 'application/gzip');
 await upload('SHA256SUMS', Buffer.from(sums), 'text/plain');
-console.log(`done: ${rel.html_url}\nset PKG_BASE in modules/walios-backend.js to  https://<cdn>/${args.tag}/`);
+console.log(`done: ${rel.html_url}\nset PKG_BASE in kernel/walios-backend.js to  https://<cdn>/${args.tag}/`);

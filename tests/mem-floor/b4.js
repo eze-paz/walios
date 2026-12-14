@@ -1,4 +1,4 @@
-  await load('/modules/walios-backend.js'); await load('/__rig.js'); while (!window.RIG) await sl(50);
+  await load('/walios/walios-backend.js'); await load('/__rig.js'); while (!window.RIG) await sl(50);
   await RIG.boot('k', { opfs: true, wisp: true, base: '/k/K/' }); await RIG.run('k', 'true', 60000);
   await ph('boot1', 4000);
   await ph('loop', 0);

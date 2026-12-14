@@ -35,13 +35,9 @@ export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 // Where the page's files come from, in this repo:
 //   /walios/<f>                   kernel/ (the source), then WALIOS_ASSETS (files only the box serves,
 //                                 e.g. a dir filled by eze-paz/sandpie tests/walios/fetch-assets.sh), then browser/
-//   /modules/*                    the boot code (walios-backend.js, walios-sitecustomize.py, walios-x11.js): this repo's
-//                                 browser/ copies; SANDPIE_DIR=<a sandpie checkout> serves that checkout's modules/ instead
-const SANDPIE = process.env.SANDPIE_DIR ? path.resolve(process.env.SANDPIE_DIR) : null;
-const modFile = (rel) => SANDPIE ? path.join(SANDPIE, rel) : path.join(repoRoot, 'browser', rel.slice('modules/'.length));
 const WAL_DIRS = [path.join(repoRoot, 'kernel'), process.env.WALIOS_ASSETS, path.join(repoRoot, 'browser')].filter(Boolean).map((d) => path.resolve(d));
 const walFile = (name) => { for (const d of WAL_DIRS) { const f = path.join(d, name); if (fs.existsSync(f) && !fs.statSync(f).isDirectory()) return f; } return null; };
-const served = (f) => [repoRoot, SANDPIE, ...WAL_DIRS].filter(Boolean).some((d) => f.startsWith(d));
+const served = (f) => [repoRoot, ...WAL_DIRS].some((d) => f.startsWith(d));
 const CDN = 'https://walios-pkgs.gasn2-04a.workers.dev/';
 const DEFAULT_INDEX = CDN + 'farm-2026-11-30-92m-merge-x11e/index.json';
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.css': 'text/css',
@@ -95,7 +91,7 @@ export async function startRig(o = {}) {
       if (rel.startsWith('__localpkg/')) { const n = rel.slice(11).replace(/.wasm$/, ''); if (localPkgs[n]) { res.writeHead(200, { ...h, 'content-type': 'application/wasm' }); return fs.createReadStream(localPkgs[n]).pipe(res); } }
       if (rel.startsWith('cdn/')) { const f = await cdnGet(rel.slice(4)); res.writeHead(200, { ...h, 'content-type': MIME[path.extname(rel)] || 'application/octet-stream' }); return fs.createReadStream(f).pipe(res); }
       if (o.route) { const r = await o.route(rel, req, res, h); if (r) return; }
-      let file = rel.startsWith('walios/') ? (walFile(rel.slice(7)) || path.join(repoRoot, rel)) : rel.startsWith('modules/') ? modFile(rel) : path.join(repoRoot, rel);
+      let file = rel.startsWith('walios/') ? (walFile(rel.slice(7)) || path.join(repoRoot, rel)) : path.join(repoRoot, rel);
       if (kdir && rel.startsWith('walios/') && KERNEL_FILES.has(rel.slice(7))) file = path.join(kdir, rel.slice(7));
       // o.kernels {name: dir}: a second (third...) kernel in the same page, at /k/<name>/ (boot's base)
       const km = o.kernels ? /^k\/([A-Za-z0-9_-]+)\/(.+)$/.exec(rel) : null;
@@ -107,7 +103,7 @@ export async function startRig(o = {}) {
       if (!served(file) && !(kdir && file.startsWith(path.resolve(kdir)))) { res.writeHead(404); return res.end('nf'); }
       if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end('nf'); }
       let body = fs.readFileSync(file);
-      if (rel === 'modules/walios-backend.js') body = Buffer.concat([Buffer.from(prefix), body]);
+      if (rel === 'walios/walios-backend.js') body = Buffer.concat([Buffer.from(prefix), body]);
       res.writeHead(200, { ...h, 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
       res.end(body);
     } catch (e) { try { res.writeHead(500); res.end(String(e)); } catch (_) {} }
@@ -206,7 +202,7 @@ export function checker() {
   return c;
 }
 
-const RIG_HTML = '<!doctype html><meta charset="utf-8"><title>walios rig</title><script src="/modules/walios-backend.js"></script><script src="/__rig.js"></script>';
+const RIG_HTML = '<!doctype html><meta charset="utf-8"><title>walios rig</title><script src="/walios/walios-backend.js"></script><script src="/__rig.js"></script>';
 
 const RIG_PAGE_JS = String.raw`
 'use strict';

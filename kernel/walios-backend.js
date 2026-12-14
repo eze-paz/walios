@@ -1,0 +1,936 @@
+// The walios boot library: builds a kernel run message (programs, OS image, CPython and its
+// bundles, env) and drives the guest->host channel. Source of truth: eze-paz/walios
+// kernel/walios-backend.js. kernel/terminal.html loads it with a <script> tag; a host that
+// embeds walios (sandpie) ships a byte-identical copy, so every host runs the same CPython.
+//
+// Host settings, read once when this file loads (set them on the global first):
+//   self.WALIOS_PKG_BASE, self.WALIOS_FARM_INDEX   where packages and the index come from
+//   self.WALIOS_SITECUSTOMIZE   URL of walios-sitecustomize.py (default: next to the kernel)
+//   self.WALIOS_IMAGE_FILES_AT  where a terminal on the disk image mounts the OPFS bridge
+//                               (default /root/files)
+//
+// Plain classic script on purpose â€” sandpie-worker.js is a classic Worker and cannot
+// `import`, so this assigns onto the global instead of exporting.
+
+(function (g) {
+  // Cache-buster for the walios workers (wali-worker.js and the rest of /walios/). Browsers
+  // cache a versioned worker for a year, so every worker deploy needs a NEW value here or
+  // tabs keep running the old kernel: a security fix is not deployed until this moves.
+  // Push the workers to sandpie-server's /walios/ copy first, then bump. Never reuse a value.
+  // What each version changed: this file's git log.
+  const WORKER_V = 'sab8';   // sab8: spawn-fast -- syscalls answered by a shared kernel poller, path/stat caches, warm python start (mutable globals only), process workers reset ahead of use (walios spawn-fast).   // sab7: process workers reuse anonymous mmaps, socket receive buffer, kstats reqs (walios 238cd5e).   // sab6: SAB-only tidy -- no message-port guard, no redundant SAB check in the disk image (walios 17d6dd2).   // sab5: iOS footprint budget -- 1.5 GB (the WebContent jetsam limit), checked before every fork, spawn, thread and mmap (walios afcf393).   // sab4: real CPU count (nproc = cores), mmap zeroing via memory.fill (walios ae134bf).   // sab3: phone out-of-memory is address space -- grow failures are OOM (EAGAIN/ENOMEM, not fatal), memory-count ceiling (walios a25cb72).   // sab2: fork bomb recovery -- learned memory ceiling, EAGAIN near it, killall ends in-flight forks (walios 8d1f5e4).   // sab1: SAB is the kernel's only engine (no hybrid, no in-process JSPI engine), node is back, SAB bridges only (walios sab-only).   // img52-pool: workers and in-process instances pooled at exit, stored bundles reused across kernels, one compiled copy per program (walios e839147)
+
+  // Where the OS images and package bundles (every .wasm and .tar.gz named below) come
+  // from. '' = next to wali-worker.js, i.e. this server's /walios/ -- sandpie's own copies,
+  // the default. A base ending in '/' fetches them from the public walios package release
+  // instead (eze-paz/walios farm/cdn/README.md): `${PKG_BASE}busybox.wasm`. The release tag in that
+  // base is the version, so the ?v= cache-busters are dropped there. Switching is this one
+  // string, or self.WALIOS_PKG_BASE set before this file loads (how the e2e points at a
+  // local proxy). Workers, bin/ scripts, cacert.pem and the package index stay on /walios/.
+  // Sandpie's own hosts also send wali-worker.js the CDN url -> /walios/ copy map
+  // (ART_LOCAL, as artFallback) so a CDN outage falls back to this server; a host that
+  // must not touch this server (the public walios site) passes fallback:false.
+  const PKG_BASE = typeof g.WALIOS_PKG_BASE === 'string' ? g.WALIOS_PKG_BASE : '';
+  const SITECUSTOMIZE = typeof g.WALIOS_SITECUSTOMIZE === 'string' ? g.WALIOS_SITECUSTOMIZE : '';
+  const IMAGE_FILES_AT = typeof g.WALIOS_IMAGE_FILES_AT === 'string' ? g.WALIOS_IMAGE_FILES_AT : '/root/files';
+  // The build farm's package index (eze-paz/walios .github/workflows/farm.yml): one
+  // release per run, served by the same CDN as https://<cdn>/<tag>/index.json. Its runnable
+  // packages join the package index as 'available' (one `apk add` away, never on PATH at
+  // boot). '' = off; self.WALIOS_FARM_INDEX overrides it like WALIOS_PKG_BASE.
+  // A tag is a frozen snapshot, so moving to a newer run is a deliberate edit here (+ this
+  // file's ?v). Current: r112 + the Rust lane (ripgrep, fd), 1424 packages indexed; what
+  // each earlier index added is in this file's git log.
+  // Packages resolve relative to this URL (same tag) unless their `file` is absolute.
+  // The default is this server's mirror of the tag's index (eze-paz/walios kernel/farm-index/,
+  // made by farm/cdn/dropbox-mirror.js): every `file` there is a public Dropbox link
+  // and `alt` the same file on the CDN worker, the fallback (wali-worker fetchArt). The worker
+  // alone stalled every cold boot ~21 s where Cloudflare IPs are blocked (Spain, match days).
+  // If both are unreachable, `apk add` of a farm package fails; everything built in keeps working.
+const FARM_INDEX = typeof g.WALIOS_FARM_INDEX === 'string' ? g.WALIOS_FARM_INDEX
+    : '/walios/farm-index/farm-2026-12-13-92m-merge-r117-odr.json';
+  // The index is fetched with this timeout, so an unreachable host costs seconds, not a boot.
+  const FARM_INDEX_TIMEOUT_MS = 8000;
+  const ART_LOCAL = {};
+  // Farm wasm builds that fail the farm e2e (A/B e2e-x86-93) while Alpine's x86-64 build passes
+  // the x86 pilot (x86pilot-8): `apk add` installs the x86-64 one (apk-x86). Kept on wasm:
+  // openssh (sshd's walios wrapper) and poppler (the PDF tools). Drop a name once its wasm
+  // build passes.
+  const X86_FIRST = new Set(["abuild", "acf-core", "acf-weblog", "alpine-git-mirror-syncd", "alsa-utils", "apparmor", "arpon", "base64", "bats-core", "bmd-tools", "crconf", "cutter", "czmq", "darkhttpd", "datefudge", "dmvpn", "f2fs-tools", "gcompat", "gptfdisk", "help2man", "in-sync", "iproute2", "iproute2-qos", "joe", "libdrm", "libeatmydata", "libepoxy", "libwebsockets", "lua-luassert", "lua-yaml", "mrtg", "muon", "nload", "perl-class-mix", "pjproject", "py3-cairo", "py3-dbus", "py3-html5lib", "py3-py-cpuinfo", "rarian", "ruby-racc", "socat", "subunit", "tk", "xmltoman", "zip", "zmap"]);
+  // The X display, started on its first client (wali-worker.js autostarts): a program on
+  // DISPLAY=:0 -- through /tmp/.X11-unix/X0 or 127.0.0.1:6000 -- or the Display pane
+  // (modules/walios-display.js) starts Xvfb + a window manager, once xorg-server is installed.
+  // Clients started meanwhile wait in connect() until it listens. Log: /tmp/walios-x11.log.
+  const X11_SESSION = [
+    'exec >/tmp/walios-x11.log 2>&1 </dev/null',
+    // fontconfig (Xft, cairo, pango clients) has no config of its own in walios
+    'if [ ! -e /etc/fonts/fonts.conf ]; then mkdir -p /etc/fonts; printf "%s\n" "<?xml version=\\"1.0\\"?>" "<fontconfig><dir>/usr/share/fonts</dir><cachedir>/tmp/fontconfig</cachedir></fontconfig>" > /etc/fonts/fonts.conf; fi',
+    'Xvfb :0 -screen 0 ${WALIOS_X11_SCREEN:-1280x800x24} -listen tcp -ac -fbdir /tmp &',   // -fbdir: mmap the framebuffer (/tmp/Xvfb_screen0), which the kernel hands the page zero-copy ('fbuf-open')
+    'X=$!',
+    'export DISPLAY=:0',
+    'command -v xsetroot >/dev/null && xsetroot -solid "#24323a"',
+    '( sleep 1; for wm in jwm twm; do if command -v $wm >/dev/null; then $wm; break; fi; done ) &',   // 1s settle: jwm could start before Xvfb accepted connections and exit silently
+    'wait $X',
+  ].join('\n');
+  const X11_AUTOSTART = [{ ports: [6000], paths: ['/tmp/.X11-unix/X0', '@/tmp/.X11-unix/X0'], need: 'Xvfb', argv: ['sh', '-c', X11_SESSION] }];
+  const BB_VER = 'net17';   // net17: same 326 applets as net16; FEATURE_SH_NOFORK, ash starts plain commands and pipeline elements with posix_spawn, simple $(...) runs in the shell (walios spawn-fast, bb-spawn 8ec1596; libc env reader __get_init_env0 = needs kernel sab8).   // net16: Alpine's 310 applets + time, base32, crc32, ed, hexedit, ts, w, users, taskset, chrt, setarch, netcat, tftp, ftpget/put, uncompress, ascii (walios runtimes-ilp32-2026-12-06-25)
+  // busybox.wasm AND busybox.links (the applet set): bump together
+  // Applets of BB_VER that ash runs without an execve (busybox 1.36.1 APPLET_NOEXEC /
+  // APPLET_NOFORK, intersected with busybox.links). The kernel swaps an `apk add`ed package
+  // in for any other applet of the same name, but these never reach it: by bare name they
+  // stay busybox's, so apk tells the caller to run the package by path. Regenerate on a bump.
+  const BB_INPROC = new Set((
+    'add-shell addgroup adduser adjtimex arch awk basename blkdiscard blkid blockdev brctl cal chattr ' +
+    'chgrp chmod chown chroot chrt chvt cksum clear cp crc32 cryptpw cttyhack cut date dd deallocvt ' +
+    'delgroup deluser df dirname dnsdomainname dos2unix dumpkmap echo env expr false fatattr find fold ' +
+    'free fstrim fsync getopt groups hd head hexdump hostid hostname id ifenslave insmod ionice ip ' +
+    'ipaddr ipcalc ipcrm ipcs iplink ipneigh iproute iprule iptunnel kbd_mode kill killall killall5 ' +
+    'link linux32 linux64 ln loadfont loadkmap logname losetup ls lsattr lsmod lsusb md5sum mesg mkdir ' +
+    'mkfifo mknod mkpasswd mktemp modinfo modprobe mountpoint mv nameif nbd-client nice nohup nproc ' +
+    'partprobe paste pivot_root printenv printf ps pstree pwd pwdx raidautorun rdev readlink realpath ' +
+    'remove-shell renice reset resize rm rmdir rmmod seq setarch setconsole setfont setkeycodes ' +
+    'setlogcons setserial sha1sum sha256sum sha3sum sha512sum shuf sort stat stty sync sysctl tac ' +
+    'taskset test touch true truncate tty ttysize tunctl umount uname unix2dos unlink uptime users ' +
+    'usleep vconfig w which who whoami xargs xxd yes').split(' '));
+  // git-extras: scalar, git-shell, git-http-backend, git-daemon,
+  // mounted the first time git runs (kept out of the boot-time git-core).
+  const GIT_WASM = 'git-2.45.3-w4.wasm', GIT_EXTRAS = 'git-extras.tar.gz?v=3';   // w4: built with libcurl; git-extras v3 adds git-remote-http(s)/ftp(s) + git-http-fetch from the same tree
+  // rclone for the Dropbox mount (sandpie-worker.js _waliosCloudPrefix): the build WITH the host
+  // proxy patch (WALIOS_DROPBOX_PROXY: its Dropbox calls go to dropbox.sandpie, the host adds the real
+  // token). Under its own name: pkgcache/rclone.wasm is an older build without the patch, whose
+  // calls carry the guest's placeholder token (every path under /root answers EIO).
+  const RCLONE_WASM = 'rclone-proxy1.wasm?v=1';   // ?v: the kernel keeps it in Cache Storage (67 MB: past what the HTTP cache keeps)
+  const OSSH = 'openssh/', OSSH_V = '?v=10.6p2';   // the built-in ssh client (manifest below)
+  const art = (u) => {
+    if (!PKG_BASE || !u || u[0] === '/' || /^[a-z][a-z0-9+.-]*:/i.test(u)) return u;
+    const cdn = PKG_BASE + u.replace(/\?.*$/, '');
+    ART_LOCAL[cdn] = u;
+    return cdn;
+  };
+
+  // The main CPython. Reactor exec model: its exports are not wrapped in thunks that
+  // re-run __wasm_call_ctors, which is what made every cross-module call re-initialise
+  // mimalloc and flood stderr (25GB across a 12-package run, ~14x slower imports).
+  // Built in eze-paz/walios (runtimes/cpython*) on wali-musl: subprocess, os.popen, os.system
+  // and posix_spawn work. It, perl, lua and the bundles below are the farm's ILP32 (32-bit long)
+  // ABI, so farm mod/lib packages dlopen into them. Old bytes stay served from the box's
+  // walios/.v/ pins.
+  const MAIN = art('python_cxx.wasm?v=14');
+  // Perl 5.44.0 (eze-paz/walios runtimes/perl/build.sh): core XS modules linked in statically; its
+  // library (perllib.tar.gz, privlib /usr/lib/perl5/5.44.0) mounts on first run.
+  // XS modules from the farm (auto/*/*.so) load as wasm side modules (DynaLoader).
+  const PERL = art('perl.wasm?v=4');
+  // Lua 5.4.8 (eze-paz/walios runtimes/lua/build.sh). C modules (/usr/lib/lua/5.4/*.so, wasm side
+  // modules) load through require; Alpine's module paths (/usr/share/lua, /usr/lib/lua).
+  const LUA = art('lua.wasm?v=3');
+  const CLANG = art('clang.wasm?v=1');       // yowasp LLVM 22 core, shared+imported memory (see manifest())
+
+  // Every package bundle, with the mount point it unpacks to.
+  const BUNDLES = {
+    // Ships Lib/_sysconfigdata__linux_x86_64-linux-gnu.py, so sysconfig works without the numpy bundle.
+    stdlib:  ['pylib.tar.gz?v=4', '/py'],   // checked-hash .pyc: tar keeps no mtimes, so timestamp .pyc never match
+    ext:     ['walios-ext.tar.gz', '/ext'],
+    // certifi (TLS), packaging (micropip's resolver) and _shims/ctypes, which MUST be on
+    // the path before stdlib ctypes or pandas fails to import. Also requests + urllib3 +
+    // idna + charset_normalizer, and the two C extensions they need, zlib and _ssl, so one
+    // HTTP call mounts no heavy bundle. Eager, ~2.4MB gz, paid once per interpreter boot.
+    extras:  ['walios-extras.tar.gz?v=9', '/site-packages'],   // the ctypes stub raises OSError (pip/ensurepip work); source eze-paz/walios runtimes/python-shims
+    numpy:   ['walios-numpy.tar.gz?v=5', '/site-packages'],
+    docs:    ['walios-docs.tar.gz?v=9', '/site-packages'],   // carries the current _shims/ctypes too: a stale copy would overwrite extras' when docs mounts
+    mpl:     ['walios-mpl.tar.gz?v=5', '/site-packages'],
+  };
+  for (const k in BUNDLES) BUNDLES[k][0] = art(BUNDLES[k][0]);
+
+  // Which bundle provides which top-level module, for mount-on-import-miss.
+  const LAZY_PKGS = (() => {
+    const m = {};
+    for (const n of ['numpy', 'pandas', 'dateutil', 'pytz', 'tzdata', 'six', 'msgpack', 'simplejson']) m[n] = BUNDLES.numpy;
+    for (const n of ['PIL', 'lxml', 'docx', 'openpyxl', 'pptx', 'reportlab', 'pypdf', 'PyPDF2', 'bs4', 'soupsieve',
+                     'fontTools', 'xlsxwriter', 'olefile', 'OleFileIO_PL', 'striprtf', 'chardet', 'charset_normalizer',
+                     'et_xmlfile', 'fpdf', 'pdfminer', 'typing_extensions']) m[n] = BUNDLES.docs;
+    for (const n of ['matplotlib', 'mpl_toolkits', 'contourpy', 'kiwisolver']) m[n] = BUNDLES.mpl;
+    return m;
+  })();
+
+  const PY_ENV = {
+    PYTHONHOME: '/py',
+    PYTHONPATH: '/site-packages/_shims:/py/Lib:/ext:/site-packages',
+    PYTHONDONTWRITEBYTECODE: '1',
+    MPLBACKEND: 'Agg',
+    MPLCONFIGDIR: '/site-packages/_mplcache',      // prebuilt font cache: the in-guest scan costs >600s
+    SSL_CERT_FILE: '/site-packages/certifi/cacert.pem',  // default context otherwise loads ZERO CA certs
+    // Where `apk add` mounts the farm's pure-Perl / pure-Lua modules (Alpine's own paths:
+    // vendor_perl, and share/lua/<ver> for every Lua). perl's own @INC is /usr/lib/perl5.
+    // (/usr/share/perl5 too: the farm's build host puts INSTALLDIRS=vendor modules there.)
+    PERL5LIB: '/usr/share/perl5/vendor_perl:/usr/share/perl5:/usr/lib/perl5/vendor_perl',
+    LUA_PATH: '/usr/share/lua/5.4/?.lua;/usr/share/lua/5.4/?/init.lua;/usr/share/lua/common/?.lua;/usr/share/lua/common/?/init.lua;;',
+  };
+
+  g.WALIOS_BACKEND = {
+    WORKER_V,
+    MAIN,
+    BUNDLES,
+    LAZY_PKGS,
+    PY_ENV,
+
+    // Every program EVERY host has, so nothing works in the terminal and exits 127 in
+    // walios(). python/python3 must resolve to the SAME binary run_python uses (`pydl` is
+    // an alias). A host adds only what exists nowhere else.
+    manifest(busybox) {
+      const m = { busybox, sh: busybox, ash: busybox, hush: busybox,
+               python: MAIN, python3: MAIN, pydl: MAIN,
+               lua: LUA, perl: PERL, 'perl5.44.0': PERL,
+               // QuickJS-ng 0.16.2, wasm32-wasi-threads. Versioned: an unversioned URL is cached
+               // for a day, so a rebuild would reach browsers late.
+               qjs: 'qjs.wasm?v=threads', js: 'qjs.wasm?v=threads', qjsc: 'qjsc.wasm?v=threads',
+               // node: NOT a wasm guest. node-stub.wasm is a 652-byte WALI module that
+               // declares the syscall imports and a shared env.memory, purely so the
+               // kernel's _workerPlan() can derive names/sigs/memory the way it does for
+               // any guest; wali-worker.js then starts walios-node-poc/node-proc-worker.js (next to it)
+               // instead of wali-proc-worker.js, and node's own lib/*.js runs on the page's
+               // V8 over our syscalls. node lives in the walios repo
+               // (kernel/walios-node-poc/, served under /walios/); see its README.md.
+               node: '/walios/walios-node-poc/node-stub.wasm',
+               // The OpenSSH 10.6p2 CLIENT, built in like a distro's openssh-client. The farm's build (release
+               // farm-2026-11-27-104, real fork: ssh-agent daemonizes), each fetched on first use.
+               // sshd is `apk add openssh` (the server half: sshd, its helpers, a wrapper that
+               // makes the sshd user and host keys). scp/sftp run /usr/bin/ssh, which is this ssh.
+               ssh: OSSH + 'ssh.wasm' + OSSH_V, slogin: OSSH + 'ssh.wasm' + OSSH_V,
+               scp: OSSH + 'scp.wasm' + OSSH_V, sftp: OSSH + 'sftp.wasm' + OSSH_V,
+               'ssh-keygen': OSSH + 'ssh-keygen.wasm' + OSSH_V, 'ssh-agent': OSSH + 'ssh-agent.wasm' + OSSH_V,
+               'ssh-add': OSSH + 'ssh-add.wasm' + OSSH_V, 'ssh-keyscan': OSSH + 'ssh-keyscan.wasm' + OSSH_V,
+               make: 'make.wasm', gmake: 'make.wasm',
+               // Blink 1.1 (fork eze-paz/blink@walios 067fc33, walios release blink-wali-69) with the x86-64 -> wasm
+               // translator (-DBLINK_WASMJIT -DBLINK_JITCHAIN; kernel walijitImports; ?v=68 = interpreter only):
+               // the x86-64 emulator. The kernel hands any x86-64 Linux ELF to it, the way
+               // binfmt_misc hands one to qemu-user (wali-worker.js x86ExecRewrite); its root
+               // /opt/x86_64 is overlaid on "/". Fetched on the first x86 program.
+               blink: art('blink.wasm?v=69'),
+               // Farm builds (Alpine aports -> WALI ILP32, eze-paz/walios release
+               // farm-2026-11-03-29), fetched on first use. ?v= = upstream version. nano reads
+               // terminfo from the data bundle below (Alpine's ncurses-terminfo-base at the same
+               // version: the farm ships binaries only). xz is from branch farm-2026-11-03-34 on
+               // toolchain-2026-11-03-r, whose syscall() answers ENOSYS silently (xz probes
+               // landlock) and whose _start calls exit(), so stdout is flushed.
+               sqlite3: 'sqlite3.wasm?v=3.54.1', zip: 'zip.wasm?v=3.0', nano: 'nano.wasm?v=9.3',
+               xz: 'xz.wasm?v=5.8.4', file: 'file.wasm?v=5.48',   // file: branch farm-2026-11-03-35, same toolchain
+               // rsync: branch farm-2026-11-04-40 with a REAL fork() (sysroot -D__WALI_ASYNCIFY_FORK +
+               // wasm-opt --asyncify): its local receiver is a fork child that never execs.
+               rsync: 'rsync.wasm?v=3.5.1',
+               // 126MB, fetched on first use. Named rustc-wasm: `rustc` is the walios kernel/bin wrapper,
+               // which answers --version without loading this (exec resolves by basename here).
+               'rustc-wasm': 'rustc-threads.wasm',
+               // LLVM 22 (yowasp's build, converted to shared memory: scripts/wasm-import-memory.mjs
+               // --shared) as an ordinary guest -- one 75MB module that dispatches on argv[0].
+               // `cc`/`gcc` are the driver wrapper from walios kernel/bin (the driver cannot spawn its
+               // cc1/wasm-ld steps, the wrapper runs them as processes).
+               // NB `ar`, `ranlib`, `ld`, `nm`, `strip` and `objdump` are deliberately NOT here:
+               // they are seeded as absolutising wrapper scripts by toolBlobs() (see walios kernel/bin/ar)
+               // because clang.wasm resolves relative paths against "/". A manifest entry would
+               // materialise /bin/ar and shadow the wrapper, since PATH is /bin:/usr/bin.
+               // (As plain-named entries, `nm foo.o` looked for /foo.o and every libtool link
+               // failed. See walios kernel/bin/nm.)
+               // The raw driver is `clang-22`, NOT `clang`: exec resolves a program by its
+               // basename here first, so with `clang` in the manifest the cc wrapper seeded
+               // as /usr/bin/clang (toolBlobs) was never reached, and a plain `clang k.c`
+               // died with "no such file or directory". See walios kernel/bin/cc.
+               'clang-22': CLANG, 'wasm-ld': CLANG, 'llvm-ar': CLANG, 'llvm-ranlib': CLANG,
+               'llvm-nm': CLANG, 'llvm-strip': CLANG, 'llvm-objdump': CLANG };
+      for (const k in m) m[k] = art(m[k]);
+      return m;
+    },
+
+    // ONE mount strategy for every host: each carries hostChannel() below, so each mounts
+    // bundles on demand. The mode argument is ignored (kept so old callers keep working).
+    eagerTars(_mode) {
+      const t = { 'python.wasm': [BUNDLES.stdlib], [MAIN]: [BUNDLES.stdlib, BUNDLES.ext, BUNDLES.extras],
+               'rustc-threads.wasm': [['wali-rust-sysroot.tar.gz', '/sysroot']],
+               [PERL]: [['perllib.tar.gz?v=3', '/usr/lib/perl5']],
+               'nano.wasm?v=9.3': [['terminfo.tar.gz?v=6.6', '/']],         // /etc/terminfo (xterm, linux, vt100, dumb, ...)
+               'file.wasm?v=5.48': [['file-magic.tar.gz?v=5.48', '/']],     // /usr/share/misc/magic.mgc (Alpine libmagic 5.48)
+               // clang's resource dir (builtin headers, compiler-rt) at /usr, the WALI musl
+               // headers + libc at /sysroot. rustc's sysroot unions into /sysroot (lib/rustlib/).
+               // onig-wali unpacks /opt/wali/{lib/libonig.a,include/oniguruma.h}, which `cc`
+               // already has on its default -I/-L (see walios kernel/bin/cc), so `-lonig` just works.
+               // The OS ships it because WALI's ABI defeats oniguruma's own type selection:
+               // st.h/regint.h pick a pointer-sized integer from {long, long long} only, and
+               // here BOTH are 8 while a pointer is 4, so neither branch fires and st_data_t
+               // and hash_data_type are never declared. Every dependent (jq's vendored copy
+               // included) died on "unknown type name 'hash_data_type'". scripts/
+               // build-oniguruma-wali.sh supplies uintptr_t by FLAG, with no source patch.
+               [CLANG]: [['llvm-resources.tar.gz', '/usr'], ['wali-sysroot.tar.gz', '/sysroot'],
+                         ['onig-wali.tar.gz', '/']] };
+      // BUNDLES entries are art()'d already; art() leaves an absolute url alone.
+      const o = {};
+      for (const k in t) o[art(k)] = t[k].map(([u, p]) => [art(u), p]);
+      return o;
+    },
+
+    env(mode) {
+      const e = Object.assign({}, PY_ENV);
+      // NO_COLOR for the agent-facing hosts only. stdout looks like a tty here, so
+      // colourising tools reach for ANSI: `jq '.a'` came back as
+      // ESC[1;39m[ESC[0;39m2ESC[0m... which is noise in a tool result a model has to
+      // read, and worse, noise it might quote back. The interactive TERMINAL is the one
+      // host where colour is wanted, so it is excluded. NO_COLOR is the cross-tool
+      // convention (jq, ls, grep, ripgrep and others honour it).
+      if (mode !== 'terminal') e.NO_COLOR = '1';
+      // This backend is the BROWSER host: every process gets its own worker and the
+      // kernel answers blocking syscalls asynchronously (dlopen17), so epoll â€” and
+      // therefore asyncio â€” works.
+      // Hosts that cannot do this (the node one) simply never set the flag, and
+      // walios-repl.py's _loop_usable() then drives coroutines directly.
+      e.SANDPIE_ASYNCIO = '1';
+      e.SANDPIE_LAZY_PKGS = JSON.stringify(LAZY_PKGS);
+      // Autoconf reads $CONFIG_SITE before anything else and, failing that, only
+      // $prefix/share/config.site -- where prefix is the PACKAGE's --prefix (default
+      // /usr/local), not ours. So the file has to be named explicitly or configure would
+      // never look at /etc. See toolBlobs() for what it contains and why.
+      e.CONFIG_SITE = '/etc/config.site';
+      return e;
+    },
+
+    // ---- TLS trust + git config, for EVERY walios host ------------------------
+    // PY_ENV's SSL_CERT_FILE points at /site-packages/certifi/cacert.pem, which only
+    // exists once python's companion tar has been mounted. Anything that needs TLS
+    // before that -- `git clone`, wget, curl -- would have no trust store at all. The
+    // terminal and the walios() tool both take these two helpers, so neither can lack one.
+    CA_PATH: '/etc/ssl/certs/ca-certificates.crt',
+
+    tlsEnv() {
+      return {
+        SSL_CERT_FILE: this.CA_PATH,
+        CURL_CA_BUNDLE: this.CA_PATH,
+        GIT_CONFIG_GLOBAL: '/etc/gitconfig',
+        // Never prompt. A private repo cloned without credentials made git ask
+        // "Username for 'https://github.com':", read EOF on the tool's closed stdin,
+        // and die with exit 128 and the error swallowed -- so the clone "silently
+        // did nothing". With prompting off git fails immediately and SAYS it needs
+        // credentials, which is the actionable message; put a token in the URL for a
+        // private repo (https://x-access-token:TOKEN@github.com/owner/repo).
+        GIT_TERMINAL_PROMPT: '0',
+        // No pager and no interactive editor: an agent's `git log` must not try to run less,
+        // and `rebase --continue` must not wait for an editor that cannot open.
+        GIT_PAGER: 'cat', PAGER: 'cat', GIT_EDITOR: 'true', EDITOR: 'true',
+      };
+    },
+
+    // ---- ONE boot for every host -----------------------------------------------
+    // The run message a host posts to wali-worker.js, assembled in one place: the
+    // busybox root, the package index folded into the manifest and lazyTars, the TLS
+    // trust store + gitconfig, the apk client + its TSV, python's import-miss shim, and
+    // the env every guest needs. Hosts add only what is theirs (the terminal's build
+    // script, the tool's soffice bridge, the REPL's entry script).
+    //
+    //   kind        'terminal' | 'tool' | 'repl'  (selects env(kind) / eagerTars(kind))
+    //   base        where /walios/ is reachable from the caller (default '/walios/')
+    //   busybox     root module url (default this.BUSYBOX)
+    //   pkgs        pkgIndex() result or a promise of one (optional)
+    //   manifest    host additions; win over the package index
+    //   lazyTars    host additions, keyed by module url
+    //   blobs       host additions, path -> ArrayBuffer/Uint8Array; win over the defaults
+    //   env         host additions; win over the defaults
+    //   rpc         seed sitecustomize + SANDPIE_HOST_RPC=1 so python can ask for bundles
+    //               over the frame channel (default true; the REPL brings its own)
+    //   fallback    false = no CDN -> /walios/ fallback map (hosts that are not sandpie)
+    //   argv, cwd, pty, cols, rows   as in the run message
+    // The busybox root module; BB_VER above names the build. What each build added: this file's git log.
+    BUSYBOX: art('busybox.wasm?v=' + BB_VER),
+    // Has this browser's workspace moved into the disk image (sandpie-worker.js _wsfsInit)?
+    // Then /root outside sandpie/ lives there, for every host: the app's kernels and the
+    // terminal. Only the app moves a workspace in; a host that finds no image keeps plain OPFS.
+    rootImage() {
+      if (this._rootImageP) return this._rootImageP;
+      return (this._rootImageP = (async () => {
+        try {
+          const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('.walios-image');
+          const has = async (n) => { try { await d.getFileHandle(n); return true; } catch (_) { return false; } };
+          return (await has('migrated.json')) && !(await has('legacy.json'));
+        } catch (_) { return false; }
+      })());
+    },
+    // The small files every run seeds (bin/ scripts, busybox.links, sitecustomize.py,
+    // cacert.pem), fetched once per page instead of on every run: the tool calls
+    // runMessage() for each command on a kernel that is already up, so each command used to
+    // fetch all of them again, and on a WebView that does not keep its HTTP cache that is a
+    // download each time. Each caller gets its own copy, so a host that transfers the
+    // run message's buffers cannot empty the stored one. A failed fetch is not kept (the
+    // next run tries again). A new ?v= is a new url, so a bump still reaches the page.
+    _bootFiles: new Map(),
+    async bootFile(url) {
+      let p = this._bootFiles.get(url);
+      if (!p) {
+        p = fetch(url).then((r) => (r.ok ? r.arrayBuffer() : null), () => null);
+        this._bootFiles.set(url, p);
+      }
+      const buf = await p;
+      if (!buf) { if (this._bootFiles.get(url) === p) this._bootFiles.delete(url); return null; }
+      return buf.slice(0);
+    },
+    async runMessage(o) {
+      const base = o.base || '/walios/';
+      // the terminal: /root is the disk image and IMAGE_FILES_AT the host's store (its bridge is
+      // scoped to sandpie/), as in the app's whole-workspace kernels (sandpie-worker _imgRunOpts)
+      const img = o.kind === 'terminal' && await this.rootImage();
+      const bb = o.busybox || this.BUSYBOX;
+      const pkgs = o.pkgs ? await o.pkgs : null;
+      const rpc = o.rpc !== false;
+      this._gitUser = o.gitUser || null;          // read by tlsBlobs() below
+      const blobs = Object.assign({}, await this.tlsBlobs(base), await this.toolBlobs(base), pkgs ? this.pkgBlobs(pkgs) : {});
+      if (rpc) {
+        // On the default path for every python in the guest, so an import miss can ask
+        // the host for the bundle.
+        const sc = await this.bootFile((SITECUSTOMIZE || base + 'walios-sitecustomize.py') + '?v=6'); if (sc) blobs['/site-packages/_shims/sitecustomize.py'] = sc;
+      }
+      Object.assign(blobs, o.blobs || {});
+      const env = Object.assign(
+        { HOME: '/root', TERM: o.pty ? 'xterm' : 'dumb', PATH: '/usr/local/bin:/bin:/usr/bin:/py/bin', PS1: o.pty ? 'walios:$PWD$ ' : '', HOSTNAME: 'walios', LC_ALL: 'C.UTF-8',
+          DISPLAY: ':0',   // the X display (X11_AUTOSTART): GUI programs just work once xorg-server is installed
+          // git's scripted commands (git submodule, git-sh-setup, mergetool...) live here (git-core.tar.gz
+          // below); the binary's own exec-path is the build prefix, which does not exist in walios.
+          GIT_EXEC_PATH: '/usr/libexec/git-core' },
+        rpc ? { SANDPIE_HOST_RPC: '1' } : {},
+        this.env(o.kind),
+        // AFTER env(): its SSL_CERT_FILE points at certifi, which only exists once python's
+        // companion tar is mounted, and git/wget need trust before that.
+        this.tlsEnv(),
+        o.env || {});
+      return {
+        t: 'run', wasm: bb,
+        strace: !!g.WALIOS_STRACE,   // debugging: self.WALIOS_STRACE = true logs every syscall to stderr
+        manifest: Object.assign({}, pkgs ? pkgs.manifest : {}, this.manifest(bb), o.manifest || {}),
+        // o.tars: extra boot tars after the rootfs (a conversation's saved VM state, see
+        // sandpie-worker.js _waliosVm*). The kernel installs a run message's tars on EVERY run,
+        // so a host passes them on a kernel's first run only.
+        // git-core.tar.gz: git 2.45.3's scripted commands for GIT_EXEC_PATH (built by eze-paz/walios
+        // farm/ci/gittests): `git submodule` and friends.
+        // rootfs.tar.gz must be versioned: fetchArt only Cache-Stores ?v= urls, so an
+        // unversioned rootfs re-downloads on every cold boot (84 s first call on an iPhone).
+        // Bump ?v= whenever the served rootfs.tar.gz is rebuilt.
+        tars: [[art('rootfs.tar.gz?v=2'), '/'], [art('git-core.tar.gz?v=4'), '/']].concat(o.tars || []), opfs: img ? IMAGE_FILES_AT : '/root', blobs,
+        ...(img ? { disk: '/root', diskStore: '.walios-image' } : {}),
+        // /files is what the Pyodide backend calls the same OPFS root; a model that
+        // learned "/files/..." paths there must not get ENOENT here.
+        links: Object.assign({ '/files': '/root' }, o.links || {}),
+        lazyTars: Object.assign({}, pkgs ? pkgs.lazyTars : {}, this.eagerTars(o.kind), o.lazyTars || {}),
+        // After manifest()/eagerTars() above have art()'d every name into ART_LOCAL.
+        // + the farm's mirror -> CDN map (pkgIndex farmAlt), for every host.
+        artFallback: (PKG_BASE && o.fallback !== false) || (pkgs && pkgs.farmAlt && Object.keys(pkgs.farmAlt).length)
+          ? Object.assign({}, pkgs && pkgs.farmAlt, PKG_BASE && o.fallback !== false ? ART_LOCAL : {}) : undefined,
+        env, cwd: o.cwd || '/root', argv: o.argv, pty: !!o.pty, cols: o.cols || 120, rows: o.rows || 40,
+        autostart: o.autostart === false ? undefined : X11_AUTOSTART,
+      };
+    },
+
+    // The shell tools every host seeds into /usr/bin: the `cc` driver wrapper (also `gcc`),
+    // wfetch/wextract (the fetch + unpack steps build-pkg uses) and build-pkg itself (an Alpine aport -> a wasm binary,
+    // in-guest). Source of truth: eze-paz/walios kernel/bin/*, served under /walios/bin/.
+    async toolBlobs(base) {
+      const b = {};
+      // npm (also npx): the real npm, fetched and checked against a pinned sha512 on first use.
+      // npm-lite: a minimal installer from the real npm registry into /node_modules.
+      // Both need nothing but node.
+      await Promise.all(['cc', 'wfetch', 'wextract', 'build-pkg', 'ar', 'ranlib', 'ld',
+                         'nm', 'strip', 'objdump', 'pkg-config', 'npm', 'npm-lite', 'pip', 'rustc', 'apk-x86', 'port'].map(async (n) => {
+        // ?v= is cached immutable for a year (sandpie-server app.js): bump it with ANY bin/
+        // change.
+        const buf = await this.bootFile((base || '/walios/') + 'bin/' + n + '?v=15'); if (buf) b['/usr/bin/' + n] = buf;
+      }));
+      if (b['/usr/bin/cc']) { b['/usr/bin/gcc'] = b['/usr/bin/cc'].slice(0); b['/usr/bin/clang'] = b['/usr/bin/cc'].slice(0); }
+      if (b['/usr/bin/pip']) b['/usr/bin/pip3'] = b['/usr/bin/pip'].slice(0);
+      if (b['/usr/bin/npm']) b['/usr/bin/npx'] = b['/usr/bin/npm'].slice(0);
+      // config.site -- so a PLAIN `./configure` works on every autotools package.
+      // config.guess has no wasm case (`uname -m` is wasm32), so configure would stop at
+      // "cannot guess build type" before a single check. config.site is autoconf's own hook,
+      // so no package is patched. Only `build` is set: host then defaults to build, i.e. NOT a
+      // cross build, so configure keeps RUNNING its test programs instead of guessing answers.
+      // The build_alias guard keeps an explicit --build=... winning (AC_CACHE_CHECK skips its
+      // body when ac_cv_build is set). The guard MUST be an `if`, not a `&&` list: autoconf
+      // sources this file and aborts on a non-zero return, and `test -z "$build_alias" && ...`
+      // returns 1 whenever build-pkg passes --build.
+      b['/etc/config.site'] = new TextEncoder().encode(
+        '# walios. config.guess has no wasm32 case, so tell autoconf what we are.\n' +
+        '# Guarded so an explicit --build=... still wins (AC_CACHE_CHECK skips a set var).\n' +
+        '# Only build is set: host then defaults to build, so this is NOT a cross build and\n' +
+        '# configure keeps running its test programs.\n' +
+        '# The guard is an `if`: autoconf aborts if sourcing this file returns non-zero, and\n' +
+        '# a `&&` list returns 1 once build_alias is set.\n' +
+        'if test -z "$build_alias"; then ac_cv_build=${ac_cv_build=wasm32-unknown-linux-musl}; fi\n'
+      ).buffer;
+      // sys/cdefs.h -- the reason is inside the file. musl omits it, and a glibc-written
+      // package then fails at its FIRST header and mis-blames everything after it.
+      // It goes in /sysroot/include, NOT /usr/include: cc runs -nostdlibinc with
+      // -isystem /sysroot/include, so /usr/include is not on the include path and a
+      // header placed there is present and invisible (measured -- the file existed and
+      // the build failed with the identical error). bin/cc force-includes it, because
+      // on glibc nothing includes sys/cdefs.h directly either: features.h pulls it in
+      // from essentially every libc header, which is why packages just use the macros.
+      b['/sysroot/include/sys/cdefs.h'] = new TextEncoder().encode([
+        '/* sys/cdefs.h -- the glibc-isms musl leaves out, supplied by the OS.',
+        ' *',
+        ' * WHY: musl defines no __BEGIN_DECLS/__END_DECLS and ships no sys/cdefs.h at all, so a',
+        ' * package written against glibc dies at its first header with',
+        ' *     utf8.h:30:1: error: unknown type name |__BEGIN_DECLS|',
+        ' * which names neither glibc nor the missing file. Worse, the parser desyncs after it and',
+        ' * the REST of the log fills with "expected function body after function declarator" on',
+        ' * perfectly good K&R definitions -- so the TAIL of the errors blames the wrong thing.',
+        ' * That is what figlet looked like, and it cost two wrong diagnoses before someone read',
+        ' * the FIRST error instead of the last.',
+        ' *',
+        ' * Measured, before this file existed:',
+        ' *     make CC="cc -D__BEGIN_DECLS= -D__END_DECLS="',
+        ' *       -> rc 0, 0 errors, a 175,488-byte figlet that runs.',
+        ' *',
+        ' * These wrap declarations for C++ linkage, so the definitions are the standard ones.',
+        ' * NOT a package patch: the OS is supplying a header a Linux userland is expected to have.',
+        ' */',
+        '#ifndef _SYS_CDEFS_H',
+        '#define _SYS_CDEFS_H',
+        '',
+        '#ifndef __BEGIN_DECLS',
+        '# ifdef __cplusplus',
+        '#  define __BEGIN_DECLS extern "C" {',
+        '#  define __END_DECLS   }',
+        '# else',
+        '#  define __BEGIN_DECLS',
+        '#  define __END_DECLS',
+        '# endif',
+        '#endif',
+        '',
+        '/* The two that travel with them in glibc headers: __P brackets a pre-ANSI prototype and',
+        '   __THROW is a no-op outside glibc. The same packages use both. */',
+        '#ifndef __P',
+        '# define __P(args) args',
+        '#endif',
+        '#ifndef __THROW',
+        '# define __THROW',
+        '#endif',
+        '',
+        '#endif /* _SYS_CDEFS_H */',
+        ''
+      ].join(String.fromCharCode(10))).buffer;
+      // Applet links, as `busybox --install -s` makes them: without a file at /bin/sed,
+      // `test -f` / `test -x` say no, and that is how autoconf hunts for tools ("no
+      // acceptable sed could be found in $PATH"). The content is irrelevant (it is not wasm,
+      // so exec falls through to busybox); only EXISTENCE is. busybox.links comes from the build.
+      // Versioned WITH busybox.wasm (same ?v=), so the applet set arrives with its binary.
+      // No links file: applets still RUN, they just cannot be stat'd.
+      const links = await this.bootFile((base || '/walios/') + 'busybox.links?v=' + BB_VER);
+      if (links) { const marker = new TextEncoder().encode('#!busybox applet\n').buffer;
+        for (const line of new TextDecoder().decode(links).split('\n')) { const q = line.trim();
+          if (q.startsWith('/') && !b[q]) b[q] = marker.slice(0); } }
+      return b;
+    },
+
+    // Blobs to seed into the guest before it runs. `base` lets a caller on another
+    // path reach /walios/ (the worker is not served from there).
+    async tlsBlobs(base) {
+      const b = {};
+      const enc = (s2) => new TextEncoder().encode(s2).buffer;
+      const ca = await this.bootFile((base || '/walios/') + 'cacert.pem');
+      if (ca) b[this.CA_PATH] = ca;
+      // safe.directory: the guest runs as root over an OPFS-backed tree, which git
+      // otherwise refuses as "dubious ownership". Connection: close because the WISP
+      // relay does not multiplex a kept-alive connection.
+      // Defaults so `git log` never tries less (there is none), commit/rebase never fail on a
+      // missing identity, and clones find their templates (the build prefix does not exist);
+      // a host may pass its own identity via runMessage({ gitUser: { name, email } }).
+      const gu = (this._gitUser && this._gitUser.name) ? this._gitUser : { name: 'walios', email: 'walios@walios.invalid' };
+      b['/etc/gitconfig'] = enc('[safe]\n\tdirectory = *\n[http]\n\tsslCAInfo = ' + this.CA_PATH
+                                + '\n\textraHeader = Connection: close\n'
+                                + '[core]\n\tpager = cat\n\teditor = true\n'
+                                + '[user]\n\tname = ' + gu.name + '\n\temail = ' + gu.email + '\n'
+                                + '[init]\n\tdefaultBranch = main\n\ttemplateDir = /usr/share/git-core/templates\n'
+                                + '[advice]\n\tdetachedHead = false\n');
+      b['/usr/share/git-core/templates/.keep'] = enc('');
+      // git's file:// transport, and a fetch/push to a local path, run `sh -c "git-upload-pack
+      // '<dir>'"`: the DASHED helpers must be in PATH. The build's libexec (git's exec-path)
+      // is not shipped, so a local clone died with "git-upload-pack: not found". Stubs.
+      b['/bin/git-upload-pack'] = enc('#!/bin/sh\nexec git upload-pack "$@"\n');
+      b['/bin/git-receive-pack'] = enc('#!/bin/sh\nexec git receive-pack "$@"\n');
+      b['/bin/git-upload-archive'] = enc('#!/bin/sh\nexec git upload-archive "$@"\n');
+      return b;
+    },
+
+    // ---- Package index, for EVERY walios host --------------------------------
+    // A runnable package can come from three places:
+    //   pkgcache/index.json   binaries users compiled in-tab and uploaded (e.g. git)
+    //   aports-catalog.json   the Alpine catalog; tier 'wasm' entries carry a wasm url,
+    //                         the rest can only be BUILT (terminal.html's build button)
+    //   FARM_INDEX            the build farm's packages (on its CDN)
+    // One loader for every host; `apk add` below asks through the frame channel. Nothing
+    // is fetched until a binary is first exec'd.
+    // `builtin` names (the host's own manifest) always win a name clash.
+    async pkgIndex(base, builtin) {
+      base = base || '/walios/';
+      builtin = builtin || {};
+      const get = async (u) => { try { const r = await fetch(base + u); return r.ok ? await r.json() : null; } catch (_) { return null; } };
+      // The timeout bounds the wait for an answer only: a slow line still gets the whole body.
+      const getAbs = async (u, ms) => {
+        const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+        try { const r = await fetch(u, { signal: ac.signal }); clearTimeout(t); return r.ok ? await r.json() : null; } catch (_) { return null; } finally { clearTimeout(t); }
+      };
+      const farmIndex = FARM_INDEX ? new URL(FARM_INDEX, g.location && g.location.href).href : '';
+      const [cache, cat, farm] = await Promise.all([get('pkgcache/index.json'), get('aports-catalog.json'), farmIndex ? getAbs(farmIndex, FARM_INDEX_TIMEOUT_MS) : null]);
+      const farmAlt = {};                                    // package url -> the CDN copy (fetchArt's fallback)
+      const pk = {};                                         // name -> { url, tars, ver, kind, size, desc, src }
+      const add = (name, e) => { if (!name || builtin[name] || pk[name]) return; pk[name] = e; };
+      // pkgcache first: an in-tab build of X is the newest X (the ?t= is what
+      // terminal.html does too -- pkgcache is served no-store but a wasm compile cache
+      // keys on the URL).
+      if (cache && Array.isArray(cache.packages)) for (const n of cache.packages) add(n, { url: 'pkgcache/' + n + '.wasm', kind: 'bin', src: 'pkgcache' });
+      // git: the walios build of git 2.45.3 (eze-paz/walios farm/ci/gittests): real fork() (Asyncify),
+      // prefix /usr (exec-path /usr/libexec/git-core), the NUL-separated environment reader (imports
+      // __get_init_envfile0, which only this kernel generation serves). Under its OWN file name: a tab
+      // still running the previous kernel keeps loading pkgcache/git.wasm, the build it can run.
+      if (pk.git && pk.git.src === 'pkgcache') { pk.git.url = GIT_WASM; pk.git.tars = [[art(GIT_EXTRAS), '/']]; }
+      if (pk.rclone && pk.rclone.src === 'pkgcache') pk.rclone.url = RCLONE_WASM;
+      // Boot manifest = pkgcache, exactly what terminal.html puts on PATH at boot.
+      // Catalog tier-'wasm' entries are NOT on PATH until asked for -- the UI's "add"
+      // button and `apk add` both register them on demand -- so the two hosts agree on
+      // what a fresh shell has, and `apk add` means the same thing in both.
+      const manifest = {}, lazyTars = {};                    // lazyTars is keyed by module URL (see wali-worker ensureModule)
+      for (const [n, e] of Object.entries(pk)) { manifest[n] = e.url; if (Array.isArray(e.tars) && e.tars.length) lazyTars[e.url] = e.tars; }
+      const buildOnly = {};                                  // name -> desc; in the catalog, not built to wasm
+      if (Array.isArray(cat)) for (const p of cat) {
+        if (p.tier === 'wasm' && p.wasm) add(p.name, { url: p.wasm, desc: p.desc, kind: 'bin', src: 'catalog' });
+        else if (p.name && !pk[p.name] && !builtin[p.name]) buildOnly[p.name] = p.desc || '';
+      }
+      // Farm builds after the catalog's hand-built wasm entries (those were tested in the
+      // real kernel; a farm build only passed a `--version` smoke on the node host).
+      // kind 'mod' = a pure-Perl/Lua module: a tarball `apk add` mounts at / (with its module
+      // deps), no binary.
+      // The perl/lua/python runtimes are ILP32 (32-bit long) like the farm, so a module's
+      // native code (XS, a Lua .so, a C extension) loads in them. kind 'lib' = a library's
+      // archives + headers, mounted at / like a mod, for cc.
+      // kind 'pkg' = a tarball of PROGRAMS (+ their data), mounted at / like a mod: poppler-utils
+      // is ten wasm programs and the base-14 fonts, mupdf-tools mutool+muraster. The kernel execs
+      // a wasm file found on PATH in the filesystem, and picks each program's ABI itself, so
+      // these are as safe as an 'exe' (no native module meets a runtime of the other ABI).
+      const FARM_KINDS = ['exe', 'pkg', 'mod', 'lib'];
+      // Builds newer than the farm index, pinned here until the next index carries them.
+      // rclone go-walios-16: its Dropbox SDK honours WALIOS_DROPBOX_PROXY (Dropbox through the
+      // host, which keeps the token: sandpie-worker.js _waliosCloudPrefix).
+      // Only over an older farm build (a newer index, or a test's own rclone, wins).
+      { const rc = farm && farm.packages && farm.packages.rclone, m = rc && /go-walios-(\d+)\//.exec(rc.file || ''); if (m && +m[1] < 16) farm.packages.rclone = Object.assign({}, rc, { file: '../go-walios-16/rclone.wasm', ver: '1.76.0-sp1', size: 67364658, sha256: 'c9754fb69410d56b0fdd3fa1343c2d62ca4f9de5cc2a0dd0430834bd5278cdd7' }); }
+      if (farm && farm.packages) for (const [n, e] of Object.entries(farm.packages)) {
+        if (!e.file || !FARM_KINDS.includes(e.kind)) continue;
+        const u = new URL(e.file, farmIndex).href;
+        if (typeof e.alt === 'string' && e.alt) farmAlt[u] = new URL(e.alt, farmIndex).href;
+        if (e.kind === 'pkg') {
+          add(n, { tar: u, deps: Array.isArray(e.deps) ? e.deps : [], ver: e.ver, size: e.size, kind: 'mod', src: 'farm',
+                   desc: Array.isArray(e.bins) ? 'programs: ' + e.bins.join(' ') : undefined });
+          if (pk[n] && pk[n].src === 'farm') delete buildOnly[n];
+          continue;
+        }
+        // A farm 'exe' is ONE program of the package, and in 122 of 271 it is not named like
+        // the package (7zip -> 7zz, findutils -> find, ncurses -> clear). The index has no
+        // program field; its smoke line starts "<program>: ". `apk add 7zip` installs 7zz.
+        const prog = (/^([A-Za-z0-9][A-Za-z0-9._+-]*):\s/.exec(String(e.smoke || '')) || [])[1];
+        add(n, e.kind === 'mod' || e.kind === 'lib' ? { tar: u, deps: Array.isArray(e.deps) ? e.deps : [], ver: e.ver, size: e.size, kind: 'mod', src: 'farm' }
+                                : { url: u, ver: e.ver, size: e.size, kind: 'bin', src: 'farm', cmd: prog && prog !== n ? prog : undefined, deps: Array.isArray(e.deps) && e.deps.length ? e.deps : undefined });
+        if (pk[n] && pk[n].src === 'farm') delete buildOnly[n];
+      }
+      // Farm programs on PATH at boot, no `apk add` (fetched on their first run, like any
+      // manifest entry): rg -- the folder search the agent is told to use (rg -uuu = what grep -r
+      // finds; 2,500 ms vs busybox grep's 25,550 ms on a 58 MB Dropbox folder already read ahead).
+      const BOOT_FARM = { ripgrep: 'rg' };
+      for (const [n, cmd] of Object.entries(BOOT_FARM)) { const e = pk[n]; if (e && e.src === 'farm' && e.kind === 'bin' && e.url && !manifest[cmd]) manifest[cmd] = e.url; }
+      // /etc/apk/packages.tsv -- name, version, kind, size, description, status. What
+      // `apk search/list/info` read in the guest; only `apk add` needs the host.
+      const clean = (s) => String(s == null ? '' : s).replace(/[\t\r\n]+/g, ' ').trim();
+      const rows = [];
+      for (const n of Object.keys(builtin).sort()) rows.push([n, '', 'builtin', '', '', 'installed'].join('\t'));
+      // 'installed' = on PATH at boot (builtin, pkgcache); 'available' = catalog,
+      // one `apk add` away.
+      for (const n of Object.keys(pk).sort()) { const e = pk[n]; rows.push([n, clean(e.ver), clean(e.kind), clean(e.size), clean(e.desc), manifest[n] ? 'installed' : 'available'].join('\t')); }
+      for (const n of Object.keys(buildOnly).sort()) rows.push([n, '', '', '', clean(buildOnly[n]), 'build-only'].join('\t'));
+      return {
+        pk, buildOnly, manifest, lazyTars, farmAlt,
+        tsv: rows.join('\n') + '\n',
+        resolve(name) { return pk[name] || null; },
+      };
+    },
+
+    // Blobs every host seeds so the guest has a package client: the index above as a
+    // TSV, and `apk` itself. Kept here so the tool and the terminal ship the same file.
+    pkgBlobs(idx) {
+      const enc = (s2) => new TextEncoder().encode(s2).buffer;
+      const b = { '/usr/bin/apk': enc(this.apkScript()) };
+      if (idx && idx.tsv) b['/etc/apk/packages.tsv'] = enc(idx.tsv);
+      return b;
+    },
+
+    // The in-guest package client. Plain busybox sh: this busybox has no base64, so the
+    // frame it sends is plain JSON and it asks (plain:1) for a plain-JSON reply -- see
+    // hostChannel, which accepts both encodings. The reply is read from stdin: under the
+    // headless tool stdin already hit EOF at boot and the host's line lands LATER, so an
+    // empty read is retried (same rule sitecustomize.py follows), not treated as the end.
+    apkScript() {
+      return [
+        '#!/bin/sh',
+        '# apk -- walios package client. Packages are wasm binaries served by the host page.',
+        '#   apk add <pkg>...    register with the running kernel (fetched on first exec)',
+        '#   apk search [pat]    search name/description   apk list    apk info <pkg>',
+        '#   apk x86 <pkg>...    the Alpine x86-64 build instead (runs through the x86-64 emulator);',
+        '#                       apk add falls back to it for a package with no wasm build',
+        'TSV=/etc/apk/packages.tsv',
+        'usage() { echo "usage: apk add <pkg>... | x86 <pkg>... | search [pattern] | list [installed|available|build-only] | info <pkg>" >&2; exit 2; }',
+        '[ $# -ge 1 ] || usage',
+        'cmd=$1; shift',
+        'need_tsv() { [ -f "$TSV" ] || { echo "apk: no package index ($TSV missing)" >&2; exit 1; }; }',
+        'show() { awk -F"\\t" \'{ st=$6; if (st=="installed") st="on PATH"; if (st=="available") st="apk add first"; if (st=="build-only") st="no wasm build - apk add installs the x86-64 one";',
+        '  printf "%-26s %-9s %s%s\\n", $1, $2, $5, "  [" st "]" }\' ; }',
+        'case "$cmd" in',
+        '  search) need_tsv; q=$(printf %s "$1" | tr A-Z a-z)',
+        '    awk -F"\\t" -v q="$q" \'index(tolower($1), q) || index(tolower($5), q)\' "$TSV" | show ;;',
+        '  list) need_tsv; f=${1:-}',
+        '    awk -F"\\t" -v f="$f" \'f=="" || $6==f\' "$TSV" | show ;;',
+        '  info) need_tsv; [ $# -ge 1 ] || usage',
+        '    awk -F"\\t" -v n="$1" \'$1==n\' "$TSV" | show',
+        '    awk -F"\\t" -v n="$1" \'$1==n{f=1} END{exit !f}\' "$TSV" || { echo "apk: unknown package $1" >&2; exit 1; } ;;',
+        '  add) [ $# -ge 1 ] || usage',
+        '    rc=0; k=0',
+        '    for p in "$@"; do',
+        '      case "$p" in *[!A-Za-z0-9._+-]*|"") echo "apk: bad package name: $p" >&2; rc=1; continue;; esac',
+        '      # Always ask the host, even if /bin/<name> exists: the stub can outlive the',
+        '      # manifest entry when a host reuses its worker for a new run. Registering',
+        '      # twice is harmless.',
+        '      if [ -f "$TSV" ] && awk -F"\\t" -v n="$p" \'$1==n && $3=="builtin"{f=1} END{exit !f}\' "$TSV"; then echo "$p: built-in"; continue; fi',
+        '      k=$((k+1)); id="$$$k"',
+        '      # /dev/hostcall (kernel RPC device) when present: the request then survives',
+        '      # `apk add x | ...` or $(apk add x). Else the frame goes out on stdout as before.',
+        '      if [ -e /dev/hostcall ] && exec 3<>/dev/hostcall; then via=dev; else via=stdio; fi',
+        '      if [ $via = dev ]; then printf \'{"t":"call","id":%s,"op":"pkg","plain":1,"args":{"name":"%s"}}\\n\' "$id" "$p" >&3;',
+        '      else printf \'\\002{"t":"call","id":%s,"op":"pkg","plain":1,"args":{"name":"%s"}}\\003\\n\' "$id" "$p"; fi',
+        '      reply=""; n=0',
+        '      while [ $n -lt 600 ]; do',
+        '        if [ $via = dev ]; then IFS= read -r line <&3; ok=$?; else IFS= read -r line; ok=$?; fi',
+        '        if [ $ok -eq 0 ]; then',
+        '          case "$line" in *\'"t":"reply"\'*\'"id":\'"$id"[,\\}]*) reply=$line; break;; esac',
+        '        else usleep 100000 2>/dev/null || sleep 1; fi',
+        '        n=$((n+1))',
+        '      done',
+        '      [ $via = dev ] && exec 3>&-',
+        '      case "$reply" in',
+        '        "") echo "apk: no reply from the host for $p (is this shell running under a walios host?)" >&2; rc=1;;',
+        '        *\'"ok_call":true\'*\'"mounted"\'*) echo "$p: installed";;',
+        '        *\'"ok_call":true\'*) c=$(printf %s "$reply" | sed -n \'s/.*"cmd":"\\([^"]*\\)".*/\\1/p\'); c=${c:-$p}',
+        '          case "$reply" in *\'"inproc":true\'*) echo "$p: added (fetched on first run) -- the bare name $c still runs the busybox $c; run this package as /bin/$c";;',
+        '            *) if [ "$c" != "$p" ]; then echo "$p: added -- the command is $c (fetched on first run)"; else echo "$p: added (fetched on first run)"; fi;; esac;;',
+        '        *) err=$(printf %s "$reply" | sed -n \'s/.*"error":"\\([^"]*\\)".*/\\1/p\')',
+        '          # no wasm build (or not in the farm catalog at all): Alpine\'s own x86-64 build',
+        '          case "$err" in *"not built to wasm"*|*"no working wasm build"*|"unknown package"*)',
+        '            if command -v apk-x86 >/dev/null 2>&1; then echo "$p: no wasm build -- installing Alpine\'s x86-64 build" >&2; apk-x86 "$p" || rc=1',
+        '            else echo "apk: $p: ${err:-failed}" >&2; rc=1; fi;;',
+        '            *) echo "apk: $p: ${err:-failed}" >&2; rc=1;; esac;;',
+        '      esac',
+        '    done',
+        '    exit $rc ;;',
+        '  x86) [ $# -ge 1 ] || usage; exec apk-x86 "$@" ;;',
+        '  *) usage ;;',
+        'esac',
+        '',
+      ].join('\n');
+    },
+
+    // A page connection into a guest loopback server (wali-worker.js 'tcp-open'), relayed
+    // through the host instead of handing the client's port straight to the kernel, so when
+    // the host drops that kernel (idle reap, a sick bridge, a crash) the client hears at once
+    // instead of waiting out its own timeout. conns: the kernel's Set of open relays; endTcp(conns, why) tells
+    // each client {t:'eof', why} (or {t:'refused', why} before it opened) at once.
+    // Messages: {t:'data', b:ArrayBuffer} both ways (transferred), {t:'close'} client -> kernel,
+    // {t:'open'|'eof'|'refused'|'starting'} kernel -> client.
+    tcpRelay(worker, mp, dport, conns) {
+      const ch = new MessageChannel(), kp = ch.port1;
+      const c = { opened: false, done: false };
+      c.end = (msg) => {
+        if (c.done) return; c.done = true; if (conns) conns.delete(c);
+        if (msg) { try { mp.postMessage(msg); } catch (_) {} }
+        try { mp.close(); } catch (_) {} try { kp.close(); } catch (_) {}
+      };
+      const fwd = (to, d) => { try { to.postMessage(d, d && d.b instanceof ArrayBuffer ? [d.b] : []); } catch (_) {} };
+      kp.onmessage = (ev) => { const d = ev.data || {}; if (d.t === 'open') c.opened = true; fwd(mp, d); if (d.t === 'eof' || d.t === 'refused') c.end(null); };
+      mp.onmessage = (ev) => { const d = ev.data || {}; fwd(kp, d); if (d.t === 'close') c.end(null); };
+      if (conns) conns.add(c);
+      worker.postMessage({ t: 'tcp-open', dport, mp: ch.port2 }, [ch.port2]);
+      return c;
+    },
+    endTcp(conns, why) {
+      for (const c of [...(conns || [])]) c.end(c.opened ? { t: 'eof', why } : { t: 'refused', why });
+    },
+
+    // The guest->host frame channel, shared by the walios() tool and terminal.html so
+    // there is one implementation to debug rather than two that drift.
+    //
+    // Frames ride fd 1 as \x02<base64 json>\x03. Under a pty that is also the user's
+    // screen, which is workable in both directions but for one wrinkle measured here:
+    // the pty ECHOES the reply we write to stdin straight back into the output, so the
+    // base64 line lands on screen. We know the exact bytes we sent, so we drop the first
+    // occurrence of each. Without that a terminal user sees a line of base64 every time
+    // a package is mounted.
+    //
+    //   worker    the Worker running wali-worker.js
+    //   onScreen  called with everything that is NOT a frame (write it to the terminal)
+    //   onCall    optional, for ops other than 'mount'; returns a promise of the reply
+    //   onMountMs optional, told how long a mount took so a caller can extend a deadline
+    //   pkgs      optional pkgIndex() (or a promise of one); enables the 'pkg' op that
+    //             `apk add` sends -- resolved here and registered with the kernel
+    //
+    // A frame is normally base64; a call carrying plain:1 is plain JSON and gets a plain
+    // JSON reply (the shell client has no base64). Both are one line, so the echo strip
+    // works the same way. Mounts are done by the kernel itself ('mount-tar'): it is never
+    // blocked.
+    hostChannel({ worker, onScreen, onCall, onMountMs, pkgs }) {
+      const STX = String.fromCharCode(2), ETX = String.fromCharCode(3);
+      const enc = (str) => {
+        const b = new TextEncoder().encode(str);
+        let out = '';
+        for (let i = 0; i < b.length; i += 0x8000) out += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+        return btoa(out);
+      };
+      const dec = (x) => new TextDecoder().decode(Uint8Array.from(atob(x), (c) => c.charCodeAt(0)));
+      let pend = '';
+      const echoes = [];                 // reply payloads we expect the pty to echo back
+      const mounts = [];                 // in-flight mounts, awaiting 'tar-mounted'
+      const modsMounted = new Set();     // module tarballs already mounted in this kernel
+      const reply = (f, o) => {
+        // A request that came through /dev/hostcall (the kernel forwarded it as a
+        // {t:'hostcall'} message) is answered the same way; the kernel puts the reply on
+        // that fd. Nothing touches stdin and nothing is echoed to a pty.
+        if (f.__kid !== undefined) { try { worker.postMessage({ t: 'hostcall-reply', id: f.__kid, reply: o }); } catch (_) {} return; }
+        const body = JSON.stringify(Object.assign({ t: 'reply', id: f.id }, o));
+        const payload = f.plain ? body : enc(body);
+        echoes.push(payload);
+        try { worker.postMessage({ t: 'stdin', data: payload + '\n' }); } catch (_) {}
+      };
+      // Strip our own echoed replies before anything reaches the screen.
+      const emit = (text) => {
+        if (!text) return;
+        for (let i = 0; i < echoes.length; i++) {
+          const at = text.indexOf(echoes[i]);
+          if (at < 0) continue;
+          let end = at + echoes[i].length;
+          if (text[end] === '\r') end++;
+          if (text[end] === '\n') end++;
+          text = text.slice(0, at) + text.slice(end);
+          echoes.splice(i, 1);
+          i--;
+        }
+        if (text) onScreen(text);
+      };
+      const serve = (f) => {
+        if (f.op === 'mount') {
+          const a = f.args || {};
+          if (!a.url) return reply(f, { ok_call: false, error: 'mount without url' });
+          mounts.push({ url: a.url, f, t0: Date.now() });
+          try { worker.postMessage({ t: 'mount-tar', url: a.url, prefix: a.prefix }); }
+          catch (e) { reply(f, { ok_call: false, error: String((e && e.message) || e) }); }
+          return;
+        }
+        if (f.op === 'pkg') {
+          // `apk add <name>`: look the name up in the package index and register it with
+          // the running kernel. The wasm is fetched on first exec, so this is instant.
+          // Error strings deliberately carry no double quotes: the shell client pulls
+          // them out of the JSON with a sed that stops at the first one.
+          const a = f.args || {}, name = String(a.name || '').trim();
+          if (!pkgs) return reply(f, { ok_call: false, error: 'this walios host has no package index' });
+          if (!/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(name)) return reply(f, { ok_call: false, error: 'bad package name' });
+          // A farm wasm build that fails the farm e2e while Alpine's x86-64 build passes the x86
+          // pilot (walios x86pilot-8, e2e-x86-93): the guest's apk installs the x86 one.
+          if (X86_FIRST.has(name)) return reply(f, { ok_call: false, error: name + ' has no working wasm build' });
+          Promise.resolve(pkgs).then((idx) => {
+            const e = idx && idx.resolve(name);
+            if (!e) {
+              const bo = idx && idx.buildOnly && idx.buildOnly[name];
+              return reply(f, { ok_call: false, error: bo !== undefined
+                ? name + ' is in the Alpine catalog but not built to wasm yet. Try: build-pkg ' + name + ' (compiles it from Alpine source with the in-browser clang; slow, best effort)'
+                : 'unknown package ' + name + ' (try: apk search ' + name + ')' });
+            }
+            // Everything `apk add <name>` brings, in one walk: the package, then its deps.
+            //  - a program's deps all the way (xeyes -> xorg-server -> xkbcomp, keymaps, fonts):
+            //    farm programs are static, so only ones that run other programs or read data
+            //    have any;
+            //  - a data/module package's deps into data only (its index deps are build deps,
+            //    mostly libraries), except the programs it names itself (py3-tkinter ->
+            //    xorg-server), followed like a program's.
+            // Programs are registered (fetched on first run), data mounted; the reply waits for
+            // the last mount, so `perl -MFoo` or `python3 -c 'import tkinter'` works next line.
+            const urls = [], seen = new Set([name]);
+            const reg = (n, de) => worker.postMessage({ t: 'add-pkg', name: n, url: de.url, tars: Array.isArray(de.tars) && de.tars.length ? de.tars : undefined });
+            let done;
+            if (e.kind === 'mod') { if (!modsMounted.has(e.tar)) urls.push(e.tar); done = null; }
+            else {
+              const cmd = e.cmd || name;   // the program's own name (farm packages: see pkgIndex)
+              try { reg(cmd, e); } catch (err) { return reply(f, { ok_call: false, error: String((err && err.message) || err) }); }
+              done = { ok_call: true, url: e.url, src: e.src || '', cmd, inproc: BB_INPROC.has(cmd) || undefined };
+            }
+            const todo = (e.deps || []).map((d) => [d, true]);   // [name, programs too]
+            while (todo.length) {
+              const [d, prog] = todo.shift(); if (seen.has(d)) continue;
+              const de = idx.resolve(d); if (!de) continue;
+              if (de.kind === 'mod') { seen.add(d); if (!modsMounted.has(de.tar)) urls.push(de.tar); for (const dd of de.deps || []) todo.push([dd, false]); }
+              else if (prog && de.url) { seen.add(d); try { reg(de.cmd || d, de); } catch (_) {} for (const dd of de.deps || []) todo.push([dd, true]); }
+            }
+            if (!urls.length) return reply(f, done || { ok_call: true, src: 'farm', mounted: 0 });
+            const g = { left: urls.length, f, err: null, n: urls.length, done: done || undefined };
+            for (const u of urls) {
+              modsMounted.add(u);
+              mounts.push({ url: u, g, t0: Date.now() });
+              try { worker.postMessage({ t: 'mount-tar', url: u, prefix: '/' }); }
+              catch (err) { g.err = String((err && err.message) || err); }
+            }
+          }, (err) => reply(f, { ok_call: false, error: 'package index unavailable: ' + String((err && err.message) || err) }));
+          return;
+        }
+        if (onCall) { Promise.resolve(onCall(f)).then((o) => reply(f, o)); return; }
+        reply(f, { ok_call: false, error: 'unknown host op ' + f.op });
+      };
+      return {
+        // Feed it fd-1 output. Returns nothing; screen text goes to onScreen.
+        feed(strIn) {
+          pend += strIn;
+          for (;;) {
+            const a = pend.indexOf(STX);
+            if (a < 0) { emit(pend); pend = ''; return; }
+            if (a > 0) emit(pend.slice(0, a));
+            const b = pend.indexOf(ETX, a + 1);
+            if (b < 0) { pend = pend.slice(a); return; }
+            const raw = pend.slice(a + 1, b);
+            pend = pend.slice(b + 1);
+            if (pend.startsWith('\r')) pend = pend.slice(1);
+            if (pend.startsWith('\n')) pend = pend.slice(1);
+            let f = null;
+            // base64 first (Python clients); a plain-JSON frame from the shell client
+            // fails atob on its first '{' and is parsed as-is.
+            try { f = JSON.parse(dec(raw)); }
+            catch (_) { try { f = JSON.parse(raw); } catch (_2) { emit(STX + raw + ETX); continue; } }
+            if (f && f.t === 'call') serve(f);
+          }
+        },
+        // Call from the worker's onmessage for {t:'hostcall'}: a request the guest wrote to
+        // /dev/hostcall. Served exactly like a stdout frame; the reply routes back by id.
+        hostcall(m) {
+          const f = (m && m.frame) || {};
+          if (f.t !== 'call') return;
+          f.__kid = m.id;
+          serve(f);
+        },
+        // Call from the worker's onmessage for {t:'tar-mounted'}. True if it was ours.
+        mounted(m) {
+          const i = mounts.findIndex((x) => x.url === m.url);
+          if (i < 0) return false;
+          const wt = mounts.splice(i, 1)[0];
+          if (onMountMs) onMountMs(Date.now() - wt.t0);
+          if (wt.g) {                                  // one of an `apk add` module group
+            if (!m.ok) { wt.g.err = m.err || 'mount failed'; modsMounted.delete(wt.url); }
+            if (--wt.g.left === 0) reply(wt.g.f, wt.g.err ? { ok_call: false, error: wt.g.err } : (wt.g.done || { ok_call: true, src: 'farm', mounted: wt.g.n }));
+            return true;
+          }
+          reply(wt.f, m.ok ? { ok_call: true } : { ok_call: false, error: m.err || 'mount failed' });
+          return true;
+        },
+        flush() { if (pend) { emit(pend); pend = ''; } },
+      };
+    },
+  };
+})(typeof self !== 'undefined' ? self : globalThis);

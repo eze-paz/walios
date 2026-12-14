@@ -151,22 +151,10 @@
   <div id="pkglist"></div>
 </div></div>
 
-<!-- Shared with sandpie's run_python: same CPython, same package bundles, same env.
-     Source of truth is the sandpie repo (modules/walios-backend.js). -->
-<script src="/modules/walios-backend.js?v=143-img14"></script>
-<!-- Dropbox token read/refresh, the SAME file the app uses (modules/dbx-token.js).
-     This page used to read localStorage['dbxfull-tokens'].access_token directly and
-     never check expires_at, so after ~4h it handed opfs-worker a dead token -- and a
-     directory of cloud-only files then listed empty. -->
-<script src="/modules/dbx-token.js?v=1"></script>
-<!-- The sync ledger, same file the app uses. Files this shell writes must be marked,
-     or dropbox.js cleanup treats them as orphans and deletes them (it kept only the
-     directories, because opfs.list() returns files and never lists dirs). -->
-<script src="/modules/dbx-syncstate.js?v=1"></script>
-<!-- Runs the app's real sync engine here when this page is standalone, so files the
-     shell writes actually reach Dropbox instead of waiting for sandpie to be opened.
-     No-op when embedded in the app (window.Sandpie already exists). -->
-<script src="walios-sync.js?v=3"></script>
+<!-- The walios boot library (kernel/walios-backend.js, next to this page): the CPython,
+     package bundles and env every walios host uses. A host that embeds walios ships a
+     byte-identical copy of it. -->
+<script src="walios-backend.js?v=sab8"></script>
 <script src="xterm.js"></script>
 <script src="xterm-addon-fit.js"></script>
 <script>
@@ -177,102 +165,31 @@ const fit = new FitAddon.FitAddon(); term.loadAddon(fit);
 term.open(document.getElementById('term')); fit.fit(); term.focus();
 
 let worker = null, running = false;
-const WB = self.WALIOS_BACKEND;   // shared with sandpie's run_python (must come first: everything below reads it)
+const WB = self.WALIOS_BACKEND;   // the boot library (must come first: everything below reads it)
 const BB = WB.BUSYBOX;            // one busybox for every host; the version (and what changed in it) lives in walios-backend.js
 // Programs: the shared set (WB.manifest: busybox, python, lua, qjs/qjsc, ssh, make, rustc, clang).
 // Nothing host-specific is left.
 const MANIFEST = WB.manifest(BB);
 
 
-// FULL origin OPFS root, so the shell can see/edit this app's files (Pyodide
-// /files, conversations, ...). No subdir sandbox — `rm` here really deletes them.
+// /root is this origin's OPFS (the kernel's bridge, opfs-worker.js): this browser's own
+// persistent disk. `rm` here really deletes.
 const opfsSab = new SharedArrayBuffer(32 + (1 << 20));
 const opfsWorker = new Worker('opfs-worker.js?v=' + WB.WORKER_V);
-// Everything the shell writes into OPFS has to enter the app's sync ledger, or the
-// next dropbox.js cleanup deletes it as an orphan -- that is what wiped a `git clone`
-// down to its bare directory tree. The worker reports paths (it has no localStorage);
-// marking happens here, through the module dropbox.js itself uses.
-// Tombstones: paths the shell deleted. The worker suppresses them from cloud-index
-// listings so a deleted file does not reappear as a Dropbox placeholder, and this
-// keeps the set across reloads (a Worker has no storage). Cleared once the file is
-// really gone from the cloud index, or when something recreates the path.
+// Tombstones: paths the shell deleted, kept across reloads (a Worker has no storage), so
+// the bridge does not list a deleted file again. Cleared when something recreates it.
 const TOMB_KEY = 'walios-deleted';
 const readTombs = () => { try { return JSON.parse(localStorage.getItem(TOMB_KEY) || '[]'); } catch (_) { return []; } };
 const writeTombs = (a) => { try { localStorage.setItem(TOMB_KEY, JSON.stringify(a.slice(-5000))); } catch (_) {} };
 function addTombs(rels) { const t = new Set(readTombs()); for (const r of rels) t.add(String(r).replace(/^\/+/, '')); writeTombs([...t]); }
 function dropTombs(rels) { const t = new Set(readTombs()); let n = 0; for (const r of rels) if (t.delete(String(r).replace(/^\/+/, ''))) n++; if (n) writeTombs([...t]); }
 opfsWorker.postMessage({ t: 'tombstones', rels: readTombs() });
-
-// What the shell changed (workspace-relative paths): from the bridge (plain OPFS, sandpie/)
-// and from the kernel's disk image (disk-changed, below).
-function shellChanged(ch, rm) {
-  const S = self.SandpieDbxSyncState;
-  if (!S) return;
-  try {
-    if (ch && ch.length) { S.markDirty(ch); dropTombs(ch); }
-    if (rm && rm.length) {
-      S.forget(rm);
-      addTombs(rm);
-      // Propagate to Dropbox through the app's own handshake: it deletes remotely and
-      // trims the cloud index, so the file stops being listed everywhere rather than
-      // only here. Absent (no sync engine in this tab) the tombstone still hides it,
-      // and the next tab that does sync will see the file gone locally.
-      try { if (self.Sandpie && Sandpie.events) for (const r of rm) Sandpie.events.emit('file:deleted', r); } catch (_) {}
-    }
-  } catch (_) {}
-}
 opfsWorker.addEventListener('message', (ev) => {
   const m = ev.data || {};
-  const S = self.SandpieDbxSyncState;
-  if (!S) return;
-  try {
-    if (m.t === 'opfs-changed' && m.rels) shellChanged(m.rels, null);
-    else if (m.t === 'opfs-removed' && m.rels) shellChanged(null, m.rels);
-    // A hydrated file arrived FROM Dropbox and already matches it: record it clean,
-    // so it is neither re-downloaded nor pushed back as if the shell had edited it.
-    else if (m.t === 'hydrated' && m.rel) S.markClean(m.rel, { size: m.size });
-  } catch (_) {}
+  if (m.t === 'opfs-changed' && m.rels) dropTombs(m.rels);
+  else if (m.t === 'opfs-removed' && m.rels) addTombs(m.rels);
 });
-// Dropbox access token for hydrating cloud-only files. sandpie's sync is
-// on-demand, so a file can be in the user's Dropbox with no bytes in OPFS; the
-// bridge lists those from the cloud index and downloads them on first open. The
-// token lives in this origin's localStorage (dropbox.js owns it and keeps it
-// fresh); a worker cannot read localStorage, so we hand it over here and again
-// whenever the tab is focused, which is when a refreshed one shows up.
-// Refreshing is the whole point: an access token lives ~4h and this page can be
-// open far longer, so push a fresh one at boot, when the tab is focused, and on a
-// timer keyed to the token's own expiry. Failures are reported to the terminal
-// rather than swallowed -- a silent one reads as "my files are gone".
-let _dbxWarned = '';
-async function pushDbxCreds(why) {
-  const beta = !!self.SANDPIE_BETA;
-  let token = null, error = null;
-  if (self.SandpieDbxToken) ({ token, error } = await self.SandpieDbxToken.tryAccessToken());
-  else error = 'dbx-token.js did not load';
-  try { opfsWorker.postMessage({ t: 'dbx', token, beta }); } catch (_) {}
-  if (error && error !== _dbxWarned && !/not connected/i.test(error)) {
-    _dbxWarned = error;                     // once per distinct problem, not per retry
-    try { term.write('\r\n\x1b[33mwalios: Dropbox token unavailable (' + error +
-      ') - files that live only in Dropbox will be listed but cannot be opened.\x1b[0m\r\n'); } catch (_) {}
-  }
-  if (!error) _dbxWarned = '';
-  schedule();
-  return token;
-}
-let _dbxTimer = null;
-function schedule() {
-  clearTimeout(_dbxTimer);
-  const ms = self.SandpieDbxToken ? self.SandpieDbxToken.msUntilStale() : 0;
-  // Cap the wait: a token can be replaced by the app in another tab, and a stale
-  // record would otherwise park this timer for hours.
-  _dbxTimer = setTimeout(() => pushDbxCreds('timer'), Math.min(Math.max(ms, 30000), 30 * 60000));
-}
-// A workspace in the disk image (WB.rootImage): the bridge serves only the app's store, at
-// /root/sandpie (WB.runMessage mounts the image at /root). The boot waits on the same promise.
-// (An app release without the image has no rootImage: plain OPFS, as before.)
-(WB.rootImage ? WB.rootImage() : Promise.resolve(false)).then((img) => opfsWorker.postMessage(Object.assign({ t: 'sab', sab: opfsSab, dbxToken: null, dbxBeta: !!self.SANDPIE_BETA }, img ? { scope: 'sandpie' } : {})));
-pushDbxCreds('boot');
-document.addEventListener('visibilitychange', () => { if (!document.hidden) pushDbxCreds('focus'); });
+opfsWorker.postMessage({ t: 'sab', sab: opfsSab, dbxToken: null, dbxBeta: false });
 
 // WISP socket bridge: a persistent sibling worker owns the WebSocket to the relay,
 // giving the shell real TCP/UDP/ICMP (wget, nc, telnet, ssh, ping).
@@ -316,7 +233,7 @@ function boot() {
   worker = new Worker('wali-worker.js?v=' + WB.WORKER_V);
   worker.postMessage({ t: 'opfs-sab', sab: opfsSab });
   worker.postMessage({ t: 'wisp-sab', sab: wispSab });
-  // The SAME guest->host channel the walios() tool uses (walios-backend.js). It pulls
+  // The guest->host channel every walios host uses (walios-backend.js). It pulls
   // <base64 json> frames out of the pty stream, answers them on stdin, and suppresses the
   // pty's echo of that answer, which would otherwise print a line of base64 on screen.
   // ONE engine: every process runs on its own worker and the kernel (never blocked) does
