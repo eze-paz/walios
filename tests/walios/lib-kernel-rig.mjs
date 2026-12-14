@@ -244,7 +244,7 @@ const RIG_PAGE_JS = String.raw`
       ow.addEventListener('message', (ev) => { const d = ev.data; if (d && (d.t === 'stuck' || d.t === 'recovered' || d.t === 'note' || d.t === 'slow' || d.t === 'host-req')) {
         k.events.push(Object.assign({}, d, { from: 'opfs', at: Date.now() }));
         if (d.t === 'host-req') { const ms = (window.RIG_HOST_DELAY || 0); setTimeout(() => ow.postMessage({ t: 'host-res', id: d.id, payload: { ok: true } }), ms); } } });
-      { const sab = new SharedArrayBuffer(32 + (1 << 20)); ow.postMessage({ t: 'sab', sab, scope: '' }); w.postMessage({ t: 'opfs-sab', sab }); }
+      { const sab = new SharedArrayBuffer(32 + (1 << 20)); ow.postMessage({ t: 'sab', sab, scope: o.scope || '' }); w.postMessage({ t: 'opfs-sab', sab, scope: o.scope || '' }); }
       k.ow = ow;
     }
     if (o.wisp) {

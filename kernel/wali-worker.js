@@ -689,19 +689,29 @@ let APP_DIR = '';
 const inAppDir = (rel) => !!APP_DIR && (rel === APP_DIR || rel.startsWith(APP_DIR + '/'));
 // {t:'host-cfg', appDir}: a host's settings, sent before its first run or fsop.
 function hostCfg(m) { if (typeof m.appDir === 'string') APP_DIR = m.appDir.replace(/^\/+|\/+$/g, ''); }
+// The OPFS folder the bridge shows at the mount ('opfs-sab' scope; '' = the OPFS root). A host
+// that mounts its app folder itself (scope = appDir, e.g. a disk-image layout with the bridge at
+// /root/<appDir>) has the whole mount protected: the mount-relative path alone has no appDir in it.
+let opfsScope = '';
 function isAppPath(p) {
   if (!inOpfs(p)) return false;
-  return inAppDir(opfsRel(p));
+  const rel = opfsRel(p);
+  return inAppDir(rel) || (!!opfsScope && inAppDir(rel ? opfsScope + '/' + rel : opfsScope));
+}
+// The override file: in the mount, or beside it when the mount is the app folder itself (a
+// host mounts <appDir> at /root/<appDir>: /root/.allow-<appDir>-delete is where it says it is).
+function allowFiles() {
+  const name = '/.allow-' + APP_DIR + '-delete', parent = opfsMount.slice(0, opfsMount.lastIndexOf('/'));
+  return opfsScope && inAppDir(opfsScope) && parent ? [parent + name, opfsMount + name] : [opfsMount + name];
 }
 let protectedWarned = false;
 function protectedDelete(S, p) {
   if (!isAppPath(p)) return false;
-  if (files.has(opfsMount + '/.allow-' + APP_DIR + '-delete')) return false;   // sentinel override
+  if (allowFiles().some((f) => files.has(f))) return false;   // sentinel override
   if (!protectedWarned) {
     protectedWarned = true;
-    post('walios: refusing to delete /' + opfsRel(p) + " - that is the app's own data,"
-         + ' not scratch space. If you really mean it: touch ' + opfsMount + '/.allow-' + APP_DIR
-         + '-delete first.\n', 2);
+    post('walios: refusing to delete ' + p + " - that is the app's own data, not scratch space."
+         + ' If you really mean it: touch ' + allowFiles()[0] + ' first.\n', 2);
   }
   return true;
 }
@@ -2723,6 +2733,9 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
   // problem gets misread as missing data. The realistic cause is the bridge's fixed
   // buffer: opfs-worker answers EINVAL when the JSON listing does not fit (~1MB, so
   // roughly 20k entries), and any OPFS error lands here too. Say so.
+  // A scoped bridge whose folder does not exist yet (a fresh browser: nothing written there):
+  // the mount is empty, not unreadable. Listed again at the next TTL, as any listing.
+  if (r.res === -E.NOENT && p === opfsMount && opfsScope) return;
   if (r.res === -E.NOENT && p !== opfsMount) {
     // The directory is gone (not local, not in the cloud index). It used to stay in the
     // VFS as it was last seen, with a "will look empty but may not be" warning -- and
@@ -10992,7 +11005,7 @@ self.onmessage = async (ev) => {
   // between runs is invisible without this).
   if (m.t === 'kstats') { let r; try { r = Object.assign(statsSnapshot(performance.now()), { wisp: wispStat, autostarts: autostarts.map((A) => ({ ports: A.ports, pid: A.pid && procs.has(A.pid) ? A.pid : 0, starts: A.starts || 0, lastExit: A.lastExit || null })) }); } catch (e) { r = { error: String(e) }; } self.postMessage(Object.assign(r, { t: 'kstats', id: m.id })); return; }
   if (m.t === 'fbuf-open') { hostFbufOpen(m.mp); return; }
-  if (m.t === 'opfs-sab') { opfsSab = m.sab; return; }
+  if (m.t === 'opfs-sab') { opfsSab = m.sab; opfsScope = typeof m.scope === 'string' ? m.scope.replace(/^\/+|\/+$/g, '') : ''; return; }
   if (m.t === 'winsize') { if (m.rows) winRows = m.rows; if (m.cols) winCols = m.cols;
     for (const p of ptys.values()) { p.rows = winRows; p.cols = winCols; if (p.pgrp) signalPgrp(p.pgrp, SIG.WINCH); } // POSIX: a size change raises SIGWINCH on the fg group so TUIs (vi, ssh) re-render
     return; }
