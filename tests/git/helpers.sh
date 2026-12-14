@@ -50,6 +50,10 @@ for b in t/helper/test-tool t/helper/test-fake-ssh; do
   head -c4 "$b" | od -An -tx1 | grep -qi "00 61 73 6d" || { echo "!! $b is not wasm"; exit 1; }
 done
 ls -la t/helper/test-tool t/helper/test-fake-ssh
+# GIT-BUILD-OPTIONS names this build tree by absolute path (GIT_TEST_TEMPLATE_DIR, GIT_TEST_GITPERLLIB...,
+# since git 2.4x): point it at where suite.mjs mounts the package in walios.
+sed -i "s#$PWD#/tmp/gt#g" GIT-BUILD-OPTIONS
+grep -q /tmp/gt/templates/blt GIT-BUILD-OPTIONS || { echo "!! GIT-BUILD-OPTIONS has no /tmp/gt template dir"; exit 1; }
 # t/ (minus perf), the helpers in place, GIT-BUILD-OPTIONS, templates. Paths stay relative to the
 # git tree (test-lib.sh expects ../ layout). contrib, Makefile, COPYING, mergetools, po/is.po:
 # tests read them as sample data or source them from $GIT_BUILD_DIR.
