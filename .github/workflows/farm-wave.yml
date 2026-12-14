@@ -53,6 +53,11 @@ jobs:
       # first on PATH, so `python3`/`gpep517` in the recipes are this one.
       - uses: actions/setup-python@v5
         with: { python-version: '3.14' }
+      # wali-run (host/host.js) on node 24: the runner image's node 22.23.5 (2026-12-14) traps every
+      # wasm program in init_env ("Cannot convert a BigInt value to a number"), so every meson sanity
+      # check and configure test program failed
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
       - uses: actions/cache/restore@v4
         with: { path: '~/aptc', key: "apt-${{ hashFiles('farm/ci/apt-tools.sh') }}-${{ github.run_id }}" }
       - name: Build tools
