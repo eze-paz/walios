@@ -13,6 +13,9 @@ yash
 zsh
 # openssh: ssh-agent daemonizes (fork, no exec); sshd-session forks the session child
 openssh
+# git: start_async() is a fork that runs on without exec where it uses no thread (send-pack's
+# sideband reader during `git push`); `git daemon` and `git credential-cache` daemonize
+git
 # xterm: forks its shell and sets up the pty, tty and environment in the child before exec;
 # built without either fork, its fork() was ENOSYS and xterm exited 1 with no window
 xterm

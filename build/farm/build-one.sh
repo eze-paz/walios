@@ -717,10 +717,15 @@ fi
 # A wasm left in the source tree (an example, a test helper) is not the package.
 is_exe() { [ "$(head -c4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "0061736d" ] &&
   node -e "const m=new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));process.exit(WebAssembly.Module.exports(m).some(e=>e.name==='_start')?0:1)" "$1" 2>/dev/null; }
-# A package with more programs than the one the index names (build/workarounds/pkg/<pkg>/, README there):
-# also published whole, as kind 'pkg' -- <pkg>.pkg.tar.gz, which `apk add` mounts at / -- with
-# its programs listed in "bins". openssh: ssh, scp, sftp, ssh-keygen, ssh-agent, sshd...
+# A package is also published whole, as kind 'pkg' -- <pkg>.pkg.tar.gz, which `apk add` mounts at /,
+# its programs listed in "bins" -- when one program is not all of it:
+#  - it installs helpers it runs itself (anything in usr/libexec or libexec): git runs
+#    git-remote-https for an https URL and its scripted commands (git-submodule...) from
+#    libexec/git-core; as one program, `git clone https://` and `git submodule` failed;
+#  - or build/workarounds/pkg/<pkg>/ lists it (README there), for packages whose other programs
+#    are in bin/ (openssh: ssh, scp, sftp, ssh-keygen, ssh-agent, sshd...).
 PKGDEF="$HERE/../workarounds/pkg/$pkg"; BINS=""
+has_helpers() { (cd "$pkgdir" && find usr/libexec libexec -type f 2>/dev/null | grep -q .); }
 make_pkg() {
   local st="$bdir/pkgstage" p f; rm -rf "$st"; mkdir -p "$st"
   cp -a "$pkgdir/." "$st/" && { [ ! -d "$PKGDEF/root" ] || cp -a "$PKGDEF/root/." "$st/"; } || return 1
@@ -765,7 +770,7 @@ if [ -n "$exe" ]; then
   smoke="$(basename "$exe"): $(printf '%s\n' "$st" | grep -vE 'wali-host\]|ENOSYS|stub' | head -1)"
   if printf '%s' "$st" | grep -qE 'trap in pid|LinkError|CompileError|RuntimeError'; then rm -f "$OUT/$pkg.wasm"; emit fail smoke-trap exe "$smoke"
   elif printf '%s' "$st" | grep -qE 'exit=[0-9]+ procs'; then
-    if [ -d "$PKGDEF" ]; then
+    if [ -d "$PKGDEF" ] || has_helpers; then
       make_pkg && emit pass ok pkg "$smoke"
       rm -f "$OUT/$pkg.pkg.tar.gz"; BINS=""; echo "farm: pkg $pkg FAILED to pack, published as exe" >> "$log"
     fi
