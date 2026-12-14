@@ -1,6 +1,6 @@
 #!/bin/bash
-# Build ONE Alpine aport to wasm32-wali with the farm toolchain (toolchain.sh), the CI
-# edition of farm/build-one.sh: no shared state, everything goes to <out>.
+# Build ONE Alpine aport to wasm32-wali with the farm toolchain (toolchain.sh):
+# no shared state, everything goes to <out>.
 #   build-one.sh <pkg> <overlay> <out>
 # <overlay>  usr/{include,lib} of already-built deps (read-only input)
 # <out>/<pkg>.json            result row (also the last stdout line); status pass|fail|skip

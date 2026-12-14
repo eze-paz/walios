@@ -24,7 +24,7 @@ results as a release. Each run plans and builds once and publishes once.
   - **Waves:** packages are grouped into up to 8 dependency waves.
   - **Chunks:** each wave is split into chunks of `CHUNK` packages per matrix job. A
     wave stays at or under 256 jobs, and at most 20 run at once.
-- **`build-one.sh`:** builds one aport the same way the old `farm/build-one.sh` did.
+- **`build-one.sh`:** builds one aport.
   - **Build:** it runs the recipe's own `prepare`/`build`/`package` with the WALI toolchain
     injected, plus the gnulib no-signals overlay.
   - **Smoke test:** the main executable must run `--version` on `host/host.js` without
