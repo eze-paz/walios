@@ -153,15 +153,27 @@ const files = new FilesMap(), dirs = new FilesMap([['/', new Set()]]);   // (dir
 const followC = new Map(); let followGen = -1;
 function norm(p, cwd) {
   if (!p.startsWith('/')) p = (cwd.endsWith('/') ? cwd.slice(0, -1) : cwd) + '/' + p;
-  // already normal (no //, no . or .. part -- nor a dot-name, which takes the long way --, no trailing /):
-  // most paths are, and the split + join was ~0.5 us of every path syscall
-  if (!p.includes('//') && !p.includes('/.') && (p.length === 1 || !p.endsWith('/'))) return p;
+  // already normal (no //, no . or .. part, no trailing /): most paths are, and the split + join
+  // was ~0.5 us of every path syscall. (A dot-NAME is normal: the old test, any "/.", sent every
+  // git path -- .git/objects/... -- the long way.)
+  if (isNormAbs(p)) return p;
   const out = [];
   for (const part of p.split('/')) {
     if (!part || part === '.') continue;
     if (part === '..') out.pop(); else out.push(part);
   }
   return '/' + out.join('/');
+}
+function isNormAbs(p) {   // p starts with '/' (charCodeAt past the end is NaN, never equal)
+  const n = p.length; if (n > 1 && p.charCodeAt(n - 1) === 47) return false;
+  for (let i = p.indexOf('/'); i !== -1; i = p.indexOf('/', i + 1)) {
+    const c = p.charCodeAt(i + 1);
+    if (c === 47) return false;                                    // //
+    if (c === 46) { const d = p.charCodeAt(i + 2);
+      if (d === 47 || i + 2 === n) return false;                   // /./ or a final /.
+      if (d === 46) { const e = p.charCodeAt(i + 3); if (e === 47 || i + 3 === n) return false; } }   // /../ or a final /..
+  }
+  return true;
 }
 function mkdirp(p) {
   if (dirs.has(p)) return;
@@ -5922,10 +5934,19 @@ const E2 = { FAULT: 14, BUSY: 16, MLINK: 31, NAMETOOLONG: 36, LOOP: 40, TXTBSY: 
 // A directory's owner and permission bits (RAM and OPFS directories keep them in side maps).
 // stat(2) of a RAM / OPFS directory: st_nlink = 2 + its subdirectories (".", its name in the
 // parent, and each child's ".."), as Linux filesystems count.
+const nlinkC = new Map(); let nlinkGen = -1;
 function dirStatObj(p) {
   if (!dirMtimes.has(p)) dirTouch(p);
-  const a = dirAttr(p), kids = dirs.get(p); let n = 2;
-  if (kids) for (const k of kids) if (dirs.has(p === '/' ? '/' + k : p + '/' + k)) n++;
+  const a = dirAttr(p);
+  // nlink = 2 + subdirectories: a walk over every entry (git stats its big .git/objects), so kept
+  // while nsGen stands still -- a directory is only made or removed through dirs.set/delete, which move it
+  let n = nlinkC.get(p);
+  if (n === undefined || nlinkGen !== nsGen) {
+    if (nlinkGen !== nsGen) { nlinkC.clear(); nlinkGen = nsGen; }
+    const kids = dirs.get(p); n = 2;
+    if (kids) for (const k of kids) if (dirs.has(p === '/' ? '/' + k : p + '/' + k)) n++;
+    if (nlinkC.size < 4096) nlinkC.set(p, n);
+  }
   const x = dirExact.get(p);
   return { size: 4096, mode: a.mode, ino: inoOf(p), uid: a.uid, gid: a.gid, nlink: n, mtimeMs: dirMtimes.get(p), ctimeMs: dirCtimes.get(p),
            atimeMs: dirAtimes.get(p), atimeX: x && x[0], mtimeX: x && x[1] };
@@ -6915,7 +6936,9 @@ class Process {
   // (the last one decoded is kept for the rest of the same syscall, kSerial: a path syscall decoded its
   //  path in sysPathCheck and again in its handler)
   cstr(p) { p >>>= 0; if (p === this._csP && this._csN === kSerial) return this._csS;
-    this.refresh(); const u = this.u8, n = u.length; let e = p; while (e < n && u[e] !== 0) e++; const s = td.decode(u.slice(p, e));
+    this.refresh(); const u = this.u8, n = u.length; let e = p, hi = 0; while (e < n && u[e] !== 0) hi |= u[e++];
+    // a short ASCII string straight from the shared memory; TextDecoder needs a copy first (it refuses SAB views)
+    const s = hi < 128 && e - p <= 256 ? String.fromCharCode.apply(null, u.subarray(p, e)) : td.decode(u.slice(p, e));
     this._csP = p; this._csN = kSerial; this._csS = s; return s; }   // (stops at the end of memory: a bad pointer is not an endless loop)
   wbytes(p, b) { this.refresh(); this.u8.set(b, p); this._csP = -1; }   // (a write to the guest's memory drops cstr's memo)
   wstr(p, s, max) { const b = te.encode(s); const n = max ? Math.min(b.length, max - 1) : b.length; this.wbytes(p, b.subarray(0, n)); this.u8[p + n] = 0; return n; }
