@@ -3,7 +3,7 @@
 # static OpenBLAS (C LAPACK), linked into each extension.
 pkgname=py3-scipy
 pkgver=1.18.1
-pkgrel=2
+pkgrel=3
 pkgdesc="Python library for scientific computing"
 url="https://www.scipy.org/"
 arch="all"
@@ -32,6 +32,10 @@ prepare() {
 	sed -i '1,60s/^CBLAS_INT$/void/' scipy/linalg/src/_common_array_utils.hh
 	sed -i -E '/BLAS_FUNC\(dlagtm\)/{s/, int\);/);/; s/, 1\);/);/}' scipy/optimize/_trlib/trlib_private.h
 	grep -n 'dlagtm' scipy/optimize/_trlib/trlib_private.h >&2
+	# f2py's ?gees wrappers pass two hidden CHARACTER lengths (17 arguments); OpenBLAS's C LAPACK
+	# ?gees_ takes 15: a call through f2py's function pointer traps (signature mismatch)
+	sed -i -e 's/&info,1,1)$/\&info)/' -e 's/F_INT\*,F_INT,F_INT$/F_INT*/' scipy/linalg/flapack_gen.pyf.src
+	grep -c ',1,1)$' scipy/linalg/flapack_gen.pyf.src >&2 || true
 	# wasm has one rounding mode: fenv.h is there but FE_UPWARD/FE_DOWNWARD are not
 	# (the file's own fallback for a missing fenv.h)
 	sed -i 's|^#include <fenv.h>$|#include <fenv.h>\n#ifndef FE_UPWARD\n#define FE_UPWARD -1\n#define FE_DOWNWARD -1\n#endif|' scipy/special/_round.h
