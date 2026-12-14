@@ -372,7 +372,48 @@ function futexCall(idx, a) {
   }
   return r === 'ok' ? 0n : r === 'not-equal' ? -11n : -110n;
 }
+// SHARED FILE CACHE (spike; the kernel's side and the protocol: wali-worker.js "SHARED FILE
+// CACHE"). A read lease lets this worker answer read() / pread() on that fd from a snapshot of
+// the file in shared memory. It holds while the file's change counter and this process's
+// fd-table counter still read what they read when the lease was given; the copy is checked
+// again after it is made (the kernel may reuse the snapshot's range once the file changes), and
+// read() moves the shared offset only if no one else moved it meanwhile. Every FC_VALVE local
+// reads one goes to the kernel anyway, so a signal waiting for this process is still delivered.
+const FC_FLAG = 80, FC_I64 = 41, FC_VALVE = 64;
+let fcGen = null, fcOff = null, fcA8 = null, fcLocal = 0;
+const fcLeases = new Map();   // fd -> { base, len, g, gv, p, pv, o }
+function fcTake() {
+  if (i32[FC_FLAG] !== 1) return;
+  i32[FC_FLAG] = 0;
+  const x = FC_I64, fd = Number(i64[x]);
+  fcLeases.set(fd, { base: Number(i64[x + 1]), len: Number(i64[x + 2]), g: Number(i64[x + 3]), gv: Number(i64[x + 4]), p: Number(i64[x + 5]), pv: Number(i64[x + 6]), o: Number(i64[x + 7]) });
+}
+function fcRead(idx, a, positional) {
+  const fd = Number(a[0]) | 0, L = fcLeases.get(fd);
+  if (L && fcGen && ++fcLocal % FC_VALVE) {
+    if (Atomics.load(fcGen, L.g) === L.gv && Atomics.load(fcGen, L.p) === L.pv) {
+      const buf = Number(a[1]) >>> 0, cnt = Number(a[2]) >>> 0;
+      const mem = new Uint8Array((gMemory || inst.exports.memory).buffer);
+      for (let tries = 0; tries < 8; tries++) {
+        const o0 = positional ? 0n : Atomics.load(fcOff, L.o);
+        const pos = positional ? Number(a[3]) : Number(o0);
+        if (!(pos >= 0)) break;
+        const n = Math.max(0, Math.min(cnt, L.len - pos));
+        if (buf + n > mem.length) break;   // EFAULT: the kernel says so
+        if (n) mem.set(fcA8.subarray(L.base + pos, L.base + pos + n), buf);
+        if (Atomics.load(fcGen, L.g) !== L.gv || Atomics.load(fcGen, L.p) !== L.pv) break;   // changed while copying
+        if (positional) return BigInt(n);
+        if (Atomics.compareExchange(fcOff, L.o, o0, o0 + BigInt(n)) === o0) return BigInt(n);
+      }
+    }
+    fcLeases.delete(fd);
+  }
+  const r = hostCall(idx, a);
+  fcTake();
+  return r;
+}
 function hostCall(idx, args) {
+  if (fcLeases.size && anonFlushIdx && anonFlushIdx.has(idx)) fcLeases.clear();   // fork / vfork: a vfork child runs here with its own fd table
   if (anonCache.length && anonFlushIdx.has(idx)) anonFlush();
   if (anonFlushIdx && anonFlushIdx.has(idx) && names[idx] === 'wali.SYS_mremap') anonForget(Number(args[0]) >>> 0, anonNeed(Number(args[1]) >>> 0));
   return hostCallRaw(idx, args);
@@ -703,6 +744,7 @@ self.onmessage = async (ev) => {
     i64 = new BigInt64Array(ctl);
     f64 = new Float64Array(ctl);
     anonMunmapIdx = names.indexOf('wali.SYS_munmap');
+    if (m.fc && m.fc.arena) { fcGen = new Int32Array(m.fc.gen); fcOff = new BigInt64Array(m.fc.off); fcA8 = new Uint8Array(m.fc.arena); }
     anonFlushIdx = new Set(); names.forEach((n, i) => { if (n.startsWith('wali.') && ANON_FLUSH.has(n.slice(5))) anonFlushIdx.add(i); });
     if (anonMunmapIdx < 0) anonFlushIdx = new Set();
     const imports = {};
@@ -728,6 +770,7 @@ self.onmessage = async (ev) => {
       if (mod === 'wali' && sig === 1 && nm === 'SYS_mmap') { imports[mod][nm] = (...a) => anonMmap(idx, a); continue; }
       if (mod === 'wali' && sig === 1 && nm === 'SYS_munmap') { imports[mod][nm] = (...a) => anonMunmap(idx, a); continue; }
       if (mod === 'wali' && sig === 1 && nm === 'SYS_futex') { imports[mod][nm] = (...a) => futexCall(idx, a); continue; }
+      if (mod === 'wali' && sig === 1 && (nm === 'SYS_read' || nm === 'SYS_pread64')) { const pos = nm === 'SYS_pread64'; imports[mod][nm] = (...a) => fcRead(idx, a, pos); continue; }
       if (nm === 'SYS_fork' && WebAssembly.Module.exports(m.mod).some((e) => e.name === 'asyncify_start_unwind')) {
         // fork() has to unwind the calling stack, and the stack lives here now -- so the
         // Asyncify half runs locally and the kernel is only asked for a pid once the
@@ -756,7 +799,7 @@ self.onmessage = async (ev) => {
       } else if (sig === 1 && (nm === 'SYS_fork' || nm === 'SYS_vfork')) {
         imports[mod][nm] = (...a) => { const sv = vforkSave(); const r = hostCall(idx, a); if (r > 0n) vforkStacks.push(sv); return r; };
       } else if (sig === 1 && CHILD_DONE_SYS.has(nm)) {
-        imports[mod][nm] = (...a) => { const r = hostCall(idx, a); if (r === 0x7e57n && vforkStacks.length) vforkRestore(); return r; };
+        imports[mod][nm] = (...a) => { const r = hostCall(idx, a); if (r === 0x7e57n && vforkStacks.length) { fcLeases.clear(); vforkRestore(); } return r; };   // (leases the vfork child took are its fd table's)
       } else if (mod === 'wali' && LOCAL_CALLS[nm]) {
         const loc = LOCAL_CALLS[nm], big = sig === 1;
         imports[mod][nm] = (...a) => { const r = localArgv ? loc(nm === '__cl_get_argv_len' ? a[0] : a) : undefined;
@@ -824,7 +867,7 @@ self.onmessage = async (ev) => {
     bulkOp = names.indexOf('@.dlbytes');
     i32 = new Int32Array(ctl); i64 = new BigInt64Array(ctl); f64 = new Float64Array(ctl);
     dlHandles.length = 0; asyncifyBuf = 0; asyncTail = 0; forkState = 'none'; forkRet = 0n; localArgv = null; localPid = 0; localEnv = null;
-    anonCache.length = 0; anonCacheB = 0; anonLive.clear();   // the previous process's ranges: its memory is restored from the snapshot
+    anonCache.length = 0; anonCacheB = 0; anonLive.clear(); fcLeases.clear();   // the previous process's ranges: its memory is restored from the snapshot
     anonMunmapIdx = names.indexOf('wali.SYS_munmap');
     anonFlushIdx = new Set(); names.forEach((n, i) => { if (n.startsWith('wali.') && ANON_FLUSH.has(n.slice(5))) anonFlushIdx.add(i); });
     { const lim = Error.stackTraceLimit; Error.stackTraceLimit = 0;   // (mutable ones only, see init; cheap throws if not)
