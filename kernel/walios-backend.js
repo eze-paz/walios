@@ -79,11 +79,6 @@
   // git-extras.tar.gz, still in the index for tabs on an older kernel): 8/8 git tests, clone median
   // warm 2,109-2,248 ms vs 2,494-3,262 ms, browser after two clones 506-513 MB vs 489-518 MB.
   const GIT_WASM = 'farm-2026-12-14-233/git.wasm', GIT_EXTRAS = 'farm-2026-12-14-233/git.pkg.tar.gz';
-  // rclone for the Dropbox mount (a host's cloud mount): the build WITH the host
-  // proxy patch (WALIOS_DROPBOX_PROXY: its Dropbox calls go to a name the host serves, the host adds the real
-  // token). Under its own name: pkgcache/rclone.wasm is an older build without the patch, whose
-  // calls carry the guest's placeholder token (every path under /root answers EIO).
-  const RCLONE_WASM = 'rclone-proxy1.wasm?v=1';   // ?v: the kernel keeps it in Cache Storage (67 MB: past what the HTTP cache keeps)
   const OSSH = 'openssh/', OSSH_V = '?v=10.6p2';   // the built-in ssh client (manifest below)
   // A package or binary by its name in package-index.json ('python_cxx.wasm?v=14' -> 'pkg:python_cxx.wasm'):
   // the kernel finds it on a mirror. A ?v= here is only a note of which build the code expects;
@@ -610,7 +605,6 @@
       // /usr/libexec/git-core). Under its OWN file name: a tab still running an older kernel keeps
       // loading the build it can run.
       if (pk.git && pk.git.src === 'pkgcache') { pk.git.url = art(GIT_WASM); pk.git.tars = [[art(GIT_EXTRAS), '/']]; pk.git.ver = '2.56.1'; }
-      if (pk.rclone && pk.rclone.src === 'pkgcache') pk.rclone.url = art(RCLONE_WASM);
       // Boot manifest = pkgcache, exactly what terminal.html puts on PATH at boot.
       // Catalog tier-'wasm' entries are NOT on PATH until asked for -- the UI's "add"
       // button and `apk add` both register them on demand -- so the two hosts agree on
