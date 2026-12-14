@@ -74,6 +74,9 @@ build_variant() {
   make "${MAKEVARS[@]}" clean >/dev/null 2>&1 || true
   local t0=$SECONDS
   make -j"$(nproc)" "${MAKEVARS[@]}" prefix=/usr CFLAGS="$opt -I$PWD/../zinst/include -D__WALI_ASYNCIFY_FORK" git >/dev/null
+  if [ "$async" = plain ]; then   # neither stackhop nor Asyncify: index-pack only (fork and deep recursion break)
+    "$TC/binaryen/bin/wasm-opt" $wopt git -o "$OUT/git-$name.wasm"; ls -la "$OUT/git-$name.wasm"; return
+  fi
   node "$HERE/../stackhop.mjs" git git.sh.wasm
   if [ "$async" = yes ]; then
     "$TC/binaryen/bin/wasm-opt" --asyncify --pass-arg=asyncify-imports@wali.SYS_fork,wali.__stackhop $wopt git.sh.wasm -o "$OUT/git-$name.wasm"
@@ -82,7 +85,5 @@ build_variant() {
   fi
   ls -la "$OUT/git-$name.wasm"; echo "   built in $((SECONDS - t0)) s"
 }
-build_variant o2 -O2 -O2 yes          # the shipped recipe, rebuilt (control)
-build_variant o3 -O3 -O3 yes
-build_variant o2-noasync -O2 -O2 no   # upper bound: no Asyncify at all (fork from git falls back to vfork)
-build_variant o3-noasync -O3 -O3 no
+# gitspeed-1 (o2, o3, o2/o3-noasync) measured: -O3 = -O2 = shipped; stackhop without Asyncify crashes.
+build_variant o2-plain -O2 -O2 plain   # what Asyncify + stackhop cost index-pack
