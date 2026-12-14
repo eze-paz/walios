@@ -16,7 +16,7 @@ for (const n of names) { const r = results[n]; for (const k of Object.keys(tot))
 fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({ scripts: names.length, by, tot, results }, null, 1));
 
 const bad = names.filter((n) => results[n].status !== 'ok');
-let md = `# git 2.45.3 test suite in walios\n\n`
+let md = `# git's test suite in walios\n\n`
   + `**${names.length} scripts**: ${Object.entries(by).map(([k, v]) => `${v} ${k}`).join(', ')}  \n`
   + `**tests**: ${tot.pass} passed, ${tot.fail} failed, ${tot.skip} skipped, ${tot.known} known breakages (# TODO)\n\n`;
 if (bad.length) {
