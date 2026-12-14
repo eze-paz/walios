@@ -3,9 +3,9 @@
 // run; prints per-command times per round and the browser's private memory after each round.
 //
 //   node bench/mem-diet/ab.mjs <kernel dir> <label> [rounds=3] [gapMs=15000]
-//   env RIG = path to tests/walios/_rig-img.mjs (default C:/w/sp-mem/...)
-import { execFileSync } from 'node:child_process'; import { pathToFileURL } from 'node:url'; import fs from 'node:fs'; import path from 'node:path';
-const RIG = process.env.RIG || 'C:/w/sp-mem/tests/walios/_rig-img.mjs';
+//   env RIG = path to tests/lib/_rig-img.mjs (default: this repo's)
+import { execFileSync } from 'node:child_process'; import { pathToFileURL, fileURLToPath } from 'node:url'; import fs from 'node:fs'; import path from 'node:path';
+const RIG = process.env.RIG || fileURLToPath(new URL('../../tests/lib/_rig-img.mjs', import.meta.url));
 const { startRig } = await import(pathToFileURL(RIG).href);
 const [KDIR, LABEL = 'K', ROUNDS = '3', GAP = '15000'] = process.argv.slice(2);
 const sl = (ms) => new Promise((r) => setTimeout(r, ms));

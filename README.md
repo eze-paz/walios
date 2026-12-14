@@ -178,17 +178,21 @@ immutable. CI downloads every file from both mirrors and checks they match. See
 
 | path | what |
 |---|---|
-| `kernel/` | the kernel and terminal as production serves them: `wali-worker.js` (syscalls, VFS, process table, ptys, dlopen, mounts), `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`, `bin/` |
+| `kernel/` | the kernel and terminal as production serves them: `wali-worker.js` (syscalls, VFS, process table, ptys, dlopen, mounts), `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`, `bin/`; `wasm/`: the hand-written wasm helpers embedded in the workers (`node kernel/wasm/build.mjs` prints them) |
 | `index.html`, `browser/` | the public site (GitHub Pages), edited by hand. Its pages load the kernel, xterm and node from `../kernel/`; `browser/walios-backend.js` is an older copy of the boot library with the static-host changes |
 | `scripts/site-smoke.mjs` | headless smoke test of the site, local or live (`--url`) |
 | `bench/python/` | the Python CPU benchmark and its runners for native, walios, Pyodide, v86, container2wasm, TabLinux and WebVM |
+| `bench/image/`, `bench/kernel/`, `bench/mem-floor/`, `bench/mem-diet/`, `bench/root-image/`, `bench/ps-bench/` | one-off measurements: disk image, kernel A/B and OPFS I/O, RAM per piece of a tab, walios vs PowerShell |
 | `relay/` | the WISP relay (`node relay/wisp-standalone.mjs`) |
 | `farm/ci/` | the package farm: Alpine aports to WALI on GitHub Actions, one release per run |
 | `farm/go-walios/` | the Go port (patch on Go 1.27, syscall table generated from the WALI spec) |
 | `runtimes/` | build scripts for busybox, CPython, perl, lua, libffi and the ILP32 sysroot |
 | `musl-patches/` | the Asyncify `fork`, `execve`, `_Exit` and setjmp changes against wali-musl |
 | `host/` | a Node.js host for the same binaries (used by the native test suite) |
-| `tests/` | C regression tests run under the Node host: fs, pipes, pty, signals, epoll, shm, creds, ... |
+| `tests/c/` | C regression tests run under the Node host (`tests/c/run.sh`): fs, pipes, pty, signals, epoll, shm, creds, ... |
+| `tests/e2e/` | browser end-to-end tests of the kernel and the OPFS bridge (headless Chromium; `node tests/e2e/<name>.mjs`) |
+| `tests/vfs/` | the VFS provider protocol and its conformance suite (`node tests/vfs/test-run.mjs`) |
+| `tests/lib/` | the rigs the e2e tests and benchmarks boot a kernel with (`lib-kernel-rig.mjs`, `_rig-img.mjs`) |
 | `.github/workflows/` | the farm, the clang build, the FUSE and pjdfstest suites |
 
 ## Run it locally

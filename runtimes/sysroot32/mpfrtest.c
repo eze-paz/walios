@@ -1,5 +1,5 @@
 /* mpfrtest: MPFR (farm-built gmp + mpfr4, ILP32) computes pi and sqrt(2) to 50 digits, the
- * case that needed _MPFR_PREC_FORMAT=2 under WALI's 64-bit long. Run by e2e-abi32.mjs. */
+ * case that needed _MPFR_PREC_FORMAT=2 under WALI's 64-bit long. */
 #include <stdio.h>
 #include <string.h>
 #include <mpfr.h>

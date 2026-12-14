@@ -1013,7 +1013,7 @@ async function walkDir(rel, create) {        // -> dir handle at rel
 // getDirectoryHandle calls, 4.1-8.8s of the bridge's 5.9-16.2s.
 //
 // Why this cannot list something that is not there: a held directory handle resolves its
-// PATH each time it is used (pinned by tests/walios/opfs-handle-semantics.mjs, Chromium
+// PATH each time it is used (pinned by tests/e2e/opfs-handle-semantics.mjs, Chromium
 // 149; Electron 44 has no directory move()): deleted -> NotFoundError, deleted and
 // re-created -> the new contents, an ancestor deleted -> NotFoundError. And the directory
 // itself is never taken from the cache: its last segment is looked up LIVE from the
@@ -1023,7 +1023,7 @@ async function walkDir(rel, create) {        // -> dir handle at rel
 // is a cloud index; without one, readdirDir redoes the full walk so the errno is the same.
 // Creating through a held handle is path-based too: under a deleted directory it fails
 // (NotFoundError, nothing resurrected), under a re-created one it lands in the new one
-// (tests/walios/opfs-handle-semantics.mjs, cases 8). So walkDir/parentOf (every other op)
+// (tests/e2e/opfs-handle-semantics.mjs, cases 8). So walkDir/parentOf (every other op)
 // use this cache as well, with a full walk on any failure.
 const dirCache = new Map();                  // rel -> handle of a directory that EXISTED when cached
 const DIR_CACHE_MAX = 20000;
@@ -1296,7 +1296,7 @@ async function serve(C, op) {
   let rel = '';
   try { rel = PATH_OPS.has(op) ? td.decode(C.data.slice(0, Math.min(a0 | 0, 4096))).split('\0')[0] : ((handles.get(a0) || {}).rel || ''); } catch {}
   C.phase = OP_NAME[op] || ('op ' + op); C.phaseRel = rel;
-  // Test hook (tests/walios/e2e-android-mode.mjs): a WRITE to a matching path fails with EIO.
+  // Test hook: a WRITE to a matching path fails with EIO.
   if (debugEio && op === OP.WRITE && rel.includes(debugEio)) return finishNow(C, EIO, 0);
   const work = (debugStall && rel.includes(debugStall)) ? new Promise(() => { C.phase = 'debug stall'; })
     // test hook: n host round trips in a row, each bounded by ms (what a path lookup through
@@ -2095,7 +2095,7 @@ self.onmessage = async (ev) => {
     return;
   }
 
-  // Test hook (tests/walios/e2e-bridge-stall.mjs, via the host's 'walios-debug-stall'): a
+  // Test hook (set via the host's 'walios-debug-stall'): a
   // request whose path contains this substring never settles, standing in for the
   // unexplained stalls seen in prod. Off unless a test sets it.
   if (m.t === 'host-cfg') {

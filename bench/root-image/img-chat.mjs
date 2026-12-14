@@ -1,8 +1,8 @@
 // The disk image as the app uses it: chat folders (diskPrefix), multi-folder chats (diskWritable),
 // host file operations, change reports, and the migration of a plain-OPFS workspace.
 //   node img-chat.mjs <kernel dir> [phases: n,w,o,r | g]      (g needs a fresh profile: run it alone)
-import fs from 'node:fs'; import path from 'node:path'; import { pathToFileURL } from 'node:url';
-const { startRig, checker } = await import(pathToFileURL(process.env.RIG_LIB || 'C:/w/sp-img/tests/walios/_rig-img.mjs').href);
+import fs from 'node:fs'; import path from 'node:path'; import { pathToFileURL, fileURLToPath } from 'node:url';
+const { startRig, checker } = await import(pathToFileURL(process.env.RIG_LIB || fileURLToPath(new URL('../../tests/lib/_rig-img.mjs', import.meta.url))).href);
 const PROD = process.env.PROD || 'C:/w/bench-ri/prod';
 const route = (rel, req, res, h) => { let f = null;
   if (rel.startsWith('walios/')) f = path.join(PROD, rel.slice(7));

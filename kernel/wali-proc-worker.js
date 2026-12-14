@@ -920,7 +920,7 @@ function drive(thread) {
   finish(code);
 }
 
-// clr.wat (tests/walios/kernel-wasm/clr.wat): zero the dirty 64 KiB pages of a dead stack that grows
+// clr.wat (kernel/wasm/clr.wat): zero the dirty 64 KiB pages of a dead stack that grows
 // down from `top`, scanning from the top down, 4x v128 per step, and stopping after 16 clean pages
 // (1 MB) in a row. Scanning all ~8 MB faulted in ~2,000 never-touched pages (~2 ms); a JS loop also
 // runs cold in every new worker (~9 ms). busybox sh children dirty one page here (2026-12-06).

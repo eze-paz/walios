@@ -1,7 +1,7 @@
 // Concurrent conversations: old engine (/root on the OPFS bridge) vs new engine (/root in the disk image).
 //   node conc-test.mjs <kernel dir> [old|new] [N list, e.g. 1,2,4]
-import fs from 'node:fs'; import path from 'node:path'; import { pathToFileURL } from 'node:url';
-const { startRig } = await import(pathToFileURL(process.env.RIG_LIB || 'C:/w/sp-shb/tests/walios/_rig-dsk.mjs').href);
+import fs from 'node:fs'; import path from 'node:path'; import { pathToFileURL, fileURLToPath } from 'node:url';
+const { startRig } = await import(pathToFileURL(process.env.RIG_LIB || fileURLToPath(new URL('../../tests/lib/_rig-img.mjs', import.meta.url))).href);
 const PROD = process.env.PROD || 'C:/w/bench-ri/prod';
 const route = (rel, req, res, h) => { let f = null;
   if (rel.startsWith('walios/')) f = path.join(PROD, rel.slice(7));

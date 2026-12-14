@@ -1,6 +1,6 @@
 /* abiprobe: every syscall whose argument layout depends on the width of long, checked from
  * the program's side. Built against both sysroots (WALI's 64-bit long and walios ILP32) and run
- * in both engines by tests/walios/e2e-abi32.mjs. Prints "abiprobe <abi>: N/N ok". */
+ * in both engines. Prints "abiprobe <abi>: N/N ok". */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif

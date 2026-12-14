@@ -240,7 +240,7 @@ make CC="$CC" LD="$LD" HOSTCC=$HOSTCC LDFLAGS="" SKIP_STRIP=y -j"$(nproc)" busyb
 # which sets G.exiting first so the EXIT trap -- the part that could fork -- never runs.
 # fork-entries.txt is the list of fork-capable pointer targets this was checked against;
 # the build stops if it changes. A frame missed anyway does not misbehave quietly: the unwind
-# traps "unreachable" -- tests/walios/e2e-busybox-fork-paths.mjs walks the fork paths.
+# traps "unreachable".
 "$R/binaryen-version_$BINARYEN_VER/bin/wasm-dis" busybox -o "$R/busybox.wat"
 node "$HERE/fork-entries.mjs" "$R/busybox.wat" > "$R/fork-entries.txt"
 diff <(sed -E 's/_[0-9]+$//' "$HERE/fork-entries.txt") <(sed -E 's/_[0-9]+$//' "$R/fork-entries.txt") >&2 ||   # bb-nofork: static-fn suffixes renumber

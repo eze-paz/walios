@@ -23,16 +23,16 @@ jobs:
         run: npm i --no-save playwright && npx playwright install --with-deps webkit
       - name: Blob reads, the experiment (File.slice + FileReaderSync while another worker appends)
         continue-on-error: true
-        run: node tests/walios/exp-blob-reads.mjs webkit | tee exp-webkit.json
+        run: node bench/kernel/exp-blob-reads.mjs webkit | tee exp-webkit.json
       - name: e2e-image-lazy (contents on demand)
         continue-on-error: true
-        run: node tests/walios/e2e-image-lazy.mjs kernel browser 2>&1 | tee lazy.log; grep -q ' 0 failed' lazy.log
+        run: node tests/e2e/e2e-image-lazy.mjs kernel browser 2>&1 | tee lazy.log; grep -q ' 0 failed' lazy.log
       - name: e2e-image-torn
         continue-on-error: true
-        run: node tests/walios/e2e-image-torn.mjs kernel browser 2>&1 | tee torn.log; grep -q ' 0 failed' torn.log
+        run: node tests/e2e/e2e-image-torn.mjs kernel browser 2>&1 | tee torn.log; grep -q ' 0 failed' torn.log
       - name: e2e-image-crash
         continue-on-error: true
-        run: ROUNDS=6 node tests/walios/e2e-image-crash.mjs kernel browser 2>&1 | tee crash.log; grep -q ' 0 failed' crash.log
+        run: ROUNDS=6 node tests/e2e/e2e-image-crash.mjs kernel browser 2>&1 | tee crash.log; grep -q ' 0 failed' crash.log
       - name: Summary
         if: always()
         run: |

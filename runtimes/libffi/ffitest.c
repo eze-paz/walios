@@ -1,6 +1,6 @@
 /* libffi on walios: calls of every ABI shape and closures, each checked against a direct
- * C call. Prints "ffitest: N/N ok" (and every failure). Built and run by
- * tests/walios/e2e-ffi.mjs (both engines) and on the farm's node host. */
+ * C call. Prints "ffitest: N/N ok" (and every failure). Built and run on
+ * the farm's node host. */
 #include <ffi.h>
 #include <stdint.h>
 #include <stdio.h>

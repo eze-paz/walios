@@ -3065,7 +3065,7 @@ function opfsSettleMtime(f, path) {
   if (!f || !f.mtimeDirty || f.br === undefined || f.sym !== undefined || f.brId || opfsFileInUse(f)) return;
   // Still held by the bridge (inside the release grace): keep the kernel's time for now. Settling
   // through the open id (closing the writer to read a final lastModified) made every write+stat
-  // pair reopen a sync handle: git status/commit ran 50-80% slower (perf-git-ab).
+  // pair reopen a sync handle: git status/commit ran 50-80% slower.
   if (f.brId) return;
   const parent = path.slice(0, path.lastIndexOf('/')) || '/';
   if (inOpfs(parent)) opfsLoadDir(parent, true, true);
@@ -4154,7 +4154,7 @@ function kDrop(e) { if (e && !e.done) { e.done = true; const i = KW.indexOf(e); 
 const BLOCKING = new Set(['read', 'readv', 'wait4', 'poll', 'ppoll', 'select', 'pselect6', 'epoll_wait', 'epoll_pwait', 'nanosleep', 'clock_nanosleep', 'execve', 'recvmsg', 'recvfrom', 'pause', 'sigsuspend', 'rt_sigsuspend', 'accept', 'accept4', 'futex', 'connect']);
 // fcntl/flock park only when they wait for a lock (F_SETLKW / F_OFD_SETLKW, flock without
 // LOCK_NB). Routing EVERY fcntl through sysAsync cost git ~10% (it calls F_GETFD/F_SETFD on
-// nearly every open): measured with tests/walios/perf-git-ab.mjs.
+// nearly every open).
 const argI32 = (x) => Number(typeof x === 'bigint' ? BigInt.asIntN(32, x) : x) | 0;
 const lockWaits = (name, a) => name === 'fcntl' ? (argI32(a[1]) === 7 || argI32(a[1]) === 38)
   : name === 'flock' ? ((argI32(a[1]) & 4) === 0 && (argI32(a[1]) & ~4) !== 8) : false;
@@ -4737,7 +4737,7 @@ function restorePages(u8, snap, L, memory) {
 // that hold anything, and clear the destination pages that still hold something (a
 // reincarnated worker's previous life) where the source is zero. Same result as
 // fill(0) + set(src[0..hw)), byte for byte.
-// The same copy in wasm (tests/walios/kernel-wasm/fcp.wat): SIMD scans + memory.copy between the two
+// The same copy in wasm (kernel/wasm/fcp.wat): SIMD scans + memory.copy between the two
 // memories, ~3x the JS loop (2026-12-14). One instance per (child memory, parent memory) pair.
 const FCP_WASM = 'AGFzbQEAAAABCgJgAX8Bf2AAAX8CFQIBbQFkAgMBgIAEAW0BcwIDAYCABAMIBwAAAAEBAQAHEgMCbnoAAgJodwAEBGNvcHkABgq0AwdLAQJ/IAAhASAAQYCABGohAgNAIAH9AAQAIAH9AAQQ/VAgAf0ABCAgAf0ABDD9UP1Q/VMEQEEBDwsgAUHAAGohASABIAJJDQALQQALTwECfyAAIQEgAEGAgARqIQIDQCAB/QBEAQAgAf0ARAEQ/VAgAf0ARAEgIAH9AEQBMP1Q/VD9UwRAQQEPCyABQcAAaiEBIAEgAkkNAAtBAAsGACAAEAALMgEBfz8BQRB0IQACQANAIABFDQEgAEGAgARrEAEEQAwCCyAAQYCABGshAAwACwALIAALBAAQAwsyAQF/PwBBEHQhAAJAA0AgAEUNASAAQYCABGsQAARADAILIABBgIAEayEADAALAAsgAAujAQEFfxADIQEQBSECIAEgAiABIAJLGyEDQX8hBSAAIQQCQANAIAQgA08NAQJAIAQgAUkEQCAEEAEEQCAFQQBIBEAgBCEFCwwCCwsgBUEATgRAIAUgBSAEIAVr/AoAAUF/IQULIAQgAkkEQCAEEAAEQCAEQQBBgIAE/AsACwsLIARBgIAEaiEEDAALAAsgBUEATgRAIAUgBSABIAVr/AoAAQsgAQs=';
 let fcpMod; const fcpInst = new WeakMap();
@@ -10501,7 +10501,7 @@ class Process {
         // starts, so that image (or the next fork) can take it instead of booting a new worker.
         // Terminating it here meant every fork+exec used up two pooled workers: when busybox
         // had one spare, so the exec waited ~10 ms for a cold Worker + instantiate
-        // (2026-12-06, 'busybox true' x200, kernel timeline via tests/walios/prof-syscall.mjs).
+        // (2026-12-06, 'busybox true' x200, kernel timeline).
         // Wait for that only when the new image would otherwise boot a worker cold; with a pooled
         // one ready, start the image now and pool this worker when its 'exit' lands (~1 ms later).
         const memW = this.memory, keyW = this.modKey, bulkW = this._bulk;

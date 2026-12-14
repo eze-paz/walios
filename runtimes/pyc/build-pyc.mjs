@@ -1,6 +1,6 @@
 // Compile every .py in the walios Python bundles to CHECKED-HASH .pyc with walios's OWN CPython
 // (python_cxx 3.14.7 -- guarantees the bytecode format), inside the real kernel in headless
-// Chromium (tests/walios/lib-kernel-rig.mjs: this repo's kernel/ and boot library, no host app).
+// Chromium (tests/lib/lib-kernel-rig.mjs: this repo's kernel/ and boot library, no host app).
 // Writes one tar of <py|sp>/<path>/__pycache__/<mod>.cpython-314.pyc entries; then run
 // runtimes/pyc/merge_pyc.py to put them into the bundle tarballs (it verifies every pyc's
 // embedded source hash against the bundle's own .py).
@@ -22,7 +22,7 @@ const NEED = ['python_cxx.wasm', 'pylib.tar.gz', 'walios-ext.tar.gz', 'walios-ex
 const missing = A ? NEED.filter((f) => !fs.existsSync(path.join(A, f))) : NEED;
 if (missing.length) { console.log('SKIP: WALIOS_ASSETS has no ' + missing.join(', ')); process.exit(0); }
 if (!process.env.PYC_OUT) { console.log('PYC_OUT=<file.tar> is required'); process.exit(2); }
-const { startRig } = await import(pathToFileURL(path.join(here, '..', '..', 'tests', 'walios', 'lib-kernel-rig.mjs')).href);
+const { startRig } = await import(pathToFileURL(path.join(here, '..', '..', 'tests', 'lib', 'lib-kernel-rig.mjs')).href);
 
 const script = `python3 - <<'PYEOF'
 import os, sys, py_compile, tarfile, importlib.util, time

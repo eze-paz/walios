@@ -41,8 +41,8 @@ wasm32-unknown-linux-musl -fno-pic` does both in one call (the farm wrapper's fo
   and the startup code. The kernel picks the layouts per process from it; binaries without it
   are WALI's 64-bit-long ABI, so everything already shipped keeps working.
 
-`abiprobe.c` checks each of these from the program's side; `tests/walios/e2e-abi32.mjs` runs it
-built both ways, and farm-built ILP32 packages, in both engines.
+`abiprobe.c` checks each of these from the program's side, built
+against both sysroots and run in both engines.
 
 ## Status
 
