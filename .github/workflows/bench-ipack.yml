@@ -1,0 +1,50 @@
+# git clone / index-pack speed, kernel against kernel (tests/walios/bench-ipack-ab.mjs), on a
+# quiet runner: the owner's PC is too loaded for these A/Bs. Kernels: this branch's kernel/ (A)
+# and copies with a longer KSPIN_MS (how long the kernel polls for a process's next request
+# before parking). The repo cloned is curl/curl (public, about the size of the one walios users
+# clone). Results go to a prerelease bench-ipack-<run> (public, no login needed to read).
+name: bench-ipack
+on:
+  push:
+    branches: [git-fast]
+    paths: ['tests/walios/bench-ipack-ab.mjs', '.github/workflows/bench-ipack.yml']
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install Playwright + Chromium
+        run: npm i playwright && npx playwright install --with-deps chromium
+      - name: Assets (git as shipped, git-extras) and the repo to clone
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: |
+          mkdir -p "$RUNNER_TEMP/assets" "$RUNNER_TEMP/srv"
+          curl -sSfL -o "$RUNNER_TEMP/assets/git-2.45.3-w4.wasm" https://github.com/eze-paz/walios/releases/download/gitspeed-1/git-o2.wasm
+          tag=$(gh release list -R eze-paz/walios -L 200 --json tagName -q '.[].tagName' | grep '^gittests-' | head -1)
+          gh release download "$tag" -R eze-paz/walios -p 'git-extras-2.45.3.tar.gz' -O "$RUNNER_TEMP/assets/git-extras.tar.gz"
+          git clone -q --bare https://github.com/curl/curl "$RUNNER_TEMP/srv/curl.git"
+          git -C "$RUNNER_TEMP/srv/curl.git" repack -a -d -q
+          du -sh "$RUNNER_TEMP/srv/curl.git/objects/pack"; nproc
+      - name: Kernel variants
+        run: |
+          for v in 0.2 1.0; do d="$RUNNER_TEMP/k-$v"; mkdir -p "$d"; cp kernel/{wali-worker,wali-proc-worker,opfs-worker,wisp-worker}.js "$d/"
+            sed -i "s#^const KSPIN_MS = 0.02;#const KSPIN_MS = $v;#" "$d/wali-worker.js"; grep -m1 '^const KSPIN_MS' "$d/wali-worker.js"; done
+      - name: Bench
+        env:
+          WALIOS_ASSETS: ${{ runner.temp }}/assets
+          REPO: ${{ runner.temp }}/srv/curl.git
+          TRIALS: '6'
+          OUT: bench-ipack.json
+        run: |
+          KERNELS="A=$PWD/kernel,B=$RUNNER_TEMP/k-0.2,C=$RUNNER_TEMP/k-1.0" node tests/walios/bench-ipack-ab.mjs 2>&1 | tee bench-ipack.txt
+      - name: Publish
+        if: always()
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: |
+          gh release create "bench-ipack-${{ github.run_number }}" bench-ipack.txt $(ls bench-ipack.json 2>/dev/null) --prerelease \
+            --title "bench-ipack-${{ github.run_number }}" --target "$GITHUB_SHA" --notes "kernel A/B: A = kernel/ (KSPIN 0.02 ms), B = 0.2 ms, C = 1 ms"
