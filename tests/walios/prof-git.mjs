@@ -61,7 +61,7 @@ try {
     const k1 = await rig.call('kstats', 'P');
     const run = { ms: x.code === 0 ? x.ms : NaN, code: x.code, cpuMs: k1.cpuMs - k0.cpuMs, kBusyMs: k1.prof.kBusyMs - k0.prof.kBusyMs,
       waitMs: k1.prof.wait - k0.prof.wait, fcReads: k1.prof.fc - k0.prof.fc, sys: diffSys(k0.prof.sys, k1.prof.sys) };
-    out.runs.push(run);
+    out.runs.push(run); out.last = { fxAddr: k1.prof.fxAddr, sigWaitersMax: k1.prof.sigWaitersMax };
     console.log(`run ${i}: wall ${run.ms} ms, guest cpu ${Math.round(run.cpuMs)} ms, guest wait on syscalls ${Math.round(run.waitMs)} ms, kernel busy ${Math.round(run.kBusyMs)} ms, cached reads ${run.fcReads}, code ${x.code}`);
   }
 } catch (e) { console.log('\nFAIL', e && e.stack || e); process.exitCode = 1; }
@@ -83,5 +83,13 @@ if (med) {
   const H = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; for (const [, e] of rows) e.h.forEach((x, i) => { H[i] += x; });
   console.log('wake histogram (<=5us <=10 <=20 <=50 <=100 <=200 <=500 <=1ms <=5ms more): ' + H.join(' '));
 }
+if (med) {
+  console.log('\nFUTEX by op.outcome (median run): n, us/call (wake+serve+resume), wake ms, serve ms, resume ms, slept');
+  for (const [k, e] of Object.entries(med.sys).filter(([k]) => k.startsWith('futex.')).sort((a, b) => b[1].n - a[1].n))
+    console.log('  ' + k.padEnd(44) + String(e.n).padStart(8) + ((e.wake + e.serve + e.res) * 1000 / e.n).toFixed(1).padStart(9) + e.wake.toFixed(0).padStart(8) + e.serve.toFixed(0).padStart(8) + e.res.toFixed(0).padStart(8) + String(e.slept).padStart(8)
+      + (k.includes('CHAIN') ? '   hist(<=5us <=10 <=20 <=50 <=100 <=200 <=500 <=1ms <=5ms more): ' + e.h.join(' ') : ''));
+}
+const kl = out.last || {};
+console.log('futex addresses (whole session, [addr, waits, wakes]): ' + JSON.stringify(kl.fxAddr || []) + '  longest signal-waiter list: ' + kl.sigWaitersMax);
 console.log('RUNMS ' + out.runs.map((r) => r.ms).join(' '));
 if (process.env.OUT) fs.writeFileSync(process.env.OUT, JSON.stringify(out, null, 1));

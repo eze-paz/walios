@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix: { work: [ip1, ip3, clone], mode: [time, perf] }
+      matrix: { work: [ip3, clone], mode: [time] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -62,7 +62,7 @@ jobs:
           WORK: ${{ matrix.work }}
         run: |
           set +e
-          sudo apt-get install -y -q strace linux-tools-common "linux-tools-$(uname -r)" zlib1g-dev >/dev/null 2>&1
+          sudo apt-get install -y -q bpftrace strace linux-tools-common "linux-tools-$(uname -r)" zlib1g-dev >/dev/null 2>&1
           sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
           cd "$RUNNER_TEMP"; curl -sSfL https://www.kernel.org/pub/software/scm/git/git-2.45.3.tar.xz | tar xJ
           make -C git-2.45.3 -j4 -s NO_GETTEXT=1 NO_TCLTK=1 NO_CURL=1 NO_EXPAT=1 NO_PERL=1 NO_PYTHON=1 prefix="$RUNNER_TEMP/ng" install >/dev/null 2>&1
@@ -79,6 +79,10 @@ jobs:
           {
           echo; echo "######## NATIVE $($G --version) $WORK"
           for i in 1 2 3; do /usr/bin/time -f "native run: wall %e s user %U s sys %S s maxrss %M KB vol-cs %w invol-cs %c" sh -c "$C" >/dev/null; done 2>&1
+          echo "== bpftrace: futex by op and result, latency per op (us), top addresses"
+          sudo bpftrace -q -e 'tracepoint:syscalls:sys_enter_futex /comm == "git"/ { @op[tid] = args->op & 0x7f; @t[tid] = nsecs; @addr[args->uaddr] = count(); }
+            tracepoint:syscalls:sys_exit_futex /@t[tid]/ { $o = @op[tid]; $r = args->ret; @res[$o, $r > 0 ? ($r > 1 ? 2 : 1) : $r] = count(); @lat_us[$o] = hist((nsecs - @t[tid]) / 1000); delete(@t[tid]); delete(@op[tid]); }
+            END { clear(@op); clear(@t); print(@res); print(@lat_us); print(@addr, 8); clear(@addr); clear(@res); clear(@lat_us); }' -c "sh -c '$C'" 2>&1 | head -120
           echo "== perf stat"; perf stat -e task-clock,context-switches,cpu-migrations,page-faults sh -c "$C" 2>&1 >/dev/null | tail -12
           echo "== strace -f -c -w (wall time per syscall; strace slows it)"; strace -f -c -w -S time -o /tmp/st.txt sh -c "$C" >/dev/null 2>&1; head -30 /tmp/st.txt
           echo "== perf record: hottest symbols (all threads)"; perf record -q -F 2999 -o /tmp/perf.data sh -c "$C" >/dev/null 2>&1

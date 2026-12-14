@@ -4154,13 +4154,16 @@ const PROF = true, PF_REQ = 50, PF_REPLY = 51, PF_RES = 52, PF_SLEPT = 53, PF_WA
 const PF_SRC = ['loop', 'spin', 'poll', 'pollwake', 'waitAsync'];
 const profS = new Map();   // syscall -> { n, wake, serve, res, slept, src: [[n, wake] x PF_SRC], h: wake histogram }
 const PF_HB = [0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 5, 1e9];
-let profDoneWait = 0, profDoneFc = 0, kPollIn = false;
+let profDoneWait = 0, profDoneFc = 0, kPollIn = false, pfCurReq = 0;
+const FX_OP = { 0: 'WAIT', 1: 'WAKE', 3: 'REQUEUE', 4: 'CMP_REQUEUE', 9: 'WAIT_BITSET', 10: 'WAKE_BITSET' };
+const profFx = { addr: new Map(), sigWaitersMax: 0 }, pfWoke = new Map();   // pfWoke: 'pid:tid' of a woken futex waiter -> its waker's REQ stamp   // futex: per address [waits, wakes]; the longest sig.waiters list seen
 function profEnt(nm) { let e = profS.get(nm); if (!e) profS.set(nm, e = { n: 0, wake: 0, serve: 0, serveMax: 0, res: 0, slept: 0, src: PF_SRC.map(() => [0, 0]), h: PF_HB.map(() => 0) }); return e; }
 function profSnapshot() {
   let wait = profDoneWait, fc = profDoneFc;
   for (const r of cpuLive) { wait += r.f64[PF_WAIT] || 0; fc += r.f64[PF_FCN] || 0; }
   const sys = {}; for (const [k, e] of profS) sys[k] = JSON.parse(JSON.stringify(e));
-  return { wait, fc, sys, kBusyMs };
+  const fxAddr = [...profFx.addr].sort((a, b) => (b[1][0] + b[1][1]) - (a[1][0] + a[1][1])).slice(0, 12).map(([a, v]) => [a.toString(16), v[0], v[1]]);
+  return { wait, fc, sys, kBusyMs, fxAddr, sigWaitersMax: profFx.sigWaitersMax };
 }
 const KSPIN_MS = 0.02;   // _serve: poll this long for a process's next request before waitAsync (see there)
 const KDIE_SPIN_MS = 0.3;   // _serve: after an exit (DIE), poll this long for the worker's DONE
@@ -9260,7 +9263,7 @@ class Process {
         // on a waiter that is already leaving -- that lost the wake for the next one in line.
         const fwWake = (addr, max) => {
           const wl = S.futexWaiters.get(addr); let n = 0;
-          while (wl && wl.length && n < max) { const e = wl.shift(); if (e.gone) continue; e.gone = e.woken = true; e.fin('wake'); n++; }
+          while (wl && wl.length && n < max) { const e = wl.shift(); if (e.gone) continue; e.gone = e.woken = true; e.wakerReq = pfCurReq; e.fin('wake'); n++; }
           if (wl && !wl.length) S.futexWaiters.delete(addr);
           return n;
         };
@@ -9287,13 +9290,13 @@ class Process {
             ms = Number(S.r64(a[3])) * 1000 + S.tsNs(a[3]) / 1e6;
             if (abs) ms -= realtime ? nowEpoch() : performance.now(); }
           let wl = S.futexWaiters.get(uaddr); if (!wl) S.futexWaiters.set(uaddr, wl = []);
-          const e = { fin: null, addr: uaddr, gone: false, woken: false };
+          const e = { fin: null, addr: uaddr, gone: false, woken: false }, pfTid = S.curTid;
           const w = await S.sigRace((fin) => { e.fin = fin; wl.push(e);
             if (Number.isFinite(ms)) setTimeout(() => { if (!e.gone) { e.gone = true; fin('t'); } }, Math.max(0, Math.min(ms, 3600000))); });
           e.gone = true;
           const cur = S.futexWaiters.get(e.addr);
           if (cur) { const k = cur.indexOf(e); if (k >= 0) cur.splice(k, 1); if (!cur.length) S.futexWaiters.delete(e.addr); }
-          if (w === 'wake' || e.woken) return 0n;
+          if (w === 'wake' || e.woken) { if (PROF && e.wakerReq) pfWoke.set(S.pid + ':' + pfTid, e.wakerReq); return 0n; }
           if (w === 't') return err(E.TIMEDOUT);
           const v = await (back(), S).onSigWakeAsync(false); if (v !== null) return v;
           return err(E.INTR); }
@@ -10225,11 +10228,23 @@ class Process {
     const I64 = 0x7e;
     const i32 = new Int32Array(ctl), i64 = new BigInt64Array(ctl), pf64 = new Float64Array(ctl);
     let pfT = 0, pfName = null, pfPrev = null, pfSrc = 0;
-    const pfPick = () => { if (PROF && !pfT) { pfT = nowEpoch(); pfName = names[Atomics.load(i32, 1)]; if (kPollIn) pfSrc = 2; } };
+    let pfFxOp = -1;
+    const pfPick = () => { if (PROF && !pfT) { pfT = nowEpoch(); pfName = names[Atomics.load(i32, 1)]; if (kPollIn) pfSrc = 2; pfCurReq = pf64[PF_REQ];
+      if (pfName === 'wali.SYS_futex') { const b32 = KCTL.ARGS >> 2, ad = i32[b32] >>> 0; pfFxOp = i32[b32 + 2] & 0x7f;
+        let c = profFx.addr.get(ad); if (!c) profFx.addr.set(ad, c = [0, 0]); c[(pfFxOp === 0 || pfFxOp === 9) ? 0 : 1]++;
+        const n = this.sig && this.sig.waiters ? this.sig.waiters.length : 0; if (n > profFx.sigWaitersMax) profFx.sigWaitersMax = n; } } };
     const reply = (v) => { i64[KCTL.RET >> 3] = v;
       if (PROF) {
         const t = nowEpoch();
         if (pfPrev) { const p = profEnt(pfPrev); p.res += pf64[PF_RES] || 0; p.slept += pf64[PF_SLEPT] ? 1 : 0; pfPrev = null; }
+        if (pfT && pfName === 'wali.SYS_futex') {
+          const op = FX_OP[pfFxOp] || ('op' + pfFxOp), rv = Number(v);
+          const pk = this.pid + ':' + tid, woke = pfWoke.get(pk);
+          const cls = (op === 'WAIT' || op === 'WAIT_BITSET') ? (rv === 0 ? (woke ? 'woken' : 'ok') : rv === -11 ? 'EAGAIN' : rv === -110 ? 'TIMEDOUT' : 'err' + rv) : (rv > 0 ? 'woke' + Math.min(rv, 2) : 'none');
+          pfName = 'futex.' + op + '.' + cls;
+          if (woke) { pfWoke.delete(pk); const c = profEnt('futex.CHAIN(waker req->waiter reply)'); c.n++; c.serve += t - woke; let b = 0; while ((t - woke) > PF_HB[b]) b++; c.h[b]++; }
+        }
+        pfFxOp = -1;
         if (pfT) {
           const e = profEnt(pfName), rq = pf64[PF_REQ], wk = rq > 0 ? Math.max(0, pfT - rq) : 0, sv = t - pfT;
           e.n++; e.wake += wk; e.serve += sv; if (sv > e.serveMax) e.serveMax = sv;
