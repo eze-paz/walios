@@ -273,10 +273,12 @@ const ASSET_CACHE = 'walios-assets-v1';
 // package index (package-index.json at the walios root): each file comes from the first mirror
 // that answers, in the order settings.json gives. The run message says where the index is and
 // the mirror order: m.packages = { index: <url>, mirrors: ['dropbox', 'cloudflare'] }.
-let PKG_CFG = null, pkgFilesP = null;
-function pkgFiles() {
-  if (!pkgFilesP) {
-    pkgFilesP = fetch(PKG_CFG.index).then(async (r) => {
+let PKG_CFG = null, pkgFilesP = null, pkgFilesAt = 0;
+// fresh: skip the HTTP cache (a name the cached index does not have).
+function pkgFiles(fresh) {
+  if (!pkgFilesP || fresh) {
+    pkgFilesAt = Date.now();
+    pkgFilesP = fetch(PKG_CFG.index, fresh ? { cache: 'no-store' } : undefined).then(async (r) => {
       if (!r.ok) throw new Error(`package index ${PKG_CFG.index}: HTTP ${r.status}`);
       return (await r.json()).files || {};
     });
@@ -288,7 +290,13 @@ async function fetchPkg(name) {
   if (!PKG_CFG) return new Response(`${name}: no package index in the run message`, { status: 503 });
   let files;
   try { files = await pkgFiles(); } catch (e) { return new Response(String(e.message || e), { status: 503 }); }
-  const f = files[name.replace(/\?.*$/, '')];
+  let f = files[name.replace(/\?.*$/, '')];
+  // Not there: this worker's copy of the index may predate the file (a pooled kernel worker
+  // keeps it for its whole life, and the HTTP cache can hand back an old one) while the boot
+  // library that named it read a newer index. Read the index again, uncached, at most every 10 s.
+  if (!f && Date.now() - pkgFilesAt > 10000) {
+    try { files = await pkgFiles(true); f = files[name.replace(/\?.*$/, '')]; } catch (_) {}
+  }
   if (!f) return new Response(`${name}: not in the package index`, { status: 404 });
   let last = null;
   for (const m of PKG_CFG.mirrors) {
@@ -10654,7 +10662,9 @@ async function ensureModule(key) {
       const t0 = performance.now();
       // Fetch bytes (not compileStreaming) so we can parse a shared env.memory import
       // (wasi-threads binaries like rustc.wasm) and record its limits for the memory the kernel creates.
-      const buf = new Uint8Array(await (await fetchArt(key)).arrayBuffer());
+      const resp = await fetchArt(key);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${(await resp.text()).slice(0, 200)}`);   // not the error text compiled as wasm
+      const buf = new Uint8Array(await resp.arrayBuffer());
       compileGuest(key, buf);
       post(`[host] loaded ${key} (${(performance.now() - t0).toFixed(0)}ms)\n`, 2);
     } catch (e) { post(`[host] failed to load ${key}: ${e.message || e}\n`, 2); return false; }

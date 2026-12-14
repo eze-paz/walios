@@ -94,7 +94,7 @@ export async function startRig(o = {}) {
     try {
       if (rel === '__rig.html') { res.writeHead(200, { ...h, 'content-type': 'text/html' }); return res.end(RIG_HTML); }
       if (rel === '__rig.js') { res.writeHead(200, { ...h, 'content-type': 'text/javascript' }); return res.end(RIG_PAGE_JS); }
-      if (rel === '__package-index.json') { res.writeHead(200, { ...h, 'content-type': 'application/json' }); return res.end(idxBody); }
+      if (rel === '__package-index.json') { res.writeHead(200, { ...h, 'content-type': 'application/json' }); return res.end(JSON.stringify(idx)); }
       if (rel.startsWith('__localpkg/')) { const n = rel.slice(11).replace(/.wasm$/, ''); if (localPkgs[n]) { res.writeHead(200, { ...h, 'content-type': 'application/wasm' }); return fs.createReadStream(localPkgs[n]).pipe(res); } }
       if (rel.startsWith('cdn/')) { const f = await cdnGet(rel.slice(4)); res.writeHead(200, { ...h, 'content-type': MIME[path.extname(rel)] || 'application/octet-stream' }); return fs.createReadStream(f).pipe(res); }
       if (o.route) { const r = await o.route(rel, req, res, h); if (r) return; }
@@ -170,7 +170,7 @@ export async function startRig(o = {}) {
     const call = (fn, ...args) => page.evaluate(([fn, args]) => window.RIG[fn](...args), [fn, args]);
     const dropRelay = () => { const n = wsSocks.size; for (const s of wsSocks) { try { s.destroy(); } catch (_) {} } return n; };
     const blockRelay = (on) => { relayBlocked = !!on; if (on) dropRelay(); };
-    return { browser, page, port, base, logs, close, stats, call, dropRelay, blockRelay, server, wispUrl: 'ws://127.0.0.1:' + port + '/wisp' };
+    return { browser, page, port, base, logs, close, stats, call, dropRelay, blockRelay, server, index: idx, wispUrl: 'ws://127.0.0.1:' + port + '/wisp' };
   }
   const browser = await chromium.launch({ headless: true, args: o.args || [] });
   const ctxOpts = o.phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3,
@@ -197,7 +197,7 @@ export async function startRig(o = {}) {
   // refusing new ones until blockRelay(false)
   const dropRelay = () => { const n = wsSocks.size; for (const s of wsSocks) { try { s.destroy(); } catch (_) {} } return n; };
   const blockRelay = (on) => { relayBlocked = !!on; if (on) dropRelay(); };
-  return { browser, page, port, base, logs, close, stats, call, dropRelay, blockRelay, server, wispUrl: 'ws://127.0.0.1:' + port + '/wisp' };
+  return { browser, page, port, base, logs, close, stats, call, dropRelay, blockRelay, server, index: idx, wispUrl: 'ws://127.0.0.1:' + port + '/wisp' };
 }
 
 // A check counter that prints as it goes.
