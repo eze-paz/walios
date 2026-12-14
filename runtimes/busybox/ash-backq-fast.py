@@ -10,6 +10,9 @@ shell with stdout on an anonymous memfd, then hands the memfd to expbackq as the
 The caller's expansion state (expdest, argbackq, exparg, the IFS region list) is saved around
 the inner command and put back after it.
 
+Also the head of a foreground pipeline when it is echo/printf/pwd/true/false (pipe_head_fast):
+its output goes to a memfd that becomes the next element's stdin.
+
 Taken only when ALL hold (anything else: the ordinary fork):
   - the tree is a single NCMD, with no assignments and no redirections;
   - its command word is a plain literal (no expansion) that is not a shell function;
@@ -142,13 +145,32 @@ static int backq_fast(union node *n, struct backcmd *result)
 	result->jp = NULL;	/* expbackq: waitforjob(NULL) -> exitstatus */
 	return 1;
 }
+/* The head of a pipeline, when it is a builtin that only prints (echo x | ..., printf ... | ...):
+ * run here, its output on a memfd that becomes the next element's stdin -- instead of forking
+ * a subshell to write into a pipe. Builtins only: an external command would have to run to
+ * completion first (yes | head). Not under pipefail, where its status would count.
+ * Returns the memfd, rewound, or -1: take the fork path. */
+static int pipe_head_fast(union node *n)
+{
+	static const char only[] ALIGN1 = "echo\0" "printf\0" "pwd\0" "true\0" "false\0";
+	struct backcmd r;
+	if (pipefail || !n || n->type != NCMD || !n->ncmd.args || n->ncmd.args->type != NARG)
+		return -1;
+	if (!backq_word_ok(n->ncmd.args->narg.text, 1) || index_in_strings(only, n->ncmd.args->narg.text) < 0)
+		return -1;
+	{ struct tblentry *cmdp = cmdlookup(n->ncmd.args->narg.text, 0);
+	  if (cmdp && cmdp->cmdtype == CMDFUNCTION) return -1; }
+	if (!backq_fast(n, &r))
+		return -1;
+	return r.fd;
+}
 #endif
 '''
 
 # the helpers use cmdlookup/find_builtin/struct tblentry, all defined after evalbackcmd:
 # declare backq_fast before evalbackcmd, define it just before evalcommand
 sub('\nstatic void FAST_FUNC\nevalbackcmd(union node *n, struct backcmd *result',
-    '\n#if defined(__wasm__)\nstatic int backq_fast(union node *n, struct backcmd *result);\n#endif\n'
+    '\n#if defined(__wasm__)\nstatic int backq_fast(union node *n, struct backcmd *result);\nstatic int pipe_head_fast(union node *n);\n#endif\n'
     '\nstatic void FAST_FUNC\nevalbackcmd(union node *n, struct backcmd *result')
 sub('\nstatic int\nevalcommand(union node *cmd, int flags)\n{', FAST + '\nstatic int\nevalcommand(union node *cmd, int flags)\n{')
 
@@ -167,6 +189,21 @@ sub('''	if (n == NULL) {
 
 	if (pipe(pip) < 0)
 		ash_msg_and_raise_perror("can't create pipe");''')
+
+sub('''	for (lp = n->npipe.cmdlist; lp; lp = lp->next) {
+		prehash(lp->n);
+		pip[1] = -1;''', '''	for (lp = n->npipe.cmdlist; lp; lp = lp->next) {
+#if defined(__wasm__)
+		if (lp == n->npipe.cmdlist && lp->next && n->npipe.pipe_backgnd == 0) {
+			int mfd = pipe_head_fast(lp->n);
+			if (mfd >= 0) {	/* ran here: its output is the next element's stdin */
+				prevfd = mfd;
+				continue;
+			}
+		}
+#endif
+		prehash(lp->n);
+		pip[1] = -1;''')
 
 open(path, 'w', encoding='latin-1').write(src)
 print('ash-backq-fast: applied')
