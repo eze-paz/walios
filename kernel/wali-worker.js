@@ -133,13 +133,18 @@ function benc(s) {
 }
 
 // ================= VFS (global, shared by all processes) =================
-// files: every set/delete/clear moves nsGen, which keys Process.follow's cache (symlink resolution only
-// reads files; a symlink's target is set right after the entry is, before anything resolves paths).
+// nsGen keys the path caches (Process.follow's followC, pathCheck's pcC). Resolution depends on the
+// directories and the SYMLINKS only, so dirs moves it at every change and files only when a symlink
+// comes, goes or is replaced (a symlink is born by addFile with mode 0o120777, its target set right
+// after). A plain file coming or going does not: every spawn made and removed /.wali_env_<pid>, which
+// emptied the caches between every two commands. (pathCheck caches no answer a plain file can change:
+// see pcMiss.)
 let nsGen = 0;
+const isSymEnt = (v) => v !== undefined && (v.sym !== undefined || (v.mode & 0o170000) === 0o120000);
 class FilesMap extends Map {
   constructor(it) { super(); if (it) for (const [k, v] of it) super.set(k, v); }
-  set(k, v) { nsGen++; return super.set(k, v); }
-  delete(k) { nsGen++; return super.delete(k); }
+  set(k, v) { if (this !== files || isSymEnt(v) || isSymEnt(super.get(k))) nsGen++; return super.set(k, v); }
+  delete(k) { const v = super.get(k); if (v !== undefined && (this !== files || isSymEnt(v))) nsGen++; return super.delete(k); }   // (rmEntry deletes a file's name from dirs too)
   clear() { nsGen++; return super.clear(); }
 }
 const files = new FilesMap(), dirs = new FilesMap([['/', new Set()]]);   // (dirs too: pathCheck's cache)
@@ -147,7 +152,10 @@ const files = new FilesMap(), dirs = new FilesMap([['/', new Set()]]);   // (dir
 // split + a string per component + a Map lookup per component (~1.5 us of a 6.9 us open, 2026-12-14).
 const followC = new Map(); let followGen = -1;
 function norm(p, cwd) {
-  if (!p.startsWith('/')) p = cwd.replace(/\/$/, '') + '/' + p;
+  if (!p.startsWith('/')) p = (cwd.endsWith('/') ? cwd.slice(0, -1) : cwd) + '/' + p;
+  // already normal (no //, no . or .. part -- nor a dot-name, which takes the long way --, no trailing /):
+  // most paths are, and the split + join was ~0.5 us of every path syscall
+  if (!p.includes('//') && !p.includes('/.') && (p.length === 1 || !p.endsWith('/'))) return p;
   const out = [];
   for (const part of p.split('/')) {
     if (!part || part === '.') continue;
@@ -4253,7 +4261,7 @@ function serialPorts() {   // ['COM3', ...] that exist on the PC now (2 s cache)
     const n = r.res > 0 ? r.res : 0; names = td.decode(r.data.slice(0, n)).split('\n').map((l) => l.split('\t')[0].trim()).filter((x) => /^COM\d+$/i.test(x)); } } catch (_) {}
   serialCache = { at: Date.now(), names }; return names;
 }
-const serialDevOf = (p) => { const m = /^\/dev\/ttyS(\d{1,3})$/.exec(p); return m ? 'COM' + (+m[1] + 1) : null; };
+const serialDevOf = (p) => { if (!p.startsWith('/dev/ttyS')) return null; const m = /^\/dev\/ttyS(\d{1,3})$/.exec(p); return m ? 'COM' + (+m[1] + 1) : null; };
 const serialHas = (com) => serialPorts().some((x) => x.toUpperCase() === com.toUpperCase());
 // Linux CBAUD codes -> baud (B0..B38400, then the 0o10000 extended set)
 const SERIAL_BAUD = [0, 50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800, 2400, 4800, 9600, 19200, 38400];
@@ -5916,7 +5924,8 @@ function fileTimes(f) {
   return { mtimeMs: f.mtimeMs, atimeMs: f.atimeMs, ctimeMs: f.ctimeMs, atimeX: x && f.atimeMs === x.a ? x.ax : undefined, mtimeX: x ? x.mx : undefined };
 }
 function fileStatObj(f) {
-  return { ...fileTimes(f), size: f.fnode || f.dev !== undefined || f.sock ? 0 : f.size, mode: f.mode, uid: f.uid ?? 0, gid: f.gid ?? 0, ino: inoOf(f),
+  const x = f.timesX && f.timesX.m === f.mtimeMs ? f.timesX : null;   // (fileTimes inline: no spread)
+  return { mtimeMs: f.mtimeMs, atimeMs: f.atimeMs, ctimeMs: f.ctimeMs, atimeX: x && f.atimeMs === x.a ? x.ax : undefined, mtimeX: x ? x.mx : undefined, size: f.fnode || f.dev !== undefined || f.sock ? 0 : f.size, mode: f.mode, uid: f.uid ?? 0, gid: f.gid ?? 0, ino: inoOf(f),
            nlink: f.unlinked ? 0 : f.nlinkRef ? f.nlinkRef.n : 1, rdev: f.rdev || 0 };
 }
 function dirAttr(p) { const ow = dirOwners.get(p); return { uid: ow ? ow.uid : 0, gid: ow ? ow.gid : 0, mode: 0o040000 | (dirModes.has(p) ? dirModes.get(p) : 0o755) }; }
@@ -6095,7 +6104,7 @@ function pathPtrBad(S, p) { S.refresh(); const a = p >>> 0; return a === 0 || a 
 // pathCheck's answers while files/dirs stand still (nsGen), for root only (no search-permission
 // checks) and outside the OPFS mount (whose listings are faulted in as it walks): ~1.7 us of each
 // path syscall (2026-12-14).
-const pcC = new Map(); let pcGen = -1, pcOpfs = false;
+const pcC = new Map(); let pcGen = -1, pcOpfs = false, pcMiss = false;
 function pathCheck(S, dirfd, raw, follow) {
   if (S.cred.euid !== 0 || fuseLive || bindLive || raw === '') return pathCheckWalk(S, dirfd, raw, follow);
   const base = raw[0] === '/' ? '' : (dirfd | 0) === -100 ? S.cwd.p : null;
@@ -6103,8 +6112,10 @@ function pathCheck(S, dirfd, raw, follow) {
   if (pcGen !== nsGen) { pcC.clear(); pcGen = nsGen; }
   const key = (follow ? 'F' : 'N') + base + '\0' + raw;
   let r = pcC.get(key); if (r !== undefined) return r;
-  pcOpfs = false; r = pathCheckWalk(S, dirfd, raw, follow);
-  if (pcGen === nsGen && !pcOpfs) {   // (not a walk that went into the OPFS mount through a symlink)
+  pcOpfs = false; pcMiss = false; r = pathCheckWalk(S, dirfd, raw, follow);
+  // (not an error -- ENOTDIR comes and goes with a plain file -- nor a walk that stopped at a missing
+  //  middle component, which a plain file created there turns into ENOTDIR)
+  if (pcGen === nsGen && !pcOpfs && !pcMiss && r === 0) {   // (not a walk that went into the OPFS mount through a symlink)
     if (pcC.size >= 8192) pcC.clear(); pcC.set(key, r); }
   return r;
 }
@@ -6147,7 +6158,7 @@ function pathCheckWalk(S, dirfd, raw, follow) {
       continue;
     }
     if (f) { if (!last) return E.NOTDIR; return 0; }
-    if (!dirs.has(nxt)) return 0;   // missing: the syscall answers (ENOENT, or creates it)
+    if (!dirs.has(nxt)) { if (!last) pcMiss = true; return 0; }   // missing: the syscall answers (ENOENT, or creates it)
     cur = nxt;
   }
   return 0;
@@ -7262,14 +7273,17 @@ class Process {
     if (desc) (this.tableLog = this.tableLog || new Map()).set(idx, desc);
     return idx;
   }
+  // (Numbers, not BigInt: 16 BigInt allocations were most of an lstat, 2026-12-14; a BigInt field still works)
   putStat(p, o) {
-    this.refresh(); this.u8.fill(0, p, p + 144);
-    this.i64(p, BigInt(o.dev || 1)); this.i64(p + 8, BigInt(o.ino || 1)); this.i64(p + 16, BigInt(o.nlink ?? 1));
-    this.i32(p + 24, o.mode); this.i32(p + 28, o.uid ?? 1000); this.i32(p + 32, o.gid ?? 1000);
-    this.i64(p + 40, BigInt(o.rdev || 0));
-    this.i64(p + 48, BigInt(o.size)); this.i64(p + 56, 4096n); this.i64(p + 64, BigInt(Math.ceil(o.size / 512)));
-    const t = (off, ms) => { const s = Math.floor(ms / 1000); this.i64(p + off, BigInt(s)); this.i64(p + off + 8, BigInt(Math.min(999999999, Math.round((ms - s * 1000) * 1e6)))); };
-    const tx = (off, x) => { this.i64(p + off, BigInt(x[0])); this.i64(p + off + 8, BigInt(x[1])); };
+    this.refresh(); const dv = this.dv; this.u8.fill(0, p, p + 144);
+    const w = (off, v) => { if (typeof v === 'bigint') { dv.setBigInt64(p + off, v, true); return; }
+      const hi = Math.floor(v / 4294967296); dv.setUint32(p + off, v - hi * 4294967296, true); dv.setInt32(p + off + 4, hi, true); };
+    w(0, o.dev || 1); w(8, o.ino || 1); w(16, o.nlink ?? 1);
+    dv.setInt32(p + 24, Number(o.mode), true); dv.setInt32(p + 28, Number(o.uid ?? 1000), true); dv.setInt32(p + 32, Number(o.gid ?? 1000), true);
+    w(40, o.rdev || 0);
+    w(48, o.size); w(56, 4096); w(64, Math.ceil(Number(o.size) / 512));
+    const t = (off, ms) => { const s = Math.floor(ms / 1000); w(off, s); w(off + 8, Math.min(999999999, Math.round((ms - s * 1000) * 1e6))); };
+    const tx = (off, x) => { w(off, x[0]); w(off + 8, x[1]); };
     // ?? not ||: mtime 0 (the epoch, `touch -d @0`, git chmtime =0) is a time, not "unknown".
     // atime and ctime default to the mtime; X = the exact [sec, nsec] utimensat set.
     { const mt = o.mtimeMs ?? Date.now();
@@ -7277,6 +7291,7 @@ class Process {
       if (o.mtimeX) tx(88, o.mtimeX); else t(88, mt);
       t(104, o.ctimeMs ?? mt); }
   }
+
   followDir(p) {         // resolve symlinks in the parent components only (lstat semantics)
     const i = p.lastIndexOf('/');
     return i <= 0 ? p : this.follow(p.slice(0, i)) + p.slice(i);
@@ -7858,7 +7873,7 @@ class Process {
         if (!isAppPath(pb) && protectedDelete(S, pa)) return err(E.PERM);   // moving out of the workspace == deleting it
         // the new name keeps the old file's identity: mode (+x!), owner, times, symlink target
         const keepAttrs = (nf, of) => { nf.mode = of.mode; if (of.uid !== undefined) nf.uid = of.uid; if (of.gid !== undefined) nf.gid = of.gid; nf.mtimeMs = of.mtimeMs;
-          nf.atimeMs = of.atimeMs; nf.timesX = of.timesX; nf.ctimeMs = Date.now(); if (of.sym !== undefined) nf.sym = of.sym; };
+          nf.atimeMs = of.atimeMs; nf.timesX = of.timesX; nf.ctimeMs = Date.now(); if (of.sym !== undefined) { nf.sym = of.sym; nsGen++; } };
         const dropTarget = () => { if (nb && nb.f) linkDrop(nb.f); };   // the replaced file: one link fewer (rename/23)
         if (dirs.has(pa)) {                              // directory rename: re-key the whole subtree
           if (dirs.has(pb) && dirs.get(pb).size) return err(E.NOTEMPTY);
@@ -8250,22 +8265,27 @@ class Process {
           }
           S.dirState.set(a[0], st);
         }
-        let off = 0;
+        // (one refresh, Number writes, ASCII names copied by hand: a TextEncoder allocation, two BigInts and
+        //  three refreshes per entry were ~1.3 us of each, 2026-12-14)
+        let off = 0; S.refresh(); const u8 = S.u8, dv = S.dv, base = a[1] >>> 0, pre = h.path === '/' ? '/' : h.path + '/';
         while (st.pos < st.names.length) {
-          const nm = st.names[st.pos]; const nb = te.encode(nm);
-          const reclen = (19 + nb.length + 1 + 7) & ~7;
+          const nm = st.names[st.pos]; let nb = null, nlen = nm.length;
+          for (let i = 0; i < nm.length; i++) if (nm.charCodeAt(i) > 0x7f) { nb = te.encode(nm); nlen = nb.length; break; }
+          const reclen = (19 + nlen + 1 + 7) & ~7;
           if (off + reclen > a[2]) break;
-          const full = h.path === '/' ? '/' + nm : h.path + '/' + nm;
+          const full = pre + nm;
           const fe = files.get(full);
           const pk = st.kinds && st.kinds.get(nm);
           const type = pk ? (pk === 'dir' ? 4 : pk === 'link' ? 10 : 8)
                      : dirs.has(full) || full === '/proc' || nm === '.' || nm === '..' ? 4 : (fe && fe.sym !== undefined) ? 10 : 8; // DT_DIR/DT_LNK/DT_REG
-          S.i64(a[1] + off, 1n); S.i64(a[1] + off + 8, BigInt(st.pos + 1));
-          S.refresh(); S.dv.setUint16(a[1] + off + 16, reclen, true); S.u8[a[1] + off + 18] = type;
-          S.wbytes(a[1] + off + 19, nb); S.u8[a[1] + off + 19 + nb.length] = 0;
+          const r = base + off;
+          dv.setUint32(r, 1, true); dv.setUint32(r + 4, 0, true); dv.setUint32(r + 8, st.pos + 1, true); dv.setUint32(r + 12, 0, true);
+          dv.setUint16(r + 16, reclen, true); u8[r + 18] = type;
+          if (nb) u8.set(nb, r + 19); else for (let i = 0; i < nlen; i++) u8[r + 19 + i] = nm.charCodeAt(i);
+          u8[r + 19 + nlen] = 0;
           off += reclen; st.pos++;
         }
-        return BigInt(off); }
+        S._csP = -1; return BigInt(off); }
       default: return S.sys0_4(name, a);
     }
   }
