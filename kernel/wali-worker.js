@@ -6841,8 +6841,14 @@ class Process {
   }
   sigRace(arm) {
     return new Promise((res) => {
-      let done = false; const fin = (v) => { if (!done) { done = true; res(v); } };
-      arm(fin); this.sig.waiters.push(fin);
+      // A waiter leaves the list when it is done, however it ends (woken, timed out, signal): the
+      // list was emptied only by a signal, so every futex wait of a threaded program that never
+      // got one stayed in it -- 264,086 dead entries after one 3-thread git index-pack.
+      let done = false, listed = false;
+      const fin = (v) => { if (done) return; done = true;
+        if (listed) { const ws = this.sig.waiters, i = ws.lastIndexOf(fin); if (i >= 0) ws.splice(i, 1); }
+        res(v); };
+      arm(fin); if (!done) { this.sig.waiters.push(fin); listed = true; }
     });
   }
   nextTimerDeadline() {
