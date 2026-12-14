@@ -3,7 +3,7 @@
  "settings": {
   "mirrors": {
    "value": ["dropbox", "cloudflare"],
-   "about": "Where packages and binaries are downloaded from, in order: each file is fetched from the first mirror, and from the next one if that fails. Every mirror holds byte-identical files (checked by .github/workflows/mirrors.yml). Each name is a link field of a file in package-index.json: dropbox = the gasn2 Dropbox folder Apps/walios-pkgs/walios-pkgs/ (public links on dl.dropboxusercontent.com), cloudflare = the walios-pkgs Worker in front of this repo's GitHub Releases (farm/cdn/worker.js)."
+   "about": "Where packages and binaries are downloaded from, in order: each file is fetched from the first mirror, and from the next one if that fails. Every mirror holds byte-identical files (checked by .github/workflows/mirrors.yml). Each name is a link field of a file in package-index.json: dropbox = the gasn2 Dropbox folder Apps/walios-pkgs/walios-pkgs/ (public links on dl.dropboxusercontent.com), cloudflare = the walios-pkgs Worker in front of this repo's GitHub Releases (build/farm/cdn/worker.js)."
   },
   "packageIndex": {
    "value": "package-index.json",

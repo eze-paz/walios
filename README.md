@@ -19,7 +19,7 @@ and no server doing the work: every command is a wasm module, every syscall a JS
 > `apk add` for the package index. The page is static. Outbound networking (`git clone`,
 > `pip`, `npm`, `ssh`) needs a WISP relay of your own, see [Networking](#networking-wisp).
 >
-> **Try the desktop:** <https://eze-paz.github.io/walios/browser/desktop.html>. A full XFCE
+> **Try the desktop:** <https://eze-paz.github.io/walios/demos/desktop.html>. A full XFCE
 > desktop in the tab: terminal, text editor, PDF viewer, task manager and the NetSurf web
 > browser, all Linux programs compiled to wasm. The first start downloads about 195 MB and
 > takes a minute or two. Browsing the web from NetSurf needs a WISP relay too (`?wisp=`).
@@ -63,7 +63,7 @@ emulator. A small kernel gives those programs real Linux processes, files and so
 and a build farm compiles Alpine's package catalog for it.
 
 On the same GitHub runner, the same pure-Python benchmark
-([`bench/python`](bench/python/bench.py)) totals:
+([`tests/bench/python`](tests/bench/python/bench.py)) totals:
 
 | | total (ms, lower is better) | Python | first result (s) | what it is |
 |---|---:|---|---:|---|
@@ -92,8 +92,8 @@ allows publishing the results.
 | **Python** | CPython 3.14 with numpy, pandas, matplotlib, lxml, Pillow and python-docx. C extensions load as wasm side modules through `dlopen`. `pip install` works for pure-Python wheels. |
 | **node** | node v22: node's own `lib/*.js` runs on the browser's V8 over walios syscalls, with crypto, zlib and TLS compiled to wasm. **2,324 of node v22's 3,856 `test/parallel` tests pass.** `npm-lite` installs packages from the npm registry. |
 | **C/C++** | clang 22 and wasm-ld in the tab (one 75 MB module). `./configure && make` works for autotools packages, and `build-pkg <aport>` builds an Alpine APKBUILD in the tab. |
-| **Go** | A `GOOS=linux GOARCH=wasm` port that targets WALI (`farm/go-walios/`): goroutines, files, DNS/TCP and Go's own TLS. rclone and other Go programs are in the package index. |
-| **X11** | Xvfb, jwm/twm, xterm, xeyes, Tk and a GTK 3 demo are in the index. The [desktop demo](https://eze-paz.github.io/walios/browser/desktop.html) runs XFCE and the NetSurf browser in the tab; on the shell page, `xshot` writes the display to a PNG. |
+| **Go** | A `GOOS=linux GOARCH=wasm` port that targets WALI (`build/compiler/go/`): goroutines, files, DNS/TCP and Go's own TLS. rclone and other Go programs are in the package index. |
+| **X11** | Xvfb, jwm/twm, xterm, xeyes, Tk and a GTK 3 demo are in the index. The [desktop demo](https://eze-paz.github.io/walios/demos/desktop.html) runs XFCE and the NetSurf browser in the tab; on the shell page, `xshot` writes the display to a PNG. |
 | **Rust** | `rustc` (a 126 MB module) starts in the tab, but compiling aborts because the sysroot has no Rust standard library for the target yet. This is the area that most needs help. |
 
 ## How it compares
@@ -138,7 +138,7 @@ instead is what made it fast enough for agents.
   A blocking syscall sets a flag in the shared control block, and the process worker waits
   on it while the kernel serves everyone else. `fork()` is an Asyncify unwind of the caller,
   a copy of its linear memory into a fresh instance, and a rewind of both
-  (`farm/libc/asyncify-fork.md`). `vfork`+`execve` is the cheap path, and it is what
+  (`build/compiler/libc/asyncify-fork.md`). `vfork`+`execve` is the cheap path, and it is what
   busybox uses.
 - **node** is not a wasm guest. `node-stub.wasm` declares the syscall imports, and the
   kernel starts `node-proc-worker.js` in its place, where node's real JavaScript library
@@ -168,39 +168,49 @@ Worker). Two files at the repo root say everything about it:
 - **`settings.json`**: every setting a host can change (the mirrors and their order, Python
   paths, debugging), each with what it does. A host overrides one with `self.WALIOS_CONFIG`.
 - **`package-index.json`**: every package and binary, with its sha256, size and its link on each
-  mirror. Written by `farm/cdn/` scripts, never by hand.
+  mirror. Written by `build/farm/cdn/` scripts, never by hand.
 
 A file is stored under its content hash and never overwritten, so every link is cached as
 immutable. CI downloads every file from both mirrors and checks they match. See
-[farm/cdn/README.md](farm/cdn/README.md).
+[build/farm/cdn/README.md](build/farm/cdn/README.md).
 
 ## Repository layout
 
+```
+demos/     the web pages you open: the terminal, the XFCE desktop, the self-test
+kernel/    everything that runs inside the browser tab
+build/     how every Linux program gets compiled to wasm
+tests/     tests and speed benchmarks
+network/   the server you run to give walios internet access (git, pip, npm, ssh)
+```
+
+At the root: `index.html` (sends you to the terminal demo), `coi-sw.js` (lets a static host
+run the kernel), `settings.json` (every setting a host can change) and `package-index.json`
+(every package and binary, with its links).
+
+One level down:
+
 | path | what |
 |---|---|
-| `kernel/` | the kernel and terminal as production serves them: `wali-worker.js` (syscalls, VFS, process table, ptys, dlopen, mounts), `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`, `bin/`; `wasm/`: the hand-written wasm helpers embedded in the workers (`node kernel/wasm/build.mjs` prints them) |
-| `index.html`, `browser/` | the public site (GitHub Pages), edited by hand. Its pages load the kernel, xterm and node from `../kernel/`; `browser/walios-backend.js` is an older copy of the boot library with the static-host changes |
-| `bench/python/` | the Python CPU benchmark and its runners for native, walios, Pyodide, v86, container2wasm, TabLinux and WebVM |
-| `bench/image/`, `bench/kernel/`, `bench/mem-floor/`, `bench/mem-diet/`, `bench/root-image/`, `bench/ps-bench/` | one-off measurements: disk image, kernel A/B and OPFS I/O, RAM per piece of a tab, walios vs PowerShell |
-| `relay/` | the WISP relay (`node relay/wisp-standalone.mjs`) |
-| `farm/ci/` | the package farm: Alpine aports to WALI on GitHub Actions, one release per run |
-| `farm/go-walios/` | the Go port (patch on Go 1.27, syscall table generated from the WALI spec) |
-| `runtimes/` | build scripts for busybox, CPython, perl, lua, libffi and the ILP32 sysroot |
-| `farm/libc/` | walios's changes to WALI's musl, built into every package's libc: `fork`/`execve`/`_Exit` and setjmp for wasm, the NUL-separated environment reader, the main thread's stack bounds |
-| `host/` | a Node.js host for the same binaries (used by the native test suite) |
-| `tests/c/` | C regression tests run under the Node host (`tests/c/run.sh`): fs, pipes, pty, signals, epoll, shm, creds, ... |
-| `tests/e2e/` | browser end-to-end tests of the kernel and the OPFS bridge (headless Chromium; `node tests/e2e/<name>.mjs`) |
-| `tests/vfs/` | the VFS provider protocol and its conformance suite (`node tests/vfs/test-run.mjs`) |
-| `tests/lib/` | the rigs the e2e tests and benchmarks boot a kernel with (`lib-kernel-rig.mjs`, `_rig-img.mjs`) |
-| `tests/checks/` | repo checks: `check-pkg-server.mjs` (every push: packages come only from the mirrors) and `site-smoke.mjs` (boots the site headless, local or live with `--url`) |
-| `.github/workflows/` | the farm, the runtimes, the FUSE and pjdfstest suites |
+| `kernel/` | the kernel workers (`wali-worker.js`: syscalls, VFS, process table, ptys, mounts; `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`), the boot library a page loads (`walios-backend.js`), `bin/` (the scripts placed in the Linux image: `cc`, `pip`, `npm`...), `walios-node-poc/` (node on the page's own V8), `wasm/` (hand-written wasm helpers) |
+| `build/compiler/` | the compiler and libc: `toolchain.sh`, walios's changes to WALI's musl (`libc/`), the ILP32 sysroot, libffi, the Go port (`go/`), Fortran |
+| `build/programs/` | one folder per program built by its own script: busybox, CPython, perl, lua, git, openssh, jq, the root filesystem... |
+| `build/workarounds/` | every package that needs more than its name: recipe overrides (`aports/`), packaging rules (`pkg/`), per-package flag lists. The goal is for this folder to shrink |
+| `build/farm/` | the GitHub Actions jobs that build Alpine's packages and publish them (`cdn/`: the mirrors) |
+| `tests/c/` | C regression tests run under the Node host (`tests/c/run.sh`): fs, pipes, pty, signals, epoll, shm, creds... |
+| `tests/e2e/`, `tests/vfs/` | browser end-to-end tests of the kernel and the OPFS bridge; the VFS provider protocol and its conformance suite |
+| `tests/farm/` | every package a farm release built, run in the real kernel (headless Chromium); pjdfstest; the XFCE rig |
+| `tests/bench/` | benchmarks: `python/` (the CPU benchmark against Pyodide, v86, container2wasm, TabLinux, WebVM) and one-off measurements |
+| `tests/checks/` | repo checks run on every push: `check-layout.mjs`, `check-pkg-server.mjs`; and `site-smoke.mjs` (boots the site headless) |
+| `tests/host/`, `tests/lib/` | what tests run on: a Node.js host for the same binaries, and the rigs that boot a kernel in headless Chromium |
+| `tests/fuse/`, `tests/x86pilot/` | the FUSE examples and pjdfstest build; Alpine x86-64 programs under Blink |
 
 ## Run it locally
 
 ```
 git clone https://github.com/eze-paz/walios
-cd walios/browser && python3 coi.py 8765      # static server with COOP/COEP headers
-# open http://127.0.0.1:8765/terminal.html
+cd walios && python3 demos/coi.py 8765        # static server with COOP/COEP headers
+# open http://127.0.0.1:8765/
 ```
 
 Any static server works if it sends `Cross-Origin-Opener-Policy: same-origin` and
@@ -212,10 +222,10 @@ and reloads once. The OS images still come from the package CDN.
 The page has no network until you point it at a relay. Run one:
 
 ```
-cd relay && WISP_ENABLED=1 WISP_ALLOW_HOSTS='github.com,*.githubusercontent.com,pypi.org,files.pythonhosted.org,registry.npmjs.org' node wisp-standalone.mjs 6970
+cd network && WISP_ENABLED=1 WISP_ALLOW_HOSTS='github.com,*.githubusercontent.com,pypi.org,files.pythonhosted.org,registry.npmjs.org' node wisp-standalone.mjs 6970
 ```
 
-Then open `terminal.html?wisp=ws://127.0.0.1:6970/wisp` once. The URL is remembered in
+Then open `demos/terminal.html?wisp=ws://127.0.0.1:6970/wisp` once. The URL is remembered in
 localStorage, and an empty `?wisp=` clears it.
 
 - **Allow-list.** The relay only reaches the hosts and ports you allow, and it can require
@@ -227,7 +237,7 @@ localStorage, and an empty `?wisp=` clears it.
 
 - `node tests/checks/site-smoke.mjs` boots the site headless and runs the commands at the top
   of this file. Pass `--url https://eze-paz.github.io/walios/` to test the live page.
-- `browser/selftest.html` runs scripted assertions against a fresh kernel (VFS, OPFS
+- `demos/selftest.html` runs scripted assertions against a fresh kernel (VFS, OPFS
   persistence, permissions as uid 1000, signals, pipes). It reports `pass=N fail=M` in the
   page title.
 
@@ -236,9 +246,9 @@ localStorage, and an empty `?wisp=` clears it.
 Nothing in the package releases is hand-written wasm. It is all upstream source compiled
 with the WALI toolchain.
 
-- **The farm** (`farm/ci/`, `.github/workflows/farm.yml`) builds Alpine aports in parallel
+- **The farm** (`build/farm/`, `.github/workflows/farm.yml`) builds Alpine aports in parallel
   shards and publishes each run as a `farm-*` release with an `index.json`.
-- **Runtimes** (`runtimes/`) are busybox, CPython, perl, lua and libffi.
+- **Runtimes** (`build/programs/`) are busybox, CPython, perl, lua and libffi.
 - **clang.wasm** is [YoWASP](https://yowasp.org/)'s LLVM 22 build, converted to import a shared
   memory (threads need it). It is served from the package mirrors like the other OS images.
 

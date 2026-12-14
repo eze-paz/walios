@@ -151,7 +151,7 @@ function onFrame(ev, via) {
   }
 }
 // DATA in pieces of at most DATA_MAX bytes. Chromium sends a large WebSocket message as several
-// frames (a first frame plus continuations), and the relays (relay/wisp.js, the desktop
+// frames (a first frame plus continuations), and the relays (network/wisp.js, the desktop
 // app's) took each FRAME as one WISP message: the continuations were misread and dropped, so any
 // single write() above ~64 KB lost bytes silently (a 300 KB POST arrived 300 bytes short).
 const DATA_MAX = 16384;

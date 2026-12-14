@@ -19,7 +19,7 @@
 //
 //   node tests/e2e/e2e-reliab.mjs [only=autostart,relay,...]
 //   KERNEL_DIR=<walios checkout>/kernel   test that kernel instead of walios/'s copy
-// Needs walios/ core assets (busybox.wasm, rootfs.tar.gz, ...); the relay is this repo's relay/wisp.js.
+// Needs walios/ core assets (busybox.wasm, rootfs.tar.gz, ...); the relay is this repo's network/wisp.js.
 import http from 'node:http';
 import { startRig, checker } from '../lib/lib-kernel-rig.mjs';
 

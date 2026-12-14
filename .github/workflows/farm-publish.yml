@@ -1,11 +1,11 @@
 # Publish (or finish publishing) a farm run's release from that run's artifacts: for a publish
 # job cut short (R78: GitHub's API rate limit mid-upload). Trigger: push
-# farm/ci/publish-request.json = {"run_id": <farm run id>, "tag": "<farm-YYYY-MM-DD-N>"}.
+# build/farm/publish-request.json = {"run_id": <farm run id>, "tag": "<farm-YYYY-MM-DD-N>"}.
 name: farm-publish
 on:
   push:
     branches: [main]
-    paths: [farm/ci/publish-request.json]
+    paths: [build/farm/publish-request.json]
   workflow_dispatch:
 permissions: { contents: write, actions: read }
 concurrency: { group: farm-publish, cancel-in-progress: false }
@@ -17,16 +17,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: Request
         run: |
-          echo "RUN_ID=$(node -p 'require("./farm/ci/publish-request.json").run_id')" >> "$GITHUB_ENV"
-          echo "TAG=$(node -p 'require("./farm/ci/publish-request.json").tag')" >> "$GITHUB_ENV"
+          echo "RUN_ID=$(node -p 'require("./build/farm/publish-request.json").run_id')" >> "$GITHUB_ENV"
+          echo "TAG=$(node -p 'require("./build/farm/publish-request.json").tag')" >> "$GITHUB_ENV"
       - name: 'Artifacts (throttled, ~430 at once trips the secondary rate limit)'
         env: { GH_TOKEN: '${{ github.token }}' }
-        run: bash farm/ci/fetch-artifacts.sh "$RUN_ID"
+        run: bash build/farm/fetch-artifacts.sh "$RUN_ID"
       - name: Index + summary
         run: |
-          node farm/ci/make-index.js res "$TAG" > index.json 2> summary.md
+          node build/farm/make-index.js res "$TAG" > index.json 2> summary.md
           cat summary.md >> "$GITHUB_STEP_SUMMARY"
           tar czf logs.tar.gz -C res $(cd res && ls *.log)
       - name: Release
         env: { GH_TOKEN: '${{ github.token }}' }
-        run: bash farm/ci/publish.sh "$TAG"
+        run: bash build/farm/publish.sh "$TAG"

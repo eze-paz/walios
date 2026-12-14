@@ -1,6 +1,6 @@
-// Drive the REAL walios terminal (kernel/terminal.html: the same boot library every host
+// Drive the REAL walios terminal (demos/terminal.html: the same boot library every host
 // runs) and run claims.sh in it. Start the page server and relay first:
-//   WISP_ENABLED=1 WISP_ALLOW_HOSTS='*' node relay/wisp-standalone.mjs 6970
+//   WISP_ENABLED=1 WISP_ALLOW_HOSTS='*' node network/wisp-standalone.mjs 6970
 //   node kernel/walios-node-poc/serve.mjs          (ORIGIN: another server of this repo) The poc page is not good enough here: it boots a bare kernel
 // without the bin set the backend manifest mounts, so every `prog-*` claim would
 // read as missing for the wrong reason.

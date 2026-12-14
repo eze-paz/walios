@@ -34,8 +34,8 @@ import { fileURLToPath } from 'node:url';
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Where the page's files come from, in this repo:
 //   /walios/<f>                   kernel/ (the source), then WALIOS_ASSETS (files only the box serves,
-//                                 e.g. a copy of a host's /walios/), then browser/
-const WAL_DIRS = [path.join(repoRoot, 'kernel'), process.env.WALIOS_ASSETS, path.join(repoRoot, 'browser')].filter(Boolean).map((d) => path.resolve(d));
+//                                 e.g. a copy of a host's /walios/)
+const WAL_DIRS = [path.join(repoRoot, 'kernel'), process.env.WALIOS_ASSETS].filter(Boolean).map((d) => path.resolve(d));
 const walFile = (name) => { for (const d of WAL_DIRS) { const f = path.join(d, name); if (fs.existsSync(f) && !fs.statSync(f).isDirectory()) return f; } return null; };
 const served = (f) => [repoRoot, ...WAL_DIRS].some((d) => f.startsWith(d));
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.css': 'text/css',
@@ -113,10 +113,10 @@ export async function startRig(o = {}) {
       res.end(body);
     } catch (e) { try { res.writeHead(500); res.end(String(e)); } catch (_) {} }
   });
-  // WISP relay for outbound sockets (walios's relay/wisp.js; RIG_SERVER_DIR: another copy), when one is wanted
+  // WISP relay for outbound sockets (walios's network/wisp.js; RIG_SERVER_DIR: another copy), when one is wanted
   if (o.wisp) {
-    const srv = [process.env.RIG_SERVER_DIR, path.join(repoRoot, 'relay')].filter(Boolean).find((d) => fs.existsSync(path.join(d, 'wisp.js')));
-    if (!srv) throw new Error('relay/wisp.js not found (needed for a WISP relay)');
+    const srv = [process.env.RIG_SERVER_DIR, path.join(repoRoot, 'network')].filter(Boolean).find((d) => fs.existsSync(path.join(d, 'wisp.js')));
+    if (!srv) throw new Error('network/wisp.js not found (needed for a WISP relay)');
     process.env.WISP_ENABLED = '1'; process.env.WISP_ALLOW_HOSTS = '*'; process.env.WISP_ALLOW_PORTS = o.wispPorts || process.env.WISP_ALLOW_PORTS || '80,443';
     const require = createRequire(import.meta.url);
     if (o.wispLoopback) {

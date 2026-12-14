@@ -61,7 +61,7 @@ let ffiImp = null;                 // libffi calls/closures, run here where the 
 // Signatures: sig[0] = result ('v' none, 'i' i32, 'j' i64, 'f' f32, 'd' f64), then the
 // parameters; values travel in 8-byte slots.
 // blink.wasm's x86-64 translator (-DBLINK_WASMJIT, Blink fork eze-paz/blink@walios blink/wasmjit.c;
-// host/host.js has the same three). getInst: the calling instance (each thread is its own instance
+// tests/host/host.js has the same three). getInst: the calling instance (each thread is its own instance
 // with its own table, and Blink's block cache is per guest thread, so each one fills its own slots;
 // a fork child's table has none, and Blink drops the parent's in the child). getMem: its memory.
 //  reserve(count): grow the table by count slots, return the first (-1: Blink stops translating);
@@ -116,7 +116,7 @@ function waliFfiImports(exp) {
       ...sec(7, [1, 1, 0x66, 0, 0])]);                    // export f = function 0
     return new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { f } }).exports.f;
   };
-  // binaryen --fpcast-emu (farm/ci/fpcast-all.txt: every GObject program) gives every table
+  // binaryen --fpcast-emu (build/workarounds/fpcast-all.txt: every GObject program) gives every table
   // entry ONE type: N i64 params -> i64 (N = max-func-params, 16 or 32), values converted as
   // binaryen's toABI/fromABI do (i32 zero-extended, floats reinterpreted). Calls into such a
   // table, and closures put in it, use that type: else GTK's generic marshaller hands
@@ -139,7 +139,7 @@ function waliFfiImports(exp) {
   // the rest (clang's wasm32 ABI) -- so the extra values became that address ('%d' printed 0,
   // '%s' "(null)"). When the table entry takes fewer parameters than the call carries, the
   // values past its last-but-one go in such a buffer, laid out as walios' libffi lays out a
-  // declared variadic call (runtimes/libffi/ffi.c va_layout: each aligned to max(4, its size)),
+  // declared variadic call (build/compiler/libffi/ffi.c va_layout: each aligned to max(4, its size)),
   // on the caller's stack below __stack_pointer, as alloca would.
   // Only for libc's variadic functions, known by their exported function object: a table
   // entry's parameter count alone does not tell (CPython's ctypes cast() takes fewer wasm
@@ -212,7 +212,7 @@ function vforkRestore() {
 
 // wali.__stackhop: a deep recursion continues on a FRESH stack. A browser gives a thread about
 // 1 MB of native stack (a worker less than a page), Linux gives a process 8 MB; git fast-import
-// writing a 4100-deep tree overflowed it (t6700). Binaries run through farm/ci/stackhop.mjs
+// writing a 4100-deep tree overflowed it (t6700). Binaries run through build/compiler/stackhop.mjs
 // count the stack their recursive functions use and, past a budget, call this import with the
 // target and its arguments parked in globals. WebAssembly.promising runs __stackhop_enter on a
 // new stack; nothing in this engine suspends (syscalls block on Atomics), so the call finishes
@@ -723,7 +723,7 @@ self.onmessage = async (ev) => {
         jitImp = jitImp || walijitImports(() => inst, () => inst.exports.memory || gMemory, (t) => console.warn(t.trim()));
         imports[mod][nm] = jitImp[nm] || (() => -1);
         continue;
-      }   // a fresh stack for a deep recursion (farm/ci/stackhop.mjs)
+      }   // a fresh stack for a deep recursion (build/compiler/stackhop.mjs)
       if (full.startsWith('@.')) continue;             // kernel-only op, not a wasm import
       if (mod === 'wali' && sig === 1 && nm === 'SYS_mmap') { imports[mod][nm] = (...a) => anonMmap(idx, a); continue; }
       if (mod === 'wali' && sig === 1 && nm === 'SYS_munmap') { imports[mod][nm] = (...a) => anonMunmap(idx, a); continue; }

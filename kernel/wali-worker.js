@@ -3629,7 +3629,7 @@ function dropSpareAny() {                 // free ONE pinned spare (worker + its
 // background shrink. The next command starts one worker cold and the pools refill behind it.
 const POOL_IDLE_MS = 15000;
 let poolUsed = Date.now(), poolTrims = 0;
-// /proc/walios-mem: where this kernel's memory sits (MB). For the memory A/Bs (bench/mem-diet).
+// /proc/walios-mem: where this kernel's memory sits (MB). For the memory A/Bs (tests/bench/mem-diet).
 function memStatText() {
   const MB = (n) => (n / 1048576).toFixed(1);
   let fb = 0, fn = 0, zb = 0, zn = 0, zo = 0; for (const f of files.values()) { if (!f) continue; const d = czPlain(f); if (d) { fb += d.byteLength || 0; fn++; } if (f.cz) { zb += f.cz.byteLength; zn++; if (!d) zo++; } }
@@ -3657,7 +3657,7 @@ function trimPoolsIfIdle() {
   if (n) { poolTrims++; gcNudge(); }
 }
 { const t = setInterval(trimPoolsIfIdle, 5000); if (t && t.unref) t.unref(); }
-// MEMORY DIET (2026-12-06, bench/mem-diet/ab.mjs). Nothing a kernel loaded was ever let go: every
+// MEMORY DIET (2026-12-06, tests/bench/mem-diet/ab.mjs). Nothing a kernel loaded was ever let go: every
 // program it ever ran kept its compiled module (plus its pristine memory snapshot), and every package file stayed in RAM uncompressed.
 // (1) a program not started for MOD_IDLE_MS, with no live process, drops all of those; its next
 //     start fetches (browser HTTP cache) and compiles it again, as a first start does.
@@ -8749,7 +8749,7 @@ class Process {
         return BigInt(n); }
       // Scheduling and robust-futex calls a single-CPU, non-real-time Linux answers trivially.
       // They reached the kernel only through musl's typed wrappers before; now raw syscall()
-      // dispatches them too (runtimes/sysroot32/syscalls-extra.py), so they must not ENOSYS.
+      // dispatches them too (build/compiler/sysroot32/syscalls-extra.py), so they must not ENOSYS.
       case 'sched_setaffinity': return 0n;
       // preadv/pwritev(2)(fd, iov, cnt, pos_l, pos_h[, flags]): pread64/pwrite64 per buffer at
       // a moving offset; a short transfer ends the call. A 32-bit caller splits the offset into
@@ -9514,7 +9514,7 @@ class Process {
       }
       const name = im.name;
       if (name === '__init' || name === '__deinit') wali[name] = () => 0;
-      // walios libc (farm/libc/src/env/initenv.c, 2026-12-14): the environment copied straight
+      // walios libc (build/compiler/libc/src/env/initenv.c, 2026-12-14): the environment copied straight
       // into the caller's buffer -- one call (usually answered by the process worker itself,
       // see putArgv) instead of a file to create, open, fstat, read and close. Returns the bytes
       // needed; copies only when size covers them.
@@ -9524,7 +9524,7 @@ class Process {
         return out.length;
       };
       else if (name === '__get_init_envfile0') wali[name] = (buf, sz) => {
-        // walios libc (farm/libc/src/env/initenv.c): the environment as a NUL-separated file,
+        // walios libc (build/compiler/libc/src/env/initenv.c): the environment as a NUL-separated file,
         // like /proc/self/environ -- values may contain newlines (a multi-line GIT_EDITOR,
         // autoconf's as_nl). Binaries built before it import __get_init_envfile below.
         if (!S.env.length) return 0;
@@ -9561,7 +9561,7 @@ class Process {
         S.wstr(buf, `/.wali_env_${S.pid}`, sz); return 1;
       };
       else if (name === 'log_execution') { // wasm-opt --log-execution preemption hook
-        // (see farm/instrument-preempt.sh; instrumented binaries must be linked
+        // (see build/compiler/instrument-preempt.sh; instrumented binaries must be linked
         // WITHOUT --shared-memory so the start section stays uninstrumented)
         let fuel = 0;
         wali[name] = () => { if (++fuel & 0x3fff) return; S.pollTimers(); if (S.sig.pending.size) { S.sigDelivered = false; S.predeliver(); } };
@@ -9585,7 +9585,7 @@ class Process {
         wali[name] = (_entryFn, args) => S.threadSpawn(Number(args), '__wasm_thread_start_libc');
       }
       else if (name === 'longjmp' || name === 'siglongjmp' || name === '_longjmp') wali[name] = () => { throw new Error('host-import longjmp (old binary)'); };
-      // a fresh stack for a deep recursion (farm/ci/stackhop.mjs): served where the instance is
+      // a fresh stack for a deep recursion (build/compiler/stackhop.mjs): served where the instance is
       // -- wali-proc-worker.js stackHop -- never by the kernel.
       else if (name === '__stackhop') wali[name] = () => { throw new Error('[host] wali.__stackhop reached the kernel'); };
       else if (name.startsWith('SYS_')) {

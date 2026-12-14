@@ -1,13 +1,13 @@
 # walios runtimes -- busybox, lua, perl, CPython (+ its stdlib C extensions) -- built from the
-# recipes in runtimes/ (maintained here) and
+# recipes in build/programs/ (maintained here) and
 # published as a release the box copies its runtime files from.
 name: runtimes
 on:
-  # A commit that changes runtimes/request.json runs this with the inputs in it (same keys as
+  # A commit that changes build/programs/request.json runs this with the inputs in it (same keys as
   # below), so a run can be asked for without Actions API rights.
   push:
     branches: [main]
-    paths: ['runtimes/request.json']
+    paths: ['build/programs/request.json']
   workflow_dispatch:
     inputs:
       abi: { description: 'wali (64-bit long) or ilp32 (32-bit long)', required: false, default: 'ilp32' }
@@ -30,24 +30,24 @@ jobs:
       cpy: ${{ steps.in.outputs.cpy }}
     steps:
       - uses: actions/checkout@v4
-        with: { sparse-checkout: runtimes }
+        with: { sparse-checkout: build/programs }
       - id: in
         env:
           EV: ${{ github.event_name }}
           IN: ${{ toJSON(inputs) }}
         run: |
           node -e '
-            const i = process.env.EV === "push" ? require("./runtimes/request.json") : JSON.parse(process.env.IN || "{}");
+            const i = process.env.EV === "push" ? require("./build/programs/request.json") : JSON.parse(process.env.IN || "{}");
             const abi = i.abi || "ilp32", only = (i.only || "busybox lua perl cpython").trim();
-            // cpython_dir: another recipe directory under runtimes/ (default runtimes/cpython)
-            const cpy = i.cpython_dir || "runtimes/cpython";
-            if (!/^runtimes\/cpython[\w-]*$/.test(cpy)) throw new Error("cpython_dir: " + cpy);
+            // cpython_dir: another recipe directory under build/programs/ (default build/programs/cpython)
+            const cpy = i.cpython_dir || "build/programs/cpython";
+            if (!/^build\/programs\/cpython[\w-]*$/.test(cpy)) throw new Error("cpython_dir: " + cpy);
             if (!["wali", "ilp32"].includes(abi)) throw new Error("abi: " + abi);
             const tag = "runtimes-" + abi + "-" + new Date().toISOString().slice(0, 10) + "-" + process.env.GITHUB_RUN_NUMBER;
             require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `abi=${abi}\nonly=${only}\ntag=${tag}\ncpy=${cpy}\n`);
             console.log({ abi, only, tag, cpy });'
 
-  # busybox, lua and perl: the farm toolchain (farm/ci/toolchain.sh) in the requested ABI
+  # busybox, lua and perl: the farm toolchain (build/compiler/toolchain.sh) in the requested ABI
   small:
     needs: inputs
     runs-on: ubuntu-24.04
@@ -64,13 +64,13 @@ jobs:
       - name: Toolchain
         if: contains(needs.inputs.outputs.only, matrix.rt)
         # (libxml2: the LLVM release's wasm-ld links against libxml2.so.2, which the runner image lacks)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libbsd-dev libxml2 >/dev/null && bash farm/ci/toolchain.sh "$RUNNER_TEMP/tc"
-      - name: libc env reader (NUL-separated environment, farm/libc/src/env/initenv.c)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libbsd-dev libxml2 >/dev/null && bash build/compiler/toolchain.sh "$RUNNER_TEMP/tc"
+      - name: libc env reader (NUL-separated environment, build/compiler/libc/src/env/initenv.c)
         if: contains(needs.inputs.outputs.only, matrix.rt)
-        run: bash farm/ci/libc-envpatch.sh "$RUNNER_TEMP/tc"
+        run: bash build/compiler/libc-envpatch.sh "$RUNNER_TEMP/tc"
       - name: Build ${{ matrix.rt }}
         if: contains(needs.inputs.outputs.only, matrix.rt)
-        run: WALI_TC="$RUNNER_TEMP/tc" bash runtimes/${{ matrix.rt }}/build.sh "$RUNNER_TEMP/out"
+        run: WALI_TC="$RUNNER_TEMP/tc" bash build/programs/${{ matrix.rt }}/build.sh "$RUNNER_TEMP/out"
       - name: Logs on failure
         if: failure()
         run: for f in "$RUNNER_TEMP"/out/*.log "$RUNNER_TEMP"/out/src/*.log; do [ -f "$f" ] && { echo "== $f"; tail -n 60 "$f"; }; done; true
@@ -106,15 +106,15 @@ jobs:
       - name: Sysroot
         run: |
           REL=https://github.com/eze-paz/walios/releases/download
-          # (ILP32: the libc the farm builds with, farm/ci/toolchain.sh S32TAG -- the 10-31 one printed
+          # (ILP32: the libc the farm builds with, build/compiler/toolchain.sh S32TAG -- the 10-31 one printed
           # "Invalid syscall var call -- NR n" to stdout for a syscall() number it did not know)
           if [ "$WALI_ABI" = ilp32 ]; then U=$REL/toolchain-2026-12-01-sc/wali32-sysroot.tar.gz; else U=$REL/pkgs-2026-10-31/wali-sysroot.tar.gz; fi
           curl -sSfL --retry 6 -o "$RUNNER_TEMP/sysroot.tar.gz" "$U"
-      - name: libc env reader (NUL-separated environment, farm/libc/src/env/initenv.c)
+      - name: libc env reader (NUL-separated environment, build/compiler/libc/src/env/initenv.c)
         run: |
           sudo apt-get install -y -qq libxml2 >/dev/null
-          bash farm/ci/toolchain.sh "$RUNNER_TEMP/tc"
-          bash farm/ci/libc-envpatch.sh "$RUNNER_TEMP/tc" "$RUNNER_TEMP/sysroot.tar.gz"
+          bash build/compiler/toolchain.sh "$RUNNER_TEMP/tc"
+          bash build/compiler/libc-envpatch.sh "$RUNNER_TEMP/tc" "$RUNNER_TEMP/sysroot.tar.gz"
       - name: python_cxx.wasm
         run: bash "${{ needs.inputs.outputs.cpy }}/build.sh" "$RUNNER_TEMP/sysroot.tar.gz" "$RUNNER_TEMP/py"
       - name: Stdlib extensions (zlib, _bz2, _sqlite3, _ssl)
@@ -133,7 +133,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: rt-cpython, path: dist/*, retention-days: 7 }
 
-  # The ILP32 sysroot with OpenSSL rebuilt (runtimes/sysroot32/build.sh OPENSSL_ONLY): musl and
+  # The ILP32 sysroot with OpenSSL rebuilt (build/compiler/sysroot32/build.sh OPENSSL_ONLY): musl and
   # libc++ come unchanged from the published wali32-sysroot.tar.gz
   openssl:
     needs: inputs
@@ -145,10 +145,10 @@ jobs:
       - name: LLVM + current sysroot
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq libxml2 >/dev/null
-          bash farm/ci/toolchain.sh "$RUNNER_TEMP/tc"
+          bash build/compiler/toolchain.sh "$RUNNER_TEMP/tc"
           curl -sSfL --retry 6 -o "$RUNNER_TEMP/base.tar.gz" https://github.com/eze-paz/walios/releases/download/toolchain-2026-10-31/wali32-sysroot.tar.gz
       - name: OpenSSL
-        run: OPENSSL_ONLY="$RUNNER_TEMP/base.tar.gz" LLVM="$RUNNER_TEMP/tc/LLVM-22.1.3-Linux-X64" bash runtimes/sysroot32/build.sh "$RUNNER_TEMP/s32"
+        run: OPENSSL_ONLY="$RUNNER_TEMP/base.tar.gz" LLVM="$RUNNER_TEMP/tc/LLVM-22.1.3-Linux-X64" bash build/compiler/sysroot32/build.sh "$RUNNER_TEMP/s32"
       - name: Logs on failure
         if: failure()
         run: tail -n 80 "$RUNNER_TEMP"/s32/openssl.log; true
@@ -175,6 +175,6 @@ jobs:
           # (retried for up to ~30 min: this token's hourly API quota can be spent by the farm's runs)
           for t in $(seq 1 30); do
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-              --title "$TAG" --notes "walios runtimes, ABI ${{ needs.inputs.outputs.abi }}, built by run ${{ github.run_id }} from runtimes/ at ${GITHUB_SHA::7}." dist/* && exit 0
+              --title "$TAG" --notes "walios runtimes, ABI ${{ needs.inputs.outputs.abi }}, built by run ${{ github.run_id }} from build/programs/ at ${GITHUB_SHA::7}." dist/* && exit 0
             gh release delete "$TAG" -R "$GITHUB_REPOSITORY" -y --cleanup-tag 2>/dev/null; sleep 60
           done; exit 1

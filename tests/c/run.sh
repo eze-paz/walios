@@ -3,7 +3,7 @@
 # Sync-model tests (src/) run under plain node; JSPI tests (src-jspi/) need
 # node >= 24 (--experimental-wasm-jspi) and wasm-opt --asyncify for fork.
 cd "$(dirname "$0")"
-HOST=${HOST:-../../host/host.js}
+HOST=${HOST:-../../tests/host/host.js}
 NODE=${NODE:-node}
 NODE24=${NODE24:-$HOME/node-v24.5.0-linux-x64/bin/node}
 WASM_OPT=${WASM_OPT:-$HOME/binaryen-version_132/bin/wasm-opt}

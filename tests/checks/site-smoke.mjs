@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Headless smoke test of the built site (index.html + browser/), served the way GitHub
+// Headless smoke test of the built site (index.html + demos/), served the way GitHub
 // Pages serves it: under /walios/, with NO COOP/COEP headers, so the coi-sw.js reload path
 // is exercised too. Boots the terminal, runs one command per feature, asserts each output,
 // and lists every failed request and every OS image fetched from the page host instead of
