@@ -86,4 +86,5 @@ build_variant() {
   ls -la "$OUT/git-$name.wasm"; echo "   built in $((SECONDS - t0)) s"
 }
 # gitspeed-1 (o2, o3, o2/o3-noasync) measured: -O3 = -O2 = shipped; stackhop without Asyncify crashes.
-build_variant o2-plain -O2 -O2 plain   # what Asyncify + stackhop cost index-pack
+# gitspeed-2 (o2-plain): Asyncify + stackhop cost index-pack nothing measurable.
+build_variant o2-names -O2 "-O2 -g" yes   # the shipped recipe with function names, for a CPU profile
