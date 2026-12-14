@@ -175,8 +175,8 @@ adds CORS.
 | path | what |
 |---|---|
 | `kernel/` | the kernel and terminal as production serves them: `wali-worker.js` (syscalls, VFS, process table, ptys, dlopen, mounts), `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`, `bin/` |
-| `index.html`, `browser/` | the public site, generated from `kernel/` by `scripts/build-site.mjs` |
-| `scripts/build-site.mjs`, `scripts/site-smoke.mjs` | rebuild the site from the production sources; headless smoke test of it |
+| `index.html`, `browser/` | the public site (GitHub Pages), edited by hand. Its pages load the kernel, xterm and node from `../kernel/`; `browser/walios-backend.js` is sandpie's boot code with the static-host changes |
+| `scripts/site-smoke.mjs` | headless smoke test of the site, local or live (`--url`) |
 | `bench/python/` | the Python CPU benchmark and its runners for native, walios, Pyodide, v86, container2wasm, TabLinux and WebVM |
 | `relay/` | the WISP relay (`node relay/wisp-standalone.mjs`) |
 | `farm/ci/` | the package farm: Alpine aports to WALI on GitHub Actions, one release per run |
