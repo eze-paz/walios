@@ -5,7 +5,7 @@
 // the package installs, run natively here (chroot: the expected output), and the root is packed
 // as <out>/x/<target>.tar.gz for walios to mount at /opt/x86_64.
 //
-//   node tests/x86pilot/plan.mjs --targets tests/x86pilot/targets.txt --shard i/n --out <dir>
+//   node tests/x86/plan.mjs --targets tests/x86/targets.txt --shard i/n --out <dir>
 //
 // Cases (cases.json): exe  a program the package installs, `--version` (scripts through their
 //                          #! interpreter); of up to 5 candidates, the first that works natively

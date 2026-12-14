@@ -292,9 +292,9 @@ involved. Fixed in `bindings.js`.
 Playwright, and asserts on what ash prints. No human in the loop:
 
 ```bash
-node walios-node-poc/mkstub.mjs
-node walios-node-poc/build.mjs ./walios-node-poc/lib
-node walios-node-poc/test-browser.mjs         # --headed to watch
+node node/mkstub.mjs
+node node/build.mjs ./node/lib
+node node/test-browser.mjs         # --headed to watch
 ```
 
 busybox ash execs `node`, which runs as an ordinary walios process:
@@ -365,10 +365,10 @@ means **the real kernel round trip is still unproven**.
 To finish it, on a normal Chrome:
 
 ```bash
-node walios-node-poc/mkstub.mjs
-node walios-node-poc/build.mjs ./walios-node-poc/lib
-node walios-node-poc/serve.mjs          # COOP/COEP, port 8788
-# open http://localhost:8788/walios-node-poc/
+node node/mkstub.mjs
+node node/build.mjs ./node/lib
+node node/serve.mjs          # COOP/COEP, port 8788
+# open http://localhost:8788/node/
 ```
 
 The mock kernel's layouts were read out of `wali-worker.js` (`putStat`, the

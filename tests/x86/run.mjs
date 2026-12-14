@@ -5,7 +5,7 @@
 // Judged like farm e2e: exe/meta = the output the native run printed (program-name words
 // dropped), lang = the import printed __ok, lib = musl's loader resolved it, data = files there.
 //
-//   node tests/x86pilot/run.mjs --cases <dir with cases.json + x/> --rt <busybox.wasm busybox.links
+//   node tests/x86/run.mjs --cases <dir with cases.json + x/> --rt <busybox.wasm busybox.links
 //        rootfs.tar.gz blink.wasm> --kernel <dir> [--out res.json]
 import http from 'node:http';
 import fs from 'node:fs';

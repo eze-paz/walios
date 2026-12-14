@@ -1,5 +1,5 @@
 // Runs probe-esm.html in real Chromium and prints what it found.
-//   node walios-node-poc/probe-esm.mjs
+//   node node/probe-esm.mjs
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
@@ -18,7 +18,7 @@ await new Promise((r) => setTimeout(r, 900));
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage();
 page.on('pageerror', (e) => console.log('[pageerror] ' + e));
-await page.goto(`http://localhost:${PORT}/walios-node-poc/probe-esm.html`, { waitUntil: 'domcontentloaded' });
+await page.goto(`http://localhost:${PORT}/node/probe-esm.html`, { waitUntil: 'domcontentloaded' });
 
 let text = '';
 const t0 = Date.now();

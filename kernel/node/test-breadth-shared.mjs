@@ -5,7 +5,7 @@
 // calling is what proves the runtime. A package that unpacks but throws on require
 // is a failure here, deliberately.
 //
-// NETWORK REQUIRED.  node walios-node-poc/test-breadth-shared.mjs
+// NETWORK REQUIRED.  node node/test-breadth-shared.mjs
 // Variant of test-breadth.mjs: ONE kernel, ONE /node_modules, everything
 // installed before anything is required -- which is what a user does and what
 // the per-package version never covered.

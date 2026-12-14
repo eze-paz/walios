@@ -6,8 +6,8 @@ const BAR = String.fromCharCode(10) + '================ ';
 // pane cannot create nested workers from a URL-based worker, which walios needs for
 // every process; real Chromium can.
 //
-//   node walios-node-poc/test-browser.mjs            headless
-//   node walios-node-poc/test-browser.mjs --headed   watch it
+//   node node/test-browser.mjs            headless
+//   node node/test-browser.mjs --headed   watch it
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
@@ -22,8 +22,8 @@ const HEADED = process.argv.includes('--headed');
 // server and wisp relay are then not started: the remote origin serves the
 // assets and owns its own egress, which is the point of testing it.
 const PROD = process.env.PROD || '';
-const URL_ = PROD ? PROD.replace(/\/$/, '') + '/walios-node-poc/index.html'
-                  : `http://localhost:${PORT}/walios-node-poc/`;
+const URL_ = PROD ? PROD.replace(/\/$/, '') + '/node/index.html'
+                  : `http://localhost:${PORT}/node/`;
 const WAIT_MS = Number(process.env.WAIT_MS || 180000);
 
 // ---- server -----------------------------------------------------------------

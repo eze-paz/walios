@@ -3824,9 +3824,9 @@ const modSharedMem = new Map(); // key -> {initial, maximum} for a shared env.me
 // syscalls, same pid, same fd table -- so only the worker script differs.
 // node-stub.wasm is a real WALI module declaring the syscall imports and a shared
 // env.memory, purely so _workerPlan() can derive names/sigs/memory the way it does
-// for any guest; the node worker never instantiates it. See walios-node-poc/.
+// for any guest; the node worker never instantiates it. See node/.
 const NODE_STUB_RE = /node-stub\.wasm/;
-const NODE_WORKER_URL = new URL('walios-node-poc/node-proc-worker.js?v=nl3', self.location.href).href;
+const NODE_WORKER_URL = new URL('node/node-proc-worker.js?v=nl3', self.location.href).href;
 // node's lib/ (4.3 MB of sources): the first node worker fetches, inflates and parses
 // node-lib.json.gz and hands it back as one SharedArrayBuffer of UTF-8 sources + an index
 // ({t:'node-lib'}); every later node worker gets that in 'init' and decodes only the modules it

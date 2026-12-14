@@ -1,7 +1,7 @@
 // The specifier scanner decides what gets rewritten, so a false positive corrupts a
 // string literal in someone's source and a false negative leaves an unresolvable
 // specifier. Both are silent, so it gets its own test.
-//   node walios-node-poc/test-esm-scan.mjs
+//   node node/test-esm-scan.mjs
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { scanSpecifiers } = require('./esm.js');

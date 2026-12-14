@@ -1,6 +1,6 @@
 // Drive node-suite/index.html (node's test suite inside walios) in headless Chromium; print NT| lines.
 // Usage: node drive-nt.mjs [max-seconds]     (SH=<script> picks another runner)
-// The page comes from this repo's kernel/walios-node-poc/serve.mjs (/walios/ = kernel/).
+// The page comes from this repo's kernel/node/serve.mjs (/walios/ = kernel/).
 import { spawn, execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -14,7 +14,7 @@ await new Promise((r) => setTimeout(r, 1200));
 const browser = await chromium.launch({ headless: true });
 const page = await (await browser.newContext()).newPage();
 const errs = []; page.on('pageerror', (e) => errs.push(String(e)));
-await page.goto(`http://localhost:${PORT}/walios-node-poc/node-suite/` + (process.env.SH ? '?sh=' + process.env.SH : ''), { waitUntil: 'domcontentloaded' });
+await page.goto(`http://localhost:${PORT}/node/node-suite/` + (process.env.SH ? '?sh=' + process.env.SH : ''), { waitUntil: 'domcontentloaded' });
 const t0 = Date.now(); let txt = '';
 // Lines are printed as they appear (a wedged page must not hide everything), and each read of
 // the page is bounded: page.evaluate on a hung page never returns.

@@ -54,7 +54,7 @@ const failed = [], local = [];
 page.on('response', (r) => {
   const u = r.url();
   if (r.status() >= 400) failed.push(r.status() + ' ' + u);
-  if (new URL(u).host === host && /\.(wasm|tar\.gz)(\?|$)/.test(u) && !/\/(busybox|pkgcache\/|pkgs\/|walios-node-poc\/)/.test(u)) local.push(u);
+  if (new URL(u).host === host && /\.(wasm|tar\.gz)(\?|$)/.test(u) && !/\/(busybox|pkgcache\/|pkgs\/|node\/)/.test(u)) local.push(u);
 });
 page.on('requestfailed', (r) => failed.push('FAILED ' + r.url() + ' ' + (r.failure() || {}).errorText));
 const screen = () => page.evaluate(() => { const b = term.buffer.active, out = [];

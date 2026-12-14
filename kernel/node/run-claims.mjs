@@ -1,7 +1,7 @@
 // Drive the REAL walios terminal (demos/terminal.html: the same boot library every host
 // runs) and run claims.sh in it. Start the page server and relay first:
 //   WISP_ENABLED=1 WISP_ALLOW_HOSTS='*' node network/wisp-standalone.mjs 6970
-//   node kernel/walios-node-poc/serve.mjs          (ORIGIN: another server of this repo) The poc page is not good enough here: it boots a bare kernel
+//   node kernel/node/serve.mjs          (ORIGIN: another server of this repo) The poc page is not good enough here: it boots a bare kernel
 // without the bin set the backend manifest mounts, so every `prog-*` claim would
 // read as missing for the wrong reason.
 import { createRequire } from 'node:module';
@@ -22,7 +22,7 @@ await settle(12000);                                  // busybox + ash come up (
 await page.mouse.click(400, 300);                     // focus the terminal
 // Fetch over the guest's own TCP stack rather than typing the whole script in:
 // xterm keystroke injection is slow and mangles quoting.
-await page.keyboard.type('wget -qO /tmp/c.sh ' + ORIGIN + '/walios-node-poc/' + (process.env.SCRIPT || 'claims.sh') + ' && sh /tmp/c.sh');
+await page.keyboard.type('wget -qO /tmp/c.sh ' + ORIGIN + '/node/' + (process.env.SCRIPT || 'claims.sh') + ' && sh /tmp/c.sh');
 await page.keyboard.press('Enter');
 
 const read = () => page.evaluate(() => (document.body.innerText || ''));

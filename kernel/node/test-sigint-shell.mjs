@@ -10,7 +10,7 @@
 // `sleep` takes the DEFAULT action for SIGINT; `ping` installs a handler and exits
 // on its own. Running both says which.
 //
-// Run: node kernel/walios-node-poc/test-sigint-shell.mjs [--headed]
+// Run: node kernel/node/test-sigint-shell.mjs [--headed]
 import { spawn, execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
@@ -47,7 +47,7 @@ try {
   browser = await chromium.launch({ headless: !HEADED });
   const page = await browser.newPage();
   page.on('console', m => { log += '[page] ' + m.text() + '\n'; });
-  await page.goto(`http://localhost:${PORT}/walios-node-poc/?mode=repl`);
+  await page.goto(`http://localhost:${PORT}/node/?mode=repl`);
   await page.waitForFunction(() => window.__text && /walios:/.test(window.__text()), null, { timeout: 60000 });
 
   const send = s => page.evaluate(x => window.__send(x), s);

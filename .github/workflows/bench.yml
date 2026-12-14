@@ -13,7 +13,7 @@ on:
         default: "7"
   push:
     branches: [spawn-fast]
-    paths: ['kernel/wali-worker.js', 'kernel/wali-proc-worker.js', 'kernel/walios-node-poc/**', 'tests/farm/bench.mjs', '.github/workflows/bench.yml']
+    paths: ['kernel/wali-worker.js', 'kernel/wali-proc-worker.js', 'kernel/node/**', 'tests/farm/bench.mjs', '.github/workflows/bench.yml']
 permissions: { contents: read }
 concurrency:
   group: bench-${{ github.ref }}
@@ -37,7 +37,7 @@ jobs:
           BASE="${{ github.event.inputs.base || 'main' }}"
           mkdir -p dl/rt dl/kbase dl/py
           git fetch -q origin "$BASE" bb-spawn-out py-tail-out || true
-          # the base ref's whole kernel dir (its walios-node-poc/ too)
+          # the base ref's whole kernel dir (its node/ too)
           REF=$(git rev-parse -q --verify "origin/$BASE" || git rev-parse "$BASE"); git archive "$REF" kernel | tar -x -C dl && rm -rf dl/kbase && mv dl/kernel dl/kbase
           git show origin/bb-spawn-out:busybox-nofork1/busybox.wasm > dl/rt/busybox.wasm
           git show origin/bb-spawn-out:busybox-nofork1/busybox.links > dl/rt/busybox.links

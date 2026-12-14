@@ -1,8 +1,8 @@
 // Static server for the walios repo root with cross-origin isolation, laid out like a
-// host that serves walios at /walios/: /walios/ is kernel/ (so this folder is /walios/walios-node-poc/, as the
-// kernel's NODE_WORKER_URL expects); /walios-node-poc/ is kept as an alias for the dev pages.
+// host that serves walios at /walios/: /walios/ is kernel/ (so this folder is /walios/node/, as the
+// kernel's NODE_WORKER_URL expects); /node/ is kept as an alias for the dev pages.
 // SharedArrayBuffer -- and therefore the whole walios kernel -- requires COOP/COEP.
-//   node kernel/walios-node-poc/serve.mjs   ->  http://localhost:8788/walios-node-poc/
+//   node kernel/node/serve.mjs   ->  http://localhost:8788/node/
 import { createServer } from 'node:http';
 import { connect as tcpConnect } from 'node:net';
 import { readFile, stat } from 'node:fs/promises';
@@ -22,7 +22,7 @@ const TYPES = {
 
 createServer(async (req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0])
-    .replace(/^\/walios-node-poc\//, '/walios/walios-node-poc/').replace(/^\/walios\//, '/kernel/');
+    .replace(/^\/node\//, '/walios/node/').replace(/^\/walios\//, '/kernel/');
   let p = join(ROOT, normalize(url).replace(/^(\.\.[\\/])+/, ''));
   try {
     const s = await stat(p).catch(() => null);
@@ -62,5 +62,5 @@ createServer(async (req, res) => {
   sock.on('error', () => up.destroy());
 }).listen(PORT, () => {
   console.log('serving ' + ROOT);
-  console.log('  http://localhost:' + PORT + '/walios-node-poc/');
+  console.log('  http://localhost:' + PORT + '/node/');
 });

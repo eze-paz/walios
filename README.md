@@ -192,7 +192,7 @@ One level down:
 
 | path | what |
 |---|---|
-| `kernel/` | the kernel workers (`wali-worker.js`: syscalls, VFS, process table, ptys, mounts; `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`), the boot library a page loads (`walios-backend.js`), `bin/` (the scripts placed in the Linux image: `cc`, `pip`, `npm`...), `walios-node-poc/` (node on the page's own V8), `wasm/` (hand-written wasm helpers) |
+| `kernel/` | the kernel workers (`wali-worker.js`: syscalls, VFS, process table, ptys, mounts; `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`), the boot library a page loads (`walios-backend.js`), `bin/` (the scripts placed in the Linux image: `cc`, `pip`, `npm`...), `node/` (node on the page's own V8), `wasm/` (hand-written wasm helpers) |
 | `build/compiler/` | the compiler and libc: `toolchain.sh`, walios's changes to WALI's musl (`libc/`), the ILP32 sysroot, libffi, the Go port (`go/`), Fortran |
 | `build/programs/` | one folder per program built by its own script: busybox, CPython, perl, lua, git, openssh, jq, the root filesystem... |
 | `build/workarounds/` | every package that needs more than its name: recipe overrides (`aports/`), packaging rules (`pkg/`), per-package flag lists. The goal is for this folder to shrink |
@@ -203,7 +203,7 @@ One level down:
 | `tests/bench/` | benchmarks: `python/` (the CPU benchmark against Pyodide, v86, container2wasm, TabLinux, WebVM) and one-off measurements |
 | `tests/checks/` | repo checks run on every push: `check-layout.mjs`, `check-pkg-server.mjs`; and `site-smoke.mjs` (boots the site headless) |
 | `tests/host/`, `tests/lib/` | what tests run on: a Node.js host for the same binaries, and the rigs that boot a kernel in headless Chromium |
-| `tests/fuse/`, `tests/x86pilot/` | the FUSE examples and pjdfstest build; Alpine x86-64 programs under Blink |
+| `tests/fuse/`, `tests/x86/` | the FUSE examples and pjdfstest build; Alpine x86-64 programs under Blink |
 
 ## Run it locally
 

@@ -100,7 +100,7 @@ for n, f in [("loop", loop), ("fib", fib), ("strs", strs), ("dicts", dicts), ("s
 EOF
 `;
 
-// node: the kernel dir's walios-node-poc/ (node runs on the page's own V8, see node-proc-worker.js)
+// node: the kernel dir's node/ (node runs on the page's own V8, see node-proc-worker.js)
 const NODE = String.raw`
 T() { cut -d' ' -f1 /proc/uptime; }
 t() { name=$1 n=$2; shift 2; a=$(T); i=0; while [ $i -lt $n ]; do "$@"; i=$((i+1)); done; b=$(T); echo "B $name $(echo "$a $b $n" | awk '{printf "%.3f", ($2-$1)*1000/$3}')" >&2; }
@@ -123,7 +123,7 @@ let t = Date.now(), s = 0; for (let i = 0; i < 3e7; i++) s += i; console.log("B 
 
 const runMsg = (c, script) => ({
   t: 'run', wasm: '/rt/busybox.wasm',
-  manifest: { busybox: '/rt/busybox.wasm', sh: '/rt/busybox.wasm', hush: '/rt/busybox.wasm', python3: `/py/${c.name}.wasm`, python: `/py/${c.name}.wasm`, node: `/k/${c.name}/walios-node-poc/node-stub.wasm` },
+  manifest: { busybox: '/rt/busybox.wasm', sh: '/rt/busybox.wasm', hush: '/rt/busybox.wasm', python3: `/py/${c.name}.wasm`, python: `/py/${c.name}.wasm`, node: `/k/${c.name}/node/node-stub.wasm` },
   tars: [['/rt/rootfs.tar.gz', '/']],
   lazyTars: { [`/py/${c.name}.wasm`]: [['/rt/pylib.tar.gz', '/py']] },
   env: { HOME: '/root', PATH: '/bin:/usr/bin', TERM: 'dumb', LC_ALL: 'C.UTF-8', PYTHONHOME: '/py', PYTHONPATH: '/py/Lib', PYTHONDONTWRITEBYTECODE: '1' },

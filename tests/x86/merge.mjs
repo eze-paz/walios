@@ -1,5 +1,5 @@
-// x86 pilot: merge the shards' results -> x86pilot.json + the summary (stdout)
-//   node tests/x86pilot/merge.mjs <dir of x86-*.json> <targets.txt> <out.json>
+// x86 pilot: merge the shards' results -> x86.json + the summary (stdout)
+//   node tests/x86/merge.mjs <dir of x86-*.json> <targets.txt> <out.json>
 import fs from 'node:fs';
 import path from 'node:path';
 const [dir, targetsFile, out] = process.argv.slice(2);

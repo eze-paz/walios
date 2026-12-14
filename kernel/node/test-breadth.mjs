@@ -5,7 +5,7 @@
 // calling is what proves the runtime. A package that unpacks but throws on require
 // is a failure here, deliberately.
 //
-// NETWORK REQUIRED.  node walios-node-poc/test-breadth.mjs [./lib]
+// NETWORK REQUIRED.  node node/test-breadth.mjs [./lib]
 import { Worker } from 'node:worker_threads';
 import { createRequire } from 'node:module';
 import { readFileSync, readdirSync } from 'node:fs';

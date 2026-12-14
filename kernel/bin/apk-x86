@@ -4,7 +4,7 @@
 # `blink`) overlays on "/" for x86-64 programs (wali-worker.js x86ExecRewrite). The package's
 # programs get links in /usr/local/bin. For packages with no (working) wasm build: they run,
 # slower. `apk add` falls back to this. No install scripts run (like apk add --no-scripts).
-# The root is set up the way the x86 pilot's roots were (walios tests/x86pilot, 346/364 working):
+# The root is set up the way the x86 pilot's roots were (walios tests/x86, 346/364 working):
 # Alpine's base, busybox applet links, the /proc and /sys files the kernel lacks.
 # APK_X86_MIRROR overrides the Alpine mirror.
 R=/opt/x86_64

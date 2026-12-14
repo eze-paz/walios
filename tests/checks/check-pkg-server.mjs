@@ -10,7 +10,7 @@
 //  - a file outside package-index.json, settings.json and build/farm/cdn/ names a mirror host (dl.dropboxusercontent.com
 //    or the Cloudflare worker): links live in the index only;
 //  - the repo holds a binary file: binaries go to the mirrors (build/farm/cdn/publish.mjs), never into
-//    git. The node runtime's small wasm pieces (kernel/walios-node-poc/) are the only ones.
+//    git. The node runtime's small wasm pieces (kernel/node/) are the only ones.
 // That the mirrors serve identical bytes is checked by .github/workflows/mirrors.yml.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,7 +38,7 @@ const chk = (u, where) => {
   if (typeof u !== 'string') return;
   if (u.startsWith('pkg:')) { if (!idx.files[u.slice(4)]) bad.push(`${where}: ${u.slice(4)} is not in package-index.json`); return; }
   if (!BIN.test(u)) return;
-  if (/^\.\/walios-node-poc\//.test(u)) return;                  // the node runtime, a file of this repo
+  if (/^\.\/node\//.test(u)) return;                  // the node runtime, a file of this repo
   bad.push(`${where}: ${u} is not a package name (pkg:)`);
 };
 const man = B.manifest(B.BUSYBOX);
@@ -70,7 +70,7 @@ for (const host of ['dl.dropboxusercontent.com', 'walios-pkgs.' + 'gasn2-04a.wor
 
 // 4. no binaries in the repo
 for (const f of execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n')) {
-  if (!f || f.startsWith('kernel/walios-node-poc/')) continue;
+  if (!f || f.startsWith('kernel/node/')) continue;
   if (BIN.test(f) || /\.bin$/.test(f)) bad.push('binary in the repo (publish it: build/farm/cdn/publish.mjs): ' + f);
 }
 

@@ -1,7 +1,7 @@
 // h2glue.c -- the nghttp2 half of walios-node's internalBinding('http2').
 //
 // node's src/node_http2.cc is an nghttp2 session wrapped in V8 objects. Here the V8 half is JS
-// (walios-node-poc/http2-binding.js, a port of node_http2.cc) and this file is what it needs from
+// (node/http2-binding.js, a port of node_http2.cc) and this file is what it needs from
 // C: one nghttp2_session per Http2Session, its callbacks forwarded to JS imports (module
 // "walios"), the option/allocator setup node does in C++, and small readers for nghttp2_frame
 // unions. Everything else (submit_*, mem_recv/mem_send, settings, state getters) is nghttp2's own

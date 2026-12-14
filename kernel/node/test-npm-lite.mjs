@@ -2,7 +2,7 @@
 // verify its sha512, unpack it into the walios filesystem, then require() it.
 //
 // NETWORK REQUIRED -- kept out of the main suite on purpose so that stays hermetic.
-//   node walios-node-poc/test-npm-lite.mjs [./lib]
+//   node node/test-npm-lite.mjs [./lib]
 import { Worker } from 'node:worker_threads';
 import { createRequire } from 'node:module';
 import { readFileSync, readdirSync } from 'node:fs';
