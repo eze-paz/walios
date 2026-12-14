@@ -132,8 +132,37 @@ function waliFfiImports(exp) {
   const invoke = (f, sig, vals) => { const N = fpN(f, sig.length - 1);
     if (!N) return f(...vals);
     const r = f(...abiArgs(sig, vals, N)); return sig[0] === 'v' ? undefined : fromAbi(sig[0], r); };
+  // A variadic C function called without its variadic part declared: ctypes passes every
+  // argument as a fixed one unless argtypes names the fixed ones (libc.printf(b"%d", 7): the
+  // usual way on Linux, where x86-64 and arm64 pass variadic and fixed arguments alike). In wasm a
+  // variadic function takes its fixed parameters plus ONE i32, the address of a buffer holding
+  // the rest (clang's wasm32 ABI) -- so the extra values became that address ('%d' printed 0,
+  // '%s' "(null)"). When the table entry takes fewer parameters than the call carries, the
+  // values past its last-but-one go in such a buffer, laid out as walios' libffi lays out a
+  // declared variadic call (runtimes/libffi/ffi.c va_layout: each aligned to max(4, its size)),
+  // on the caller's stack below __stack_pointer, as alloca would.
+  // Only for libc's variadic functions, known by their exported function object: a table
+  // entry's parameter count alone does not tell (CPython's ctypes cast() takes fewer wasm
+  // parameters than ctypes passes it, and is not variadic).
+  const VA_NAMES = 'printf fprintf sprintf snprintf dprintf asprintf scanf fscanf sscanf syslog open open64 openat openat64 fcntl fcntl64 ioctl execl execlp execle prctl mremap semctl ulimit err errx warn warnx error error_at_line strfmon swprintf wprintf fwprintf wscanf fwscanf swscanf'.split(' ');
+  let vaFns = null;
+  const isVa = (f) => { if (!vaFns) { vaFns = new Set(); const X = exp(); for (const nm of VA_NAMES) if (typeof X[nm] === 'function') vaFns.add(X[nm]); } return vaFns.has(f); };
+  const vaPack = (f, sig, vals) => {
+    const n = sig.length - 1, k = f.length - 1;
+    if (k < 0 || f.length >= n || fpN(f, n) || !isVa(f)) return null;   // (a call that matches the arity was declared variadic: argtypes)
+    const sp = exp().__stack_pointer;
+    if (!(sp instanceof WebAssembly.Global)) return null;
+    let off = 0; const offs = [];
+    for (let i = k; i < n; i++) { const c = sig[i + 1], sz = c === 'j' || c === 'd' ? 8 : 4; off = (off + sz - 1) & ~(sz - 1); offs.push(off); off += sz; }
+    const old = sp.value, buf = (old - off - 16) & ~15, d = dv();
+    for (let i = k; i < n; i++) wr(d, sig[i + 1], buf + offs[i - k], vals[i]);
+    sp.value = buf;
+    return { sig: sig.slice(0, k + 1) + 'i', vals: [...vals.slice(0, k), buf], done: () => { sp.value = old; } };
+  };
   const call = (fn, sigP, slots, ret) => {
-    const sig = sigOf(sigP), r = invoke(tbl().get(fn), sig, args(sig, slots));
+    let sig = sigOf(sigP), f = tbl().get(fn), vals = args(sig, slots);
+    const va = vaPack(f, sig, vals); if (va) { sig = va.sig; vals = va.vals; }
+    let r; try { r = invoke(f, sig, vals); } finally { if (va) va.done(); }
     if (sig[0] !== 'v') wr(dv(), sig[0], ret, r);
   };
   const closure = (idx, sigP, clo, bufFn, enterFn) => {
@@ -473,7 +502,17 @@ function relinkForThread(snap) {
 function warn(msg) { try { self.postMessage({ t: 'warn', s: msg }); } catch (_) {} }
 const warned = new Set();
 
+// musl's reserved library names: libc.so, libm.so, libpthread.so, librt.so, libdl.so,
+// libutil.so, libxnet.so (each optionally .so.N...). On musl Linux they are all the one libc.so,
+// and its dynamic linker answers a dlopen of any of them with libc itself, before any path search
+// (ldso/dynlink.c load_library). walios links libc into the program, so they are the program:
+// LIBC_SELF, a handle whose dlsym searches the program as dlopen(NULL) does.
+// ctypes.CDLL('libm.so.6') and CDLL(find_library('c')): scipy's ctypes quad tests, and the
+// usual way Python code reaches libc on Linux.
+const LIBC_SELF = 0x7fff0000;
+const isLibcName = (p) => /^lib(c|pthread|rt|m|dl|util|xnet)\.so(\..*)?$/.test(p);
 function dlopen(pathPtr) {
+  if (isLibcName(cstr(pathPtr))) return LIBC_SELF;
   dlDepth++;
   try { const h = dlopen1(pathPtr); if (h >= 0) postDlState(); return h; }
   finally { dlDepth--; }
@@ -586,6 +625,7 @@ function dlsym(handle, symPtr) {
     if (typeof fn !== 'function') { at = dlHandles.findIndex((x) => typeof x.inst.exports[sym] === 'function'); if (at < 0) return -1; fn = dlHandles[at].inst.exports[sym]; }
     const idx = funcIdx(fn, { h: at, name: sym }); c.set(sym, idx); return idx;
   }
+  if (handle === LIBC_SELF) return dlsym(-1, symPtr);
   const h = dlHandles[handle]; if (!h) return -1;
   const sym = cstr(symPtr);
   if (h.symCache.has(sym)) return h.symCache.get(sym);

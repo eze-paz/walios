@@ -1,11 +1,12 @@
-# repack.py <dir with the 4 bundles> <out dir> <ctypes shim __init__.py>
-# New walios-extras / walios-docs: the current ctypes stub, and (extras only) the dist-info of
-# every package the lazily mounted bundles hold (numpy, pandas, matplotlib, Pillow, ...), so pip
-# and importlib.metadata see them as installed before their bundle is mounted.
+# repack.py <dir with the 4 bundles> <out dir>
+# New walios-extras / walios-docs: without the old ctypes stub (_shims/ctypes, from before walios
+# python had libffi: the stdlib ctypes is real now, so the stub only hid it), and (extras only)
+# the dist-info of every package the lazily mounted bundles hold (numpy, pandas, matplotlib,
+# Pillow, ...), so pip and importlib.metadata see them as installed before their bundle is
+# mounted.
 import io, os, sys, tarfile
 
-src, out, shim = sys.argv[1:4]
-shim_bytes = open(shim, "rb").read().replace(b"\r\n", b"\n")
+src, out = sys.argv[1:3]
 os.makedirs(out, exist_ok=True)
 
 
@@ -30,12 +31,9 @@ for b in ("walios-extras.tar.gz", "walios-docs.tar.gz"):
     seen = set()
     with tarfile.open(os.path.join(out, b), "w:gz", format=tarfile.GNU_FORMAT) as w:
         for m, data in members(b):
-            seen.add(m.name.rstrip("/"))
-            if m.name.rstrip("/").endswith("_shims/ctypes/__init__.py"):
-                data = shim_bytes
-                m.size = len(data)
-            if "_shims/ctypes/__pycache__/__init__" in m.name:
+            if "_shims/ctypes" in m.name:
                 continue
+            seen.add(m.name.rstrip("/"))
             w.addfile(m, io.BytesIO(data) if data is not None else None)
         added = 0
         if b == "walios-extras.tar.gz":
