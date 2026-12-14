@@ -3374,15 +3374,15 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw12');
+      const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw13');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
       // The worker is silent after 'ready' until it is told to run, so buffering one message is enough.
       w.onmessage = (ev) => { if (ev.data && ev.data.t === 'ready') { sp.isReady = !!ev.data.ok; settle(ev.data); } };
       w.onerror = () => { settle({ ok: false, error: 'spare worker failed' }); const i = list.indexOf(sp); if (i >= 0) list.splice(i, 1); };
-      w.postMessage(isNode ? { t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory, nodeLib: nodeLibShared, spare: true, nodeWarm: nodeWarmIds || undefined }
-                           : { t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory });
+      w.postMessage(isNode ? { t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory, nodeLib: nodeLibShared, spare: true, nodeWarm: nodeWarmIds || undefined }
+                           : { t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory });
       list.push(sp);
     } catch (_) { return; }
   }
@@ -3595,6 +3595,17 @@ function putArgv(bulk, argv, env) {
   dv.setUint32(o, eb.length, true); u8.set(eb, o + 4);
   return n;
 }
+// Futexes are waited on in the process workers (wali-proc-worker.js "FUTEX in the process's own
+// worker"). A signal ends the main thread's wait: set its kick flag, then wake the address it
+// waits on (in that order; it checks the flag between publishing the address and sleeping).
+const FX_ADDR = 12, FX_KICK = 13, FX_SHM = 14;
+function fxKick(P) {
+  const m = P._main; if (!m || !m.i32) return;
+  Atomics.store(m.i32, FX_KICK, 1);
+  const ad = Atomics.load(m.i32, FX_ADDR) >>> 0;
+  if (ad) { try { Atomics.notify(new Int32Array(P.memory.buffer), ad >> 2); } catch (_) {} }
+}
+function fxShm(P) { for (const c of P._fxCtls || []) Atomics.store(c, FX_SHM, 1); }   // SysV shm attached: futexes through the kernel
 function parkGo(ctl, state, args) {
   const c32 = new Int32Array(ctl), c64 = new BigInt64Array(ctl), b = KCTL.ARGS >> 3;
   for (let k = 0; k < args.length; k++) c64[b + k] = BigInt(Math.trunc(args[k] || 0));
@@ -6352,6 +6363,7 @@ function postSignal(P, sig) {
   if ((!h || !h.ptr) && SIG_DFL_IGNORE.has(sig)) return;       // default-ignore
   P.sig.pending.add(sig);
   const w = P.sig.waiters; P.sig.waiters = []; for (const f of w) f('sig');
+  fxKick(P);
   // A signal whose action is to kill (SIGKILL, or a default-terminate one with no handler)
   // is otherwise only acted on at the target's next syscall. A process spinning in pure
   // computation (node's `for(;;){}`, a JS-heavy test) never makes one, so `timeout`'s
@@ -8352,7 +8364,7 @@ class Process {
         try { base = S.memory.grow(Math.ceil(seg.size / PAGE)) * PAGE; } catch (e) { noteMemCeil(); return err(E.NOMEM); }
         S.refresh();
         S.wbytes(base, seg.buf);
-        S.shmAt.set(base, { seg, shadow: seg.buf.slice() });
+        S.shmAt.set(base, { seg, shadow: seg.buf.slice() }); fxShm(S);
         return BigInt(base); }
       case 'shmdt': { const base = a[0] >>> 0; const at = S.shmAt.get(base); if (!at) return err(E.INVAL);
         S.syncShmOne(base, at); S.shmAt.delete(base); return 0n; }
@@ -9840,7 +9852,7 @@ class Process {
     this._bulk = bulk;
     const pre = !!(recw && recw.ctl && recw.names === plan.names);   // reset ahead by preReincarnate
     const ctl = spare ? spare.ctl : pre ? recw.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw12');
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw13');
     this.procWorker = w;
     // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
     // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
@@ -9870,7 +9882,7 @@ class Process {
     w.onerror = (ev) => {
                           post(`[host] process worker for pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           if (st.exit === null) st.exit = 139; Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
-    if (!spare && !recw) w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory, nodeLib: NODE_STUB_RE.test(this.modKey) ? nodeLibShared : undefined });
+    if (!spare && !recw) w.postMessage({ t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory, nodeLib: NODE_STUB_RE.test(this.modKey) ? nodeLibShared : undefined });
     const r = await ready;
     return { w, ctl, st, r, recw };
   }
@@ -10058,7 +10070,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw12');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw13');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
@@ -10080,7 +10092,7 @@ class Process {
     // thread's start function can live in one -- Tcl's notifier thread, started from inside
     // _tkinter.so -- and a new instance of the main module alone has no such table slot: the
     // thread never ran and its creator waited for it forever (tkinter's first update()).
-    w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk: this._bulk, memory: this.memory, dl: this.dlState || undefined, nodeLib: isNode ? nodeLibShared : undefined });
+    w.postMessage({ t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk: this._bulk, memory: this.memory, dl: this.dlState || undefined, nodeLib: isNode ? nodeLibShared : undefined });
     ready.then((r) => {
       if (!r.ok) { post(`[host] thread ${tid} of pid ${this.pid} failed to start: ${r.error}\n`, 2); return; }
       w._ph = 'run'; w.postMessage({ t: 'run', mode: 'thread', entry, tid, startArg: Number(startArg) });
@@ -10148,12 +10160,15 @@ class Process {
     const rec = { P: this, f64: new Float64Array(ctl) };
     cpuLive.add(rec);
     try { return await this._serveLoop(w, ctl, plan, bulk, st, isMain, tid); }
-    finally { cpuLive.delete(rec); const c = cpuOfRec(rec); this.cpuMs = (this.cpuMs || 0) + c; cpuDoneMs += c; }
+    finally { cpuLive.delete(rec); const c = cpuOfRec(rec); this.cpuMs = (this.cpuMs || 0) + c; cpuDoneMs += c;
+      if (this._fxCtls) for (const x of this._fxCtls) if (x.buffer === ctl) this._fxCtls.delete(x); }
   }
   async _serveLoop(w, ctl, plan, bulk, st, isMain, tid) {
     const { names, parms, handlers } = plan;
     const I64 = 0x7e;
     const i32 = new Int32Array(ctl), i64 = new BigInt64Array(ctl);
+    Atomics.store(i32, FX_ADDR, 0); Atomics.store(i32, FX_KICK, 0); Atomics.store(i32, FX_SHM, this.shmAt.size ? 1 : 0);
+    (this._fxCtls || (this._fxCtls = new Set())).add(i32);
     const reply = (v) => { i64[KCTL.RET >> 3] = v; Atomics.store(i32, 0, KCTL.REPLY); Atomics.notify(i32, 0); };
     if (isMain) this._main = { w, i32, st };   // so a thread's exit_group can end the process (groupExit)
     // Resolved by groupExit: every serve loop of this process (main and threads) races its
