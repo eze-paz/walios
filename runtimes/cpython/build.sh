@@ -52,6 +52,9 @@ fi
 L=$R/$P/bin
 SYSROOT=$R/sysroot
 WFLAGS="$TF --sysroot=$SYSROOT -nostdlibinc -isystem $SYSROOT/include -D_GNU_SOURCE -O2 -mllvm -wasm-enable-sjlj -fwasm-exceptions -matomics -mbulk-memory -mexception-handling"
+# PY_TAILCALL=1: CPython 3.14's tail-calling interpreter (one function per opcode, musttail between
+# them -> wasm return_call) instead of the one giant eval-loop function. An experiment (py-tail.yml).
+TAILCFG=; [ "${PY_TAILCALL:-0}" = 1 ] && { WFLAGS="$WFLAGS -mtail-call"; TAILCFG=--with-tail-call-interp; }
 
 # ---- sources ----
 [ -d Python-$PY_VER ] || { curl -sSL https://www.python.org/ftp/python/$PY_VER/Python-$PY_VER.tar.xz | tar xJ; }
@@ -152,7 +155,8 @@ PKG_CONFIG_LIBDIR=/nonexistent PKG_CONFIG_PATH= CONFIG_SITE="$HERE/config.site" 
   LIBS="-lc $SYSROOT/lib/libclang_rt.builtins.a" \
   ../Python-$PY_VER/configure --host=wasm32-unknown-linux-musl --build=x86_64-pc-linux-gnu \
     --with-build-python=$R/host-prefix/bin/python3.14 --prefix=/py --disable-shared --without-ensurepip \
-    --with-computed-gotos=no >../cross-cfg.log 2>&1
+    --with-computed-gotos=no $TAILCFG >../cross-cfg.log 2>&1
+[ -z "$TAILCFG" ] || grep -q "define Py_TAIL_CALL_INTERP 1" pyconfig.h || { echo "cpython: tail-call interpreter not enabled" >&2; grep -i tail ../cross-cfg.log >&2; exit 1; }
 grep -q '^MODULE__CTYPES_STATE=yes' Makefile || { echo "cpython: _ctypes not enabled:" >&2; grep -i 'ffi\|ctypes' ../cross-cfg.log >&2; grep '^MODULE__CTYPES' Makefile >&2; exit 1; }
 LF="-Wl,--export-dynamic -Wl,@$R/exports.rsp -Wl,@$R/libc-link.rsp -Wl,--export=__wali_fork_begin -Wl,--wrap=__main_void -Wl,--whole-archive $R/libcxx-prefix/lib/libc++.a $R/libcxx-prefix/lib/libc++abi.a $R/libcxx-prefix/lib/libunwind.a $R/cpp_exc.o $R/wali_dlfcn.o $R/wali_start.o $R/wali_nofork.o $R/wali_spawn.o $R/wali_trampoline.o $R/libc-ldfix.a $R/libz-wali.a -Wl,--no-whole-archive"
 sed -i -e "s/^SOABI=.*/SOABI=\t\tcpython-314-x86_64-linux-gnu/" \
@@ -165,6 +169,7 @@ sed -i "1i MODULE_POSIX_CFLAGS=-D__WALI_LIBC_INTERNAL -Dfork=__wali_nofork -Dfor
 make -j"$(nproc)" python >../cross-build.log 2>&1
 $L/llvm-strip --strip-debug -o ../python_cxx.wasm python
 echo "built $R/python_cxx.wasm ($(stat -c %s ../python_cxx.wasm) bytes)"
+[ "${PY_ONLY:-0}" = 1 ] && exit 0   # (py-tail.yml: only the interpreter)
 
 # ---- python3-dev: libpython for programs that embed walios Python ----
 # (samba's talloc/tdb/tevent: waf's pyembed check links Py_Initialize against python3-config

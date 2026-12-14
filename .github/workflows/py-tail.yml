@@ -1,0 +1,61 @@
+# CPython for walios built twice with the same toolchain: the current recipe (tail 0) and with
+# 3.14's tail-calling interpreter (tail 1, runtimes/cpython/build.sh PY_TAILCALL). An A/B of the
+# interpreter only; outputs pushed to branch py-tail-out. Publishes nothing.
+name: py-tail
+on:
+  push:
+    branches: [spawn-fast]
+    paths: ['runtimes/cpython/build.sh', '.github/workflows/py-tail.yml']
+permissions: { contents: write }
+concurrency: { group: py-tail, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        tail: ['0', '1']
+    env: { WALI_ABI: ilp32, PY_TAILCALL: '${{ matrix.tail }}', PY_ONLY: '1' }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential cmake ninja-build pkg-config libssl-dev zlib1g-dev libbz2-dev \
+            liblzma-dev libsqlite3-dev libffi-dev libreadline-dev libncurses-dev uuid-dev unzip libxml2 >/dev/null
+      - name: Sysroot (the one runtimes.yml uses for ilp32)
+        run: curl -sSfL --retry 6 -o "$RUNNER_TEMP/sysroot.tar.gz" https://github.com/eze-paz/walios/releases/download/toolchain-2026-12-01-sc/wali32-sysroot.tar.gz
+      - name: libc env reader
+        run: |
+          bash farm/ci/toolchain.sh "$RUNNER_TEMP/tc"
+          bash farm/ci/libc-envpatch.sh "$RUNNER_TEMP/tc" "$RUNNER_TEMP/sysroot.tar.gz"
+      - name: python_cxx.wasm
+        run: bash runtimes/cpython/build.sh "$RUNNER_TEMP/sysroot.tar.gz" "$RUNNER_TEMP/py"
+      - name: Logs on failure
+        if: failure()
+        run: for f in "$RUNNER_TEMP"/py/*.log; do echo "== $f"; tail -n 80 "$f"; done; true
+      - name: Collect
+        if: always()
+        run: |
+          mkdir -p dist
+          cp "$RUNNER_TEMP/py/python_cxx.wasm" "dist/python-tail${{ matrix.tail }}.wasm" || true
+          for f in "$RUNNER_TEMP"/py/*.log; do [ -f "$f" ] && tail -n 60 "$f" > "dist/tail${{ matrix.tail }}-$(basename "$f").txt"; done; true
+          grep -i "tail" "$RUNNER_TEMP/py/cross-py/pyconfig.h" > "dist/tail${{ matrix.tail }}-pyconfig.txt" || true
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'py-tail${{ matrix.tail }}', path: dist/*, retention-days: 7 }
+  out:
+    needs: build
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out }
+      - name: Push outputs to py-tail-out
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cd out && git init -q -b py-tail-out && git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -q -m "python tail-call A/B outputs, run ${{ github.run_id }} from ${GITHUB_SHA::7}"
+          git push -f -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" py-tail-out
