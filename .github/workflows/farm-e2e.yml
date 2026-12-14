@@ -81,7 +81,7 @@ jobs:
             done
           done
           source "$TC/env.sh"
-          bash tests/farm/libtest.sh index.json "$RUNNER_TEMP/ov" build/farm/catalog.txt libtests | tail -200
+          bash tests/farm/libtest.sh index.json "$RUNNER_TEMP/ov" package-index.json libtests | tail -200
           rm -rf "$RUNNER_TEMP/ov"
       - uses: actions/upload-artifact@v4
         with: { name: libtests, path: 'libtests/*', if-no-files-found: ignore, retention-days: 14 }
@@ -132,7 +132,7 @@ jobs:
         run: |
           N=$(node -e "console.log(JSON.parse(process.env.REQ).shards || 8)")
           ONLY=$(node -e "console.log(JSON.parse(process.env.REQ).only || '')")
-          node tests/farm/run.mjs --farm dl/farm --rt dl/rt --kernel dl/kernel --catalog build/farm/catalog.txt ${ONLY:+--only "$ONLY"} \
+          node tests/farm/run.mjs --farm dl/farm --rt dl/rt --kernel dl/kernel --catalog package-index.json ${ONLY:+--only "$ONLY"} \
             --shard ${{ matrix.shard }}/$N --out e2e-${{ matrix.shard }}.json \
             --fetch "https://github.com/${{ github.repository }}/releases/download/$(node -e "console.log(JSON.parse(process.env.REQ).tag)")"
       - uses: actions/upload-artifact@v4
@@ -155,7 +155,7 @@ jobs:
         run: |
           TAG=$(node -e "console.log(JSON.parse(process.env.REQ).tag)")
           curl -fsSL --retry 5 --retry-delay 5 -o index.json "https://github.com/${{ github.repository }}/releases/download/$TAG/index.json"
-          node tests/farm/merge.mjs res index.json build/farm/catalog.txt e2e.json | tee summary.txt
+          node tests/farm/merge.mjs res index.json package-index.json e2e.json | tee summary.txt
           { echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           # (the upload is one API call; when the hour's API quota is spent, retry for up to 10 min)
           for t in $(seq 1 20); do gh release upload "$TAG" --clobber e2e.json && break; sleep 30; done

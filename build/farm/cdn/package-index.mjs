@@ -4,6 +4,11 @@
 //                                                          mirror in settings.json); CI uses it
 //   node build/farm/cdn/package-index.mjs --check                 the index is well formed (every file has a
 //                                                          sha256, a size and a link on every mirror)
+//   node build/farm/cdn/package-index.mjs --catalog               print the catalog, one name per line
+//
+// The index is the one list of walios packages: `catalog` names every package walios aims to build
+// (the farm's targets, added by hand), `packages` holds the built ones. No script removes a catalog
+// name: writeIndex refuses to write a shorter catalog.
 //
 // Imported by the scripts that publish files (publish.mjs, dropbox-mirror.mjs) and by
 // tests/checks/check-pkg-server.mjs. The file is written with one entry per line, sorted, so a diff
@@ -42,12 +47,16 @@ export function readIndex() { return JSON.parse(fs.readFileSync(INDEX_PATH, 'utf
 
 // One entry per line, keys sorted, top-level fields in a fixed order.
 export function writeIndex(idx) {
+  let old = null; try { old = readIndex(); } catch {}
+  const lost = ((old && old.catalog) || []).filter((n) => !(idx.catalog || []).includes(n));
+  if (lost.length) throw new Error(`refusing to write package-index.json: the catalog would lose ${lost.length} name(s): ${lost.slice(0, 5).join(' ')}`);
   const line = (k, v) => '  ' + JSON.stringify(k) + ': ' + JSON.stringify(v);
   const block = (o) => '{\n' + Object.keys(o).sort().map((k) => line(k, o[k])).join(',\n') + '\n }';
-  const order = ['about', 'farm', 'files', 'packages', 'onPath', 'desktop'];
+  const list = (a) => '[\n' + a.map((n) => '  ' + JSON.stringify(n)).join(',\n') + '\n ]';
+  const order = ['about', 'farm', 'files', 'packages', 'catalog', 'prebuilt', 'onPath', 'desktop'];
   const keys = order.filter((k) => k in idx).concat(Object.keys(idx).filter((k) => !order.includes(k)));
   const out = '{\n' + keys.map((k) => ' ' + JSON.stringify(k) + ': ' +
-    (k === 'files' || k === 'packages' ? block(idx[k]) : JSON.stringify(idx[k]))).join(',\n') + '\n}\n';
+    (k === 'files' || k === 'packages' || k === 'prebuilt' ? block(idx[k]) : k === 'catalog' ? list(idx[k]) : JSON.stringify(idx[k]))).join(',\n') + '\n}\n';
   JSON.parse(out);
   fs.writeFileSync(INDEX_PATH, out);
 }
@@ -68,6 +77,16 @@ export function problems(idx, mirrors) {
   }
   const has = (k) => !!(idx.files || {})[k];
   for (const [n, p] of Object.entries(idx.packages || {})) if (p.file && !has(p.file)) bad.push(`package ${n}: file ${p.file} is not in files`);
+  const cat = idx.catalog;
+  if (!Array.isArray(cat) || !cat.length) bad.push('catalog: missing (the list of every package walios aims to build)');
+  else {
+    if (new Set(cat).size !== cat.length) bad.push('catalog: a name is listed twice');
+    for (const n of cat) if (!/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(n)) bad.push(`catalog: bad name ${JSON.stringify(n)}`);
+  }
+  for (const [n, p] of Object.entries(idx.prebuilt || {})) {
+    if (!has(p.file)) bad.push(`prebuilt ${n}: file ${p.file} is not in files`);
+    if (cat && !cat.includes(n)) bad.push(`prebuilt ${n}: not in the catalog`);
+  }
   const d = idx.desktop || {};
   for (const [n, k] of Object.entries(d.programs || {})) if (!has(k)) bad.push(`desktop program ${n}: ${k} is not in files`);
   for (const t of d.tars || []) if (!has(t.file)) bad.push(`desktop tar ${t.name}: ${t.file} is not in files`);
@@ -81,9 +100,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const f = idx.files[String(a).replace(/\?.*$/, '')];
     if (!f) { console.error(`${a}: not in package-index.json`); process.exit(1); }
     console.log(f[b || mirrors[0]]);
+  } else if (cmd === '--catalog') {
+    console.log(idx.catalog.join('\n'));
   } else if (cmd === '--check') {
     const bad = problems(idx, mirrors);
     if (bad.length) { console.error(bad.join('\n')); process.exit(1); }
-    console.log(`package-index.json: ${Object.keys(idx.files).length} files, ${Object.keys(idx.packages).length} packages, on ${mirrors.join(' + ')}`);
-  } else { console.error('usage: node build/farm/cdn/package-index.mjs --url <file> [mirror] | --check'); process.exit(2); }
+    console.log(`package-index.json: ${Object.keys(idx.files).length} files, ${Object.keys(idx.packages).length} packages, ${idx.catalog.filter((n) => idx.packages[n]).length} of the catalog's ${idx.catalog.length} built, on ${mirrors.join(' + ')}`);
+  } else { console.error('usage: node build/farm/cdn/package-index.mjs --url <file> [mirror] | --check | --catalog'); process.exit(2); }
 }

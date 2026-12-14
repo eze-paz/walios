@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Plan a farm run: package set -> dependency waves -> GitHub Actions matrix chunks.
 //   PKGS="a b c"   explicit seeds, or
-//   SAMPLE=50      a deterministic sample of build/farm/catalog.txt (SEED=1), or
+//   SAMPLE=50      a deterministic sample of the catalog in package-index.json (SEED=1), or
 //   ALL=1          the whole catalog
 //   MAX=400        cap on seeds + dependency closure
 //   WAVES=8        dependency waves (deeper chains collapse into the last one)
@@ -22,7 +22,7 @@ const clean = (d) => d.replace(/[<>=~].*$/, '').replace(/-dev$/, '');
 const skip = (d) => !d || d.includes(':') || d.startsWith('!') || d.startsWith('$') || DENY.has(d) ||
   /-doc$|-lang$|-openrc$|-static$|-bash-completion$/.test(d);
 
-const catalog = fs.readFileSync(path.join(__dirname, 'catalog.txt'), 'utf8').split('\n').map(s => s.trim()).filter(Boolean);
+const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package-index.json'), 'utf8')).catalog;
 const MAX = +(process.env.MAX || 400), NW = +(process.env.WAVES || 8), CHUNK = +(process.env.CHUNK || 8);
 let seeds;
 if (process.env.PKGS) seeds = process.env.PKGS.split(/[\s,]+/).filter(Boolean);

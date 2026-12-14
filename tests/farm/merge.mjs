@@ -1,11 +1,11 @@
-// merge.mjs <shard results dir> <index.json> <catalog.txt> <out e2e.json>: one result file for a
-// farm release, and the counts against the catalog: built (the farm's pass) and works (passed in
+// merge.mjs <shard results dir> <index.json> <package-index.json> <out e2e.json>: one result file for a
+// farm release, and the counts against the catalog (package-index.json's catalog): built (the farm's pass) and works (passed in
 // every engine the e2e ran). Libraries run as their libtest program (libtest.sh); any without a result are counted apart.
 import fs from 'node:fs';
 import path from 'node:path';
 const [dir, indexFile, catalogFile, out] = process.argv.slice(2);
 const index = JSON.parse(fs.readFileSync(indexFile, 'utf8'));
-const catalog = fs.readFileSync(catalogFile, 'utf8').split(/\s+/).filter(Boolean);
+const catalog = JSON.parse(fs.readFileSync(catalogFile, 'utf8')).catalog;
 const results = {}; let engines = []; let leakRetries = 0;
 for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.json'))) {
   const j = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));

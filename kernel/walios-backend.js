@@ -574,17 +574,27 @@
     // ---- Package index, for EVERY walios host --------------------------------
     // A runnable package can come from three places:
     //   package-index.json onPath   tools on PATH at boot (files pkgcache/<name>.wasm, e.g. git)
-    //   aports-catalog.json         the Alpine catalog; tier 'wasm' entries name a wasm file,
-    //                               the rest can only be BUILT (terminal.html's build button)
+    //   package-index.json catalog  every package walios aims to build; a `prebuilt` entry names a
+    //                               hand-built wasm file, the rest are farm builds or can only be
+    //                               BUILT (terminal.html's build button)
     //   package-index.json packages the build farm's packages
     // One loader for every host; `apk add` below asks through the frame channel. Nothing
     // is fetched until a binary is first exec'd.
     // `builtin` names (the host's own manifest) always win a name clash.
+    // The catalog as rows { name, tier, wasm, desc }: tier 'wasm' = a hand-built program (the
+    // index's `prebuilt`: wasm names its file), anything else has no hand-built file. null without
+    // an index. terminal.html's package panel lists these rows.
+    catalogRows(idx) {
+      if (!idx || !Array.isArray(idx.catalog)) return null;
+      const pre = idx.prebuilt || {};
+      return idx.catalog.map((name) => pre[name] ? { name, tier: 'wasm', wasm: pre[name].file, desc: pre[name].desc || '' }
+                                                 : { name, tier: 'vm-only', wasm: null, desc: '' });
+    },
     async pkgIndex(base, builtin) {
       base = base || DEFAULT_BASE;
       builtin = builtin || {};
-      const get = async (u) => { try { const r = await fetch(base + u); return r.ok ? await r.json() : null; } catch (_) { return null; } };
-      const [idx, cat] = await Promise.all([this.packageIndex(base).catch(() => null), get('aports-catalog.json')]);
+      const idx = await this.packageIndex(base).catch(() => null);
+      const cat = this.catalogRows(idx);
       const files = (idx && idx.files) || {};
       const cache = idx && { packages: idx.onPath || [] }, farm = idx && { packages: idx.packages || {} };
       const pk = {};                                         // name -> { url, tars, ver, kind, size, desc, src }

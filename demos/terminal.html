@@ -472,7 +472,7 @@ function addPkg(p, row, b) {
 function openPkgs() {
   pkgpanel.classList.add('open'); pkgsearch.focus();
   if (CAT) return;
-  fetch('../kernel/aports-catalog.json').then(r => r.json()).then(c => { CAT = c;
+  WB.packageIndex('../kernel/').then(idx => { const c = WB.catalogRows(idx); if (!c) throw new Error('no package index'); CAT = c;
     document.querySelector('#pkghead .sub').textContent = `${c.filter(p => p.tier === 'wasm').length} runnable of ${c.length}`;
     renderPkgs(''); }).catch(e => { pkglist.innerHTML = '<div style="padding:14px;color:#f9b">catalog unavailable: ' + e + '</div>'; });
 }

@@ -2,7 +2,7 @@
 # Library cases for the farm e2e: a program that links ALL of a library, run later in the real
 # walios kernel (run.mjs, both engines).
 #
-#   source $TC/env.sh; tests/farm/libtest.sh <index.json> <overlays.tar.gz> <catalog.txt> <out dir>
+#   source $TC/env.sh; tests/farm/libtest.sh <index.json> <overlays.tar.gz> <package-index.json> <out dir>
 #
 # For every catalog package the farm built as a library (index kind 'lib'), its own archives (from
 # its overlay in the release's overlays.tar.gz) give the symbols it defines; the test program asks
@@ -26,7 +26,7 @@ echo "libtest: ${#ALL[@]} archives in the merged overlays"
 SYSLIBS=(); for a in libc++.a libc++abi.a libunwind.a libwali-farm.a libc.a; do [ -f "$WALI_SYSROOT/lib/$a" ] && SYSLIBS+=("$WALI_SYSROOT/lib/$a"); done
 LIBS=$(node -e '
   const fs = require("fs"), [idx, cat] = process.argv.slice(1);
-  const P = JSON.parse(fs.readFileSync(idx, "utf8")).packages, C = new Set(fs.readFileSync(cat, "utf8").split(/\s+/));
+  const P = JSON.parse(fs.readFileSync(idx, "utf8")).packages, C = new Set(JSON.parse(fs.readFileSync(cat, "utf8")).catalog);
   console.log(Object.keys(P).filter((k) => P[k].kind === "lib" && C.has(k)).sort().join(" "));' "$IDX" "$CAT")
 printf 'int puts(const char *);\nint main(void) { puts("__libok"); return 0; }\n' > "$W/t.c"
 "$CC" -c "$W/t.c" -o "$W/t.o" || { echo "libtest: cannot compile the test main"; exit 1; }

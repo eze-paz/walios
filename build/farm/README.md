@@ -8,7 +8,7 @@ results as a release. Each run plans and builds once and publishes once.
   token without Actions rights can still start a run.
 - **Inputs:**
   - `pkgs`: a list of packages to build.
-  - `sample`: a random N from `catalog.txt`, used when `pkgs` is empty.
+  - `sample`: a random N from the `catalog` in `package-index.json`, used when `pkgs` is empty.
   - `all`: build the whole catalog.
   - `chunk`: packages per job.
 

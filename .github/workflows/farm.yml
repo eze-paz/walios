@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       pkgs:   { description: 'Packages (space separated); empty = sample/all', required: false, default: '' }
-      sample: { description: 'Random sample size from build/farm/catalog.txt (when pkgs is empty)', required: false, default: '50' }
+      sample: { description: 'Random sample size from the catalog in package-index.json (when pkgs is empty)', required: false, default: '50' }
       all:    { description: 'Build the whole catalog (ignores sample)', type: boolean, default: false }
       max:    { description: 'Cap on packages incl. dependency closure', required: false, default: '400' }
       chunk:  { description: 'Packages per job', required: false, default: '4' }

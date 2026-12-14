@@ -4,7 +4,7 @@
 //
 //   node tests/farm/run.mjs --farm <dir: index.json + its files> --rt <dir: runtimes> \
 //        --kernel <dir: wali-worker.js wali-proc-worker.js opfs-worker.js> \
-//        [--shard i/n] [--only a,b] [--catalog build/farm/catalog.txt] [--out res.json]
+//        [--shard i/n] [--only a,b] [--catalog package-index.json] [--out res.json]
 //
 // --rt holds busybox.wasm python_cxx.wasm python-ext.tar.gz pylib.tar.gz perl.wasm perllib.tar.gz
 // lua.wasm rootfs.tar.gz. A case per package:
@@ -31,7 +31,7 @@ const FARM = path.resolve(arg('farm')), RT = path.resolve(arg('rt')), KERNEL = p
 const [SHARD, NSHARD] = (arg('shard', '0/1')).split('/').map(Number);
 const ENGINES = ['coi'];   // SAB is the only engine; results keep the engine key (merge.mjs, older e2e.json)
 const ONLY = arg('only') ? new Set(arg('only').split(',')) : null;
-const CATALOG = arg('catalog') ? new Set(fs.readFileSync(arg('catalog'), 'utf8').split(/\s+/).filter(Boolean)) : null;
+const CATALOG = arg('catalog') ? new Set(JSON.parse(fs.readFileSync(arg('catalog'), 'utf8')).catalog) : null;
 const OUT = arg('out', 'e2e-results.json');
 // busybox.links in --rt (the runtime release ships it): applet names a bare command resolves to
 const LINKS = fs.existsSync(path.join(RT, 'busybox.links')) ? fs.readFileSync(path.join(RT, 'busybox.links'), 'utf8').split(/\s+/).filter((l) => l.startsWith('/')) : [];

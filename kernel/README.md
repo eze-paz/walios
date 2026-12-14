@@ -5,7 +5,7 @@ This directory is the walios kernel and everything a page needs to run it:
 - `wali-worker.js`, `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`: the kernel and its bridges
 - `walios-backend.js`, `walios-sitecustomize.py`, `walios-x11.js`: the boot library (run messages,
   CPython and its bundles, the guest->host channel, the X11 display client)
-- `bin/`, `busybox.links`, `aports-catalog.json`
+- `bin/`, `busybox.links`
 
 A host serves the walios repo as it is (this folder, and `settings.json` and `package-index.json`
 next to it) and loads `walios-backend.js` from here. Host-specific values are settings: a host

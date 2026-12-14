@@ -40,6 +40,7 @@ const STEPS = [
   ['python+numpy', `python3 -c "import numpy as np; print('NP', np.__version__, np.arange(10).sum())"`, /NP \d+\.\d+\.\d+ 45/],
   ['node+crypto', `node -e "console.log('NODE', process.version, require('crypto').createHash('sha256').update('x').digest('hex').slice(0,8))"`, /NODE v22\.\S+ 2d711642/],
   ['apk farm pkg', `apk add bash >/dev/null 2>&1; bash -c 'echo BASH \$BASH_VERSION'`, /BASH [45]\./],
+  ['catalog', `echo NOTBUILT \$(grep -c 'build-only\$' /etc/apk/packages.tsv)`, /NOTBUILT [1-9]\d*/],
   ['ssh client', 'ssh -V 2>&1', /OpenSSH_10/],
   ['cc', `printf '#include <stdio.h>\\nint main(){puts("CC ok");}' > /tmp/h.c && cc /tmp/h.c -o /tmp/h && /tmp/h`, /^CC ok/m],
 ];

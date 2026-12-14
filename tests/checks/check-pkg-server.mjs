@@ -52,6 +52,10 @@ for (const kind of ['terminal', 'tool', 'repl']) {
 const pk = await B.pkgIndex('/walios/kernel/', man);
 const nFarm = Object.values(pk.pk).filter((e) => e.src === 'farm').length;
 if (nFarm < 100) bad.push(`pkgIndex: only ${nFarm} farm packages (the index did not load?)`);
+// the catalog (package-index.json): every name is installable, built in, or reported as not built yet
+const lostNames = idx.catalog.filter((n) => !pk.pk[n] && !man[n] && pk.buildOnly[n] === undefined);
+if (lostNames.length) bad.push(`pkgIndex: ${lostNames.length} catalog names are unknown to apk (${lostNames.slice(0, 5).join(' ')})`);
+for (const [n, p] of Object.entries(idx.prebuilt)) if (!man[n] && !(pk.pk[n] && pk.pk[n].url === 'pkg:' + p.file)) bad.push(`pkgIndex: prebuilt ${n} does not resolve to ${p.file}`);
 for (const [n, e] of Object.entries(pk.pk)) { chk(e.url, 'package ' + n); chk(e.tar, 'package ' + n); for (const t of e.tars || []) chk(t[0], 'package ' + n); }
 const msg = await B.runMessage({ kind: 'terminal', base: '/walios/kernel/', pkgs: pk });
 for (const t of msg.tars) chk(t[0], 'boot tar');
@@ -71,4 +75,4 @@ for (const f of execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' 
 }
 
 if (bad.length) { console.error('Packages must come from the mirrors, through package-index.json:\n  ' + bad.join('\n  ')); process.exit(1); }
-console.log(`packages: ${Object.keys(idx.files).length} files on ${settings.mirrors.join(' + ')}; boot library ok (${Object.keys(man).length} programs, ${nFarm} farm packages)`);
+console.log(`packages: ${Object.keys(idx.files).length} files on ${settings.mirrors.join(' + ')}; boot library ok (${Object.keys(man).length} programs, ${nFarm} farm packages, ${Object.keys(pk.buildOnly).length} catalog names not built yet)`);
