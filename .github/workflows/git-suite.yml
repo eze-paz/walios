@@ -1,14 +1,14 @@
-# git's whole test suite (1007 scripts, git 2.45.3) in the real walios kernel: headless Chromium,
+# git's whole test suite (the git walios serves: package-index.json packages.git) in the real walios kernel: headless Chromium,
 # the per-process engine, one fresh kernel per script (tests/git/suite.mjs), sharded.
 # Results: a gitsuite-<run> release (results.json, summary.md, failures.log) + the job summary.
 name: git-suite
 on:
   # A commit that changes tests/git/suite-request.json runs this with the inputs in it:
-  #   { "gittests": "gittests-2.45.3-9", "runtimes": "runtimes-wali-...", "shards": 20,
+  #   { "gittests": "gittests-2.56.1-1", "runtimes": "runtimes-wali-...", "shards": 20,
   #     "only": "t0000-basic,...", "timeout": 1800 }
-  # gittests: git (git-asyncfork.wasm), git-core and the suite package; runtimes: busybox + perl.
+  # gittests: the suite package (tests/git/helpers.sh); git itself comes from package-index.json; runtimes: busybox + perl.
   push:
-    branches: [main]
+    branches: [main, 'git/**']   # git/<name>: try a change before main
     paths: ['tests/git/suite-request.json']
   workflow_dispatch:
 
@@ -48,7 +48,7 @@ jobs:
       REQ: ${{ needs.plan.outputs.req }}
     steps:
       - uses: actions/checkout@v4
-        with: { sparse-checkout: "tests/git\ntests/farm" }
+        with: { sparse-checkout: "tests/git\ntests/farm\nkernel\nbuild/farm/cdn" }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Playwright
@@ -63,10 +63,14 @@ jobs:
           REL="https://github.com/${{ github.repository }}/releases/download"
           get() { curl -fsSL --retry 5 --retry-delay 5 -o "rt/$3" "$REL/$1/$2"; }
           mkdir -p rt
-          get "$(T gittests)" git-asyncfork.wasm git.wasm
-          get "$(T gittests)" git-core-2.45.3.tar.gz git-core.tar.gz
-          get "$(T gittests)" git-tests-2.45.3.tar.gz git-tests.tar.gz
-          get "$(T gittests)" git-extras-2.45.3.tar.gz git-extras.tar.gz || echo "(no git-extras in this release)"
+          # the git walios serves (package-index.json packages.git: the farm's package + its git.wasm)
+          P=$(node -p "require('./package-index.json').packages.git.file"); V=$(node -p "require('./package-index.json').packages.git.ver")
+          curl -fsSL --retry 5 --retry-delay 5 -o rt/git.pkg.tar.gz "$(node build/farm/cdn/package-index.mjs --url "$P")"
+          curl -fsSL --retry 5 --retry-delay 5 -o rt/git.wasm "$(node build/farm/cdn/package-index.mjs --url "$(dirname "$P")/git.wasm")"
+          get "$(T gittests)" git-tests-$V.tar.gz git-tests.tar.gz
+          # iconv(1), for the tests that pipe through it: the farm's gnu-libiconv, when built
+          I=$(node -p "(require('./package-index.json').packages['gnu-libiconv'] || {}).file || ''")
+          [ -z "$I" ] || curl -fsSL --retry 5 --retry-delay 5 -o rt/iconv.wasm "$(node build/farm/cdn/package-index.mjs --url "$I")"
           for f in busybox.wasm busybox.links perl.wasm perllib.tar.gz; do get "$(T runtimes)" $f $f; done
           curl -fsSL --retry 5 --retry-delay 5 -o rt/rootfs.tar.gz "$(node build/farm/cdn/package-index.mjs --url rootfs.tar.gz)"
           ls -la rt

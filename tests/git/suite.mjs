@@ -1,15 +1,15 @@
-// git's own test suite (all of t/t[0-9]*.sh, git 2.45.3) in the real walios kernel: headless
+// git's own test suite (all of t/t[0-9]*.sh, of the git walios serves) in the real walios kernel: headless
 // Chromium, the per-process engine (cross-origin isolated, like every host), one fresh kernel per
 // script through tests/farm/harness.html. The run message mirrors what kernel/walios-backend.js
-// builds: rootfs + git-core.tar.gz at /, git on PATH (/bin/git), perl, GIT_EXEC_PATH, $HOME
+// builds: rootfs at /, git on PATH (/bin/git) with its package mounted at /, perl, GIT_EXEC_PATH, $HOME
 // /root on OPFS -- where the trash directories go, as in a host (/root is the workspace).
 //
 //   node tests/git/suite.mjs --rt <dir> --kernel <dir> [--shard i/n] [--only t0000-basic,...]
 //        [--timeout 1800] [--out res.json]
 //
-// --rt: busybox.wasm busybox.links perl.wasm perllib.tar.gz rootfs.tar.gz git.wasm
-//       git-core.tar.gz git-tests.tar.gz (gittests-* release: git-asyncfork.wasm,
-//       git-core-2.45.3.tar.gz, git-tests-2.45.3.tar.gz under those names)
+// --rt: busybox.wasm busybox.links perl.wasm perllib.tar.gz rootfs.tar.gz git.wasm git.pkg.tar.gz
+//       (the farm's git: package-index.json packages.git) git-tests.tar.gz (gittests-* release,
+//       tests/git/helpers.sh) [iconv.wasm: the farm's gnu-libiconv, for the tests that pipe through iconv]
 // Per script: TAP counts, failing test names, a known-breakage count ("# TODO"), and for a script
 // with failures the tail of its --verbose-log -x log (what each failing test ran and printed).
 import http from 'node:http';
@@ -60,8 +60,7 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(file).pipe(res);
 });
 
-// scalar, git-shell, git-http-backend, git-daemon (the boot library mounts them when git first runs)
-const HAS_EXTRAS = fs.existsSync(path.join(RT, 'git-extras.tar.gz'));
+const HAS_ICONV = fs.existsSync(path.join(RT, 'iconv.wasm'));
 const LINKS = fs.readFileSync(path.join(RT, 'busybox.links'), 'utf8').split(/\s+/).filter((l) => l.startsWith('/'));
 const ENV = { HOME: '/root', TERM: 'dumb', PATH: '/usr/local/bin:/bin:/usr/bin', HOSTNAME: 'walios', LC_ALL: 'C.UTF-8', NO_COLOR: '1',
   GIT_EXEC_PATH: '/usr/libexec/git-core',
@@ -90,8 +89,10 @@ const BLOB_TEXT = {
 };
 const runMsg = (name) => ({
   t: 'run', wasm: '/rt/busybox.wasm',
-  manifest: { busybox: '/rt/busybox.wasm', sh: '/rt/busybox.wasm', hush: '/rt/busybox.wasm', perl: '/rt/perl.wasm', git: '/rt/git.wasm' },
-  tars: [['/rt/rootfs.tar.gz', '/'], ['/rt/git-core.tar.gz', '/'], ...(HAS_EXTRAS ? [['/rt/git-extras.tar.gz', '/']] : []), ['/rt/git-tests.tar.gz', '/tmp/gt']],
+  manifest: { busybox: '/rt/busybox.wasm', sh: '/rt/busybox.wasm', hush: '/rt/busybox.wasm', perl: '/rt/perl.wasm', git: '/rt/git.wasm', ...(HAS_ICONV ? { iconv: '/rt/iconv.wasm' } : {}) },
+  // the git package (git-remote-http, the scripted commands in /usr/libexec/git-core...) at /, as
+  // kernel/walios-backend.js mounts it on git's first run
+  tars: [['/rt/rootfs.tar.gz', '/'], ['/rt/git.pkg.tar.gz', '/'], ['/rt/git-tests.tar.gz', '/tmp/gt']],
   lazyTars: { '/rt/perl.wasm': [['/rt/perllib.tar.gz', '/usr/lib/perl5']] },
   blobText: BLOB_TEXT, opfs: '/root', env: ENV, cwd: '/root', argv: ['busybox', 'sh', '-c', cmdFor(name)], appletLinks: LINKS,
 });
