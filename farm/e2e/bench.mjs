@@ -20,7 +20,7 @@ const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : d; };
 const args = (k) => argv.flatMap((a, i) => (a === '--' + k ? [argv[i + 1]] : []));
 const RT = path.resolve(arg('rt', 'dl/rt')), ROUNDS = +arg('rounds', '5'), OUT = arg('out', 'bench.json');
-const ONLY = new Set((arg('only', 'shell,py') || '').split(',').filter(Boolean));
+const ONLY = new Set((arg('only', 'shell,py,node') || '').split(',').filter(Boolean));
 const CONFIGS = args('config').map((s) => {
   const m = /^([\w.-]+)=([^@]+)(?:@(.+))?$/.exec(s); if (!m) throw new Error('--config name=<kernel dir>[@<python wasm>]: ' + s);
   return { name: m[1], kernel: path.resolve(m[2]), py: m[3] ? path.resolve(m[3]) : path.join(RT, 'python_cxx.wasm') };
@@ -98,9 +98,30 @@ for n, f in [("loop", loop), ("fib", fib), ("strs", strs), ("dicts", dicts), ("s
 EOF
 `;
 
+// node: the kernel dir's walios-node-poc/ (node runs on the page's own V8, see node-proc-worker.js)
+const NODE = String.raw`
+T() { cut -d' ' -f1 /proc/uptime; }
+t() { name=$1 n=$2; shift 2; a=$(T); i=0; while [ $i -lt $n ]; do "$@"; i=$((i+1)); done; b=$(T); echo "B $name $(echo "$a $b $n" | awk '{printf "%.3f", ($2-$1)*1000/$3}')" >&2; }
+cd /tmp
+node -e 1
+t node_start 8 node -e 1
+t node_require 4 node -e 'require("http"); require("crypto"); require("stream"); require("child_process")'
+node -e '
+const fs = require("fs"); fs.writeFileSync("/tmp/nf", "x");
+function m(name, n, f) { for (let i = 0; i < 50; i++) f(i); const t = process.hrtime.bigint(); for (let i = 0; i < n; i++) f(i); console.log("B node_" + name + "_us", (Number(process.hrtime.bigint() - t) / n / 1000).toFixed(3)); }
+m("stat", 3000, () => fs.statSync("/tmp/nf"));
+m("openclose", 2000, () => fs.closeSync(fs.openSync("/tmp/nf", "r")));
+const fd = fs.openSync("/tmp/nf", "r+"); const b = Buffer.from("x");
+m("write", 3000, () => fs.writeSync(fd, b, 0, 1, 0));
+m("readfile", 1000, () => fs.readFileSync("/tmp/nf"));
+m("readdir", 500, () => fs.readdirSync("/etc"));
+let t = Date.now(), s = 0; for (let i = 0; i < 3e7; i++) s += i; console.log("B node_loop", Date.now() - t);
+'
+`;
+
 const runMsg = (c, script) => ({
   t: 'run', wasm: '/rt/busybox.wasm',
-  manifest: { busybox: '/rt/busybox.wasm', sh: '/rt/busybox.wasm', hush: '/rt/busybox.wasm', python3: `/py/${c.name}.wasm`, python: `/py/${c.name}.wasm` },
+  manifest: { busybox: '/rt/busybox.wasm', sh: '/rt/busybox.wasm', hush: '/rt/busybox.wasm', python3: `/py/${c.name}.wasm`, python: `/py/${c.name}.wasm`, node: `/k/${c.name}/walios-node-poc/node-stub.wasm` },
   tars: [['/rt/rootfs.tar.gz', '/']],
   lazyTars: { [`/py/${c.name}.wasm`]: [['/rt/pylib.tar.gz', '/py']] },
   env: { HOME: '/root', PATH: '/bin:/usr/bin', TERM: 'dumb', LC_ALL: 'C.UTF-8', PYTHONHOME: '/py', PYTHONPATH: '/py/Lib', PYTHONDONTWRITEBYTECODE: '1' },
@@ -115,7 +136,7 @@ const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ headless: true, ...(process.env.BROWSER_EXE ? { executablePath: process.env.BROWSER_EXE } : {}) });
 
 const res = {};   // config -> name -> [ms...]
-const scripts = [...(ONLY.has('shell') ? [['shell', SHELL]] : []), ...(ONLY.has('py') ? [['py', PY]] : [])];
+const scripts = [...(ONLY.has('shell') ? [['shell', SHELL]] : []), ...(ONLY.has('py') ? [['py', PY]] : []), ...(ONLY.has('node') ? [['node', NODE]] : [])];
 for (let r = 0; r < ROUNDS; r++) {
   // alternate the order each round, so neither configuration always runs first
   const order = r % 2 ? [...CONFIGS].reverse() : CONFIGS;

@@ -3770,7 +3770,13 @@ const modSharedMem = new Map(); // key -> {initial, maximum} for a shared env.me
 // env.memory, purely so _workerPlan() can derive names/sigs/memory the way it does
 // for any guest; the node worker never instantiates it. See walios-node-poc/.
 const NODE_STUB_RE = /node-stub\.wasm/;
-const NODE_WORKER_URL = new URL('walios-node-poc/node-proc-worker.js', self.location.href).href;   // site build: next to this worker
+const NODE_WORKER_URL = new URL('walios-node-poc/node-proc-worker.js?v=nl1', self.location.href).href;
+// node's lib/ (4.3 MB of sources): the first node worker fetches, inflates and parses
+// node-lib.json.gz and hands it back as one SharedArrayBuffer of UTF-8 sources + an index
+// ({t:'node-lib'}); every later node worker gets that in 'init' and decodes only the modules it
+// requires. Each node start fetched + parsed the whole bundle itself: 170-430 ms (2026-12-14).
+let nodeLibShared = null;
+const nodeLibTake = (m) => { if (!nodeLibShared && m.sab instanceof SharedArrayBuffer && Array.isArray(m.index)) nodeLibShared = { sab: m.sab, index: m.index }; };   // site build: next to this worker
 const modSigs = new Map();      // key -> Map('module.name' -> {params, results, retI64}) for the process-worker proxy
 
 // A wasm binary's ABI from its `wali.abi` custom section ("ilp32": walios ILP32, 32-bit long;
@@ -9790,13 +9796,14 @@ class Process {
       if (m.t === 'warn') { post('[host] ' + m.s + '\n', 2); return; }
       if (m.t === 'trap') { st.trap = true; post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
       if (m.t === 'node-thread') { this.nodeThreadRoute(m, this.pid); return; }
+      if (m.t === 'node-lib') { nodeLibTake(m); return; }
       if (m.t === 'exit') { st.exit = m.code; st.dl = m.dl; st.exitSelf = true; if (st.onExit) st.onExit(); }   // the guest itself said it is done: its worker is idle
     };
     if (NODE_STUB_RE.test(this.modKey)) this._nodeMain = w;
     w.onerror = (ev) => {
                           post(`[host] process worker for pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           if (st.exit === null) st.exit = 139; Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
-    if (!spare && !recw) w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory });
+    if (!spare && !recw) w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory, nodeLib: NODE_STUB_RE.test(this.modKey) ? nodeLibShared : undefined });
     const r = await ready;
     return { w, ctl, st, r, recw };
   }
@@ -9997,6 +10004,7 @@ class Process {
         else if (m.t === 'dl-state') this.dlState = m;
         else if (m.t === 'trap') post(`[host] thread ${tid} of pid ${this.pid}: ${m.error}\n`, 2);
         else if (m.t === 'node-thread') this.nodeThreadRoute(m, tid)
+        else if (m.t === 'node-lib') nodeLibTake(m)
         else if (m.t === 'exit') { w._gotExit = true; if (w._exitSeen) w._exitSeen(); } };
     });
     w.onerror = (ev) => { post(`[host] thread ${tid} of pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
@@ -10005,7 +10013,7 @@ class Process {
     // thread's start function can live in one -- Tcl's notifier thread, started from inside
     // _tkinter.so -- and a new instance of the main module alone has no such table slot: the
     // thread never ran and its creator waited for it forever (tkinter's first update()).
-    w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk: this._bulk, memory: this.memory, dl: this.dlState || undefined });
+    w.postMessage({ t: 'init', mod, ctl, names: plan.names, sigs: plan.sigv, bulk: this._bulk, memory: this.memory, dl: this.dlState || undefined, nodeLib: isNode ? nodeLibShared : undefined });
     ready.then((r) => {
       if (!r.ok) { post(`[host] thread ${tid} of pid ${this.pid} failed to start: ${r.error}\n`, 2); return; }
       w._ph = 'run'; w.postMessage({ t: 'run', mode: 'thread', entry, tid, startArg: Number(startArg) });

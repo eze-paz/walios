@@ -37,7 +37,8 @@ jobs:
           BASE="${{ github.event.inputs.base || 'main' }}"
           mkdir -p dl/rt dl/kbase dl/py
           git fetch -q origin "$BASE" bb-spawn-out py-tail-out || true
-          for f in wali-worker.js wali-proc-worker.js opfs-worker.js; do git show "origin/$BASE:kernel/$f" > dl/kbase/$f 2>/dev/null || git show "$BASE:kernel/$f" > dl/kbase/$f; done
+          # the base ref's whole kernel dir (its walios-node-poc/ too)
+          REF=$(git rev-parse -q --verify "origin/$BASE" || git rev-parse "$BASE"); git archive "$REF" kernel | tar -x -C dl && rm -rf dl/kbase && mv dl/kernel dl/kbase
           git show origin/bb-spawn-out:busybox-nofork1/busybox.wasm > dl/rt/busybox.wasm
           git show origin/bb-spawn-out:busybox-nofork1/busybox.links > dl/rt/busybox.links
           cp browser/rootfs.tar.gz dl/rt/

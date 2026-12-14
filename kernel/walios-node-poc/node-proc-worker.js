@@ -147,6 +147,26 @@ for (const [name, impl] of [
   }
 }
 
+// lib/ as the kernel keeps it for every node process: one SAB of UTF-8 sources, index [[id, off, len]].
+function shareLib(lib) {
+  const enc = new TextEncoder(), parts = [], index = []; let off = 0;
+  for (const id of Object.keys(lib)) { if (typeof lib[id] !== 'string') continue; const b = enc.encode(lib[id]); parts.push(b); index.push([id, off, b.length]); off += b.length; }
+  const sab = new SharedArrayBuffer(off), u8 = new Uint8Array(sab); let o = 0;
+  for (const b of parts) { u8.set(b, o); o += b.length; }
+  self.postMessage({ t: 'node-lib', sab, index });
+}
+// ...and back: an object with one lazy property per module (enumerable, so Object.keys and `in`
+// see every id). TextDecoder will not read a shared buffer, hence the slice.
+function sharedLib(L) {
+  const u8 = new Uint8Array(L.sab), dec = new TextDecoder(), lib = {};
+  for (const [id, off, len] of L.index) {
+    Object.defineProperty(lib, id, { enumerable: true, configurable: true,
+      get() { const v = dec.decode(u8.slice(off, off + len)); Object.defineProperty(lib, id, { value: v, enumerable: true, writable: true, configurable: true }); return v; },
+      set(v) { Object.defineProperty(lib, id, { value: v, enumerable: true, writable: true, configurable: true }); } });
+  }
+  return lib;
+}
+
 self.onmessage = async (ev) => {
   const m = ev.data;
   if (m.t === 'node-thread') { onLinkMessage(m); return; }
@@ -168,17 +188,24 @@ self.onmessage = async (ev) => {
     // saw no writers, took EOF and exited, readers dropped to 0, and node's first
     // write to fd 1 came back EPIPE + SIGPIPE (exit 141). A wasm guest instantiates
     // synchronously and never opens that window.
+    // The kernel's copy of lib/ (another node process parsed it): no fetch, no parse; each module
+    // is decoded when it is first required (see sharedLib).
+    if (m.nodeLib && m.nodeLib.sab instanceof SharedArrayBuffer) { libPromise = Promise.resolve(sharedLib(m.nodeLib)); self.postMessage({ t: 'ready', ok: true, memory }); return; }
     libPromise = (async () => {
       // The gzipped bundle is what ships (883KB vs 3967KB). DecompressionStream is
       // already a dependency, so inflating it costs nothing we were not paying.
       const gz = await fetch(new PlatformURL('./node-lib.json.gz', self.location.href));
+      let lib;
       if (gz.ok) {
         const stream = gz.body.pipeThrough(new DecompressionStream('gzip'));
-        return JSON.parse(await new Response(stream).text());
+        lib = JSON.parse(await new Response(stream).text());
+      } else {
+        const r = await fetch(new PlatformURL('./node-lib.json', self.location.href));
+        if (!r.ok) throw new Error('node-lib.json ' + r.status + ' (and .gz ' + gz.status + ')');
+        lib = await r.json();
       }
-      const r = await fetch(new PlatformURL('./node-lib.json', self.location.href));
-      if (!r.ok) throw new Error('node-lib.json ' + r.status + ' (and .gz ' + gz.status + ')');
-      return r.json();
+      try { shareLib(lib); } catch (_) {}   // for the next node processes (an old kernel ignores it)
+      return lib;
     })();
     self.postMessage({ t: 'ready', ok: true, memory });
     return;
