@@ -6,10 +6,11 @@
   images: busybox, python_cxx, clang, the Python bundles, ...) is uploaded to the gasn2 Dropbox
   folder of the `walios-pkgs` app, `/walios-pkgs/<tag>/<file>` (the owner sees it as
   `Apps/walios-pkgs/walios-pkgs/`), and served from its public `dl.dropboxusercontent.com` links.
-  `farm/cdn/dropbox-mirror.js` does the upload and writes the index.
-- **Cloudflare is not the server.** The `walios-pkgs` Worker in front of GitHub Releases
-  (`farm/cdn/worker.js`) is only the fallback mirror: the `alt` of an index entry. Never call it
-  the package host or the CDN, and never plan a change around it.
+  `farm/cdn/dropbox-mirror.js` does the upload and writes the index. If Dropbox is unreachable, a
+  download fails: that is accepted.
+- **No Cloudflare, not even as a fallback.** Nothing fetches packages through Cloudflare (the old
+  `walios-pkgs` Worker), no index entry carries an `alt` URL, and no fallback host exists. Never
+  add one back.
 - **Never put packages on the sandpie box.** No binaries in the box's walios checkout, no
   commits made on the box, no "same-origin fallback" copies. The box serves this repo's files as
   they are in `main`, nothing else.
