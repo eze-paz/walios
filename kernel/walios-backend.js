@@ -406,6 +406,9 @@
     //   argv, cwd, pty, cols, rows   as in the run message
     // The busybox root module; BB_VER above names the build. What each build added: this file's git log.
     BUSYBOX: art('busybox.wasm?v=' + BB_VER),
+    // A file's link on the package server (Dropbox), by its name in OS_FILES ('port-kit.tar.gz');
+    // a url or an absolute path comes back unchanged.
+    art,
     // Has this browser's workspace moved into the disk image?
     // Then /root outside the app folder lives there, for every host: the app's kernels and the
     // terminal. Only the app moves a workspace in; a host that finds no image keeps plain OPFS.
