@@ -1,9 +1,9 @@
-# walios farm: scipy without a Fortran compiler (-D_without-fortran: only the deprecated
-# scipy.odr is Fortran-only) and without pythran (its pure Python / Cython fallbacks), BLAS and
-# LAPACK from the farm's static OpenBLAS (C LAPACK), linked into each extension.
+# walios farm: scipy with the farm's Fortran (flang: scipy.odr, ODRPACK, is the only Fortran left)
+# and without pythran (its pure Python / Cython fallbacks), BLAS and LAPACK from the farm's
+# static OpenBLAS (C LAPACK), linked into each extension.
 pkgname=py3-scipy
 pkgver=1.18.1
-pkgrel=1
+pkgrel=2
 pkgdesc="Python library for scientific computing"
 url="https://www.scipy.org/"
 arch="all"
@@ -12,6 +12,7 @@ options="!check"
 depends="py3-numpy"
 makedepends="
 	cython
+	flang-rt
 	openblas-dev
 	py3-gpep517
 	py3-meson-python
@@ -51,7 +52,7 @@ build() {
 	cat "$x" >&2
 	gpep517 build-wheel \
 		--wheel-dir .dist \
-		--config-json '{"setup-args": ["--cross-file='"$tc"'/wali.meson", "--cross-file='"$x"'", "-Dblas=openblas", "-Dlapack=openblas", "-D_without-fortran=true", "-Duse-pythran=false"], "compile-args": ["-k0"]}' \
+		--config-json '{"setup-args": ["--cross-file='"$tc"'/wali.meson", "--cross-file='"$x"'", "-Dblas=openblas", "-Dlapack=openblas", "-Duse-pythran=false"], "compile-args": ["-k0"]}' \
 		--output-fd 3 3>&1 >&2
 }
 
