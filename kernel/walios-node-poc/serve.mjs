@@ -1,5 +1,5 @@
-// Static server for the walios repo root with cross-origin isolation, laid out like
-// sandpie.app: /walios/ is kernel/ (so this folder is /walios/walios-node-poc/, as the
+// Static server for the walios repo root with cross-origin isolation, laid out like a
+// host that serves walios at /walios/: /walios/ is kernel/ (so this folder is /walios/walios-node-poc/, as the
 // kernel's NODE_WORKER_URL expects); /walios-node-poc/ is kept as an alias for the dev pages.
 // SharedArrayBuffer -- and therefore the whole walios kernel -- requires COOP/COEP.
 //   node kernel/walios-node-poc/serve.mjs   ->  http://localhost:8788/walios-node-poc/
@@ -47,7 +47,7 @@ createServer(async (req, res) => {
   // Transparent TCP proxy for the WISP relay. The kernel's wisp-worker defaults to
   // ws://<origin>/wisp, so real sockets only work if this origin answers there.
   // Start the relay with:
-  //   WISP_ENABLED=1 node ../sandpie-server/scripts/wisp-standalone.mjs 6970
+  //   WISP_ENABLED=1 node relay/wisp-standalone.mjs 6970
   if (!req.url.startsWith('/wisp')) { sock.destroy(); return; }
   const up = tcpConnect(WISP_PORT, '127.0.0.1', () => {
     // CRLF built from char codes: this file has been mangled twice by escapes.

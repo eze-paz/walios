@@ -25,7 +25,7 @@ const win = (u) => new URL(u, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/
 
 const server = spawn(process.execPath, [win('./serve.mjs')],
   { env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'pipe'] });
-const wisp = spawn(process.execPath, [win('../../../sandpie-server/scripts/wisp-standalone.mjs'), String(WISP_PORT)],
+const wisp = spawn(process.execPath, [win('../../relay/wisp-standalone.mjs'), String(WISP_PORT)],
   { cwd: win('./'),
     env: { ...process.env, WISP_ENABLED: '1', WISP_ALLOW_HOSTS: '*', WISP_ALLOW_PORTS: '53,80,443',
            WISP_ALLOW_ORIGINS: 'http://localhost:' + PORT }, stdio: ['ignore', 'pipe', 'pipe'] });

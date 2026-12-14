@@ -4,11 +4,11 @@ The honest measure of "full Node": node v22.23.2's `test/parallel`, run inside w
 `tools/test.py` runs it -- from the source root, each file with its `// Flags:` line.
 
     python -I mk-nt.py node-v22.23.2.tar.gz nt.tar.gz <N> [offset]   # evenly spread sample of N tests
-    node drive-nt.mjs <sandpie root> <max seconds>                    # headless Chromium; prints NT| lines
+    node drive-nt.mjs <max seconds>                                   # headless Chromium; prints NT| lines
 
 `mk-nt.py` reads the source tarball directly (nothing extracted to disk: Windows antivirus
-removed an extracted test/ tree). `nt.tar.gz` goes next to `index.html`; `<sandpie root>/walios/`
-must hold the kernel (a copy of the server's /opt/walios/kernel). Result lines:
+removed an extracted test/ tree). `nt.tar.gz` goes next to `index.html`; the page is served from this repo
+(`../serve.mjs`: /walios/ = kernel/, which must hold the kernel's binaries). Result lines:
 `NT|<file>|<exit code>|<seconds>|<flags>|<first error line>`.
 
 Results (spread sample of test/parallel, browser, production kernel):

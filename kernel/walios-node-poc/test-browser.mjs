@@ -39,7 +39,7 @@ process.on('exit', stop);
 
 // The WISP relay: without it the kernel has no egress and `net`/`http` cannot work.
 // serve.mjs proxies /wisp to it. Permissive allow-list because this is a local test.
-const wisp = PROD ? { kill() {}, stdout: { on() {} }, stderr: { on() {} } } : spawn(process.execPath, ['../../sandpie-server/scripts/wisp-standalone.mjs', '6970'], {
+const wisp = PROD ? { kill() {}, stdout: { on() {} }, stderr: { on() {} } } : spawn(process.execPath, ['../../relay/wisp-standalone.mjs', '6970'], {
   cwd: new URL('.', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'),
   env: { ...process.env, WISP_ENABLED: '1', WISP_ALLOW_HOSTS: '*', WISP_ALLOW_PORTS: '53,80,443', WISP_ALLOW_ORIGINS: 'http://localhost:' + PORT },
   stdio: ['ignore', 'pipe', 'pipe'],

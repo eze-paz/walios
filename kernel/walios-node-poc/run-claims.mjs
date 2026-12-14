@@ -1,18 +1,17 @@
-// Drive the REAL walios terminal (same backend as the run_walios tool) and run
-// claims.sh in it. The poc page is not good enough here: it boots a bare kernel
+// Drive the REAL walios terminal (kernel/terminal.html: the same boot library every host
+// runs) and run claims.sh in it. Start the page server and relay first:
+//   WISP_ENABLED=1 WISP_ALLOW_HOSTS='*' node relay/wisp-standalone.mjs 6970
+//   node kernel/walios-node-poc/serve.mjs          (ORIGIN: another server of this repo) The poc page is not good enough here: it boots a bare kernel
 // without the bin set the backend manifest mounts, so every `prog-*` claim would
 // read as missing for the wrong reason.
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
 const require = createRequire(import.meta.url);
 const { execSync } = require('node:child_process');
 const { chromium } = require(execSync('npm root -g').toString().trim() + '/playwright');
 
-const ORIGIN = process.env.ORIGIN || 'https://sandpie.app';
-const tok = readFileSync('.prod-token', 'utf8').trim();
+const ORIGIN = process.env.ORIGIN || 'http://localhost:8788';
 const browser = await chromium.launch({ headless: !process.argv.includes('--headed') });
 const ctx = await browser.newContext();
-await ctx.addCookies([{ name: 'sp_session', value: tok, domain: new URL(ORIGIN).hostname, path: '/', httpOnly: true, secure: true, sameSite: 'Lax' }]);
 const page = await ctx.newPage();
 page.on('pageerror', (e) => console.log('[pageerror] ' + e));
 await page.goto(ORIGIN + '/walios/terminal.html', { waitUntil: 'domcontentloaded' });

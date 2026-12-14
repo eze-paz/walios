@@ -1,12 +1,14 @@
 // Drive node-suite/index.html (node's test suite inside walios) in headless Chromium; print NT| lines.
-// Usage: node drive-nt.mjs <serving-root> <max-seconds>     (SH=<script> picks another runner)
+// Usage: node drive-nt.mjs [max-seconds]     (SH=<script> picks another runner)
+// The page comes from this repo's kernel/walios-node-poc/serve.mjs (/walios/ = kernel/).
 import { spawn, execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const { chromium } = require(execSync('npm root -g').toString().trim() + '/playwright');
-const ROOT = process.argv[2], MAX = Number(process.argv[3] || 280), PORT = 8799;
-const server = spawn(process.execPath, ['--preserve-symlinks', '--preserve-symlinks-main', join(ROOT, 'walios-node-poc', 'serve.mjs')], { env: { ...process.env, PORT: String(PORT) }, stdio: 'ignore' });
+const MAX = Number(process.argv[2] || 280), PORT = 8799;
+const server = spawn(process.execPath, [join(fileURLToPath(new URL('..', import.meta.url)), 'serve.mjs')], { env: { ...process.env, PORT: String(PORT) }, stdio: 'ignore' });
 process.on('exit', () => { try { server.kill(); } catch (_) {} });
 await new Promise((r) => setTimeout(r, 1200));
 const browser = await chromium.launch({ headless: true });

@@ -53,7 +53,7 @@ blobs['/etc/gitconfig'] = enc(`[safe]
 	editor = true
 [user]
 	name = walios
-	email = walios@sandpie.invalid
+	email = walios@walios.invalid
 [init]
 	defaultBranch = main
 	templateDir = /usr/share/git-core/templates

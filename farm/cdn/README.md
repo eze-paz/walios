@@ -5,8 +5,7 @@
 > Worker, is only the fallback: the `alt` URL of each index entry.
 
 Public hosting for the walios OS images and Python package bundles, i.e. every `.wasm`
-and `.tar.gz` that `modules/walios-backend.js` names. Anyone's page can load them, not
-only sandpie.
+and `.tar.gz` that `kernel/walios-backend.js` names. Anyone's page can load them.
 
 - **Storage:** GitHub Releases on `eze-paz/walios`, one release per snapshot (tag
   `pkgs-YYYY-MM-DD`). Free, public and versioned, and it works with `curl`, CI and node
@@ -20,12 +19,12 @@ only sandpie.
 
 ## Publish a snapshot
 
-1. Copy the files off the box, under their plain names.
+1. Gather the files under their plain names (from the Dropbox links in
+   `kernel/farm-index/<tag>.json`, or a farm build's artifacts) into `pkgs/`.
 2. Upload them as a release:
 
 ```bash
 node farm/cdn/publish-release.mjs --list > /tmp/arts.txt
-mkdir pkgs && ssh sandpie "cd /opt/sandpie-server/walios && tar cf - $(tr '\n' ' ' < /tmp/arts.txt)" | tar xf - -C pkgs
 node farm/cdn/publish-release.mjs --tag pkgs-2026-10-31 --src pkgs
 ```
 

@@ -2,24 +2,25 @@
 //
 //   DBX_CRED=<cred.json> node farm/cdn/dropbox-mirror.js <farm index.json url> <out-dir>
 //   cp <out-dir>/index.json kernel/farm-index/<tag>.json     (served as /walios/farm-index/<tag>.json;
-//                                                             then FARM_INDEX in sandpie's
-//                                                             modules/walios-backend.js)
+//                                                             then FARM_INDEX in
+//                                                             kernel/walios-backend.js)
 //
 // Why: the CDN worker (worker.js here) is unreachable from Spanish ISPs while Cloudflare IPs are
-// blocked, and an unreachable index stalled every cold walios boot in sandpie. sandpie now serves
-// the index itself; packages come from public links in the gasn2 Dropbox
+// blocked, and an unreachable index stalled every cold walios boot. The host now serves the
+// index itself (next to the kernel); packages come from public links in the gasn2 Dropbox
 // (/walios-pkgs/<tag>/<file>), with the CDN as the fallback (wali-worker fetchArt, artFallback).
 // Credential: { app_key, refresh_token } of the Dropbox app "walios-pkgs" (scopes files.content.write
-// + sharing.write); a copy is on the sandpie box at /opt/sandpie-server/secrets/dropbox-pkgs.json.
-// Run it where a long job may run (~15 min for a full index, 2 GB): the box caps SSH commands at
-// 5 minutes, so run it from a PC with a copy of the credential.
+// + sharing.write), kept outside this repo; DBX_CRED is required.
+// Run it where a long job may run (~15 min for a full index, 2 GB), e.g. a PC with a copy of the
+// credential.
 // Resumable: <out-dir>/map.json { cdn url: dropbox url } is saved as it goes.
 // Output index: every `file` = the Dropbox url on dl.dropboxusercontent.com (the one Dropbox host
 // that answers CORS) + &v=<sha8> (wali-worker Cache-Stores ?v= urls; Dropbox itself sends
 // max-age=60), `alt` = the CDN url. Downloads are checked against the index's sha256.
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const CRED = process.env.DBX_CRED || '/opt/sandpie-server/secrets/dropbox-pkgs.json';
+const CRED = process.env.DBX_CRED;
+if (!CRED) { console.error('DBX_CRED=<cred.json> is required (the walios-pkgs Dropbox app credential)'); process.exit(2); }
 let tok = null, tokAt = 0;
 
 async function token() {

@@ -84,7 +84,7 @@ const BLOB_TEXT = {
   '/bin/git-upload-pack': '#!/bin/sh\nexec git upload-pack "$@"\n',
   '/bin/git-receive-pack': '#!/bin/sh\nexec git receive-pack "$@"\n',
   '/bin/git-upload-archive': '#!/bin/sh\nexec git upload-archive "$@"\n',
-  '/etc/gitconfig': '[safe]\n\tdirectory = *\n[core]\n\tpager = cat\n\teditor = true\n[user]\n\tname = walios\n\temail = walios@sandpie.invalid\n'
+  '/etc/gitconfig': '[safe]\n\tdirectory = *\n[core]\n\tpager = cat\n\teditor = true\n[user]\n\tname = walios\n\temail = walios@walios.invalid\n'
     + '[init]\n\tdefaultBranch = main\n\ttemplateDir = /usr/share/git-core/templates\n[advice]\n\tdetachedHead = false\n',
   '/usr/share/git-core/templates/.keep': '',
 };

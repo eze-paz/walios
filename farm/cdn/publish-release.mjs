@@ -4,8 +4,8 @@
 //   node farm/cdn/publish-release.mjs --list
 //   node farm/cdn/publish-release.mjs --tag pkgs-2026-10-31 --src <dir> [--repo eze-paz/walios]
 //
-// <dir> holds the files under their plain names (no ?v=), e.g. copied off the box with
-//   scp sandpie:/opt/sandpie-server/walios/{busybox.wasm,...} <dir>
+// <dir> holds the files under their plain names (no ?v=), e.g. downloaded from the Dropbox
+// links in kernel/farm-index/<tag>.json (--list prints the names).
 // Re-running with the same tag uploads only what is missing, so an interrupted upload
 // resumes. A published tag is never changed: rebuild = new tag. The GitHub token comes
 // from `git credential fill` (needs Contents: write on the repo).

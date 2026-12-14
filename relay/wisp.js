@@ -198,8 +198,10 @@ function decodeFrames(buf) {
  *                      ordinary HTTP request and carries the session cookie,
  *                      so the relay inherits SSO instead of needing a second,
  *                      separately-managed shared secret.
+ * @param onOpen        optional `(socket, user) => void`, called once per accepted
+ *                      connection (a host can meter its bytes).
  */
-function attachWisp(server, log = console, verifySession = null) {
+function attachWisp(server, log = console, verifySession = null, onOpen = null) {
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname !== '/wisp') return; // not ours; another handler may take it
@@ -256,6 +258,7 @@ function attachWisp(server, log = console, verifySession = null) {
       'Upgrade: websocket\r\nConnection: Upgrade\r\n' +
       `Sec-WebSocket-Accept: ${acceptKey(key)}\r\n\r\n`);
     socket.setNoDelay(true);
+    if (onOpen) { try { onOpen(socket, user); } catch (_) {} }
 
     const streams = new Map();
     let rx = head && head.length ? Buffer.from(head) : Buffer.alloc(0);
@@ -329,6 +332,7 @@ function attachWisp(server, log = console, verifySession = null) {
         : net.connect({ host: ip, port, servername: host });
       sock.setNoDelay(true);
       entry.sock = sock;
+      if (entry.rxPaused) sock.pause();   // the client asked to pause before the socket existed (0xfa)
       // Anything that arrived while we were resolving. node buffers writes on
       // a socket that has not finished connecting, so this needs no further
       // sequencing.
@@ -460,6 +464,15 @@ function attachWisp(server, log = console, verifySession = null) {
         case 0xf1:
           onPing(stream, payload).catch(() => {});
           break;
+        // 0xfa (walios extension): receive flow control. WISP has none from relay to client,
+        // so a download faster than the guest reads piled up in the browser tab's memory (up to
+        // ~100 MB per stream, measured 2026-12-09). payload[0] 1 = stop reading this stream's
+        // socket, 0 = read again; TCP then holds the sender back. Older relays ignore the frame.
+        case 0xfa: {
+          const e = streams.get(stream);
+          if (e) { e.rxPaused = payload[0] === 1; if (e.sock) { if (e.rxPaused) e.sock.pause(); else e.sock.resume(); } }
+          break;
+        }
         case 0xf6:
           onResolve(stream, payload).catch(() => {});
           break;
