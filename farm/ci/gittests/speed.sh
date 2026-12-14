@@ -73,9 +73,10 @@ build_variant() {
   echo "== variant $name: CFLAGS $opt, wasm-opt $wopt, asyncify $async"
   make "${MAKEVARS[@]}" clean >/dev/null 2>&1 || true
   local t0=$SECONDS
-  local ld="-L$PWD/../zinst/lib -Wl,--export=__stack_pointer -Wl,--export-if-defined=__tls_base"
+  local zp="${ZP:-$PWD/../zinst}"   # ZP: another zlib prefix (zlib-ng, a SIMD build)
+  local ld="-L$zp/lib -Wl,--export=__stack_pointer -Wl,--export-if-defined=__tls_base"
   [ -n "${MI_OBJ:-}" ] && ld="$MI_OBJ $ld"   # mimalloc in front of libc.a: its malloc/free/... replace musl's (musl allows it in a static link)
-  make -j"$(nproc)" "${MAKEVARS[@]}" prefix=/usr CFLAGS="$opt -I$PWD/../zinst/include -D__WALI_ASYNCIFY_FORK" LDFLAGS="$ld" git >/dev/null
+  make -j"$(nproc)" "${MAKEVARS[@]}" prefix=/usr ZLIB_PATH="$zp" CFLAGS="$opt -I$zp/include -D__WALI_ASYNCIFY_FORK" LDFLAGS="$ld" git >/dev/null
   if [ "$async" = plain ]; then   # neither stackhop nor Asyncify: index-pack only (fork and deep recursion break)
     "$TC/binaryen/bin/wasm-opt" $wopt git -o "$OUT/git-$name.wasm"; ls -la "$OUT/git-$name.wasm"; return
   fi
@@ -97,5 +98,21 @@ MIV=2.1.7
 ( cd .. && fetch https://github.com/microsoft/mimalloc/archive/refs/tags/v$MIV.tar.gz mi.tgz && tar xzf mi.tgz \
   && "$CC" -O2 -DNDEBUG -DMI_MALLOC_OVERRIDE -DMI_DEBUG=0 -Imimalloc-$MIV/include -c mimalloc-$MIV/src/static.c -o mimalloc.o )
 ls -la ../mimalloc.o; "$TC/llvm/bin/llvm-nm" ../mimalloc.o 2>/dev/null | grep -E " T (malloc|free|calloc|realloc|aligned_alloc|posix_memalign|malloc_usable_size)$" || true
-build_variant o2 -O2 -O2 yes
+# gitspeed-6: o2-mi beat o2 (ip3 11.3 -> 10.2 s). gitspeed-7: what is left is wasm compute (1 thread:
+# guest CPU 15.7 s vs native 11.7 s; SHA-1 collision detection ~65%, zlib ~15% of it natively):
+#   o2-mi        the baseline (same job, same toolchain)
+#   o2-mi-simd   git and zlib with -msimd128 (autovectorized loops)
+#   o2-mi-zng    zlib-ng (zlib-compatible API) in place of zlib
+( cd .. && rm -rf zsimd && cp -r zlib-$ZV zsimd && cd zsimd && make distclean >/dev/null 2>&1; \
+  CHOST=wasm32 CC="$CC" AR="$AR" RANLIB="$RANLIB" CFLAGS="-O3 -msimd128" ./configure --static --prefix="$PWD/../zinst-simd" >/dev/null \
+  && make -j"$(nproc)" libz.a >/dev/null && make install >/dev/null )
+ZNGV=2.2.2
+( cd .. && fetch https://github.com/zlib-ng/zlib-ng/archive/refs/tags/$ZNGV.tar.gz zng.tgz && tar xzf zng.tgz && cd zlib-ng-$ZNGV \
+  && cmake -S . -B b -DCMAKE_C_COMPILER="$CC" -DCMAKE_AR="$AR" -DCMAKE_RANLIB="$RANLIB" -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=wasm32 \
+       -DCMAKE_BUILD_TYPE=Release -DZLIB_COMPAT=ON -DBUILD_SHARED_LIBS=OFF -DZLIB_ENABLE_TESTS=OFF -DWITH_GTEST=OFF -DWITH_NATIVE_INSTRUCTIONS=OFF \
+       -DCMAKE_INSTALL_PREFIX="$PWD/../zng-inst" >/dev/null && cmake --build b -j"$(nproc)" >/dev/null && cmake --install b >/dev/null ) \
+  || echo "!! zlib-ng build failed"
+ls ../zinst-simd/lib ../zng-inst/lib* 2>&1 | head
 MI_OBJ="$PWD/../mimalloc.o" build_variant o2-mi -O2 -O2 yes
+MI_OBJ="$PWD/../mimalloc.o" ZP="$PWD/../zinst-simd" build_variant o2-mi-simd "-O2 -msimd128" -O2 yes
+[ -f ../zng-inst/lib/libz.a ] && MI_OBJ="$PWD/../mimalloc.o" ZP="$PWD/../zng-inst" build_variant o2-mi-zng -O2 -O2 yes
