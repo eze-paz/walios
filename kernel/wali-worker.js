@@ -7040,10 +7040,13 @@ class Process {
       this.mmapLive.set(base, need);
       return base;
     }
-    this.refresh();
-    const base = this.membuf.byteLength;
     if (!footprintRoom(need)) return -E.NOMEM;   // iOS footprint budget
-    try { this.memory.grow(need / PAGE); } catch (e) { noteMemCeil(); return -E.NOMEM; }   // the tab is out of memory or address space: malloc gets NULL
+    // The base is what grow() returns (the old size), never a byteLength read before it: the
+    // memory is shared, and the process's thread workers grow it too (side-module TLS blocks,
+    // dlopen) -- between a read and the grow, both sides took the same pages (HiGHS's MIP
+    // threads: heap corruption in scipy.optimize.milp).
+    let base;
+    try { base = this.memory.grow(need / PAGE) * PAGE; } catch (e) { noteMemCeil(); return -E.NOMEM; }   // the tab is out of memory or address space: malloc gets NULL
     this.refresh();
     this.mmapLive.set(base, need);
     return base;
@@ -7086,11 +7089,15 @@ class Process {
       const pages = Math.ceil((end - size) / PAGE);
       if (size + pages * PAGE > this.mmapMaxBytes()) return false;
       if (!footprintRoom(pages * PAGE)) return false;   // iOS footprint budget
-      try { this.memory.grow(pages); } catch (_) { noteMemCeil(); return false; }
+      let old;
+      try { old = this.memory.grow(pages) * PAGE; } catch (_) { noteMemCeil(); return false; }
       this.refresh();
+      // A thread worker grew the shared memory since the read above (see mmapAlloc): the pages
+      // this grow added start later. They are free mapping space; try again from the new end.
+      if (old !== size) { this.mmapFreeAdd(old, pages * PAGE); return this.mmapClaim(addr, end); }
       // the new memory past the range (and before it, when the address was a hint past the end)
-      // is free mapping space
-      const nsize = this.membuf.byteLength;
+      // is free mapping space -- ours only up to what this grow added
+      const nsize = old + pages * PAGE;
       if (addr > size) this.mmapFreeAdd(size, addr - size);
       if (nsize > end) this.mmapFreeAdd(end, nsize - end);
     }
@@ -7201,9 +7208,7 @@ class Process {
         // memory.grow is a pure JS-side operation, and `case 'mmap'` allocates with
         // exactly this base+grow pattern, so the two allocators stay consistent.
         _ph = 'grow';
-        this.refresh();
-        const raw = this.membuf.byteLength;
-        this.memory.grow(Math.ceil((info.memsize + align) / 65536));
+        const raw = this.memory.grow(Math.ceil((info.memsize + align) / 65536)) * 65536;   // the old size, atomically (see mmapAlloc)
         memBase = align > 1 ? ((raw + align - 1) & ~(align - 1)) : raw;
         // grown pages are zero, but be explicit: the module's BSS must start zeroed
         this.refresh(); this.u8.fill(0, memBase, memBase + info.memsize);
@@ -7264,9 +7269,7 @@ class Process {
         _ph = 'init_tls';
         const ts = inst.exports.__tls_size ? inst.exports.__tls_size.value : 0;
         const ta = Math.max(inst.exports.__tls_align ? inst.exports.__tls_align.value : 16, 16);
-        this.refresh();
-        const raw = this.membuf.byteLength;
-        this.memory.grow(Math.ceil((ts + ta) / 65536) || 1);
+        const raw = this.memory.grow(Math.ceil((ts + ta) / 65536) || 1) * 65536;   // the old size, atomically (see mmapAlloc)
         const tb = (raw + ta - 1) & ~(ta - 1);
         this.refresh(); this.u8.fill(0, tb, tb + ts);
         inst.exports.__wasm_init_tls(tb);
@@ -8266,9 +8269,9 @@ class Process {
         }
         return BigInt(seg.id); }
       case 'shmat': { const seg = shmById.get(a[0] | 0); if (!seg) return err(E.INVAL);
-        S.refresh(); const base = S.membuf.byteLength;
         if (!footprintRoom(Math.ceil(seg.size / PAGE) * PAGE)) return err(E.NOMEM);   // iOS footprint budget
-        try { S.memory.grow(Math.ceil(seg.size / PAGE)); } catch (e) { noteMemCeil(); return err(E.NOMEM); }
+        let base;   // the old size, atomically (see mmapAlloc)
+        try { base = S.memory.grow(Math.ceil(seg.size / PAGE)) * PAGE; } catch (e) { noteMemCeil(); return err(E.NOMEM); }
         S.refresh();
         S.wbytes(base, seg.buf);
         S.shmAt.set(base, { seg, shadow: seg.buf.slice() });
