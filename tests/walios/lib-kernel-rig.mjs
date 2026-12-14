@@ -17,7 +17,7 @@
 //   terminate(id)            drop the kernel (as a host's reaper does)
 //   events(id)               kernel messages the rig did not consume (bridge-dead, stuck, ...)
 //
-// Package files (rclone is 67 MB) are fetched from the farm's GitHub Releases once and kept in
+// Package files (rclone is 67 MB) are fetched from the mirrors (package-index.json) once and kept in
 // cdnCache (default: the OS temp dir), so a soak does not re-download them.
 //
 // Env: KERNEL_DIR serves wali-worker.js / wali-proc-worker.js / opfs-worker.js /
@@ -38,8 +38,6 @@ export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 const WAL_DIRS = [path.join(repoRoot, 'kernel'), process.env.WALIOS_ASSETS, path.join(repoRoot, 'browser')].filter(Boolean).map((d) => path.resolve(d));
 const walFile = (name) => { for (const d of WAL_DIRS) { const f = path.join(d, name); if (fs.existsSync(f) && !fs.statSync(f).isDirectory()) return f; } return null; };
 const served = (f) => [repoRoot, ...WAL_DIRS].some((d) => f.startsWith(d));
-const CDN = 'https://github.com/eze-paz/walios/releases/download/';   // the farm's GitHub Releases, downloaded node-side
-const DEFAULT_INDEX = CDN + 'farm-2026-11-30-92m-merge-x11e/index.json';
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.css': 'text/css',
   '.wasm': 'application/wasm', '.gz': 'application/gzip', '.pem': 'text/plain', '.py': 'text/x-python', '.svg': 'image/svg+xml' };
 const KERNEL_FILES = new Set(['wali-worker.js', 'wali-proc-worker.js', 'opfs-worker.js', 'wisp-worker.js']);
@@ -59,28 +57,36 @@ export async function startRig(o = {}) {
   const kdir = o.kernelDir || process.env.KERNEL_DIR || '';
   const cache = o.cdnCache || path.join(os.tmpdir(), 'walios-rig-cdn');
   fs.mkdirSync(cache, { recursive: true });
-  const indexUrl = o.index || DEFAULT_INDEX;
-  // the farm index with every file re-pointed at this server's /cdn/ (cached on disk)
-  const idxFile = path.join(cache, encodeURIComponent(indexUrl));
-  if (!fs.existsSync(idxFile)) fs.writeFileSync(idxFile, await fetchBuf(indexUrl));
-  const idx = JSON.parse(fs.readFileSync(idxFile, 'utf8'));
-  for (const v of Object.values(idx.packages || {})) if (v.file) v.file = '/cdn/' + new URL(v.file, indexUrl).href.slice(CDN.length);
+  // package-index.json of this checkout, with one more mirror, "rig": this server's /cdn/<file>, which
+  // downloads each file node-side once (Dropbox, else Cloudflare) and keeps it on disk. The page's
+  // walios-backend.js gets WALIOS_CONFIG pointing at it (prefix below).
+  const idx = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package-index.json'), 'utf8'));
+  for (const [k, f] of Object.entries(idx.files)) f.rig = '/cdn/' + k + '?v=' + f.sha256.slice(0, 8);
   // o.localPkgs {name: path}: serve a locally built program instead of the farm's (A/B a runtime patch)
   const localPkgs = o.localPkgs || (process.env.LOCAL_PKGS ? JSON.parse(process.env.LOCAL_PKGS) : {});
-  for (const [n, p] of Object.entries(localPkgs)) { if (!idx.packages[n]) idx.packages[n] = { kind: 'exe', ver: 'local' }; idx.packages[n].file = '/__localpkg/' + n + '.wasm?m=' + fs.statSync(p).mtimeMs; }
+  for (const [n, p] of Object.entries(localPkgs)) {
+    const k = '__localpkg/' + n + '.wasm';
+    idx.files[k] = { size: fs.statSync(p).size, rig: '/' + k + '?m=' + fs.statSync(p).mtimeMs };
+    if (!idx.packages[n]) idx.packages[n] = { kind: 'exe', ver: 'local' };
+    idx.packages[n].file = k;
+  }
   const idxBody = Buffer.from(JSON.stringify(idx));
   const inflight = new Map();
-  const cdnGet = (rel) => {
-    const f = path.join(cache, rel.replace(/[\\/:*?"<>|]/g, '_'));
+  const cdnGet = (key) => {
+    const e = idx.files[key]; if (!e || !e.sha256) return Promise.reject(new Error('not in package-index.json: ' + key));
+    const f = path.join(cache, e.sha256.slice(0, 16) + '-' + key.replace(/[\\/:*?"<>|]/g, '_'));
     if (fs.existsSync(f)) return Promise.resolve(f);
-    if (!inflight.has(rel)) inflight.set(rel, fetchBuf(CDN + rel).then((b) => { fs.writeFileSync(f + '.part', b); fs.renameSync(f + '.part', f); return f; }).finally(() => inflight.delete(rel)));
-    return inflight.get(rel);
+    if (!inflight.has(key)) inflight.set(key, fetchBuf(e.dropbox).catch(() => fetchBuf(e.cloudflare))
+      .then((b) => { fs.writeFileSync(f + '.part', b); fs.renameSync(f + '.part', f); return f; }).finally(() => inflight.delete(key)));
+    return inflight.get(key);
   };
-  const prefix = 'self.WALIOS_FARM_INDEX = self.location.origin + "/__farm-index.json";\n';
+  const prefix = 'self.WALIOS_CONFIG = Object.assign({ packageIndex: self.location.origin + "/__package-index.json", mirrors: ["rig"] }, self.WALIOS_CONFIG || {});\n';
   const stats = { requests: 0 };
   const server = http.createServer(async (req, res) => {
     stats.requests++;
-    const rel = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '');
+    let rel = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '');
+    if (rel.startsWith('walios/kernel/')) rel = 'walios/' + rel.slice(14);   // the kernel/ folder of the walios repo
+    if (rel === 'walios/settings.json') rel = 'settings.json';
     const h = { 'cache-control': 'no-store', 'cross-origin-resource-policy': 'cross-origin',
       'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp',
       // the Android WebView isolates only an allowlisted origin that also sends this (as a host's server does)
@@ -88,7 +94,7 @@ export async function startRig(o = {}) {
     try {
       if (rel === '__rig.html') { res.writeHead(200, { ...h, 'content-type': 'text/html' }); return res.end(RIG_HTML); }
       if (rel === '__rig.js') { res.writeHead(200, { ...h, 'content-type': 'text/javascript' }); return res.end(RIG_PAGE_JS); }
-      if (rel === '__farm-index.json') { res.writeHead(200, { ...h, 'content-type': 'application/json' }); return res.end(idxBody); }
+      if (rel === '__package-index.json') { res.writeHead(200, { ...h, 'content-type': 'application/json' }); return res.end(idxBody); }
       if (rel.startsWith('__localpkg/')) { const n = rel.slice(11).replace(/.wasm$/, ''); if (localPkgs[n]) { res.writeHead(200, { ...h, 'content-type': 'application/wasm' }); return fs.createReadStream(localPkgs[n]).pipe(res); } }
       if (rel.startsWith('cdn/')) { const f = await cdnGet(rel.slice(4)); res.writeHead(200, { ...h, 'content-type': MIME[path.extname(rel)] || 'application/octet-stream' }); return fs.createReadStream(f).pipe(res); }
       if (o.route) { const r = await o.route(rel, req, res, h); if (r) return; }
@@ -145,7 +151,7 @@ export async function startRig(o = {}) {
   const require = createRequire(import.meta.url);
   let chromium;
   try { ({ chromium } = require('playwright')); } catch (_) { ({ chromium } = require(path.join(execSync('npm root -g').toString().trim(), 'playwright'))); }
-  // Headless, always (CLAUDE.md: tests never open a window in front of the owner).
+  // Headless, always: tests never open a window in front of the person using the PC.
   // o.cdp (e.g. 'http://127.0.0.1:9334'): drive a REAL phone's WebView over DevTools instead of a
   // local browser -- an Android debug app whose WebView allowlists http://127.0.0.1:8139,
   // with `adb forward tcp:9334 localabstract:webview_devtools_remote_<pid>` and `adb reverse

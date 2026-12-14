@@ -72,5 +72,4 @@ mkdir -p "$OUT"
 cp "$BIN" "$OUT/jq.wasm"
 echo "wrote $OUT/jq.wasm ($(stat -c%s "$OUT/jq.wasm") bytes)"
 echo
-echo "Add \"jq\" to walios/pkgcache/index.json packages[] if it is not there, and scp"
-echo "jq.wasm to the server's walios/pkgcache/ (gitignored, like every other binary asset)."
+echo "Publish jq.wasm as pkgcache/jq.wasm (farm/cdn/publish.mjs) and add \"jq\" to onPath in package-index.json if it is not there"

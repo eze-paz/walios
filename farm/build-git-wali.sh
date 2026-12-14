@@ -17,7 +17,7 @@
 #
 #   bash scripts/build-git-wali.sh
 #   # -> ~/git-out/git.wasm, git-remote-https.wasm, git-remote-http.wasm (memory imported)
-#   # then publish them with the farm (they are packages: see CLAUDE.md)
+#   # then publish them: farm/cdn/publish.mjs (they are packages, never committed)
 set -euo pipefail
 SRC="${SRC:-$HOME/git-wali/git-2.45.3}"
 WCC="${WCC:-$HOME/git-wali/wali-cc}"

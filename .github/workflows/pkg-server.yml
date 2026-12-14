@@ -1,5 +1,5 @@
-# Dropbox is the only walios package server (CLAUDE.md). This fails any push that points a
-# package or binary anywhere else, adds a fallback host, or commits a binary into kernel/.
+# Every package and binary comes from the mirrors, through package-index.json. This fails any push
+# that loads one from anywhere else, leaves the index malformed, or commits a binary.
 name: pkg-server
 on:
   push:

@@ -1,0 +1,29 @@
+{
+ "about": "walios settings: every value a walios host can change, with its default and what it does. A host changes any of them by setting self.WALIOS_CONFIG = { <name>: <value>, ... } before it loads kernel/walios-backend.js (example: self.WALIOS_CONFIG = { strace: true }). kernel/walios-backend.js reads this file when the first kernel boots, from the folder above the kernel/ folder it was given. Package links are not here: they are in package-index.json.",
+ "settings": {
+  "mirrors": {
+   "value": ["dropbox", "cloudflare"],
+   "about": "Where packages and binaries are downloaded from, in order: each file is fetched from the first mirror, and from the next one if that fails. Every mirror holds byte-identical files (checked by .github/workflows/mirrors.yml). Each name is a link field of a file in package-index.json: dropbox = the gasn2 Dropbox folder Apps/walios-pkgs/walios-pkgs/ (public links on dl.dropboxusercontent.com), cloudflare = the walios-pkgs Worker in front of this repo's GitHub Releases (farm/cdn/worker.js)."
+  },
+  "packageIndex": {
+   "value": "package-index.json",
+   "about": "The package index: every package and binary with its sha256, size and link on each mirror. A path relative to this file, or a full URL."
+  },
+  "pythonPath": {
+   "value": "",
+   "about": "Folders (':'-separated) that every python3 adds to sys.path: a host's own Python modules, which the host puts in the run's files. Empty = none."
+  },
+  "sitecustomize": {
+   "value": "",
+   "about": "URL of the sitecustomize.py every python3 runs at start. Empty = kernel/walios-sitecustomize.py."
+  },
+  "imageFilesAt": {
+   "value": "/root/files",
+   "about": "Where a terminal whose /root is the disk image shows the browser's own storage (OPFS)."
+  },
+  "strace": {
+   "value": false,
+   "about": "Debugging: true logs every system call to stderr."
+  }
+ }
+}

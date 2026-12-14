@@ -269,7 +269,38 @@ function rmEntry(p) {
 // the same file are dropped when a new one is stored. Unversioned urls, blob: urls and
 // errors go to the network as before.
 const ASSET_CACHE = 'walios-assets-v1';
+// Packages and binaries are named 'pkg:<name>' (kernel/walios-backend.js) and found here, in the
+// package index (package-index.json at the walios root): each file comes from the first mirror
+// that answers, in the order settings.json gives. The run message says where the index is and
+// the mirror order: m.packages = { index: <url>, mirrors: ['dropbox', 'cloudflare'] }.
+let PKG_CFG = null, pkgFilesP = null;
+function pkgFiles() {
+  if (!pkgFilesP) {
+    pkgFilesP = fetch(PKG_CFG.index).then(async (r) => {
+      if (!r.ok) throw new Error(`package index ${PKG_CFG.index}: HTTP ${r.status}`);
+      return (await r.json()).files || {};
+    });
+    pkgFilesP.catch(() => { pkgFilesP = null; });   // a failed load is retried by the next fetch
+  }
+  return pkgFilesP;
+}
+async function fetchPkg(name) {
+  if (!PKG_CFG) return new Response(`${name}: no package index in the run message`, { status: 503 });
+  let files;
+  try { files = await pkgFiles(); } catch (e) { return new Response(String(e.message || e), { status: 503 }); }
+  const f = files[name.replace(/\?.*$/, '')];
+  if (!f) return new Response(`${name}: not in the package index`, { status: 404 });
+  let last = null;
+  for (const m of PKG_CFG.mirrors) {
+    if (!f[m]) continue;
+    try { const r = await fetchArt(f[m]); if (r.ok) return r; last = r; } catch (e) { last = e; }
+    post(`[host] ${name}: the ${m} mirror failed (${last && (last.status || last.message || last)}), trying the next one\n`, 2);
+  }
+  if (last instanceof Response) return last;
+  throw last || new Error(`${name}: on no mirror in ${PKG_CFG.mirrors.join(', ')}`);
+}
 async function fetchArt(url) {
+  if (typeof url === 'string' && url.startsWith('pkg:')) return fetchPkg(url.slice(4));
   let c = null, abs = null;
   try {
     if (typeof caches !== 'undefined' && /[?&]v=/.test(url) && !/^blob:/.test(url)) {
@@ -279,7 +310,7 @@ async function fetchArt(url) {
       if (hit) return hit;
     }
   } catch (_) { c = null; }
-  const resp = await fetch(url);   // one host, the package server (Dropbox): no fallback
+  const resp = await fetch(url);
   if (c && resp && resp.status === 200) {
     try {
       const copy = resp.clone();
@@ -11091,6 +11122,7 @@ self.onmessage = async (ev) => {
     if (m.cols) winCols = m.cols;
     if (m.rows) winRows = m.rows;
     STRACE = !!m.strace;
+    if (m.packages && m.packages.index) { if (!PKG_CFG || PKG_CFG.index !== m.packages.index) pkgFilesP = null; PKG_CFG = m.packages; }
     if (m.footprintBudgetMB > 0) FOOTPRINT_BUDGET = m.footprintBudgetMB * 1048576;   // tests: the iOS footprint budget on any browser
     opfsEpoch = Date.now();   // listings from earlier runs are refreshed on first use (see opfsLoadDir)
     // One engine: a worker per process, blocking on SharedArrayBuffer. A page that is not

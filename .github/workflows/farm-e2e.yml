@@ -120,9 +120,9 @@ jobs:
           get "$(T python)" dl/rt python_cxx.wasm python-ext.tar.gz _sysconfigdata__linux_x86_64-linux-gnu.py
           get "$(T perl)" dl/rt perl.wasm perllib.tar.gz
           get "$(T lua)" dl/rt lua.wasm
-          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node farm/cdn/os-files.mjs --url rootfs.tar.gz)"
-          # pylib: the stdlib every host boots with, from the package server (Dropbox, OS_FILES).
-          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/pylib.tar.gz "$(node farm/cdn/os-files.mjs --url pylib.tar.gz)"
+          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node farm/cdn/package-index.mjs --url rootfs.tar.gz)"
+          # pylib: the stdlib every host boots with, from the mirrors (package-index.json).
+          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/pylib.tar.gz "$(node farm/cdn/package-index.mjs --url pylib.tar.gz)"
           cp kernel/wali-worker.js kernel/wali-proc-worker.js kernel/opfs-worker.js dl/kernel/
           ls -la dl/rt dl/kernel; ls dl/farm | wc -l
       - uses: actions/download-artifact@v4

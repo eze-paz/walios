@@ -1,0 +1,27 @@
+# The package mirrors (settings.json "mirrors": Dropbox, Cloudflare) must hold byte-identical
+# files. On every change to package-index.json: upload what Cloudflare is missing (from Dropbox,
+# checked against its sha256), then download every file from every mirror and check it.
+# Daily too, so a file changed or lost on a mirror is caught even when nothing was pushed.
+name: mirrors
+on:
+  push:
+    branches: [main]
+    paths: ['package-index.json', 'settings.json', 'farm/cdn/mirrors.mjs', 'farm/cdn/package-index.mjs', '.github/workflows/mirrors.yml']
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+permissions: { contents: write }   # release assets = the Cloudflare mirror
+concurrency: { group: mirrors, cancel-in-progress: false }
+jobs:
+  mirrors:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: sync (upload what Cloudflare is missing)
+        env: { GITHUB_TOKEN: '${{ github.token }}' }
+        run: node farm/cdn/mirrors.mjs sync
+      - name: verify (every file, every mirror, sha256)
+        run: node farm/cdn/mirrors.mjs verify

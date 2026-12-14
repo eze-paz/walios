@@ -68,7 +68,7 @@ jobs:
           get "$(T gittests)" git-tests-2.45.3.tar.gz git-tests.tar.gz
           get "$(T gittests)" git-extras-2.45.3.tar.gz git-extras.tar.gz || echo "(no git-extras in this release)"
           for f in busybox.wasm busybox.links perl.wasm perllib.tar.gz; do get "$(T runtimes)" $f $f; done
-          curl -fsSL --retry 5 --retry-delay 5 -o rt/rootfs.tar.gz "$(node farm/cdn/os-files.mjs --url rootfs.tar.gz)"
+          curl -fsSL --retry 5 --retry-delay 5 -o rt/rootfs.tar.gz "$(node farm/cdn/package-index.mjs --url rootfs.tar.gz)"
           ls -la rt
       - name: Run
         # (a step timeout under the job's: the upload below still runs with what was saved)

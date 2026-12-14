@@ -1,69 +1,74 @@
-// scripts/check-pkg-server.mjs -- fail if any package or binary is served from anywhere but the
-// walios package server, the Dropbox folder /walios-pkgs/ (CLAUDE.md). Runs on every push
-// (.github/workflows/pkg-server.yml) and locally: node scripts/check-pkg-server.mjs
+// scripts/check-pkg-server.mjs -- every package and binary comes from the mirrors, through
+// package-index.json, and from nowhere else. Runs on every push (.github/workflows/pkg-server.yml)
+// and locally: node scripts/check-pkg-server.mjs
 //
 // Fails when:
-//  - a binary the boot library loads (manifest, bundles, eager tars, package index) is not a
-//    Dropbox link: every name must be in OS_FILES (farm/cdn/os-files.mjs writes it);
-//  - a farm index entry is not a Dropbox link, or has a second (fallback) host;
-//  - the repo names Cloudflare's worker host anywhere;
-//  - the repo gains a binary file anywhere: binaries go to Dropbox, never into git. The node
-//    runtime's small wasm pieces (kernel/walios-node-poc/) are the only ones.
+//  - package-index.json is not well formed: a file without a sha256, a size, or a link on every
+//    mirror settings.json lists (farm/cdn/package-index.mjs problems());
+//  - the boot library (kernel/walios-backend.js) names a binary that is not in package-index.json,
+//    or loads one from a url instead of by its name (pkg:);
+//  - a file outside package-index.json and farm/cdn/ holds a mirror link (dl.dropboxusercontent.com
+//    or the Cloudflare worker): links live in the index only;
+//  - the repo holds a binary file: binaries go to the mirrors (farm/cdn/publish.mjs), never into
+//    git. The node runtime's small wasm pieces (kernel/walios-node-poc/) are the only ones.
+// That the mirrors serve identical bytes is checked by .github/workflows/mirrors.yml.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { ROOT, readIndex, readSettings, problems } from '../farm/cdn/package-index.mjs';
 
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DBX = /^https:\/\/dl\.dropboxusercontent\.com\//;
 const bad = [];
+const idx = readIndex(), settings = readSettings();
 
-// 1. the boot library: every binary it hands a kernel
-globalThis.self = globalThis; globalThis.location = { href: 'https://example.invalid/' };
-new Function(fs.readFileSync(path.join(root, 'kernel/walios-backend.js'), 'utf8'))();
+// 1. the index
+bad.push(...problems(idx, settings.mirrors));
+
+// 2. the boot library, run with this checkout as its host
+globalThis.self = globalThis;
+globalThis.location = { href: 'https://host.invalid/walios/kernel/' };
+globalThis.fetch = async (u) => {
+  const p = new URL(u, location.href).pathname.replace(/^\/walios\//, '');
+  const f = path.join(ROOT, p);
+  return fs.existsSync(f) ? new Response(fs.readFileSync(f)) : new Response(null, { status: 404 });
+};
+new Function(fs.readFileSync(path.join(ROOT, 'kernel/walios-backend.js'), 'utf8'))();
 const B = globalThis.WALIOS_BACKEND;
-const BIN = /\.(wasm|tar\.gz|tgz|tar|zip)(\?|$)/;
+const BIN = /\.(wasm|tar\.gz|tgz|tar|zip|gz|xz|zst|so|whl)(\?|$)/;
 const chk = (u, where) => {
-  if (typeof u !== 'string' || !BIN.test(u)) return;
-  if (u.startsWith('/walios/walios-node-poc/')) return;        // node runtime, in this repo
-  if (!DBX.test(u)) bad.push(`${where}: ${u}`);
+  if (typeof u !== 'string') return;
+  if (u.startsWith('pkg:')) { if (!idx.files[u.slice(4)]) bad.push(`${where}: ${u.slice(4)} is not in package-index.json`); return; }
+  if (!BIN.test(u)) return;
+  if (/^\.\/walios-node-poc\//.test(u)) return;                  // the node runtime, a file of this repo
+  bad.push(`${where}: ${u} is not a package name (pkg:)`);
 };
 const man = B.manifest(B.BUSYBOX);
 for (const [k, v] of Object.entries(man)) chk(v, 'manifest ' + k);
 chk(B.BUSYBOX, 'BUSYBOX');
 for (const [k, b] of Object.entries(B.BUNDLES || {})) chk(Array.isArray(b) ? b[0] : b, 'bundle ' + k);
-for (const kind of ['terminal', 'python', 'agent']) {
+for (const kind of ['terminal', 'tool', 'repl']) {
   let e; try { e = B.eagerTars(kind); } catch { continue; }
-  for (const ts of Object.values(e || {})) for (const t of ts || []) chk(Array.isArray(t) ? t[0] : t, 'eager tar');
+  for (const [k, ts] of Object.entries(e || {})) { chk(k, 'eager tar key'); for (const t of ts || []) chk(Array.isArray(t) ? t[0] : t, 'eager tar'); }
 }
-try {
-  const idx = B.pkgIndex('/walios/', man);
-  for (const [k, p] of Object.entries(idx || {})) chk(p && (p.wasm || p.url || p), 'pkgIndex ' + k);
-} catch (e) { bad.push('pkgIndex threw: ' + e.message); }
+const pk = await B.pkgIndex('/walios/kernel/', man);
+const nFarm = Object.values(pk.pk).filter((e) => e.src === 'farm').length;
+if (nFarm < 100) bad.push(`pkgIndex: only ${nFarm} farm packages (the index did not load?)`);
+for (const [n, e] of Object.entries(pk.pk)) { chk(e.url, 'package ' + n); chk(e.tar, 'package ' + n); for (const t of e.tars || []) chk(t[0], 'package ' + n); }
+const msg = await B.runMessage({ kind: 'terminal', base: '/walios/kernel/', pkgs: pk });
+for (const t of msg.tars) chk(t[0], 'boot tar');
+if (!msg.packages || !msg.packages.index || String(msg.packages.mirrors) !== String(settings.mirrors)) bad.push('runMessage: packages (index + mirrors) not passed to the kernel');
 
-// 2. farm indexes
-const fdir = path.join(root, 'kernel/farm-index');
-for (const f of fs.readdirSync(fdir).filter((f) => f.endsWith('.json'))) {
-  const j = JSON.parse(fs.readFileSync(path.join(fdir, f), 'utf8'));
-  for (const [n, e] of Object.entries(j.packages || {})) {
-    if (e.file && !DBX.test(e.file)) bad.push(`${f} ${n}: ${e.file}`);
-    if (e.alt) bad.push(`${f} ${n}: a second host (alt) ${e.alt}`);
-  }
+// 3. mirror links only in the index (and the scripts that write it)
+for (const host of ['dl.dropboxusercontent.com', 'walios-pkgs.' + 'gasn2-04a.workers.dev']) {
+  let hits = '';
+  try { hits = execFileSync('git', ['grep', '-l', host, '--', '.', ':!package-index.json', ':!farm/cdn/', ':!scripts/check-pkg-server.mjs'], { cwd: ROOT, encoding: 'utf8' }).trim(); } catch { /* exit 1 = no match */ }
+  if (hits) bad.push(`${host} named outside package-index.json: ${hits.split('\n').join(', ')}`);
 }
 
-// 3. the Cloudflare worker host, anywhere tracked
-const cf = 'walios-pkgs.' + 'gasn2-04a.workers.dev';
-try {
-  const hits = execFileSync('git', ['grep', '-l', cf], { cwd: root, encoding: 'utf8' }).trim();
-  if (hits) bad.push('Cloudflare worker host named in: ' + hits.split('\n').join(', '));
-} catch { /* git grep exits 1 on no match */ }
-
-// 4. no binaries anywhere in the repo
-const tracked = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n');
-for (const f of tracked) {
+// 4. no binaries in the repo
+for (const f of execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n')) {
   if (!f || f.startsWith('kernel/walios-node-poc/')) continue;
-  if (BIN.test(f) || /\.(so|bin|gz|xz|zst|whl)$/.test(f)) bad.push('binary in the repo (put it on Dropbox): ' + f);
+  if (BIN.test(f) || /\.bin$/.test(f)) bad.push('binary in the repo (publish it: farm/cdn/publish.mjs): ' + f);
 }
 
-if (bad.length) { console.error('Packages must come from Dropbox only (CLAUDE.md):\n  ' + bad.join('\n  ')); process.exit(1); }
-console.log('package server: Dropbox only, ' + Object.keys(man).length + ' manifest entries checked');
+if (bad.length) { console.error('Packages must come from the mirrors, through package-index.json:\n  ' + bad.join('\n  ')); process.exit(1); }
+console.log(`packages: ${Object.keys(idx.files).length} files on ${settings.mirrors.join(' + ')}; boot library ok (${Object.keys(man).length} programs, ${nFarm} farm packages)`);

@@ -156,12 +156,10 @@
 
 <!-- The walios boot library, the same file every host loads (kernel/walios-backend.js). -->
 <script>
-// Packages come from the walios package server, Dropbox (the library's OS_FILES and farm index).
+// Settings: ../settings.json. Packages and binaries: ../package-index.json, on its mirrors.
 self.WALIOS_SW = new URL('../coi-sw.js', document.baseURI).href;
-self.WALIOS_FARM_INDEX = new URL('../kernel/farm-index/', document.baseURI).href;
-self.WALIOS_NODE_BASE = new URL('../kernel/walios-node-poc/', document.baseURI).pathname;
 </script>
-<script src="../kernel/walios-backend.js?v=os1"></script>
+<script src="../kernel/walios-backend.js?v=cfg1"></script>
 <script src="../kernel/xterm.js"></script>
 <script src="../kernel/xterm-addon-fit.js"></script>
 <!-- Cross-origin isolation shim. The worker-per-process engine needs SharedArrayBuffer,
@@ -492,7 +490,7 @@ function addPkg(p, row, b) {
 function openPkgs() {
   pkgpanel.classList.add('open'); pkgsearch.focus();
   if (CAT) return;
-  fetch('aports-catalog.json').then(r => r.json()).then(c => { CAT = c;
+  fetch('../kernel/aports-catalog.json').then(r => r.json()).then(c => { CAT = c;
     document.querySelector('#pkghead .sub').textContent = `${c.filter(p => p.tier === 'wasm').length} runnable of ${c.length}`;
     renderPkgs(''); }).catch(e => { pkglist.innerHTML = '<div style="padding:14px;color:#f9b">catalog unavailable: ' + e + '</div>'; });
 }

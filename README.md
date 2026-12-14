@@ -161,15 +161,18 @@ instead is what made it fast enough for agents.
 
 ## Hosting
 
-The page itself is a few hundred kB of HTML and JS on GitHub Pages. Everything heavy comes
-from the walios package server, one Dropbox folder (`/walios-pkgs/`), as public links. There is
-no other host and no fallback. See [farm/cdn/README.md](farm/cdn/README.md).
+The page itself is a few hundred kB of HTML and JS on GitHub Pages. Everything heavy comes from
+two mirrors that hold the same files: Dropbox first, then Cloudflare (GitHub Releases behind a
+Worker). Two files at the repo root say everything about it:
 
-- **OS images** (`busybox`, `python_cxx`, `clang`, the Python bundles, ...): `/walios-pkgs/os/`,
-  listed in the boot library (`OS_FILES` in `kernel/walios-backend.js`).
-- **Farm packages**: `/walios-pkgs/<farm tag>/`, listed in `kernel/farm-index/`.
-- **Fixed URLs.** A file is stored under its content hash and never overwritten, so every link
-  is cached as immutable.
+- **`settings.json`**: every setting a host can change (the mirrors and their order, Python
+  paths, debugging), each with what it does. A host overrides one with `self.WALIOS_CONFIG`.
+- **`package-index.json`**: every package and binary, with its sha256, size and its link on each
+  mirror. Written by `farm/cdn/` scripts, never by hand.
+
+A file is stored under its content hash and never overwritten, so every link is cached as
+immutable. CI downloads every file from both mirrors and checks they match. See
+[farm/cdn/README.md](farm/cdn/README.md).
 
 ## Repository layout
 

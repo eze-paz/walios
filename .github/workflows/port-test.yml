@@ -33,11 +33,11 @@ jobs:
           set -e
           mkdir -p rt kk work/sdist work/wheels
           g() { curl -fsSL --retry 5 --retry-delay 5 -o "$1" "$2"; }
-          for f in perl.wasm perllib.tar.gz python_cxx.wasm pylib.tar.gz walios-ext.tar.gz walios-extras.tar.gz walios-numpy.tar.gz clang.wasm llvm-resources.tar.gz; do g rt/$f "$(node farm/cdn/os-files.mjs --url $f)"; done
+          for f in perl.wasm perllib.tar.gz python_cxx.wasm pylib.tar.gz walios-ext.tar.gz walios-extras.tar.gz walios-numpy.tar.gz clang.wasm llvm-resources.tar.gz; do g rt/$f "$(node farm/cdn/package-index.mjs --url $f)"; done
           g rt/wali-sysroot.tar.gz "$REL/pkgs-2026-10-31/wali-sysroot.tar.gz"
           cp browser/busybox.links rt/
-          curl -fsSL --retry 5 --retry-delay 5 -o rt/busybox.wasm "$(node farm/cdn/os-files.mjs --url busybox.wasm)"
-          curl -fsSL --retry 5 --retry-delay 5 -o rt/rootfs.tar.gz "$(node farm/cdn/os-files.mjs --url rootfs.tar.gz)"
+          curl -fsSL --retry 5 --retry-delay 5 -o rt/busybox.wasm "$(node farm/cdn/package-index.mjs --url busybox.wasm)"
+          curl -fsSL --retry 5 --retry-delay 5 -o rt/rootfs.tar.gz "$(node farm/cdn/package-index.mjs --url rootfs.tar.gz)"
           cp kernel/wali-worker.js kernel/wali-proc-worker.js kernel/opfs-worker.js kernel/wisp-worker.js kk/
           KIT=$(gh release list -L 50 --json tagName -q '.[].tagName' | grep '^port-kit-' | sort -t- -k3 -n | tail -1)
           echo "kit: $KIT"; gh release download "$KIT" -p port-kit.tar.gz -D work
@@ -46,7 +46,7 @@ jobs:
           g work/samurai.wasm "$REL/farm-2026-11-27-91-b/samurai.wasm"
           g work/bash.wasm "$REL/farm-2026-11-27-91/bash.wasm"
           g work/git.wasm "$REL/port-rig-1/git-2.45.3-w4.wasm"; g work/git-extras.tar.gz "$REL/port-rig-1/git-extras.tar.gz"
-          g work/git-core.tar.gz "$(node farm/cdn/os-files.mjs --url git-core.tar.gz)"; cp /etc/ssl/certs/ca-certificates.crt work/
+          g work/git-core.tar.gz "$(node farm/cdn/package-index.mjs --url git-core.tar.gz)"; cp /etc/ssl/certs/ca-certificates.crt work/
           g work/cython.mod.tar.gz "$REL/farm-2026-11-30-130/cython.mod.tar.gz"
           P="${{ github.event.inputs.pkg || 'coolprop' }}"
           python -c "import json,sys,urllib.request as u; j=json.load(u.urlopen('https://pypi.org/pypi/$P/json')); s=[x for x in j['urls'] if x['packagetype']=='sdist'][0]; u.urlretrieve(s['url'], 'work/sdist/'+s['filename']); print(s['filename'])"

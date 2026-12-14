@@ -6,16 +6,19 @@ This directory is the walios kernel and everything a page needs to run it:
 - `walios-backend.js`, `walios-sitecustomize.py`, `walios-x11.js`: the boot library (run messages,
   CPython and its bundles, the guest->host channel, the X11 display client)
 - `terminal.html`, `selftest.html`: walios's own pages
-- `bin/`, `busybox.links`, `aports-catalog.json`, `farm-index/`
+- `bin/`, `busybox.links`, `aports-catalog.json`
 
-A host serves this folder as it is and loads `walios-backend.js` from it. Host-specific values
-are settings the host sets before loading it (see the top of `walios-backend.js`), never edits.
+A host serves the walios repo as it is (this folder, and `settings.json` and `package-index.json`
+next to it) and loads `walios-backend.js` from here. Host-specific values are settings: a host
+overrides any value of `../settings.json` with `self.WALIOS_CONFIG`, set before it loads
+`walios-backend.js`; it never edits a file.
 
 ## Hosts
 
 - **The public site** (GitHub Pages): `index.html` + `browser/`, edited by hand (see the top-level
   README).
-- **An app that embeds walios** serves a checkout of this repo (workers, binaries, bundles) next to
-  its own pages and keeps byte-identical copies of the boot library, configured through the host
-  settings. Bump `WORKER_V` in `walios-backend.js` with any worker change so browsers reload the
-  workers; a host that keeps tabs open across a deploy pins the older workers by version.
+- **An app that embeds walios** serves a checkout of this repo (the repo root: this folder,
+  `settings.json`, `package-index.json`) next to its own pages and keeps byte-identical copies of
+  the boot library, configured through `self.WALIOS_CONFIG`. Packages and binaries never come from
+  the host: the kernel fetches them from the mirrors. Bump `WORKER_V` in `walios-backend.js` with
+  any worker change so browsers reload the workers.

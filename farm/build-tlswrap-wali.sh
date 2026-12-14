@@ -44,6 +44,6 @@ for prog in $PROGS; do
 done
 
 echo
-echo "Both are already listed in walios/pkgcache/index.json; no index change is needed."
+echo "Both are already in package-index.json onPath; publish the new builds with farm/cdn/publish.mjs."
 echo "Deploy: scp the .wasm files to the server's walios/pkgcache/ (gitignored there, like"
 echo "every other binary asset), and bump nothing -- the kernel fetches them by name."

@@ -1,34 +1,45 @@
-# walios packages: Dropbox
+# walios packages: the mirrors
 
-Dropbox is the walios package server, and the only one (see `CLAUDE.md`). Every package and
-binary is a public link to a file in the gasn2 Dropbox folder of the `walios-pkgs` app:
+Every walios package and binary is downloaded from the **mirrors** that `settings.json` lists, in
+that order, and from nowhere else. Each file is listed once in `package-index.json` (the repo root)
+with its sha256, size and its link on every mirror. Both files are the only place this is set.
 
-- API path `/walios-pkgs/<tag>/<file>`; the owner sees it as `Apps/walios-pkgs/walios-pkgs/`.
-- Links are on `dl.dropboxusercontent.com`, the one Dropbox host that answers CORS, with
-  `&v=<sha256[0:8]>` so wali-worker keeps them in Cache Storage.
-- Credential: `{ app_key, refresh_token }` of the `walios-pkgs` app (scopes `files.content.write`,
-  `sharing.write`), kept outside this repo. Every script here needs `DBX_CRED=<that json>`.
+| mirror | where the files are | written by |
+|---|---|---|
+| `dropbox` | the gasn2 Dropbox folder of the `walios-pkgs` app, `/walios-pkgs/` (the owner sees `Apps/walios-pkgs/walios-pkgs/`): OS images in `os/<sha8>/`, farm files in `<release>/`. Public links on `dl.dropboxusercontent.com`. | `publish.mjs`, `dropbox-mirror.mjs` |
+| `cloudflare` | this repo's GitHub Release assets (OS images in release `os-files`, farm files in their own release), served by the `walios-pkgs` Worker (`worker.js`) with the headers a browser needs | `.github/workflows/mirrors.yml` (`mirrors.mjs sync`) |
 
-There is no fallback host. If Dropbox is unreachable, a download fails.
+The mirrors hold byte-identical files. `.github/workflows/mirrors.yml` proves it on every change to
+`package-index.json` and daily: it downloads every file from every mirror and checks its sha256.
+`scripts/check-pkg-server.mjs` (every push) checks that the index is complete and that nothing
+loads a package from anywhere else or commits a binary. Never put a package on a host's server.
 
-## OS images (busybox, python_cxx, clang, the Python bundles, ...)
+The Dropbox credential is `{ app_key, refresh_token }` of the `walios-pkgs` app (scopes
+`files.content.write`, `sharing.write`), kept outside this repo: `DBX_CRED=<that json>`.
 
-1. Upload: `DBX_CRED=... node farm/cdn/dropbox-os.js <dir> <list> <os-files.json>`. Each file goes
-   to `/walios-pkgs/os/<sha8>/<path>`, named by its content, so a new build never overwrites a
-   published one. Unchanged files are skipped.
-2. Write the links into the boot library: `node farm/cdn/os-files.mjs <os-files.json>` (the
-   `OS_FILES` block of `kernel/walios-backend.js`).
-3. Push. A host loads every binary through `art()`, which maps its name to the link.
-
-## Farm packages
-
-A farm run leaves its build as a GitHub Release (`farm-*`). Copy it to Dropbox and write the
-index the hosts read:
+## Publish an OS image or tool (busybox, python_cxx, clang, a bundle, pkgcache/git.wasm, ...)
 
 ```bash
-DBX_CRED=... node farm/cdn/dropbox-mirror.js \
-  https://github.com/eze-paz/walios/releases/download/<farm tag>/index.json out/
-cp out/index.json kernel/farm-index/<farm tag>.json   # then FARM_INDEX in kernel/walios-backend.js
+DBX_CRED=... node farm/cdn/publish.mjs <dir> busybox.wasm openssh/ssh.wasm
+git commit package-index.json && git push        # mirrors.yml fills Cloudflare and checks both
 ```
 
-The run fails, and writes no index, unless every file reached Dropbox.
+A file is stored under its content hash and never overwritten, so a published link never changes.
+The boot library names files by their index name (`pkg:busybox.wasm`); the kernel fetches them.
+
+## Publish a farm build
+
+A farm run (`.github/workflows/farm.yml`) leaves its build as a GitHub Release (`farm-*`). Make it
+the packages walios installs:
+
+```bash
+DBX_CRED=... node farm/cdn/dropbox-mirror.mjs <farm release tag>
+git commit package-index.json && git push
+```
+
+## Files here
+
+- `package-index.mjs`: read/write/check `package-index.json`; `--url <file> [mirror]` prints a link (CI).
+- `publish.mjs`, `dropbox-mirror.mjs`, `dropbox.mjs`: put files on Dropbox and in the index.
+- `mirrors.mjs`: `sync` (fill Cloudflare from Dropbox) and `verify` (every file, every mirror).
+- `worker.js`, `wrangler.toml`: the Cloudflare Worker (`npx wrangler deploy` here).

@@ -3,15 +3,11 @@
 // kernel/walios-backend.js. kernel/terminal.html loads it with a <script> tag; a host that
 // embeds walios ships a byte-identical copy, so every host runs the same CPython.
 //
-// Host settings, read once when this file loads (set them on the global first):
-//   self.WALIOS_FARM_INDEX      the farm's package index: a url, or a folder ending in '/' that
-//                               holds this file's FARM_INDEX_FILE (default /walios/farm-index/)
-//   self.WALIOS_NODE_BASE       folder of walios-node-poc/ (default /walios/walios-node-poc/)
-//   self.WALIOS_SITECUSTOMIZE   URL of walios-sitecustomize.py (default: next to the kernel)
-//   self.WALIOS_IMAGE_FILES_AT  where a terminal on the disk image mounts the OPFS bridge
-//                               (default /root/files)
-//   self.WALIOS_PY_PATH         folders (':'-separated) every python3 appends to sys.path:
-//                               the host's own modules, seeded in the run's blobs
+// Settings: settings.json at the walios root, every setting with its default and what it does.
+// A host changes any of them with ONE object, set before this file loads:
+//   self.WALIOS_CONFIG = { pythonPath: '/app/py', strace: true }
+// Packages and binaries are named 'pkg:<name>' here and fetched by the kernel through
+// package-index.json (the walios root), from the mirrors settings.json lists, in order.
 // Settings that belong to the kernel, not to this file, go to the workers themselves:
 //   wali-worker.js, opfs-worker.js  {t:'host-cfg', appDir, sharedDir, cacheDir} once spawned
 //   wisp-worker.js                  {t:'svc', hosts} the names the host answers itself
@@ -26,105 +22,17 @@
   // tabs keep running the old kernel: a security fix is not deployed until this moves.
   // Deploy the workers to the server first, then bump. Never reuse a value.
   // What each version changed: this file's git log.
-  const WORKER_V = 'sab16';   // sab16: a signal waiter leaves the process's list when its wait ends (every futex wait of a threaded program stayed in it until a signal came: 264,086 entries after one 3-thread git index-pack).   // sab15: a child closing its inherited fd no longer drops the parent's flock (vfork window), so CPython's fcntl.flock excludes again (walios flock fix).   // sab14: every package comes from Dropbox, the one package server: OS images through OS_FILES/art(), no CDN fallback map in the run message, fetchArt has no fallback host.   // sab12: poll/select/epoll_wait evaluate the CALLER's fd table after a wait (a sibling thread's vfork window made a parked poll see the child's table: POLLNVAL on a closed CLOEXEC fd; the XFCE panel's GLib inotify aborted when it launched an app).   // sab11: sab11: host settings replace the sandpie names (host-cfg appDir/sharedDir/cacheDir, self.WaliosCloud, host-listed services, WALIOS_* env); sab10: memory grows take their base from grow()'s return value -- thread workers and the kernel grew the shared memory at once and took the same pages (scipy milp/linprog, signal czt heap corruption) (walios bec5e8e).   // sab9: mmap grows ahead + known-zero free blocks, cheaper pooled restore, node: lib/ shared per kernel, two warm spare node workers, faster fs calls, 64-bit offsets (walios a7858a1).   // sab8: spawn-fast -- syscalls answered by a shared kernel poller, path/stat caches, warm python start (mutable globals only), process workers reset ahead of use (walios spawn-fast).   // sab7: process workers reuse anonymous mmaps, socket receive buffer, kstats reqs (walios 238cd5e).   // sab6: SAB-only tidy -- no message-port guard, no redundant SAB check in the disk image (walios 17d6dd2).   // sab5: iOS footprint budget -- 1.5 GB (the WebContent jetsam limit), checked before every fork, spawn, thread and mmap (walios afcf393).   // sab4: real CPU count (nproc = cores), mmap zeroing via memory.fill (walios ae134bf).   // sab3: phone out-of-memory is address space -- grow failures are OOM (EAGAIN/ENOMEM, not fatal), memory-count ceiling (walios a25cb72).   // sab2: fork bomb recovery -- learned memory ceiling, EAGAIN near it, killall ends in-flight forks (walios 8d1f5e4).   // sab1: SAB is the kernel's only engine (no hybrid, no in-process JSPI engine), node is back, SAB bridges only (walios sab-only).   // img52-pool: workers and in-process instances pooled at exit, stored bundles reused across kernels, one compiled copy per program (walios e839147)
+  const WORKER_V = 'sab17';   // sab17: packages and binaries are named pkg:<name> and the kernel fetches them through package-index.json, from the mirrors settings.json lists (Dropbox, then Cloudflare); settings.json + self.WALIOS_CONFIG replace the WALIOS_* globals.   // sab16: a signal waiter leaves the process's list when its wait ends (every futex wait of a threaded program stayed in it until a signal came: 264,086 entries after one 3-thread git index-pack).   // sab15: a child closing its inherited fd no longer drops the parent's flock (vfork window), so CPython's fcntl.flock excludes again (walios flock fix).   // sab14: every package comes from Dropbox, the one package server: OS images through OS_FILES/art(), no CDN fallback map in the run message, fetchArt has no fallback host.   // sab12: poll/select/epoll_wait evaluate the CALLER's fd table after a wait (a sibling thread's vfork window made a parked poll see the child's table: POLLNVAL on a closed CLOEXEC fd; the XFCE panel's GLib inotify aborted when it launched an app).   // sab11: sab11: host settings replace the sandpie names (host-cfg appDir/sharedDir/cacheDir, self.WaliosCloud, host-listed services, WALIOS_* env); sab10: memory grows take their base from grow()'s return value -- thread workers and the kernel grew the shared memory at once and took the same pages (scipy milp/linprog, signal czt heap corruption) (walios bec5e8e).   // sab9: mmap grows ahead + known-zero free blocks, cheaper pooled restore, node: lib/ shared per kernel, two warm spare node workers, faster fs calls, 64-bit offsets (walios a7858a1).   // sab8: spawn-fast -- syscalls answered by a shared kernel poller, path/stat caches, warm python start (mutable globals only), process workers reset ahead of use (walios spawn-fast).   // sab7: process workers reuse anonymous mmaps, socket receive buffer, kstats reqs (walios 238cd5e).   // sab6: SAB-only tidy -- no message-port guard, no redundant SAB check in the disk image (walios 17d6dd2).   // sab5: iOS footprint budget -- 1.5 GB (the WebContent jetsam limit), checked before every fork, spawn, thread and mmap (walios afcf393).   // sab4: real CPU count (nproc = cores), mmap zeroing via memory.fill (walios ae134bf).   // sab3: phone out-of-memory is address space -- grow failures are OOM (EAGAIN/ENOMEM, not fatal), memory-count ceiling (walios a25cb72).   // sab2: fork bomb recovery -- learned memory ceiling, EAGAIN near it, killall ends in-flight forks (walios 8d1f5e4).   // sab1: SAB is the kernel's only engine (no hybrid, no in-process JSPI engine), node is back, SAB bridges only (walios sab-only).   // img52-pool: workers and in-process instances pooled at exit, stored bundles reused across kernels, one compiled copy per program (walios e839147)
 
-  // Every OS image and package bundle (every .wasm and .tar.gz named below) comes from the
-  // walios package server, Dropbox (eze-paz/walios CLAUDE.md): OS_FILES maps each file name to
-  // its public link, and art() below turns a name into that link. The block is generated by
-  // farm/cdn/os-files.mjs from farm/cdn/dropbox-os.js's output; never edit it by hand. A link
-  // is named by the file's content (/walios-pkgs/os/<sha8>/...), so a new build is a new link.
-  // A name that is not in OS_FILES is a file of this repo, served next to wali-worker.js.
-  // <os-files>
-  const OS_FILES = {
-    "blink.wasm": "https://dl.dropboxusercontent.com/scl/fi/h18vwvwwhq5sfcut4vvh5/blink.wasm?rlkey=n1p02eceuecqv590m9v31pkzf&v=9aabe1ee",
-    "busybox.wasm": "https://dl.dropboxusercontent.com/scl/fi/ga0ux2cugvrst0hjralt3/busybox.wasm?rlkey=fw2ta2itm6ju0icvxr35032tk&v=0679aa00",
-    "clang.wasm": "https://dl.dropboxusercontent.com/scl/fi/hu8g18ekfninu2wurhtk1/clang.wasm?rlkey=wi999oa93zs059h7jhfag866y&v=a854539a",
-    "desktop-demo.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/kdlgzvq5o1cwdy9levncm/desktop-demo.tar.gz?rlkey=4gu1n4jefqq7jxzqwmoogw9r0&v=af42a389",
-    "file-magic.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/1nfjzrpzxnxhny033m26d/file-magic.tar.gz?rlkey=i8551c9odqjy0pk65gxnb5amk&v=d5be1771",
-    "file.wasm": "https://dl.dropboxusercontent.com/scl/fi/e0fhax4xij00hh8q6ums2/file.wasm?rlkey=f17vuay84ht6ba0yikq29wkjc&v=cedd980b",
-    "git-2.45.3-w4.wasm": "https://dl.dropboxusercontent.com/scl/fi/yzqx3deyvr2nnqn3ymz8u/git-2.45.3-w4.wasm?rlkey=w2q6m8b3ksbmulh50cyto49hy&v=35a18c30",
-    "git-core.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/hjzlxnztrmyivoggcqw90/git-core.tar.gz?rlkey=j87yiru3gipp7zq89kjfp5tyl&v=7a8fb97d",
-    "git-extras.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/9g4ucvgmxhmk70j2xraz4/git-extras.tar.gz?rlkey=6ybz7n72x02m5w2c8hzwf5tu5&v=c53035ea",
-    "llvm-resources.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/i5k3xjx87r3x45h95rs7e/llvm-resources.tar.gz?rlkey=20c1mcf60zfesnh25tbwud0ty&v=1584ab2e",
-    "lua.wasm": "https://dl.dropboxusercontent.com/scl/fi/yucx6vdxh0aip1ot2530z/lua.wasm?rlkey=b0t31pv54vhqd3yicptryngm8&v=55affe6f",
-    "make.wasm": "https://dl.dropboxusercontent.com/scl/fi/5z11eq5k4qlrf3l7ha2bh/make.wasm?rlkey=g5e91dklqpldzkalkka5vwmfe&v=65042898",
-    "nano.wasm": "https://dl.dropboxusercontent.com/scl/fi/xamuu0zp8qiymmb9i5tzz/nano.wasm?rlkey=c7self1kpa4mgotr0kk2e993v&v=f2fdc619",
-    "onig-wali.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/3arnt8lkkz2i1cueje3ix/onig-wali.tar.gz?rlkey=bwtu28ron6cx6kfc88uozbuca&v=0bff1d6a",
-    "openssh/scp.wasm": "https://dl.dropboxusercontent.com/scl/fi/wzf8fwr8kf4jbrnxcieae/scp.wasm?rlkey=cu1v4z4slf508ln4lr3uxu2ay&v=319438d7",
-    "openssh/sftp.wasm": "https://dl.dropboxusercontent.com/scl/fi/rca6couskegsduyb73pof/sftp.wasm?rlkey=cke5718c1970kw4oj0bpfssj3&v=7f04d2c7",
-    "openssh/ssh-add.wasm": "https://dl.dropboxusercontent.com/scl/fi/9mj444cw03nvyfhhn9ye9/ssh-add.wasm?rlkey=xm7rc6gkdfb69f0k3tiwxaldq&v=7925197f",
-    "openssh/ssh-agent.wasm": "https://dl.dropboxusercontent.com/scl/fi/gkm8bqltpvsd7hy0l29vr/ssh-agent.wasm?rlkey=h15et57apexcr25uadc0g00n6&v=432ffff7",
-    "openssh/ssh-keygen.wasm": "https://dl.dropboxusercontent.com/scl/fi/frwt87v3h5t8912fwrg30/ssh-keygen.wasm?rlkey=ooe22bd62pqywzauapjh9bkce&v=627786f8",
-    "openssh/ssh-keyscan.wasm": "https://dl.dropboxusercontent.com/scl/fi/o1aqbbuokufji1mehsozb/ssh-keyscan.wasm?rlkey=ox3eliqs7jpupdvp7q45allq6&v=6ef77244",
-    "openssh/ssh.wasm": "https://dl.dropboxusercontent.com/scl/fi/a2sflua8jrppds2ubttk9/ssh.wasm?rlkey=tg78ksvdh0e5z55b30fee2i9m&v=0c265d46",
-    "perl.wasm": "https://dl.dropboxusercontent.com/scl/fi/v4q42x21s2lqlyoneoe0j/perl.wasm?rlkey=uuxasg5p1omsshbmfmq0g4j4l&v=cedd3716",
-    "perllib.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/hqyf4xm4g3um6teh767f7/perllib.tar.gz?rlkey=qjpr5mddyaf9umxqyc5bh7bf7&v=7a4cbd2b",
-    "pkgcache/curl.wasm": "https://dl.dropboxusercontent.com/scl/fi/1ucz9r1g54my9jrt4cwdz/curl.wasm?rlkey=9272ayirvjdkfa07hjsmfk6or&v=a9e4625c",
-    "pkgcache/git.wasm": "https://dl.dropboxusercontent.com/scl/fi/bfxela9icqanlsq6yk9av/git.wasm?rlkey=friz2zitxmzuoaxt11lmcqycq&v=46e7a496",
-    "pkgcache/jq.wasm": "https://dl.dropboxusercontent.com/scl/fi/x17godbd3umveqhmtn82v/jq.wasm?rlkey=p5rqogqeq34ttsps9vi9xo8j1&v=4b15f105",
-    "pkgcache/openssl.wasm": "https://dl.dropboxusercontent.com/scl/fi/dpnvrscvtze21qq6xthpa/openssl.wasm?rlkey=bhy8p55k2h64xh0c07pgrp6g2&v=293e4858",
-    "pkgcache/rclone.wasm": "https://dl.dropboxusercontent.com/scl/fi/zn09sunwrttc375sqm7o1/rclone.wasm?rlkey=yghfvtuezg4729wddrsyusdc3&v=4c02fc13",
-    "pkgcache/tlswrap.wasm": "https://dl.dropboxusercontent.com/scl/fi/u906q3ypp6v9x77e0ha56/tlswrap.wasm?rlkey=gp6bh5i621dxad8ap6exsxs55&v=43ebb149",
-    "pkgs/bc.wasm": "https://dl.dropboxusercontent.com/scl/fi/g03casw87vfnrichzyyn4/bc.wasm?rlkey=scacsgyg77o18hcscrtijv0ns&v=1cb4d59e",
-    "pkgs/busybox.wasm": "https://dl.dropboxusercontent.com/scl/fi/0xfzel0omq7d3e8c0qau4/busybox.wasm?rlkey=myopg2961e9dt06ysa9by4yj9&v=a648887b",
-    "pkgs/bzip2.wasm": "https://dl.dropboxusercontent.com/scl/fi/hcuomgr9t8yvbtrfqk9jf/bzip2.wasm?rlkey=k9i43h13kobdukygo9gg3t3jk&v=9c3325e4",
-    "pkgs/cpio.wasm": "https://dl.dropboxusercontent.com/scl/fi/swzqf8uz22kgmtd2ljzjz/cpio.wasm?rlkey=5vrl8wykx0vy1llvkd6cq7hrq&v=65f3f1f4",
-    "pkgs/gzip.wasm": "https://dl.dropboxusercontent.com/scl/fi/6q2wry7xgjw0rf6arh7nk/gzip.wasm?rlkey=ma4tlqu9dbtqi3j65j2s0u14a&v=74d805d1",
-    "pkgs/m4.wasm": "https://dl.dropboxusercontent.com/scl/fi/kea0prk9ai26owkssgalj/m4.wasm?rlkey=yat1hv7pcq5s2pbzmygqbpb8k&v=deecaf89",
-    "pkgs/patch.wasm": "https://dl.dropboxusercontent.com/scl/fi/tuvrzy6l3u5a8zidfnh8q/patch.wasm?rlkey=99ibmfz7u1fzizk1tg85ak9xm&v=c06d3c59",
-    "pkgs/python.wasm": "https://dl.dropboxusercontent.com/scl/fi/8orrtdku0i08am0cq7zqf/python.wasm?rlkey=v4r6vy4xxyxouraorotvrn1fz&v=69f30e2e",
-    "pkgs/sed.wasm": "https://dl.dropboxusercontent.com/scl/fi/5g0r2yau8xfjfao83nyai/sed.wasm?rlkey=qvvps2dvq6npnpr1bh369hczd&v=6c9b1a8c",
-    "pkgs/ssh.wasm": "https://dl.dropboxusercontent.com/scl/fi/w1l7q2ewd2q33kbympv6f/ssh.wasm?rlkey=rguoyzu5ybgpdpccynpshb6ec&v=837278df",
-    "pkgs/which.wasm": "https://dl.dropboxusercontent.com/scl/fi/wg2pkfijjci3dl5oyu7n0/which.wasm?rlkey=yw8dvio5pmcmbybnt0csescpv&v=6518a3e0",
-    "pkgs/zlib.wasm": "https://dl.dropboxusercontent.com/scl/fi/1a0irwae41melswx2eapi/zlib.wasm?rlkey=p35finbn4fkvor3ss5sb0edtz&v=152bae6c",
-    "port-kit.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/84axu2f6w15euojbf4hx9/port-kit.tar.gz?rlkey=dwogl290mhe7sbdekmeq74h9q&v=5e86d72f",
-    "pylib.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/r0jf3tri66zrl8raafk5a/pylib.tar.gz?rlkey=sl25eqvoertrmphitejqorkfr&v=367ef5d7",
-    "python.wasm": "https://dl.dropboxusercontent.com/scl/fi/l6ix48s9m8s1m75zkvz8v/python.wasm?rlkey=1xp0n8ozj0kwdlvwu3qyc00w5&v=7b505a08",
-    "python_cxx.wasm": "https://dl.dropboxusercontent.com/scl/fi/aypmdn6yisb73aiekdc94/python_cxx.wasm?rlkey=w5i73ohzq07hgjqr8mx0e9xht&v=347a4c8b",
-    "qjs.wasm": "https://dl.dropboxusercontent.com/scl/fi/29dasdnj5ies3zn0y2tvq/qjs.wasm?rlkey=t0uutp8xgltgrelv6qgkle9zc&v=ea6122de",
-    "qjsc.wasm": "https://dl.dropboxusercontent.com/scl/fi/vcih0woavbljo0t40oda5/qjsc.wasm?rlkey=hmsddv1t6b6tfotyhugjuwtvh&v=e9a2b224",
-    "rclone-proxy1.wasm": "https://dl.dropboxusercontent.com/scl/fi/wie4iluyvzvw1jr1gf0qv/rclone-proxy1.wasm?rlkey=jnitw2nfeyamzbypxdd6y8bbu&v=c9754fb6",
-    "rootfs.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/greg89pi22smthbozjdyo/rootfs.tar.gz?rlkey=6m0i2yna37zez93ebsf6yxj3m&v=9fa8e7c6",
-    "rsync.wasm": "https://dl.dropboxusercontent.com/scl/fi/8fuvd0sud2sc96fqmaj4h/rsync.wasm?rlkey=nbqkxdqptzv9528jivd2e6w5l&v=0e6f8737",
-    "rustc-threads.wasm": "https://dl.dropboxusercontent.com/scl/fi/b5u53017h0y6qm3xx42xl/rustc-threads.wasm?rlkey=lszm5g2nha3q8psil374mb92r&v=cb9a769e",
-    "sqlite3.wasm": "https://dl.dropboxusercontent.com/scl/fi/lfl42zacrzyf0bm78cy6l/sqlite3.wasm?rlkey=vmmxj1w3rzctachf3pe4r5kgb&v=220f66dd",
-    "ssh.wasm": "https://dl.dropboxusercontent.com/scl/fi/nqi3xjik4qn54pwb1io80/ssh.wasm?rlkey=erb7lcvkpfblbwui925svqwab&v=50b94476",
-    "sshd-session.wasm": "https://dl.dropboxusercontent.com/scl/fi/e2vvcg3jhpjb5jo5q7zeh/sshd-session.wasm?rlkey=zrr0ugqb49zwqxdi9y01tmhdv&v=689e0de6",
-    "sshd.wasm": "https://dl.dropboxusercontent.com/scl/fi/gunysi3epe3quijf6ik48/sshd.wasm?rlkey=x79u8i45r67ls48dt4t3bxzp3&v=d00d5e2b",
-    "sshvfs.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/swozpnsvk0ag2rm96n6ff/sshvfs.tar.gz?rlkey=q6q22ylsymioygb9askjvc8ce&v=b05110e6",
-    "terminfo.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/437pxjae0s8f76hgdzsbd/terminfo.tar.gz?rlkey=znkvtoiawpncr85pidgf9cahw&v=deb03a5c",
-    "wali-rust-sysroot.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/wkfqxa3bk9t0esla8zm22/wali-rust-sysroot.tar.gz?rlkey=czkau7ujg5czqox6aq57me92b&v=3763a2c3",
-    "wali-sysroot.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/nnd7g060e5e1axd5r9p0b/wali-sysroot.tar.gz?rlkey=6dvhywzsjlo7x3kh21e7pbb0k&v=91aa087f",
-    "walios-docs.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/n0dcsekdqdsnquwyjedox/walios-docs.tar.gz?rlkey=k2uoostv8wlvxm8nzw53tvwyn&v=f8a87c3c",
-    "walios-ext.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/tx35b8e7nejulz3ea1pmu/walios-ext.tar.gz?rlkey=6cap60ysyemcnspy0setmi9rr&v=815ae965",
-    "walios-extras.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/d654nkpt744bsipflwt65/walios-extras.tar.gz?rlkey=rlikxgrx5zs8crnd9x6to0tbu&v=3199340e",
-    "walios-mpl.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/36953izg5wvobx45omm7g/walios-mpl.tar.gz?rlkey=xwiqg6o7x4vj4dfuxhwprxtp7&v=f4b5ba85",
-    "walios-numpy.tar.gz": "https://dl.dropboxusercontent.com/scl/fi/eubkzhmdhp5ha6kn0jed2/walios-numpy.tar.gz?rlkey=nz8i91b9o8fprj6h1bmvyl9x9&v=a5b1e2ae",
-    "xz.wasm": "https://dl.dropboxusercontent.com/scl/fi/5sftkfh2dd1n2g8vyn79n/xz.wasm?rlkey=y2p14azh8ujs5kbkmjyo220rk&v=82d7614e",
-    "yowasp/gen/llvm-resources.tar": "https://dl.dropboxusercontent.com/scl/fi/sa0ksmu0j9bwna8vvijnz/llvm-resources.tar?rlkey=wvq5etv2l6i88gl7vcp90lcq7&v=79eef0c3",
-    "zip.wasm": "https://dl.dropboxusercontent.com/scl/fi/r8a83a1wp3wr38pl5dhrw/zip.wasm?rlkey=y812bakl18rqx6rtos3jkvmdd&v=f5bd9a01",
-  };
-  // </os-files>
-  const PY_PATH = typeof g.WALIOS_PY_PATH === 'string' ? g.WALIOS_PY_PATH : '';
-  const SITECUSTOMIZE = typeof g.WALIOS_SITECUSTOMIZE === 'string' ? g.WALIOS_SITECUSTOMIZE : '';
-  const IMAGE_FILES_AT = typeof g.WALIOS_IMAGE_FILES_AT === 'string' ? g.WALIOS_IMAGE_FILES_AT : '/root/files';
-  // The build farm's package index (eze-paz/walios .github/workflows/farm.yml): one
-  // release per run, mirrored onto Dropbox by farm/cdn/dropbox-mirror.js. Its runnable
-  // packages join the package index as 'available' (one `apk add` away, never on PATH at
-  // boot). '' = off; self.WALIOS_FARM_INDEX overrides it.
-  // A tag is a frozen snapshot, so moving to a newer run is a deliberate edit here (+ this
-  // file's ?v). Current: r112 + the Rust lane (ripgrep, fd), 1424 packages indexed; what
-  // each earlier index added is in this file's git log.
-  // Packages resolve relative to this URL (same tag) unless their `file` is absolute.
-  // The default is this server's mirror of the tag's index (eze-paz/walios kernel/farm-index/,
-  // made by farm/cdn/dropbox-mirror.js): every `file` there is a public Dropbox link.
-  // If Dropbox is unreachable, `apk add` of a farm package fails; there is no other host.
-  const FARM_INDEX_FILE = 'farm-2026-12-14-92m-merge-r118-gees.json';
-  const FARM_INDEX = typeof g.WALIOS_FARM_INDEX !== 'string' ? '/walios/farm-index/' + FARM_INDEX_FILE
-    : /\/$/.test(g.WALIOS_FARM_INDEX) ? g.WALIOS_FARM_INDEX + FARM_INDEX_FILE : g.WALIOS_FARM_INDEX;
-  const NODE_BASE = typeof g.WALIOS_NODE_BASE === 'string' ? g.WALIOS_NODE_BASE : '/walios/walios-node-poc/';
-  // The index is fetched with this timeout, so an unreachable host costs seconds, not a boot.
-  const FARM_INDEX_TIMEOUT_MS = 8000;
+  // Where walios's own files are served from, when a host does not say (runMessage/pkgIndex `base`):
+  // the kernel/ folder of the walios repo. settings.json and package-index.json sit one level up.
+  const DEFAULT_BASE = '/walios/kernel/';
+  const CONFIG = (g.WALIOS_CONFIG && typeof g.WALIOS_CONFIG === 'object') ? g.WALIOS_CONFIG : {};
+  // The settings in effect: settings.json's values, then the host's WALIOS_CONFIG over them.
+  // Loaded by settings() on the first kernel boot; null until then.
+  let S = null;
+  // The package index is fetched with this timeout, so an unreachable host costs seconds, not a boot.
+  const INDEX_TIMEOUT_MS = 8000;
   // Farm wasm builds that fail the farm e2e (A/B e2e-x86-93) while Alpine's x86-64 build passes
   // the x86 pilot (x86pilot-8): `apk add` installs the x86-64 one (apk-x86). Kept on wasm:
   // openssh (sshd's walios wrapper) and poppler (the PDF tools). Drop a name once its wasm
@@ -174,10 +82,11 @@
   // calls carry the guest's placeholder token (every path under /root answers EIO).
   const RCLONE_WASM = 'rclone-proxy1.wasm?v=1';   // ?v: the kernel keeps it in Cache Storage (67 MB: past what the HTTP cache keeps)
   const OSSH = 'openssh/', OSSH_V = '?v=10.6p2';   // the built-in ssh client (manifest below)
-  const art = (u) => {
-    if (!u || u[0] === '/' || /^[a-z][a-z0-9+.-]*:/i.test(u)) return u;
-    return OS_FILES[u.replace(/\?.*$/, '')] || u;
-  };
+  // A package or binary by its name in package-index.json ('python_cxx.wasm?v=14' -> 'pkg:python_cxx.wasm'):
+  // the kernel finds it on a mirror. A ?v= here is only a note of which build the code expects;
+  // the index's sha256 decides which bytes are fetched. A url, an absolute path or a file of this
+  // repo ('./x', next to wali-worker.js) is unchanged.
+  const art = (u) => (!u || u[0] === '/' || u.startsWith('./') || /^[a-z][a-z0-9+.-]*:/i.test(u)) ? u : 'pkg:' + u.replace(/\?.*$/, '');
 
   // The main CPython. Reactor exec model: its exports are not wrapped in thunks that
   // re-run __wasm_call_ctors, which is what made every cross-module call re-initialise
@@ -261,7 +170,7 @@
                // instead of wali-proc-worker.js, and node's own lib/*.js runs on the page's
                // V8 over our syscalls. node lives in the walios repo
                // (kernel/walios-node-poc/, served under /walios/); see its README.md.
-               node: NODE_BASE + 'node-stub.wasm?v=i64',   // ?v: i64 offset params (2026-12-14)
+               node: './walios-node-poc/node-stub.wasm?v=i64',   // a file of this repo, next to wali-worker.js (the kernel resolves it)   // ?v: i64 offset params (2026-12-14)
                // The OpenSSH 10.6p2 CLIENT, built in like a distro's openssh-client. The farm's build (release
                // farm-2026-11-27-104, real fork: ssh-agent daemonizes), each fetched on first use.
                // sshd is `apk add openssh` (the server half: sshd, its helpers, a wrapper that
@@ -353,7 +262,7 @@
       // walios-repl.py's _loop_usable() then drives coroutines directly.
       e.WALIOS_ASYNCIO = '1';
       e.WALIOS_LAZY_PKGS = JSON.stringify(LAZY_PKGS);
-      if (PY_PATH) e.WALIOS_PY_PATH = PY_PATH;
+      if (S && S.pythonPath) e.WALIOS_PY_PATH = S.pythonPath;
       // Autoconf reads $CONFIG_SITE before anything else and, failing that, only
       // $prefix/share/config.site -- where prefix is the PACKAGE's --prefix (default
       // /usr/local), not ours. So the file has to be named explicitly or configure would
@@ -395,7 +304,7 @@
     // script, the tool's soffice bridge, the REPL's entry script).
     //
     //   kind        'terminal' | 'tool' | 'repl'  (selects env(kind) / eagerTars(kind))
-    //   base        where /walios/ is reachable from the caller (default '/walios/')
+    //   base        the url of walios's kernel/ folder (default '/walios/kernel/')
     //   busybox     root module url (default this.BUSYBOX)
     //   pkgs        pkgIndex() result or a promise of one (optional)
     //   manifest    host additions; win over the package index
@@ -407,8 +316,8 @@
     //   argv, cwd, pty, cols, rows   as in the run message
     // The busybox root module; BB_VER above names the build. What each build added: this file's git log.
     BUSYBOX: art('busybox.wasm?v=' + BB_VER),
-    // A file's link on the package server (Dropbox), by its name in OS_FILES ('port-kit.tar.gz');
-    // a url or an absolute path comes back unchanged.
+    // A file by its name in package-index.json ('port-kit.tar.gz' -> 'pkg:port-kit.tar.gz'), for
+    // a host to hand to the kernel (mount, tars); a url or an absolute path comes back unchanged.
     art,
     // Has this browser's workspace moved into the disk image?
     // Then /root outside the app folder lives there, for every host: the app's kernels and the
@@ -441,9 +350,48 @@
       if (!buf) { if (this._bootFiles.get(url) === p) this._bootFiles.delete(url); return null; }
       return buf.slice(0);
     },
+    // The settings in effect (settings.json + self.WALIOS_CONFIG), loaded once. base = the
+    // kernel/ folder's url; settings.json is the file next to that folder.
+    async settings(base) {
+      if (S) return S;
+      if (!this._settingsP) this._settingsP = (async () => {
+        const at = new URL('../settings.json', new URL(base || DEFAULT_BASE, (g.document && g.document.baseURI) || (g.location && g.location.href))).href;
+        const r = await fetch(at);
+        if (!r.ok) throw new Error(`walios settings ${at}: HTTP ${r.status}`);
+        const s = {};
+        for (const [k, v] of Object.entries((await r.json()).settings || {})) s[k] = v.value;
+        Object.assign(s, CONFIG);
+        s.packageIndex = new URL(s.packageIndex, at).href;
+        S = s;
+        return s;
+      })();
+      this._settingsP.catch(() => { this._settingsP = null; });
+      return this._settingsP;
+    },
+    // package-index.json (its url: the packageIndex setting), loaded once; null if unreachable.
+    async packageIndex(base) {
+      const s = await this.settings(base);
+      if (!this._pkgIndexP) this._pkgIndexP = (async () => {
+        const ac = new AbortController(), t = setTimeout(() => ac.abort(), INDEX_TIMEOUT_MS);
+        try { const r = await fetch(s.packageIndex, { signal: ac.signal }); return r.ok ? await r.json() : null; }
+        catch (_) { return null; } finally { clearTimeout(t); }
+      })();
+      const idx = await this._pkgIndexP;
+      if (!idx) this._pkgIndexP = null;
+      return idx;
+    },
+    // A file's links, in mirror order (settings.json), by its name in package-index.json; [] if
+    // the index does not list it. For a page that downloads a file itself (a progress bar): the
+    // kernel keeps the same links in its Cache Storage, so what the page fetched is not fetched twice.
+    async links(name, base) {
+      const s = await this.settings(base), idx = await this.packageIndex(base);
+      const f = idx && idx.files && idx.files[String(name).replace(/^pkg:/, '').replace(/\?.*$/, '')];
+      return f ? s.mirrors.map((m) => f[m]).filter(Boolean) : [];
+    },
     async runMessage(o) {
-      const base = o.base || '/walios/';
-      // the terminal: /root is the disk image and IMAGE_FILES_AT the host's store (its bridge is
+      const base = o.base || DEFAULT_BASE;
+      const set = await this.settings(base);
+      // the terminal: /root is the disk image and the imageFilesAt setting the host's store (its bridge is
       // scoped to the app folder), as in a host's whole-workspace kernels
       const img = o.kind === 'terminal' && await this.rootImage();
       const bb = o.busybox || this.BUSYBOX;
@@ -454,7 +402,7 @@
       if (rpc) {
         // On the default path for every python in the guest, so an import miss can ask
         // the host for the bundle.
-        const sc = await this.bootFile((SITECUSTOMIZE || base + 'walios-sitecustomize.py') + '?v=7'); if (sc) blobs['/site-packages/_shims/sitecustomize.py'] = sc;
+        const sc = await this.bootFile((set.sitecustomize || base + 'walios-sitecustomize.py') + '?v=7'); if (sc) blobs['/site-packages/_shims/sitecustomize.py'] = sc;
       }
       Object.assign(blobs, o.blobs || {});
       const env = Object.assign(
@@ -471,7 +419,8 @@
         o.env || {});
       return {
         t: 'run', wasm: bb,
-        strace: !!g.WALIOS_STRACE,   // debugging: self.WALIOS_STRACE = true logs every syscall to stderr
+        strace: !!set.strace,
+        packages: { index: set.packageIndex, mirrors: set.mirrors },   // where the kernel finds 'pkg:' files
         manifest: Object.assign({}, pkgs ? pkgs.manifest : {}, this.manifest(bb), o.manifest || {}),
         // o.tars: extra boot tars after the rootfs (a conversation's saved VM state,
         // kept by the host). The kernel installs a run message's tars on EVERY run,
@@ -481,7 +430,7 @@
         // rootfs.tar.gz must be versioned: fetchArt only Cache-Stores ?v= urls, so an
         // unversioned rootfs re-downloads on every cold boot (84 s first call on an iPhone).
         // Bump ?v= whenever the served rootfs.tar.gz is rebuilt.
-        tars: [[art('rootfs.tar.gz?v=2'), '/'], [art('git-core.tar.gz?v=4'), '/']].concat(o.tars || []), opfs: img ? IMAGE_FILES_AT : '/root', blobs,
+        tars: [[art('rootfs.tar.gz?v=2'), '/'], [art('git-core.tar.gz?v=4'), '/']].concat(o.tars || []), opfs: img ? set.imageFilesAt : '/root', blobs,
         ...(img ? { disk: '/root', diskStore: '.walios-image' } : {}),
         // /files is what the Pyodide backend calls the same OPFS root; a model that
         // learned "/files/..." paths there must not get ENOENT here.
@@ -504,7 +453,7 @@
                          'nm', 'strip', 'objdump', 'pkg-config', 'npm', 'npm-lite', 'pip', 'rustc', 'apk-x86', 'port'].map(async (n) => {
         // ?v= is cached immutable for a year (by a host that pins versions): bump it with ANY bin/
         // change.
-        const buf = await this.bootFile((base || '/walios/') + 'bin/' + n + '?v=15'); if (buf) b['/usr/bin/' + n] = buf;
+        const buf = await this.bootFile((base || DEFAULT_BASE) + 'bin/' + n + '?v=15'); if (buf) b['/usr/bin/' + n] = buf;
       }));
       if (b['/usr/bin/cc']) { b['/usr/bin/gcc'] = b['/usr/bin/cc'].slice(0); b['/usr/bin/clang'] = b['/usr/bin/cc'].slice(0); }
       if (b['/usr/bin/pip']) b['/usr/bin/pip3'] = b['/usr/bin/pip'].slice(0);
@@ -585,7 +534,7 @@
       // so exec falls through to busybox); only EXISTENCE is. busybox.links comes from the build.
       // Versioned WITH busybox.wasm (same ?v=), so the applet set arrives with its binary.
       // No links file: applets still RUN, they just cannot be stat'd.
-      const links = await this.bootFile((base || '/walios/') + 'busybox.links?v=' + BB_VER);
+      const links = await this.bootFile((base || DEFAULT_BASE) + 'busybox.links?v=' + BB_VER);
       if (links) { const marker = new TextEncoder().encode('#!busybox applet\n').buffer;
         for (const line of new TextDecoder().decode(links).split('\n')) { const q = line.trim();
           if (q.startsWith('/') && !b[q]) b[q] = marker.slice(0); } }
@@ -597,7 +546,7 @@
     async tlsBlobs(base) {
       const b = {};
       const enc = (s2) => new TextEncoder().encode(s2).buffer;
-      const ca = await this.bootFile((base || '/walios/') + 'cacert.pem');
+      const ca = await this.bootFile((base || DEFAULT_BASE) + 'cacert.pem');
       if (ca) b[this.CA_PATH] = ca;
       // safe.directory: the guest runs as root over an OPFS-backed tree, which git
       // otherwise refuses as "dubious ownership". Connection: close because the WISP
@@ -624,24 +573,20 @@
 
     // ---- Package index, for EVERY walios host --------------------------------
     // A runnable package can come from three places:
-    //   pkgcache/index.json   binaries users compiled in-tab and uploaded (e.g. git)
-    //   aports-catalog.json   the Alpine catalog; tier 'wasm' entries carry a wasm url,
-    //                         the rest can only be BUILT (terminal.html's build button)
-    //   FARM_INDEX            the build farm's packages (on Dropbox)
+    //   package-index.json onPath   tools on PATH at boot (files pkgcache/<name>.wasm, e.g. git)
+    //   aports-catalog.json         the Alpine catalog; tier 'wasm' entries name a wasm file,
+    //                               the rest can only be BUILT (terminal.html's build button)
+    //   package-index.json packages the build farm's packages
     // One loader for every host; `apk add` below asks through the frame channel. Nothing
     // is fetched until a binary is first exec'd.
     // `builtin` names (the host's own manifest) always win a name clash.
     async pkgIndex(base, builtin) {
-      base = base || '/walios/';
+      base = base || DEFAULT_BASE;
       builtin = builtin || {};
       const get = async (u) => { try { const r = await fetch(base + u); return r.ok ? await r.json() : null; } catch (_) { return null; } };
-      // The timeout bounds the wait for an answer only: a slow line still gets the whole body.
-      const getAbs = async (u, ms) => {
-        const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
-        try { const r = await fetch(u, { signal: ac.signal }); clearTimeout(t); return r.ok ? await r.json() : null; } catch (_) { return null; } finally { clearTimeout(t); }
-      };
-      const farmIndex = FARM_INDEX ? new URL(FARM_INDEX, g.location && g.location.href).href : '';
-      const [cache, cat, farm] = await Promise.all([get('pkgcache/index.json'), get('aports-catalog.json'), farmIndex ? getAbs(farmIndex, FARM_INDEX_TIMEOUT_MS) : null]);
+      const [idx, cat] = await Promise.all([this.packageIndex(base).catch(() => null), get('aports-catalog.json')]);
+      const files = (idx && idx.files) || {};
+      const cache = idx && { packages: idx.onPath || [] }, farm = idx && { packages: idx.packages || {} };
       const pk = {};                                         // name -> { url, tars, ver, kind, size, desc, src }
       const add = (name, e) => { if (!name || builtin[name] || pk[name]) return; pk[name] = e; };
       // pkgcache first: an in-tab build of X is the newest X (the ?t= is what
@@ -677,14 +622,10 @@
       // a wasm file found on PATH in the filesystem, and picks each program's ABI itself, so
       // these are as safe as an 'exe' (no native module meets a runtime of the other ABI).
       const FARM_KINDS = ['exe', 'pkg', 'mod', 'lib'];
-      // Builds newer than the farm index, pinned here until the next index carries them.
-      // rclone go-walios-16: its Dropbox SDK honours WALIOS_DROPBOX_PROXY (Dropbox through the
-      // host, which keeps the token).
-      // Only over an older farm build (a newer index, or a test's own rclone, wins).
-      { const rc = farm && farm.packages && farm.packages.rclone, m = rc && /go-walios-(\d+)\//.exec(rc.file || ''); if (m && +m[1] < 16) farm.packages.rclone = Object.assign({}, rc, { file: '../go-walios-16/rclone.wasm', ver: '1.76.0-sp1', size: 67364658, sha256: 'c9754fb69410d56b0fdd3fa1343c2d62ca4f9de5cc2a0dd0430834bd5278cdd7' }); }
-      if (farm && farm.packages) for (const [n, e] of Object.entries(farm.packages)) {
-        if (!e.file || !FARM_KINDS.includes(e.kind)) continue;
-        const u = new URL(e.file, farmIndex).href;
+      if (farm && farm.packages) for (let [n, e] of Object.entries(farm.packages)) {
+        if (!e.file || !FARM_KINDS.includes(e.kind) || !files[e.file]) continue;
+        const u = 'pkg:' + e.file;
+        e = Object.assign({ size: files[e.file].size }, e);
         if (e.kind === 'pkg') {
           add(n, { tar: u, deps: Array.isArray(e.deps) ? e.deps : [], ver: e.ver, size: e.size, kind: 'mod', src: 'farm',
                    desc: Array.isArray(e.bins) ? 'programs: ' + e.bins.join(' ') : undefined });
