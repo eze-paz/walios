@@ -312,6 +312,66 @@ function anonMunmap(idx, a) {
   if (len) anonForget(addr, anonNeed(len));
   return hostCallRaw(idx, a);
 }
+// FUTEX in the process's own worker. A thread's futex wait and wake are Atomics.wait / notify on
+// the process's shared memory, as on Linux where the kernel only parks the thread: through the
+// kernel thread every one was a round trip queued behind every other thread's syscalls, ~24 us
+// for a wake that found nobody (a native one: ~1 us), and a 3-thread git index-pack made 705,000
+// (2026-12-14, mostly musl's malloc lock). Control-block slots: FX_ADDR = the address this thread
+// waits on (0: none), FX_KICK = the kernel posted a signal (it notifies FX_ADDR then), FX_SHM = the
+// process has SysV shm attached: every futex goes to the kernel (cross-process futexes live there).
+// A signal ends a wait with EINTR after one kernel call that delivers it. Timeouts: FUTEX_WAIT's is
+// relative, WAIT_BITSET's absolute on CLOCK_MONOTONIC (the kernel's performance.now(): kTO is the
+// kernel's time origin) or, with FUTEX_CLOCK_REALTIME, the epoch.
+const FX_ADDR = 12, FX_KICK = 13, FX_SHM = 14;
+let kTO = T_ORIGIN, fxMem = null, fxBuf = null;
+function fxView() {
+  const m = gMemory || (inst && inst.exports.memory); if (!m) return null;
+  const b = m.buffer; if (!(b instanceof SharedArrayBuffer)) return null;
+  if (b !== fxBuf) { fxBuf = b; fxMem = new Int32Array(b); }
+  return fxMem;
+}
+function fxTimeoutMs(op, flags, tp) {
+  if (!tp) return Infinity;
+  const v = fxMem, sec = Number(new BigInt64Array(fxBuf, tp, 1)[0]), ns = v[(tp + 8) >> 2];
+  let ms = sec * 1000 + ns / 1e6;
+  if (op === 9) ms -= (flags & 0x100) ? nowE() : (T_ORIGIN + performance.now() - kTO);
+  return Math.max(0, ms);
+}
+function futexCall(idx, a) {
+  const op = Number(a[1]) & 0x7f, flags = Number(a[1]) | 0, addr = Number(a[0]) >>> 0;
+  const v = (op === 0 || op === 9 || op === 1 || op === 10 || op === 3 || op === 4) && !(addr & 3) && !Atomics.load(i32, FX_SHM) ? fxView() : null;
+  if (!v || addr + 4 > fxBuf.byteLength) return hostCall(idx, a);
+  if (op === 1 || op === 10) return BigInt(Atomics.notify(v, addr >> 2, Math.max(0, Number(a[2]) | 0)));
+  if (op === 3 || op === 4) {   // REQUEUE: woken instead of moved (a spurious wake, which every futex user expects)
+    if (op === 4 && Atomics.load(v, addr >> 2) !== (Number(a[5]) | 0)) return -11n;
+    const n = Atomics.notify(v, addr >> 2, Math.max(0, Number(a[2]) | 0) + Math.max(0, Number(a[3]) | 0));
+    return BigInt(n);
+  }
+  // WAIT / WAIT_BITSET
+  const val = Number(a[2]) | 0;
+  if (Atomics.load(v, addr >> 2) !== val) return -11n;
+  const ms = fxTimeoutMs(op, flags, Number(a[3]) >>> 0);
+  Atomics.store(i32, FX_ADDR, addr);
+  let r = 'kick';
+  // Poll first, as hostCallRaw does: most lock hand-offs come within microseconds, and waking a
+  // thread parked in Atomics.wait costs tens of microseconds. A changed word is a (spurious) wake.
+  if (!Atomics.load(i32, FX_KICK) && ms > 0) { const t0 = performance.now();
+    while (Atomics.load(v, addr >> 2) === val && !Atomics.load(i32, FX_KICK) && performance.now() - t0 < SPIN_MS) {}
+    if (Atomics.load(v, addr >> 2) !== val) { Atomics.store(i32, FX_ADDR, 0); return 0n; } }
+  if (!Atomics.load(i32, FX_KICK)) {
+    if (f64) { const s0 = f64[CPU_SINCE]; if (s0 > 0) { f64[CPU_ACC] += nowE() - s0; f64[CPU_SINCE] = 0; } }   // cpuPark
+    r = Atomics.wait(v, addr >> 2, val, ms);
+    if (f64) f64[CPU_SINCE] = nowE();   // cpuGo
+    if (Atomics.load(i32, FX_KICK)) r = 'kick';
+  }
+  Atomics.store(i32, FX_ADDR, 0);
+  if (r === 'kick') {   // a signal for this process: the kernel delivers it at a syscall, then EINTR
+    Atomics.store(i32, FX_KICK, 0);
+    const k = hostCall(idx, [a[0], 1, 0, 0, 0, 0]);   // FUTEX_WAKE of nobody: just the delivery
+    return k < 0n && k !== -11n ? k : -4n;
+  }
+  return r === 'ok' ? 0n : r === 'not-equal' ? -11n : -110n;
+}
 function hostCall(idx, args) {
   if (anonCache.length && anonFlushIdx.has(idx)) anonFlush();
   if (anonFlushIdx && anonFlushIdx.has(idx) && names[idx] === 'wali.SYS_mremap') anonForget(Number(args[0]) >>> 0, anonNeed(Number(args[1]) >>> 0));
@@ -637,7 +697,7 @@ self.onmessage = async (ev) => {
   const m = ev.data;
 
   if (m.t === 'init') {
-    ctl = m.ctl; names = m.names; sigs = m.sigs; bulk = m.bulk;
+    ctl = m.ctl; names = m.names; sigs = m.sigs; bulk = m.bulk; if (m.kto) kTO = m.kto;
     bulkOp = names.indexOf('@.dlbytes');
     i32 = new Int32Array(ctl);
     i64 = new BigInt64Array(ctl);
@@ -667,6 +727,7 @@ self.onmessage = async (ev) => {
       if (full.startsWith('@.')) continue;             // kernel-only op, not a wasm import
       if (mod === 'wali' && sig === 1 && nm === 'SYS_mmap') { imports[mod][nm] = (...a) => anonMmap(idx, a); continue; }
       if (mod === 'wali' && sig === 1 && nm === 'SYS_munmap') { imports[mod][nm] = (...a) => anonMunmap(idx, a); continue; }
+      if (mod === 'wali' && sig === 1 && nm === 'SYS_futex') { imports[mod][nm] = (...a) => futexCall(idx, a); continue; }
       if (nm === 'SYS_fork' && WebAssembly.Module.exports(m.mod).some((e) => e.name === 'asyncify_start_unwind')) {
         // fork() has to unwind the calling stack, and the stack lives here now -- so the
         // Asyncify half runs locally and the kernel is only asked for a pid once the
