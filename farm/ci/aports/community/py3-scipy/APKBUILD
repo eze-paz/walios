@@ -42,7 +42,6 @@ prepare() {
 }
 
 build() {
-	{ printf "int main(){return 0;}" > /tmp/t.c && ${CC:-wali-cc} -v /tmp/t.c -o /tmp/t.exe 2>&1 | tail -3; echo "T_EXE_B64 $(base64 -w0 /tmp/t.exe)"; ls -la $WALI_SYSROOT/lib/libc.a $TC/sysroot/lib/libc.a 2>&1; md5sum $WALI_SYSROOT/lib/libc.a $WALI_SYSROOT/lib/crt1.o 2>&1; echo TC=$TC SYSROOT=$WALI_SYSROOT; } >&2 || true
 	# a link through a response file skips the farm's side-module link (wali-cc reads its
 	# arguments, not @file): unuran_wrapper's 200 objects went that way
 	export MESON_RSP_THRESHOLD=10000000
