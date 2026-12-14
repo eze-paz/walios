@@ -10,9 +10,15 @@
 <h3>walios browser self-test</h3>
 <div id="log"></div>
 <div id="summary">running…</div>
+<!-- GitHub Pages sends no COOP/COEP: coi-register.js adds them with a service worker and reloads once. -->
+<script src="coi-register.js?v=1"></script>
 <script>
 'use strict';
 const logEl = document.getElementById('log'), sumEl = document.getElementById('summary');
+if (typeof SharedArrayBuffer !== 'function') {
+  sumEl.textContent = 'enabling cross-origin isolation (one-time reload)…';
+  throw new Error('walios selftest: no SharedArrayBuffer (not cross-origin isolated)');
+}
 const stdinSab = new SharedArrayBuffer(16 + 4096);
 const opfsSab = new SharedArrayBuffer(32 + (1 << 20));
 const opfsWorker = new Worker('../kernel/opfs-worker.js');
