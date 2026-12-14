@@ -4144,6 +4144,24 @@ function fcOffer(S, fd, h, positional) {
   fcStat.leases++;
   S._fcPend = { tid: S.curTid, fd, base: sn.base, len: sn.len, g, gv: Atomics.load(fcGen, g), p, pv: Atomics.load(fcGen, p), o };
 }
+// SYSCALL PROFILE (branch git-prof, not for main). Each syscall's round trip in four parts, from
+// stamps both sides write in the control block (epoch ms, so the two threads' clocks agree):
+//   wake   the guest stored REQ -> this thread picked it up        (by how: pfSrc below)
+//   serve  picked up -> REPLY stored                                (a blocking call's wait included)
+//   res    REPLY stored -> the guest saw it                         (written by the worker, read at its next call)
+// plus the worker's own totals: wait (REQ -> resume), local file-cache reads.
+const PROF = true, PF_REQ = 50, PF_REPLY = 51, PF_RES = 52, PF_SLEPT = 53, PF_WAIT = 54, PF_FCN = 55;
+const PF_SRC = ['loop', 'spin', 'poll', 'pollwake', 'waitAsync'];
+const profS = new Map();   // syscall -> { n, wake, serve, res, slept, src: [[n, wake] x PF_SRC], h: wake histogram }
+const PF_HB = [0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 5, 1e9];
+let profDoneWait = 0, profDoneFc = 0, kPollIn = false;
+function profEnt(nm) { let e = profS.get(nm); if (!e) profS.set(nm, e = { n: 0, wake: 0, serve: 0, serveMax: 0, res: 0, slept: 0, src: PF_SRC.map(() => [0, 0]), h: PF_HB.map(() => 0) }); return e; }
+function profSnapshot() {
+  let wait = profDoneWait, fc = profDoneFc;
+  for (const r of cpuLive) { wait += r.f64[PF_WAIT] || 0; fc += r.f64[PF_FCN] || 0; }
+  const sys = {}; for (const [k, e] of profS) sys[k] = JSON.parse(JSON.stringify(e));
+  return { wait, fc, sys, kBusyMs };
+}
 const KSPIN_MS = 0.02;   // _serve: poll this long for a process's next request before waitAsync (see there)
 const KDIE_SPIN_MS = 0.3;   // _serve: after an exit (DIE), poll this long for the worker's DONE
 // The serve loops' wait for a process's next request (kWait), past their own KSPIN_MS. Waking out
@@ -4176,7 +4194,7 @@ function kPoll() {
       if (v === KCTL.IDLE && e.state === KCTL.REPLY) { e.state = v; continue; }   // the guest took its reply: nothing to do yet
       // An ordinary syscall: answered here (the loop's tryFast), the loop stays parked. Then a
       // microtask turn, so what that call woke (a pipe's reader) runs before we poll on.
-      if (v === KCTL.REQ && e.fast && !e.armed) { const r = e.fast();
+      if (v === KCTL.REQ && e.fast && !e.armed) { kPollIn = true; let r; try { r = e.fast(); } finally { kPollIn = false; }
         if (r === 1) { e.state = KCTL.REPLY; hit = true; continue; }
         if (r) { e.served = r; } }
       kWake(e); woke = true;
@@ -10200,13 +10218,27 @@ class Process {
     const rec = { P: this, f64: new Float64Array(ctl) };
     cpuLive.add(rec);
     try { return await this._serveLoop(w, ctl, plan, bulk, st, isMain, tid); }
-    finally { cpuLive.delete(rec); const c = cpuOfRec(rec); this.cpuMs = (this.cpuMs || 0) + c; cpuDoneMs += c; }
+    finally { cpuLive.delete(rec); const c = cpuOfRec(rec); this.cpuMs = (this.cpuMs || 0) + c; cpuDoneMs += c; profDoneWait += rec.f64[PF_WAIT] || 0; profDoneFc += rec.f64[PF_FCN] || 0; rec.f64[PF_WAIT] = 0; rec.f64[PF_FCN] = 0; }
   }
   async _serveLoop(w, ctl, plan, bulk, st, isMain, tid) {
     const { names, parms, handlers } = plan;
     const I64 = 0x7e;
-    const i32 = new Int32Array(ctl), i64 = new BigInt64Array(ctl);
+    const i32 = new Int32Array(ctl), i64 = new BigInt64Array(ctl), pf64 = new Float64Array(ctl);
+    let pfT = 0, pfName = null, pfPrev = null, pfSrc = 0;
+    const pfPick = () => { if (PROF && !pfT) { pfT = nowEpoch(); pfName = names[Atomics.load(i32, 1)]; if (kPollIn) pfSrc = 2; } };
     const reply = (v) => { i64[KCTL.RET >> 3] = v;
+      if (PROF) {
+        const t = nowEpoch();
+        if (pfPrev) { const p = profEnt(pfPrev); p.res += pf64[PF_RES] || 0; p.slept += pf64[PF_SLEPT] ? 1 : 0; pfPrev = null; }
+        if (pfT) {
+          const e = profEnt(pfName), rq = pf64[PF_REQ], wk = rq > 0 ? Math.max(0, pfT - rq) : 0, sv = t - pfT;
+          e.n++; e.wake += wk; e.serve += sv; if (sv > e.serveMax) e.serveMax = sv;
+          e.src[pfSrc][0]++; e.src[pfSrc][1] += wk;
+          let b = 0; while (wk > PF_HB[b]) b++; e.h[b]++;
+          pfPrev = pfName;
+        }
+        pfT = 0; pfSrc = 0; pf64[PF_REPLY] = t;
+      }
       const L = this._fcPend; if (L && L.tid === tid) { this._fcPend = null;   // a read lease (shared file cache)
         const x = FC_I64; i64[x] = BigInt(L.fd); i64[x + 1] = BigInt(L.base); i64[x + 2] = BigInt(L.len); i64[x + 3] = BigInt(L.g); i64[x + 4] = BigInt(L.gv); i64[x + 5] = BigInt(L.p); i64[x + 6] = BigInt(L.pv); i64[x + 7] = BigInt(L.o);
         i32[FC_FLAG] = 1; }
@@ -10243,6 +10275,7 @@ class Process {
       }); }
     };
     const serveReq = async () => {
+      pfPick();
       kReqs++; kSerial++;
       const idx = Atomics.load(i32, 1), argc = Atomics.load(i32, 2);
       const pk = parms[idx];
@@ -10337,6 +10370,7 @@ class Process {
     // 0: not one of those (serveReq takes it); 1: answered; 2: an exit, dieWith ran; else the
     // handler's promise (a FUSE file): fastPending awaits it.
     const tryFast = () => {
+      pfPick();
       if (STRACE) return 0;
       const idx = Atomics.load(i32, 1);
       let k = fastK[idx]; if (k === 0) k = fastK[idx] = fastKind(names[idx]);
@@ -10588,10 +10622,11 @@ class Process {
         const t0 = performance.now(); let s2 = Atomics.load(i32, 0);
         const lim = s2 === KCTL.DIE ? KDIE_SPIN_MS : KSPIN_MS;
         while (((s2 = Atomics.load(i32, 0)) === KCTL.IDLE || s2 === KCTL.REPLY || s2 === KCTL.DIE) && performance.now() - t0 < lim) {}
-        if (s2 === KCTL.REQ || s2 === KCTL.DONE || s2 === KCTL.FORKED) continue;
+        if (s2 === KCTL.REQ || s2 === KCTL.DONE || s2 === KCTL.FORKED) { if (s2 === KCTL.REQ && !pfT) pfSrc = 1; continue; }
       }
       const kw = kWait(i32, state, tryFast);   // (the shared poller, then waitAsync: see KPOLL_IDLE_MS)
       if (kw) await Promise.race([kw.p, gone]); else await yieldNow();
+      if (PROF && kw && !kw.served && !pfT) pfSrc = kw.armed ? 4 : 3;
       if (exited) { kDrop(kw); break; }
       if (kw && kw.served) {   // the poller answered with tryFast: an exit (2) or a pending handler (a promise) is ours to finish
         if (kw.served !== 2) { const ret = await fastPending(kw.served); if (exited) break; if (ret !== null) reply(ret); }
@@ -11086,7 +11121,7 @@ self.onmessage = async (ev) => {
   if (m.t === 'tcp-open') { hostTcpOpen(m.mp, m.dport | 0); return; }
   // Kernel health on demand (the run's 1 s stats only flow while a run is going; a daemon
   // between runs is invisible without this).
-  if (m.t === 'kstats') { let r; try { r = Object.assign(statsSnapshot(performance.now()), { wisp: wispStat, autostarts: autostarts.map((A) => ({ ports: A.ports, pid: A.pid && procs.has(A.pid) ? A.pid : 0, starts: A.starts || 0, lastExit: A.lastExit || null })) }); } catch (e) { r = { error: String(e) }; } self.postMessage(Object.assign(r, { t: 'kstats', id: m.id })); return; }
+  if (m.t === 'kstats') { let r; try { r = Object.assign(statsSnapshot(performance.now()), { prof: profSnapshot(), wisp: wispStat, autostarts: autostarts.map((A) => ({ ports: A.ports, pid: A.pid && procs.has(A.pid) ? A.pid : 0, starts: A.starts || 0, lastExit: A.lastExit || null })) }); } catch (e) { r = { error: String(e) }; } self.postMessage(Object.assign(r, { t: 'kstats', id: m.id })); return; }
   if (m.t === 'fbuf-open') { hostFbufOpen(m.mp); return; }
   if (m.t === 'opfs-sab') { opfsSab = m.sab; return; }
   if (m.t === 'winsize') { if (m.rows) winRows = m.rows; if (m.cols) winCols = m.cols;

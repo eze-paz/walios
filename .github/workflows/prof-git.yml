@@ -1,0 +1,91 @@
+# Where git's time goes in walios against native git, on one runner: tests/walios/prof-git.mjs
+# (per-syscall round-trip profile from the git-prof kernel, then V8's sampling profiler in every
+# worker) and the same git version built natively, timed with perf / strace / time on the same
+# repo, workload and /etc/gitconfig. Results: prerelease prof-git-<run>-<mode>-<work>.
+name: prof-git
+on:
+  push:
+    branches: [git-prof]
+    paths: ['tests/walios/prof-git.mjs', '.github/workflows/prof-git.yml', 'kernel/wali-worker.js', 'kernel/wali-proc-worker.js']
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  prof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { work: [ip1, ip3, clone], mode: [time, v8] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install Playwright + Chromium
+        run: npm i playwright && npx playwright install --with-deps chromium
+      - name: Assets (git -O2 with function names, git-extras) and the repo
+        run: |
+          mkdir -p "$RUNNER_TEMP/assets" "$RUNNER_TEMP/srv"
+          curl -sSfL -o "$RUNNER_TEMP/assets/git-2.45.3-w4.wasm" https://github.com/eze-paz/walios/releases/download/gitspeed-5/git-o2-names.wasm
+          curl -sSfL -o "$RUNNER_TEMP/assets/git-extras.tar.gz" https://github.com/eze-paz/walios/releases/download/gittests-2.45.3-24/git-extras-2.45.3.tar.gz
+          git clone -q --bare https://github.com/curl/curl "$RUNNER_TEMP/srv/curl.git"
+          git -C "$RUNNER_TEMP/srv/curl.git" repack -a -d -q
+          du -sh "$RUNNER_TEMP/srv/curl.git/objects/pack"; nproc; lscpu | grep -E 'Model name|^CPU\(s\)'
+      - name: walios
+        env:
+          WALIOS_ASSETS: ${{ runner.temp }}/assets
+          RIG_SERVER_DIR: ${{ github.workspace }}/relay
+          REPO: ${{ runner.temp }}/srv/curl.git
+          WORK: ${{ matrix.work }}
+          RUNS: ${{ matrix.mode == 'time' && '3' || '1' }}
+          V8PROF: ${{ matrix.mode == 'v8' && '1' || '0' }}
+          V8PROF_DIR: ${{ runner.temp }}/v8prof
+          OUT: ${{ github.workspace }}/prof.json
+        run: node tests/walios/prof-git.mjs 2>&1 | tee prof.txt
+      - name: V8 profiles, per worker
+        if: always() && matrix.mode == 'v8'
+        run: |
+          cd "$RUNNER_TEMP/v8prof" || exit 0
+          ls -la | head -40
+          for f in $(ls -S *.log 2>/dev/null | head -8); do
+            echo "######## $f ($(grep -c '^tick,' "$f") ticks)" >> "$GITHUB_WORKSPACE/prof.txt"
+            node --prof-process "$f" 2>/dev/null | awk '/\[Summary\]/{s=1} /\[Bottom up/{b=1} s&&n<14{print;n++} b&&m<70{print;m++}' >> "$GITHUB_WORKSPACE/prof.txt"
+            node --prof-process "$f" 2>/dev/null | awk '/\[JavaScript\]|\[WebAssembly\]|\[C\+\+\]/{p=1;k=0} p&&k<28{print;k++} /^$/{p=0}' >> "$GITHUB_WORKSPACE/prof.txt"
+          done
+          tar czf "$GITHUB_WORKSPACE/v8logs.tgz" $(ls -S *.log | head -8) || true
+      - name: Native git 2.45.3 (same version), perf / strace / time
+        if: always() && matrix.mode == 'time'
+        env:
+          REPO: ${{ runner.temp }}/srv/curl.git
+          WORK: ${{ matrix.work }}
+        run: |
+          set +e
+          sudo apt-get install -y -q strace linux-tools-common "linux-tools-$(uname -r)" zlib1g-dev >/dev/null 2>&1
+          sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          cd "$RUNNER_TEMP"; curl -sSfL https://www.kernel.org/pub/software/scm/git/git-2.45.3.tar.xz | tar xJ
+          make -C git-2.45.3 -j4 -s NO_GETTEXT=1 NO_TCLTK=1 NO_CURL=1 NO_EXPAT=1 NO_PERL=1 NO_PYTHON=1 prefix="$RUNNER_TEMP/ng" install >/dev/null 2>&1
+          G="$RUNNER_TEMP/ng/bin/git"; $G --version
+          export GIT_CONFIG_SYSTEM="$GITHUB_WORKSPACE/walios-gitconfig.txt" HOME="$RUNNER_TEMP/nh"; mkdir -p "$HOME"
+          echo "== walios /etc/gitconfig used natively:"; cat "$GIT_CONFIG_SYSTEM"
+          P=$(ls "$REPO"/objects/pack/*.pack | head -1); rm -rf ne && $G init -q ne
+          git daemon --export-all --reuseaddr --base-path="$(dirname "$REPO")" --listen=127.0.0.1 --port=9418 & D=$!; sleep 1
+          case "$WORK" in
+            ip1) C="cd $RUNNER_TEMP/ne && rm -f /tmp/n.idx && $G index-pack --threads=1 -o /tmp/n.idx $P";;
+            ip3) C="cd $RUNNER_TEMP/ne && rm -f /tmp/n.idx && $G index-pack --threads=3 -o /tmp/n.idx $P";;
+            clone) C="cd $RUNNER_TEMP && rm -rf nc && $G clone -n -q git://127.0.0.1:9418/$(basename "$REPO") nc";;
+          esac
+          {
+          echo; echo "######## NATIVE $($G --version) $WORK"
+          for i in 1 2 3; do /usr/bin/time -f "native run: wall %e s user %U s sys %S s maxrss %M KB vol-cs %w invol-cs %c" sh -c "$C" >/dev/null; done 2>&1
+          echo "== perf stat"; perf stat -e task-clock,context-switches,cpu-migrations,page-faults sh -c "$C" 2>&1 >/dev/null | tail -12
+          echo "== strace -f -c -w (wall time per syscall; strace slows it)"; strace -f -c -w -S time -o /tmp/st.txt sh -c "$C" >/dev/null 2>&1; head -30 /tmp/st.txt
+          echo "== perf record: hottest symbols (all threads)"; perf record -q -F 2999 -o /tmp/perf.data sh -c "$C" >/dev/null 2>&1
+          perf report -i /tmp/perf.data --stdio --no-children --sort comm,dso,sym 2>/dev/null | grep -v '^#' | grep -v '^$' | head -45
+          } 2>&1 | tee -a "$GITHUB_WORKSPACE/prof.txt"
+          kill $D
+      - name: Publish
+        if: always()
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: |
+          tag="prof-git-${{ github.run_number }}-${{ matrix.mode }}-${{ matrix.work }}"
+          files="prof.txt"; [ -f prof.json ] && files="$files prof.json"; [ -f v8logs.tgz ] && files="$files v8logs.tgz"
+          gh release create "$tag" $files --prerelease --title "$tag" --notes "git profile, walios (git-prof kernel) vs native, ${{ github.sha }}" --target "${{ github.sha }}"

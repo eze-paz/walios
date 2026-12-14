@@ -44,6 +44,7 @@ const ST_PARK_GO_RUN = 9, ST_PARK_GO_REWIND = 10, ST_PARK_BYE = 11;
 const CPU_ACC = 32, CPU_SINCE = 33;   // bytes 256 / 264 of the control block
 let f64 = null;
 const T_ORIGIN = performance.timeOrigin;
+const PF_REQ = 50, PF_REPLY = 51, PF_RES = 52, PF_SLEPT = 53, PF_WAIT = 54, PF_FCN = 55;   // the kernel's SYSCALL PROFILE (branch git-prof)
 const nowE = () => T_ORIGIN + performance.now();
 function cpuGo() { if (f64) f64[CPU_SINCE] = nowE(); }
 function cpuPark() { if (f64) { const s0 = f64[CPU_SINCE]; if (s0 > 0) { f64[CPU_ACC] += nowE() - s0; f64[CPU_SINCE] = 0; } } }
@@ -313,8 +314,8 @@ function fcRead(idx, a, positional) {
         if (buf + n > mem.length) break;   // EFAULT: the kernel says so
         if (n) mem.set(fcA8.subarray(L.base + pos, L.base + pos + n), buf);
         if (Atomics.load(fcGen, L.g) !== L.gv || Atomics.load(fcGen, L.p) !== L.pv) break;   // changed while copying
-        if (positional) return BigInt(n);
-        if (Atomics.compareExchange(fcOff, L.o, o0, o0 + BigInt(n)) === o0) return BigInt(n);
+        if (positional) { if (f64) f64[PF_FCN]++; return BigInt(n); }
+        if (Atomics.compareExchange(fcOff, L.o, o0, o0 + BigInt(n)) === o0) { if (f64) f64[PF_FCN]++; return BigInt(n); }
       }
     }
     fcLeases.delete(fd);
@@ -345,6 +346,7 @@ function hostCallRaw(idx, args) {
   if (f64) { const s0 = f64[CPU_SINCE]; if (s0 > 0) { f64[CPU_ACC] += T_ORIGIN + tc - s0; f64[CPU_SINCE] = 0; } }   // cpuPark
   Atomics.store(i32, 2, n);
   Atomics.store(i32, 1, idx);
+  const tReq = tc; let slept = false; if (f64) f64[PF_REQ] = T_ORIGIN + tc;
   Atomics.store(i32, 0, ST_REQ);
   Atomics.notify(i32, 0);
   let first = true;
@@ -394,8 +396,10 @@ function hostCallRaw(idx, args) {
       }
       continue;
     }
+    slept = true;
     Atomics.wait(i32, 0, st);
   }
+  if (f64) { const tr = performance.now(); f64[PF_RES] = T_ORIGIN + tr - f64[PF_REPLY]; f64[PF_SLEPT] = slept ? 1 : 0; f64[PF_WAIT] += tr - tReq; }
   const ret = i64[RET >> 3];
   Atomics.store(i32, 0, ST_IDLE);
   if (f64) f64[CPU_SINCE] = T_ORIGIN + (first ? tc : performance.now());   // cpuGo (the spin's last clock read, if it did not sleep)
