@@ -15,7 +15,7 @@ script without #!, EACCES, EAGAIN...) falls back to the ordinary fork, which rep
 the usual way.
 
 Pipeline elements too (pipe_spawn): a plain element of a foreground pipeline -- no
-assignments, no redirections, not a builtin or function, words whose expansion has no side
+assignments, file and fd redirections only (opened here, handed over in the map), not a builtin or function, words whose expansion has no side
 effect -- is expanded in the shell and spawned with an fd map that puts the pipe ends on 0
 and 1 and closes the extra copies (so `yes | head -1` still gets its SIGPIPE).
 
@@ -120,6 +120,61 @@ static int pipe_word_ok(const char *p)
 	}
 	return 1;
 }
+/* the parent fd a child fd ends up as, scanning the map backwards: -2 closed */
+static int map_parent(const int *map, int n, int fd)
+{
+	int k;
+	for (k = n - 2; k >= 0; k -= 2)
+		if (map[k] == fd)
+			return map[k + 1] < 0 ? -2 : map[k + 1];
+	return fd;
+}
+/* The element's redirections as map pairs, files opened here (close-on-exec: only the map hands
+ * them over). 0, or -1: take the fork path -- which then reports any error itself, so nothing is
+ * printed here. Here-documents, fd variables, &> and noclobber are left to the fork path. */
+static int pipe_redirs(union node *r, int *map, int *n, int maxn, int *opened, int *nopen)
+{
+	for (; r; r = r->nfile.next) {
+		int fd = r->nfile.fd, p, fl;
+		if (*n + 2 > maxn)
+			return -1;
+		switch (r->type) {
+		case NTOFD: case NFROMFD:
+			if (r->ndup.vname)
+				return -1;
+			if (r->ndup.dupfd < 0) { map[(*n)++] = fd; map[(*n)++] = -1; break; }
+			if (r->ndup.dupfd == fd)
+				break;
+			p = map_parent(map, *n, r->ndup.dupfd);
+			if (p < 0 || fcntl(p, F_GETFD) < 0)
+				return -1;
+			map[(*n)++] = fd; map[(*n)++] = p;
+			break;
+		case NTO: case NCLOBBER: case NAPPEND: case NFROM: case NFROMTO: {
+			struct arglist fn;
+			if (r->type == NTO && Cflag)
+				return -1;
+			if (!pipe_word_ok(r->nfile.fname->narg.text) || *nopen >= 8)
+				return -1;
+			fn.list = NULL;
+			fn.lastp = &fn.list;
+			expandarg(r->nfile.fname, &fn, EXP_TILDE | EXP_REDIR);
+			if (!fn.list)
+				return -1;
+			fl = r->type == NFROM ? O_RDONLY : r->type == NFROMTO ? O_RDWR | O_CREAT
+			   : r->type == NAPPEND ? O_WRONLY | O_CREAT | O_APPEND : O_WRONLY | O_CREAT | O_TRUNC;
+			p = open(fn.list->text, fl | O_CLOEXEC, 0666);
+			if (p < 0)
+				return -1;
+			opened[(*nopen)++] = p;
+			map[(*n)++] = fd; map[(*n)++] = p;
+			break; }
+		default:
+			return -1;
+		}
+	}
+	return 0;
+}
 static int pipe_spawn(union node *c, int prevfd, int pip[2])
 {
 	struct arglist arglist;
@@ -128,10 +183,12 @@ static int pipe_spawn(union node *c, int prevfd, int pip[2])
 	struct cmdentry entry;
 	union node *a;
 	char **argv, **nargv;
-	int argc = 0, pid, map[10], n = 0;
+	int argc = 0, pid, map[32], n = 0, opened[8], nopen = 0;
 
-	if (!c || c->type != NCMD || c->ncmd.assign || c->ncmd.redirect || !c->ncmd.args)
+	if (!c || c->type != NCMD || c->ncmd.assign || !c->ncmd.args)
 		return -1;
+	if (prevfd == 1 || (pip[1] >= 0 && (pip[0] <= 1 || pip[1] <= 1)))
+		return -1;	/* the shell's own 0/1 were closed: leave the shuffling to the fork path */
 	if (uflag || xflag || may_have_traps || doing_jobctl)
 		return -1;
 	for (a = c->ncmd.args; a; a = a->narg.next)
@@ -154,13 +211,16 @@ static int pipe_spawn(union node *c, int prevfd, int pip[2])
 	find_command(argv[0], &entry, 0, pathval());
 	if (entry.cmdtype != CMDNORMAL)
 		goto out;
-	/* what the forked child would have done: prevfd on 0, pip[1] on 1, the rest closed */
-	if (prevfd > 0) { map[n++] = 0; map[n++] = prevfd; map[n++] = prevfd; map[n++] = -1; }
-	if (pip[1] >= 0) {
-		map[n++] = pip[0]; map[n++] = -1;
-		if (pip[1] > 1) { map[n++] = 1; map[n++] = pip[1]; map[n++] = pip[1]; map[n++] = -1; }
-	}
-	pid = ash_spawn_map(argv, pathval(), entry.u.index, map, n / 2);
+	/* what the forked child would have done: the pipe fds closed, prevfd on 0, pip[1] on 1,
+	 * then the element's own redirections (closes first: a later pair may reuse the number) */
+	if (prevfd > 0) { map[n++] = prevfd; map[n++] = -1; }
+	if (pip[1] >= 0) { map[n++] = pip[0]; map[n++] = -1; map[n++] = pip[1]; map[n++] = -1; }
+	if (prevfd > 0) { map[n++] = 0; map[n++] = prevfd; }
+	if (pip[1] >= 0) { map[n++] = 1; map[n++] = pip[1]; }
+	if (pipe_redirs(c->ncmd.redirect, map, &n, 32, opened, &nopen) == 0)
+		pid = ash_spawn_map(argv, pathval(), entry.u.index, map, n / 2);
+	while (nopen > 0)
+		close(opened[--nopen]);
  out:
 	popstackmark(&smark);
 	return pid;
