@@ -4156,6 +4156,8 @@ const profS = new Map();   // syscall -> { n, wake, serve, res, slept, src: [[n,
 const PF_HB = [0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 5, 1e9];
 let profDoneWait = 0, profDoneFc = 0, kPollIn = false, pfCurReq = 0;
 const FX_OP = { 0: 'WAIT', 1: 'WAKE', 3: 'REQUEUE', 4: 'CMP_REQUEUE', 9: 'WAIT_BITSET', 10: 'WAKE_BITSET' };
+const profStk = new Map();   // 'op|stack' -> samples (from the proc workers, see pfStack there)
+try { new BroadcastChannel('walios-prof').onmessage = (ev) => { const k = (FX_OP[ev.data.op] || ev.data.op) + ' | ' + ev.data.st; profStk.set(k, (profStk.get(k) || 0) + 1); }; } catch (_) {}
 const profFx = { addr: new Map(), sigWaitersMax: 0 }, pfWoke = new Map();   // pfWoke: 'pid:tid' of a woken futex waiter -> its waker's REQ stamp   // futex: per address [waits, wakes]; the longest sig.waiters list seen
 function profEnt(nm) { let e = profS.get(nm); if (!e) profS.set(nm, e = { n: 0, wake: 0, serve: 0, serveMax: 0, res: 0, slept: 0, src: PF_SRC.map(() => [0, 0]), h: PF_HB.map(() => 0) }); return e; }
 function profSnapshot() {
@@ -4163,7 +4165,8 @@ function profSnapshot() {
   for (const r of cpuLive) { wait += r.f64[PF_WAIT] || 0; fc += r.f64[PF_FCN] || 0; }
   const sys = {}; for (const [k, e] of profS) sys[k] = JSON.parse(JSON.stringify(e));
   const fxAddr = [...profFx.addr].sort((a, b) => (b[1][0] + b[1][1]) - (a[1][0] + a[1][1])).slice(0, 12).map(([a, v]) => [a.toString(16), v[0], v[1]]);
-  return { wait, fc, sys, kBusyMs, fxAddr, sigWaitersMax: profFx.sigWaitersMax };
+  const stacks = [...profStk].sort((a, b) => b[1] - a[1]).slice(0, 25);
+  return { wait, fc, sys, kBusyMs, fxAddr, sigWaitersMax: profFx.sigWaitersMax, stacks };
 }
 const KSPIN_MS = 0.02;   // _serve: poll this long for a process's next request before waitAsync (see there)
 const KDIE_SPIN_MS = 0.3;   // _serve: after an exit (DIE), poll this long for the worker's DONE

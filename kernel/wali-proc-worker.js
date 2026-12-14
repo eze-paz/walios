@@ -324,7 +324,19 @@ function fcRead(idx, a, positional) {
   fcTake();
   return r;
 }
+// (git-prof) who calls futex: every PF_STK_EVERY-th futex call's wasm stack goes to the kernel's
+// profile over a BroadcastChannel (the stack names come from the binary's name section)
+const PF_STK_EVERY = 97; let pfFxIdx = -2, pfFxN = 0, pfBC = null;
+function pfStack(idx, args) {
+  if (pfFxIdx === -2) pfFxIdx = names.indexOf('wali.SYS_futex');
+  if (idx !== pfFxIdx || (++pfFxN % PF_STK_EVERY)) return;
+  const lim = Error.stackTraceLimit; Error.stackTraceLimit = 14;
+  const st = (new Error().stack || '').split('\n').slice(1).map((l) => l.trim().replace(/^at /, '').replace(/ \(.*$/, '').replace(/ \[.*$/, '')).filter((l) => !/hostCall|pfStack|imports\.|fcRead|anonM/.test(l)).slice(0, 7).join(' < ');
+  Error.stackTraceLimit = lim;
+  try { (pfBC || (pfBC = new BroadcastChannel('walios-prof'))).postMessage({ op: Number(args[1]) & 0x7f, st }); } catch (_) {}
+}
 function hostCall(idx, args) {
+  pfStack(idx, args);
   if (fcLeases.size && anonFlushIdx && anonFlushIdx.has(idx)) fcLeases.clear();   // fork / vfork: a vfork child runs here with its own fd table
   if (anonCache.length && anonFlushIdx.has(idx)) anonFlush();
   if (anonFlushIdx && anonFlushIdx.has(idx) && names[idx] === 'wali.SYS_mremap') anonForget(Number(args[0]) >>> 0, anonNeed(Number(args[1]) >>> 0));

@@ -61,7 +61,7 @@ try {
     const k1 = await rig.call('kstats', 'P');
     const run = { ms: x.code === 0 ? x.ms : NaN, code: x.code, cpuMs: k1.cpuMs - k0.cpuMs, kBusyMs: k1.prof.kBusyMs - k0.prof.kBusyMs,
       waitMs: k1.prof.wait - k0.prof.wait, fcReads: k1.prof.fc - k0.prof.fc, sys: diffSys(k0.prof.sys, k1.prof.sys) };
-    out.runs.push(run); out.last = { fxAddr: k1.prof.fxAddr, sigWaitersMax: k1.prof.sigWaitersMax };
+    out.runs.push(run); out.last = { fxAddr: k1.prof.fxAddr, sigWaitersMax: k1.prof.sigWaitersMax, stacks: k1.prof.stacks };
     console.log(`run ${i}: wall ${run.ms} ms, guest cpu ${Math.round(run.cpuMs)} ms, guest wait on syscalls ${Math.round(run.waitMs)} ms, kernel busy ${Math.round(run.kBusyMs)} ms, cached reads ${run.fcReads}, code ${x.code}`);
   }
 } catch (e) { console.log('\nFAIL', e && e.stack || e); process.exitCode = 1; }
@@ -91,5 +91,6 @@ if (med) {
 }
 const kl = out.last || {};
 console.log('futex addresses (whole session, [addr, waits, wakes]): ' + JSON.stringify(kl.fxAddr || []) + '  longest signal-waiter list: ' + kl.sigWaitersMax);
+console.log('\nFUTEX CALLERS (1 in 97 calls sampled, whole session):'); for (const [k, n] of kl.stacks || []) console.log(String(n).padStart(7) + '  ' + k.slice(0, 400));
 console.log('RUNMS ' + out.runs.map((r) => r.ms).join(' '));
 if (process.env.OUT) fs.writeFileSync(process.env.OUT, JSON.stringify(out, null, 1));
