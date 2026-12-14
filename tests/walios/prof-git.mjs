@@ -33,7 +33,8 @@ const CMD = {
   ip3: 'cd /tmp/e && rm -f /tmp/o.idx && git index-pack --threads=3 -o /tmp/o.idx /tmp/p.pack',
   clone: `cd /root && rm -rf c && git clone -n -q git://10.9.9.9:9418/${RNAME} c && rm -rf c`,
 }[WORKN];
-const args = V8PROF ? ['--no-sandbox', '--no-zygote', '--js-flags=--prof --prof-sampling-interval=250'] : [];
+const args = V8PROF ? ['--no-sandbox', '--no-zygote', '--js-flags=--prof --prof-sampling-interval=250']
+  : process.env.PERF === '1' ? ['--no-sandbox', '--no-zygote', '--js-flags=--perf-basic-prof --interpreted-frames-native-stack'] : [];
 const rig = await startRig({ kernels: { P: path.join(repoRoot, 'kernel') }, wisp: true, wispLoopback: true, disk: true, wispPorts: '9418', wispNat: { '10.9.9.9': '127.0.0.1' }, args });
 const out = { work: WORKN, cmd: CMD, runs: [] };
 const diffSys = (a, b) => {

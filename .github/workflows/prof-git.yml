@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix: { work: [ip1, ip3, clone], mode: [time, v8] }
+      matrix: { work: [ip1, ip3, clone], mode: [time, perf] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,21 +37,24 @@ jobs:
           REPO: ${{ runner.temp }}/srv/curl.git
           WORK: ${{ matrix.work }}
           RUNS: ${{ matrix.mode == 'time' && '3' || '1' }}
-          V8PROF: ${{ matrix.mode == 'v8' && '1' || '0' }}
-          V8PROF_DIR: ${{ runner.temp }}/v8prof
+          PERF: ${{ matrix.mode == 'perf' && '1' || '0' }}
           OUT: ${{ github.workspace }}/prof.json
-        run: node tests/walios/prof-git.mjs 2>&1 | tee prof.txt
-      - name: V8 profiles, per worker
-        if: always() && matrix.mode == 'v8'
         run: |
-          cd "$RUNNER_TEMP/v8prof" || exit 0
-          ls -la | head -40
-          for f in $(ls -S *.log 2>/dev/null | head -8); do
-            echo "######## $f ($(grep -c '^tick,' "$f") ticks)" >> "$GITHUB_WORKSPACE/prof.txt"
-            node --prof-process "$f" 2>/dev/null | awk '/\[Summary\]/{s=1} /\[Bottom up/{b=1} s&&n<14{print;n++} b&&m<70{print;m++}' >> "$GITHUB_WORKSPACE/prof.txt"
-            node --prof-process "$f" 2>/dev/null | awk '/\[JavaScript\]|\[WebAssembly\]|\[C\+\+\]/{p=1;k=0} p&&k<28{print;k++} /^$/{p=0}' >> "$GITHUB_WORKSPACE/prof.txt"
-          done
-          tar czf "$GITHUB_WORKSPACE/v8logs.tgz" $(ls -S *.log | head -8) || true
+          if [ "$PERF" = 1 ]; then
+            sudo apt-get install -y -q linux-tools-common "linux-tools-$(uname -r)" >/dev/null 2>&1
+            sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+            perf record -q -F 1999 -o "$RUNNER_TEMP/w.data" -- node tests/walios/prof-git.mjs 2>&1 | tee prof.txt
+          else node tests/walios/prof-git.mjs 2>&1 | tee prof.txt; fi
+      - name: perf, walios (wasm and JS symbols from V8's perf maps)
+        if: always() && matrix.mode == 'perf'
+        run: |
+          {
+          echo; echo "######## PERF walios: busiest threads"
+          perf report -i "$RUNNER_TEMP/w.data" --stdio --no-children --sort comm,tid 2>/dev/null | grep -v '^#' | grep -v '^$' | head -20
+          echo; echo "######## PERF walios: hottest symbols, all threads"
+          perf report -i "$RUNNER_TEMP/w.data" --stdio --no-children --sort comm,dso,sym 2>/dev/null | grep -v '^#' | grep -v '^$' | head -70
+          } >> prof.txt 2>&1
+          ls /tmp/perf-*.map 2>/dev/null | head; wc -l /tmp/perf-*.map 2>/dev/null | tail -3
       - name: Native git 2.45.3 (same version), perf / strace / time
         if: always() && matrix.mode == 'time'
         env:
