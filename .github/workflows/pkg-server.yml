@@ -1,0 +1,16 @@
+# Dropbox is the only walios package server (CLAUDE.md). This fails any push that points a
+# package or binary anywhere else, adds a fallback host, or commits a binary into kernel/.
+name: pkg-server
+on:
+  push:
+  pull_request:
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node scripts/check-pkg-server.mjs

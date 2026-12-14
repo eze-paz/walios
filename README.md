@@ -162,13 +162,14 @@ instead is what made it fast enough for agents.
 ## Hosting
 
 The page itself is a few hundred kB of HTML and JS on GitHub Pages. Everything heavy comes
-from the package CDN: GitHub Releases on this repository behind a Cloudflare Worker that
-adds CORS.
+from the walios package server, one Dropbox folder (`/walios-pkgs/`), as public links. There is
+no other host and no fallback. See [farm/cdn/README.md](farm/cdn/README.md).
 
-- **OS images** (`busybox`, `python_cxx`, `clang`, the Python bundles, ...) come from release
-  [`pkgs-2026-12-03`](https://github.com/eze-paz/walios/releases/tag/pkgs-2026-12-03).
-- **Farm packages** come from `farm-*` releases.
-- **Fixed URLs.** A release tag is never changed, so every file is cached as immutable.
+- **OS images** (`busybox`, `python_cxx`, `clang`, the Python bundles, ...): `/walios-pkgs/os/`,
+  listed in the boot library (`OS_FILES` in `kernel/walios-backend.js`).
+- **Farm packages**: `/walios-pkgs/<farm tag>/`, listed in `kernel/farm-index/`.
+- **Fixed URLs.** A file is stored under its content hash and never overwritten, so every link
+  is cached as immutable.
 
 ## Repository layout
 
