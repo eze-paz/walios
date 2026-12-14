@@ -1,15 +1,15 @@
 # pjdfstest (POSIX file-system conformance) on this branch's kernel/, kernel only: the farm e2e
-# harness page boots it in headless Chromium (farm/e2e/pjdfstest.mjs), no host app in between.
+# harness page boots it in headless Chromium (tests/farm/pjdfstest.mjs), no host app in between.
 # ram = the kernel's own file system (/tmp); fuse = libfuse passthrough over it.
 # Gate: a failure that real Linux does not also have (release pjdfstest-linux-N: the same test
-# scripts on tmpfs and on the same passthrough, farm/fuse-walios/linux-ref.sh) fails the job.
-# busybox: the runtime farm e2e uses (farm/e2e/request.json); pjdfstest: release fuse-walios-N.
+# scripts on tmpfs and on the same passthrough, tests/fuse/linux-ref.sh) fails the job.
+# busybox: the runtime farm e2e uses (tests/farm/request.json); pjdfstest: release fuse-walios-N.
 name: pjdfstest-e2e
 on:
   workflow_dispatch:
   push:
     branches: [main, spawn-fast]
-    paths: ['kernel/wali-worker.js', 'kernel/wali-proc-worker.js', 'farm/e2e/pjdfstest.mjs', 'farm/e2e/harness.html', '.github/workflows/pjdfstest-e2e.yml']
+    paths: ['kernel/wali-worker.js', 'kernel/wali-proc-worker.js', 'tests/farm/pjdfstest.mjs', 'tests/farm/harness.html', '.github/workflows/pjdfstest-e2e.yml']
 permissions: { contents: read }
 concurrency: { group: 'pjdfstest-e2e-${{ github.ref }}', cancel-in-progress: true }   # per branch: a spawn-fast push no longer cancels main's gate
 jobs:
@@ -25,25 +25,25 @@ jobs:
         with: { node-version: 22 }
       - name: Playwright
         run: |
-          cd farm/e2e && npm init -y >/dev/null && npm i --no-save playwright@1.63.0 >/dev/null
+          cd tests/farm && npm init -y >/dev/null && npm i --no-save playwright@1.63.0 >/dev/null
           npx playwright install --with-deps chromium >/dev/null
       - name: Inputs
         run: |
           get() { tag=$1 dir=$2; shift 2; for f in "$@"; do
             curl -fsSL --retry 5 --retry-delay 5 -o "$dir/$f" "https://github.com/${{ github.repository }}/releases/download/$tag/$f" || return 1; done; }
           mkdir -p dl/rt dl/f dl/linux
-          get "$(node -p 'require("./farm/e2e/request.json").busybox')" dl/rt busybox.wasm busybox.links
-          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node farm/cdn/package-index.mjs --url rootfs.tar.gz)"
+          get "$(node -p 'require("./tests/farm/request.json").busybox')" dl/rt busybox.wasm busybox.links
+          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node build/farm/cdn/package-index.mjs --url rootfs.tar.gz)"
           get "$FUSE_RELEASE" dl/f pjdfstest.wasm fuse-passthrough.wasm pjdfstest-tests.tar.gz
           get "$LINUX_RELEASE" dl/linux linux-ram.txt linux-fuse.txt summary.txt
           ls -la dl/rt dl/f dl/linux
       - name: ram
         shell: bash   # -o pipefail: the driver's exit code, not tee's
-        run: node farm/e2e/pjdfstest.mjs --kernel kernel --rt dl/rt --fuse dl/f --linux dl/linux --place ram --jobs 3 --out pjd-ram.json | tee pjd-ram.log
+        run: node tests/farm/pjdfstest.mjs --kernel kernel --rt dl/rt --fuse dl/f --linux dl/linux --place ram --jobs 3 --out pjd-ram.json | tee pjd-ram.log
       - name: fuse passthrough
         if: always()
         shell: bash
-        run: node farm/e2e/pjdfstest.mjs --kernel kernel --rt dl/rt --fuse dl/f --linux dl/linux --place fuse --jobs 3 --file-secs 3000 --out pjd-fuse.json | tee pjd-fuse.log
+        run: node tests/farm/pjdfstest.mjs --kernel kernel --rt dl/rt --fuse dl/f --linux dl/linux --place fuse --jobs 3 --file-secs 3000 --out pjd-fuse.json | tee pjd-fuse.log
       - name: Summary
         if: always()
         run: |

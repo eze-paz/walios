@@ -43,18 +43,18 @@ jobs:
         id: tc
         with: { path: '${{ env.TC }}', key: '${{ env.TC_KEY }}' }
       - if: steps.tc.outputs.cache-hit != 'true' && steps.own.outputs.have != 'true'
-        run: bash farm/ci/toolchain.sh "$TC" && echo "$TC_KEY" > "$TC/.key"
+        run: bash build/compiler/toolchain.sh "$TC" && echo "$TC_KEY" > "$TC/.key"
       # walios' env reader (NUL-separated, so values may contain newlines: bash's exported
       # functions BASH_FUNC_x%%, which bats needs; autoconf's as_nl) -- the sysroot release
       # predates it. Idempotent (replaces libc.a's initenv member), so a cached toolchain is fine.
-      - name: libc env reader (farm/libc/src/env/initenv.c)
-        run: bash farm/ci/libc-envpatch.sh "$TC"
+      - name: libc env reader (build/compiler/libc/src/env/initenv.c)
+        run: bash build/compiler/libc-envpatch.sh "$TC"
       # Python recipes build on Python 3.14, the version walios runs (same extension suffix);
       # first on PATH, so `python3`/`gpep517` in the recipes are this one.
       - uses: actions/setup-python@v5
         with: { python-version: '3.14' }
       - uses: actions/cache/restore@v4
-        with: { path: '~/aptc', key: "apt-${{ hashFiles('farm/ci/apt-tools.sh') }}-${{ github.run_id }}" }
+        with: { path: '~/aptc', key: "apt-${{ hashFiles('build/farm/apt-tools.sh') }}-${{ github.run_id }}" }
       - name: Build tools
         run: |
           # Ubuntu's mirror once held a job 84 minutes in apt: short timeouts, retries, and
@@ -66,7 +66,7 @@ jobs:
           unwedge() { sudo pkill -9 -x apt-get 2>/dev/null || true; sudo pkill -9 -x dpkg 2>/dev/null || true; sudo dpkg --configure -a >/dev/null 2>&1 || true; }
           # R40 lost 17 jobs to a stalled Azure mirror (3 x 600 s): the third try uses archive.ubuntu.com.
           mirror() { sudo sed -i 's|http://azure.archive.ubuntu.com|http://archive.ubuntu.com|g' /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null; sudo timeout 300 apt-get $A update -qq; }
-          . farm/ci/apt-tools.sh
+          . build/farm/apt-tools.sh
           # The plan job's debs and package lists (farm.yml): no mirror involved.
           OFF="-o Dir::Cache::archives=$HOME/aptc/archives --no-download"
           if [ -d ~/aptc/lists ] && sudo cp -r ~/aptc/lists/. /var/lib/apt/lists/ &&
@@ -100,10 +100,10 @@ jobs:
             # here: "Remember to add 'LT_INIT'", aux files put in '.', and the tarball's older ltmain.sh
             # left in AC_CONFIG_AUX_DIR ("This is libtool 2.5.4, but ... LT_INIT comes from 2.6.2":
             # gnutls, libnl3; gpm: "cannot find required auxiliary files"). After it, what it copied
-            # to '.' also goes where configure.ac's AC_CONFIG_AUX_DIR says (farm/ci/libtoolize-aux.sh).
+            # to '.' also goes where configure.ac's AC_CONFIG_AUX_DIR says (build/farm/libtoolize-aux.sh).
             if [ -x /usr/local/bin/libtoolize ] && [ ! -e /usr/local/bin/libtoolize.real ]; then
               sudo mv /usr/local/bin/libtoolize /usr/local/bin/libtoolize.real
-              sudo install -m 755 farm/ci/libtoolize-aux.sh /usr/local/bin/libtoolize; fi
+              sudo install -m 755 build/farm/libtoolize-aux.sh /usr/local/bin/libtoolize; fi
           fi
           # Python recipes: gpep517 + installer (Alpine's wheel build/install), the common
           # PEP 517 backends and cython, in setup-python's 3.14 (sudo pip3 above is the system's).
@@ -120,7 +120,7 @@ jobs:
           # wasm binaries run on the host through host/host.js (binfmt_misc): recipes that
           # build a helper with $CC and run it mid-build (libcap's _makenames, code
           # generators) used to die with "Exec format error".
-          # With native-mode configure (farm/ci/config.site) every configure test program runs here too;
+          # With native-mode configure (build/farm/config.site) every configure test program runs here too;
           # one that hangs (a blocking read, a busy wait) is ended after 2 minutes.
           printf '#!/bin/sh\nWALI_HOST_ENV=1 exec timeout -k 5 120 node %s "$@"\n' "$PWD/host/host.js" | sudo tee /usr/local/bin/wali-run >/dev/null
           sudo chmod +x /usr/local/bin/wali-run
@@ -164,7 +164,7 @@ jobs:
             echo "::group::$p"
             # Own process group, killed whole after 25 min (openldap: ~650 configure checks alone pass 10 min): `timeout bash ...` only signals bash,
             # which waits for its hung child (a test, a prompt) and so never ends.
-            setsid bash farm/ci/build-one.sh "$p" overlay out > /dev/null < /dev/null & bp=$!
+            setsid bash build/farm/build-one.sh "$p" overlay out > /dev/null < /dev/null & bp=$!
             ( sleep 1500; kill -KILL -- -$bp 2>/dev/null ) & wp=$!
             wait $bp || true; kill $wp 2>/dev/null || true; wait $wp 2>/dev/null || true
             [ -f "out/$p.json" ] || echo "{\"pkg\":\"$p\",\"ver\":\"?\",\"status\":\"fail\",\"reason\":\"timeout\",\"secs\":1500}" > "out/$p.json"

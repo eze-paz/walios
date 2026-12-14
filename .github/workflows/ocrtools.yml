@@ -1,5 +1,5 @@
 # OCR for walios (tesseract 5 + leptonica, tessdata best_int spa/cat/eng/osd), from upstream sources
-# with farm/ocrtools/build.sh on the farm
+# with build/programs/ocrtools/build.sh on the farm
 # toolchain, smoke-tested on the node WALI host, published as a prerelease whose
 # <name>.pkg.tar.gz files `apk add` mounts (kind 'pkg' in a farm index).
 name: ocrtools
@@ -32,13 +32,13 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/tc
-          key: pdftools-tc-${{ hashFiles('farm/ci/toolchain.sh') }}
+          key: pdftools-tc-${{ hashFiles('build/compiler/toolchain.sh') }}
       - name: Toolchain
-        run: bash farm/ci/toolchain.sh "$RUNNER_TEMP/tc"
+        run: bash build/compiler/toolchain.sh "$RUNNER_TEMP/tc"
       - name: Build tesseract (+ leptonica, zlib, libpng, libjpeg)
-        run: WALI_TC="$RUNNER_TEMP/tc" bash farm/ocrtools/build.sh "$RUNNER_TEMP/w" tesseract
+        run: WALI_TC="$RUNNER_TEMP/tc" bash build/programs/ocrtools/build.sh "$RUNNER_TEMP/w" tesseract
       - name: Pack tessdata (best_int spa cat eng osd)
-        run: bash farm/ocrtools/build.sh "$RUNNER_TEMP/w" tessdata
+        run: bash build/programs/ocrtools/build.sh "$RUNNER_TEMP/w" tessdata
       - name: Smoke tesseract
         run: |
           P="$RUNNER_TEMP/w/pkg"
@@ -46,7 +46,7 @@ jobs:
           sudo cp -r "$P/tesseract/usr/share/." /usr/share/
           sudo cp -r "$P/tesseract-data/usr/share/." /usr/share/
           mkdir -p dist
-          bash farm/ocrtools/smoke.sh "$P" 2>&1 | tee dist/smoke-tesseract.txt
+          bash build/programs/ocrtools/smoke.sh "$P" 2>&1 | tee dist/smoke-tesseract.txt
           exit ${PIPESTATUS[0]}
       - name: Collect
         if: always()

@@ -1,5 +1,5 @@
 # FUSE test filesystems for walios: libfuse 3 examples (hello, passthrough, ...), fusermount3
-# and pjdfstest, built with the farm toolchain (farm/ci/toolchain.sh), published as release
+# and pjdfstest, built with the farm toolchain (build/compiler/toolchain.sh), published as release
 # fuse-walios-N (libfuse first, pjdfstest added when it is built).
 # They test FUSE in the walios kernel (phase 1 of FUSE + rclone in walios).
 # Trigger: run it by hand (workflow_dispatch).
@@ -21,8 +21,8 @@ jobs:
         id: tc
         with: { path: '${{ env.TC }}', key: '${{ env.TC_KEY }}' }
       - if: steps.tc.outputs.cache-hit != 'true'
-        run: bash farm/ci/toolchain.sh "$TC"
-      - run: bash farm/ci/libc-envpatch.sh "$TC"
+        run: bash build/compiler/toolchain.sh "$TC"
+      - run: bash build/compiler/libc-envpatch.sh "$TC"
       - uses: actions/setup-python@v5
         with: { python-version: '3.14' }
       - name: Build tools
@@ -35,7 +35,7 @@ jobs:
       # wali-run) otherwise waits for ever -- run 2 sat 40 minutes in "Build libfuse".
       - name: Build libfuse
         timeout-minutes: 40
-        run: STAGE=libfuse bash farm/fuse-walios/build.sh "$TC" out < /dev/null
+        run: STAGE=libfuse bash tests/fuse/build.sh "$TC" out < /dev/null
       # The job summary is public (logs need a login): log tails go there.
       - name: Release (libfuse)
         if: always()
@@ -44,11 +44,11 @@ jobs:
           set -x; mkdir -p out; touch out/summary.txt
           { echo '## libfuse'; echo '```'; cat out/summary.txt; for l in out/libfuse-setup.log out/libfuse-build.log; do echo "--- $l"; tail -40 "$l" 2>/dev/null || true; done; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           find out -size 0 -delete; ls -la out || true
-          gh release create "fuse-walios-${{ github.run_number }}" --prerelease --target "${{ github.sha }}" --title "fuse-walios-${{ github.run_number }}" --notes "FUSE test filesystems for walios: libfuse $(cat farm/fuse-walios/LIBFUSE_VERSION) examples, fusermount3, pjdfstest" out/* \
+          gh release create "fuse-walios-${{ github.run_number }}" --prerelease --target "${{ github.sha }}" --title "fuse-walios-${{ github.run_number }}" --notes "FUSE test filesystems for walios: libfuse $(cat tests/fuse/LIBFUSE_VERSION) examples, fusermount3, pjdfstest" out/* \
             || gh release upload "fuse-walios-${{ github.run_number }}" out/* --clobber
       - name: Build pjdfstest
         timeout-minutes: 50
-        run: STAGE=pjdfstest bash farm/fuse-walios/build.sh "$TC" out2 < /dev/null
+        run: STAGE=pjdfstest bash tests/fuse/build.sh "$TC" out2 < /dev/null
       - name: Release (pjdfstest)
         if: always()
         env: { GH_TOKEN: '${{ github.token }}' }

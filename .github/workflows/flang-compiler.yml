@@ -17,7 +17,7 @@ jobs:
       - uses: actions/cache/restore@v4
         with: { path: .ccache, key: 'flang-ccache-${{ github.run_id }}', restore-keys: flang-ccache- }
       - name: Build
-        run: OUT=$GITHUB_WORKSPACE/dist bash farm/flang-compiler/build.sh
+        run: OUT=$GITHUB_WORKSPACE/dist bash build/compiler/flang/build.sh
       - name: ccache stats
         if: always()
         run: ccache -s | head -12

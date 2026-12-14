@@ -6,7 +6,7 @@ name: mirrors
 on:
   push:
     branches: [main]
-    paths: ['package-index.json', 'settings.json', 'farm/cdn/mirrors.mjs', 'farm/cdn/package-index.mjs', '.github/workflows/mirrors.yml']
+    paths: ['package-index.json', 'settings.json', 'build/farm/cdn/mirrors.mjs', 'build/farm/cdn/package-index.mjs', '.github/workflows/mirrors.yml']
   schedule:
     - cron: '17 4 * * *'
   workflow_dispatch:
@@ -22,6 +22,6 @@ jobs:
         with: { node-version: 22 }
       - name: sync (upload what Cloudflare is missing)
         env: { GITHUB_TOKEN: '${{ github.token }}' }
-        run: node farm/cdn/mirrors.mjs sync
+        run: node build/farm/cdn/mirrors.mjs sync
       - name: verify (every file, every mirror, sha256)
-        run: node farm/cdn/mirrors.mjs verify
+        run: node build/farm/cdn/mirrors.mjs verify

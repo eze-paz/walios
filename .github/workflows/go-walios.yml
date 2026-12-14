@@ -1,12 +1,12 @@
 # Go for walios: a GOOS=linux GOARCH=wasm port of Go (syscalls = WALI imports, imported
-# shared memory, single-threaded runtime like wasip1). Applies farm/go-walios/go-walios.patch
+# shared memory, single-threaded runtime like wasip1). Applies build/compiler/go/go-walios.patch
 # to Go, builds the toolchain, compiles probes and std for linux/wasm, publishes them.
-# Trigger: push farm/go-walios/** .
+# Trigger: push build/compiler/go/** .
 name: go-walios
 on:
   push:
     branches: [main, feature/root-image]
-    paths: [farm/go-walios/**, .github/workflows/go-walios.yml]
+    paths: [build/compiler/go/**, .github/workflows/go-walios.yml]
 permissions: { contents: write }
 concurrency: { group: go-walios, cancel-in-progress: true }
 jobs:
@@ -19,9 +19,9 @@ jobs:
         with: { go-version: stable, cache: false }
       - name: Patched Go toolchain
         run: |
-          GOVER=$(cat farm/go-walios/GOVERSION)
+          GOVER=$(cat build/compiler/go/GOVERSION)
           git clone -q --depth 1 --branch "$GOVER" https://github.com/golang/go.git goroot
-          cd goroot && git apply --whitespace=nowarn ../farm/go-walios/go-walios.patch
+          cd goroot && git apply --whitespace=nowarn ../build/compiler/go/go-walios.patch
           cd src && GOROOT_BOOTSTRAP=$(go env GOROOT) ./make.bash 2>&1 | tail -40
           echo "$PWD/../bin" >> "$GITHUB_PATH"
       - name: Windows toolchain (for local iteration)
@@ -41,18 +41,18 @@ jobs:
       - name: Probes
         run: |
           export PATH="$PWD/goroot/bin:$PATH"
-          cd farm/go-walios/probes
+          cd build/compiler/go/probes
           for p in */; do p=${p%/}
             GOOS=linux GOARCH=wasm go build -o ../../../out/$p.wasm ./$p > ../../../out/$p.build.log 2>&1 && echo "$p OK" || { echo "$p FAIL"; cat ../../../out/$p.build.log | head -40; }
           done | tee -a ../../../out/summary.txt
       - name: rclone (linux/wasm)
         run: |
           export PATH="$PWD/goroot/bin:$PATH"
-          RV=$(cat farm/go-walios/rclone/VERSION)
+          RV=$(cat build/compiler/go/rclone/VERSION)
           git clone -q --depth 1 --branch "$RV" https://github.com/rclone/rclone rc
-          mkdir -p rc/cmd/walios && cp farm/go-walios/rclone/cmd-walios/main.go rc/cmd/walios/
+          mkdir -p rc/cmd/walios && cp build/compiler/go/rclone/cmd-walios/main.go rc/cmd/walios/
           cd rc && GOOS=linux GOARCH=wasm go mod download
-          python3 ../farm/go-walios/tools/mkpatched.py ../farm/go-walios/rclone/rules.txt "$PWD/../mods" "$(go env GOMODCACHE)" go.mod
+          python3 ../build/compiler/go/tools/mkpatched.py ../build/compiler/go/rclone/rules.txt "$PWD/../mods" "$(go env GOMODCACHE)" go.mod
           GOOS=linux GOARCH=wasm go build -mod=mod -trimpath -ldflags "-s -w" -o ../out/rclone.wasm ./cmd/walios 2>&1 | tail -30
           ls -l ../out/rclone.wasm && echo "rclone OK" >> ../out/summary.txt || echo "rclone FAIL" >> ../out/summary.txt
       - name: Release

@@ -5,9 +5,9 @@ their own licenses:
 
 - WALI (WebAssembly Linux Interface) and wali-musl: MIT.
   https://github.com/arjunr2/WALI  (the ABI, syscall numbering and musl port;
-  musl itself is MIT). walios's musl patches are under farm/libc/.
+  musl itself is MIT). walios's musl patches are under build/compiler/libc/.
 - BusyBox: GPL-2.0 (busybox.wasm, pkgs/busybox.wasm: on the package server). Built by
-  farm/build-busybox-wali.sh from unmodified upstream sources.
+  build/programs/busybox/build-wsl.sh from unmodified upstream sources.
 - CPython 3.14: PSF-2.0 (python_cxx.wasm, pylib.tar.gz).
 - LLVM / clang / lld 22: Apache-2.0 with LLVM exception (clang.wasm,
   llvm-resources.tar.gz; core build by the YoWASP project, converted to shared
@@ -22,4 +22,4 @@ their own licenses:
 - xterm.js: MIT. Mozilla CA bundle (cacert.pem): MPL-2.0.
 
 Source for GPL components is unmodified upstream; the build recipes are in
-farm/ and the tarball versions are recorded there.
+build/ and the tarball versions are recorded there.

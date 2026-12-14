@@ -126,7 +126,7 @@ function waliFfiImports(exp, jspi) {
       ...sec(7, [1, 1, 0x66, 0, 0])]);                    // export f = function 0
     return new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { f } }).exports.f;
   };
-  // binaryen --fpcast-emu (farm/ci/fpcast-all.txt: every GObject program) gives every table
+  // binaryen --fpcast-emu (build/workarounds/fpcast-all.txt: every GObject program) gives every table
   // entry ONE type: N i64 params -> i64 (N = max-func-params, 16 or 32), values converted as
   // binaryen's toABI/fromABI do (i32 zero-extended, floats reinterpreted). Calls into such a
   // table, and closures put in it, use that type: else GTK's generic marshaller hands
@@ -152,7 +152,7 @@ function waliFfiImports(exp, jspi) {
   // the rest (clang's wasm32 ABI) -- so the extra values became that address ('%d' printed 0,
   // '%s' "(null)"). When the table entry takes fewer parameters than the call carries, the
   // values past its last-but-one go in such a buffer, laid out as walios' libffi lays out a
-  // declared variadic call (runtimes/libffi/ffi.c va_layout: each aligned to max(4, its size)),
+  // declared variadic call (build/compiler/libffi/ffi.c va_layout: each aligned to max(4, its size)),
   // on the caller's stack below __stack_pointer, as alloca would.
   // Only for libc's variadic functions, known by their exported function object: a table
   // entry's parameter count alone does not tell (CPython's ctypes cast() takes fewer wasm
@@ -1705,7 +1705,7 @@ class Process {
   makeImports(mod) {
     const wali = {};
     const S = this;
-    // walios ILP32 binaries (32-bit long; runtimes/sysroot32) say so in a custom section
+    // walios ILP32 binaries (32-bit long; build/compiler/sysroot32) say so in a custom section
     this.ilp32 = WebAssembly.Module.customSections(mod, 'wali.abi').some((b) => Buffer.from(b).toString().includes('ilp32'));
     const extra = {};
     // Asyncify-capable module (has the unwind/rewind controls wasm-opt --asyncify adds)?
@@ -1743,7 +1743,7 @@ class Process {
       const name = im.name;
       if (name === '__init' || name === '__deinit') wali[name] = () => 0;
       else if (name === '__get_init_envfile0') wali[name] = (buf, sz) => {
-        // walios libc (farm/libc/src/env/initenv.c): NUL-separated, so values may contain
+        // walios libc (build/compiler/libc/src/env/initenv.c): NUL-separated, so values may contain
         // newlines. Older binaries import __get_init_envfile (below).
         if (!S.env.length) return 0;
         const f = path.join(require('os').tmpdir(), `wali_env0_${process.pid}_${S.pid}`);
@@ -1751,7 +1751,7 @@ class Process {
         S.wstr(buf, f, sz); return 1;
       };
       else if (name === '__get_init_env0') wali[name] = (buf, sz) => {
-        // walios libc since cdc5ab0 (farm/libc/src/env/initenv.c): the NUL-separated
+        // walios libc since cdc5ab0 (build/compiler/libc/src/env/initenv.c): the NUL-separated
         // environment straight into libc's buffer. (0, 0) asks for the size; (buf, n) fills it.
         // Without this the catch-all below answered a BigInt to an i32 import and every program
         // built on that libc trapped in init_env ("Cannot convert a BigInt value to a number"):
@@ -1777,11 +1777,11 @@ class Process {
       else if (name === 'log_execution') { // wasm-opt --log-execution instrumentation: a hook at every
         // basic-block entry. This is the compute-loop preemption point: even a
         // syscall-free spin can deliver signals, park on SIGSTOP, and yield its
-        // quantum. Opt-in per binary (build with farm/instrument-preempt.sh).
+        // quantum. Opt-in per binary (build with build/compiler/instrument-preempt.sh).
         // V8 traps ANY Suspending call outside a promising context, and shared-memory
         // links put an instrumented __wasm_init_memory in the START section — so
         // preempt-instrumented binaries must be linked WITHOUT --shared-memory
-        // (see farm/instrument-preempt.sh). Under JSPI the slow path really
+        // (see build/compiler/instrument-preempt.sh). Under JSPI the slow path really
         // yields/parks; in the sync model it delivers signals and timers only.
         let fuel = 0;
         const check = () => {                          // shared fast-path body

@@ -91,16 +91,16 @@
   // The main CPython. Reactor exec model: its exports are not wrapped in thunks that
   // re-run __wasm_call_ctors, which is what made every cross-module call re-initialise
   // mimalloc and flood stderr (25GB across a 12-package run, ~14x slower imports).
-  // Built in eze-paz/walios (runtimes/cpython*) on wali-musl: subprocess, os.popen, os.system
+  // Built in eze-paz/walios (build/programs/cpython*) on wali-musl: subprocess, os.popen, os.system
   // and posix_spawn work. It, perl, lua and the bundles below are the farm's ILP32 (32-bit long)
   // ABI, so farm mod/lib packages dlopen into them. Old bytes stay served from the box's
   // walios/.v/ pins.
   const MAIN = art('python_cxx.wasm?v=15');
-  // Perl 5.44.0 (eze-paz/walios runtimes/perl/build.sh): core XS modules linked in statically; its
+  // Perl 5.44.0 (eze-paz/walios build/programs/perl/build.sh): core XS modules linked in statically; its
   // library (perllib.tar.gz, privlib /usr/lib/perl5/5.44.0) mounts on first run.
   // XS modules from the farm (auto/*/*.so) load as wasm side modules (DynaLoader).
   const PERL = art('perl.wasm?v=4');
-  // Lua 5.4.8 (eze-paz/walios runtimes/lua/build.sh). C modules (/usr/lib/lua/5.4/*.so, wasm side
+  // Lua 5.4.8 (eze-paz/walios build/programs/lua/build.sh). C modules (/usr/lib/lua/5.4/*.so, wasm side
   // modules) load through require; Alpine's module paths (/usr/share/lua, /usr/lib/lua).
   const LUA = art('lua.wasm?v=3');
   const CLANG = art('clang.wasm?v=1');       // yowasp LLVM 22 core, shared+imported memory (see manifest())
@@ -114,7 +114,7 @@
     // walios python's own ctypes works, on libffi's WALI port.) Also requests + urllib3 +
     // idna + charset_normalizer, and the two C extensions they need, zlib and _ssl, so one
     // HTTP call mounts no heavy bundle. Eager, ~2.4MB gz, paid once per interpreter boot.
-    extras:  ['walios-extras.tar.gz?v=10', '/site-packages'],   // repacked by eze-paz/walios runtimes/python-shims/repack-bundles.py
+    extras:  ['walios-extras.tar.gz?v=10', '/site-packages'],   // repacked by eze-paz/walios build/programs/python-shims/repack-bundles.py
     numpy:   ['walios-numpy.tar.gz?v=5', '/site-packages'],
     docs:    ['walios-docs.tar.gz?v=10', '/site-packages'],   // v10: no _shims/ctypes (v9 carried the stub, which hid the real ctypes)
     mpl:     ['walios-mpl.tar.gz?v=5', '/site-packages'],
@@ -426,7 +426,7 @@
         // kept by the host). The kernel installs a run message's tars on EVERY run,
         // so a host passes them on a kernel's first run only.
         // git-core.tar.gz: git 2.45.3's scripted commands for GIT_EXEC_PATH (built by eze-paz/walios
-        // farm/ci/gittests): `git submodule` and friends.
+        // build/programs/git/gittests): `git submodule` and friends.
         // rootfs.tar.gz must be versioned: fetchArt only Cache-Stores ?v= urls, so an
         // unversioned rootfs re-downloads on every cold boot (84 s first call on an iPhone).
         // Bump ?v= whenever the served rootfs.tar.gz is rebuilt.
@@ -593,7 +593,7 @@
       // terminal.html does too -- pkgcache is served no-store but a wasm compile cache
       // keys on the URL).
       if (cache && Array.isArray(cache.packages)) for (const n of cache.packages) add(n, { url: art('pkgcache/' + n + '.wasm'), kind: 'bin', src: 'pkgcache' });
-      // git: the walios build of git 2.45.3 (eze-paz/walios farm/ci/gittests): real fork() (Asyncify),
+      // git: the walios build of git 2.45.3 (eze-paz/walios build/programs/git/gittests): real fork() (Asyncify),
       // prefix /usr (exec-path /usr/libexec/git-core), the NUL-separated environment reader (imports
       // __get_init_envfile0, which only this kernel generation serves). Under its OWN file name: a tab
       // still running the previous kernel keeps loading pkgcache/git.wasm, the build it can run.

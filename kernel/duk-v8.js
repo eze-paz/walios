@@ -2,7 +2,7 @@
 //
 // NetSurf's JS bindings (content/handlers/javascript/duktape) talk to Duktape through its
 // C API: a value stack per thread, duk_push_*, duk_get_prop, duk_pcall, ... Its farm build
-// links farm/ci/aports/community/netsurf/duk-v8.c instead of duktape.c, which turns every
+// links build/workarounds/aports/community/netsurf/duk-v8.c instead of duktape.c, which turns every
 // one of those calls into an import from the wasm module "duk". The process worker
 // (wali-proc-worker.js) answers that module with the object dukV8() returns, so a page's
 // scripts are compiled and run by this worker's own V8 -- JIT and all -- instead of by an

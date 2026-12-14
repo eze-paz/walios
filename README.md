@@ -63,7 +63,7 @@ emulator. A small kernel gives those programs real Linux processes, files and so
 and a build farm compiles Alpine's package catalog for it.
 
 On the same GitHub runner, the same pure-Python benchmark
-([`bench/python`](bench/python/bench.py)) totals:
+([`tests/bench/python`](tests/bench/python/bench.py)) totals:
 
 | | total (ms, lower is better) | Python | first result (s) | what it is |
 |---|---:|---|---:|---|
@@ -92,7 +92,7 @@ allows publishing the results.
 | **Python** | CPython 3.14 with numpy, pandas, matplotlib, lxml, Pillow and python-docx. C extensions load as wasm side modules through `dlopen`. `pip install` works for pure-Python wheels. |
 | **node** | node v22: node's own `lib/*.js` runs on the browser's V8 over walios syscalls, with crypto, zlib and TLS compiled to wasm. **2,324 of node v22's 3,856 `test/parallel` tests pass.** `npm-lite` installs packages from the npm registry. |
 | **C/C++** | clang 22 and wasm-ld in the tab (one 75 MB module). `./configure && make` works for autotools packages, and `build-pkg <aport>` builds an Alpine APKBUILD in the tab. |
-| **Go** | A `GOOS=linux GOARCH=wasm` port that targets WALI (`farm/go-walios/`): goroutines, files, DNS/TCP and Go's own TLS. rclone and other Go programs are in the package index. |
+| **Go** | A `GOOS=linux GOARCH=wasm` port that targets WALI (`build/compiler/go/`): goroutines, files, DNS/TCP and Go's own TLS. rclone and other Go programs are in the package index. |
 | **X11** | Xvfb, jwm/twm, xterm, xeyes, Tk and a GTK 3 demo are in the index. The [desktop demo](https://eze-paz.github.io/walios/demos/desktop.html) runs XFCE and the NetSurf browser in the tab; on the shell page, `xshot` writes the display to a PNG. |
 | **Rust** | `rustc` (a 126 MB module) starts in the tab, but compiling aborts because the sysroot has no Rust standard library for the target yet. This is the area that most needs help. |
 
@@ -138,7 +138,7 @@ instead is what made it fast enough for agents.
   A blocking syscall sets a flag in the shared control block, and the process worker waits
   on it while the kernel serves everyone else. `fork()` is an Asyncify unwind of the caller,
   a copy of its linear memory into a fresh instance, and a rewind of both
-  (`farm/libc/asyncify-fork.md`). `vfork`+`execve` is the cheap path, and it is what
+  (`build/compiler/libc/asyncify-fork.md`). `vfork`+`execve` is the cheap path, and it is what
   busybox uses.
 - **node** is not a wasm guest. `node-stub.wasm` declares the syscall imports, and the
   kernel starts `node-proc-worker.js` in its place, where node's real JavaScript library
@@ -168,11 +168,11 @@ Worker). Two files at the repo root say everything about it:
 - **`settings.json`**: every setting a host can change (the mirrors and their order, Python
   paths, debugging), each with what it does. A host overrides one with `self.WALIOS_CONFIG`.
 - **`package-index.json`**: every package and binary, with its sha256, size and its link on each
-  mirror. Written by `farm/cdn/` scripts, never by hand.
+  mirror. Written by `build/farm/cdn/` scripts, never by hand.
 
 A file is stored under its content hash and never overwritten, so every link is cached as
 immutable. CI downloads every file from both mirrors and checks they match. See
-[farm/cdn/README.md](farm/cdn/README.md).
+[build/farm/cdn/README.md](build/farm/cdn/README.md).
 
 ## Repository layout
 
@@ -180,13 +180,13 @@ immutable. CI downloads every file from both mirrors and checks they match. See
 |---|---|
 | `kernel/` | the kernel and terminal as production serves them: `wali-worker.js` (syscalls, VFS, process table, ptys, dlopen, mounts), `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`, `bin/`; `wasm/`: the hand-written wasm helpers embedded in the workers (`node kernel/wasm/build.mjs` prints them) |
 | `demos/` | the web pages you open: the terminal, the XFCE desktop and the self-test (GitHub Pages serves them; `index.html` at the root sends you to the terminal). They load the kernel from `../kernel/` |
-| `bench/python/` | the Python CPU benchmark and its runners for native, walios, Pyodide, v86, container2wasm, TabLinux and WebVM |
-| `bench/image/`, `bench/kernel/`, `bench/mem-floor/`, `bench/mem-diet/`, `bench/root-image/`, `bench/ps-bench/` | one-off measurements: disk image, kernel A/B and OPFS I/O, RAM per piece of a tab, walios vs PowerShell |
+| `tests/bench/python/` | the Python CPU benchmark and its runners for native, walios, Pyodide, v86, container2wasm, TabLinux and WebVM |
+| `tests/bench/image/`, `tests/bench/kernel/`, `tests/bench/mem-floor/`, `tests/bench/mem-diet/`, `tests/bench/root-image/`, `tests/bench/ps-bench/` | one-off measurements: disk image, kernel A/B and OPFS I/O, RAM per piece of a tab, walios vs PowerShell |
 | `relay/` | the WISP relay (`node relay/wisp-standalone.mjs`) |
-| `farm/ci/` | the package farm: Alpine aports to WALI on GitHub Actions, one release per run |
-| `farm/go-walios/` | the Go port (patch on Go 1.27, syscall table generated from the WALI spec) |
+| `build/farm/` | the package farm: Alpine aports to WALI on GitHub Actions, one release per run |
+| `build/compiler/go/` | the Go port (patch on Go 1.27, syscall table generated from the WALI spec) |
 | `runtimes/` | build scripts for busybox, CPython, perl, lua, libffi and the ILP32 sysroot |
-| `farm/libc/` | walios's changes to WALI's musl, built into every package's libc: `fork`/`execve`/`_Exit` and setjmp for wasm, the NUL-separated environment reader, the main thread's stack bounds |
+| `build/compiler/libc/` | walios's changes to WALI's musl, built into every package's libc: `fork`/`execve`/`_Exit` and setjmp for wasm, the NUL-separated environment reader, the main thread's stack bounds |
 | `host/` | a Node.js host for the same binaries (used by the native test suite) |
 | `tests/c/` | C regression tests run under the Node host (`tests/c/run.sh`): fs, pipes, pty, signals, epoll, shm, creds, ... |
 | `tests/e2e/` | browser end-to-end tests of the kernel and the OPFS bridge (headless Chromium; `node tests/e2e/<name>.mjs`) |
@@ -236,7 +236,7 @@ localStorage, and an empty `?wisp=` clears it.
 Nothing in the package releases is hand-written wasm. It is all upstream source compiled
 with the WALI toolchain.
 
-- **The farm** (`farm/ci/`, `.github/workflows/farm.yml`) builds Alpine aports in parallel
+- **The farm** (`build/farm/`, `.github/workflows/farm.yml`) builds Alpine aports in parallel
   shards and publishes each run as a `farm-*` release with an `index.json`.
 - **Runtimes** (`runtimes/`) are busybox, CPython, perl, lua and libffi.
 - **clang.wasm** is [YoWASP](https://yowasp.org/)'s LLVM 22 build, converted to import a shared

@@ -23,7 +23,7 @@ jobs:
         run: npm i --no-save playwright && npx playwright install --with-deps webkit
       - name: Blob reads, the experiment (File.slice + FileReaderSync while another worker appends)
         continue-on-error: true
-        run: node bench/kernel/exp-blob-reads.mjs webkit | tee exp-webkit.json
+        run: node tests/bench/kernel/exp-blob-reads.mjs webkit | tee exp-webkit.json
       - name: e2e-image-lazy (contents on demand)
         continue-on-error: true
         run: node tests/e2e/e2e-image-lazy.mjs kernel browser 2>&1 | tee lazy.log; grep -q ' 0 failed' lazy.log

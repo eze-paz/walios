@@ -4,18 +4,18 @@
 //
 // Fails when:
 //  - package-index.json is not well formed: a file without a sha256, a size, or a link on every
-//    mirror settings.json lists (farm/cdn/package-index.mjs problems());
+//    mirror settings.json lists (build/farm/cdn/package-index.mjs problems());
 //  - the boot library (kernel/walios-backend.js) names a binary that is not in package-index.json,
 //    or loads one from a url instead of by its name (pkg:);
-//  - a file outside package-index.json, settings.json and farm/cdn/ names a mirror host (dl.dropboxusercontent.com
+//  - a file outside package-index.json, settings.json and build/farm/cdn/ names a mirror host (dl.dropboxusercontent.com
 //    or the Cloudflare worker): links live in the index only;
-//  - the repo holds a binary file: binaries go to the mirrors (farm/cdn/publish.mjs), never into
+//  - the repo holds a binary file: binaries go to the mirrors (build/farm/cdn/publish.mjs), never into
 //    git. The node runtime's small wasm pieces (kernel/walios-node-poc/) are the only ones.
 // That the mirrors serve identical bytes is checked by .github/workflows/mirrors.yml.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { ROOT, readIndex, readSettings, problems } from '../../farm/cdn/package-index.mjs';
+import { ROOT, readIndex, readSettings, problems } from '../../build/farm/cdn/package-index.mjs';
 
 const bad = [];
 const idx = readIndex(), settings = readSettings();
@@ -60,14 +60,14 @@ if (!msg.packages || !msg.packages.index || String(msg.packages.mirrors) !== Str
 // 3. mirror links only in the index (and the scripts that write it)
 for (const host of ['dl.dropboxusercontent.com', 'walios-pkgs.' + 'gasn2-04a.workers.dev']) {
   let hits = '';
-  try { hits = execFileSync('git', ['grep', '-l', host, '--', '.', ':!package-index.json', ':!settings.json', ':!farm/cdn/', ':!tests/checks/check-pkg-server.mjs'], { cwd: ROOT, encoding: 'utf8' }).trim(); } catch { /* exit 1 = no match */ }
+  try { hits = execFileSync('git', ['grep', '-l', host, '--', '.', ':!package-index.json', ':!settings.json', ':!build/farm/cdn/', ':!tests/checks/check-pkg-server.mjs'], { cwd: ROOT, encoding: 'utf8' }).trim(); } catch { /* exit 1 = no match */ }
   if (hits) bad.push(`${host} named outside package-index.json: ${hits.split('\n').join(', ')}`);
 }
 
 // 4. no binaries in the repo
 for (const f of execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n')) {
   if (!f || f.startsWith('kernel/walios-node-poc/')) continue;
-  if (BIN.test(f) || /\.bin$/.test(f)) bad.push('binary in the repo (publish it: farm/cdn/publish.mjs): ' + f);
+  if (BIN.test(f) || /\.bin$/.test(f)) bad.push('binary in the repo (publish it: build/farm/cdn/publish.mjs): ' + f);
 }
 
 if (bad.length) { console.error('Packages must come from the mirrors, through package-index.json:\n  ' + bad.join('\n  ')); process.exit(1); }

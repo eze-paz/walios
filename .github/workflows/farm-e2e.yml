@@ -1,14 +1,14 @@
 # farm e2e: every package a farm release built, run in the real walios kernel (headless Chromium)
-# -- see farm/e2e/run.mjs. Results: e2e.json on the farm release and the job summary
+# -- see tests/farm/run.mjs. Results: e2e.json on the farm release and the job summary
 # ("works X/1660").
 name: farm-e2e
 on:
-  # A commit that changes farm/e2e/request.json runs this with the inputs in it:
+  # A commit that changes tests/farm/request.json runs this with the inputs in it:
   #   { "tag": "farm-...", "busybox": "runtimes-...", "python": "runtimes-...", "perl": "runtimes-...", "lua": "runtimes-...", "shards": 8 }
   # (each runtime release holds only what that run rebuilt, so each runtime names its own)
   push:
     branches: [main]
-    paths: ['farm/e2e/request.json']
+    paths: ['tests/farm/request.json']
   workflow_dispatch:
 
 permissions:
@@ -26,17 +26,17 @@ jobs:
       shards: ${{ steps.in.outputs.shards }}
     steps:
       - uses: actions/checkout@v4
-        with: { sparse-checkout: farm/e2e }
+        with: { sparse-checkout: tests/farm }
       - id: in
         run: |
           node -e '
-            const r = require("./farm/e2e/request.json"), n = r.shards || 8;
+            const r = require("./tests/farm/request.json"), n = r.shards || 8;
             for (const k of ["tag", "busybox", "python", "perl", "lua"]) if (!r[k]) throw new Error("request.json: " + k);
             const fs = require("fs");
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `req=${JSON.stringify(r)}\nshards=${JSON.stringify([...Array(n).keys()])}\n`);
             console.log(r);'
 
-  # Library cases (farm/e2e/libtest.sh): a program linked against ALL of each library the farm
+  # Library cases (tests/farm/libtest.sh): a program linked against ALL of each library the farm
   # built, from the release's overlays.tar.gz, with the farm's own toolchain (its cache, the key
   # farm.yml names). The shards run those programs in walios like every other case.
   libtests:
@@ -55,7 +55,7 @@ jobs:
         id: tc
         with: { path: '${{ env.TC }}', key: '${{ steps.key.outputs.tc }}' }
       - if: steps.tc.outputs.cache-hit != 'true'
-        run: sudo apt-get install -y -qq libbsd-dev >/dev/null && bash farm/ci/toolchain.sh "$TC"
+        run: sudo apt-get install -y -qq libbsd-dev >/dev/null && bash build/compiler/toolchain.sh "$TC"
       - name: Link
         run: |
           TAG=$(node -e "console.log(JSON.parse(process.env.REQ).tag)")
@@ -81,7 +81,7 @@ jobs:
             done
           done
           source "$TC/env.sh"
-          bash farm/e2e/libtest.sh index.json "$RUNNER_TEMP/ov" farm/ci/catalog.txt libtests | tail -200
+          bash tests/farm/libtest.sh index.json "$RUNNER_TEMP/ov" build/farm/catalog.txt libtests | tail -200
           rm -rf "$RUNNER_TEMP/ov"
       - uses: actions/upload-artifact@v4
         with: { name: libtests, path: 'libtests/*', if-no-files-found: ignore, retention-days: 14 }
@@ -105,7 +105,7 @@ jobs:
         with: { node-version: 22 }
       - name: Playwright
         run: |
-          cd farm/e2e && npm init -y >/dev/null && npm i --no-save playwright@1.63.0 >/dev/null
+          cd tests/farm && npm init -y >/dev/null && npm i --no-save playwright@1.63.0 >/dev/null
           npx playwright install --with-deps chromium >/dev/null
       - name: Inputs
         run: |
@@ -120,9 +120,9 @@ jobs:
           get "$(T python)" dl/rt python_cxx.wasm python-ext.tar.gz _sysconfigdata__linux_x86_64-linux-gnu.py
           get "$(T perl)" dl/rt perl.wasm perllib.tar.gz
           get "$(T lua)" dl/rt lua.wasm
-          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node farm/cdn/package-index.mjs --url rootfs.tar.gz)"
+          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node build/farm/cdn/package-index.mjs --url rootfs.tar.gz)"
           # pylib: the stdlib every host boots with, from the mirrors (package-index.json).
-          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/pylib.tar.gz "$(node farm/cdn/package-index.mjs --url pylib.tar.gz)"
+          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/pylib.tar.gz "$(node build/farm/cdn/package-index.mjs --url pylib.tar.gz)"
           cp kernel/wali-worker.js kernel/wali-proc-worker.js kernel/opfs-worker.js dl/kernel/
           ls -la dl/rt dl/kernel; ls dl/farm | wc -l
       - uses: actions/download-artifact@v4
@@ -132,7 +132,7 @@ jobs:
         run: |
           N=$(node -e "console.log(JSON.parse(process.env.REQ).shards || 8)")
           ONLY=$(node -e "console.log(JSON.parse(process.env.REQ).only || '')")
-          node farm/e2e/run.mjs --farm dl/farm --rt dl/rt --kernel dl/kernel --catalog farm/ci/catalog.txt ${ONLY:+--only "$ONLY"} \
+          node tests/farm/run.mjs --farm dl/farm --rt dl/rt --kernel dl/kernel --catalog build/farm/catalog.txt ${ONLY:+--only "$ONLY"} \
             --shard ${{ matrix.shard }}/$N --out e2e-${{ matrix.shard }}.json \
             --fetch "https://github.com/${{ github.repository }}/releases/download/$(node -e "console.log(JSON.parse(process.env.REQ).tag)")"
       - uses: actions/upload-artifact@v4
@@ -148,14 +148,14 @@ jobs:
       REQ: ${{ needs.plan.outputs.req }}
     steps:
       - uses: actions/checkout@v4
-        with: { sparse-checkout: farm }
+        with: { sparse-checkout: "build/farm\ntests/farm" }
       - uses: actions/download-artifact@v4
         with: { pattern: 'e2e-*', path: res, merge-multiple: true }
       - name: Merge + publish
         run: |
           TAG=$(node -e "console.log(JSON.parse(process.env.REQ).tag)")
           curl -fsSL --retry 5 --retry-delay 5 -o index.json "https://github.com/${{ github.repository }}/releases/download/$TAG/index.json"
-          node farm/e2e/merge.mjs res index.json farm/ci/catalog.txt e2e.json | tee summary.txt
+          node tests/farm/merge.mjs res index.json build/farm/catalog.txt e2e.json | tee summary.txt
           { echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           # (the upload is one API call; when the hour's API quota is spent, retry for up to 10 min)
           for t in $(seq 1 20); do gh release upload "$TAG" --clobber e2e.json && break; sleep 30; done

@@ -1,9 +1,7 @@
 # Build trees and farm scratch (binaries are on the package server, never in the repo)
 *.o
 *.a
-build/
 build-*/
-/farm/src/
 repo/
 overlay/
 log/
