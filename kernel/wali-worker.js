@@ -3253,7 +3253,7 @@ function statsSnapshot(t0) {
                  ...(P._threads && P._threads.length ? { thr: P._threads.map((w) => w._ph || '?').join(',') } : {}) });
   }
   let cpuLiveMs = 0; for (const r of cpuLive) cpuLiveMs += cpuOfRec(r);
-  return { t: 'stats', mem, procs: procs.size, syscalls: syscallTotal, reqs: kReqs, ms: performance.now() - t0,
+  return { t: 'stats', mem, procs: procs.size, syscalls: syscallTotal, reqs: kReqs, fc: fcStat, ms: performance.now() - t0,
            engine: 'workers', cores: (self.navigator && navigator.hardwareConcurrency) || 0,
            cpuMs: cpuDoneMs + cpuLiveMs, kBusyMs, running, threads, vfs: vfsBytes(), list };
 }
@@ -3343,15 +3343,15 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw12');
+      const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw12-fc');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
       // The worker is silent after 'ready' until it is told to run, so buffering one message is enough.
       w.onmessage = (ev) => { if (ev.data && ev.data.t === 'ready') { sp.isReady = !!ev.data.ok; settle(ev.data); } };
       w.onerror = () => { settle({ ok: false, error: 'spare worker failed' }); const i = list.indexOf(sp); if (i >= 0) list.splice(i, 1); };
-      w.postMessage(isNode ? { t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory, nodeLib: nodeLibShared, spare: true, nodeWarm: nodeWarmIds || undefined }
-                           : { t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory });
+      w.postMessage(isNode ? { t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory, nodeLib: nodeLibShared, spare: true, nodeWarm: nodeWarmIds || undefined, fc: FC }
+                           : { t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory, fc: FC });
       list.push(sp);
     } catch (_) { return; }
   }
@@ -4064,6 +4064,98 @@ function compileGuest(key, bytes) {
 // sysAsync while the kernel keeps serving everyone else. (This used to be one of three
 // engines; the other two -- and the SAB bridges that existed only to feed a parked
 // kernel -- are gone.)
+// SHARED FILE CACHE (spike, branch file-cache). A process's own worker answers read()/pread()
+// on a regular file from shared memory, without a round trip to this thread: git index-pack
+// made ~77,000 such calls per pack, each paying the wake-up of this thread.
+//   fcArena  one growable SharedArrayBuffer holding file snapshots (a copy of a file's bytes)
+//   fcGen    change counters: one per file (bumped by every write, truncate or resize) and one
+//            per process fd table (bumped by every open, close, dup); a worker trusts a lease
+//            only while both still read what they read when the lease was given
+//   fcOff    file offsets of open file descriptions that hold a lease: the kernel and every
+//            worker sharing the description move the same cell (Atomics)
+// A lease is offered on the 3rd read of an fd, for files kept by this kernel (RAM, the disk
+// image; not OPFS, which other tabs may write) up to FC_FILE_MAX. It rides back in the reply
+// (control block: flag at i32 FC_FLAG, fields at i64 FC_I64).
+const FC_MIN_READS = 32, FC_N = 8192, FC_FILE_MAX = 256 << 20, FC_ARENA_MAX = 768 << 20, FC_FLAG = 80, FC_I64 = 41;
+let fcArena = null, fcA8 = null, fcGen = null, fcOff = null, fcNextG = 1, fcNextO = 0, FC = null;
+try {
+  fcArena = new SharedArrayBuffer(1 << 20, { maxByteLength: FC_ARENA_MAX }); fcA8 = new Uint8Array(fcArena);
+  fcGen = new Int32Array(new SharedArrayBuffer(FC_N * 4)); fcOff = new BigInt64Array(new SharedArrayBuffer(FC_N * 8));
+  FC = { arena: fcArena, gen: fcGen.buffer, off: fcOff.buffer };
+} catch (_) { FC = null; }
+const fcReads = new WeakMap();   // f -> kernel reads since its last change
+const fcSnaps = new Map();   // f -> { base, len } (insertion order = eviction order)
+let fcFree = [];             // [[base, len]] free ranges of the arena below its current length
+const fcStat = { kreads: 0, leases: 0, snaps: 0, snapBytes: 0, evicts: 0 };
+function fcAllocRange(len) {
+  for (let i = 0; i < fcFree.length; i++) { const [b, l] = fcFree[i]; if (l >= len) { if (l === len) fcFree.splice(i, 1); else fcFree[i] = [b + len, l - len]; return b; } }
+  const b = fcArena.byteLength; if (b + len > FC_ARENA_MAX) return -1;
+  try { fcArena.grow(b + len); } catch (_) { return -1; }
+  return b;
+}
+function fcRelease(base, len) {
+  fcFree.push([base, len]); fcFree.sort((x, y) => x[0] - y[0]);
+  const m = []; for (const r of fcFree) { const l = m[m.length - 1]; if (l && l[0] + l[1] === r[0]) l[1] += r[1]; else m.push([r[0], r[1]]); } fcFree = m;
+}
+function fcDrop(f) { const sn = fcSnaps.get(f); if (!sn) return; fcSnaps.delete(f); fcRelease(sn.base, sn.len); }
+function fcBump(f) { if (f._fcG) Atomics.add(fcGen, f._fcG, 1); fcReads.delete(f); fcDrop(f); }   // counter FIRST: a worker copying the old range sees the change before the range is reused
+function fcHook(o, prop, bump) {
+  const d = Object.getOwnPropertyDescriptor(o, prop);
+  if (d && !('value' in d)) return;   // already an accessor (a sparse file's data): its writes bump dv
+  let v = o[prop];
+  Object.defineProperty(o, prop, { configurable: true, enumerable: true, get() { return v; }, set(x) { v = x; bump(); } });
+}
+function fcFileSlot(f) {
+  if (f._fcG) return f._fcG;
+  if (fcNextG >= FC_N) return 0;
+  const g = fcNextG++;
+  Object.defineProperty(f, '_fcG', { value: g, enumerable: false, writable: true });
+  for (const p of ['dv', 'size', 'data']) fcHook(f, p, () => fcBump(f));
+  return g;
+}
+function fcProcSlot(S) {
+  if (S._fcP && S._fcFds === S.fds) return S._fcP;
+  if (fcNextG >= FC_N) return 0;
+  const g = fcNextG++, m = S.fds, bump = () => Atomics.add(fcGen, g, 1);
+  for (const k of ['set', 'delete', 'clear']) { const o = m[k]; m[k] = function (...a) { bump(); return o.apply(this, a); }; }
+  S._fcP = g; S._fcFds = m;
+  return g;
+}
+function fcOffSlot(off) {
+  if (off._fcO !== undefined) return off._fcO;
+  if (fcNextO >= FC_N) return -1;
+  const o = fcNextO++; Atomics.store(fcOff, o, BigInt(Math.trunc(off.v || 0)));
+  Object.defineProperty(off, '_fcO', { value: o, enumerable: false });
+  Object.defineProperty(off, 'v', { configurable: true, enumerable: true, get() { return Number(Atomics.load(fcOff, o)); }, set(x) { Atomics.store(fcOff, o, BigInt(Math.trunc(x))); } });
+  return o;
+}
+function fcSnapshot(f, g) {
+  const sn = fcSnaps.get(f); if (sn && sn.len === f.size) return sn;
+  if (sn) fcDrop(f);
+  const len = f.size; let base = fcAllocRange(len);
+  while (base < 0 && fcSnaps.size) { const [old] = fcSnaps.keys(); fcBump(old); fcStat.evicts++; base = fcAllocRange(len); }
+  if (base < 0) return null;
+  const b = fileRead(f, 0, len); if (fileIoError || b.length !== len) { fcRelease(base, len); return null; }
+  fcA8.set(b, base);
+  const n = { base, len }; fcSnaps.set(f, n); fcStat.snaps++; fcStat.snapBytes += len;
+  return n;
+}
+// called by read / pread after a successful kernel read of h (fd `fd` of process S)
+function fcOffer(S, fd, h, positional) {
+  if (!FC) return;
+  const f = h.file;
+  fcStat.kreads++;
+  if (!f || f.br !== undefined || h.acc === 1 || !(f.size > 0) || f.size > FC_FILE_MAX || f.pages || f.dir) return;
+  const g = fcFileSlot(f), p = fcProcSlot(S); if (!g || !p) return;
+  // A snapshot copies the whole file: only for a file read FC_MIN_READS times with no change in
+  // between (a pack index-pack is still writing changes between its reads: copying it after
+  // every write cost a clone 1 GB of copies and 3x its time).
+  if (!fcSnaps.has(f)) { const n = (fcReads.get(f) | 0) + 1; fcReads.set(f, n); if (n < FC_MIN_READS) return; }
+  const o = positional ? -1 : fcOffSlot(h.off); if (!positional && o < 0) return;
+  const sn = fcSnapshot(f, g); if (!sn) return;
+  fcStat.leases++;
+  S._fcPend = { tid: S.curTid, fd, base: sn.base, len: sn.len, g, gv: Atomics.load(fcGen, g), p, pv: Atomics.load(fcGen, p), o };
+}
 const KSPIN_MS = 0.02;   // _serve: poll this long for a process's next request before waitAsync (see there)
 const KDIE_SPIN_MS = 0.3;   // _serve: after an exit (DIE), poll this long for the worker's DONE
 // The serve loops' wait for a process's next request (kWait), past their own KSPIN_MS. Waking out
@@ -7670,7 +7762,7 @@ class Process {
         if (h.sock) { const br = initWisp(); if (h.sock.nonblock) { const pk = br.call(br.OP.POLL, h.sock.id, 0, 0); if (pk.res <= 0) return err(E.AGAIN); } const r = br.call(h.sock.udp ? br.OP.RECVFROM : br.OP.RECV, h.sock.id, a[2], 0); if (r.res <= 0) return BigInt(r.res); S.wbytes(a[1], r.data.subarray(0, r.res)); return BigInt(r.res); }
         if (h.dir) return err(E.ISDIR);
         if (!h.file) return err(E.BADF);
-        const got = fileRead(h.file, h.off.v, a[2], { S, ptr: a[1] }); { const ie = ioFailed(); if (ie) return err(ie); } h.off.v += got; relatime(h.file); return BigInt(got);
+        const got = fileRead(h.file, h.off.v, a[2], { S, ptr: a[1] }); { const ie = ioFailed(); if (ie) return err(ie); } h.off.v += got; relatime(h.file); fcOffer(S, a[0], h, false); return BigInt(got);
       }
       case 'write': { if ((a[2] | 0) < 0) return err(E.INVAL); // guard: negative size must not slice from the end
         const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
@@ -7750,7 +7842,7 @@ class Process {
           } }
         let t = 0n; for (let i = 0; i < a[2]; i++) { const [p, l] = S.iovAt(a[1], i); if (!l) continue; const r = S.sys('read', [a[0], p, l]); if (r < 0n) return t > 0n ? t : r; t += r; if (Number(r) < l) break; } return t; }
       case 'pread64': case 'pread': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF); if (!h.file) return err(E.SPIPE); if (h.acc === 1) return err(E.BADF);
-        const got = fileRead(h.file, Number(a[3]), a[2], { S, ptr: a[1] }); { const ie = ioFailed(); if (ie) return err(ie); } relatime(h.file); return BigInt(got); }   // positional read, does NOT move the fd offset (git reads packs this way)
+        const got = fileRead(h.file, Number(a[3]), a[2], { S, ptr: a[1] }); { const ie = ioFailed(); if (ie) return err(ie); } relatime(h.file); fcOffer(S, a[0], h, true); return BigInt(got); }   // positional read, does NOT move the fd offset (git reads packs this way)
       case 'pwrite64': case 'pwrite': { const h = S.fds.get(a[0]); if (!h || !h.file || h.acc === 0) return err(E.BADF);
         if (S.cred.euid !== 0) killPriv(h.file);
         const w = fileWrite(h.file, Number(a[3]), S.u8.subarray(a[1], a[1] + a[2])); { const ie = ioFailed(); if (ie) return err(ie); } return BigInt(w); }   // a failed write was a silent 0
@@ -9821,7 +9913,7 @@ class Process {
     this._bulk = bulk;
     const pre = !!(recw && recw.ctl && recw.names === plan.names);   // reset ahead by preReincarnate
     const ctl = spare ? spare.ctl : pre ? recw.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw12');
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw12-fc');
     this.procWorker = w;
     // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
     // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
@@ -9851,7 +9943,7 @@ class Process {
     w.onerror = (ev) => {
                           post(`[host] process worker for pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           if (st.exit === null) st.exit = 139; Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
-    if (!spare && !recw) w.postMessage({ t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory, nodeLib: NODE_STUB_RE.test(this.modKey) ? nodeLibShared : undefined });
+    if (!spare && !recw) w.postMessage({ t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory, nodeLib: NODE_STUB_RE.test(this.modKey) ? nodeLibShared : undefined, fc: FC });
     const r = await ready;
     return { w, ctl, st, r, recw };
   }
@@ -10039,7 +10131,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw12');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw12-fc');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
@@ -10061,7 +10153,7 @@ class Process {
     // thread's start function can live in one -- Tcl's notifier thread, started from inside
     // _tkinter.so -- and a new instance of the main module alone has no such table slot: the
     // thread never ran and its creator waited for it forever (tkinter's first update()).
-    w.postMessage({ t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk: this._bulk, memory: this.memory, dl: this.dlState || undefined, nodeLib: isNode ? nodeLibShared : undefined });
+    w.postMessage({ t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk: this._bulk, memory: this.memory, dl: this.dlState || undefined, nodeLib: isNode ? nodeLibShared : undefined, fc: FC });
     ready.then((r) => {
       if (!r.ok) { post(`[host] thread ${tid} of pid ${this.pid} failed to start: ${r.error}\n`, 2); return; }
       w._ph = 'run'; w.postMessage({ t: 'run', mode: 'thread', entry, tid, startArg: Number(startArg) });
@@ -10138,7 +10230,11 @@ class Process {
     const i32 = new Int32Array(ctl), i64 = new BigInt64Array(ctl);
     Atomics.store(i32, FX_ADDR, 0); Atomics.store(i32, FX_KICK, 0); Atomics.store(i32, FX_SHM, this.shmAt.size ? 1 : 0);
     (this._fxCtls || (this._fxCtls = new Set())).add(i32);
-    const reply = (v) => { i64[KCTL.RET >> 3] = v; Atomics.store(i32, 0, KCTL.REPLY); Atomics.notify(i32, 0); };
+    const reply = (v) => { i64[KCTL.RET >> 3] = v;
+      const L = this._fcPend; if (L && L.tid === tid) { this._fcPend = null;   // a read lease (shared file cache)
+        const x = FC_I64; i64[x] = BigInt(L.fd); i64[x + 1] = BigInt(L.base); i64[x + 2] = BigInt(L.len); i64[x + 3] = BigInt(L.g); i64[x + 4] = BigInt(L.gv); i64[x + 5] = BigInt(L.p); i64[x + 6] = BigInt(L.pv); i64[x + 7] = BigInt(L.o);
+        i32[FC_FLAG] = 1; }
+      Atomics.store(i32, 0, KCTL.REPLY); Atomics.notify(i32, 0); };
     if (isMain) this._main = { w, i32, st };   // so a thread's exit_group can end the process (groupExit)
     // Resolved by groupExit: every serve loop of this process (main and threads) races its
     // waits against it, because the main thread may be parked in a syscall that the dead
