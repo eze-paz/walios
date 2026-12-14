@@ -3526,13 +3526,22 @@ function preReincarnate(modKey, e) {
   // ~0.16 ms of every exec, 2026-12-14). Needs the image in shared memory (takePristine).
   const snap = pristineSnap.get(modKey);
   const restore = (L && snap && snap.buffer instanceof SharedArrayBuffer)
-    ? { snap: snap.buffer, len: snap.length, lo: L.spTop > 0 ? Math.floor(L.spTop / PAGE) * PAGE : 0, runs: L.snapRuns, hw: L.snapHW } : null;
+    ? { snap: snap.buffer, len: snap.length, lo: L.spTop > 0 ? Math.floor(L.spTop / PAGE) * PAGE : 0, runs: L.snapRuns, hw: L.snapHW, hi: restoreHi(modKey) } : null;
   // The import names and signatures go once per worker and plan: structured-cloning them for
   // every process was most of this function's cost. The SIMD page test (fcp.wat) goes once.
   const same = e.w.__names === PM.names; e.w.__names = PM.names;
   if (restore && !e.w.__fcp && fcpFor(e.memory, e.memory)) { restore.fcp = fcpMod; e.w.__fcp = true; }
   e.w.postMessage({ t: 'reincarnate', ctl, names: same ? null : PM.names, sigs: same ? null : PM.sigv, bulk, globals: pristineGlobals.get(modKey) || {},
                     clearBelow: (L && L.spTop > 0) ? Math.floor(L.spTop / PAGE) * PAGE : 0, park: true, restore });
+}
+// The restore clears nothing at or above the module's initial memory size: memory there is reached
+// only through mmap (brk never grows; stacks, TLS and malloc arenas are mmapped), and the next
+// life's mmap zeroes every block it hands out that is not known zero (seedGrownTail adds the tail
+// as not known zero; mmapClaim always zeroes). Clearing it here too zeroed it twice -- python
+// leaves 20-60 MB above its initial size, ~9 ms of scan and fill per reuse (2026-12-14).
+function restoreHi(modKey) {
+  const lim = modSharedMem.get(modKey);
+  return mmapPool && lim && lim.initial > 0 ? lim.initial * PAGE : 0;
 }
 // Start a parked worker (see preReincarnate; proc worker parkForGo): params in ARGS, then the state.
 const KPARK_RUN = 9, KPARK_REWIND = 10, KPARK_BYE = 11;

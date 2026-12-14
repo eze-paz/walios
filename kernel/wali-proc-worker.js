@@ -768,10 +768,12 @@ function restoreFromImage(memory, R) {
     for (const e8 = e - 7; i < e8; i += 8) if (d32[i] | d32[i + 1] | d32[i + 2] | d32[i + 3] | d32[i + 4] | d32[i + 5] | d32[i + 6] | d32[i + 7]) return true;
     for (; i < e; i++) if (d32[i]) return true; return false; };
   const lo = R.lo, runs = R.runs;
-  let dhw = u8.length;
-  for (let a = Math.floor((u8.length - 1) / PAGE) * PAGE; a >= lo; a -= PAGE) { if (pageNZ(a >>> 2)) break; dhw = a; }
+  // R.hi: nothing at or above it is cleared here (the kernel zeroes mmapped blocks as it hands them out)
+  const top = R.hi > 0 ? Math.min(u8.length, R.hi) : u8.length;
+  let dhw = top;
+  for (let a = Math.floor((top - 1) / PAGE) * PAGE; a >= lo; a -= PAGE) { if (pageNZ(a >>> 2)) break; dhw = a; }
   let r = 0;
-  for (let a = lo; a < Math.max(dhw, R.hw); a += PAGE) {
+  for (let a = lo, e = Math.min(Math.max(dhw, R.hw), top); a < e; a += PAGE) {
     while (r < runs.length && runs[r][1] <= a) r++;
     if (r < runs.length && runs[r][0] <= a) continue;
     if (a < dhw && pageNZ(a >>> 2)) u8.fill(0, a, Math.min(a + PAGE, u8.length));
