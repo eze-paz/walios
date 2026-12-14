@@ -183,7 +183,7 @@ cat > bin/wali-rust-cc <<EOF
 A=(); for a in "\$@"; do case "\$a" in crt1-command.o|crt1.o) A+=("$S64/lib/\$a");; *) A+=("\$a");; esac; done
 exec $L/clang --target=wasm32-unknown-linux-muslwali --sysroot=$S64 "\${A[@]}" -L$S64/lib -nodefaultlibs -lc \
   \$([ -f $S64/lib/libclang_rt.builtins.a ] && echo $S64/lib/libclang_rt.builtins.a) \
-  -Wl,--shared-memory,--import-memory,--export-memory,--max-memory=2147483648,-z,stack-size=8388608,--export-table,--growable-table
+  -Wl,--shared-memory,--import-memory,--export-memory,--max-memory=2147483648,-z,stack-size=8388608,--export-table,--growable-table,--export-if-defined=__stack_pointer,--export-if-defined=__tls_base
 EOF
 chmod +x bin/wali-rust-cc
 # Alpine's Rust recipes run `cargo auditable build`: the audit data is only a section, so a
@@ -438,8 +438,12 @@ if [ \$link = 1 ]; then
   # before every library.
   # --wrap=__main_void: constructors run once, before main, from libwali-farm's ctors.c; without
   # it wasm-ld wraps every export to re-run them, so each thread start ran them all again.
+  # --export-if-defined=__stack_pointer / __tls_base: the kernel reuses a finished process's
+  # memory only for a program whose stack it can find (layoutOf: deadWhy.layout); without them
+  # every run of a farm program took fresh memory -- a git clone held ~70 MB more than the hand
+  # build, which exports both. A forked child also gets the parent's values through them.
   LINK=(-L$S/lib \${WALI_EXTRA_LDFLAGS:-} -nodefaultlibs
-    -Wl,--shared-memory,--import-memory,--export-memory,--max-memory=2147483648,-z,stack-size=8388608,--export-table,--growable-table,--allow-multiple-definition,--wrap=__main_void)
+    -Wl,--shared-memory,--import-memory,--export-memory,--max-memory=2147483648,-z,stack-size=8388608,--export-table,--growable-table,--allow-multiple-definition,--wrap=__main_void,--export-if-defined=__stack_pointer,--export-if-defined=__tls_base)
   # libffi is the sysroot's (WALI port, above), so no package's archives carry it: a program
   # linking a library that uses it (glib's gobject-query, via libgobject's fake .so, which holds
   # no record of its -lffi) gets it here -- an archive only contributes what something needs.
