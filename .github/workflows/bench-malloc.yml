@@ -1,0 +1,79 @@
+# git clone / index-pack speed, kernel against kernel (tests/walios/bench-ipack-ab.mjs), on a
+# quiet runner: the owner's PC is too loaded for these A/Bs. Kernels: this branch's kernel/ (A)
+# and copies with a longer KSPIN_MS (how long the kernel polls for a process's next request
+# before parking). The repo cloned is curl/curl (public, about the size of the one walios users
+# clone). Results go to a prerelease bench-ipack-<run> (public, no login needed to read).
+name: bench-malloc
+on:
+  push:
+    branches: [malloc-ab]
+    paths: ['.github/workflows/bench-malloc.yml']
+  workflow_dispatch:
+permissions: { contents: write }
+env: { GITREL: gitspeed-6 }
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { work: [ip1, ip3, clone] }   # one job per workload, in parallel
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install Playwright + Chromium
+        run: npm i playwright && npx playwright install --with-deps chromium
+      - name: Assets (git as shipped, git-extras) and the repo to clone
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: |
+          mkdir -p "$RUNNER_TEMP/assets" "$RUNNER_TEMP/srv"
+          curl -sSfL -o "$RUNNER_TEMP/assets/git-2.45.3-w4.wasm" https://github.com/eze-paz/walios/releases/download/gitspeed-1/git-o2.wasm
+          curl -sSfL -o "$RUNNER_TEMP/assets/git-extras.tar.gz" https://github.com/eze-paz/walios/releases/download/gittests-2.45.3-24/git-extras-2.45.3.tar.gz
+          ls -la "$RUNNER_TEMP/assets"
+          git clone -q --bare https://github.com/curl/curl "$RUNNER_TEMP/srv/curl.git"
+          git -C "$RUNNER_TEMP/srv/curl.git" repack -a -d -q
+          du -sh "$RUNNER_TEMP/srv/curl.git/objects/pack"; nproc
+      - name: Kernel variants (one kernel, this branch's; B gets the mimalloc git.wasm in its dir)
+        run: |
+          mkdir -p "$RUNNER_TEMP/k-A" "$RUNNER_TEMP/k-B"; cp kernel/*.js "$RUNNER_TEMP/k-A/"; cp kernel/*.js "$RUNNER_TEMP/k-B/"
+          curl -sSfL -o "$RUNNER_TEMP/k-A/git-2.45.3-w4.wasm" "https://github.com/eze-paz/walios/releases/download/$GITREL/git-o2.wasm"
+          curl -sSfL -o "$RUNNER_TEMP/k-B/git-2.45.3-w4.wasm" "https://github.com/eze-paz/walios/releases/download/$GITREL/git-o2-mi.wasm"
+          ls -la "$RUNNER_TEMP/k-A" "$RUNNER_TEMP/k-B" | grep wasm
+      - name: Bench
+        env:
+          WALIOS_ASSETS: ${{ runner.temp }}/assets
+          RIG_SERVER_DIR: ${{ github.workspace }}/relay   # the WISP relay (walios's copy of sandpie-server's)
+          REPO: ${{ runner.temp }}/srv/curl.git
+          TRIALS: '5'
+          WORK: ${{ matrix.work }}
+          OUT: bench-ipack.json
+        run: |
+          KERNELS="A=$RUNNER_TEMP/k-A,B=$RUNNER_TEMP/k-B" node tests/walios/bench-ipack-ab.mjs 2>&1 | tee bench-ipack.txt
+      - name: Native git on this runner (same repo, same workload)
+        if: always()
+        env:
+          REPO: ${{ runner.temp }}/srv/curl.git
+          WORK: ${{ matrix.work }}
+        run: |
+          set +e
+          ms() { local s=$(date +%s%N); "$@" >/dev/null 2>&1; echo $(( ($(date +%s%N)-s)/1000000 )); }
+          med() { printf '%s\n' "$@" | sort -n | sed -n "$(( ($#+1)/2 ))p"; }
+          cd "$RUNNER_TEMP"; P=$(ls "$REPO"/objects/pack/*.pack | head -1); rm -rf ne && git init -q ne
+          git daemon --export-all --reuseaddr --base-path="$(dirname "$REPO")" --listen=127.0.0.1 --port=9418 & D=$!; sleep 1
+          T=()
+          for i in 1 2 3 4 5; do case "$WORK" in
+            ip1) T+=($(cd ne && rm -f /tmp/n.idx && ms git index-pack --threads=1 -o /tmp/n.idx "$P"));;
+            ip3) T+=($(cd ne && rm -f /tmp/n.idx && ms git index-pack --threads=3 -o /tmp/n.idx "$P"));;
+            clone) rm -rf nc; T+=($(ms git clone -n -q git://127.0.0.1:9418/$(basename "$REPO") nc));;
+          esac; done
+          kill $D
+          echo "NATIVE $(git --version) $WORK ms: median $(med "${T[@]}") all ${T[*]}" | tee -a "$GITHUB_WORKSPACE/bench-ipack.txt"
+      - name: Publish
+        if: always()
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: |
+          [ -f bench-ipack.txt ] || echo "bench did not run" > bench-ipack.txt
+          gh release create "bench-malloc-${{ github.run_number }}-${{ matrix.work }}" bench-ipack.txt $(ls bench-ipack.json 2>/dev/null) --prerelease \
+            --title "bench-malloc-${{ github.run_number }}-${{ matrix.work }}" --target "$GITHUB_SHA" --notes "git A/B on the futex-local kernel: A = git -O2 (musl malloc), B = git -O2 + mimalloc"

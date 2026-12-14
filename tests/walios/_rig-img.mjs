@@ -98,7 +98,10 @@ export async function startRig(o = {}) {
       if (km && o.kernels[km[1]]) {
         const kf = path.join(o.kernels[km[1]], km[2]);
         if (KERNEL_FILES.has(km[2]) && fs.existsSync(kf)) { res.writeHead(200, { ...h, 'content-type': 'text/javascript' }); return res.end(fs.readFileSync(kf)); }
-        file = walFile(km[2]) || path.join(repoRoot, 'kernel', km[2]);   // everything else the kernel fetches relative to itself: /walios/'s
+        // everything else the kernel fetches relative to itself: /walios/'s -- unless that kernel's own
+        // dir has the file (a per-kernel asset, e.g. another git.wasm for a libc A/B)
+        file = fs.existsSync(kf) && !fs.statSync(kf).isDirectory() ? kf : (walFile(km[2]) || path.join(repoRoot, 'kernel', km[2]));
+        if (file === kf) { res.writeHead(200, { ...h, 'content-type': MIME[path.extname(kf)] || 'application/octet-stream' }); return res.end(fs.readFileSync(kf)); }
       }
       if (!served(file) && !(kdir && file.startsWith(path.resolve(kdir)))) { res.writeHead(404); return res.end('nf'); }
       if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end('nf'); }
