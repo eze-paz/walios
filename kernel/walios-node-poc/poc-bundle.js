@@ -13800,7 +13800,10 @@ async function runToCompletion(rt, { quietMs = 120, idleMs = 10, stuckMs = 12000
           + ' holders=' + JSON.stringify(pending.holders ? [...pending.holders.values()] : []) + '\n';
         try { rt.realm.rawStderr(s); } catch (_) {}
       }
-      await wait(1);
+      // Busy and unchanged (a server listening, a long timer): look less often, up to every 20 ms
+      // -- polling every 1 ms kept an idle node process busy (~3% of a core, 2026-12-14). The real
+      // work runs on node's own loop; this only decides when the process is over (quietMs: 120).
+      await wait(pending.n > 0 ? Math.min(20, 1 + ((Date.now() - lastChange) >> 5)) : 1);
     }
     if (!process || process._exiting || typeof process.emit !== 'function') return;
     // 'beforeExit' with the exit code; if a listener scheduled work, the loop goes on
