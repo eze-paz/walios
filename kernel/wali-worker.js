@@ -3996,6 +3996,55 @@ function compileGuest(key, bytes) {
 // kernel -- are gone.)
 const KSPIN_MS = 0.02;   // _serve: poll this long for a process's next request before waitAsync (see there)
 const KDIE_SPIN_MS = 0.3;   // _serve: after an exit (DIE), poll this long for the worker's DONE
+// The serve loops' wait for a process's next request (kWait), past their own KSPIN_MS. Waking out
+// of Atomics.waitAsync costs 15-30 us here, which every syscall paid once its process computed
+// for more than KSPIN_MS between calls -- most real programs: python with ~40 us of work between
+// calls paid 19 us per syscall, 3 us with none (2026-12-14). So ONE poller watches every waiting
+// process's control block while anything happened in the last KPOLL_IDLE_MS, and lets the event
+// loop run every KPOLL_SLICE_MS; past that the waits fall back to waitAsync, as before.
+const KPOLL_IDLE_MS = 1, KPOLL_SLICE_MS = 2;
+const KW = [];   // waiting serve loops: { i32, state, res, done }
+let kPollOn = false, kPollLast = 0, kPollSlice = 0, kPollMC = null;
+function kWake(e) { if (e.done) return; e.done = true; const i = KW.indexOf(e); if (i >= 0) { KW[i] = KW[KW.length - 1]; KW.pop(); } e.res(); }
+function kArm(e) {   // the fallback: waitAsync, exactly the old wait
+  if (e.done || e.armed) return; e.armed = true;
+  const q = Atomics.waitAsync(e.i32, 0, e.state);
+  if (!q.async) kWake(e); else q.value.then(() => kWake(e));
+}
+function kPoll() {
+  const t0 = performance.now(); if (!kPollSlice) kPollSlice = t0;
+  for (let it = 0; ; it++) {
+    let woke = false;
+    for (let i = KW.length - 1; i >= 0; i--) {
+      const e = KW[i], v = Atomics.load(e.i32, 0);
+      if (v === e.state) continue;
+      if (v === KCTL.IDLE && e.state === KCTL.REPLY) { e.state = v; continue; }   // the guest took its reply: nothing to do yet
+      kWake(e); woke = true;
+    }
+    if (woke) { kPollLast = performance.now(); queueMicrotask(kPoll); return; }   // after the woken loops ran
+    if (!KW.length) { kPollOn = false; kPollSlice = 0; return; }
+    if ((it & 31) === 31) {
+      const t = performance.now();
+      if (t - kPollLast > KPOLL_IDLE_MS) { for (const e of KW.slice()) kArm(e); kPollOn = false; kPollSlice = 0; return; }
+      if (t - kPollSlice > KPOLL_SLICE_MS) {   // a turn for the event loop (workers' messages, timers), then on
+        kPollSlice = 0;
+        if (!kPollMC) { kPollMC = new MessageChannel(); kPollMC.port1.onmessage = () => kPoll(); }
+        kPollMC.port2.postMessage(0); return;
+      }
+    }
+  }
+}
+// The wait entry: e.p resolves when the control block leaves 'state'. null: it already has.
+// kDrop(e) for a wait abandoned (the process is gone).
+function kWait(i32, state) {
+  if (Atomics.load(i32, 0) !== state) return null;
+  const e = { i32, state, res: null, done: false, armed: false, p: null };
+  e.p = new Promise((res) => { e.res = res; });
+  KW.push(e); kPollLast = performance.now();
+  if (!kPollOn) { kPollOn = true; queueMicrotask(kPoll); }
+  return e;
+}
+function kDrop(e) { if (e && !e.done) { e.done = true; const i = KW.indexOf(e); if (i >= 0) { KW[i] = KW[KW.length - 1]; KW.pop(); } } }
 const BLOCKING = new Set(['read', 'readv', 'wait4', 'poll', 'ppoll', 'select', 'pselect6', 'epoll_wait', 'epoll_pwait', 'nanosleep', 'clock_nanosleep', 'execve', 'recvmsg', 'recvfrom', 'pause', 'sigsuspend', 'rt_sigsuspend', 'accept', 'accept4', 'futex', 'connect']);
 // fcntl/flock park only when they wait for a lock (F_SETLKW / F_OFD_SETLKW, flock without
 // LOCK_NB). Routing EVERY fcntl through sysAsync cost git ~10% (it calls F_GETFD/F_SETFD on
@@ -10260,9 +10309,9 @@ class Process {
         while (((s2 = Atomics.load(i32, 0)) === KCTL.IDLE || s2 === KCTL.REPLY || s2 === KCTL.DIE) && performance.now() - t0 < lim) {}
         if (s2 === KCTL.REQ || s2 === KCTL.DONE || s2 === KCTL.FORKED) continue;
       }
-      const q = Atomics.waitAsync(i32, 0, state);
-      if (q.async) await Promise.race([q.value, gone]); else await yieldNow();
-      if (exited) break;
+      const kw = kWait(i32, state);   // (the shared poller, then waitAsync: see KPOLL_IDLE_MS)
+      if (kw) await Promise.race([kw.p, gone]); else await yieldNow();
+      if (exited) { kDrop(kw); break; }
     }
     const code = st.exit !== null ? st.exit : (Atomics.load(i32, 3) | 0);
     // wali-musl uses codes ABOVE 255 for startup failures precisely so they can be told apart
