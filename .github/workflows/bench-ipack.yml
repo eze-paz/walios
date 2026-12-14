@@ -6,7 +6,7 @@
 name: bench-ipack
 on:
   push:
-    branches: [git-fast, file-cache, futex-local]
+    branches: [git-fast, file-cache, futex-local, futex-fc]
     paths: ['tests/walios/bench-ipack-ab.mjs', '.github/workflows/bench-ipack.yml', 'kernel/wali-worker.js', 'kernel/wali-proc-worker.js']
   workflow_dispatch:
 permissions: { contents: write }
