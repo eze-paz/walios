@@ -4019,6 +4019,11 @@ function kPoll() {
       const e = KW[i], v = Atomics.load(e.i32, 0);
       if (v === e.state) continue;
       if (v === KCTL.IDLE && e.state === KCTL.REPLY) { e.state = v; continue; }   // the guest took its reply: nothing to do yet
+      // An ordinary syscall: answered here (the loop's tryFast), the loop stays parked. Then a
+      // microtask turn, so what that call woke (a pipe's reader) runs before we poll on.
+      if (v === KCTL.REQ && e.fast && !e.armed) { const r = e.fast();
+        if (r === 1) { e.state = KCTL.REPLY; woke = true; continue; }
+        if (r) { e.served = r; } }
       kWake(e); woke = true;
     }
     if (woke) { kPollLast = performance.now(); queueMicrotask(kPoll); return; }   // after the woken loops ran
@@ -4036,9 +4041,9 @@ function kPoll() {
 }
 // The wait entry: e.p resolves when the control block leaves 'state'. null: it already has.
 // kDrop(e) for a wait abandoned (the process is gone).
-function kWait(i32, state) {
+function kWait(i32, state, fast) {
   if (Atomics.load(i32, 0) !== state) return null;
-  const e = { i32, state, res: null, done: false, armed: false, p: null };
+  const e = { i32, state, res: null, done: false, armed: false, p: null, fast, served: 0 };
   e.p = new Promise((res) => { e.res = res; });
   KW.push(e); kPollLast = performance.now();
   if (!kPollOn) { kPollOn = true; queueMicrotask(kPoll); }
@@ -10077,6 +10082,57 @@ class Process {
     let justServed = false;
     const fastK = plan.fastK || (plan.fastK = new Int8Array(names.length));
     let fastRun = 0;
+    // The common syscall, served at once (by this loop, or by the shared poller kPoll while this
+    // loop waits): serveReq is an async function raced against 'gone', so every call paid two
+    // promises and a microtask turn -- most of a ~3 us round trip (dd bs=1: 3.0 us per syscall here,
+    // 0.1 natively; 2026-12-14). Same steps as serveReq's non-blocking branch.
+    // 0: not one of those (serveReq takes it); 1: answered; 2: an exit, dieWith ran; else the
+    // handler's promise (a FUSE file): fastPending awaits it.
+    const tryFast = () => {
+      if (STRACE) return 0;
+      const idx = Atomics.load(i32, 1);
+      let k = fastK[idx]; if (k === 0) k = fastK[idx] = fastKind(names[idx]);
+      if (k <= 0 || (isMain && this.sig.pending.size)) return 0;
+      this.curTid = tid;
+      // (an i32 parameter is the low word of its sign-extended slot: read as such, no BigInt made)
+      const argc = Atomics.load(i32, 2), pk = parms[idx], b = KCTL.ARGS >> 3, b32 = KCTL.ARGS >> 2, args = new Array(argc);
+      // An i64 one as the Number _sysHandler would make of it (i64arg), from its two words. mmap's stay BigInt.
+      for (let j = 0; j < argc; j++) {
+        if (pk[j] !== I64) { args[j] = i32[b32 + 2 * j]; continue; }
+        if (k === 5) { args[j] = i64[b + j]; continue; }
+        const lo = i32[b32 + 2 * j], v = i32[b32 + 2 * j + 1] * 4294967296 + (lo >>> 0);
+        args[j] = Number.isSafeInteger(v) ? v : lo;
+      }
+      if (!(k === 1 || k === 5 || (k === 2 ? readNoWait(this.fds.get(args[0])) : !lockWaits(names[idx].slice(9), args)))) return 0;
+      kReqs++;
+      if (isMain) this.sigDelivered = false;
+      let ret;
+      try {
+        const h = handlers[idx] || (handlers[idx] = this._sysHandler(names[idx].slice(9)));
+        const tk = performance.now(); let v;
+        try { v = h(...args); } finally { const dk = performance.now() - tk; kBusyMs += dk; this.sysMs = (this.sysMs || 0) + dk; }
+        if (v && typeof v.then === 'function') { v.__idx = idx; return v; }
+        ret = (typeof v === 'bigint') ? v : BigInt(Math.trunc(Number(v) || 0));
+      } catch (e0) {
+        const e = unwrapJS(e0);
+        if (e instanceof ExitError) { dieWith(e); return 2; }
+        post(`[host] pid ${this.pid} syscall ${names[idx]}: ${e.stack || e}\n`, 2); ret = -1n;
+      }
+      reply(ret); return 1;
+    };
+    // The rest of a tryFast whose handler returned a promise: its value, as reply() wants it, or
+    // null when nothing is left to reply (exit: dieWith ran; or the process is gone).
+    const fastPending = async (pr) => {
+      const idx = pr.__idx;
+      try {
+        const v = await Promise.race([pr, gone]); if (exited) return null; this.curTid = tid;
+        return (typeof v === 'bigint') ? v : BigInt(Math.trunc(Number(v) || 0));
+      } catch (e0) {
+        const e = unwrapJS(e0);
+        if (e instanceof ExitError) { dieWith(e); return null; }
+        post(`[host] pid ${this.pid} syscall ${names[idx]}: ${e.stack || e}\n`, 2); return -1n;
+      }
+    };
     for (;;) {
       const state = Atomics.load(i32, 0);
       // The common syscall, served right here: serveReq is an async function raced against
@@ -10084,38 +10140,10 @@ class Process {
       // (dd bs=1: 3.0 us per syscall here, 0.1 natively; 2026-12-14). Same steps as serveReq's
       // non-blocking branch. A microtask turn every 16 calls still lets other processes' resolved
       // waits (a pipe reader this write just woke) run as before.
-      if (state === KCTL.REQ && !STRACE && (++fastRun & 15)) {
-        const idx = Atomics.load(i32, 1);
-        let k = fastK[idx]; if (k === 0) k = fastK[idx] = fastKind(names[idx]);
-        if (k > 0 && !(isMain && this.sig.pending.size)) {
-          this.curTid = tid;
-          // (an i32 parameter is the low word of its sign-extended slot: read as such, no BigInt made)
-          const argc = Atomics.load(i32, 2), pk = parms[idx], b = KCTL.ARGS >> 3, b32 = KCTL.ARGS >> 2, args = new Array(argc);
-          // An i64 one as the Number _sysHandler would make of it (i64arg), from its two words. mmap's stay BigInt.
-          for (let j = 0; j < argc; j++) {
-            if (pk[j] !== I64) { args[j] = i32[b32 + 2 * j]; continue; }
-            if (k === 5) { args[j] = i64[b + j]; continue; }
-            const lo = i32[b32 + 2 * j], v = i32[b32 + 2 * j + 1] * 4294967296 + (lo >>> 0);
-            args[j] = Number.isSafeInteger(v) ? v : lo;
-          }
-          if (k === 1 || k === 5 || (k === 2 ? readNoWait(this.fds.get(args[0])) : !lockWaits(names[idx].slice(9), args))) {
-            kReqs++;
-            if (isMain) this.sigDelivered = false;
-            let ret;
-            try {
-              const h = handlers[idx] || (handlers[idx] = this._sysHandler(names[idx].slice(9)));
-              const tk = performance.now(); let v;
-              try { v = h(...args); } finally { const dk = performance.now() - tk; kBusyMs += dk; this.sysMs = (this.sysMs || 0) + dk; }
-              if (v && typeof v.then === 'function') { v = await Promise.race([v, gone]); if (exited) break; this.curTid = tid; }
-              ret = (typeof v === 'bigint') ? v : BigInt(Math.trunc(Number(v) || 0));
-            } catch (e0) {
-              const e = unwrapJS(e0);
-              if (e instanceof ExitError) { dieWith(e); justServed = true; continue; }
-              post(`[host] pid ${this.pid} syscall ${names[idx]}: ${e.stack || e}\n`, 2); ret = -1n;
-            }
-            reply(ret); justServed = true; continue;
-          }
-        }
+      if (state === KCTL.REQ && (++fastRun & 15)) {
+        const r = tryFast();
+        if (r === 1 || r === 2) { justServed = true; continue; }
+        if (r) { const ret = await fastPending(r); if (exited) break; if (ret !== null) reply(ret); justServed = true; continue; }
       }
       if (state === KCTL.DONE) break;
       if (state === KCTL.FORKED) {
@@ -10309,9 +10337,13 @@ class Process {
         while (((s2 = Atomics.load(i32, 0)) === KCTL.IDLE || s2 === KCTL.REPLY || s2 === KCTL.DIE) && performance.now() - t0 < lim) {}
         if (s2 === KCTL.REQ || s2 === KCTL.DONE || s2 === KCTL.FORKED) continue;
       }
-      const kw = kWait(i32, state);   // (the shared poller, then waitAsync: see KPOLL_IDLE_MS)
+      const kw = kWait(i32, state, tryFast);   // (the shared poller, then waitAsync: see KPOLL_IDLE_MS)
       if (kw) await Promise.race([kw.p, gone]); else await yieldNow();
       if (exited) { kDrop(kw); break; }
+      if (kw && kw.served) {   // the poller answered with tryFast: an exit (2) or a pending handler (a promise) is ours to finish
+        if (kw.served !== 2) { const ret = await fastPending(kw.served); if (exited) break; if (ret !== null) reply(ret); }
+        justServed = true; continue;
+      }
     }
     const code = st.exit !== null ? st.exit : (Atomics.load(i32, 3) | 0);
     // wali-musl uses codes ABOVE 255 for startup failures precisely so they can be told apart
