@@ -5,7 +5,7 @@
 // own, nothing did: files the shell wrote were marked dirty and then sat there until
 // the user happened to open sandpie. This boots the actual sync engine here instead —
 // modules/core.js (the Sandpie host), modules/opfs.js, modules/dropbox.js, unchanged
-// and in the same order sandpie.html loads them. No second implementation of sync,
+// and in the same order the sandpie app's sandpie.html (eze-paz/sandpie) loads them. No second implementation of sync,
 // which is the whole point: a copy would drift, and the drift is what broke this
 // area twice already (the token, then the ledger).
 //
@@ -51,7 +51,7 @@
     // no app worker to reach the image, and syncing plain OPFS would work on the wrong files.
     const WBk = self.WALIOS_BACKEND;
     if (WBk && WBk.rootImage && await WBk.rootImage()) { console.info('[walios-sync] the workspace is in the disk image: Dropbox sync runs in the sandpie app tab'); return; }
-    // Same order as sandpie.html: opfs first (core.js's Sandpie.opfs getter reads
+    // Same order as the sandpie app's sandpie.html: opfs first (core.js's Sandpie.opfs getter reads
     // the `opfs` global), then the host, then the provider.
     await load('/modules/ws-fs.js?v=4');
     await load('/modules/opfs.js?v=92-img');
