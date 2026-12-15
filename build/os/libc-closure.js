@@ -1,4 +1,4 @@
-// Which libc symbols a language runtime (lua.wasm, perl.wasm) can link in and export for its
+// Which libc symbols a language runtime (lua, perl, python_cxx) can link in and export for its
 // C modules: every global the sysroot's libc.a defines, minus the members that cannot link
 // into a walios program (musl's TLS setup, fork, thread creation: __init_tls.o wants
 // mmap2) and every member that needs one of them, transitively.

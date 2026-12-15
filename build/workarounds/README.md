@@ -7,3 +7,4 @@ walios, and the folder is meant to shrink.
 - `aports/<repo>/<pkg>/`: replaces Alpine's recipe of that package. Its first comment says why.
 - `pkg/<pkg>/`: what a package ships (`exclude`), files added to it (`root/`), see `pkg/README.md`.
 - `abi-flags.txt`, `asyncify-fork.txt`, `fpcast-all.txt`: packages built with special flags.
+- `slow.txt`: packages that need longer than the farm's 1500 s per package.
