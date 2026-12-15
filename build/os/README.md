@@ -5,9 +5,8 @@ One folder per program that walios builds with its own script, outside the farm:
 - the base every walios starts with: `busybox/`, `cpython/`, `lua/`, `perl/`, `rootfs/`
   (`pyc/` and `python-shims/` repack the Python bundles; `libc-closure.js` is a helper of the lua and perl builds);
 - walios's own programs: `tlswrap/` (its source is here) and `blink/` (the x86 emulator);
-- hand recipes for programs the farm also builds, kept until walios serves the farm build:
-  `oniguruma/`, `openssl/`. (git, jq, openssh, poppler, qpdf, mupdf and
-  tesseract are the farm's now; tesseract's models stay the tesseract-data package of ocrtools-2026-11-09-5; git's test
+- no hand recipe for anything the farm builds is left. (git, jq, oniguruma, openssh, poppler, qpdf,
+  mupdf and tesseract are the farm's now; OpenSSL is the sysroot's, build/compiler/sysroot32; tesseract's models stay the tesseract-data package of ocrtools-2026-11-09-5; git's test
   helpers are built by tests/git/helpers.sh.)
 
 For busybox, lua, perl and CPython, each `*/build.sh` builds from the network and the farm

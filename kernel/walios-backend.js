@@ -228,16 +228,9 @@
                'file.wasm?v=5.48': [['file-magic.tar.gz?v=5.48', '/']],     // /usr/share/misc/magic.mgc (Alpine libmagic 5.48)
                // clang's resource dir (builtin headers, compiler-rt) at /usr, the WALI musl
                // headers + libc at /sysroot. rustc's sysroot unions into /sysroot (lib/rustlib/).
-               // onig-wali unpacks /opt/wali/{lib/libonig.a,include/oniguruma.h}, which `cc`
-               // already has on its default -I/-L (see walios kernel/bin/cc), so `-lonig` just works.
-               // The OS ships it because WALI's ABI defeats oniguruma's own type selection:
-               // st.h/regint.h pick a pointer-sized integer from {long, long long} only, and
-               // here BOTH are 8 while a pointer is 4, so neither branch fires and st_data_t
-               // and hash_data_type are never declared. Every dependent (jq's vendored copy
-               // included) died on "unknown type name 'hash_data_type'". scripts/
-               // build-oniguruma-wali.sh supplies uintptr_t by FLAG, with no source patch.
-               [CLANG]: [['llvm-resources.tar.gz', '/usr'], ['wali-sysroot.tar.gz', '/sysroot'],
-                         ['onig-wali.tar.gz', '/']] };
+               // The sysroot is ILP32 (32-bit long), the farm's ABI, so a library from `apk add`
+               // (/usr/include, /usr/lib) links with cc. build/compiler/sysroot32 builds it.
+               [CLANG]: [['llvm-resources.tar.gz', '/usr'], ['wali32-sysroot.tar.gz', '/sysroot']] };
       // BUNDLES entries are art()'d already; art() leaves an absolute url alone.
       const o = {};
       for (const k in t) o[art(k)] = t[k].map(([u, p]) => [art(u), p]);
@@ -449,7 +442,7 @@
                          'nm', 'strip', 'objdump', 'pkg-config', 'npm', 'npm-lite', 'pip', 'rustc', 'apk-x86', 'port'].map(async (n) => {
         // ?v= is cached immutable for a year (by a host that pins versions): bump it with ANY bin/
         // change.
-        const buf = await this.bootFile((base || DEFAULT_BASE) + 'bin/' + n + '?v=15'); if (buf) b['/usr/bin/' + n] = buf;
+        const buf = await this.bootFile((base || DEFAULT_BASE) + 'bin/' + n + '?v=16'); if (buf) b['/usr/bin/' + n] = buf;
       }));
       if (b['/usr/bin/cc']) { b['/usr/bin/gcc'] = b['/usr/bin/cc'].slice(0); b['/usr/bin/clang'] = b['/usr/bin/cc'].slice(0); }
       if (b['/usr/bin/pip']) b['/usr/bin/pip3'] = b['/usr/bin/pip'].slice(0);

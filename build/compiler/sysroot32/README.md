@@ -48,4 +48,7 @@ against both sysroots and run in both engines.
 
 Kernel (both engines), this sysroot, libffi (`WALI_ABI=ilp32 ../libffi/build.sh`) and the farm
 toolchain mode exist. Still on the 64-bit long: python_cxx, perl, lua (and therefore their C
-modules: the farm skips those under ILP32), busybox, clang.wasm's own sysroot, the Rust sysroot.
+modules: the farm skips those under ILP32), busybox, the Rust sysroot.
+
+The guest's own `cc` (kernel/bin/cc) uses this sysroot since 2026-12-15: `guest.sh` packs it as the
+`wali32-sysroot.tar.gz` walios mounts at /sysroot.

@@ -2,7 +2,7 @@
 # Build tlswrap.c (next to this script) for the WALI target -> walios/pkgcache/tlswrap.wasm.
 #
 # RUN ON WSL/Linux with the WALI toolchain at ~/wali/build (llvm + sysroot), same as
-# build-busybox-wali.sh and build-oniguruma-wali.sh.
+# build/os/busybox/build.sh.
 #
 # Replaces a prebuilt tlswrap.wasm that had no source in any repo or on the build box and
 # could not work: it hung on every proxied request. A proxy of the identical shape written

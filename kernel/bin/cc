@@ -114,13 +114,18 @@ done
 # The header is seeded by walios-backend.js toolBlobs and every macro in it is #ifndef
 # guarded, so a package that defines its own still wins.
 if [ $hastarget = 0 ]; then
-  set -- --target=wasm32-unknown-linux-muslwali --sysroot=/sysroot \
-    -nostdlibinc -isystem /sysroot/include -I/opt/wali/include -L/opt/wali/lib -D_GNU_SOURCE \
+  # ILP32 (32-bit long), the farm's ABI: the muslwali driver (it has the link step) compiling for
+  # the linux-musl triple, against the farm's sysroot -- the form build/compiler/toolchain.sh uses.
+  # So a library `apk add` mounts in /usr links, as does anything for walios' python/perl/lua.
+  # (/opt/wali: where build-pkg installs the libraries it builds.)
+  set -- --target=wasm32-unknown-linux-muslwali -Xclang -triple -Xclang wasm32-unknown-linux-musl -fno-pic \
+    --sysroot=/sysroot \
+    -nostdlibinc -isystem /sysroot/include -I/opt/wali/include -idirafter /usr/include -D_GNU_SOURCE \
     -include sys/cdefs.h \
     -O2 -mllvm -wasm-enable-sjlj -fwasm-exceptions -matomics -mbulk-memory -mexception-handling \
-    -L/sysroot/lib -nodefaultlibs -Wl,--shared-memory,--export-memory,--export-table,--max-memory=2147483648,-z,stack-size=8388608 \
+    -L/opt/wali/lib -L/sysroot/lib -L/usr/lib -nodefaultlibs -Wl,--shared-memory,--export-memory,--export-table,--max-memory=2147483648,-z,stack-size=8388608 \
     "$@"
-  [ $linking = 1 ] && set -- "$@" -lc /sysroot/lib/libclang_rt.builtins.a
+  [ $linking = 1 ] && set -- "$@" -lwali-farm -lc /sysroot/lib/libclang_rt.builtins.a
   set -- "$@" -w
 fi
 # THE PLAN. `clang -###` is a full 75MB clang start (~190ms measured) that only PRINTS the
