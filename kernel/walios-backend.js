@@ -170,7 +170,7 @@
                // (kernel/node/, served under /walios/); see its README.md.
                node: './node/node-stub.wasm?v=i64',   // a file of this repo, next to wali-worker.js (the kernel resolves it)   // ?v: i64 offset params (2026-12-14)
                // The OpenSSH 10.6p2 CLIENT, built in like a distro's openssh-client. The farm's build (release
-               // farm-2026-11-27-104, real fork: ssh-agent daemonizes), each fetched on first use.
+               // farm-2026-12-15-238, real fork: ssh-agent daemonizes), each fetched on first use.
                // sshd is `apk add openssh` (the server half: sshd, its helpers, a wrapper that
                // makes the sshd user and host keys). scp/sftp run /usr/bin/ssh, which is this ssh.
                ssh: OSSH + 'ssh.wasm' + OSSH_V, slogin: OSSH + 'ssh.wasm' + OSSH_V,
