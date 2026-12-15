@@ -10819,8 +10819,8 @@ function x86ExecRewrite(p, argv, cwd) {
   const vp = x86Follow(vp0);
   opfsFault(vp);
   const f = files.get(vp);
-  if (!f || f.sym !== undefined || (f.data === undefined && f.br === undefined) || f.size < 64) return null;
-  const h = f.br !== undefined ? fileRead(f, 0, 20) : f.data.subarray(0, 20);
+  if (!f || f.sym !== undefined || (!f.lzOut && f.data === undefined && f.br === undefined) || f.size < 64) return null;
+  const h = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, 20) : f.data.subarray(0, 20);   // (lzOut: f.data would read the whole program from the disk image)
   if (!(h[0] === 0x7f && h[1] === 0x45 && h[2] === 0x4c && h[3] === 0x46)) return null;
   if (h[4] !== 2 || h[5] !== 1 || (h[18] | (h[19] << 8)) !== 62) {
     return { enoexec: true, why: `${vp0}: not an x86-64 program (ELF class ${h[4]}, machine ${h[18] | (h[19] << 8)})` };

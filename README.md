@@ -88,13 +88,13 @@ allows publishing the results.
 
 | | status |
 |---|---|
-| **Alpine packages** | A build farm on GitHub Actions cross-compiles Alpine's aports catalog. Of 1,660 packages, 1,422 are in the index and **1,305 pass their end-to-end test in both kernel engines**. Highlights: bash, coreutils, util-linux, sqlite, Lua 5.4, Tcl/Tk, apache2, lighttpd, gnupg, tesseract, poppler, glib/cairo/pango/harfbuzz. `apk add <name>` installs one, and the **＋ packages** panel lists them. |
+| **Alpine packages** | A build farm on GitHub Actions cross-compiles Alpine's aports catalog. The package index has 1,454 packages, and **1,287 of them have a file to install**; the other 167 built with nothing to run on their own (mostly libraries). Highlights: bash, coreutils, util-linux, sqlite, Lua 5.4, Tcl/Tk, lighttpd, git, OpenSSH, tesseract, poppler, qpdf, mupdf, glib/pango/harfbuzz. `apk add <name>` installs one, and the **＋ packages** panel lists them. |
 | **Python** | CPython 3.14 with numpy, pandas, matplotlib, lxml, Pillow and python-docx. C extensions load as wasm side modules through `dlopen`. `pip install` works for pure-Python wheels. |
 | **node** | node v22: node's own `lib/*.js` runs on the browser's V8 over walios syscalls, with crypto, zlib and TLS compiled to wasm. **2,324 of node v22's 3,856 `test/parallel` tests pass.** `npm-lite` installs packages from the npm registry. |
 | **C/C++** | clang 22 and wasm-ld in the tab (one 75 MB module). `./configure && make` works for autotools packages, and `build-pkg <aport>` builds an Alpine APKBUILD in the tab. |
 | **Go** | A `GOOS=linux GOARCH=wasm` port that targets WALI (`build/compiler/go/`): goroutines, files, DNS/TCP and Go's own TLS. rclone and other Go programs are in the package index. |
 | **X11** | Xvfb, jwm/twm, xterm, xeyes, Tk and a GTK 3 demo are in the index. The [desktop demo](https://eze-paz.github.io/walios/demos/desktop.html) runs XFCE and the NetSurf browser in the tab; on the shell page, `xshot` writes the display to a PNG. |
-| **Rust** | `rustc` (a 126 MB module) starts in the tab, but compiling aborts because the sysroot has no Rust standard library for the target yet. This is the area that most needs help. |
+| **Rust** | `rustc hello.rs && ./hello` works in the tab, with the Rust standard library (`rustc` is a 126 MB module). There is no cargo yet, and `rustc --test` fails because the test crate is not included. |
 
 ## How it compares
 
@@ -261,12 +261,11 @@ the package source.
 The fastest way in is a package that fails. The farm's `failed` list in each
 `farm-*/index.json` has a reason per package.
 
-- **Rust:** ship a Rust standard library for the WALI target so `rustc hello.rs` works in
-  the tab, then cargo and Rust crates in the farm.
+- **Rust:** cargo in the tab, the test crate (`rustc --test`), and Rust crates in the farm.
 - **Go:** carry the Go port forward and get more Go programs passing.
 - **node:** 1,532 of node's `test/parallel` tests still fail. The worst modules are fs,
   worker, vm, cluster and http.
-- **Browsers:** Safari and Firefox are untested.
+- **Browsers:** desktop Safari runs out of memory on `cc` (see Known limits).
 - **Shared libraries (pending):** the farm links every program statically, so each GTK
   program carries its own copy of GTK, GLib, cairo and pango (`gtk3-hello` is 14.6 MB).
   Linux installs `libgtk-3.so` once and every program maps the same copy. The walios
@@ -279,11 +278,12 @@ The fastest way in is a package that fails. The farm's `failed` list in each
 
 ## Known limits
 
-- **Threads.** The shipped CPython has none: `threading.Thread().start()` raises. C
-  programs that need pthreads (GTK) run on the worker engine only.
 - **Autotools.** Builds need release tarballs with a pre-generated `configure`.
 - **Browsers.** Chrome and Edge, on desktop and Android, are what this is developed
-  against.
+  against. CI also runs the terminal in Firefox and in WebKit, Safari's engine
+  (`.github/workflows/browsers.yml`): the shell, Python with numpy, node, `apk`, ssh and `cc`
+  pass in Firefox and as an iPhone; as a desktop Safari, `cc` fails for want of memory.
+  Not tested on a real iPhone or Mac there, nor the XFCE desktop.
 
 ## Credits
 

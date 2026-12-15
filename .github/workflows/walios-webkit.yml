@@ -6,8 +6,6 @@ name: walios-webkit
 # (FileSystemFileHandle, the storage process) is shared with Safari.
 on:
   workflow_dispatch:
-  push:
-    branches: [launch-fixes]
 permissions: { contents: read }
 concurrency: { group: walios-webkit, cancel-in-progress: true }
 jobs:

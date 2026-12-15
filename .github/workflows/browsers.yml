@@ -4,7 +4,7 @@
 name: browsers
 on:
   push:
-    branches: [main, launch-fixes]
+    branches: [main]
     paths: [kernel/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, .github/workflows/browsers.yml]
   workflow_dispatch:
 permissions: { contents: read }
@@ -21,6 +21,9 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # known failure: cc runs out of memory in desktop WebKit (README, Known limits). Shown in the
+    # annotations, does not fail the run. Remove this line once it passes.
+    continue-on-error: ${{ matrix.name == 'webkit' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

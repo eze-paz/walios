@@ -1,25 +1,62 @@
 walios bundles or builds on third-party work. The source in this repository
-(kernel workers, pages, farm and host scripts, tests) is MIT, see LICENSE.
-The prebuilt binaries on the package server are compiled from these projects and keep
-their own licenses:
+(kernel workers, pages, farm and host scripts, tests) is MIT, see LICENSE, except the
+third-party files listed at the end. The prebuilt binaries on the package server are
+compiled from other projects and keep their own licenses.
 
+Alpine packages (the farm-* files in package-index.json, what "apk add" installs)
+  Each package has the license its recipe states (license= in its APKBUILD). The recipe is
+  build/workarounds/aports/<repo>/<package>/ in this repository when that folder exists,
+  and Alpine's otherwise: https://gitlab.alpinelinux.org/alpine/aports. Many are GPL or
+  LGPL: git (GPL-2.0-only), bash and coreutils (GPL-3.0-or-later), poppler
+  (GPL-2.0-or-later). mupdf is AGPL-3.0-or-later. Programs are linked statically, so a
+  binary also contains the libraries its recipe depends on, under their own licenses.
+
+Programs and files built or bundled outside the farm
 - WALI (WebAssembly Linux Interface) and wali-musl: MIT.
-  https://github.com/arjunr2/WALI  (the ABI, syscall numbering and musl port;
-  musl itself is MIT). walios's musl patches are under build/compiler/libc/.
-- BusyBox: GPL-2.0 (busybox.wasm, pkgs/busybox.wasm: on the package server). Built by
-  build/os/busybox/build-wsl.sh from unmodified upstream sources.
-- CPython 3.14: PSF-2.0 (python_cxx.wasm, pylib.tar.gz).
-- LLVM / clang / lld 22: Apache-2.0 with LLVM exception (clang.wasm,
-  llvm-resources.tar.gz; core build by the YoWASP project, converted to shared
-  memory with scripts in this repo).
-- OpenSSL 3.0: Apache-2.0 (inside wali32-sysroot.tar.gz, ssh.wasm, pkgcache/*).
-- OpenSSH: BSD (the farm's openssh package). git: GPL-2.0 (the farm's git package).
-  curl: curl license. jq: MIT. oniguruma: BSD. GNU make, sed, grep, tar,
-  findutils, diffutils, m4, patch, cpio, gzip, bc, which: GPL (pkgs/).
-- Lua 5.4: MIT (lua.wasm). QuickJS-ng: MIT (qjs.wasm, qjsc.wasm).
-- numpy, pandas, matplotlib, Pillow, lxml, python-docx, openpyxl, reportlab and
-  the other wheels in walios-*.tar.gz: their respective BSD/MIT/PSF licenses.
-- xterm.js: MIT. Mozilla CA bundle (cacert.pem): MPL-2.0.
+  https://github.com/arjunr2/WALI  (the ABI, syscall numbering and musl port; musl itself
+  is MIT). Changed: the patches in build/compiler/libc/.
+- BusyBox: GPL-2.0-only (busybox.wasm, pkgs/busybox.wasm). Changed: build/os/busybox/
+  applies ash-spawn.py and ash-backq-fast.py to shell/ash.c.
+- CPython 3.14: PSF-2.0 (python_cxx.wasm, python.wasm, pylib.tar.gz). Changed:
+  build/os/cpython/build.sh.
+- Perl 5: Artistic-1.0-Perl OR GPL-1.0-or-later (perl.wasm, perllib.tar.gz). Changed:
+  build/os/perl/build.sh and patch-xsloader.js.
+- Lua 5.4: MIT (lua.wasm). Changed: the search path, build/os/lua/build.sh.
+  QuickJS-ng: MIT (qjs.wasm, qjsc.wasm).
+- LLVM / clang / lld 22: Apache-2.0 WITH LLVM-exception (clang.wasm,
+  llvm-resources.tar.gz; built by the YoWASP project, converted to shared memory).
+- Rust: MIT OR Apache-2.0 (rustc-threads.wasm, wali-rust-sysroot.tar.gz).
+- Go: BSD-3-Clause (the runtime inside every Go program). Changed:
+  build/compiler/go/go-walios.patch. rclone: MIT.
+- Blink: ISC (blink.wasm), from the fork https://github.com/eze-paz/blink.
+- OpenSSL 3: Apache-2.0 (in the sysroots and in the programs that use TLS).
+- OpenSSH: BSD-style licenses, see its LICENCE file (openssh/*, ssh*.wasm).
+- curl: curl license. jq: MIT. oniguruma: BSD-2-Clause. file: BSD-2-Clause.
+  SQLite: public domain. zlib: Zlib. bzip2: bzip2 license. Info-ZIP zip: Info-ZIP license.
+  ncurses terminfo: X11. pjdfstest: BSD-2-Clause.
+- git (git*.tar.gz, git*.wasm, pkgcache/git.wasm): GPL-2.0-only.
+- GNU make, nano, sed, m4, patch, cpio, gzip and bc, and rsync: GPL-3.0-or-later; GNU
+  which: GPL (make.wasm, nano.wasm, rsync.wasm, pkgs/).
+- xz: 0BSD, with parts under the GPL and LGPL (xz.wasm).
+- tesseract and its trained data: Apache-2.0 (ocrtools-*). Older builds of mupdf
+  (AGPL-3.0-or-later), poppler (GPL-2.0-or-later) and qpdf (Apache-2.0): pdftools-*.
+- numpy, pandas, matplotlib, Pillow, lxml, python-docx, openpyxl, reportlab and the other
+  wheels in walios-*.tar.gz: their own licenses; the license files each wheel ships are in
+  the bundle, in its .dist-info folder.
 
-Source for GPL components is unmodified upstream; the build recipes are in
-build/ and the tarball versions are recorded there.
+Third-party files in this repository
+- xterm.js (demos/xterm*): MIT.
+- Node.js (its JavaScript library and the sources in kernel/node/): MIT, with the licenses
+  of what it bundles. crypto.wasm contains OpenSSL (Apache-2.0), zlib.wasm zlib (Zlib) and
+  http2.wasm nghttp2 (MIT).
+- Mozilla CA certificates (kernel/cacert.pem): MPL-2.0.
+- Recipes and patches under build/workarounds/ follow the license of the package they
+  change.
+
+Source code
+  The source of every binary is the upstream release its recipe or build script names
+  (source= in an APKBUILD; the version variables in build/os/*/build.sh), plus the patches
+  and edits kept beside that recipe or script. The scripts of older hand builds are in this
+  repository's git history. Alpine also keeps the upstream archives:
+  https://distfiles.alpinelinux.org/distfiles/. If you cannot find the source of a binary,
+  open an issue: https://github.com/eze-paz/walios/issues
