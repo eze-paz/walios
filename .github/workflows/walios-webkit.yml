@@ -6,6 +6,8 @@ name: walios-webkit
 # (FileSystemFileHandle, the storage process) is shared with Safari.
 on:
   workflow_dispatch:
+  push:
+    branches: [launch-fixes]
 permissions: { contents: read }
 concurrency: { group: walios-webkit, cancel-in-progress: true }
 jobs:
@@ -26,18 +28,20 @@ jobs:
         run: node tests/bench/kernel/exp-blob-reads.mjs webkit | tee exp-webkit.json
       - name: e2e-image-lazy (contents on demand)
         continue-on-error: true
-        run: node tests/e2e/e2e-image-lazy.mjs kernel browser 2>&1 | tee lazy.log; grep -q ' 0 failed' lazy.log
+        run: node tests/e2e/e2e-image-lazy.mjs kernel 2>&1 | tee lazy.log; grep -q ' 0 failed' lazy.log
       - name: e2e-image-torn
         continue-on-error: true
-        run: node tests/e2e/e2e-image-torn.mjs kernel browser 2>&1 | tee torn.log; grep -q ' 0 failed' torn.log
+        run: node tests/e2e/e2e-image-torn.mjs kernel 2>&1 | tee torn.log; grep -q ' 0 failed' torn.log
       - name: e2e-image-crash
         continue-on-error: true
-        run: ROUNDS=6 node tests/e2e/e2e-image-crash.mjs kernel browser 2>&1 | tee crash.log; grep -q ' 0 failed' crash.log
+        run: ROUNDS=6 node tests/e2e/e2e-image-crash.mjs kernel 2>&1 | tee crash.log; grep -q ' 0 failed' crash.log
       - name: Summary
         if: always()
         run: |
           for f in lazy torn crash; do echo "== $f"; grep -E 'FAIL|skip|passed, ' $f.log 2>/dev/null | head -30; done
           echo "== experiment"; cat exp-webkit.json 2>/dev/null | grep -v '"ua"' | head -60
+          # the failures as annotations too: readable without signing in
+          for f in lazy torn crash; do echo "::notice title=$f::$(grep -A2 -E 'FAIL|passed, ' $f.log | cut -c1-260 | head -40 | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')"; done
           ! grep -q 'FAIL' lazy.log torn.log crash.log
       - uses: actions/upload-artifact@v4
         if: always()

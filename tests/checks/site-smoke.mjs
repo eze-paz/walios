@@ -6,6 +6,7 @@
 // the package CDN.
 //
 //   node tests/checks/site-smoke.mjs [--url https://eze-paz.github.io/walios/]   (default: local)
+//        [--browser firefox|webkit] [--device 'iPhone 13']   (default: chromium; .github/workflows/browsers.yml)
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,7 +14,10 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require('playwright');
+const pw = require('playwright');
+const opt = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : null; };
+const engine = opt('--browser') || 'chromium';
+const { defaultBrowserType, ...device } = opt('--device') ? pw.devices[opt('--device')] : {};
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const urlArg = process.argv.indexOf('--url');
 let url = urlArg > 0 ? process.argv[urlArg + 1] : null, server = null;
@@ -48,8 +52,8 @@ const STEPS = [
 const SHOW = process.argv.includes('--show');
 if (process.argv.includes('--rust')) STEPS.push(['rustc', "echo 'fn main(){println!(\"RS ok\")}' > /tmp/m.rs && rustc /tmp/m.rs -o /tmp/m && /tmp/m", /^RS ok/m]);
 
-const browser = await chromium.launch({ headless: true });
-const page = await browser.newPage();
+const browser = await pw[engine].launch({ headless: true });
+const page = await browser.newPage(device);
 const failed = [], local = [];
 page.on('response', (r) => {
   const u = r.url();

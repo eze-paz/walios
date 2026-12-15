@@ -1,0 +1,37 @@
+# The public site in the browsers visitors use besides Chrome: Firefox, and WebKit (Safari's engine)
+# as a desktop and as an iPhone. Boots the terminal of this checkout headless and runs one command
+# per feature (tests/checks/site-smoke.mjs): shell, Python + numpy, node, apk, ssh, cc.
+name: browsers
+on:
+  push:
+    branches: [main, launch-fixes]
+    paths: [kernel/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, .github/workflows/browsers.yml]
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: 'browsers-${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: firefox, browser: firefox, device: '' }
+          - { name: webkit, browser: webkit, device: '' }
+          - { name: webkit-iphone, browser: webkit, device: iPhone 13 }
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Playwright
+        run: npm i --no-save playwright && npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Site smoke
+        env: { DEVICE: '${{ matrix.device }}' }
+        run: |
+          set -o pipefail
+          node tests/checks/site-smoke.mjs --browser ${{ matrix.browser }} ${DEVICE:+--device "$DEVICE"} 2>&1 | tee smoke.log
+      - name: Result as an annotation (readable without signing in)
+        if: always()
+        run: echo "::notice title=${{ matrix.name }}::$(cut -c1-200 smoke.log | head -50 | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')"

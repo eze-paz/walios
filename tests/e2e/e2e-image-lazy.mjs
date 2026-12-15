@@ -72,11 +72,18 @@ try {
 
   // a program and a script stored in the image, run by a kernel that has neither in RAM: the exec
   // checks read a header by range, the binary is read once (not once per check)
-  r = await run(A, 'cp /usr/bin/iconv /root/lz/prog && chmod +x /root/lz/prog && printf "#!/bin/sh\\necho script-ok\\n" > /root/lz/s.sh && chmod +x /root/lz/s.sh && wc -c < /root/lz/prog');
+  // (GNU sed: programs on PATH are small stubs, so its wasm comes in through OPFS)
+  await rig.page.evaluate(async () => {
+    const b = await (await fetch('/cdn/pkgs/sed.wasm')).arrayBuffer();
+    const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('app', { create: true });
+    const w = await (await d.getFileHandle('prog.wasm', { create: true })).createWritable();
+    await w.write(b); await w.close();
+  });
+  r = await run(A, 'cp /root/app/prog.wasm /root/lz/prog && chmod +x /root/lz/prog && printf "#!/bin/sh\\necho script-ok\\n" > /root/lz/s.sh && chmod +x /root/lz/s.sh && wc -c < /root/lz/prog');
   const progSize = +r.out.trim();
   const E = await boot();
   const e0 = await stat(E);
-  r = await run(E, 'echo hi | /root/lz/prog -f UTF-8 -t UTF-8; /root/lz/s.sh');
+  r = await run(E, 'echo ho | /root/lz/prog s/o/i/; /root/lz/s.sh');
   const e1 = await stat(E);
   const readB = +e1.lazy_bytes - +e0.lazy_bytes;
   C.check('a binary and a script run from the image', r.out === 'hi\nscript-ok\n', show(r));
