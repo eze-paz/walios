@@ -95,7 +95,7 @@ export async function startRig(o = {}) {
       if (rel === '__rig.html') { res.writeHead(200, { ...h, 'content-type': 'text/html' }); return res.end(RIG_HTML); }
       if (rel === '__rig.js') { res.writeHead(200, { ...h, 'content-type': 'text/javascript' }); return res.end(RIG_PAGE_JS); }
       if (rel === '__package-index.json') {
-        // o.indexCacheControl: serve the index as a host once did (sandpie-server: 'public, max-age=86400')
+        // o.indexCacheControl: serve the index as a host once did ('public, max-age=86400')
         const body = JSON.stringify(idx), etag = '"' + createRequire(import.meta.url)('node:crypto').createHash('sha1').update(body).digest('hex') + '"';
         if (o.indexCacheControl && req.headers['if-none-match'] === etag) { res.writeHead(304, { ...h, 'cache-control': o.indexCacheControl, etag }); return res.end(); }
         res.writeHead(200, { ...h, 'content-type': 'application/json', ...(o.indexCacheControl ? { 'cache-control': o.indexCacheControl, etag } : {}) });

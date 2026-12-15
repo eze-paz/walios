@@ -1,6 +1,6 @@
 // A pkg: file added to package-index.json after a warm kernel read the index still loads: the
 // kernel re-reads the index (uncached) on a miss instead of answering 404 from its old copy
-// (sandpie, 2026-12-14: a pooled kernel had the index from before git moved to the farm package,
+// (2026-12-14: a pooled kernel had the index from before git moved to the farm package,
 // and git died "failed to load pkg:farm-.../git.wasm: expected magic word ... found 66 61 72 6d",
 // the 404 text compiled as wasm). A name in no index fails with its HTTP status.
 //   node tests/e2e/pkg-index-refresh.mjs

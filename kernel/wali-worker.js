@@ -278,7 +278,7 @@ let PKG_CFG = null, pkgFilesP = null, pkgFilesAt = 0;
 function pkgFiles(fresh) {
   if (!pkgFilesP || fresh) {
     pkgFilesAt = Date.now();
-    // never the browser's copy as it is: a host may have sent the index with a long max-age (sandpie-server
+    // never the browser's copy as it is: a host may have sent the index with a long max-age (one
     // did, a day), and every kernel then booted with an index older than the boot library naming its
     // files (git: 'pkg:farm-...: not in the package index'). no-cache revalidates: a 304 when unchanged.
     pkgFilesP = fetch(PKG_CFG.index, { cache: fresh ? 'no-store' : 'no-cache' }).then(async (r) => {

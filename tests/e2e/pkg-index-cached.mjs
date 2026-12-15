@@ -1,7 +1,7 @@
-// A new kernel never boots with a stale package-index.json from the browser cache. sandpie-server
-// sent the index with max-age=86400; a browser that had it kept it a day, every new kernel read that
+// A new kernel never boots with a stale package-index.json from the browser cache. A host
+// sent the index with max-age=86400; a browser that had it kept it a day, each new kernel read that
 // copy, and a file added since (git moved to the farm package) was "not in the package index" in
-// every sandpie chat (2026-12-14). The rig serves the index the same way here.
+// every new kernel (2026-12-14). The rig serves the index the same way here.
 //   node tests/e2e/pkg-index-cached.mjs
 import { startRig, checker } from '../lib/lib-kernel-rig.mjs';
 
