@@ -1,0 +1,6 @@
+# Runtime packages poppler needs beyond its programs: it links fontconfig statically, which still
+# reads /etc/fonts (the fontconfig package), and draws PDF base-14 text (Helvetica, Times, Courier)
+# with a metric-compatible font: without them pdftoppm rendered blank pages ("Couldn't find a font
+# for 'Helvetica'", farm-2026-12-15-243). The hand build carried the URW base-35 fonts.
+fontconfig
+font-liberation

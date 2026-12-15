@@ -187,6 +187,10 @@ fi
 apk() { (cd "$bdir" && bash -c "CARCH=wasm32; source ./APKBUILD >/dev/null 2>&1; echo \"\$$1\""); }
 pkgver=$(apk pkgver)
 DEPS=$(apk depends)
+# A library linked in statically still needs its package's DATA, which Alpine pulls through the
+# shared library (so:libfontconfig.so.1 -> fontconfig: /etc/fonts). build/workarounds/pkg/<pkg>/depends
+# names those packages (poppler: fontconfig and a font, or every page renders blank).
+[ -f "$HERE/../workarounds/pkg/$pkg/depends" ] && DEPS="$DEPS $(grep -v '^#' "$HERE/../workarounds/pkg/$pkg/depends" | tr '\n' ' ')"
 # Not wasm targets: architecture-independent packages (pure perl/python/lua, data, fonts)
 # run on a walios interpreter as they are -- but they are still built and packaged, because
 # header/data ones (xorgproto, xcb-proto, util-macros) are what C dependents need in the
@@ -444,6 +448,13 @@ for c in "$OVERLAY"/usr/bin/*-config "$OVERLAY"/usr/bin/apxs; do   # apxs: mod_w
     echo "farm: /usr/bin/$n -> overlay" >> "$log"
   fi
 done
+# A static library's CMake targets name its deps' imported targets ($<LINK_ONLY:libjpeg-turbo::jpeg>)
+# that its *-config.cmake never imports (libtiff's: "TODO: import dependencies" unless shared), so
+# every find_package(TIFF) stopped: "the target was not found" (poppler, farm-2026-12-15-239). The
+# deps' archives are linked anyway (WALI_OVERLAY_LIBS): such a target is named only if it exists.
+find "$OVERLAY/usr/lib/cmake" "$OVERLAY/usr/share/cmake" -name '*.cmake' -type f 2>/dev/null |
+  xargs -r grep -lE 'LINK_ONLY:[A-Za-z0-9_.+-]+::' |
+  xargs -r sed -i -E 's/\$<LINK_ONLY:([A-Za-z0-9_.+-]+::[A-Za-z0-9_.+-]+)>/$<LINK_ONLY:$<TARGET_NAME_IF_EXISTS:\1>>/g'
 cat > "$bdir/.farm-build.sh" <<'EOS'
 set +u
 # (Lua modules: 5.4's headers before /usr/include, which holds lua5.1's lua.h.)
@@ -452,6 +463,15 @@ export WALI_EXTRA_CFLAGS="${LUAMOD:+-I$OVERLAY/usr/include/lua5.4 }${PERLXS:+-fw
 # recipes look up on PATH -- last, so host tools still win over the overlay's wasm binaries.
 # (No CMAKE_PREFIX_PATH: cmake searches PREFIX/bin for programs and took the overlay's wasm ninja.)
 export PATH="$PATH:$OVERLAY/usr/bin"
+# walios links statically (wali.cmake: BUILD_SHARED_LIBS OFF). A recipe that also turns static
+# libraries off (-DBUILD_STATIC_LIBS=OFF, qpdf) left cmake neither: "At least one of static or
+# shared libraries must be built" (farm-2026-12-15-239). Static stays on unless shared is asked for.
+cmake() {
+  case " $* " in *" -DBUILD_SHARED_LIBS=ON "*) command cmake "$@"; return;; esac
+  local a=() x
+  for x in "$@"; do case "$x" in -DBUILD_STATIC_LIBS=OFF|-DBUILD_STATIC_LIBS:BOOL=OFF) a+=(-DBUILD_STATIC_LIBS=ON);; *) a+=("$x");; esac; done
+  command cmake "${a[@]}"
+}
 # -O2 in CFLAGS, as abuild.conf's: a recipe that changes the level sees it (libgcrypt -> -O0).
 export CFLAGS="-O2" CXXFLAGS="-O2" LDFLAGS="" CPPFLAGS="" CONFIG_SITE="$HERE/config.site" FARM_CI_DIR="$HERE"
 # LIBDIR, not PATH: the build host's own .pc files (the runner's libyaml, zlib...) must not
@@ -559,6 +579,25 @@ if [ -d "$pkgdir$OVERLAY" ]; then
   d="$pkgdir${OVERLAY%/*}"; while [ "$d" != "$pkgdir" ] && rmdir "$d" 2>/dev/null; do d="${d%/*}"; done
 fi
 
+# A recipe whose package() deletes the static archives (leptonica: rm "$pkgdir"/usr/lib/*.a, as
+# Alpine ships the .so) left walios -- static only -- a .pc naming -lfoo and no libfoo.a: every
+# dependent failed "unable to find library -lleptonica" (tesseract-ocr, farm-2026-12-15-239).
+# The archive is taken back from the build tree.
+for pc in $(find "$pkgdir" -path '*/pkgconfig/*.pc' -type f 2>/dev/null); do
+  for l in $(sed -n 's/^Libs:\(.*\)/\1/p' "$pc" | tr ' ' '\n' | sed -n 's/^-l//p'); do
+    [ -n "$(find "$pkgdir" \( -name "lib$l.a" -o -name "lib$l.so*" \) 2>/dev/null | head -1)" ] && continue
+    a=$(find "$bdir" -path "$pkgdir" -prune -o -name "lib$l.a" -type f -print 2>/dev/null | head -1)
+    [ -n "$a" ] || continue
+    install -Dm644 "$a" "$pkgdir/usr/lib/lib$l.a" && echo "farm: lib$l.a taken from the build tree (package() removed it)" >> "$log"
+    # Its .la went too, so the record of its deps (below) comes from the .pc's Libs.private
+    # (tesseract-ocr: libleptonica.a's undefined jpeg_*).
+    $AR t "$pkgdir/usr/lib/lib$l.a" 2>/dev/null | grep -qx __wali_needed && continue
+    rec=$(mktemp -d); sed -n 's/^Libs.private:\(.*\)/\1/p' "$pc" | tr ' ' '\n' | grep '^-l' |
+      grep -vxE -- '-l(c|m|dl|pthread|rt|util|xnet|resolv|crypt)' > "$rec/__wali_needed"
+    [ -s "$rec/__wali_needed" ] && (cd "$rec" && $AR q "$pkgdir/usr/lib/lib$l.a" __wali_needed) && echo "farm: lib$l.a records $(tr '\n' ' ' < "$rec/__wali_needed")" >> "$log"
+    rm -rf "$rec"
+  done
+done
 # Only wasm archives may reach the overlay: every later link pulls all overlay archives into
 # one group, and a native one (a recipe that built a helper library with the host gcc) made
 # wasm-ld fail every link -- configure's "C compiler cannot create executables".
@@ -722,10 +761,24 @@ is_exe() { [ "$(head -c4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "00617
 #  - it installs helpers it runs itself (anything in usr/libexec or libexec): git runs
 #    git-remote-https for an https URL and its scripted commands (git-submodule...) from
 #    libexec/git-core; as one program, `git clone https://` and `git submodule` failed;
-#  - or build/workarounds/pkg/<pkg>/ lists it (README there), for packages whose other programs
-#    are in bin/ (openssh: ssh, scp, sftp, ssh-keygen, ssh-agent, sshd...).
+#  - it installs more than one program (poppler: pdftotext, pdftoppm, pdfinfo...; as one program,
+#    only pdfattach was published, farm-2026-12-15-241);
+#  - or build/workarounds/pkg/<pkg>/ adds files to it or leaves some out (README there).
 PKGDEF="$HERE/../workarounds/pkg/$pkg"; BINS=""
 has_helpers() { (cd "$pkgdir" && find usr/libexec libexec -type f 2>/dev/null | grep -q .); }
+many_programs() {
+  local f n=0
+  for f in $(find "$pkgdir/usr/bin" "$pkgdir/bin" "$pkgdir/usr/sbin" "$pkgdir/sbin" -maxdepth 1 -type f 2>/dev/null); do
+    is_exe "$f" && n=$((n + 1)); [ $n -gt 1 ] && return 0
+  done; return 1
+}
+# DWARF out of every published program, as abuild strips its ELF binaries: a RelWithDebInfo recipe
+# (poppler) shipped 16-25 MB per program, 15 of them .debug_*. Only the .debug sections go --
+# wali-strip stays a no-op, as llvm-strip also drops the wali.abi marker (toolchain.sh).
+strip_debug() {
+  "${OBJCOPY:-llvm-objcopy}" --wildcard --remove-section='.debug*' "$1" "$1.nodebug" 2>>"$log" &&
+    mv -f "$1.nodebug" "$1" || rm -f "$1.nodebug"
+}
 make_pkg() {
   local st="$bdir/pkgstage" p f; rm -rf "$st"; mkdir -p "$st"
   cp -a "$pkgdir/." "$st/" && { [ ! -d "$PKGDEF/root" ] || cp -a "$PKGDEF/root/." "$st/"; } || return 1
@@ -735,7 +788,7 @@ make_pkg() {
     while read -r p; do case "$p" in ''|'#'*) ;; *) ex+=("--exclude=$p");; esac; done < "$PKGDEF/exclude"
   fi
   for f in $(find "$st" -type f); do
-    [ "$(head -c4 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "0061736d" ] && chmod 755 "$f"
+    [ "$(head -c4 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "0061736d" ] && { chmod 755 "$f"; strip_debug "$f"; }
   done
   tar czf "$OUT/$pkg.pkg.tar.gz" -C "$st" --owner=0 --group=0 "${ex[@]}" $(cd "$st" && ls -A) || return 1
   BINS=$(tar tzf "$OUT/$pkg.pkg.tar.gz" | grep -E '^(usr/(local/)?)?s?bin/[^/]+$' | sed 's|.*/||' | sort -u | sed 's/.*/"&"/' | paste -sd, -)
@@ -748,7 +801,7 @@ for f in "$pkgdir/usr/bin/$pkg" "$pkgdir/bin/$pkg" "$pkgdir/usr/sbin/$pkg" "$pkg
   [ -f "$f" ] && is_exe "$f" && { exe="$f"; break; }
 done
 if [ -n "$exe" ]; then
-  cp "$exe" "$OUT/$pkg.wasm"
+  cp "$exe" "$OUT/$pkg.wasm"; strip_debug "$OUT/$pkg.wasm"
   if [ -n "$ASYNCFORK" ] && [ -z "$ASYNCDONE" ]; then   # (already done above when it came from pkgdir)
     "${TC:?}/binaryen/bin/wasm-opt" --asyncify --pass-arg=asyncify-imports@wali.SYS_fork -O2 \
       "$OUT/$pkg.wasm" -o "$OUT/$pkg.async.wasm" >> "$log" 2>&1 && mv "$OUT/$pkg.async.wasm" "$OUT/$pkg.wasm" \
@@ -770,7 +823,7 @@ if [ -n "$exe" ]; then
   smoke="$(basename "$exe"): $(printf '%s\n' "$st" | grep -vE 'wali-host\]|ENOSYS|stub' | head -1)"
   if printf '%s' "$st" | grep -qE 'trap in pid|LinkError|CompileError|RuntimeError'; then rm -f "$OUT/$pkg.wasm"; emit fail smoke-trap exe "$smoke"
   elif printf '%s' "$st" | grep -qE 'exit=[0-9]+ procs'; then
-    if [ -d "$PKGDEF" ] || has_helpers; then
+    if [ -d "$PKGDEF" ] || has_helpers || many_programs; then
       make_pkg && emit pass ok pkg "$smoke"
       rm -f "$OUT/$pkg.pkg.tar.gz"; BINS=""; echo "farm: pkg $pkg FAILED to pack, published as exe" >> "$log"
     fi

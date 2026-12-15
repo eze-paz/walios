@@ -1,34 +1,119 @@
-# walios farm override of Alpine's main/poppler: static core + poppler-glib (for atril), no
-# utils/cpp/Qt/boost/NSS/gpgme/curl/lcms/tiff/openjpeg, internal JPEG decoder. Its C++ files that
-# include glib get glibconfig.h with gsize = long (glib_cxx_config, see community/vte3).
-# (walios's poppler-utils come from the separate pdftools build.)
+# walios farm override of Alpine's main/poppler: Alpine's recipe (the utils, poppler-glib for atril,
+# poppler-cpp) with three changes. Its C++ files that include glib get glibconfig.h with gsize = long
+# (glib_cxx_config, see community/vte3). No Boost: the farm has no boost build (b2) and CMake stops
+# without it (farm-2026-11-30-130). No NSS (PDF signatures): nspr's prcpucfg.h has no wasm32
+# ("Unknown CPU architecture", farm-2026-12-15-240). Drop each once the farm builds boost / nspr.
+maintainer="Achill Gilgenast <achill@achill.org>"
 pkgname=poppler
-pkgver=24.08.0
-pkgrel=0
-pkgdesc="PDF rendering library (static, with GLib bindings)"
+pkgver=25.12.0
+pkgrel=1
+pkgdesc="PDF rendering library based on xpdf 3.0"
 url="https://poppler.freedesktop.org/"
 arch="all"
 license="GPL-2.0-or-later"
-options="!check"
-makedepends="cairo-dev cmake fontconfig-dev freetype-dev glib-dev zlib-dev"
+depends_dev="cairo-dev glib-dev"
+makedepends="
+	$depends_dev
+	cmake
+	fontconfig-dev
+	gobject-introspection-dev
+	lcms2-dev
+	libjpeg-turbo-dev
+	libpng-dev
+	libxml2-dev
+	nss-dev
+	openjpeg-dev
+	openjpeg-tools
+	samurai
+	tiff-dev
+	zlib-dev
+	"
+subpackages="$pkgname-dev $pkgname-doc $pkgname-glib $pkgname-utils"
 _glibver=2.90.2
 source="https://poppler.freedesktop.org/poppler-$pkgver.tar.xz
 	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
+options="!check" # Requires dl of testfiles and only checks qt5 libs
+
+# secfixes:
+#   24.02.0-r2:
+#     - CVE-2024-6239
+#   0.80.0-r0:
+#     - CVE-2019-9959
+#   0.76.0-r0:
+#     - CVE-2020-27778
+
+prepare() {
+	default_prepare
+
+	local _linked_pkg=poppler-qt5
+	local _linked_apkbuild="$startdir"/../../community/$_linked_pkg/APKBUILD
+	mkdir -p "$builddir"
+	if  [ -f "$_linked_apkbuild" ]; then
+		local _linked_ver=$( . "$_linked_apkbuild"; echo "$pkgver")
+		if [ "$_linked_ver" != "$pkgver" ]; then
+			error "pkgver needs to be identical with $_linked_pkg ($_linked_ver)"
+			return 1
+		fi
+	fi
+}
 
 build() {
 	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
 	glib_cxx_config "$srcdir/glibcfg" || return 1
 	export CXXFLAGS="$CXXFLAGS -include $srcdir/glibcfg/glibconfig.h"
-	cmake -B build -G Ninja 		-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_BUILD_TYPE=Release 		-DBUILD_SHARED_LIBS=OFF -DENABLE_UTILS=OFF -DENABLE_CPP=OFF -DENABLE_GLIB=ON 		-DENABLE_GOBJECT_INTROSPECTION=OFF -DENABLE_GTK_DOC=OFF -DENABLE_QT5=OFF -DENABLE_QT6=OFF 		-DENABLE_BOOST=OFF -DENABLE_NSS3=OFF -DENABLE_GPGME=OFF -DENABLE_LIBCURL=OFF -DENABLE_LCMS=OFF 		-DENABLE_LIBTIFF=OFF -DENABLE_LIBOPENJPEG=none -DENABLE_DCTDECODER=unmaintained 		-DBUILD_GTK_TESTS=OFF -DBUILD_QT5_TESTS=OFF -DBUILD_QT6_TESTS=OFF -DBUILD_CPP_TESTS=OFF 		-DBUILD_MANUAL_TESTS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_JPEG=ON -DCMAKE_DISABLE_FIND_PACKAGE_PNG=ON 		-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_HOST_SYSTEM_NAME=Linux
-	ninja -C build
+	if [ "$CBUILD" != "$CHOST" ]; then
+		CMAKE_CROSSOPTS="-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_HOST_SYSTEM_NAME=Linux"
+	fi
+	cmake -B build -G Ninja \
+		-DBUILD_CPP_TESTS="$(want_check && echo ON || echo OFF)" \
+		-DBUILD_GTK_TESTS="$(want_check && echo ON || echo OFF)" \
+		-DBUILD_MANUAL_TESTS="$(want_check && echo ON || echo OFF)" \
+		-DBUILD_QT5_TESTS="$(want_check && echo ON || echo OFF)" \
+		-DBUILD_QT6_TESTS="$(want_check && echo ON || echo OFF)" \
+		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DCMAKE_INSTALL_LIBDIR=lib \
+		-DCMAKE_INSTALL_PREFIX=/usr \
+		-DENABLE_BOOST=OFF \
+		-DENABLE_NSS3=OFF \
+		-DENABLE_GPGME=OFF \
+		-DENABLE_LIBCURL=OFF \
+		-DENABLE_QT5=OFF \
+		-DENABLE_QT6=OFF \
+		-DENABLE_UNSTABLE_API_ABI_HEADERS=ON \
+		$CMAKE_CROSSOPTS
+	cmake --build build
+}
+
+check() {
+	cd build
+	ctest
 }
 
 package() {
-	DESTDIR="$pkgdir" ninja -C build install
-	cat "$pkgdir"/usr/lib/pkgconfig/poppler-glib.pc >&2
+	DESTDIR="$pkgdir" cmake --install build
+}
+
+utils() {
+	pkgdesc="Poppler's xpdf-workalike command line utilities"
+
+	amove usr/bin
+}
+
+glib() {
+	pkgdesc="Glib wrapper for poppler"
+	replaces="poppler-gtk"
+
+	amove usr/lib/libpoppler-glib.so.*
+	amove usr/lib/girepository*
+}
+
+_cpp() {
+	pkgdesc="Pure C++ wrapper for poppler"
+
+	amove usr/lib/libpoppler-cpp.so.*
 }
 
 sha512sums="
-47309b75746d5bc309ae98da9280e5178c81505c8873e849ece6923eb0ae0df6f271dab1e38b3aac1dbd5d05518284ad237ea78ba40d90420c6fc53ae1c3b400  poppler-24.08.0.tar.xz
+4f68713d7efa5003a60773749d3bcff4041b165dfb65104a56cec576559c15164fc4a021244cc91f4ed76aab709757637396d7c5b6fbcf3eed23e3469072e4f3  poppler-25.12.0.tar.xz
 a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
 "

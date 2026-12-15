@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # PDF tools for walios, from upstream sources with their own build systems (no source edits):
+#   (poppler and qpdf below are the farm's builds now: package-index.json; this builds mupdf.)
 #   poppler   pdftoppm pdfimages pdftotext pdfinfo pdffonts pdfseparate pdfunite pdftohtml
 #             pdfattach pdfdetach -- the Splash backend (no cairo/glib/qt), FreeType, libjpeg,
 #             OpenJPEG, lcms2, libpng; base-14 fonts = URW base35 at the gsfonts names

@@ -1,0 +1,19 @@
+# tar --exclude patterns: every language's model (Alpine installs them all, ~2 GB, then splits them
+# into tesseract-ocr-data-<lang>); walios's models are the tesseract-data package (spa, cat, eng, osd).
+# And the training programs (55 MB of a 75 MB package, held in memory once installed; Debian's
+# tesseract-ocr has none either): tesseract and combine_tessdata stay.
+usr/share/tessdata/*.traineddata
+usr/bin/ambiguous_words
+usr/bin/classifier_tester
+usr/bin/cntraining
+usr/bin/combine_lang_model
+usr/bin/dawg2wordlist
+usr/bin/lstmeval
+usr/bin/lstmtraining
+usr/bin/merge_unicharsets
+usr/bin/mftraining
+usr/bin/set_unicharset_properties
+usr/bin/shapeclustering
+usr/bin/text2image
+usr/bin/unicharset_extractor
+usr/bin/wordlist2dawg

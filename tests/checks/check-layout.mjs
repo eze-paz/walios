@@ -46,6 +46,8 @@ for (const p of children('build/workarounds/pkg').filter((c) => isDir('build/wor
   const ex = `build/workarounds/pkg/${p}/exclude`, rc = `build/workarounds/pkg/${p}/recipe.sh`;
   if (has(ex) && !first(ex).startsWith('#')) errors.push(`${ex}: the first line must say why these files are left out`);
   if (has(rc) && !first(rc).startsWith('#')) errors.push(`${rc}: the first line must say why this recipe is needed`);
+  const dp = `build/workarounds/pkg/${p}/depends`;
+  if (has(dp) && !first(dp).startsWith('#')) errors.push(`${dp}: the first line must say why these packages are needed`);
 }
 
 const n = tracked.filter((x) => /^build\/workarounds\/aports\/[^/]+\/[^/]+\/APKBUILD$/.test(x)).length;

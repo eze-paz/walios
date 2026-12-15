@@ -3,11 +3,13 @@
 A farm package normally reaches `apk` as ONE program (`<pkg>.wasm`, named by its smoke test):
 openssh was only `scp`. build-one.sh also publishes everything the package installs as
 `<pkg>.pkg.tar.gz`, index kind `pkg` with a `bins` list (`apk add` mounts it at `/`), on its own when
-the package installs helpers it runs itself (anything in `usr/libexec`: git), and for the packages
-with a directory here, whose other programs are in `bin/`.
+the package installs helpers it runs itself (anything in `usr/libexec`: git) or more than one
+program (poppler: pdftotext, pdftoppm...), and for the packages with a directory here.
 
 - `exclude`  tar --exclude patterns, one per line (`#` comments): files walios cannot use.
   Headers, static libraries, pkg-config files, docs and info pages are always left out.
+- `depends`  more runtime packages, one per line (`#` comments): data a statically linked library
+  reads, which Alpine pulls through the shared library (poppler: fontconfig's /etc/fonts and a font).
 - `root/`    files copied over the install before packing (walios glue, e.g. a wrapper).
 
 Programs (wasm files) are packed 0755. The `exe` smoke test still gates the package.
