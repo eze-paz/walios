@@ -6916,6 +6916,18 @@ class Process {
       if (w === 'sig') { const v = await (this.curTid = tid, this).onSigWakeAsync(true); if (v !== null) return v; }
     }
   }
+  // pselect6/ppoll/epoll_pwait: the signal mask that applies only while the call waits. A program
+  // blocks a signal, checks its state, then waits with it let through, so none is lost in between
+  // (GNU make's jobserver, SIGCHLD: without this `make -j4` slept forever once its children had
+  // exited while it waited for a free slot). -> a function that puts the old mask back, or null.
+  waitMask(name, a) {
+    let p = 0; this.refresh();
+    if (name === 'ppoll') p = a[3]; else if (name === 'epoll_pwait') p = a[4];
+    else if (name === 'pselect6' && a[5]) p = this.rP(Number(a[5]));   // -> { sigset pointer, its size }
+    p = Number(p || 0); if (!p) return null;
+    const sg = this.sig, tid = this.curTid || 0, old = sg.mask; sg.mask = BigInt.asUintN(64, this.r64(p));
+    return () => { sg.masks.set(tid, old); };   // (this thread's: curTid may be another's by now)
+  }
   sigRace(arm) {
     return new Promise((res) => {
       // A waiter leaves the list when it is done, however it ends (woken, timed out, signal): the
@@ -9337,9 +9349,11 @@ class Process {
       case 'select': case 'pselect6': { // suspend-capable select: waiters for fifos/ptys/stdin, ticker for sockets
         const { rd, wr, tmo, commit } = S.selectParse(name, a);
         const end = tmo >= 0 ? Date.now() + tmo : Infinity;
-        for (;;) {
+        const unmask = S.waitMask(name, a);
+        try { for (;;) {
           back();   // the caller's fd table again after a wait (see pollAsync)
           if (rd.some(fd => S.selectReady(fd, false)) || wr.some(fd => S.selectReady(fd, true))) return BigInt(commit());
+          if (unmask && S.sig.pending.size) { const v = await S.onSigWakeAsync(false); if (v !== null) return v; back(); }
           const remaining = end - Date.now();
           if (remaining <= 0) { commit(); return 0n; }
           const woke = await S.sigRace((fin) => {
@@ -9357,15 +9371,17 @@ class Process {
             if (Number.isFinite(ms)) setTimeout(() => fin(false), ms);
           });
           if (woke === 'sig') { const v = await (back(), S).onSigWakeAsync(false); if (v !== null) return v; }
-        } }
+        } } finally { if (unmask) unmask(); } }
       case 'epoll_wait': case 'epoll_pwait': { // suspend-capable epoll: waiters for fifos/ptys/stdin, ticker for sockets
         const h = S.fds.get(a[0]); if (!h || !h.ep) return err(E.BADF);
         const evp = a[1], maxev = Math.max(1, Math.min(a[2] | 0, 4096)), tmo = a[3] | 0;
         const end = tmo >= 0 ? Date.now() + tmo : Infinity;
-        for (;;) {
+        const unmask = S.waitMask(name, a);
+        try { for (;;) {
           back();   // the caller's fd table again after a wait (see pollAsync)
           const n = S.epollEval(h.ep, evp, maxev);
           if (n > 0) return BigInt(n);
+          if (unmask && S.sig.pending.size) { const v = await S.onSigWakeAsync(false); if (v !== null) return v; back(); }
           const remaining = end - Date.now();
           if (remaining <= 0) return 0n;
           const fconns = [];   // FUSE daemons waiting here count as able to serve (fuseRequest's EDEADLK guard)
@@ -9386,7 +9402,7 @@ class Process {
             if (Number.isFinite(ms)) setTimeout(() => fin(false), ms);
           }); } finally { for (const c of fconns) c.parked--; }
           if (woke === 'sig') { const v = await (back(), S).onSigWakeAsync(false); if (v !== null) return v; }
-        } }
+        } } finally { if (unmask) unmask(); } }
       default: return (back(), S).sys(name, a);
     }
   }
@@ -9469,9 +9485,11 @@ class Process {
       return { ready, waitFifos, waitPtys, waitStdin, waitSock };
     };
     const deadline = timeout >= 0 ? Date.now() + timeout : Infinity;
-    for (;;) {
+    const unmask = S.waitMask(name, a);
+    try { for (;;) {
       const r = evalReady();
       if (r.ready > 0) return BigInt(r.ready);
+      if (unmask && S.sig.pending.size) { const v = await S.onSigWakeAsync(false); if (v !== null) return v; S.curTid = tid; }
       const remaining = deadline - Date.now();
       if (remaining <= 0) return 0n;
       // A FUSE daemon waiting in poll() for its next request (Go's netpoller, bazil/go-fuse)
@@ -9492,7 +9510,7 @@ class Process {
         if (Number.isFinite(ms)) setTimeout(() => fin(false), ms);
       }); } finally { for (const c of fconns) c.parked--; }
       if (woke === 'sig') { S.curTid = tid; const v = await S.onSigWakeAsync(false); if (v !== null) return v; }
-    }
+    } } finally { if (unmask) unmask(); }
   }
 
   // A PROCESS'S SYSCALL TABLE IS BUILT AS IT IS USED (2026-12-12). Every process start made two
@@ -9909,7 +9927,9 @@ class Process {
       if (m.t === 'ready') { this._procReady(m); return; }
       if (m.t === 'dl-state') { this.dlState = m; return; }   // its side modules, for the threads it starts (threadSpawn)
       if (m.t === 'warn') { post('[host] ' + m.s + '\n', 2); return; }
-      if (m.t === 'trap') { st.trap = true; post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
+      // (a WASI program's abort() is an `unreachable` in a function named abort: it has said why
+      // itself, e.g. rustc after a compile error, and its wasm stack buried that message)
+      if (m.t === 'trap') { st.trap = true; if (!/^[^\n]*unreachable[^\n]*\n\s*at (\S*\.)?abort[ (]/.test(String(m.error))) post(`[host] trap in pid ${this.pid}: ${m.error}\n`, 2); return; }
       if (m.t === 'node-thread') { this.nodeThreadRoute(m, this.pid); return; }
       if (m.t === 'node-lib') { nodeLibTake(m); return; }
       if (m.t === 'node-warm') { if (Array.isArray(m.ids)) nodeWarmIds = m.ids; return; }

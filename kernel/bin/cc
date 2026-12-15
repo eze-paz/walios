@@ -135,8 +135,10 @@ fi
 ccdir=/tmp/.ccplan
 [ -d "$ccdir" ] || mkdir -p "$ccdir" 2>/dev/null
 # A key without forking a hash: the exact argv plus cwd. The FILENAME is only a bucket
-# (argc + key length); the full key lives in <bucket>.key and is compared on read, so a
-# bucket collision costs a recompute, never a wrong plan.
+# (argc + key length); the full key is the plan's first line and is compared when it is read,
+# so a bucket collision costs a recompute, never a wrong plan. One file, moved into place: with
+# the key in a file of its own, two compiles of `make -j` in one bucket (trees.c, zutil.c) read
+# each other's plan and one object was never built.
 key=$here
 for a in "$@"; do key=$key@$a; done
 fn=$ccdir/p$#.${#key}
@@ -147,11 +149,8 @@ fn=$ccdir/p$#.${#key}
 # to avoid 150ms of helper processes. Sourcing hands the whole job to ash's own buffered
 # script reader instead: no per-byte reads, no string walking, and `.` is not a fork.
 ran=
-if [ -f "$fn.key" ] && [ -f "$fn.sh" ]; then
-  IFS= read -r ckey < "$fn.key"
-  [ "$ckey" = "$key" ] && { . "$fn.sh"; ran=1; }
-fi
-if [ -z "$ran" ]; then
+[ -f "$fn.sh" ] && . "$fn.sh"
+while [ -z "$ran" ]; do
   plan=/tmp/ccplan.$$
   clang-22 -### "$@" 2>"$plan"; rc=$?
   if [ $rc -ne 0 ]; then
@@ -172,7 +171,9 @@ if [ -z "$ran" ]; then
   # -o at all, so this case is not exotic. Rewriting -o in the PLAN catches all of them at once
   # (default names, one -o per input for a multi-input -c) instead of guessing in the argv pass.
   # The [^/] guard leaves paths that are already absolute alone.
-  : > "$fn.sh.tmp"
+  tmp=$fn.$$; q=; rest=$key                                       # the key, single-quoted
+  while :; do case "$rest" in *"'"*) q=$q${rest%%"'"*}"'\\''"; rest=${rest#*"'"} ;; *) q=$q$rest; break ;; esac; done
+  printf "if [ \"\$key\" = '%s' ]; then ran=1\n" "$q" > "$tmp"
   steps=0
   while IFS= read -r line; do
     while [ "${line# }" != "$line" ]; do line=${line# }; done      # strip leading spaces
@@ -188,15 +189,16 @@ if [ -z "$ran" ]; then
       esac
       rest=$post
     done
-    printf '%s || exit $?\n' "$out" >> "$fn.sh.tmp"
+    printf '%s || exit $?\n' "$out" >> "$tmp"
     steps=$((steps+1))
   done < "$plan"
   rm -f "$plan"
-  if [ $steps = 0 ]; then rm -f "$fn.sh.tmp"; exec clang-22 "$@"; fi   # nothing to spawn (--version, -print-*): the driver did the work
-  # .key last: a reader that sees a valid key is guaranteed a complete .sh
-  mv "$fn.sh.tmp" "$fn.sh" 2>/dev/null && printf '%s\n' "$key" > "$fn.key" 2>/dev/null
-  . "$fn.sh"
-fi
+  if [ $steps = 0 ]; then rm -f "$tmp"; exec clang-22 "$@"; fi   # nothing to spawn (--version, -print-*): the driver did the work
+  # (renamed into place: a reader gets the old plan or this one, whole. If another compile put
+  # its own there before we read it back, the key does not match and we go round again.)
+  echo fi >> "$tmp"
+  mv "$tmp" "$fn.sh" && . "$fn.sh" || exit 1
+done
 
 # A linker leaves its output EXECUTABLE. wasm-ld's lands 0644 here, and walios does not
 # enforce the x-bit on exec -- so `./a.out` ran fine and nothing looked wrong. autoconf

@@ -51,4 +51,6 @@ toolchain mode exist. Still on the 64-bit long: python_cxx, perl, lua (and there
 modules: the farm skips those under ILP32), busybox, the Rust sysroot.
 
 The guest's own `cc` (kernel/bin/cc) uses this sysroot since 2026-12-15: `guest.sh` packs it as the
-`wali32-sysroot.tar.gz` walios mounts at /sysroot.
+`wali32-sysroot.tar.gz` walios mounts at /sysroot (and WALI's 64-bit one, which Rust's std follows, as
+`wali64-sysroot.tar.gz` at /sysroot64 for kernel/bin/rustc), with the helper libraries `guest-libs.sh`
+builds inside walios.

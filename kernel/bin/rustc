@@ -5,7 +5,87 @@
 # rustc is on PATH, so every new conversation's first `pip` started a 126MB download only to
 # kill it. Everything else, -vV included, is the real compiler.
 # Keep the string in step with rustc-threads.wasm (grep -a it for "nightly (").
+#
+# That compiler is a WASI program, like clang (see cc), so this does for it what WASI cannot:
+#   - relative paths: wasi-libc resolves them against "/", so they are made absolute here (and
+#     mapped back in messages);
+#   - the target: programs are for walios (wasm32-wali-linux-musl), not for the compiler's host;
+#   - THE LINK: rustc starts a linker, WASI has no processes, and it panicked in get_linker. So a
+#     program is compiled with -Z no-link and its objects are linked by the wasm-ld run here.
+# Rust's std follows WALI's own ABI (64-bit long), not the ILP32 one cc uses: its libc is
+# /sysroot64 (walios-backend.js mounts it with the compiler).
+# Not covered: a program's #[link(name = ...)] (pass -l), cdylib/dylib/proc-macro crates.
 case "$*" in
   --version|-V) echo "rustc 1.99.0-nightly (c4af71034 2026-07-06)"; exit 0 ;;
 esac
-exec rustc-wasm "$@"
+T=wasm32-wali-linux-musl
+here=${PWD:-/}; here=${here%/}
+abs() { case "$1" in /*|''|-) _abs=$1 ;; *) _abs=$here/${1#./} ;; esac; }
+out=; outdir=; name=; input=; types=; emit=link; link=1; target=; sysroot=; debug=0; libs=; NL='
+'
+add() { libs="$libs$1$NL"; }              # one linker argument per line (a path may hold spaces)
+ldir() { abs "${1#*=}"; add "-L$_abs"; case "$1" in native=*|framework=*) ;; *) for _f in "$_abs"/*.rlib; do [ -f "$_f" ] && add "$_f"; done ;; esac; }
+copt() { case "$1" in
+  link-arg=*) add "${1#*=}" ;;
+  link-args=*) for _f in ${1#*=}; do add "$_f"; done ;;
+  debuginfo=0|debuginfo=none) ;; debuginfo=*) debug=1 ;;
+  esac; }
+n=$#; i=0; want=
+while [ $i -lt $n ]; do
+  a=$1; shift; i=$((i+1))
+  if [ -z "$want" ]; then
+    case "$a" in
+      -o|-L|-l|-C|--codegen|--out-dir|--crate-name|--crate-type|--emit|--extern|--target|--sysroot|\
+      --cfg|--check-cfg|--edition|--print|-A|-W|-D|-F|--allow|--warn|--deny|--forbid|--cap-lints|-Z|--error-format|--color|--explain|--remap-path-prefix|--json|--diagnostic-width) want=$a; continue ;;
+      --out-dir=*|--crate-name=*|--crate-type=*|--emit=*|--extern=*|--target=*|--sysroot=*|--codegen=*|--print=*|--explain=*) want=${a%%=*}; a=${a#*=} ;;
+      -o?*|-L?*|-l?*|-C?*) v=${a#-?}; want=${a%"$v"}; a=$v ;;
+      --test) types=bin; set -- "$@" "$a"; continue ;;
+      -g) debug=1; set -- "$@" "$a"; continue ;;
+      -V|-vV|-Vv|--version|-h|--help|--verbose) [ "$a" = --verbose ] || link=0; set -- "$@" "$a"; continue ;;
+      -*|@*) set -- "$@" "$a"; continue ;;
+      *) if [ "$a" = - ]; then input=rust_out; else input=${a##*/}; input=${input%.rs}; fi
+         abs "$a"; set -- "$@" "$_abs"; continue ;;
+    esac
+  fi
+  f=$want; want=
+  case "$f" in
+    -o) abs "$a"; out=$_abs; continue ;;
+    --out-dir) abs "$a"; outdir=$_abs; continue ;;
+    --target) target=$a ;;
+    --sysroot) sysroot=$a ;;
+    --crate-name) name=$a ;;
+    --crate-type) types=$types,$a ;;
+    --print|--explain) link=0 ;;
+    --emit) emit=$a ;;
+    -C|--codegen) copt "$a" ;;
+    -L) ldir "$a"; case "$a" in *=*) a=${a%%=*}=$_abs ;; *) a=$_abs ;; esac ;;
+    -l) v=${a#*=}; add "-l${v%%:*}" ;;
+    --extern) case "$a" in *=*) abs "${a#*=}"; a=${a%%=*}=$_abs; case "$_abs" in *.rlib) add "$_abs" ;; esac ;; esac ;;
+  esac
+  set -- "$@" "$f" "$a"
+done
+[ -n "$target" ] || { target=$T; set -- "$@" --target $T; }
+[ -n "$sysroot" ] || { sysroot=/sysroot; set -- "$@" --sysroot /sysroot; }
+[ -n "$here" ] && set -- --remap-path-prefix "$here/=" "$@"
+case "$types" in ''|*bin*) ;; *) link=0 ;; esac
+[ "$emit" = link ] && [ "$target" = $T ] && [ -n "$input" ] || link=0
+if [ $link = 0 ]; then                    # a library, --emit=obj, --print ...: rustc finishes it alone
+  if [ -n "$out" ]; then set -- "$@" -o "$out"; elif [ -n "$input" ]; then set -- "$@" --out-dir "${outdir:-$here/}"; fi
+  exec rustc-wasm "$@"
+fi
+[ -n "$out" ] || out=${outdir:-$here}/${name:-$input}
+tmp=/tmp/rustc.$$; mkdir -p "$tmp" || exit 1
+trap 'rm -rf "$tmp"' EXIT
+rustc-wasm "$@" -Z no-link --out-dir "$tmp" || exit 1
+# rustc's own link line for this target, with the flags every walios program gets (wali-rust-cc in
+# build/compiler/toolchain.sh). std names two unwinder functions for backtraces; nothing unwinds
+# here (panic = abort), so they stay imports.
+printf '_Unwind_Backtrace\n_Unwind_GetIP\n' > "$tmp/undefined"
+set -- /sysroot64/lib/crt1.o "$tmp"/*.o
+IFS=$NL; set -f; set -- "$@" $libs; set +f; unset IFS
+[ $debug = 1 ] || set -- --strip-debug "$@"
+wasm-ld -z stack-size=8388608 --shared-memory --import-memory --export-memory --max-memory=2147483648 \
+  --export-table --growable-table --export-if-defined=__stack_pointer --export-if-defined=__tls_base \
+  --gc-sections --allow-undefined-file="$tmp/undefined" \
+  "$@" "$sysroot/lib/rustlib/$T/lib"/*.rlib -L/sysroot64/lib -lwali-farm -lc /sysroot64/lib/libclang_rt.builtins.a -o "$out" || exit 1
+chmod 755 "$out"
