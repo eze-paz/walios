@@ -465,11 +465,16 @@ export WALI_EXTRA_CFLAGS="${LUAMOD:+-I$OVERLAY/usr/include/lua5.4 }${PERLXS:+-fw
 export PATH="$PATH:$OVERLAY/usr/bin"
 # walios links statically (wali.cmake: BUILD_SHARED_LIBS OFF). A recipe that also turns static
 # libraries off (-DBUILD_STATIC_LIBS=OFF, qpdf) left cmake neither: "At least one of static or
-# shared libraries must be built" (farm-2026-12-15-239). Static stays on unless shared is asked for.
+# shared libraries must be built" (farm-2026-12-15-239). And one that asks for shared libraries
+# (-DBUILD_SHARED_LIBS=ON: brotli configures twice, static then shared) linked its own programs
+# against them -- wasm-ld "attempted static link of dynamic object" -- and its install failed, so
+# brotli's overlay had no library or header and mupdf found no brotli/encode.h. Static, always.
 cmake() {
-  case " $* " in *" -DBUILD_SHARED_LIBS=ON "*) command cmake "$@"; return;; esac
   local a=() x
-  for x in "$@"; do case "$x" in -DBUILD_STATIC_LIBS=OFF|-DBUILD_STATIC_LIBS:BOOL=OFF) a+=(-DBUILD_STATIC_LIBS=ON);; *) a+=("$x");; esac; done
+  for x in "$@"; do case "$x" in
+    -DBUILD_STATIC_LIBS=OFF|-DBUILD_STATIC_LIBS:BOOL=OFF) a+=(-DBUILD_STATIC_LIBS=ON);;
+    -DBUILD_SHARED_LIBS=ON|-DBUILD_SHARED_LIBS:BOOL=ON) a+=(-DBUILD_SHARED_LIBS=OFF);;
+    *) a+=("$x");; esac; done
   command cmake "${a[@]}"
 }
 # -O2 in CFLAGS, as abuild.conf's: a recipe that changes the level sees it (libgcrypt -> -O0).
