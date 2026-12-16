@@ -1,0 +1,1 @@
+const M=require('module'),o=M._resolveFilename;M._resolveFilename=function(r,...a){return r==='playwright'?'C:/Users/aezequiel/AppData/Local/Temp/claude/s/971583949117/scratchpad/pw/node_modules/playwright/index.js':o.call(this,r,...a)};

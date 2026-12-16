@@ -5,7 +5,9 @@ const bench = fs.readFileSync(WAL + '/tests/bench/python/bench.py'), micro = fs.
 const init = which === 'linux' && rootfs('export PYTHONHOME=/py PYTHONPATH=/py/Lib PYTHONDONTWRITEBYTECODE=1\ncd /root\n' + script, [{ path: 'py', dir: true }, ...untar('bin/pylib.tar.gz', 'py/'), { path: 'usr/bin/python3', data: fs.readFileSync('bin/python.wasm') }, { path: 'root/bench.py', data: bench }, { path: 'root/micro.py', data: micro }]);
 const H = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' }, T = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json' };
 const page = `<!doctype html><meta charset=utf-8><script type=module>
-import { bootMachine, consoleDevice, entropyDevice } from '/host/dist/index.js';
+globalThis.WORKER_POOL = ${+(process.env.POOL ?? 8)};
+const { bootMachine, consoleDevice, entropyDevice } = await import('/host/dist/index.js');
+if (${+(process.env.POOL ?? 8)}) { globalThis.WORKER_POOL = ${+(process.env.POOL ?? 8)}; await (await import('/host/dist/platform.js')).preparePool(); }
 window.__out = ''; const d = new TextDecoder(), t0 = performance.now();
 const con = new WritableStream({ write(b) { const s = d.decode(b); if (!window.__boot) window.__boot = performance.now() - t0; window.__out += s; } });
 try { const init = new Uint8Array(await (await fetch('/init.cpio')).arrayBuffer());
