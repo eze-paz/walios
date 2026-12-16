@@ -167,7 +167,44 @@ export function makeWali(module, memory, K0, blk) {
   };
   sys.vfork = sys.fork;
 
+  // ---- dlopen: links a wasm side module (.so) into this program, as walios's wali-proc-worker.js does
+  const dl = [], LIBC_SELF = 0x7fff0000; let waliBag = null, dlErr = new Set();
+  const readFile = (pathPtr) => { const fd = K(NR.openat, AT_FDCWD, pathPtr, 0, 0, 0, 0); if (fd < 0) return null; const parts = []; let n = 0; const t = mapRange(1 << 20); if (t < 0) return null;
+    for (;;) { const r = K(NR.read, fd, t, 1 << 20, 0, 0, 0); if (r <= 0) break; view(); parts.push(u8.slice(t, t + r)); n += r; } K(NR.close, fd, 0, 0, 0, 0, 0); munmap(t, 1 << 20);
+    const b = new Uint8Array(n); let o = 0; for (const p of parts) { b.set(p, o); o += p.length; } return b; };
+  const dylink = (m) => { const r = { mem: 0, align: 0, table: 0 }, s = WebAssembly.Module.customSections(m, 'dylink.0')[0]; if (!s) return r; const b = new Uint8Array(s); let p = 0; const u = () => { let v = 0, h = 0, x; do { x = b[p++]; v |= (x & 127) << h; h += 7; } while (x & 128); return v >>> 0; };
+    while (p < b.length) { const id = b[p++], n = u(), e = p + n; if (id === 1) { r.mem = u(); r.align = u(); r.table = u(); } p = e; } return r; };
+  const addFn = (f) => { if (typeof f !== 'function') return 0; const t = inst.exports.__indirect_function_table, i = t.length; t.grow(1); t.set(i, f); return i; };
+  const room = (n, align) => { const raw = growBy(Math.ceil((n + align) / PAGE) || 1); if (raw < 0) throw new Error('out of memory'); return (raw + align - 1) & ~(align - 1); };
+  function dlopen(pathPtr) {
+    const path = cstr(pathPtr); if (/^lib(c|pthread|rt|m|dl|util|xnet)\.so(\..*)?$/.test(path)) return LIBC_SELF;
+    try {
+      const bytes = readFile(pathPtr); if (!bytes) return -1;
+      const mod = new WebAssembly.Module(bytes), info = dylink(mod), exp = inst.exports, table = exp.__indirect_function_table;
+      const memBase = info.mem ? room(info.mem, 1 << info.align) : 0, tableBase = table.length; if (info.table) table.grow(info.table);
+      const Gi = (v) => new WebAssembly.Global({ value: 'i32', mutable: false }, v | 0), Gm = (v) => new WebAssembly.Global({ value: 'i32', mutable: true }, v | 0);
+      const env = { memory, __indirect_function_table: table, __stack_pointer: exp.__stack_pointer, __memory_base: Gi(memBase), __table_base: Gi(tableBase) }, gm = {}, gf = {}; let side = null;
+      for (const im of WebAssembly.Module.imports(mod)) { const n = im.name, sym = exp[n];
+        if (im.module === 'env') { if (n in env) continue; env[n] = sym !== undefined ? sym : (...a) => { const f = [side, ...dl].map((x) => x && x.exports[n]).find((x) => typeof x === 'function'); if (!f) throw new Error('unresolved dynamic fn: ' + n); return f(...a); }; }
+        else if (im.module === 'GOT.mem') gm[n] = Gm(sym && sym.value !== undefined ? sym.value : 0);
+        else if (im.module === 'GOT.func') gf[n] = Gm(addFn(sym)); }
+      const wali = new Proxy({}, { get: (_, n) => waliBag[n] || exp[n] || (() => { throw new Error('side module wants wali.' + String(n)); }) });
+      side = new WebAssembly.Instance(mod, { env, wali, 'GOT.mem': gm, 'GOT.func': gf }); const x = side.exports;
+      for (const k in gm) if (x[k] && x[k].value !== undefined) gm[k].value = memBase + x[k].value;
+      for (const k in gf) if (gf[k].value === 0 && typeof x[k] === 'function') gf[k].value = addFn(x[k]);
+      if (x.__wasm_apply_data_relocs) x.__wasm_apply_data_relocs();
+      if (x.__wasm_init_tls) x.__wasm_init_tls(room(x.__tls_size ? x.__tls_size.value : 0, Math.max(x.__tls_align ? x.__tls_align.value : 16, 16)));
+      if (x.__wasm_call_ctors) x.__wasm_call_ctors();
+      return dl.push(side) - 1;
+    } catch (e) { if (!/^halt/.test(e?.message || '')) console.error('[adapter] dlopen ' + path + ': ' + (e.message || e)); else throw e; return -1; }
+  }
+  const dlCache = new Map();
+  function dlsym(h, p) { const n = cstr(p), key = h + ':' + n; if (dlCache.has(key)) return dlCache.get(key);
+    const f = h === -1 || h === LIBC_SELF ? [inst, ...dl].map((x) => x.exports[n]).find((x) => typeof x === 'function') : dl[h] && dl[h].exports[n];
+    const i = typeof f === 'function' ? addFn(f) : -1; dlCache.set(key, i); return i; }
+
   const local = {
+    __wali_dlopen: (p) => dlopen(p), __wali_dlsym: (h, p) => dlsym(h, p),
     __init: () => 0, __deinit: () => 0,
     __cl_get_argc: () => (loadArgs(), argv.length), __cl_get_argv_len: (i) => (loadArgs(), (argv[i] || []).length),
     __cl_copy_argv: (p, i) => { loadArgs(); view(); const b = argv[i] || new Uint8Array(0); p >>>= 0; u8.set(b, p); u8[p + b.length] = 0; return b.length; },
@@ -191,14 +228,14 @@ export function makeWali(module, memory, K0, blk) {
       if (i.kind !== 'function') continue;
       const bag = out[i.module] || (out[i.module] = {}), big = /->i64$/.test(sigs.get(i.module + '\0' + i.name) || '');
       let f;
-      if (i.module === 'wali' && local[i.name]) f = local[i.name];
+      if ((i.module === 'wali' || i.name.startsWith('__wali_dl')) && local[i.name]) f = local[i.name];
       else if (i.module === 'wali' && i.name.startsWith('SYS_')) { const n = i.name.slice(4), nr = NR[n];
         f = sys[n] || (nr !== undefined ? (a, b, c, d, e, g) => K(nr, Number(a) | 0, Number(b) | 0, Number(c) | 0, Number(d) | 0, Number(e) | 0, Number(g) | 0)
           : () => { const k = 'SYS_' + n; if (!stats.missing.has(k)) console.error('[adapter] not translated: ' + k); stats.missing.set(k, 1); return ENOSYS; }); }
       else f = () => { const k = i.module + '.' + i.name; if (!stats.missing.has(k)) console.error('[adapter] no import: ' + k); stats.missing.set(k, 1); return -1; };
       bag[i.name] = big ? (...a) => BigInt(f(...a)) : f;
     }
-    out.env = { ...(out.env || {}), memory };
+    waliBag = out.wali; out.env = { ...(out.env || {}), memory };
     return out;
   }
 
