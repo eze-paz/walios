@@ -73,7 +73,8 @@ export class Pool {
 export class Block {
   constructor(pool, id, max) { this.pool = pool; this.id = id; this.max = max; this.held = 0; this.inst = null; this.g = this.l = -1; }
   get base() { return this.pool.c[this.pool.f(this.id, BASE)] * PAGE; } get size() { return this.pool.c[this.pool.f(this.id, SIZE)] * PAGE; }
-  sync() { const i = this.inst; if (!i) return; const b = this.base, s = this.size; if (b !== this.g) i.exports.__blk_G.value = this.g = b; if (s !== this.l) i.exports.__blk_L.value = this.l = s; }
+  // With threads there is no limit check: another thread may have grown the block since this one last looked.
+  sync() { const i = this.inst; if (!i) return; const b = this.base, l = this.pool.c[this.pool.f(this.id, REFS)] > 1 ? 0xffffffff : this.size; if (b !== this.g) i.exports.__blk_G.value = this.g = b; if (l !== this.l) i.exports.__blk_L.value = this.l = l; }
   acquire() { this.pool.acquire(this.id); this.held++; this.sync(); } release() { if (this.held > 0) { this.held--; this.pool.release(this.id); } }
   grow(n) { const p = this.pool, until = performance.now() + 20000; for (;;) { const r = p.grow(this.id, n, this.max); this.sync(); if (r >= 0) return r;
     // step aside while waiting, so that another program that is growing can finish

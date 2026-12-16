@@ -2,16 +2,19 @@
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { createRequire } from 'node:module'; import { rootfs } from './rootfs.mjs'; import { untar } from './tar.mjs';
 const [which, script, cpus = '4'] = process.argv.slice(2), TMO = +(process.env.TMO || 100) * 1000, WAL = path.resolve('../walios-layout');
 const bench = fs.readFileSync(WAL + '/tests/bench/python/bench.py'), micro = fs.readFileSync('micro.py');
-const init = which === 'linux' && rootfs('export PYTHONHOME=/py PYTHONPATH=/py/Lib PYTHONDONTWRITEBYTECODE=1\ncd /root\n' + script, [{ path: 'py', dir: true }, ...untar('bin/pylib.tar.gz', 'py/'), { path: 'usr/bin/python3', data: fs.readFileSync('bin/python.wasm') }, { path: 'root/bench.py', data: bench }, { path: 'root/micro.py', data: micro }]);
+const init = which === 'linux' && rootfs('export PYTHONHOME=/py PYTHONPATH=/py/Lib PYTHONDONTWRITEBYTECODE=1\ncd /root\n' + script, [{ path: 'py', dir: true }, ...untar('bin/pylib.tar.gz', 'py/'), { path: 'usr/bin/python3', data: fs.readFileSync(process.env.BLOCKS ? (process.env.PYBLK || 'bin/python.blk.wasm') : 'bin/python.wasm') }, { path: 'root/bench.py', data: bench }, { path: 'root/micro.py', data: micro }]);
 const H = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' }, T = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json' };
 const page = `<!doctype html><meta charset=utf-8><script type=module>
 globalThis.WORKER_POOL = ${+(process.env.POOL ?? 8)};
 const { bootMachine, consoleDevice, entropyDevice } = await import('/host/dist/index.js');
 if (${+(process.env.POOL ?? 8)}) { globalThis.WORKER_POOL = ${+(process.env.POOL ?? 8)}; await (await import('/host/dist/platform.js')).preparePool(); }
+let pool; if (${+(process.env.BLOCKS || 0)}) { const P = await import('/host/dist/pool.js'); pool = P.createPool(Math.min(65535, ${+(process.env.BLOCKS || 0)} * 16));
+  const sw = new Worker('/host/dist/swap-worker.js', { type: 'module' }); sw.postMessage({ ...pool, file: ${!!process.env.SWAPFILE} }); await new Promise((r) => { sw.onmessage = r; });
+  const c = new Int32Array(pool.ctl); window.__stats = () => Object.entries(P.STATS).map(([k, i]) => k + '=' + c[i]).join(' '); }
 window.__out = ''; const d = new TextDecoder(), t0 = performance.now();
 const con = new WritableStream({ write(b) { const s = d.decode(b); if (!window.__boot) window.__boot = performance.now() - t0; window.__out += s; } });
 try { const init = new Uint8Array(await (await fetch('/init.cpio')).arrayBuffer());
-  const m = await bootMachine({ cpus: ${+cpus}, args: ['rdinit=/init', 'quiet'], initcpio: init, plugins: [consoleDevice(null, con), entropyDevice()] });
+  const m = await bootMachine({ pool, cpus: ${+cpus}, args: ['rdinit=/init', 'quiet'], initcpio: init, plugins: [consoleDevice(null, con), entropyDevice()] });
   await m.closed; } catch (e) { window.__out += '[machine] ' + e.message; } window.__done = true;
 </script>`;
 const srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.split('?')[0]);
@@ -29,4 +32,4 @@ try {
     await pg.evaluate(async (fs) => { const d = await navigator.storage.getDirectory(); for (const [n, s] of fs) { const w = await (await d.getFileHandle(n, { create: true })).createWritable(); await w.write(s); await w.close(); } }, [['bench.py', bench.toString()], ['micro.py', micro.toString()], ['s.sh', 'cd /root\n' + script + '\necho __DONE__\n']]);
     await pg.evaluate(() => term.paste('sh /root/s.sh\n')); await pg.waitForFunction(`/^__DONE__/m.test(${scr})`, null, { timeout: TMO, polling: 500 }); await pg.evaluate((s) => { window.__out = eval(s); }, scr); }
 } catch (e) { console.log('FAIL ' + e.message.split('\n')[0]); await pg.evaluate(() => { if (!window.__out && window.term) { const b = term.buffer.active; let o = ''; for (let i = 0; i < b.length; i++) o += b.getLine(i).translateToString(true) + '\n'; window.__out = o; } }).catch(() => {}); }
-console.log((await pg.evaluate(() => window.__out || '').catch(() => '(page gone)')).replace(/\n\s*\n+/g, '\n').slice(-3500)); await b.close(); srv.close(); process.exit(0);
+console.log((await pg.evaluate(() => window.__out || '').catch(() => '(page gone)')).replace(/\n\s*\n+/g, '\n').slice(-3500)); const ps = await pg.evaluate(() => window.__stats?.()).catch(() => ''); if (ps) console.log('[pool] ' + ps); await b.close(); srv.close(); process.exit(0);

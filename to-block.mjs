@@ -19,7 +19,7 @@ export function toBlock(src) {
   if (sec(5)) { p = sec(5).s; u(); u(); min = u(); max = u(); }
   if (brk < 0) throw Error('no SYS_brk import to carry memory.grow');
   p = sec(3).s; const ft = []; for (let i = u(); i > 0; i--) ft.push(u());
-  const [ng, globs] = body(6), [ne, exps] = body(7), G = nig + ng, L = G + 1, MISS = nif + ft.length, XL = MISS + 1;
+  const [ng, globs] = body(6), [ne, exps] = body(7), G = nig + ng, L = G + 1, XL = nif + ft.length;
   if (sec(11)) { p = sec(11).s; for (let i = u(); i > 0; i--) { if (src[p] !== 1) throw Error('active data segment'); p++; const n = u(); p += n; } }
   const g = (x) => [0x20, ...U(x)], st = (x) => [0x21, ...U(x)], te = (x) => [0x22, ...U(x)], k = (n) => [0x41, ...S(n)], gg = [0x23, ...U(G)], gl = [0x23, ...U(L)];
   const VT = { 0x7f: 0, 0x7e: 1, 0x7d: 2, 0x7c: 3, 0x7b: 4 }, STORE = { 0x36: 0x7f, 0x3a: 0x7f, 0x3b: 0x7f, 0x37: 0x7e, 0x3c: 0x7e, 0x3d: 0x7e, 0x3e: 0x7e, 0x38: 0x7d, 0x39: 0x7c };
@@ -31,7 +31,7 @@ export function toBlock(src) {
     const V = (ty, nth) => nl + 2 + VT[ty] * 2 + nth; let used = false, from = p; const flush = (to) => { if (to > from) o.push(src.subarray(from, to)); };
     const emit = (a, bytes) => { flush(a); o.push(bytes); from = p; used = true; };
     // [address] -> [address inside the shared memory]; small offsets stay in the instruction (each block is followed by a spare page)
-    const tr = (off) => [...(off >= 65000 ? [0x41, ...S(off), 0x6a] : []), ...te(T), ...gl, 0x4f, 0x04, 0x40, ...g(T), 0x10, ...U(MISS), 0x0b, ...g(T), ...gg, 0x6a];
+    const tr = (off) => [...(off >= 65000 ? [0x41, ...S(off), 0x6a] : []), ...te(T), ...gl, 0x4f, 0x04, 0x40, 0x00, 0x0b, ...g(T), ...gg, 0x6a];
     const acc = (a, pre, vals) => { const al = u(), off = u(); if (al >= 64) throw Error('memory index'); const lane = pre.lane ? [src[p++]] : []; sites++; const c = {}, idx = vals.map((v) => V(v, (c[v] = (c[v] ?? -1) + 1)));
       emit(a, [...idx.slice().reverse().flatMap(st), ...tr(off), ...idx.flatMap(g), ...pre.op, ...U(al), ...U(off >= 65000 ? 0 : off), ...lane]); };
     while (p < end) {
@@ -59,17 +59,16 @@ export function toBlock(src) {
     if (!used) { chunks.push(src.subarray(ls, end)); continue; }
     flush(end); const head = [...U(lg + 6), ...locals, 2, 0x7f, 2, 0x7f, 2, 0x7e, 2, 0x7d, 2, 0x7c, 2, 0x7b]; chunks.push([head, ...o]);
   }
-  // miss: the block may have grown in another thread; its size is kept just before its start
-  const size = [...gg, ...k(8), 0x6b, 0x28, 2, 0];
-  const miss = [0, ...size, 0x24, ...U(L), ...g(0), ...gl, 0x4f, 0x04, 0x40, 0x00, 0x0b, 0x0b];
-  const xl = [0, ...size, 0x24, ...U(L), ...g(0), ...gl, 0x4b, ...g(1), ...gl, ...g(0), 0x6b, 0x4b, 0x72, 0x04, 0x40, 0x00, 0x0b, ...g(0), ...gg, 0x6a, 0x0b];
-  chunks.push(miss, xl);
+  // xl(address, length) for the bulk instructions; the block's true size is kept just before its start.
+  // (The check must stay free of calls: a call on its failure path made Python over twice as slow in Chromium.)
+  const xl = [1, 1, 0x7f, ...gg, ...k(8), 0x6b, 0x28, 2, 0, 0x22, 2, ...g(0), 0x49, ...g(1), ...g(2), ...g(0), 0x6b, 0x4b, 0x72, 0x04, 0x40, 0x00, 0x0b, ...g(0), ...gg, 0x6a, 0x0b];
+  chunks.push(xl);
   const parts = [src.subarray(0, 8)]; const len = (b) => b.reduce((t, x) => t + x.length, 0), add = (id, b) => { parts.push(Uint8Array.from([id, ...U(len(b))])); for (const x of b) parts.push(x instanceof Uint8Array ? x : Uint8Array.from(x)); };
   for (const s of secs) { const raw = src.subarray(s.s, s.e);
     if (s.id === 0 || s.id === 5 || s.id === 8) continue;
-    if (s.id === 1) { p = s.s; const c = u(); add(1, [U(c + 2), src.subarray(p, s.e), [0x60, 1, 0x7f, 0, 0x60, 2, 0x7f, 0x7f, 1, 0x7f]]); }
+    if (s.id === 1) { p = s.s; const c = u(); add(1, [U(c + 1), src.subarray(p, s.e), [0x60, 2, 0x7f, 0x7f, 1, 0x7f]]); }
     else if (s.id === 2) add(2, [U(imps.length + 1), ...imps, [...str('env'), ...str('memory'), 2, 3, 1, ...U(65536)]]);
-    else if (s.id === 3) { p = s.s; u(); add(3, [U(ft.length + 2), src.subarray(p, s.e), U(types.length), U(types.length + 1)]); }
+    else if (s.id === 3) { p = s.s; u(); add(3, [U(ft.length + 1), src.subarray(p, s.e), U(types.length)]); }
     else if (s.id === 6) add(6, [U(ng + 2), globs, [0x7f, 1, 0x41, 0, 0x0b, 0x7f, 1, 0x41, 0, 0x0b]]);
     else if (s.id === 7) { const ex = [[...str('__blk_G'), 3, ...U(G)], [...str('__blk_L'), 3, ...U(L)]]; if (sec(8)) { p = sec(8).s; ex.push([...str('__blk_start'), 0, ...U(u())]); } add(7, [U(ne + ex.length), exps, ...ex]); }
     else if (s.id === 10) { const b = [U(chunks.length)]; for (const c of chunks) { const list = c instanceof Uint8Array ? [c] : Array.isArray(c[0]) || c[0] instanceof Uint8Array ? c : [c]; b.push(U(len(list))); for (const x of list) b.push(x); } add(10, b); }
