@@ -31,12 +31,15 @@ export const isWali = (module) => WebAssembly.Module.imports(module).some((i) =>
 const stats = globalThis.__waliStats = { missing: new Map() };
 const dec = new TextDecoder(), enc = new TextEncoder();
 
-export function makeWali(module, memory, K) {
+export function makeWali(module, memory, K0, blk) {
+  // With a block, the program counts as waiting during every system call, so its block may be moved.
+  const K = !blk ? K0 : (n, a, b, c, d, e, f) => { blk.release(); let r; try { r = K0(n, a, b, c, d, e, f); } catch (x) { if (x instanceof WebAssembly.Exception) blk.acquire(); throw x; } blk.acquire(); return r; };
+  const size = () => (blk ? blk.size : memory.buffer.byteLength); let vb = -1;
   let inst = null, buf = null, dv = null, u8 = null, u32 = null;
   let state = 'none', forkRet = 0, abuf = 0, scratch = 0, argv = null, envBytes = null;
   const free = [];                       // [start, length] of ranges the program unmapped
-  const view = () => { if (memory.buffer !== buf || buf.byteLength !== u8.length) { buf = memory.buffer; dv = new DataView(buf); u8 = new Uint8Array(buf); u32 = new Uint32Array(buf); } return dv; };
-  const growBy = (n) => { try { return memory.grow(n) * PAGE; } catch { return ENOMEM; } };
+  const view = blk ? () => { const b = blk.base, n = blk.size; if (b !== vb || u8.length !== n || memory.buffer !== buf) { if (memory.buffer.byteLength < b + n) memory.grow(0); vb = b; buf = memory.buffer; dv = new DataView(buf, b, n); u8 = new Uint8Array(buf, b, n); u32 = new Uint32Array(buf, b, n >> 2); } return dv; } : () => { if (memory.buffer !== buf || buf.byteLength !== u8.length) { buf = memory.buffer; dv = new DataView(buf); u8 = new Uint8Array(buf); u32 = new Uint32Array(buf); } return dv; };
+  const growBy = (n) => { if (blk) { const r = blk.grow(n); return r < 0 ? ENOMEM : r * PAGE; } try { return memory.grow(n) * PAGE; } catch { return ENOMEM; } };
   // 4 KB of the program's own memory for converting structs; its address survives a fork (see fork header).
   const S = () => scratch || (scratch = growBy(1));
   const cstr = (p) => { view(); let e = p; while (u8[e]) e++; return dec.decode(u8.slice(p, e)); };
@@ -134,7 +137,7 @@ export function makeWali(module, memory, K) {
     fallocate: (fd, m, o, n) => K(NR.fallocate, fd, m, lo(o), hi(o), lo(n), hi(n)),
     fcntl: (fd, c, a) => K(NR.fcntl, fd, c === 5 ? 12 : c === 6 ? 13 : c === 7 ? 14 : c, Number(BigInt.asIntN(32, BigInt(a))), 0, 0, 0),
     statfs: (p, o) => statfs(NR.statfs64, p, o), fstatfs: (fd, o) => statfs(NR.fstatfs64, fd, o),
-    brk: () => memory.buffer.byteLength > 0x7fffffff ? -1 : memory.buffer.byteLength, mmap, munmap, mremap, mprotect: () => 0, madvise: () => 0, msync: () => 0,
+    brk: (n) => { if (blk && n < 0) return blk.grow(n & 0x7fffffff); const s = size(); return s > 0x7fffffff ? -1 : s; }, mmap, munmap, mremap, mprotect: () => 0, madvise: () => 0, msync: () => 0,
     fadvise: () => 0, readahead: () => 0, rt_sigaction: sigaction, rt_sigreturn: () => 0,
     nanosleep: (a, b) => K(NR.clock_nanosleep64, 1, 0, a, b, 0, 0), clock_nanosleep: (c, f, a, b) => K(NR.clock_nanosleep64, c, f, a, b, 0, 0),
     clock_gettime: (c, p) => K(NR.clock_gettime64, c, p, 0, 0, 0, 0), clock_getres: (c, p) => K(NR.clock_getres64, c, p, 0, 0, 0, 0), clock_settime: (c, p) => K(NR.clock_settime64, c, p, 0, 0, 0, 0),
@@ -201,7 +204,8 @@ export function makeWali(module, memory, K) {
 
   // Runs the program; a fork() comes back here with its stack saved in memory, Linux copies the
   // process, and both copies replay their stack from that memory.
-  function run() {
+  function run() { if (blk) blk.acquire(); loop(); }
+  function loop() {
     for (;;) {
       inst.exports._start();
       if (state !== 'unwinding') { K(NR.exit_group, 0, 0, 0, 0, 0, 0); return; }
@@ -211,13 +215,15 @@ export function makeWali(module, memory, K) {
     }
   }
   function forkChild(at) {
+    if (blk) blk.acquire();
     abuf = at >>> 0; view(); const h = abuf >> 2, e = inst.exports; scratch = u32[h + 2];
     if (e.__stack_pointer) e.__stack_pointer.value = u32[h]; if (e.__tls_base) e.__tls_base.value = u32[h + 1];
-    forkRet = 0; state = 'rewinding'; e.asyncify_start_rewind(abuf + 16); run();
+    forkRet = 0; state = 'rewinding'; e.asyncify_start_rewind(abuf + 16); loop();
   }
-  function threadChild(arg) { inst.exports.__wasm_thread_start_libc(K(NR.gettid, 0, 0, 0, 0, 0, 0), arg); K(NR.exit, 0, 0, 0, 0, 0, 0); }
+  function threadChild(arg) { if (blk) blk.acquire(); inst.exports.__wasm_thread_start_libc(K(NR.gettid, 0, 0, 0, 0, 0, 0), arg); K(NR.exit, 0, 0, 0, 0, 0, 0); }
   // A handler with three arguments (SA_SIGINFO) gets a zeroed siginfo carrying the signal number.
-  function callHandler(f, sig, copySiginfo) {
+  function callHandler(f, sig, copySiginfo) { if (!blk) return handler(f, sig, copySiginfo); blk.acquire(); try { return handler(f, sig, copySiginfo); } finally { blk.release(); } }
+  function handler(f, sig, copySiginfo) {
     if (f.length < 2) return f(sig);
     const p = S() + 2048; view(); u8.fill(0, p, p + 128); dv.setInt32(p, sig, true); if (copySiginfo) copySiginfo(p); f(sig, p, 0);
   }

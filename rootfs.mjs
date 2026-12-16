@@ -2,7 +2,7 @@
 import fs from 'node:fs'; import { cpio } from './cpio.mjs';
 const root = new URL('.', import.meta.url);
 export function rootfs(script, extra = []) {
-  const bb = fs.readFileSync(new URL('bin/busybox.wasm', root)), links = fs.readFileSync(new URL('../walios-layout/kernel/busybox.links', root), 'utf8').split(/\s+/).filter(Boolean);
+  const bb = fs.readFileSync(new URL(process.env.BLOCKS ? 'bin/busybox.blk.wasm' : 'bin/busybox.wasm', root)), links = fs.readFileSync(new URL('../walios-layout/kernel/busybox.links', root), 'utf8').split(/\s+/).filter(Boolean);
   const e = ['bin', 'sbin', 'usr', 'usr/bin', 'usr/sbin', 'proc', 'sys', 'tmp', 'dev', 'root', 'etc', 'usr/lib'].map((p) => ({ path: p, dir: true }));
   e.push({ path: 'dev/console', node: [5, 1] }, { path: 'dev/null', node: [1, 3] }, { path: 'bin/busybox', data: bb });
   const seen = new Set(['/bin/busybox']); for (const l of [...links, '/bin/sh', '/bin/ash']) if (!seen.has(l)) { seen.add(l); e.push({ path: l.slice(1), link: '/bin/busybox' }); }
