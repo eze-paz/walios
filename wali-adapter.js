@@ -26,15 +26,17 @@ const NR = { io_setup: 0, setxattr: 5, lsetxattr: 6, fsetxattr: 7, getxattr: 8, 
 const PAGE = 65536, AT_FDCWD = -100, ASYNC_PAGES = 16, ARGS_PAGES = 5;
 const EINVAL = -22, ENOMEM = -12, ENOSYS = -38, EBADF = -9, EFAULT = -14;
 // clone() entry value that switch_entry recognises: not a function index of any real program.
-export const FORK_ENTRY = 0x7fff5701, THREAD_ENTRY = 0x7fff5702;
+export const FORK_ENTRY = 0x7fff5701, THREAD_ENTRY = 0x7fff5702, VFORK_ENTRY = 0x7fff5703;
 export const isWali = (module) => WebAssembly.Module.imports(module).some((i) => i.module === 'wali');
 
 const stats = globalThis.__waliStats = { missing: new Map() };
 const dec = new TextDecoder(), enc = new TextEncoder();
 
-export function makeWali(module, memory, K0, blk) {
+export function makeWali(module, memory, K0, blk, dlFrom) {
   // With a block, the program counts as waiting during every system call, so its block may be moved.
-  const K = !blk ? K0 : (n, a, b, c, d, e, f) => { blk.release(); let r; try { r = K0(n, a, b, c, d, e, f); } catch (x) { if (x instanceof WebAssembly.Exception) blk.acquire(); throw x; } blk.acquire(); return r; };
+  const K1 = !blk ? K0 : (n, a, b, c, d, e, f) => { blk.release(); let r; try { r = K0(n, a, b, c, d, e, f); } catch (x) { if (x instanceof WebAssembly.Exception) blk.acquire(); throw x; } blk.acquire(); return r; };
+  let win = null; // while a vfork child branch runs here, its system calls go to the real child (see vfork below)
+  const K = (n, a, b, c, d, e, f) => (win ? win(n, a, b, c, d, e, f) : K1(n, a, b, c, d, e, f));
   const size = () => (blk ? blk.size : memory.buffer.byteLength); let vb = -1;
   let inst = null, buf = null, dv = null, u8 = null, u32 = null;
   let state = 'none', forkRet = 0, abuf = 0, scratch = 0, argv = null, envBytes = null;
@@ -157,7 +159,7 @@ export function makeWali(module, memory, K0, blk) {
     prctl: (o, a, b, c, d) => K(NR.prctl, o, lo(a), lo(b), lo(c), lo(d), 0),
     fork: () => {
       if (state === 'rewinding') { inst.exports.asyncify_stop_rewind(); state = 'none'; return forkRet; }
-      if (!inst.exports.asyncify_start_unwind) return ENOSYS;
+      if (!inst.exports.asyncify_start_unwind) return vforkBegin();
       S(); if (!abuf) abuf = growBy(ASYNC_PAGES);
       // header for the child, whose adapter starts empty: stack pointer, tls base, scratch page
       view(); const h = abuf >> 2, e = inst.exports;
@@ -168,6 +170,42 @@ export function makeWali(module, memory, K0, blk) {
   };
   sys.vfork = sys.fork;
 
+  // ---- fork for programs without Asyncify (Python). Their libc runs the child branch in the parent
+  // and expects CHILD_DONE once it execs or exits. Here a real Linux child is made that shares this
+  // memory and only waits for work: every system call of the child branch is carried out by it.
+  // Page: [0] state: 2 asked, 1 answered, 0 the child has left this memory (Linux clears it at exec or exit); [1] a request is ready; [2..8] call; [9] result
+  const CHILD_DONE = 0x7e57, PRIV = 128; let vpage = 0, vpid = 0, stackTop = 0, saved = null;
+  const words = () => { view(); return new Int32Array(buf, (blk ? blk.base : 0) + vpage, 16); };
+  function childCall(...a) {
+    const w = words(); for (let i = 0; i < 7; i++) w[2 + i] = a[i] | 0;
+    Atomics.store(w, 0, 2); Atomics.store(w, 1, 1); K1(NR.futex64, vpage + 4, 1 | PRIV, 1, 0, 0, 0);
+    while (Atomics.load(words(), 0) === 2) K1(NR.futex64, vpage, 0, 2, 0, 0, 0);   // not private: Linux's own wake at exec is not
+    const r = words(); if (Atomics.load(r, 0) === 1) return r[9];
+    win = null; if (saved) { view(); u8.set(saved[1], saved[0]); saved = null; } return CHILD_DONE;
+  }
+  function vforkBegin() {
+    if (win) return -11; if (!vpage) { vpage = growBy(2); if (vpage < 0) { vpage = 0; return ENOMEM; } }
+    words().fill(0); const sp = inst.exports.__stack_pointer?.value >>> 0;
+    if (stackTop && sp < stackTop && stackTop - sp < 1 << 24) { view(); saved = [sp, u8.slice(sp, stackTop)]; }   // the parent gets its own stack back, as after a real fork
+    const pid = K1(NR.clone, VFORK_ENTRY, vpage, 0x100 | 17 /* CLONE_VM, SIGCHLD */, 0, 0, 0); if (pid < 0) { saved = null; return pid; }
+    vpid = pid; win = childCall; return pid;
+  }
+  function vforkChild(at) { if (blk) blk.acquire(); vpage = at; const e = inst.exports; if (e.__stack_pointer) e.__stack_pointer.value = at + 2 * PAGE - 16;
+    K1(NR.set_tid_address, at, 0, 0, 0, 0, 0);
+    for (;;) { while (Atomics.load(words(), 1) === 0) K1(NR.futex64, at + 4, 0 | PRIV, 0, 0, 0, 0); let w = words(); Atomics.store(w, 1, 0);
+      const r = K1(w[2], w[3], w[4], w[5], w[6], w[7], w[8]); w = words(); w[9] = r; Atomics.store(w, 0, 1); K1(NR.futex64, at, 1, 1, 0, 0, 0); } }
+  // posix_spawn(path, argv, envp, pairs of [child fd, parent fd], count | flags << 16)
+  function spawn(path, argvP, envP, map, n) {
+    if (!envP) { const ev = inst.exports.environ || inst.exports.__environ; view(); envP = ev ? dv.getUint32(ev.value >>> 0, true) : 0; }
+    view(); const pairs = []; for (let i = 0; i < (n & 0xffff); i++) pairs.push([dv.getInt32(map + 8 * i, true), dv.getInt32(map + 8 * i + 4, true)]);
+    const pid = vforkBegin(); if (pid < 0) return pid; let r = 0;
+    for (const p of pairs) if (p[1] >= 0 && r >= 0) { r = K(NR.fcntl, p[1], 1030 /* F_DUPFD_CLOEXEC */, 200, 0, 0, 0); p[2] = r; }
+    for (const p of pairs) if (r >= 0) { if (p[1] < 0) K(NR.close, p[0], 0, 0, 0, 0, 0); else r = K(NR.dup3, p[2], p[0], 0, 0, 0, 0); }
+    if (n >> 16 & 1) K(NR.setsid, 0, 0, 0, 0, 0, 0);
+    if (r >= 0) r = K(NR.execve, path, argvP, envP, 0, 0, 0); if (r === CHILD_DONE && !win) return pid;
+    K(NR.exit_group, 127, 0, 0, 0, 0, 0); K(NR.wait4, pid, 0, 0, 0, 0, 0); return r;
+  }
+
   // ---- dlopen: links a wasm side module (.so) into this program, as walios's wali-proc-worker.js does
   const dl = [], LIBC_SELF = 0x7fff0000; let waliBag = null, dlErr = new Set();
   const readFile = (pathPtr) => { const fd = K(NR.openat, AT_FDCWD, pathPtr, 0, 0, 0, 0); if (fd < 0) return null; const parts = []; let n = 0; const t = mapRange(1 << 20); if (t < 0) return null;
@@ -175,8 +213,25 @@ export function makeWali(module, memory, K0, blk) {
     const b = new Uint8Array(n); let o = 0; for (const p of parts) { b.set(p, o); o += p.length; } return b; };
   const dylink = (m) => { const r = { mem: 0, align: 0, table: 0 }, s = WebAssembly.Module.customSections(m, 'dylink.0')[0]; if (!s) return r; const b = new Uint8Array(s); let p = 0; const u = () => { let v = 0, h = 0, x; do { x = b[p++]; v |= (x & 127) << h; h += 7; } while (x & 128); return v >>> 0; };
     while (p < b.length) { const id = b[p++], n = u(), e = p + n; if (id === 1) { r.mem = u(); r.align = u(); r.table = u(); } p = e; } return r; };
-  const addFn = (f) => { if (typeof f !== 'function') return 0; const t = inst.exports.__indirect_function_table, i = t.length; t.grow(1); t.set(i, f); return i; };
+  const recs = [], slots = new Map();   // what a later thread or fork needs to link the same modules at the same places
+  const addFn = (f, h, name) => { if (typeof f !== 'function') return 0; const t = inst.exports.__indirect_function_table, i = t.length; t.grow(1); t.set(i, f); slots.set(i, [h, name]); return i; };
   const room = (n, align) => { const raw = growBy(Math.ceil((n + align) / PAGE) || 1); if (raw < 0) throw new Error('out of memory'); return (raw + align - 1) & ~(align - 1); };
+  const tlsSize = (x) => (x.__tls_size ? x.__tls_size.value : 0), tlsRoom = (x) => room(tlsSize(x), Math.max(x.__tls_align ? x.__tls_align.value : 16, 16));
+  function relink({ recs: rs, slots: sl, len, fork }) {
+    const exp = inst.exports, table = exp.__indirect_function_table; if (table.length < len) table.grow(len - table.length);
+    const Gi = (v) => new WebAssembly.Global({ value: 'i32', mutable: false }, v | 0), Gm = (v) => new WebAssembly.Global({ value: 'i32', mutable: true }, v | 0);
+    for (const r of rs) { const env = { memory, __indirect_function_table: table, __stack_pointer: exp.__stack_pointer, __memory_base: Gi(r.memBase), __table_base: Gi(r.tableBase) }, gm = {}, gf = {}; let side = null;
+      for (const im of WebAssembly.Module.imports(r.mod)) { const n = im.name, sym = exp[n];
+        if (im.module === 'env') { if (n in env) continue; env[n] = sym !== undefined ? sym : (...a) => { const f = [side, ...dl].map((x) => x && x.exports[n]).find((x) => typeof x === 'function'); if (!f) throw new Error('unresolved dynamic fn: ' + n); return f(...a); }; }
+        else if (im.module === 'GOT.mem') gm[n] = Gm(sym && sym.value !== undefined ? sym.value : 0); else if (im.module === 'GOT.func') gf[n] = Gm(r.got[n] || 0); }
+      const wali = new Proxy({}, { get: (_, n) => waliBag[n] || exp[n] || (() => { throw new Error('side module wants wali.' + String(n)); }) });
+      side = new WebAssembly.Instance(r.mod, { env, wali, 'GOT.mem': gm, 'GOT.func': gf }); const x = side.exports;
+      for (const k in gm) if (x[k] && x[k].value !== undefined) gm[k].value = r.memBase + x[k].value;
+      let tls = r.tls; if (tls >= 0) { if (fork) { view(); const n = tlsSize(x), keep = u8.slice(tls, tls + n); x.__wasm_init_tls(tls); view(); u8.set(keep, tls); } else { tls = tlsRoom(x); x.__wasm_init_tls(tls); } }
+      dl.push(side); recs.push({ ...r, tls }); }
+    for (const [i, [h, n]] of sl) { const f = (h < 0 ? inst : dl[h])?.exports[n]; if (typeof f === 'function') { table.set(i, f); slots.set(i, [h, n]); } }
+  }
+  const dlState = (fork) => (recs.length ? { recs, slots: [...slots], len: inst.exports.__indirect_function_table.length, fork } : null);
   function dlopen(pathPtr) {
     if (blk) { console.error('[adapter] .so modules are not converted for shared memory yet'); return -1; }
     const path = cstr(pathPtr); if (/^lib(c|pthread|rt|m|dl|util|xnet)\.so(\..*)?$/.test(path)) return LIBC_SELF;
@@ -189,21 +244,22 @@ export function makeWali(module, memory, K0, blk) {
       for (const im of WebAssembly.Module.imports(mod)) { const n = im.name, sym = exp[n];
         if (im.module === 'env') { if (n in env) continue; env[n] = sym !== undefined ? sym : (...a) => { const f = [side, ...dl].map((x) => x && x.exports[n]).find((x) => typeof x === 'function'); if (!f) throw new Error('unresolved dynamic fn: ' + n); return f(...a); }; }
         else if (im.module === 'GOT.mem') gm[n] = Gm(sym && sym.value !== undefined ? sym.value : 0);
-        else if (im.module === 'GOT.func') gf[n] = Gm(addFn(sym)); }
+        else if (im.module === 'GOT.func') gf[n] = Gm(addFn(sym, -1, n)); }
       const wali = new Proxy({}, { get: (_, n) => waliBag[n] || exp[n] || (() => { throw new Error('side module wants wali.' + String(n)); }) });
       side = new WebAssembly.Instance(mod, { env, wali, 'GOT.mem': gm, 'GOT.func': gf }); const x = side.exports;
       for (const k in gm) if (x[k] && x[k].value !== undefined) gm[k].value = memBase + x[k].value;
-      for (const k in gf) if (gf[k].value === 0 && typeof x[k] === 'function') gf[k].value = addFn(x[k]);
+      for (const k in gf) if (gf[k].value === 0 && typeof x[k] === 'function') gf[k].value = addFn(x[k], dl.length, k);
       if (x.__wasm_apply_data_relocs) x.__wasm_apply_data_relocs();
-      if (x.__wasm_init_tls) x.__wasm_init_tls(room(x.__tls_size ? x.__tls_size.value : 0, Math.max(x.__tls_align ? x.__tls_align.value : 16, 16)));
+      const tls = x.__wasm_init_tls ? tlsRoom(x) : -1; if (tls >= 0) x.__wasm_init_tls(tls);
+      recs.push({ mod, memBase, tableBase, tls, got: Object.fromEntries(Object.entries(gf).map(([k, g]) => [k, g.value])) });
       if (x.__wasm_call_ctors) x.__wasm_call_ctors();
       return dl.push(side) - 1;
     } catch (e) { if (!/^halt/.test(e?.message || '')) console.error('[adapter] dlopen ' + path + ': ' + (e.message || e)); else throw e; return -1; }
   }
   const dlCache = new Map();
   function dlsym(h, p) { const n = cstr(p), key = h + ':' + n; if (dlCache.has(key)) return dlCache.get(key);
-    const f = h === -1 || h === LIBC_SELF ? [inst, ...dl].map((x) => x.exports[n]).find((x) => typeof x === 'function') : dl[h] && dl[h].exports[n];
-    const i = typeof f === 'function' ? addFn(f) : -1; dlCache.set(key, i); return i; }
+    const at = h === -1 || h === LIBC_SELF ? [inst, ...dl].findIndex((x) => typeof x.exports[n] === 'function') - 1 : h, f = (at < 0 ? (h < 0 || h === LIBC_SELF ? inst : null) : dl[at])?.exports[n];
+    const i = typeof f === 'function' ? addFn(f, at, n) : -1; dlCache.set(key, i); return i; }
 
   let ffi = null; const ffiFn = (n) => (...a) => (ffi ||= waliFfiImports(() => new Proxy(inst.exports, { get: (t, k) => (k === 'memory' ? memory : t[k]) })))[n](...a);
   const local = {
@@ -222,7 +278,7 @@ export function makeWali(module, memory, K0, blk) {
       const fd = K(NR.openat, AT_FDCWD, p, 0x241, 0o600, 0, 0); if (fd < 0) return 0;
       K(NR.write, fd, q, envBytes.length, 0, 0, 0); K(NR.close, fd, 0, 0, 0, 0, 0); return 1; },
     // pthread_create: a Linux thread (CLONE_VM | FS | FILES | SIGHAND | THREAD | SYSVSEM) in a new worker.
-    __wasm_thread_spawn: (entry, arg) => K(NR.clone, THREAD_ENTRY, arg, 0x50f00, 0, 0, 0), SYS_posix_spawn: () => ENOSYS,
+    __wasm_thread_spawn: (entry, arg) => K(NR.clone, THREAD_ENTRY, arg, 0x50f00, 0, 0, 0), SYS_posix_spawn: (...a) => spawn(...a.map(Number)),
     __proc_exit: (c) => { K(NR.exit_group, c, 0, 0, 0, 0, 0); },
   };
   // SYS_* return i64 and the rest i32; the module's own types decide (sigs from wasm_binary.js)
@@ -261,14 +317,14 @@ export function makeWali(module, memory, K0, blk) {
     if (e.__stack_pointer) e.__stack_pointer.value = u32[h]; if (e.__tls_base) e.__tls_base.value = u32[h + 1];
     forkRet = 0; state = 'rewinding'; e.asyncify_start_rewind(abuf + 16); loop();
   }
-  function threadChild(arg) { if (blk) blk.acquire(); inst.exports.__wasm_thread_start_libc(K(NR.gettid, 0, 0, 0, 0, 0, 0), arg); K(NR.exit, 0, 0, 0, 0, 0, 0); }
+  function threadChild(arg) { stackTop = 0; if (blk) blk.acquire(); inst.exports.__wasm_thread_start_libc(K(NR.gettid, 0, 0, 0, 0, 0, 0), arg); K(NR.exit, 0, 0, 0, 0, 0, 0); }
   // A handler with three arguments (SA_SIGINFO) gets a zeroed siginfo carrying the signal number.
   function callHandler(f, sig, copySiginfo) { if (!blk) return handler(f, sig, copySiginfo); blk.acquire(); try { return handler(f, sig, copySiginfo); } finally { blk.release(); } }
   function handler(f, sig, copySiginfo) {
     if (f.length < 2) return f(sig);
     const p = S() + 2048; view(); u8.fill(0, p, p + 128); dv.setInt32(p, sig, true); if (copySiginfo) copySiginfo(p); f(sig, p, 0);
   }
-  return { imports, attach: (i) => { inst = i; }, run, forkChild, threadChild, callHandler };
+  return { imports, attach: (i) => { inst = i; stackTop = i.exports.__stack_pointer?.value >>> 0; if (dlFrom) relink(dlFrom); }, dlState, run, forkChild, vforkChild, threadChild, callHandler };
 }
 
 // A program that defines its memory (python.wasm) -> the same program importing it as env.memory,
