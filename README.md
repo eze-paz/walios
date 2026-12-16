@@ -15,7 +15,7 @@ without rebuilding them? **Yes.** 2026-12-16, local experiment, not for publishi
 | check | result |
 |---|---|
 | shell: fork, nested subshells, pipes, signals, job control, fifo, tar (`t-fork.sh`) | 18 of 18 in Node, Chromium 159, Firefox 151; WebKit: see below |
-| Python (`t-py.py`) | files, mmap, TCP, threads, timer signal work; subprocess does not |
+| Python (`t-py.py`) | files, mmap, TCP, threads, timer signal, subprocess work |
 | `.so` modules (`t-mods.py`) | zlib, sqlite3, numpy 2.5.5 in Chromium, Firefox, WebKit; pandas 3.1.1 groupby in Chromium |
 | Python CPU benchmark, total of 7 workloads, two runs each | real Linux 973.4 and 1,000.1 ms; walios 1,195.9 and 970.8 ms (busy PC: no real difference) |
 
@@ -40,8 +40,9 @@ WebKit: 18 of 18 shell checks, and Python starts; slow.
 ## Not done
 
 - `.so` modules work with separate memories only: for the shared memory they would have to be converted too.
-- A thread started after a `.so` was loaded does not get that module yet (walios re-links them).
-- Starting a program from Python (subprocess) still fails: Python has no Asyncify, so its fork needs walios's other method.
+- A program stuck in a loop that makes no system call cannot be stopped, not even with `kill -9`, and with one virtual CPU it freezes the whole system (`t-loop.sh`). In walios, `kill -9` did not stop it within 2 s either. Linux only gets control at a system call; a fix would add a check to loops when converting programs. Not tried.
+- Starting programs from Python: a real Linux child that shares Python's memory carries out the child part's system calls, then execs (vfork part of `wali-adapter.js`). `os.fork()` itself still answers ENOSYS, as in walios.
+- WebKit, 30 programs started from Python (`t-spawn.py`): reserving 2 GB per program, the page crashed in 2 of 3 runs; reserving 512 MB (`MAXMB=512 node patch-host.mjs`) 3 of 3 runs finished; shared 4 GB memory, 1 of 1.
 - The first tests and all timings here used `python.wasm`, a small build that cannot load modules anywhere; walios runs `python_cxx.wasm`, now the default.
 - Dropbox, OPFS, the network relay, the desktop, dynamic package mounting: nothing was tried.
 - Each program still has its own memory, so Safari's limit stays (the host halves the maximum when a memory is refused).
