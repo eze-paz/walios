@@ -65,7 +65,7 @@ let APP_DIR = '', SHARED = '', CF_CACHE = '';
 const inAppDir = (r) => !!APP_DIR && (r === APP_DIR || r.startsWith(APP_DIR + '/'));
 let dlBudget = null;                          // shellfs: {files, bytes} per command, or null (no cap)                       // set by the host ('share-store', or on 'sab')
 const HOME_SHARED = ['.ssh'];
-const homeShared = (r) => HOME_SHARED.some((h) => r === h || r.startsWith(h + '/')) || (shareStore && inAppDir(r));
+const homeShared = (r) => HOME_SHARED.some((h) => r === h || r.startsWith(h + '/')) || (shareStore && inAppDir(r)) || (!!sharedDirs && isShared(r));
 // OPFS refuses '\' in a name (Linux takes any byte but '/' and NUL): git's tests make
 // 'post\image.txt' and `git submodule add` of a path with a backslash failed EACCES. Every
 // path from the kernel passes through S, which stores a backslash as U+F05C (private use);
@@ -862,9 +862,12 @@ function caseClash(C, rel) {
 // ONLY source of truth for what exists there. OPFS holds just the files fetched so far, and
 // may hold leftovers of apps the hub dropped; the workspace cloud index never covers this
 // folder. So, once the host has sent the hub's file list ('shared-index', every run start):
-//   listing -> that list alone (a fetched copy adds nothing, a leftover is not shown),
+//   listing -> that list, plus what was written here in an app the hub has (an edit or a new file
+//              the host has not published yet); a leftover of a dropped app is not shown,
 //   opening -> a file not fetched yet comes down through the host (the page knows the hub),
-//   rm      -> deletes on the hub through the host (owner only), never just the local copy.
+//   rm      -> deletes on the hub through the host and answers with the hub's answer,
+//   mv      -> the same for the old name (put back when the hub refuses).
+// The folder is the host's in every scope (homeShared): a folder-scoped or cloud channel reaches it too.
 // No list from the host (an older host) = the old behaviour: OPFS as it is.
 const isShared = (rel) => { if (!SHARED) return false; const r = String(rel).replace(/^\/+/, '').toLowerCase(); return r === SHARED || r.startsWith(SHARED + '/'); };
 let sharedDirs = null;                        // dir (lower) -> Map(name lower -> {n, d} | {n, s, m})
@@ -875,7 +878,41 @@ let sharedFiles = null;                       // file (lower) -> true
 // list that app first (sharedListApp); asked once per app per bridge.
 let sharedUnknown = new Set();
 const sharedAsked = new Set();
-function setShared(files) {
+const sharedMade = new Set();                 // folders made here that hold no file yet (lower-case rel)
+const sharedApp = (rel) => String(rel).replace(/^\/+/, '').toLowerCase().split('/').slice(0, SHARED.split('/').length + 1).join('/');
+const sharedLive = (rel) => sharedDirs.has(sharedApp(rel));   // the app rel is in is on the hub
+async function sharedHas(rel) { return sharedFiles.has(String(rel).replace(/^\/+/, '').toLowerCase()) || (sharedLive(rel) && await isLocal(rel)); }
+async function anyFile(d) { for await (const h of d.values()) if (h.kind === 'file' || await anyFile(h)) return true; return false; }
+// One folder: the hub's entries and the local ones -> Map(stored name -> listing entry), or null.
+async function sharedList(C, rel) {
+  const lr = String(rel).replace(/^\/+/, '').toLowerCase(), kids = sharedDirs.get(lr), out = new Map();
+  if (kids) for (const [k, e] of kids) out.set(k, Object.assign({}, e));
+  if (lr === SHARED || !sharedLive(rel)) return kids ? out : null;
+  let d = null; try { d = await walkDir(rel); } catch (_) {}
+  if (!d && !kids) return null;
+  let any = !!kids || sharedMade.has(lr);
+  if (d) for await (const [n, h] of d.entries()) {
+    const k = n.toLowerCase();
+    if (h.kind === 'file') { const f = await h.getFile(); out.set(k, { n, s: f.size, m: f.lastModified }); any = true; }
+    else if (!out.has(k) && (sharedMade.has(lr + '/' + k) || await anyFile(h))) { out.set(k, { n, d: 1 }); any = true; }
+  }
+  return any ? out : null;
+}
+// Delete rel on the hub: 0, or the errno to answer. ENOENT = the hub does not have it.
+async function sharedRemove(C, rel) {
+  C.phase = 'deleting on the team hub'; C.phaseRel = rel;
+  const p = await askHost(C, 'shared-remove', { rel: String(rel).replace(/^\/+/, '') }, BUDGET_MS - 5000);
+  const r = p && Array.isArray(p.results) && p.results[0];
+  return r && r.ok ? 0 : !r ? EIO : r.code === 'ENOENT' ? ENOENT : r.code === 'EPERM' ? EACCES : EIO;
+}
+// A new name under the shared folder: only inside an app the hub has (anything else would never
+// be published, and never be listed again).
+function sharedNoNew(C, rel) {
+  if (!(sharedDirs && isShared(rel)) || sharedLive(rel)) return false;
+  note(C, 'walios: /' + String(rel).replace(/^\/+/, '') + ' was not created: ' + SHARED + '/ only holds the apps your team has already installed.');
+  return true;
+}
+function setShared(files, apps) {
   if (!Array.isArray(files) || !SHARED) { sharedDirs = sharedFiles = null; return; }
   const D = SHARED.split('/').length;          // segs[D] is the app
   const dirs = new Map([[SHARED, new Map()]]), fl = new Map();
@@ -894,6 +931,12 @@ function setShared(files) {
         : { n: name, d: 1 });
     }
     fl.set(p.toLowerCase(), true);
+  }
+  // an app stays a folder while the hub holds it, even with no file left in it
+  for (const id of Array.isArray(apps) ? apps : []) {
+    const n = String(id), k = n.toLowerCase(); if (!n || n.includes('/')) continue;
+    if (!dirs.get(SHARED).has(k)) dirs.get(SHARED).set(k, { n, d: 1 });
+    if (!dirs.has(SHARED + '/' + k)) dirs.set(SHARED + '/' + k, new Map());
   }
   sharedDirs = dirs; sharedFiles = fl;
 }
@@ -925,12 +968,12 @@ function askHost(C, kind, data, ms) {
   });
 }
 async function sharedListApp(C, rel) {
-  const app = String(rel).replace(/^\/+/, '').split('/')[2];
+  const app = String(rel).replace(/^\/+/, '').split('/')[SHARED.split('/').length];
   if (!app || !sharedUnknown.has(app.toLowerCase()) || sharedAsked.has(app.toLowerCase())) return;
   sharedAsked.add(app.toLowerCase());
   C.phase = 'listing a shared app (team hub)'; C.phaseRel = rel;
   const p = await askHost(C, 'shared-list', { app }, 20000);   // an older host: no answer, the list stays
-  if (p && Array.isArray(p.files)) setShared(p.files);
+  if (p && Array.isArray(p.files)) setShared(p.files, p.apps);
 }
 async function sharedHydrate(C, rel) {
   if (!sharedFiles.has(String(rel).replace(/^\/+/, '').toLowerCase())) return false;   // not on the hub: ENOENT
@@ -1394,11 +1437,17 @@ async function handle(C, op) {
     switch (op) {
       case OP.READDIR: {                     // in: path — out: JSON [{n, d?} | {n, s, m}]
         const rel = S(C, td.decode(data.slice(0, a0)));
-        if (sharedDirs && isShared(rel)) {   // the team hub's list, alone (see setShared)
+        if (sharedDirs && isShared(rel)) {   // the team hub's list and what was written here (see setShared)
           await sharedListApp(C, rel);
-          const kids = sharedDirs.get(rel.replace(/^\/+/, '').toLowerCase());
+          const kids = await sharedList(C, rel);
           if (!kids) throw Object.assign(new Error('no such dir'), { name: 'NotFoundError' });
-          const sout = [...kids.values()].map((e) => Object.assign({}, e));
+          const sout = [...kids.values()];
+          await loadModes(C);
+          for (const e of sout) {
+            const k = rel.replace(/^\/+/, '') + '/' + e.n, pm = modes.get(k); if (pm !== undefined && !isLinkMode(pm)) e.p = pm;
+            if (!e.d && e.m) e.m = mtimeOf(k, e.m);
+            e.n = unBs(e.n);
+          }
           sout.sort((x, y) => x.n < y.n ? -1 : x.n > y.n ? 1 : 0);
           const sb = te.encode(JSON.stringify(sout));
           if (sb.length > data.length) return finish(C, EINVAL, 0);
@@ -1468,6 +1517,7 @@ async function handle(C, op) {
           if (hasSsh) out.push({ n: '.ssh', d: 1 });
         }
         if (C.scope && rel === C.scope && shareStore && APP_DIR && !APP_DIR.includes('/') && !out.some((e) => e.n === APP_DIR)) out.push({ n: APP_DIR, d: 1 });
+        if (rel === (C.scope || '') && sharedDirs && !SHARED.includes('/') && sharedDirs.get(SHARED).size && !out.some((e) => e.n.toLowerCase() === SHARED)) out.push({ n: SHARED, d: 1 });
         // Not local and nothing indexed under it -- but if the index KNOWS it as a folder
         // (a cloud folder with no local copy and no indexed files, e.g. an empty one),
         // it is an empty directory, not a missing one. The parent listing showed it, so
@@ -1507,7 +1557,8 @@ async function handle(C, op) {
         // kernel lost (it only opens a file it holds no id for).
         for (const e of [...handles.values()]) if (e.C === C && e.rel === rel) closeId(e);
         // A shared app file the hub does not list does not exist, whatever OPFS still holds.
-        if (sharedDirs && isShared(rel) && !(a1 & 1) && !sharedFiles.has(rel.replace(/^\/+/, '').toLowerCase())) return finish(C, ENOENT, 0);
+        if (sharedDirs && isShared(rel) && !(a1 & 1) && !(await sharedHas(rel))) return finish(C, ENOENT, 0);
+        if ((a1 & 1) && sharedNoNew(C, rel)) return finish(C, EACCES, 0);
         // Cloud-only file: fetch the bytes before handing out a handle. Also on
         // create -- opening a dehydrated file for writing must not start from an
         // empty one and silently discard what is in the cloud.
@@ -1598,21 +1649,26 @@ async function handle(C, op) {
       case OP.CLOSE: { const e = handles.get(a0); if (e) closeId(e); return finish(C, 0, 0); }
       case OP.UNLINK: case OP.RMDIR: {       // in: path
         const rel = S(C, td.decode(data.slice(0, a0)));
-        // A shared app (or a file / folder of one): deleted on the team hub, owner only. The
+        // A shared app (or a file / folder of one): deleted on the team hub. The
         // host's page does it and drops the local copy; the result is the hub's answer.
         if (sharedDirs && isShared(rel)) {
           const lr = rel.replace(/^\/+/, '');
           if (lr.toLowerCase() === SHARED) return finish(C, EACCES, 0);
-          const isDir = sharedDirs.has(lr.toLowerCase()), isFile = sharedFiles.has(lr.toLowerCase());
+          const onHub = sharedDirs.has(lr.toLowerCase()) || sharedFiles.has(lr.toLowerCase());
+          const isFile = await sharedHas(rel), kids = isFile ? null : await sharedList(C, rel), isDir = !!kids;
           if (!isDir && !isFile) return finish(C, ENOENT, 0);
           if (op === OP.UNLINK && isDir) return finish(C, EISDIR, 0);
           if (op === OP.RMDIR && isFile) return finish(C, ENOTDIR, 0);
-          if (op === OP.RMDIR && sharedDirs.get(lr.toLowerCase()).size) return finish(C, ENOTEMPTY, 0);
+          if (op === OP.RMDIR && kids.size) return finish(C, ENOTEMPTY, 0);
           letGo(rel);
-          C.phase = 'deleting on the team hub'; C.phaseRel = rel;
-          const p = await askHost(C, 'shared-remove', { rel: lr }, BUDGET_MS - 5000);
-          const r = p && Array.isArray(p.results) && p.results[0];
-          if (!(r && r.ok)) return finish(C, !r ? EIO : r.code === 'ENOENT' ? ENOENT : r.code === 'EPERM' ? EACCES : EIO, 0);
+          // A file written here may have been published since the list was sent: the hub is asked
+          // either way. A folder only made here never was.
+          const e = isDir && !onHub ? 0 : await sharedRemove(C, rel);
+          if (e && !(e === ENOENT && (isDir || !onHub))) return finish(C, e, 0);
+          try { const { d, name } = await parentOf(rel); await d.removeEntry(name, { recursive: isDir }); } catch (_) {}   // (the host dropped the file already; an emptied folder stays behind)
+          for (const k of [...dirCache.keys()]) if (k === rel || k.startsWith(rel + '/')) dirCache.delete(k);
+          sharedMade.delete(lr.toLowerCase());
+          C.changed.delete(lr);              // written and deleted in one run: nothing to publish
           sharedForget(rel); markGone(rel);
           return finish(C, 0, 0);
         }
@@ -1728,6 +1784,7 @@ async function handle(C, op) {
         if (!oldRel || !newRel) return finish(C, EINVAL, 0);
         if (newRel === oldRel) return finish(C, 0, 0);
         if (newRel.startsWith(oldRel + '/')) return finish(C, EINVAL, 0);
+        if (sharedDirs && (isShared(oldRel) || isShared(newRel))) return finish(C, EXDEV, 0);   // file by file: each one is published, or deleted on the hub
         await raSettle(oldRel); await raSettle(newRel);
         let src;
         try { src = await walkDir(oldRel); }
@@ -1847,6 +1904,7 @@ async function handle(C, op) {
       }
       case OP.MKDIR: {                       // in: path
         const mrel = S(C, td.decode(data.slice(0, a0)));
+        if (sharedNoNew(C, mrel)) return finish(C, EACCES, 0);
         caseClash(C, mrel);
         // A segment that exists as a FILE made getDirectoryHandle(create:true) throw
         // TypeMismatchError, which the catch-all labelled EACCES ("Operation not
@@ -1859,7 +1917,8 @@ async function handle(C, op) {
             if (e && e.name === 'TypeMismatchError') return finish(C, EEXIST, 0);
             if (e && e.name === 'NotFoundError') {         // missing: create the rest
               for (let j = i; j < segs.length; j++) md = await md.getDirectoryHandle(segs[j], { create: true });
-              if (C.cf) post(C, { t: 'cf-mkdir', rel: mrel });
+              if (sharedDirs && isShared(mrel)) sharedMade.add(mrel.toLowerCase());
+              else if (C.cf) post(C, { t: 'cf-mkdir', rel: mrel });
               return finish(C, 0, 0);
             }
             throw e;
@@ -1869,6 +1928,7 @@ async function handle(C, op) {
       }
       case OP.RENAME: {                      // in: old \0 new
         const [oldRel, newRel] = td.decode(data.slice(0, a0)).split('\0').map((r) => S(C, r));
+        if (sharedNoNew(C, newRel)) return finish(C, EACCES, 0);
         letGo(oldRel); letGo(newRel);
         try { await hydrate(C, oldRel); } catch {}   // cannot move bytes that are still in the cloud
         await loadModes(C); const ino = inoFor(C, oldRel, false);
@@ -1896,11 +1956,24 @@ async function handle(C, op) {
         }
         // Open files follow the file, as on Linux: the ids on the old path now name the new
         // one; whatever was open on the new path was replaced (gone). A private copy moves too.
+        // Moved away from its name in a shared app: the hub's copy of that name goes too, and when the
+        // hub refuses, the file goes back and the rename fails.
+        const oldShared = !!sharedDirs && isShared(oldRel);
+        if (oldShared) {
+          const e = await sharedRemove(C, oldRel);
+          if (e && e !== ENOENT) {
+            const h = await fileHandleOf(newRel), nb = new Uint8Array(await (await h.getFile()).arrayBuffer());
+            await writeWhole(oldRel, nb); await removeIfThere(newRel);
+            bump(oldRel); bump(newRel);
+            return finish(C, e, 0);
+          }
+          sharedForget(oldRel); C.changed.delete(oldRel);
+        }
         markGone(newRel); caseClash(C, newRel);
         for (const e of handles.values()) if (e.rel === oldRel) { e.rel = newRel; e.fh = null; e.file = null; }
         const cp = copies.get(oldRel); if (cp) { copies.delete(oldRel); cp.rel = newRel; copies.set(newRel, cp); }
         bump(oldRel); bump(newRel);
-        reportChange(C, newRel); reportRemoved(C, oldRel);
+        reportChange(C, newRel); if (!oldShared) reportRemoved(C, oldRel);
         await loadModes(C); moveModes(oldRel, newRel);
         dropInos(oldRel); dropInos(newRel); carryInos([[newRel, ino]]);
         return finish(C, 0, 0);
@@ -2114,7 +2187,7 @@ self.onmessage = async (ev) => {
     return;
   }
   if (m.t === 'share-store') { shareStore = !!m.on; return; }
-  if (m.t === 'shared-index') { setShared(m.files); return; }   // the team hub's apps (see setShared)
+  if (m.t === 'shared-index') { setShared(m.files, m.apps); return; }   // the team hub's apps (see setShared)
   if (m.t === 'cf-rev') { if (m.rel && cfRevs.get(relLo(m.rel)) === 'local') cfRevs.set(relLo(m.rel), String(m.rev || '')); return; }
   if (m.t === 'host-res') { const w = hostWaits.get(m.id); if (w) w(m.payload); return; }
   if (m.t === 'dl-budget') { dlBudget = m.budget || null; return; }

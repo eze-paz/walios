@@ -235,7 +235,7 @@ const dirOwners = new Map();          // path -> { uid, gid }
 const dirModes = new Map();           // path -> permission bits (0o7777)
 function dirSetMode(p, bits) {
   dirModes.set(p, bits & 0o7777);
-  if (inOpfs(p) && p !== opfsMount) { const br = initOpfs(); if (br) { try { const pb = te.encode(opfsRel(p)); br.call(OFS.SETMODE, pb.length, bits & 0o7777, 0, pb); } catch (_) {} } }
+  if (inOpfs(p) && !isOpfsTop(p)) { const br = initOpfs(); if (br) { try { const pb = te.encode(opfsRel(p)); br.call(OFS.SETMODE, pb.length, bits & 0o7777, 0, pb); } catch (_) {} } }
 }
 const envFileCache = { key: null, out: null, arr: null };   // envBytes
 // The environment as NUL-terminated entries, encoded once per distinct environment.
@@ -680,6 +680,9 @@ function vmSnapshot(roots, max) {
 // handle. We fault a directory's LISTING in on first touch of any path under
 // it, and open a per-file handle only when the file is actually read/written â€”
 // so mount cost is O(1) and untouched files hold no exclusive locks. ----
+// opfsAlso: more folders of the same bridge, outside its scope (run message opfsAlso: [[path, bridge rel]],
+// e.g. [['/root/shared', 'shared']] beside a disk image at /root).
+let opfsAlso = [];
 let opfsSab = null, opfsMount = null, opfsBr = null, opfsDead = false;   // opfsDead: the bridge never answered; every op is EIO
 const opfsListWarned = new Set();   // directories whose failed listing was already reported (a failure is retried, the warning is not)
 // dir -> when its OPFS listing was last merged into the VFS. A listing used to be taken
@@ -721,6 +724,7 @@ let opfsScope = '';
 function isAppPath(p) {
   if (!inOpfs(p)) return false;
   const rel = opfsRel(p);
+  if (opfsAlsoOf(p)) return inAppDir(rel);
   return inAppDir(rel) || (!!opfsScope && inAppDir(rel ? opfsScope + '/' + rel : opfsScope));
 }
 // The override file: in the mount, or beside it when the mount is the app folder itself (a
@@ -2177,6 +2181,7 @@ async function dskFsop(m) {
   const reply = (o) => { try { self.postMessage(Object.assign({ t: 'fsop-r', id: m.id }, o)); } catch (_) {} };
   try {
     if (m.opfs) { opfsMount = norm(m.opfs, '/'); mkdirp(opfsMount); mountSetOpfs(opfsMount); }
+    opfsAlsoSet(m.opfsAlso);
     if (m.disk && !dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate, as: m.diskAs, cache: m.diskCache, share: m.diskShare, blob: m.diskBlob });
     if (m.op === 'export') {   // the rollback: the image's workspace back into plain OPFS (dskExport)
       if (dsk && dsk.dead && !dsk.legacy && await dskLegacyNow(dsk.store)) dsk.legacy = true;
@@ -2308,7 +2313,7 @@ function opfsSaveMode(f) {
 // Persist the owner of a /root entry (path p): the bridge keeps non-root owners (OW_KEY in
 // opfs-worker.js) and lists them back as `o`. Best-effort, like opfsSaveMode.
 function opfsSaveOwner(p, uid, gid) {
-  if (!inOpfs(p) || p === opfsMount) return;
+  if (!inOpfs(p) || isOpfsTop(p)) return;
   const br = initOpfs(); if (!br) return;
   try { const pb = te.encode(opfsRel(p)); br.call(OFS.SETOWNER, pb.length, uid >>> 0, gid >>> 0, pb); } catch (_) {}
 }
@@ -2444,8 +2449,12 @@ function nlRouteReply(req, pid) {
 // (always a boolean: with no mount, `opfsMount && ...` was undefined, and link()'s same-filesystem
 //  check `(f.br !== undefined) !== inOpfs(pb)` read false !== undefined as two filesystems --
 //  every hard link failed EXDEV in a kernel without an OPFS mount; Xvfb's lock file among them)
-const inOpfs = (p) => !!opfsMount && (p === opfsMount || p.startsWith(opfsMount + '/'));
-const opfsRel = (p) => p === opfsMount ? '' : p.slice(opfsMount.length + 1);
+const opfsAlsoOf = (p) => { for (const a of opfsAlso) if (p === a[0] || p.startsWith(a[0] + '/')) return a; return null; };
+const inOpfs = (p) => (!!opfsMount && (p === opfsMount || p.startsWith(opfsMount + '/'))) || (opfsAlso.length > 0 && opfsAlsoOf(p) !== null);
+const opfsTop = (p) => { const a = opfsAlsoOf(p); return a ? a[0] : opfsMount; };   // the bridge folder p (inOpfs) is in
+const isOpfsTop = (p) => p === opfsMount || opfsAlso.some((a) => p === a[0]);
+const opfsRel = (p) => { const a = opfsAlsoOf(p); return a ? a[1] + p.slice(a[0].length) : p === opfsMount ? '' : p.slice(opfsMount.length + 1); };
+const opfsAbs = (rel) => { for (const a of opfsAlso) if (rel === a[1] || rel.startsWith(a[1] + '/')) return a[0] + rel.slice(a[1].length); return opfsMount + '/' + rel; };
 function opfsPathOp(op, rel, rel2) {
   const br = initOpfs(); if (!br) return -E.NOSYS;
   const pb = te.encode(rel2 !== undefined ? rel + '\0' + rel2 : rel);
@@ -2686,7 +2695,7 @@ function linkJoinAll() {
 function linkJoin(f) {
   const peers = f.hlPeers;
   if (!peers || f.br === undefined || f.unlinked) { linkUnjoined.delete(f); delete f.hlPeers; return; }
-  const at = (q) => opfsMount + '/' + q;
+  const at = opfsAbs;
   for (const q of peers) if (!files.has(at(q))) opfsFault(at(q), false);
   linkUnjoined.delete(f); delete f.hlPeers;
   let ref = null;
@@ -2702,7 +2711,7 @@ function linkJoin(f) {
   ref.n = Math.max(ref.n | 0, f.hlN | 0, ref.peers.size);
   if (f.pino === undefined) for (const g of ref.peers) if (g !== f && g.pino !== undefined) { f.pino = g.pino; break; }
 }
-const fileAbs = (g) => g.br !== undefined ? opfsMount + '/' + g.br : null;
+const fileAbs = (g) => g.br !== undefined ? opfsAbs(g.br) : null;
 // ...and the CONTENT: the store keeps one file per name, so a write or truncate through one name
 // is made on the other names' store files too (in this kernel; another kernel, or this one after
 // a restart, sees separate files with the same bytes up to then). A name still pending (a link
@@ -2762,7 +2771,7 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
   // roughly 20k entries), and any OPFS error lands here too. Say so.
   // A scoped bridge whose folder does not exist yet (a fresh browser: nothing written there):
   // the mount is empty, not unreadable. Listed again at the next TTL, as any listing.
-  if (r.res === -E.NOENT && p === opfsMount && opfsScope) return;
+  if (r.res === -E.NOENT && ((p === opfsMount && opfsScope) || (isOpfsTop(p) && p !== opfsMount))) return;
   if (r.res === -E.NOENT && p !== opfsMount) {
     // The directory is gone (not local, not in the cloud index). It used to stay in the
     // VFS as it was last seen, with a "will look empty but may not be" warning -- and
@@ -2862,8 +2871,8 @@ function opfsLoadDir(p, refresh = true, force = false) {   // merge one director
 function opfsFault(p, self = true) {
   if (!inOpfs(p)) return;
   if (linkUnjoined.size && !linkJoining) linkJoinAll();
-  const segs = p === opfsMount ? [] : opfsRel(p).split('/');
-  let cur = opfsMount;
+  const top = opfsTop(p), segs = p === top ? [] : p.slice(top.length + 1).split('/');
+  let cur = top;
   for (let i = 0; ; i++) {
     const next = i < segs.length ? cur + '/' + segs[i] : null;
     if (next === null && !self) break;
@@ -4950,6 +4959,13 @@ mountAdd({ path: '/', type: 'ram', source: 'rootfs', fstype: 'rootfs', opts: 'rw
 mountAdd({ path: '/proc', type: 'proc', source: 'proc', fstype: 'proc', opts: 'rw,nosuid,nodev,noexec' });
 mountAdd({ path: '/dev', type: 'dev', source: 'devtmpfs', fstype: 'devtmpfs', opts: 'rw,nosuid' });
 let opfsMountEnt = null;
+function opfsAlsoSet(list) {          // the run message's other bridge folders (opfsAlso)
+  for (const a of Array.isArray(list) ? list : []) {
+    const p = norm(String(a && a[0] || ''), '/'), rel = String(a && a[1] || '').replace(/^\/+|\/+$/g, '');
+    if (p === '/' || !rel || opfsAlso.some((x) => x[0] === p)) continue;
+    opfsAlso.push([p, rel]); mkdirp(p); mountAdd({ path: p, type: 'opfs', source: 'opfs', fstype: 'opfs', opts: 'rw' });
+  }
+}
 function mountSetOpfs(p) {           // the run message names the workspace mount point
   if (opfsMountEnt && opfsMountEnt.path === p) return;
   if (opfsMountEnt) { mountRemove(opfsMountEnt); opfsMountEnt = null; }
@@ -6018,7 +6034,7 @@ function rmdirPath(S, p) {
   if (p === '/' || (mountOf(p) || {}).path === p) return err(E2.BUSY);   // a mount point
   if (protectedDelete(S, p)) return err(E.PERM);
   if (dirs.get(p).size) return err(E.NOTEMPTY);
-  if (inOpfs(p) && p !== opfsMount) { const r = opfsPathOp(OFS.RMDIR, opfsRel(p)); if (r < 0 && r !== -E.NOENT) return BigInt(r); }
+  if (inOpfs(p) && !isOpfsTop(p)) { const r = opfsPathOp(OFS.RMDIR, opfsRel(p)); if (r < 0 && r !== -E.NOENT) return BigInt(r); }
   rmEntry(p); return 0n;
 }
 // ================= Linux path and permission semantics (RAM filesystem) =================
@@ -6241,7 +6257,7 @@ const pcC = new Map(); let pcGen = -1, pcOpfs = false, pcMiss = false;
 function pathCheck(S, dirfd, raw, follow) {
   if (S.cred.euid !== 0 || fuseLive || bindLive || raw === '') return pathCheckWalk(S, dirfd, raw, follow);
   const base = raw[0] === '/' ? '' : (dirfd | 0) === -100 ? S.cwd.p : null;
-  if (base === null || raw.includes('..') || (opfsMount && inOpfs(base || raw))) return pathCheckWalk(S, dirfd, raw, follow);
+  if (base === null || raw.includes('..') || inOpfs(base || raw)) return pathCheckWalk(S, dirfd, raw, follow);
   if (pcGen !== nsGen) { pcC.clear(); pcGen = nsGen; }
   const key = (follow ? 'F' : 'N') + base + '\0' + raw;
   let r = pcC.get(key); if (r !== undefined) return r;
@@ -8012,7 +8028,7 @@ class Process {
         // made it so confusing). It broke `tar x` into /root, `mkdir -p`, git clone into a new
         // directory, and `mkdir ~/.ssh`. We just created it and it is empty, so record it as
         // freshly listed rather than force a re-listing.
-        if (inOpfs(p) && p !== opfsMount) { const r = opfsPathOp(OFS.MKDIR, opfsRel(p)); if (r < 0) return BigInt(r); opfsLoaded.set(p, Date.now()); }
+        if (inOpfs(p) && !isOpfsTop(p)) { const r = opfsPathOp(OFS.MKDIR, opfsRel(p)); if (r < 0) return BigInt(r); opfsLoaded.set(p, Date.now()); }
         return 0n; }
       case 'rename': case 'renameat': case 'renameat2': {
         const ra = S.cstr(name === 'rename' ? a[0] : a[1]), rb = S.cstr(name === 'rename' ? a[1] : a[3]);
@@ -8051,7 +8067,7 @@ class Process {
         if (dirs.has(pa)) {                              // directory rename: re-key the whole subtree
           if (dirs.has(pb) && dirs.get(pb).size) return err(E.NOTEMPTY);
           const opa = inOpfs(pa), opb = inOpfs(pb);
-          if (opa !== opb || pa === opfsMount || pb === opfsMount) return err(E.XDEV); // RAM<->OPFS: mv copies
+          if (opa !== opb || (opa && (opfsTop(pa) !== opfsTop(pb) || isOpfsTop(pa) || isOpfsTop(pb)))) return err(E.XDEV); // RAM<->OPFS: mv copies
           if (opa) {
             // OPFS -> OPFS: the bridge moves every file by handle (no copying), crash-safe via
             // its rename journal. EXDEV only when the tree holds cloud-only files (mv then
@@ -8155,7 +8171,7 @@ class Process {
         opfsFault(lp); if (files.has(lp) || dirs.has(lp)) return err(E.EXIST);
         { const par = parentOf(lp); opfsFault(par); if (!dirs.has(par)) return err(files.has(par) ? E.NOTDIR : E.NOENT);
           const pe = mayCreateIn(S, par); if (pe) return err(pe); }
-        if (inOpfs(lp) && lp !== opfsMount) { const e = opfsSymlink(lp, tgt); if (e) return err(e); }
+        if (inOpfs(lp) && !isOpfsTop(lp)) { const e = opfsSymlink(lp, tgt); if (e) return err(e); }
         addFile(lp, new Uint8Array(0), 0o120777); const lf = files.get(lp);
         if (inOpfs(lp)) { lf.br = opfsRel(lp); lf.data = null; lf.size = te.encode(tgt).length; }
         lf.sym = tgt; { const ow = newOwner(S, parentOf(lp)); lf.uid = ow.uid; lf.gid = ow.gid; if (ow.uid || ow.gid) opfsSaveOwner(lp, ow.uid, ow.gid); } return 0n; }
@@ -9806,7 +9822,7 @@ class Process {
         const target = td.decode(S.u8.slice(optr, optr + olen)), nn = td.decode(S.u8.slice(nptr, nptr + nlen));
         const h = S.fds.get(dirfd); const lp = norm(nn, h && h.preopen ? h.preopen : S.cwd.p);
         opfsFault(lp); if (files.has(lp) || dirs.has(lp)) return 20;                // EEXIST
-        if (inOpfs(lp) && lp !== opfsMount) { const e = opfsSymlink(lp, target); if (e) return e === E.EXIST ? 20 : 29; }
+        if (inOpfs(lp) && !isOpfsTop(lp)) { const e = opfsSymlink(lp, target); if (e) return e === E.EXIST ? 20 : 29; }
         addFile(lp, new Uint8Array(0), 0o120777); const lf = files.get(lp);
         if (inOpfs(lp)) { lf.br = opfsRel(lp); lf.data = null; lf.size = te.encode(target).length; }
         lf.sym = target; return OK; },
@@ -11253,6 +11269,7 @@ self.onmessage = async (ev) => {
       }
       post(opfsSab ? `[host] OPFS lazily mounted at ${opfsMount}\n` : `[host] OPFS requested but no opfs bridge; ${opfsMount} is RAM-only\n`, 2);
     }
+    opfsAlsoSet(m.opfsAlso);   // before the disk image: what the bridge serves is never the image's
     if (m.diskFailReload) self.__dskFailReload = m.diskFailReload | 0;   // tests: the next reload throws after this many records (a read failing midway)
     if (m.diskVerify) { self.__dskVerify = true; if (dsk) dsk.verify = true; }   // tests: scan every pass, count changes the mutation count missed
     if (m.disk) { if (!dsk) await dskMount(norm(m.disk, '/'), m.diskStore || '.walios-image', { prefix: m.diskPrefix, writable: m.diskWritable, migrate: m.diskMigrate, as: m.diskAs, cache: m.diskCache, share: m.diskShare, blob: m.diskBlob }); else await dskSync('run-start'); }   // /root in a disk image
