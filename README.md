@@ -1,4 +1,4 @@
-# Spike: walios's programs on a real Linux kernel
+# Penguin: walios's programs on a real Linux kernel (spike)
 
 Question: can the real Linux kernel, compiled to WebAssembly, run walios's existing wasm packages
 without rebuilding them? **Yes.** 2026-12-16, local experiment, not for publishing.
