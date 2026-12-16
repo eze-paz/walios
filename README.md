@@ -15,7 +15,8 @@ without rebuilding them? **Yes.** 2026-12-16, local experiment, not for publishi
 | check | result |
 |---|---|
 | shell: fork, nested subshells, pipes, signals, job control, fifo, tar (`t-fork.sh`) | 18 of 18 in Node, Chromium 159, Firefox 151; WebKit: see below |
-| Python (`t-py.py`) | files, mmap, TCP, threads work; timer signal, `_sqlite3` (a .so) and subprocess do not |
+| Python (`t-py.py`) | files, mmap, TCP, threads, timer signal work; subprocess does not |
+| `.so` modules (`t-mods.py`) | zlib, sqlite3, numpy 2.5.5 in Chromium, Firefox, WebKit; pandas 3.1.1 groupby in Chromium |
 | Python CPU benchmark, total of 7 workloads, two runs each | real Linux 973.4 and 1,000.1 ms; walios 1,195.9 and 970.8 ms (busy PC: no real difference) |
 
 Chromium, this PC (busy, so rough):
@@ -38,9 +39,10 @@ WebKit: 18 of 18 shell checks, and Python starts; slow.
 
 ## Not done
 
-- `.so` modules (dlopen), so no sqlite3 / numpy. walios's loader would have to be moved over.
-- `python.wasm` has no Asyncify: its fork is walios's vfork protocol. Newer builds have `SYS_posix_spawn`, which is easier to serve.
-- The timer signal (setitimer) into Python was not looked into.
+- `.so` modules work with separate memories only: for the shared memory they would have to be converted too.
+- A thread started after a `.so` was loaded does not get that module yet (walios re-links them).
+- Starting a program from Python (subprocess) still fails: Python has no Asyncify, so its fork needs walios's other method.
+- The first tests and all timings here used `python.wasm`, a small build that cannot load modules anywhere; walios runs `python_cxx.wasm`, now the default.
 - Dropbox, OPFS, the network relay, the desktop, dynamic package mounting: nothing was tried.
 - Each program still has its own memory, so Safari's limit stays (the host halves the maximum when a memory is refused).
 - The kernel is GPL-2.0 and walios is MIT: shipping both together needs a licence decision.

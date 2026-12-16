@@ -1,6 +1,7 @@
 // Runs unmodified walios programs (WALI ABI: imports wali.SYS_*, x86-64 style structs) on the
 // real Linux kernel of tombl/linux. Loaded by the patched dist/worker.js, in the worker that
 // hosts the program. K() is the kernel's own `syscall` export (asm-generic 32-bit numbers).
+import { waliFfiImports } from './wali-ffi.js';
 const NR = { io_setup: 0, setxattr: 5, lsetxattr: 6, fsetxattr: 7, getxattr: 8, lgetxattr: 9, fgetxattr: 10, listxattr: 11, llistxattr: 12,
   flistxattr: 13, removexattr: 14, lremovexattr: 15, fremovexattr: 16, getcwd: 17, eventfd2: 19, epoll_create1: 20, epoll_ctl: 21,
   epoll_pwait: 22, dup: 23, dup3: 24, fcntl: 25, inotify_init1: 26, inotify_add_watch: 27, inotify_rm_watch: 28, ioctl: 29, flock: 32,
@@ -177,6 +178,7 @@ export function makeWali(module, memory, K0, blk) {
   const addFn = (f) => { if (typeof f !== 'function') return 0; const t = inst.exports.__indirect_function_table, i = t.length; t.grow(1); t.set(i, f); return i; };
   const room = (n, align) => { const raw = growBy(Math.ceil((n + align) / PAGE) || 1); if (raw < 0) throw new Error('out of memory'); return (raw + align - 1) & ~(align - 1); };
   function dlopen(pathPtr) {
+    if (blk) { console.error('[adapter] .so modules are not converted for shared memory yet'); return -1; }
     const path = cstr(pathPtr); if (/^lib(c|pthread|rt|m|dl|util|xnet)\.so(\..*)?$/.test(path)) return LIBC_SELF;
     try {
       const bytes = readFile(pathPtr); if (!bytes) return -1;
@@ -203,7 +205,9 @@ export function makeWali(module, memory, K0, blk) {
     const f = h === -1 || h === LIBC_SELF ? [inst, ...dl].map((x) => x.exports[n]).find((x) => typeof x === 'function') : dl[h] && dl[h].exports[n];
     const i = typeof f === 'function' ? addFn(f) : -1; dlCache.set(key, i); return i; }
 
+  let ffi = null; const ffiFn = (n) => (...a) => (ffi ||= waliFfiImports(() => new Proxy(inst.exports, { get: (t, k) => (k === 'memory' ? memory : t[k]) })))[n](...a);
   const local = {
+    ...Object.fromEntries(['call', 'table_alloc', 'closure', 'closure_free'].map((n) => ['__wali_ffi_' + n, ffiFn('__wali_ffi_' + n)])),
     __wali_dlopen: (p) => dlopen(p), __wali_dlsym: (h, p) => dlsym(h, p),
     __init: () => 0, __deinit: () => 0,
     __cl_get_argc: () => (loadArgs(), argv.length), __cl_get_argv_len: (i) => (loadArgs(), (argv[i] || []).length),
@@ -228,7 +232,7 @@ export function makeWali(module, memory, K0, blk) {
       if (i.kind !== 'function') continue;
       const bag = out[i.module] || (out[i.module] = {}), big = /->i64$/.test(sigs.get(i.module + '\0' + i.name) || '');
       let f;
-      if ((i.module === 'wali' || i.name.startsWith('__wali_dl')) && local[i.name]) f = local[i.name];
+      if ((i.module === 'wali' || i.name.startsWith('__wali_')) && local[i.name]) f = local[i.name];
       else if (i.module === 'wali' && i.name.startsWith('SYS_')) { const n = i.name.slice(4), nr = NR[n];
         f = sys[n] || (nr !== undefined ? (a, b, c, d, e, g) => K(nr, Number(a) | 0, Number(b) | 0, Number(c) | 0, Number(d) | 0, Number(e) | 0, Number(g) | 0)
           : () => { const k = 'SYS_' + n; if (!stats.missing.has(k)) console.error('[adapter] not translated: ' + k); stats.missing.set(k, 1); return ENOSYS; }); }

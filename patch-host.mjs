@@ -36,6 +36,10 @@ function typesOf(module) {
 `;
 fs.writeFileSync('host/dist/worker.js', s); console.log('host/ ready');
 
+{ // ctypes (libffi): walios's own host functions, taken from its source as they are
+  const w = fs.readFileSync('../walios-layout/kernel/wali-proc-worker.js', 'utf8'), i = w.indexOf('function waliFfiImports('), j = w.indexOf('\n}', i);
+  if (i < 0 || j < 0) throw new Error('waliFfiImports not found'); fs.writeFileSync('host/dist/wali-ffi.js', 'export ' + w.slice(i, j + 2) + '\n'); }
+
 await import('./patch-blocks.mjs');
 
 // Process start speed: the worker's code as one file loaded from a blob (no fetches per worker),
