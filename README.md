@@ -51,3 +51,43 @@ WebKit: 18 of 18 shell checks, and Python starts; slow.
     node patch-host.mjs                       # needs vendor/low (the mirrored host package) and tools/ (esbuild)
     node run-node.mjs "$(cat t-fork.sh)" 4 60
     node -r ./pw-159.cjs run-chrome.mjs linux|walios "$(cat micro.sh)" 4
+
+# Second spike: one shared memory, waiting programs moved out (2026-12-16)
+
+Question: can every program share one 4 GB memory, with whole waiting programs moved out when it fills (as
+early Unix did), instead of a software MMU? **Yes, it works in Chromium, Firefox and WebKit.**
+
+- `to-block.mjs` converts a finished program, no recompiling: each address gets a limit check and its block's start added.
+- `pool.js` hands out blocks, grows and moves them, and picks the program that has waited longest to move out.
+- `swap-worker.js` keeps moved-out programs in ordinary buffers, or in a browser storage file (`SWAPFILE=1`).
+- `patch-blocks.mjs` connects it to Penguin. A program counts as waiting during every system call; Linux's own
+  reads and writes of its memory bring it back first.
+
+| check | result |
+|---|---|
+| 18 shell checks, 4 GB | 18 in Chromium, Firefox, WebKit |
+| 18 shell checks in 24 MB (Node) | 18, with 177 move-outs |
+| five Pythons with 60 MB each in 128 MB (Node), every byte checked | all correct |
+| five Pythons with 40 MB each in 128 MB | correct in Chromium (buffers and file), Firefox, WebKit |
+| 30 Pythons at once, WebKit, separate memories | page crashed, 3 of 3 |
+| 30 Pythons at once, WebKit, shared 4 GB / 256 MB | 30 of 30 / 30 of 30 |
+
+Chromium 159, five alternating rounds, best of each (busy PC):
+
+| | separate | shared |
+|---|---:|---:|
+| Python benchmark, 7 workloads | 678.0 ms | 961.8 ms |
+| getppid | 1.83 us | 2.19 us |
+| open + read + close | 12.83 us | 17.19 us |
+| fork | 16 ms | 12 ms |
+| fork + exec | 37 ms | 41 ms |
+
+The limit check must not contain a call: with one on its failure path the same benchmark took 1,632.6 ms or more.
+
+Limits: programs running at the same moment must fit together; a program with threads has no limit check, so a
+bug in it could touch its neighbours; a full shared memory is never given back to the browser; `.so` modules not
+tried; WebKit here is Playwright's build on Windows, not Safari on a Mac or iPhone, and why the separate version
+crashes there was not traced.
+
+    node to-block.mjs bin/python.wasm bin/python.blk.wasm     # and busybox
+    BLOCKS=128 PY=1 node run-node.mjs "$(cat t-swap.sh)" 2 80      # BLOCKS = shared memory in MB
