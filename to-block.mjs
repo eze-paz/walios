@@ -47,6 +47,7 @@ export function toBlock(src) {
       if (op === 0xfe) { const s = u(), pre = { op: [0xfe, ...U(s)] };
         if (s === 3) p++; else if (s === 0) acc(a, pre, [0x7f]); else if (s === 1) acc(a, pre, [0x7f, 0x7e]); else if (s === 2) acc(a, pre, [0x7e, 0x7e]); else if (s <= 0x16) acc(a, pre, []);
         else if (s <= 0x1d) acc(a, pre, [RM[s - 0x17]]); else if (s <= 0x47) acc(a, pre, [RM[(s - 0x1e) % 7]]); else { const t = RM[s - 0x48]; acc(a, pre, [t, t]); } continue; }
+      if (op === 0xfb) { const s = u(); if (s >= 20 && s <= 23) sk(); else if (s < 28) throw Error('gc opcode ' + s); continue; }   // ref.test, ref.cast: CPython's call trampolines
       if (op === 0xfd) { const s = u(), pre = { op: [0xfd, ...U(s)] };
         if (s <= 10 || s === 92 || s === 93) acc(a, pre, []); else if (s === 11) acc(a, pre, [0x7b]); else if (s >= 84 && s <= 91) acc(a, { ...pre, lane: true }, [0x7b]);
         else if (s === 12 || s === 13) p += 16; else if (s >= 21 && s <= 34) p++; continue; }
