@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs bench.py on one engine and writes results-<engine>.json next to this file.
 //
-//   node tests/bench/python/run.mjs <native|walios|pyodide|tablinux|v86|c2w|webvm> [reps]
+//   node tests/bench/python/run.mjs <native|walios|pyodide|unkernel|tablinux|v86|c2w|webvm> [reps]
 //
 // Every browser engine runs in headless Chromium, served from a local server, with the
 // same bench.py. The timings are measured INSIDE Python (time.perf_counter around each
@@ -11,6 +11,10 @@
 //   native   the runner's own CPython (reference)
 //   walios   this repo's site (index.html + demos/), OS images from the package CDN
 //   pyodide  Pyodide from jsDelivr (PYODIDE_VERSION)
+//   unkernel unkernel (GPL-2.0): the Linux kernel compiled to wasm, aarch64 programs on its JIT
+//            (UNKERNEL_DIR = the unpacked npm package; UNKERNEL_CPUS, default 1; its kernel
+//            runs in a Web Worker). Alpine's python3 is fetched once into UNKERNEL_CACHE.
+//            Node 24 needs --experimental-wasm-jspi for that fetch.
 //   tablinux TabLinux, this project's own RISC-V JIT VM (its live page, TABLINUX_URL)
 //   v86      copy's open-source x86 emulator (wasm JIT), Alpine image built with python3 (V86_DIR)
 //   c2w      container2wasm (Apache-2.0): QEMU x86_64 compiled to wasm with its TCG wasm JIT,
@@ -23,7 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..', '..');
@@ -58,6 +62,24 @@ if (engine === 'native') {
   process.exit(0);
 }
 
+// ---- unkernel: its Alpine image, and python3's .apk files (fetched by its own apk under Node) ----
+const UK = engine === 'unkernel' && { dir: path.resolve(process.env.UNKERNEL_DIR || 'node_modules/unkernel'),
+  cache: path.resolve(process.env.UNKERNEL_CACHE || 'unkernel-cache'), cpus: +(process.env.UNKERNEL_CPUS || 1) };
+if (UK) {
+  process.env.UNKERNEL_CACHE_DIR = UK.cache;
+  UK.version = JSON.parse(fs.readFileSync(path.join(UK.dir, 'package.json'), 'utf8')).version;
+  UK.apks = path.join(UK.cache, 'apks');
+  const { createKernel, fetchDistro, directBackend, nodeFs } = await import(pathToFileURL(path.join(UK.dir, 'dist', 'node.mjs')));
+  UK.distro = await fetchDistro('alpine');
+  if (!fs.existsSync(UK.apks) || !fs.readdirSync(UK.apks).some((n) => n.startsWith('python3-'))) {
+    fs.mkdirSync(UK.apks, { recursive: true });
+    const vm = await createKernel({ distro: UK.distro, net: directBackend(), mounts: { '/mnt/apks': nodeFs(UK.apks) } });
+    const r = await vm.exec('sh', ['-c', 'apk update && mkdir /tmp/a && apk fetch -R -o /tmp/a python3 && cp /tmp/a/*.apk /mnt/apks/'], { user: 'root' });
+    if (r.exitCode) { console.log(r.stdout + r.stderr); process.exit(1); }
+    vm.stop();
+  }
+}
+
 // ---- local server: the walios site under /walios/, the harness pages under /tests/bench/ ----
 const COI = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' };
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
@@ -76,6 +98,24 @@ window.__out = ''; window.__t0 = performance.now();
   } catch (e) { window.__out += 'ERROR ' + e + '\\n'; }
   window.__done = true;
 })();
+</script>`,
+  '/tests/bench/unkernel.html': UK && `<!doctype html><meta charset="utf-8"><title>unkernel bench</title>
+<script type="module">
+import { createKernel } from '/unkernel/dist/web.mjs';
+window.__out = ''; window.__t0 = performance.now();
+try {
+  const get = async (u) => new Uint8Array(await (await fetch(u)).arrayBuffer()), files = {};
+  for (const n of ${JSON.stringify(fs.readdirSync(UK.apks))}) files[n] = await get('/unkernel-apks/' + n);
+  files['bench.py'] = await get('/tests/bench/bench.py');
+  const vm = await createKernel({ worker: true, cpus: ${UK.cpus}, distro: '/unkernel-distro/alpine.erofs', memoryMiB: 1024, mounts: { '/mnt/b': files } });
+  const inst = await vm.exec('sh', ['-c', 'apk add --no-network /mnt/b/*.apk && cp /mnt/b/bench.py /tmp/b.py'], { user: 'root' });
+  if (inst.exitCode) throw new Error(inst.stdout + inst.stderr);
+  const run = await vm.spawn('python3', ['-u', '/tmp/b.py', '${reps}'], { pty: false }), dec = new TextDecoder();
+  const read = async (st) => { for await (const b of st) { window.__out += dec.decode(b); if (!window.__first && /BENCH /.test(window.__out)) window.__first = performance.now(); } };
+  await Promise.all([read(run.stdout), read(run.stderr)]);
+  window.__stats = JSON.stringify(await vm.stats(), (k, v) => typeof v === 'bigint' ? Number(v) : v);
+} catch (e) { window.__out += 'ERROR ' + (e && e.stack || e) + '\\n'; }
+window.__done = true;
 </script>`,
   '/tests/bench/webvm.html': `<!doctype html><meta charset="utf-8"><title>webvm bench</title>
 <script type="module">
@@ -113,8 +153,20 @@ window.__send = (s) => emu.serial0_send(s);
 };
 const server = http.createServer((req, res) => {
   const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  if (PAGES[p]) { res.writeHead(200, { 'Content-Type': 'text/html', ...(p.includes('webvm') ? COI : {}) }); return res.end(PAGES[p]); }
+  if (PAGES[p]) { res.writeHead(200, { 'Content-Type': 'text/html', ...(/webvm|unkernel/.test(p) ? COI : {}) }); return res.end(PAGES[p]); }
   if (p === '/tests/bench/bench.py') { res.writeHead(200, { 'Content-Type': 'text/plain', 'Cross-Origin-Resource-Policy': 'same-origin' }); return res.end(SRC); }
+  if (UK && p.startsWith('/unkernel')) {                       // its package, the distro image (read by range), the .apk files
+    const [, top, rest] = p.match(/^\/([^/]+)\/(.*)$/) || [];
+    const ud = { unkernel: UK.dir, 'unkernel-distro': path.dirname(UK.distro), 'unkernel-apks': UK.apks }[top];
+    const uf = ud && path.join(ud, rest);
+    if (!uf || !uf.startsWith(ud) || !fs.existsSync(uf) || fs.statSync(uf).isDirectory()) { res.writeHead(404); return res.end(); }
+    const size = fs.statSync(uf).size, m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+    const h = { 'Content-Type': path.extname(uf) === '.mjs' ? 'text/javascript' : TYPES[path.extname(uf)] || 'application/octet-stream', 'Accept-Ranges': 'bytes', ...COI };
+    if (!m) { res.writeHead(200, { ...h, 'Content-Length': size }); return fs.createReadStream(uf).pipe(res); }
+    const start = +m[1], end = Math.min(m[2] ? +m[2] : size - 1, size - 1);
+    res.writeHead(206, { ...h, 'Content-Length': end - start + 1, 'Content-Range': `bytes ${start}-${end}/${size}` });
+    return fs.createReadStream(uf, { start, end }).pipe(res);
+  }
   if (p.startsWith('/v86/') && process.env.V86_DIR) {          // the v86 checkout: build/, bios/, images/
     const vd = path.resolve(process.env.V86_DIR), vf = path.join(vd, p.slice('/v86/'.length));
     if (!vf.startsWith(vd) || !fs.existsSync(vf) || fs.statSync(vf).isDirectory()) { res.writeHead(404); return res.end(); }
@@ -184,13 +236,14 @@ async function serialRun(waitFor, prompt, py, version) {
   return { ...parse(out.replace(/\r/g, '')), startup_s: first ? +((first - t0) / 1000).toFixed(1) : null, version };
 }
 try {
-  if (engine === 'pyodide' || engine === 'webvm') {
+  if (engine === 'pyodide' || engine === 'webvm' || engine === 'unkernel') {
     await page.goto(`${origin}/tests/bench/${engine}.html`);
     await page.waitForFunction(() => window.__done === true, null, { timeout: TIMEOUT, polling: 1000 });
     const { out, t0, first } = await page.evaluate(() => ({ out: window.__out, t0: window.__t0, first: window.__first }));
     if (!/BENCH_DONE/.test(out)) console.log(out.slice(-2000));
+    if (UK) console.log('[stats] ' + (await page.evaluate(() => window.__stats || '')).slice(0, 1500));
     result = { ...parse(out), startup_s: first ? +((first - t0) / 1000).toFixed(1) : null,
-      version: engine === 'pyodide' ? `Pyodide ${PYODIDE_VERSION}` : `CheerpX ${CHEERPX_VERSION}, WebVM Debian disk` };
+      version: UK ? `unkernel ${UK.version} (aarch64 JIT, Alpine, ${UK.cpus} CPU)` : engine === 'pyodide' ? `Pyodide ${PYODIDE_VERSION}` : `CheerpX ${CHEERPX_VERSION}, WebVM Debian disk` };
   } else if (engine === 'tablinux') {
     // TabLinux's VM worker only runs on its own origin, so serve a tiny driver page there
     // (Playwright answers the request; nothing is added to that site) that starts

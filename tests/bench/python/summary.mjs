@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ORDER = ['native', 'walios', 'pyodide', 'tablinux', 'v86', 'c2w', 'webvm'];
+const ORDER = ['native', 'walios', 'pyodide', 'unkernel', 'tablinux', 'v86', 'c2w', 'webvm'];
 const res = ORDER.map((e) => { try { return JSON.parse(fs.readFileSync(path.join(HERE, `results-${e}.json`), 'utf8')); } catch (_) { return null; } })
   .filter(Boolean);
 const names = [...new Set(res.flatMap((r) => Object.keys(r.rows)))];
@@ -25,5 +25,7 @@ const lines = [
 ];
 const md = lines.join('\n');
 console.log(md);
+// The totals as an annotation too: readable on the run's page and through the API without a login.
+if (process.env.GITHUB_ACTIONS) console.log('::notice title=Python benchmark::' + res.map((r) => r.engine + ': ' + names.map((n) => cell(r, n)).join(' ') + ' ms, first result ' + (r.startup_s ?? '-') + ' s').join('%0A'));
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + '\n');
 fs.writeFileSync(path.join(HERE, 'results.md'), md + '\n');

@@ -1,7 +1,7 @@
 name: bench-python
 
 # The same pure-Python CPU benchmark (tests/bench/python/bench.py) on native CPython, walios,
-# Pyodide, TabLinux, v86 and container2wasm, one after another on ONE runner so they share
+# Pyodide, unkernel, TabLinux, v86 and container2wasm, one after another on ONE runner so they share
 # hardware. Playwright 1.65 (Chromium 159): Chromium 131 (Playwright 1.49) gives every wasm
 # instance that imports a table its own copy of that table, which made JIT VMs that
 # instantiate one module per compiled block (TabLinux) run out of JS heap in about 90 s. WebVM (CheerpX) is
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'   # unkernel's Alpine packages are fetched under Node, which needs JSPI
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
@@ -49,6 +49,11 @@ jobs:
       - name: pyodide
         continue-on-error: true
         run: node tests/bench/python/run.mjs pyodide 5
+      - name: unkernel
+        continue-on-error: true
+        run: |
+          mkdir unkernel-pkg && npm pack unkernel@0.3.0-261211-8c60aa6 --silent && tar xzf unkernel-0.3.0-261211-8c60aa6.tgz -C unkernel-pkg
+          UNKERNEL_DIR=unkernel-pkg/package node --experimental-wasm-jspi tests/bench/python/run.mjs unkernel 5
       - name: TabLinux python disk
         run: |
           sudo apt-get install -y e2fsprogs >/dev/null
