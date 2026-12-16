@@ -25,11 +25,11 @@ const NR = { io_setup: 0, setxattr: 5, lsetxattr: 6, fsetxattr: 7, getxattr: 8, 
 const PAGE = 65536, AT_FDCWD = -100, ASYNC_PAGES = 16, ARGS_PAGES = 5;
 const EINVAL = -22, ENOMEM = -12, ENOSYS = -38, EBADF = -9, EFAULT = -14;
 // clone() entry value that switch_entry recognises: not a function index of any real program.
-export const FORK_ENTRY = 0x7fff5701;
+export const FORK_ENTRY = 0x7fff5701, THREAD_ENTRY = 0x7fff5702;
 export const isWali = (module) => WebAssembly.Module.imports(module).some((i) => i.module === 'wali');
 
 const stats = globalThis.__waliStats = { missing: new Map() };
-const dec = new TextDecoder();
+const dec = new TextDecoder(), enc = new TextEncoder();
 
 export function makeWali(module, memory, K) {
   let inst = null, buf = null, dv = null, u8 = null, u32 = null;
@@ -169,7 +169,16 @@ export function makeWali(module, memory, K) {
     __cl_get_argc: () => (loadArgs(), argv.length), __cl_get_argv_len: (i) => (loadArgs(), (argv[i] || []).length),
     __cl_copy_argv: (p, i) => { loadArgs(); view(); const b = argv[i] || new Uint8Array(0); p >>>= 0; u8.set(b, p); u8[p + b.length] = 0; return b.length; },
     __get_init_env0: (p, n) => { loadArgs(); if (p && n >= envBytes.length) { view(); u8.set(envBytes, p >>> 0); } return envBytes.length; },
-    __get_init_envfile0: () => 0, __get_init_envfile: () => 0, SYS_posix_spawn: () => ENOSYS,
+    __get_init_envfile0: () => 0,
+    // Older binaries read their environment from a newline-separated file whose name goes in buf.
+    __get_init_envfile: (p, n) => { loadArgs(); if (!envBytes.length) return 0;
+      const name = enc.encode('/tmp/.wali-env-' + K(NR.getpid, 0, 0, 0, 0, 0, 0)); if (name.length + 1 > n) return 0;
+      const q = growBy(Math.ceil((envBytes.length + 1) / PAGE)); view(); p >>>= 0; u8.set(name, p); u8[p + name.length] = 0;
+      for (let i = 0; i < envBytes.length; i++) u8[q + i] = envBytes[i] === 10 ? 32 : envBytes[i] || 10;
+      const fd = K(NR.openat, AT_FDCWD, p, 0x241, 0o600, 0, 0); if (fd < 0) return 0;
+      K(NR.write, fd, q, envBytes.length, 0, 0, 0); K(NR.close, fd, 0, 0, 0, 0, 0); return 1; },
+    // pthread_create: a Linux thread (CLONE_VM | FS | FILES | SIGHAND | THREAD | SYSVSEM) in a new worker.
+    __wasm_thread_spawn: (entry, arg) => K(NR.clone, THREAD_ENTRY, arg, 0x50f00, 0, 0, 0), SYS_posix_spawn: () => ENOSYS,
     __proc_exit: (c) => { K(NR.exit_group, c, 0, 0, 0, 0, 0); },
   };
   // SYS_* return i64 and the rest i32; the module's own types decide (sigs from wasm_binary.js)
@@ -206,10 +215,25 @@ export function makeWali(module, memory, K) {
     if (e.__stack_pointer) e.__stack_pointer.value = u32[h]; if (e.__tls_base) e.__tls_base.value = u32[h + 1];
     forkRet = 0; state = 'rewinding'; e.asyncify_start_rewind(abuf + 16); run();
   }
+  function threadChild(arg) { inst.exports.__wasm_thread_start_libc(K(NR.gettid, 0, 0, 0, 0, 0, 0), arg); K(NR.exit, 0, 0, 0, 0, 0, 0); }
   // A handler with three arguments (SA_SIGINFO) gets a zeroed siginfo carrying the signal number.
   function callHandler(f, sig, copySiginfo) {
     if (f.length < 2) return f(sig);
     const p = S() + 2048; view(); u8.fill(0, p, p + 128); dv.setInt32(p, sig, true); if (copySiginfo) copySiginfo(p); f(sig, p, 0);
   }
-  return { imports, attach: (i) => { inst = i; }, run, forkChild, callHandler };
+  return { imports, attach: (i) => { inst = i; }, run, forkChild, threadChild, callHandler };
+}
+
+// A program that defines its memory (python.wasm) -> the same program importing it as env.memory,
+// so the kernel can size it, copy it for a fork and share it with threads. Indexes do not move: there is one memory.
+export function importMemory(b) {
+  let o = 8; const leb = () => { let r = 0, s = 0, x; do { x = b[o++]; r |= (x & 127) << s; s += 7; } while (x & 128); return r >>> 0; };
+  const un = (v) => { const r = []; do { let x = v & 127; v >>>= 7; if (v) x |= 128; r.push(x); } while (v); return r; };
+  const secs = []; while (o < b.length) { const at = o, id = b[o++], n = leb(); secs.push({ id, at, body: o, end: o + n }); o += n; }
+  const mem = secs.find((s) => s.id === 5), imp = secs.find((s) => s.id === 2); if (!mem || !imp) return b;
+  o = mem.body; if (leb() !== 1) return b; const type = b.subarray(o, mem.end);
+  o = imp.body; const count = leb(), rest = b.subarray(o, imp.end), name = [3, ...enc.encode('env'), 6, ...enc.encode('memory'), 2];
+  const body = [...un(count + 1), ...name, ...type], out = [b.subarray(0, 8)];
+  for (const s of secs) { if (s === mem) continue; if (s === imp) out.push(Uint8Array.from([2, ...un(body.length + rest.length), ...body]), rest); else out.push(b.subarray(s.at, s.end)); }
+  const r = new Uint8Array(out.reduce((n, x) => n + x.length, 0)); let p = 0; for (const x of out) { r.set(x, p); p += x.length; } return r;
 }
