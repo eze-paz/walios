@@ -443,7 +443,7 @@
                          'nm', 'strip', 'objdump', 'pkg-config', 'npm', 'npm-lite', 'pip', 'rustc', 'apk-x86', 'port'].map(async (n) => {
         // ?v= is cached immutable for a year (by a host that pins versions): bump it with ANY bin/
         // change.
-        const buf = await this.bootFile((base || DEFAULT_BASE) + 'bin/' + n + '?v=17'); if (buf) b['/usr/bin/' + n] = buf;
+        const buf = await this.bootFile((base || DEFAULT_BASE) + 'bin/' + n + '?v=18'); if (buf) b['/usr/bin/' + n] = buf;
       }));
       if (b['/usr/bin/cc']) { b['/usr/bin/gcc'] = b['/usr/bin/cc'].slice(0); b['/usr/bin/clang'] = b['/usr/bin/cc'].slice(0); }
       if (b['/usr/bin/pip']) b['/usr/bin/pip3'] = b['/usr/bin/pip'].slice(0);
