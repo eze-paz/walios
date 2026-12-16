@@ -36,9 +36,12 @@ export class Pool {
   retry(get, ms) { const until = performance.now() + ms; for (;;) { this.lock(); let r; try { r = get(); } finally { this.unlock(); } if (r > 0 || performance.now() > until) return r; Atomics.add(this.c, STATS.waits, 1); Atomics.wait(this.c, GEN, Atomics.load(this.c, GEN), 5); } }
   alloc(n, copyFrom) { // new block, held once by the caller; -1 when nothing fits
     const c = this.c; let id = -1;
-    const base = this.retry(() => { const b = this.room(n); if (b < 0) return b; for (id = 0; c[this.f(id, USED)]; id++); if (id >= MAXB) return -1; const u8 = this.claim(b, n, copyFrom !== undefined); if (copyFrom !== undefined) { const s = c[this.f(copyFrom, BASE)] * PAGE; u8.copyWithin(b * PAGE, s, s + n * PAGE); } this.header(b, n);
+    let out = false;
+    const base = this.retry(() => { const b = this.room(n); if (b < 0 && copyFrom !== undefined) { // no room for a fork's copy next to its parent: the copy starts moved out
+        for (id = 0; c[this.f(id, USED)]; id++); const o = this.f(id, 0); if (id >= MAXB || !this.ask(1, id, c[this.f(copyFrom, BASE)], n)) return -1;
+        c[o + BASE] = 0; c[o + SIZE] = n; c[o + REFS] = 1; c[o + STATE] = OUT; Atomics.store(c, o + USED, 1); c[STATS.outs]++; c[STATS.outPages] += n; out = true; return 1; } if (b < 0) return b; for (id = 0; c[this.f(id, USED)]; id++); if (id >= MAXB) return -1; const u8 = this.claim(b, n, copyFrom !== undefined); if (copyFrom !== undefined) { const s = c[this.f(copyFrom, BASE)] * PAGE; u8.copyWithin(b * PAGE, s, s + n * PAGE); } this.header(b, n);
       const o = this.f(id, 0); c[o + BASE] = b; c[o + SIZE] = n; c[o + REFS] = 1; c[o + LAST] = c[CLOCK]; c[o + STATE] = 1; Atomics.store(c, o + USED, 1); return b; }, 2000);
-    if (base < 0) { Atomics.add(c, STATS.failed, 1); return -1; } return id;
+    if (base < 0) { Atomics.add(c, STATS.failed, 1); return -1; } this.allocOut = out; return id;
   }
   grow(id, add, max) { // the caller holds it; returns the old size in pages or -1
     const c = this.c, o = this.f(id, 0), old = c[o + SIZE], n = old + add; if (!add) return old; if (n > max) return -1;
@@ -48,8 +51,11 @@ export class Pool {
       const move = (h) => { const u8 = this.claim(h, n, false); u8.copyWithin(h * PAGE, b * PAGE, (b + old) * PAGE); this.header(h, n); c[o + BASE] = h; Atomics.store(c, o + SIZE, n); c[STATS.moves]++; return 1; };
       const alone = Atomics.load(c, o + STATE) === 1 && c[o + REFS] === 1; let h; if (alone && (h = this.hole(n)) > 0) return move(h);
       if (fits && near().every((r) => Atomics.load(c, this.f(r[2], STATE)) === 0) && near().every((r) => this.evict(r[2])) && !near().length) return inPlace();
-      if (alone && (h = this.room(n)) > 0) return move(h); return -1; }, 1000);
-    if (r < 0) { Atomics.add(c, STATS.denied, 1); return -1; } return old;
+      if (!alone || n + 2 > total) return -1; if ((h = this.room(n)) > 0) return move(h);
+      // still no room for old and new together: go out, and come back larger (or at the old size if others are still running)
+      if (!this.ask(1, id, b, old)) return -1; c[o + BASE] = 0; c[STATS.outs]++; c[STATS.outPages] += old; h = this.room(n); const got = h > 0 ? n : old; if (h < 0) h = this.room(old);
+      this.claim(h, got, false); this.ask(2, id, h, old); this.header(h, got); c[o + BASE] = h; Atomics.store(c, o + SIZE, got); c[STATS.ins]++; return got === n ? 1 : -1; }, 0);
+    return r < 0 ? -1 : old;
   }
   acquire(id) { const c = this.c, s = this.f(id, STATE); for (;;) { const v = Atomics.load(c, s);
     if (v >= 0) { if (Atomics.compareExchange(c, s, v, v + 1) === v) return; continue; }
@@ -69,6 +75,9 @@ export class Block {
   get base() { return this.pool.c[this.pool.f(this.id, BASE)] * PAGE; } get size() { return this.pool.c[this.pool.f(this.id, SIZE)] * PAGE; }
   sync() { const i = this.inst; if (!i) return; const b = this.base, s = this.size; if (b !== this.g) i.exports.__blk_G.value = this.g = b; if (s !== this.l) i.exports.__blk_L.value = this.l = s; }
   acquire() { this.pool.acquire(this.id); this.held++; this.sync(); } release() { if (this.held > 0) { this.held--; this.pool.release(this.id); } }
-  grow(n) { const r = this.pool.grow(this.id, n, this.max); this.sync(); return r; }
+  grow(n) { const p = this.pool, until = performance.now() + 20000; for (;;) { const r = p.grow(this.id, n, this.max); this.sync(); if (r >= 0) return r;
+    // step aside while waiting, so that another program that is growing can finish
+    if (this.size / PAGE + n > Math.min(this.max, p.c[TOTAL] - 2) || performance.now() > until || this.held !== 1) { Atomics.add(p.c, STATS.denied, 1); return -1; }
+    Atomics.add(p.c, STATS.waits, 1); this.release(); Atomics.wait(p.c, GEN, Atomics.load(p.c, GEN), 10); this.acquire(); } }
   drop() { while (this.held > 0) this.release(); this.pool.drop(this.id); }
 }

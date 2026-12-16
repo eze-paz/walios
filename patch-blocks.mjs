@@ -24,7 +24,7 @@ sub('    user.memory.grow(0);\n    if (!copy)\n        return user;', `    if (u
         const blk = new Block(pool, user.block, user.maximum_pages), make = (b) => ({ module: user.module, memory: pool.memory, maximum_pages: user.maximum_pages, blk: b });
         blk.acquire(); if (!copy) return make(blk);
         const id = pool.alloc(blk.size / 65536, user.block); blk.release(); if (id < 0) return undefined;
-        const mine = new Block(pool, id, user.maximum_pages); mine.held = 1; return make(mine);
+        const mine = new Block(pool, id, user.maximum_pages); if (pool.allocOut) mine.acquire(); else mine.held = 1; return make(mine);
     }
     user.memory.grow(0);
     if (!copy)
