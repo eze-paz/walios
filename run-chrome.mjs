@@ -1,0 +1,30 @@
+// node -r pre.cjs run-chrome.mjs <linux|walios> '<script>' [cpus]: the same shell script in headless Chromium on either kernel.
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { createRequire } from 'node:module'; import { rootfs } from './rootfs.mjs'; import { untar } from './tar.mjs';
+const [which, script, cpus = '4'] = process.argv.slice(2), TMO = +(process.env.TMO || 100) * 1000, WAL = path.resolve('../walios-layout');
+const bench = fs.readFileSync(WAL + '/tests/bench/python/bench.py'), micro = fs.readFileSync('micro.py');
+const init = which === 'linux' && rootfs('export PYTHONHOME=/py PYTHONPATH=/py/Lib PYTHONDONTWRITEBYTECODE=1\ncd /root\n' + script, [{ path: 'py', dir: true }, ...untar('bin/pylib.tar.gz', 'py/'), { path: 'usr/bin/python3', data: fs.readFileSync('bin/python.wasm') }, { path: 'root/bench.py', data: bench }, { path: 'root/micro.py', data: micro }]);
+const H = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' }, T = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json' };
+const page = `<!doctype html><meta charset=utf-8><script type=module>
+import { bootMachine, consoleDevice, entropyDevice } from '/host/dist/index.js';
+window.__out = ''; const d = new TextDecoder(), t0 = performance.now();
+const con = new WritableStream({ write(b) { const s = d.decode(b); if (!window.__boot) window.__boot = performance.now() - t0; window.__out += s; } });
+try { const init = new Uint8Array(await (await fetch('/init.cpio')).arrayBuffer());
+  const m = await bootMachine({ cpus: ${+cpus}, args: ['rdinit=/init', 'quiet'], initcpio: init, plugins: [consoleDevice(null, con), entropyDevice()] });
+  await m.closed; } catch (e) { window.__out += '[machine] ' + e.message; } window.__done = true;
+</script>`;
+const srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.split('?')[0]);
+  if (p === '/linux.html') { r.writeHead(200, { ...H, 'Content-Type': 'text/html' }); return r.end(page); }
+  if (p === '/init.cpio') { r.writeHead(200, H); return r.end(init); }
+  let f = p.startsWith('/host/') ? path.resolve('.' + p) : p.startsWith('/walios/') ? path.join(WAL, p.slice(8)) : ''; if (f && p.endsWith('/')) f = path.join(f, 'index.html');
+  if (!f || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); } r.writeHead(200, { ...H, 'Content-Type': T[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r); });
+await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const O = 'http://127.0.0.1:' + srv.address().port;
+const pw = createRequire(import.meta.url)('playwright'), b = await pw[process.env.BROWSER || 'chromium'].launch({ headless: true }), pg = await b.newPage();
+pg.on('console', (m) => { if (process.env.VERBOSE || /adapter/.test(m.text())) console.log('[console] ' + m.text().slice(0, 300)); }); pg.on('crash', () => console.log('[page crashed]'));
+try {
+  if (which === 'linux') { await pg.goto(O + '/linux.html'); await pg.waitForFunction(() => window.__done, null, { timeout: TMO, polling: 250 }); console.log('boot to first output: ' + Math.round(await pg.evaluate(() => window.__boot)) + ' ms'); }
+  else { const scr = `(() => { const b = term.buffer.active, o = []; for (let i = 0; i < b.length; i++) o.push(b.getLine(i).translateToString(true)); return o.join('\\n'); })()`; const t0 = Date.now();
+    await pg.goto(O + '/walios/'); await pg.waitForFunction(`typeof term !== 'undefined' && term.buffer && /walios:\\S*\\$\\s*$/.test(${scr})`, null, { timeout: 60000 }); console.log('page to prompt: ' + (Date.now() - t0) + ' ms');
+    await pg.evaluate(async (fs) => { const d = await navigator.storage.getDirectory(); for (const [n, s] of fs) { const w = await (await d.getFileHandle(n, { create: true })).createWritable(); await w.write(s); await w.close(); } }, [['bench.py', bench.toString()], ['micro.py', micro.toString()], ['s.sh', 'cd /root\n' + script + '\necho __DONE__\n']]);
+    await pg.evaluate(() => term.paste('sh /root/s.sh\n')); await pg.waitForFunction(`/^__DONE__/m.test(${scr})`, null, { timeout: TMO, polling: 500 }); await pg.evaluate((s) => { window.__out = eval(s); }, scr); }
+} catch (e) { console.log('FAIL ' + e.message.split('\n')[0]); await pg.evaluate(() => { if (!window.__out && window.term) { const b = term.buffer.active; let o = ''; for (let i = 0; i < b.length; i++) o += b.getLine(i).translateToString(true) + '\n'; window.__out = o; } }).catch(() => {}); }
+console.log((await pg.evaluate(() => window.__out || '').catch(() => '(page gone)')).replace(/\n\s*\n+/g, '\n').slice(-3500)); await b.close(); srv.close(); process.exit(0);
