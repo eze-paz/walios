@@ -7,3 +7,5 @@ tools/node_modules/
 *.log
 host-*/
 .claude/
+.mac-sync.*
+.run-*
