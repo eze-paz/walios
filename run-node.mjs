@@ -14,5 +14,5 @@ const stats = () => { if (pool) { const c = new Int32Array(pool.ctl); console.lo
 const m = await bootMachine({ pool, cpus: +cpus, args: [...(net?.args || []), 'rdinit=/init', ...(process.env.DMESG ? [] : ['quiet'])], initcpio: rootfs((process.env.PY ? 'export PYTHONHOME=/py PYTHONPATH=/site-packages/_shims:/py/Lib:/site-packages PYTHONDONTWRITEBYTECODE=1\n' : '') + script, [...py, ...(NET?.files || [])]), plugins: [bootConsole(w('boot')), consoleDevice(null, w('con')), entropyDevice(), ...(net ? [net.device] : [])] });
 const np = NET?.page ? new (async () => {}).constructor('net', 'machine', NET.page)(net, m).then((r) => console.log('[page] ' + r), (e) => console.log('[page] FAIL ' + e.stack)) : null;
 const t = setTimeout(() => { console.log('\n[timeout]'); stats(); process.exit(2); }, +tmo * 1000);
-try { await m.closed; } catch (e) { console.log('[machine]', e.message); } clearTimeout(t); if (np) await np; if (NET) { console.log(NET.report()); NET.close(); }
+try { await m.closed; } catch (e) { console.log('[machine]', e.message); } if (np) await np; clearTimeout(t); if (NET) { console.log(NET.report()); NET.close(); }
 stats(); console.log('[' + Math.round(performance.now() - t0) + ' ms, ' + (/__DONE__/.test(out) ? 'script finished' : 'script did NOT finish') + ']'); process.exit(0);

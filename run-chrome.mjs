@@ -23,7 +23,7 @@ try { const init = new Uint8Array(await (await fetch('/init.cpio')).arrayBuffer(
   const m = await bootMachine({ pool, cpus: ${+cpus}, args: [...(net ? net.args : []), 'rdinit=/init', 'quiet'], initcpio: init, plugins: [consoleDevice(null, con), entropyDevice(), ...(net ? [net.device] : [])] });
   const np = ${!!NET?.page} && (async (net, machine) => {${NET?.page || ''}
 })(net, m).then((r) => '[page] ' + r + '\\n', (e) => '[page] FAIL ' + e.stack + '\\n');
-  await m.closed; if (np) window.__out += await np; } catch (e) { window.__out += '[machine] ' + e.message; } if (window.__traceBuf) { const c = new Int32Array(window.__traceBuf, 0, 1)[0]; window.__tr = Array.from(new Float64Array(window.__traceBuf, 16, Math.min(c, 2000000) * 4)); } window.__done = true;
+  await m.closed; if (np) window.__out += await Promise.race([np, new Promise((r) => setTimeout(r, 5000, '[page] did NOT finish'))]); } catch (e) { window.__out += '[machine] ' + e.message; } if (window.__traceBuf) { const c = new Int32Array(window.__traceBuf, 0, 1)[0]; window.__tr = Array.from(new Float64Array(window.__traceBuf, 16, Math.min(c, 2000000) * 4)); } window.__done = true;
 </script>`;
 const srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.split('?')[0]);
   if (p === '/linux.html') { r.writeHead(200, { ...H, 'Content-Type': 'text/html' }); return r.end(page); }
