@@ -1,6 +1,6 @@
 // Makes host/ = the published low.land kernel package with walios programs accepted: copies it
 // and edits dist/worker.js in five places. The kernel (vmlinux.wasm) is untouched.
-import fs from 'node:fs';
+import fs from 'node:fs'; import { WALIOS } from './walios-dir.mjs';
 const src = 'vendor/low/static/' + fs.readdirSync('vendor/low/static')[0];
 fs.rmSync('host', { recursive: true, force: true }); fs.cpSync(src, 'host', { recursive: true });
 fs.writeFileSync('host/package.json', '{"type":"module"}'); fs.copyFileSync('wali-adapter.js', 'host/dist/wali-adapter.js');
@@ -38,7 +38,7 @@ function typesOf(module) {
 fs.writeFileSync('host/dist/worker.js', s); console.log('host/ ready');
 
 { // ctypes (libffi): walios's own host functions, taken from its source as they are
-  const w = fs.readFileSync('../walios-layout/kernel/wali-proc-worker.js', 'utf8'), i = w.indexOf('function waliFfiImports('), j = w.indexOf('\n}', i);
+  const w = fs.readFileSync(WALIOS + '/kernel/wali-proc-worker.js', 'utf8'), i = w.indexOf('function waliFfiImports('), j = w.indexOf('\n}', i);
   if (i < 0 || j < 0) throw new Error('waliFfiImports not found'); fs.writeFileSync('host/dist/wali-ffi.js', 'export ' + w.slice(i, j + 2) + '\n'); }
 
 await import('./patch-blocks.mjs');
