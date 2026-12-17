@@ -15,3 +15,7 @@ for (;;) { const l = list(), i = l.indexOf(me), before = l.slice(0, i), slots = 
   if (i === 0 || (!process.env.TIMING && before.length < slots && !before.some((f) => f.endsWith('-t')))) break;
   if (!said) { said = true; console.log('[queue] waiting for ' + before.length + ' other run(s)'); } await new Promise((r) => setTimeout(r, 500)); }
 if (said) console.log('[queue] started after ' + Math.round((Date.now() - t0) / 1000) + ' s');
+// A run whose main thread hangs (a test that blocks it) would hold its place for ever: this thread ends it after 60 s without a sign of life,
+// and any run after MAXRUN seconds (240) counted from its start, for example when a browser hangs.
+const { Worker } = await import('node:worker_threads'), beat = new Int32Array(new SharedArrayBuffer(4)); setInterval(() => Atomics.add(beat, 0, 1), 1000).unref();
+const dog = new Worker(`const { workerData: b } = require('worker_threads'); let last = 0, n = 0; const t0 = Date.now(), end = (why) => { require('fs').writeSync(1, '\\n[queue] this run ' + why + ' and was ended\\n'); process.kill(process.pid, 'SIGKILL'); }; setInterval(() => { if (Date.now() - t0 > ${+(process.env.MAXRUN || 240)}000) end('took longer than ${+(process.env.MAXRUN || 240)} s'); const v = Atomics.load(b, 0); n = v === last ? n + 1 : 0; last = v; if (n >= 12) end('hung for 60 s'); }, 5000);`, { eval: true, workerData: beat }); dog.unref();

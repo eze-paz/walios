@@ -20,6 +20,8 @@ The shared 4 GB memory (`BLOCKS=4095`) is the version that will ship; keep the s
 - Full check before you finish, with `BLOCKS=4095`, Chromium (`-r ./pw-159.cjs`), then Firefox and WebKit (`BROWSER=`):
   `t-fork.sh` 18 ok; `python3 mods.py` 15 ok with `PKGS=walios-extras,walios-numpy ONLY='site-packages/(numpy|_shims|[^/]*$)'`;
   `sh stop.sh` 12 ok; `"$(cat t-start.sh)"` 16 ok. `t-fork.sh` also without `BLOCKS`.
+- A run that hangs for 60 s, or takes longer than 240 s, is ended by `queue.mjs`. Do not weaken that: one stuck run blocks everybody.
+- Temporary files: in your own scratchpad or worktree, never with short names in `%TEMP%`, which all sessions share.
 - Report what you ran. A check you did not run is "not run", never "passes".
 
 ## Rules
