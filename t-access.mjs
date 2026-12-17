@@ -58,10 +58,10 @@ for (const side of [false, true]) for (const opt of [{}, { facts: false }, { fol
   for (let i = 0; i < 3; i++) for (const a of E) for (const c of E) for (const n of E) { tried++; const r = run(b.f['f' + i], [a, c, n]), A = a >>> 0, C = c >>> 0, M = n >>> 0, fine = A + M <= L && (i === 1 || C + M <= (i ? 300 : L)); if (fine === !!r.trap) fail(`bulk ${i}(${a}, ${c}, ${n}) ${fine ? 'stopped' : 'let through'}`); } const o = b.outside(); if (o >= 0) fail('bulk changed page ' + o); }
 // an exception leaves a block after the pointer moved, while the normal way puts it back; and a constant larger than the block's start
 const body = [...get(0), ...K(300000), 0x6a, ...set(2), ...get(1), 0x04, 0x40, 0x08, 0, 0x0b, ...get(0), ...set(2)], use2 = [...get(2), 0x2d, 0, 0], first = [...get(0), ...set(2), ...use2, 0x1a];
-const EX = new WebAssembly.Module(toBlock(build([[[I, I], [I]]], [[0, [I], [...first, 0x02, 0x40, 0x1f, 0x40, 1, 0x02, 0, ...body, 0x0b, 0x0b, ...use2]], [0, [I], [...first, 0x06, 0x40, ...body, 0x19, 0x0b, ...use2]], [0, [I], [...first, 0x06, 0x40, ...body, 0x19, ...use2, ...set(1), 0x0b, ...use2]],
-  [0, [], [...get(0), ...K(400000), 0x6a, 0x2d, 0, 0, 0x1a, ...get(0), ...K(400000), 0x6a, 0x2d, 0, 0]]])));
-{ const b = boot(EX, false, 1, 2, {}); for (let i = 0; i < 3; i++) for (const x of [0, 5000, 131071]) for (const t of [0, 1]) { tried++; const r = run(b.f['f' + i], [x, t]); if (!!r.trap !== !!t || (!t && r.r !== 0)) fail(`exception f${i}(${x},${t}): ${JSON.stringify(r)}`); }
-  const c = boot(EX, false, 1, 8, {}); for (const x of [-400000, -390000, 0, 100000]) { tried++; const r = run(c.f.f3, [x, 0]); if (r.trap) fail(`large constant (${x}): ${r.trap}`); } }
+for (const trap of ['if', 'div', 'pick']) { const exc = (l) => new WebAssembly.Module(toBlock(build([[[I, I], [I]]], l), { trap })), NEW = exc([[0, [I], [...first, 0x02, 0x40, 0x1f, 0x40, 1, 0x02, 0, ...body, 0x0b, 0x0b, ...use2]]]), OLD = exc([[0, [I], [...first, 0x06, 0x40, ...body, 0x19, 0x0b, ...use2]], [0, [I], [...first, 0x06, 0x40, ...body, 0x19, ...use2, ...set(1), 0x0b, ...use2]],
+  [0, [], [...get(0), ...K(400000), 0x6a, 0x2d, 0, 0, 0x1a, ...get(0), ...K(400000), 0x6a, 0x2d, 0, 0]]]);   // two modules: browsers refuse both kinds of exceptions in one
+  for (const [m, i] of [[NEW, 0], [OLD, 0], [OLD, 1]]) { const b = boot(m, false, 1, 2, {}); for (const x of [0, 5000, 131071]) for (const t of [0, 1]) { tried++; const r = run(b.f['f' + i], [x, t]); if (!!r.trap !== !!t || (!t && r.r !== 0)) fail(`exception ${m === NEW ? 'new' : 'old'} f${i}(${x},${t}): ${JSON.stringify(r)}`); } }
+  const c = boot(OLD, false, 1, 8, {}); for (const x of [-400000, -390000, 0, 100000]) { tried++; const r = run(c.f.f2, [x, 0]); if (r.trap) fail(`large constant (${x}): ${r.trap}`); } }
 console.log((bad ? 'FAIL' : 'ok  ') + ' every kind of access at the edges: ' + tried + ' tries, ' + kinds.length + ' kinds');
 
 // --- 2. random programs
