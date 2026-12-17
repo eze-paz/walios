@@ -1,7 +1,7 @@
 // Holds the memory of programs moved out: in its own ordinary buffers, or in a browser storage file.
 // While programs run, it also asks them every TICK ms to enter Linux (see pool.js). When none runs it sleeps without a timer;
 // the next program that starts to run rings it (Pool.ring).
-import { Pool, STATS, freer } from './pool.js';
+import { Pool, STATS, STEP, freer } from './pool.js';
 const REQ = 2, NOW = 19, QUIET = 21, BELL = 22, TICK = 10, REST = 1000, go = async ({ memory, ctl, file }) => {
   const pool = new Pool({ memory, ctl }), c = new Int32Array(ctl), PAGE = 65536, kept = new Map(); let h = null, end = 0, gaps = [];
   if (file) { const d = await navigator.storage.getDirectory(); h = await (await d.getFileHandle('penguin-swap', { create: true })).createSyncAccessHandle(); h.truncate(0); }
@@ -17,7 +17,9 @@ const REQ = 2, NOW = 19, QUIET = 21, BELL = 22, TICK = 10, REST = 1000, go = asy
       else { if (op === 2) get(kept.get(id), new Uint8Array(memory.buffer, base, len)); forget(id); }
     } catch (e) { ok = 3; console.error('[swap] ' + e.message); }
     c[STATS.usMoved] += Math.round((performance.now() - t) * 1000); Atomics.store(c, REQ, ok); Atomics.notify(c, REQ); };
-  postMessage('ready'); let still = 0, next = 0, rested = false; const give = freer(memory);
+  postMessage('ready');
+  try { const n = Math.min(c[7], 2 * STEP) - memory.grow(0); if (n > 0) memory.grow(n); } catch { /* later, when a program needs it */ }   // room for the first programs, made while Linux boots
+  let still = 0, next = 0, rested = false; const give = freer(memory);
   for (;;) { const bell = Atomics.load(c, BELL); if (Atomics.load(c, REQ) === 1) { serve(); continue; }
     const left = next - performance.now(); if (left > 0 && still < 3) { Atomics.wait(c, BELL, bell, left); continue; }
     if (still < 3) { next = performance.now() + TICK; c[NOW] = Date.now() | 0; still = pool.tickAll() ? 0 : still + 1; rested = false; continue; }

@@ -11,7 +11,10 @@ const PAGE = 65536, LOCK = 0, REQ = 2, OP = 3, RID = 4, RBASE = 5, RSIZE = 6, TO
 // per block. KEPT: pages of it stored by the swap worker (it may have grown while out). SEQ: counts releases. IN: when it came in (ms). WAIT: since when it waits for room (0: it does not)
 const USED = 0, STATE = 1, BASE = 2, SIZE = 3, LAST = 4, REFS = 5, GATE = 6, KEPT = 7, SEQ = 8, IN = 9, WAIT = 10;
 const BUSY = -1, OUT = -2;                         // STATE: n >= 0 = in memory with n holders
-const STAY = 100, STEP = 256;                      // ms a running program keeps its place at least; pages the shared memory grows by
+const STAY = 100;                                  // ms a running program keeps its place at least
+// The shared memory grows by at least this many pages: WebKit takes about 40 ms for every grow of a 4 GB shared memory, even by one page (penguin-webkit).
+export const STEP = 1024;
+export const WORDS = 12;                                  // the block's loop-check word is this far before its start, its size 4 bytes after that (fixed by to-block.js)
 export const STATS = { outs: 8, ins: 9, outPages: 10, moves: 11, peak: 12, failed: 13, waits: 14, denied: 16, usMoved: 17, asked: 24, blocks: 25, ticks: 26, slid: 27, given: 28, touched: 29 };   // touched: pages ever used and not given back, the real memory this costs
 export const ctlBytes = (B0 + STRIDE * MAXB) * 4 + 65536;
 // limit: tests use it to make the browser's memory end before `pages`
@@ -40,14 +43,14 @@ export class Pool {
   // the blocks in memory, lowest first: [first page with its header, page after its spare page, id]
   resident() { const c = this.c, r = []; for (let i = 0; i < c[HIGH]; i++) { const o = this.f(i, 0); if (c[o + USED] && c[o + BASE] > 0) r.push([c[o + BASE] - 1, c[o + BASE] + c[o + SIZE] + 1, i]); } return r.sort((a, b) => a[0] - b[0]); }
   // Makes the pages up to `end` exist. The browser may refuse: then this is all the memory there is, found out while running.
-  reach(end) { const c = this.c, have = this.memory.grow(0); if (have >= end) return true;
-    for (const to of [Math.min(end + STEP, c[TOTAL]), end]) try { if (to >= end) { this.memory.grow(to - have); return true; } } catch { /* refused */ }
+  reach(end) { const c = this.c; if (this.memory.buffer.byteLength >= end * PAGE) return true; const have = this.memory.grow(0); if (have >= end) return true;
+    for (const to of [Math.min(Math.max(end, have + STEP), c[TOTAL]), end]) try { if (to >= end) { this.memory.grow(to - have); return true; } } catch { /* refused */ }
     for (let k = STEP; k >= 1; k >>= 1) try { this.memory.grow(k); } catch { /* take what there is */ }
     const now = this.memory.grow(0); if (now >= end) return true; if (now < c[TOTAL]) c[TOTAL] = now; return false; }
   // Pages [base, base + n) become usable. Those used before are zeroed, except [a, z) counted from base: the caller overwrites these.
   claim(base, n, a = 0, z = 0) { const u8 = new Uint8Array(this.memory.buffer), d = this.dirty; if (base + n + 1 > this.c[STATS.peak]) this.c[STATS.peak] = base + n + 1;
     for (let i = base; i < base + n; i++) { if (d[i] && (i < base + a || i >= base + z)) u8.fill(0, i * PAGE, (i + 1) * PAGE); this.touch(i); } return u8; }
-  header(base, n) { const h = new Int32Array(this.memory.buffer, base * PAGE - 12, 2); h[0] = 0; h[1] = n * PAGE; this.touch(base - 1); this.touch(base + n); }
+  header(base, n) { const h = new Int32Array(this.memory.buffer, base * PAGE - WORDS, 2); h[0] = 0; h[1] = n * PAGE; this.touch(base - 1); this.touch(base + n); }
   touch(i) { if (!this.dirty[i]) { this.dirty[i] = 1; this.c[STATS.touched]++; } }
   // May this waiting block be moved out now? Not when it just came in and is in use again and again: two programs would only take turns moving.
   idle(id, seen) { const c = this.c, o = this.f(id, 0); if (Atomics.load(c, o + STATE) !== 0) return false; const t = ms(); if (!seen || t - c[o + IN] >= STAY || t - c[o + LAST] >= 20) return true;
@@ -83,7 +86,7 @@ export class Pool {
   // Asks every running program to enter Linux soon. Skipped while somebody is moving blocks. Returns how many run.
   tickAll() { const c = this.c; if (Atomics.compareExchange(c, LOCK, 0, 1) !== 0) return 1; let n = 0; try { for (let i = 0; i < c[HIGH]; i++) if (this.poke(i)) n++; } finally { this.unlock(); } c[STATS.ticks]++; return n; }
   poke(id) { const c = this.c, o = this.f(id, 0); if (!c[o + USED] || Atomics.load(c, o + STATE) <= 0) return false; if (c[o + BASE] <= 0) return true;
-    const at = c[o + BASE] * PAGE - 12; if (this.memory.buffer.byteLength < at + 12) this.memory.grow(0); Atomics.store(new Int32Array(this.memory.buffer, at, 1), 0, 1); return true; }
+    const at = c[o + BASE] * PAGE - WORDS; if (this.memory.buffer.byteLength < at + 12) this.memory.grow(0); Atomics.store(new Int32Array(this.memory.buffer, at, 1), 0, 1); return true; }
   anyRuns() { const c = this.c; for (let i = 0; i < c[HIGH]; i++) { const o = this.f(i, 0); if (c[o + USED] && Atomics.load(c, o + STATE) > 0) return true; } return false; }
   // Gives free pages back to the computer, in browsers that can (see freer).
   giveBack(give) { const c = this.c; this.locked(() => { const busy = new Uint8Array(c[STATS.peak] + 2); for (const [a, b] of this.resident()) busy.fill(1, a, b);
@@ -181,7 +184,7 @@ export class Block {
   // a .so linked into this program: same block, same limit, and the table slot of the program's loop-check function
   adopt(s) { const e = s.exports; e.__blk_G.value = this.g; e.__blk_L.value = this.l; e.__blk_T.value = this.slot; this.sides.push(s); if (e.__blk_start) e.__blk_start(); }
   // The loop checks read this word; poke() sets it, the program clears it and makes a system call. If somebody needs the block, it lets go here first.
-  ticked() { const p = this.pool, n = this.held; Atomics.store(new Int32Array(p.memory.buffer, this.base - 12, 1), 0, 0); if (n && Atomics.load(p.c, p.f(this.id, GATE))) { while (this.held > 0) this.release(); while (this.held < n) this.acquire(); } }
+  ticked() { const p = this.pool, n = this.held; Atomics.store(new Int32Array(p.memory.buffer, this.base - WORDS, 1), 0, 0); if (n && Atomics.load(p.c, p.f(this.id, GATE))) { while (this.held > 0) this.release(); while (this.held < n) this.acquire(); } }
   acquire() { this.pool.acquire(this.id, this.held > 0); this.held++; this.sync(); } release() { if (this.held > 0) { this.held--; this.pool.release(this.id); } }
   tryAcquire() { if (!this.pool.tryAcquire(this.id)) return false; this.held++; this.sync(); return true; }
   grow(n) { const r = this.pool.grow(this, n); this.sync(); return r; }

@@ -17,7 +17,7 @@ if (isMainThread) {
   const bad = (m) => { parentPort.postMessage({ fail: 'worker ' + me + ': ' + m }); }, inst = () => ({ exports: { __blk_G: { value: 0 }, __blk_L: { value: 0 } } });
   const mem = (b, page, words) => { const at = b.inst.exports.__blk_G.value + page * PAGE; if ((page + 1) * PAGE > b.inst.exports.__blk_L.value) throw new Error('worker ' + me + ': page ' + page + ' is past the limit ' + b.inst.exports.__blk_L.value / PAGE); if (raw.memory.buffer.byteLength < at + PAGE) raw.memory.grow(0); return new Int32Array(raw.memory.buffer, at, words); };
   const W = PAGE / 4, write = (b, seed, p) => { const a = mem(b, p, W); for (let k = 0; k < W; k += 64) a[k] = seed ^ p ^ k; a[W - 1] = seed ^ p; }, check = (b, seed, p) => { const a = mem(b, p, W); for (let k = 0; k < W; k += 64) if (k && a[k] !== (seed ^ p ^ k)) return false; return a[W - 1] === (seed ^ p); };
-  const zero = (b, p) => mem(b, p, W).every((x) => x === 0), look = (b) => { if (Atomics.load(new Int32Array(raw.memory.buffer, b.base - 12, 1), 0)) b.ticked(); };
+  const zero = (b, p) => mem(b, p, W).every((x) => x === 0), look = (b) => { if (Atomics.load(new Int32Array(raw.memory.buffer, b.base - P.WORDS, 1), 0)) b.ticked(); };
   const grown = (b, seed, from, n) => { for (let p = from; p < from + n; p++) { if (!zero(b, p)) { bad('new page ' + p + ' is not zero'); return; } write(b, seed, p); look(b); } };
   // one program; page 0 word 0: pages written so far (threads add to it in order)
   function run(b, seed, thread, steps) { for (let k = 0; k < steps; k++) { const have = Atomics.load(mem(b, 0, W), 0), r = rnd(10);
