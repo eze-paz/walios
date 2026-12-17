@@ -1,7 +1,13 @@
 # Files outside Linux's memory
 
 ## Short answer
-@@SHORT@@
+Files outside memory work, with Linux's own caching, and behave like files on real Linux: pjdfstest passes 8,750 of 8,798 checks on browser storage.
+20 fail, all calls with a NULL name (address 0 is ordinary memory in wasm); files in memory and on real ext4 fail the same ones. 28 are marked unclear by the test itself.
+
+- **For Linux's own files use the ext4 disk** (`disk`): one browser file that holds a disk. It writes 5,000 small files in 52 ms (memory: 43 ms, walios's browser storage: 3,856 ms).
+- **For files the page must see use the folder** (`opfs`): 1,359 ms for the same, the rest of the browser's work follows in the background.
+- **Packages need not be in memory**: Linux starts with 73 MB in use instead of 354 MB, and numpy imports equally fast.
+- **Not proven: WebKit with real browser storage.** The test WebKit on this PC has none, and the Mac's needs somebody logged in at its screen.
 
 ## What there is
 Four kinds of storage. Each is a virtio device in its own worker, so the page never waits for a file.
@@ -46,7 +52,69 @@ A file is stored whole, when it is closed or synced, and `close()` reports a fai
     node t-fs-model.mjs [rounds] [seed] # opfs without a browser: random operations, the tab "dies", what was synced must be there. MOVES=1: a browser that moves folders itself
     sh fs-bench.sh <browser>; sh fs-bench-walios.sh; sh fs-start.sh <browser> <memory|packages>
 
-@@RESULTS@@
+## Results (17 December 2026)
+Mac mini (M6), Chromium 159 and Firefox, shared 4 GB memory, a browser profile on disk (a private window keeps its storage in memory and is faster). `TIMING=1`, one run each, the best of 2 or 3 where a line repeats.
+
+Speed in Chromium (`fs-bench.sh`, `fs-bench-walios.sh`), ms unless noted:
+
+| | memory | ext4 disk | folder (`opfs`) | walios memory | walios `/root` |
+|---|---|---|---|---|---|
+| open + read + close, again and again | 3.4 us | 2.7 us | 3.1 us | 3.4 us | 11.1 us |
+| write 100 MB and fsync | 4 | 34 | 368 | 13 | 19 |
+| read 100 MB | 3 | 3 | 9 | 4 | 14 |
+| read 100 MB, nothing cached | 3 | 7 | 37 | 2 | 14 |
+| write 5,000 small files | 43 | 52 | 1,359 | 25 | 3,856 |
+| `sync` after that | 0 | 58 | 9 | 0 | 0 |
+| list 5,000 names | 4 | 5 | 94 | 2 | 92 |
+| the same with attributes | 17 | 17 | 18 | 11 | 16 |
+| read 5,000 small files | 18 | 16 | 18 | 16 | 1,277 |
+| read them, nothing cached | 18 | 221 | 1,249 | 14 | 1,406 |
+| rename their folder, twice | 0 | 0 | 2 | 2 | 2,571 |
+| after a page reload: list 5,000 names | - | 8 | 87 | not run | not run |
+| after a page reload: read 5,000 small files | - | 222 | 780 | not run | not run |
+| after a page reload: read 100 MB | - | 18 | 20 | not run | not run |
+
+walios has no way to empty its cache, so its two "nothing cached" lines are ordinary second reads. Its `fsync` may promise less.
+Firefox, folder: write 100 MB 328, read it 10, write 5,000 small files 2,433, read them 45, nothing cached 5,793 (probably because the browser was still writing them), after a reload 694.
+Firefox, disk: 79, 3, 101, 25, 413, after a reload 402.
+
+Python and numpy, in the initramfs as until now or as packages on demand (`fs-start.sh`, Chromium):
+
+| | all in memory | packages on demand |
+|---|---|---|
+| memory Linux uses when it is up | 354 MB | 73 MB |
+| after `import numpy` | 354 MB | 107 MB, of which Linux can drop 30 |
+| `import numpy`, first time after a start | 245 ms | 105 ms |
+| again | 235 ms | 71 ms |
+| again, both without Python's compiled files | 416 ms | 418 ms |
+| page open to numpy imported, later starts | 621 ms | 464 ms |
+
+The in-memory image leaves out the compiled `.pyc` files to be smaller; that is the only reason why packages are faster above. In Chromium the very first start, with
+download (from the same machine) and unpacking of three packages, took 2.7 s from opening the page to numpy imported. walios: `import numpy` 38 ms.
+
+Checks:
+
+| | Chromium 159 | Firefox | WebKit 26.5 (this PC) |
+|---|---|---|---|
+| browser storage, before and after a reload | 23 and 27 of 27 | 23 and 27 of 27 | no such storage in this WebKit; @@WK@@ |
+| packages with a writable ext4 layer, two starts | all | all | @@PKGWK@@ |
+| other storage, slow and failing | 20 of 20 | 20 of 20 | 20 of 20 |
+| pjdfstest on browser storage | 8,750 of 8,798 | 8,750 of 8,798 | not run |
+| pjdfstest on memory / ext4 disk | 8,749 of 8,798 / 8,779 of 8,827 | not run | not run |
+| full check of `CLAUDE.md` | passes | passes | @@FULLWK@@ |
+
+Without shared memory (no `BLOCKS`): browser storage in Chromium and Firefox, packages and other storage in Chromium: all pass. The rest is not run.
+`t-fs-model.mjs` (random operations, the tab dies, the folder is opened again): more than 30 runs with 2,000 to 6,000 operations each since the last fix of a fault, 0 failures.
+For pjdfstest, `mknod` in my local `host/` had a fix that is not in this branch: it is on penguin-packages' branch (eabd928). Without it about 2,800 checks fail for that reason alone.
+In this test the shell's `expect` is replaced by a version with fewer processes.
+
+## Found on the way, not mine
+- With shared memory, Python with 8 threads that start and end repeatedly hangs, with files only in memory (3 of 3 runs; without shared memory 0 of 2). Reported to penguin-memory; `hang-python-threads.md` in the shared notes.
+- On the busy PC busybox said once "can't fork: Not supported" with four shells at work.
+
+## What could be better
+- A request goes from Linux through the page's main thread to the worker and back. Letting the worker talk to Linux directly would save time on every small uncached file, for all devices. That is a change in the host package.
+- In browser storage each new small file costs the browser an own file. There is no way round that while the page is to see it.
 
 ## Limits
 Browser storage
