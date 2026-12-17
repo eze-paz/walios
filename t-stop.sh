@@ -2,7 +2,11 @@
 L='while True: pass'
 dead() { for j in 1 2 3 4 5 6; do [ -d /proc/$1 ] && ! grep -q "^State:.Z" /proc/$1/status && sleep .5; done; if [ -d /proc/$1 ] && ! grep -q '^State:.Z' /proc/$1/status; then echo "FAIL $2: $(grep State /proc/$1/status)"; kill -9 $1; else echo "ok   $2"; fi; }
 python3 -c "$L" & p=$!; sleep 2; kill $p; sleep 1; dead $p 'kill'
-python3 -c "$L" 2>/tmp/e & p=$!; sleep 2; kill -INT $p; sleep 1; dead $p 'kill -INT'
+# a shell without job control starts `&` programs with SIGINT ignored, so this one asks for the default action
+python3 -c "
+import signal
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+$L" 2>/tmp/e & p=$!; sleep 2; kill -INT $p; sleep 1; dead $p 'kill -INT'
 python3 -c "
 import signal
 signal.signal(signal.SIGINT, signal.default_int_handler)
