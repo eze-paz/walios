@@ -88,11 +88,12 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = 
   // the operand stack: base, constant, where the value's code ends in B, the local it was read from (-2: a constant, -1: neither).
   // sn: not 0 if the code is "something, then plus this constant"; sq: where that something ends
   let sb = new Int32Array(1024), sc = new Int32Array(1024), se = new Int32Array(1024), sx = new Int32Array(1024), sn = new Float64Array(1024), sq = new Int32Array(1024), sp = 0;
+  const MADE = 65536, made = new Int32Array(MADE * 7); let madeOf = 0;   // a table of calculations: in which try of which function, the calculation, its base
   const one = (i, tries) => { let again = false; const sites0 = sites, checks0 = checks, nloops0 = nloops;
     const code = codeAt[i], end = codeEnd[i], nl = locN[i], list = loopOf[i], w0 = w, ty = types[ft[nif + i]], code0 = w0 + 40; if (B.length < code0 + (end - code) * 8 + 4096) { const b = new Uint8Array(B.length * 2 + (end - code) * 8); b.set(B.subarray(0, w0)); B = b; } w = code0; from = p = code;
     // new locals, in this order, the unused end left out: block start, address, loop counter, length, two values of each type
     const LG = nl, T = nl + 1, C = nl + 2, N = nl + 3, VT = { 0x7f: nl + 4, 0x7e: nl + 6, 0x7c: nl + 8, 0x7d: nl + 10, 0x7b: nl + 12 }; let last = nl - 1; const use = (x) => { if (x > last) last = x; return x; };
-    const lb = new Int32Array(nl), lc = new Int32Array(nl), stamp = new Int32Array(nl), fv = new Map(), made = new Map(), marks = []; let round = 0, nlist = 0, nif_ = if0[i], wrapAt = -1;
+    const lb = new Int32Array(nl), lc = new Int32Array(nl), stamp = new Int32Array(nl), fv = new Map(), marks = []; let round = 0, nlist = 0, nmade = 0; madeOf++; let nif_ = if0[i], wrapAt = -1;
     nv = 0; sp = 0; fk[0] = facts ? 1 : 0; flo[0] = 0; fhi[0] = MINB - 1; top[0] = 0; for (let j = 0; j < ty[0].length; j++) lb[j] = fresh();
     // tr: how to undo facts and assignments when control comes from an earlier state; asg: every assigned local in code order.
     // gOK: the local LG holds __blk_G, gAt: since where in B. barrier: a call that may move the block, or a branch; code before it must not be added to.
@@ -124,7 +125,9 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = 
     const stop = () => { dead = true; sp = fr[fr.length - 1].h; };
     const most = (v, c) => { if (v === 0) return c >>> 0; const m = top[v]; return m < BIG && c >= 0 && m + c < BIG ? m + c : BIG; }, maxOf = (j) => most(sb[j], sc[j]);
     // the same calculation with the same values gives the same base again; its fact follows from the facts of what it was made of
-    const calc = (op, v, c, w, d, m) => { const key = op + ',' + v + ',' + c + ',' + w + ',' + d; let x = made.get(key); if (x === undefined) made.set(key, x = fresh(m)); return x; };
+    const calc = (op, v, c, w, d, m) => { let h = Math.imul(Math.imul(Math.imul(Math.imul(v ^ op << 24, 0x9e3779b1) ^ c, 0x85ebca6b) ^ w, 0xc2b2ae35) ^ d, 0x27d4eb2f); h = (h ^ h >>> 15) & MADE - 1;
+      for (;; h = h + 1 & MADE - 1) { const k = h * 7; if (made[k] !== madeOf) { const x = fresh(m); if (nmade++ < MADE / 2) { made[k] = madeOf; made[k + 1] = op; made[k + 2] = v; made[k + 3] = c; made[k + 4] = w; made[k + 5] = d; made[k + 6] = x; } return x; }
+        if (made[k + 2] === v && made[k + 3] === c && made[k + 4] === w && made[k + 5] === d && made[k + 1] === op) return made[k + 6]; } };
     const derive = (x, lo, hi) => { if (facts && !fk[x] && lo < SPARE && hi > -SPARE) { tr.push(2, x, 0, 0, 0); fk[x] = 1; flo[x] = lo; fhi[x] = Math.min(hi, HI); } return x; };
     const get = (x) => { B[w++] = 0x20; pU(x); }, set = (x) => { B[w++] = 0x21; pU(use(x)); }, tee = (x) => { B[w++] = 0x22; pU(use(x)); };
     const pushG = () => { if (gOK) get(LG); else { put(gg); if (keepG) { tee(LG); gOK = true; gAt = w; } } }, loadG = () => { if (keepG) { put(gg); set(LG); gOK = true; gAt = w; } };
