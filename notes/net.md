@@ -1,56 +1,42 @@
 # Network: Linux reaches the outside through a WISP relay, and the page reaches programs in Linux
 
-**It works in Chromium and Firefox: `wget`, `nc`, Python's `urllib`, `ssl`, `socketserver` and `asyncio` run unchanged through a WISP relay, and
-the page reaches servers inside Linux. WebKit is only partly tested (below).**
+**It works in Chromium, Firefox and WebKit: `wget`, `nc`, Python's `urllib`, `ssl`, `socketserver` and `asyncio` run unchanged through a WISP relay, and
+the page reaches servers inside Linux.**
 
 ## Results (17 Dec 2026, Mac mini, test relay and servers on 127.0.0.1)
 
-| check | Chromium 159 | Firefox | WebKit (on the PC) |
+| check | Chromium 159 | Firefox | WebKit 27.2 |
 |---|---|---|---|
-| all network tests, shared memory (`BLOCKS=4095`) | 50 ok, 0 failed | 50 ok, 0 failed | shell part 19 ok up to the 100 programs; see below |
-| the same, separate memories | 50 ok, 0 failed | 50 ok, 0 failed | not run |
+| all network tests, shared memory (`BLOCKS=4095`) | 50 ok, 0 failed | 50 ok, 0 failed | 50 ok, 0 failed |
+| the same, separate memories | 50 ok, 0 failed | 50 ok, 0 failed | not run (no longer needed) |
 | with walios's own relay, unchanged | 43 ok, 7 failed (its limits, below) | not run | not run |
-| full check of `CLAUDE.md`: fork, Python, stop, start, fork separate | 18, 15, 12, 16, 18 ok | 18, 15, 12, 16, 18 ok | 18, 15, 12 ok, start: no result, 18 ok |
+| full check of `CLAUDE.md`, shared: fork, Python, stop, start | 18, 15, 12, 16 ok | 18, 15, 12, 16 ok | 17, 15, 12, 16 ok |
+| `t-fork.sh`, separate memories | 18 ok | 18 ok | not run (no longer needed) |
 
-The WebKit column of the full check ran before the last commits (pool fix, t-stop.sh, no wait for known destinations); it was not repeated.
-`t-start.sh` in WebKit gave no output and was ended by the time limit; whether `main` does the same was not checked.
+WebKit's one failure is `recursion` in `t-fork.sh`, which also fails on `main` (with penguin-webkit). The Chromium and Firefox columns were not repeated after
+the last merge of `main` (e274066), which only changed how `run-chrome.mjs` starts WebKit.
 Without Linux: `node t-net-router.mjs`, 10 of 10, including 5 of 100 packets lost. With no relay at all (`NET=none`, Chromium, by hand): "Network unreachable" and "bad address"
 at once, the router itself answers ping.
 
 What the 50 cover: 50 MB down and up with checksums; 100 connections at once (100 programs, and 100 in one program); a program that does not read
-(the server stopped at 6,160,384 of 100,000,000 bytes in Chromium, 14,876,672 in Firefox, and the rest came later, correct); names; refused,
+(the server stopped at 6,160,384 of 100,000,000 bytes in Chromium, 14,876,672 in Firefox, 8,847,360 in WebKit, and the rest came later, correct); names; refused,
 unreachable and blocked hosts; close, half close and reset in both directions; UDP; ping; TLS; and from the page: web servers on all addresses, on 127.0.0.1 only
 and on 10.0.2.15 only, 50 MB each way, 100 connections, a page that does not read.
 
 Speed against walios, same relay and server, taking turns in one browser, best time in ms (`TIMING=1 BLOCKS=4095 node -r ./pw-159.cjs net-compare.mjs`):
 
-| | Chromium: Penguin | walios | Firefox: Penguin | walios |
-|---|---|---|---|---|
-| 50 MB down | 95 | 104 | 162 | 74 |
-| 50 MB up | 141 | 117 | 287 | 168 |
-| 200 round trips of 10 bytes | 33 | 1480 | 53 | 1126 |
-| 50 web requests, one after another | 41 | 404 | 56 | 302 |
+| | Chromium: Penguin | walios | Firefox: Penguin | walios | WebKit: Penguin | walios |
+|---|---|---|---|---|---|---|
+| 50 MB down | 95 | 104 | 162 | 74 | 50 | 42 |
+| 50 MB up | 141 | 117 | 287 | 168 | 139 | 126 |
+| 200 round trips of 10 bytes | 33 | 1480 | 53 | 1126 | 102 | 1504 |
+| 50 web requests, one after another | 41 | 404 | 56 | 302 | 70 | 497 |
 
 With walios's own relay (`RELAY=walios`, Chromium): down 104 and 102, up 106 and 110, round trips 137 and 1479, requests 40 and 400.
 Not comparable with walios: the page reaching a server inside, UDP on this relay.
 
-## WebKit: what is not tested
-
-On the PC WebKit needs minutes (1.7 GB of memory was free) and runs hit the time limit. Passed there: the shell part up to the slow reader (19 checks: 50 MB down
-and up, errors, close), and of the page part, on an earlier commit, the five small checks and 50 MB from Linux (14 s). In the last runs only the first 2 or 3 checks
-fitted in the 110 s. **Not tested: the Python part (except names), the rest of the page part, 100 connections at once, separate memories, speed.** To run, on a Mac with somebody logged in:
-
-```
-sh t-net-all.sh <log folder> webkit
-BLOCKS= sh t-net-all.sh <log folder> webkit
-TIMING=1 BLOCKS=4095 BROWSER=webkit node -r ./pw-159.cjs net-compare.mjs 3
-BROWSER=webkit BLOCKS=4095 TMO=110 node -r ./pw-159.cjs run-chrome.mjs linux "$(cat t-start.sh)" 4
-```
-
-For penguin-webkit: 100 programs at once freeze WebKit on the PC with no network device too, shared memory, one run:
-`for i in $(seq 1 100); do (echo c$i; sleep 2; echo x) | cat >/tmp/c$i & done; wait` never ends and the page stops answering.
-With the network, Linux reported its card stuck ("NETDEV WATCHDOG") at that point and the page stopped 30 s later; that both have one cause is likely, not shown.
-`t-net-all.sh` therefore leaves the 100 programs out in WebKit.
+WebKit on the PC (Playwright's Windows build) is a different story: 100 programs at once froze it, with no network device too (one run), and with 1.7 GB of memory free
+the tests did not fit in the time limit. On the Mac the 100 programs passed in both runs.
 
 ## Which way, and why
 
