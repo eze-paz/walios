@@ -1,0 +1,93 @@
+# Shared memory: limits for threads, crowded memory, giving memory back, the tick (penguin-memory, 2026-12-17)
+
+Files: `pool.js` (rewritten), `swap-worker.js`, `patch-blocks.mjs`. Changed in others' files: `patch-fast.mjs` (3 lines, see the end), `queue.mjs` (1 line).
+
+| point | result |
+|---|---|
+| 1. threads without protection | solved, `t-limit.sh` |
+| 2. crowded memory | solved, `t-pool.mjs`, `t-crowd.sh`, `t-busy.sh` |
+| 3. giving memory back | not possible in today's browsers; the highest page used is kept low instead, `t-realmem.mjs` |
+| 4. the 10 ms tick | stops when nothing runs, `t-idle.sh` |
+
+## One mechanism for points 1 and 2: the gate
+
+Every block has a GATE word. Whoever needs a block that somebody holds closes its gate and sets the block's loop-check word. Each
+thread that runs lets the block go at its next loop check (`Block.ticked`) and waits at the gate; a thread in a system call has let go already.
+When nobody holds the block it can be resized, moved or sent out, then the gate opens. Each thread comes through `Block.acquire` and gets the
+new place and the new limit before it runs on.
+
+1. **Threads.** A block with threads grows only this way, so no thread runs with an old limit and every program has a limit check now.
+   No room is reserved in advance and there is no size to agree on. When only one thread runs (Python: the others wait for its lock) there is
+   nobody to wait for and no gate is needed.
+   A thread that hits the limit now ends its whole program with signal 11. Before, only that thread ended and the rest of the program hung.
+   On the old build `t-limit.sh` ends in a kernel panic: the wild write reached `init`.
+2. **Crowded memory.** A program that waits for room first looks for a free place, then for waiting blocks that can be moved together, then for
+   waiting blocks to send out. If running programs are in the way, the one that has waited longest closes the gates of those that had at least
+   100 ms, sends them out and takes their place. So programs that do not fit together take turns, and "no room to bring a program back" is gone:
+   a program waits for its turn instead. I did not see that error on the old build either; it passed `t-crowd.sh` and `t-busy.sh` too, with more moving.
+   - ENOMEM: when the request is larger than the whole shared memory, or the swap worker cannot store more. A start or fork fails with -12.
+   - The browser may refuse to enlarge the memory. Before, that was an uncaught error. Now the size reached is taken as the size of the shared memory
+     and programs take turns in it. Tested with a memory that ends at 100 MB while 400 MB were configured (`t-pool.mjs 400 12 6 100`).
+   - Two bugs found: a page that had been a block's header or spare page could be handed out as new memory without being zeroed;
+     the swap file never joined its free parts. When the file is full, programs are now kept in ordinary buffers.
+
+Rules against deadlocks are at the top of `pool.js`. The lock is never held while waiting for a program. Who waits holds no block; the one
+exception is a fork, which holds the parent: it never waits, and its copy starts moved out if there is no room.
+
+## Giving memory back
+
+`TIMING=1 node -r ./pw-159.cjs t-realmem.mjs 600` fills 60 blocks of 10 MB, drops them, fills them again. Memory of the browser's processes as the Mac counts it
+("footprint"), in MB:
+
+| | Chromium | Firefox |
+|---|---:|---:|
+| 4 GB reserved, nothing used | 53 | 366 |
+| 60 programs of 10 MB | 657 | 969 |
+| all ended | 657 | 956 |
+| the same again | 657 | 961 |
+| ended, filled with zeros, 5 s later | 664 | 965 |
+| the whole shared memory thrown away | 53 | 353 |
+
+WebKit: WKREAL
+
+- Reserving 4 GB costs nothing. A page costs real memory from its first use until the whole memory is thrown away. Zeroing does not help.
+- No engine has `memory.discard`. The swap worker looks for it and, if it exists, gives free pages back after 1 s of rest. That path has never run: untested.
+- What does give it back is dropping the whole memory. A fresh memory for new programs, with the old one dropped when its last program ends, would work
+  in principle. Not built: idle workers and their ready program instances keep the old one alive, and WebKit does badly with several memories.
+- Kept low instead: pages used before are reused first, lowest first; a small waiting neighbour steps aside when a block grows, rather than the big block
+  moving to new pages; waiting blocks are moved together if that is cheap. `touched` in the counters is the number of pages ever used, the most this can cost.
+
+| highest page (64 KB each), Chromium, 4 GB, one run each | before | now |
+|---|---:|---:|
+| `t-fork.sh` | 1,888 | 1,591 |
+| `t-mods.py` | 3,161 | 3,023 |
+| `t-crowd.sh`, 20 programs | 48,203 | 50,230 |
+
+`t-crowd.sh` asks for 2,000 MB at once in some programs, which decides its number. `t-start.sh` varies from run to run (2,487 and 4,626 now, 5,623 before).
+
+## The tick
+
+When no program has run for three ticks, the swap worker sleeps without a timer. A program that starts to run looks at one word (QUIET) and wakes it.
+`t-idle.sh`, 11.7 s with about 10 s of waiting: 109 ticks with one virtual CPU, 106 with four. Before it was one every 10 ms. Timers and `kill` work after the rest.
+
+## Speed
+
+Chromium on the Mac, three rounds taking turns, best of each:
+
+SPEEDTABLE
+
+## Checks
+
+CHECKTABLE
+
+## Not done
+
+- JavaScript parts of a system call (ctypes calls, `dlopen`) use addresses the program gives without the limit check, so a bad pointer handed to them can still reach a neighbour.
+- A C function that calls only itself, or converting a large `.so` at load time, does not look at the loop check; a thread that wants to grow waits for it, after 20 s it gets ENOMEM.
+- How much real memory a browser allows cannot be asked. If it ends the page instead of refusing to grow (phones), nothing here can notice in time.
+- If the swap file cannot be read back, that program is lost.
+
+## Changes in patch-fast.mjs (penguin-webkit's file)
+
+`take_spare` takes the ready block only if it can have it at once (`tryAcquire`), and a fork whose ready block cannot grow next to the parent gives it up and
+makes an ordinary copy. Both avoid waiting for one block while holding another.
