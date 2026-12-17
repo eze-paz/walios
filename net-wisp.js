@@ -2,7 +2,8 @@
 //   1 CONNECT  2 DATA  3 CONTINUE (how many DATA packets the relay takes)  4 CLOSE  5 INFO; walios's additions: f1/f2 ping, f6 resolve, fa pause/resume.
 // WISP cannot say "connected" nor "I have sent everything, now you". A relay that can says so in an INFO packet, in the format of WISP 2,
 // right before its first CONTINUE (walios and other WISP 1 clients skip it): feature 05 = a CONTINUE for the stream once it is connected,
-// fb = packet fb, either way, ends one direction (we answer with an INFO naming fb; to a client that does not, the relay must send CLOSE). With any other relay a connection counts as made after `grace` ms without a CLOSE,
+// fb = packet fb, either way, ends one direction (we answer with an INFO naming fb; to a client that does not, the relay must send CLOSE). With any other relay a connection counts as made after `grace` ms without a CLOSE
+// (at once where an earlier one got data within the last `trust` ms),
 // and one that Linux has finished sending on is closed once nothing has come back for `linger` ms.
 const T = { CONNECT: 1, DATA: 2, CONTINUE: 3, CLOSE: 4, INFO: 5, PING: 0xf1, PONG: 0xf2, RESOLVE: 0xf6, PAUSE: 0xfa, FIN: 0xfb };
 const PIECE = 16384, BUFFERED = 1 << 20;       // Chromium cuts bigger WebSocket messages up, which some relays misread; bytes kept in the WebSocket
@@ -10,7 +11,8 @@ const enc = new TextEncoder(), none = new Uint8Array(0);
 const why = (r) => (r === 0x42 || r === 0x43 || r === 0x4a ? 'host' : r === 0x48 || r === 0x49 ? 'blocked' : 'refused');
 
 export class Wisp {
-  constructor({ relay, grace = 100, linger = 5000, perSocket = 30, openTimeout = 10000 }) { Object.assign(this, { relay, grace, linger, perSocket, openTimeout }); this.links = new Set(); this.noUdp = false; this.failedAt = -1e9; this.resolves = null; }
+  constructor({ relay, grace = 100, trust = 300e3, linger = 5000, perSocket = 30, openTimeout = 10000 }) { Object.assign(this, { relay, grace, trust, linger, perSocket, openTimeout }); this.links = new Set(); this.noUdp = false; this.failedAt = -1e9; this.resolves = null; this.good = new Map(); }
+  works(to) { this.good.delete(to); this.good.set(to, Date.now()); if (this.good.size > 1000) this.good.delete(this.good.keys().next().value); }
   close() { for (const l of this.links) l.ws?.close(); }
   // Relays allow a limited number of streams per WebSocket (walios's: 32), so more connections open more WebSockets.
   link() { for (const l of this.links) if (l.streams.size < this.perSocket) return l; const l = new Link(this); this.links.add(l); return l; }
@@ -58,9 +60,9 @@ class Link {
 
 class Stream {
   constructor(link, proto, host, port, h) {
-    Object.assign(this, { link, h, udp: proto === 'udp' }); this.q = []; this.off = 0; this.queued = 0; this.isOpen = false; this.closed = false; this.ending = false; this.finSent = false; this.heard = false; this.timer = null; this.id = link.nextId++; link.streams.set(this.id, this); clearTimeout(link.idle);
+    Object.assign(this, { link, h, udp: proto === 'udp', to: host + ':' + port }); this.q = []; this.off = 0; this.queued = 0; this.isOpen = false; this.closed = false; this.ending = false; this.finSent = false; this.heard = false; this.timer = null; this.id = link.nextId++; link.streams.set(this.id, this); clearTimeout(link.idle);
     const b = enc.encode(host), p = new Uint8Array(3 + b.length); p[0] = this.udp ? 2 : 1; p[1] = port; p[2] = port >> 8; p.set(b, 3);
-    link.whenUp((ok) => { if (!ok || this.closed) return; this.credit = this.udp ? Infinity : link.credit; link.send(T.CONNECT, this.id, p); if (this.udp) this.opened(); else if (!link.confirms) this.timer = setTimeout(() => this.opened(), link.w.grace); });
+    link.whenUp((ok) => { if (!ok || this.closed) return; this.credit = this.udp ? Infinity : link.credit; link.send(T.CONNECT, this.id, p); if (this.udp) this.opened(); else if (!link.confirms) { const g = link.w.good.get(this.to); if (g > Date.now() - link.w.trust) queueMicrotask(() => this.opened()); else this.timer = setTimeout(() => this.opened(), link.w.grace); } });
   }
   opened() { if (this.isOpen || this.closed) return; this.isOpen = true; clearTimeout(this.timer); this.h.open(); this.link.kick(this); }
   write(b) { if (this.closed) return; this.q.push(b); this.queued += b.length; this.link.kick(this); }
@@ -79,10 +81,10 @@ class Stream {
   done() { this.shut(2); }
   pause() { if (!this.closed) this.link.send(T.PAUSE, this.id, Uint8Array.of(1)); }
   resume() { if (!this.closed) this.link.send(T.PAUSE, this.id, Uint8Array.of(0)); }
-  gotData(b) { this.opened(); this.heard = true; if (this.finSent && !this.link.fins && !this.udp) this.wait(); this.h.data(b); }
+  gotData(b) { this.opened(); if (!this.heard) { this.heard = true; if (!this.udp) this.link.w.works(this.to); } if (this.finSent && !this.link.fins && !this.udp) this.wait(); this.h.data(b); }
   gotFin() { this.opened(); this.h.end(); }
   gotClose(r) {
-    if (this.closed) return; const open = this.isOpen; this.closed = true; clearTimeout(this.timer); this.q = []; this.queued = 0; this.link.remove(this);
+    if (this.closed) return; const open = this.isOpen; this.closed = true; clearTimeout(this.timer); this.q = []; this.queued = 0; this.link.remove(this); if (!this.heard && r !== 2) this.link.w.good.delete(this.to);
     if (this.udp) { if (r === 0x41 && !this.heard) this.link.w.noUdp = true; this.h[r === 2 ? 'end' : 'refuse'](why(r)); }
     else if (!open) this.h.refuse(why(r)); else if (r === 2 || r === 1) this.h.end(); else this.h.reset();
   }
