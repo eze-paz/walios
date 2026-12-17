@@ -1,6 +1,6 @@
 // Adds the shared memory (pool.js) to host/: used only when the page passes bootMachine({ pool }) and the program was converted by to-block.mjs.
 import fs from 'node:fs';
-for (const f of ['pool.js', 'swap-worker.js']) fs.copyFileSync(f, 'host/dist/' + f);
+for (const f of ['pool.js', 'swap-worker.js', 'to-block.js']) fs.copyFileSync(f, 'host/dist/' + f);
 let s; const sub = (a, b, n = 1) => { if (s.split(a).length !== n + 1) throw new Error('anchor (' + (s.split(a).length - 1) + '): ' + a); s = s.split(a).join(b); };
 s = fs.readFileSync('host/dist/index.js', 'utf8');
 sub('                vmlinux,\n                memory: wasm_memory,\n                user,', '                vmlinux,\n                pool: options.pool,\n                memory: wasm_memory,\n                user,');
@@ -21,7 +21,8 @@ sub('next = {\n                        module: image.module,', 'next = blockMemo
 sub('                // Drop the parent\'s memory; its own worker keeps it alive.\n', '                leave(); myBlock = pending_context.blk || null;\n');
 sub('            return {\n                module: exec.module,', '            return blockMemory(exec) || {\n                module: exec.module,');
 sub('    user.memory.grow(0);\n    if (!copy)\n        return user;', `    if (user.block !== undefined) {
-        const blk = new Block(pool, user.block, user.maximum_pages), make = (b) => ({ module: user.module, memory: pool.memory, maximum_pages: user.maximum_pages, blk: b });
+        const blk = new Block(pool, user.block, user.maximum_pages), make = (b) => ({ module: user.module, dl: user.dl, memory: pool.memory, maximum_pages: user.maximum_pages, blk: b });
+        if (user.dl && copy) user.dl.fork = true;
         blk.acquire(); if (!copy) return make(blk);
         const id = pool.alloc(blk.size / 65536, user.block); blk.release(); if (id < 0) return undefined;
         const mine = new Block(pool, id, user.maximum_pages); if (pool.allocOut) mine.acquire(); else mine.held = 1; return make(mine);
@@ -41,7 +42,7 @@ sub('    let instance;\n    try {\n        instance = new WebAssembly.Instance(v
 sub('if (created.exports.__blk_start) created.exports.__blk_start();', 'if (created.exports.__blk_start) created.exports.__blk_start();');
 sub('                    vmlinux,\n                    memory,\n                    user: context,', '                    vmlinux,\n                    pool: poolRaw,\n                    memory,\n                    user: context,');
 sub('                const direct = new MessageChannel();', '                if (context?.block !== undefined && user_memory === UserMemory.Share) pool.ref(context.block);\n                const direct = new MessageChannel();');
-sub('                return user.context;\n', '                const c = user.context; if (!c) return c; const dl = user.dlState(false);\n                return c.blk ? { module: c.module, maximum_pages: c.maximum_pages, block: c.blk.id } : { module: c.module, memory: c.memory, maximum_pages: c.maximum_pages, dl };\n');
+sub('                return user.context;\n', '                const c = user.context; if (!c) return c; const dl = user.dlState(false);\n                return c.blk ? { module: c.module, maximum_pages: c.maximum_pages, block: c.blk.id, dl } : { module: c.module, memory: c.memory, maximum_pages: c.maximum_pages, dl };\n');
 sub('            worker_exit() {\n', '            worker_exit() {\n                leave();\n');
 if (process.env.MAXMB) sub('if (maximum < minimum)', 'maximum = Math.min(maximum, ' + process.env.MAXMB * 16 + ');\n                if (maximum < minimum)');   // each program reserves at most this
 fs.writeFileSync('host/dist/worker.js', s);
