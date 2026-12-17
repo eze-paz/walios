@@ -39,7 +39,7 @@ fs.writeFileSync('host/dist/worker.js', s); console.log('host/ ready');
 
 { // ctypes (libffi): walios's own host functions, taken from its source as they are
   const w = fs.readFileSync(WALIOS + '/kernel/wali-proc-worker.js', 'utf8'), i = w.indexOf('function waliFfiImports('), j = w.indexOf('\n}', i);
-  if (i < 0 || j < 0) throw new Error('waliFfiImports not found'); fs.writeFileSync('host/dist/wali-ffi.js', 'export ' + w.slice(i, j + 2) + '\n'); }
+  if (i < 0 || j < 0) throw new Error('waliFfiImports not found'); fs.writeFileSync('host/dist/wali-ffi.js', 'export ' + w.slice(i, j + 2).replaceAll('.memory.buffer)', '.memory.buffer, exp().__at || 0)') + '\n'); }
 
 await import('./patch-blocks.mjs');
 await import('./patch-fast.mjs');

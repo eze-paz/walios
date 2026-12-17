@@ -32,6 +32,9 @@ export class Pool {
     for (let i = base; i < base + n; i++) { if (this.dirty[i] && (!keep || i < base + from)) u8.fill(0, i * PAGE, (i + 1) * PAGE); this.dirty[i] = 1; }
     if (end > this.c[STATS.peak]) this.c[STATS.peak] = end; return u8; }
   header(base, n) { new Int32Array(this.memory.buffer, base * PAGE - 8, 1)[0] = n * PAGE; }
+  // Asks every running program to enter Linux soon. Skipped while somebody is moving blocks.
+  tickAll() { const c = this.c; if (Atomics.compareExchange(c, LOCK, 0, 1) !== 0) return; try { let m = null; for (let i = 0; i < MAXB; i++) { const o = this.f(i, 0); if (!c[o + USED] || Atomics.load(c, o + STATE) <= 0 || c[o + BASE] <= 0) continue;
+    const at = c[o + BASE] * PAGE - 12; m ||= this.memory.buffer; if (m.byteLength < at + 12) { this.memory.grow(0); m = this.memory.buffer; } Atomics.store(new Int32Array(m, at, 1), 0, 1); } } finally { this.unlock(); } }
   // Runs `get` under the lock until it finds room, giving running programs a moment to start waiting.
   retry(get, ms) { const until = performance.now() + ms; for (;;) { this.lock(); let r; try { r = get(); } finally { this.unlock(); } if (r > 0 || performance.now() > until) return r; Atomics.add(this.c, STATS.waits, 1); Atomics.wait(this.c, GEN, Atomics.load(this.c, GEN), 5); } }
   alloc(n, copyFrom, from = 0) { // new block, held once by the caller; -1 when nothing fits. from: pages at the start of copyFrom that need no copy (dead stack)
@@ -71,10 +74,14 @@ export class Pool {
 }
 // One worker's use of one block.
 export class Block {
-  constructor(pool, id, max) { this.pool = pool; this.id = id; this.max = max; this.held = 0; this.inst = null; this.g = this.l = -1; }
+  constructor(pool, id, max) { this.pool = pool; this.id = id; this.max = max; this.held = 0; this.inst = null; this.sides = []; this.g = this.l = -1; }
   get base() { return this.pool.c[this.pool.f(this.id, BASE)] * PAGE; } get size() { return this.pool.c[this.pool.f(this.id, SIZE)] * PAGE; }
   // With threads there is no limit check: another thread may have grown the block since this one last looked.
-  sync() { const i = this.inst; if (!i) return; const b = this.base, l = this.pool.c[this.pool.f(this.id, REFS)] > 1 ? 0xffffffff : this.size; if (b !== this.g) i.exports.__blk_G.value = this.g = b; if (l !== this.l) i.exports.__blk_L.value = this.l = l; }
+  sync() { const i = this.inst; if (!i) return; const b = this.base, l = this.pool.c[this.pool.f(this.id, REFS)] > 1 ? 0xffffffff : this.size; if (b !== this.g) { i.exports.__blk_G.value = this.g = b; for (const s of this.sides) s.exports.__blk_G.value = b; } if (l !== this.l) { i.exports.__blk_L.value = this.l = l; for (const s of this.sides) s.exports.__blk_L.value = l; } }
+  // a .so linked into this program: same block, same limit, and the table slot of the program's loop-check function
+  adopt(s) { const e = s.exports; e.__blk_G.value = this.g; e.__blk_L.value = this.l; e.__blk_T.value = this.slot; this.sides.push(s); if (e.__blk_start) e.__blk_start(); }
+  // the loop checks read this word; tickAll sets it, the program clears it and makes a system call
+  ticked() { Atomics.store(new Int32Array(this.pool.memory.buffer, this.base - 12, 1), 0, 0); }
   acquire() { this.pool.acquire(this.id); this.held++; this.sync(); } release() { if (this.held > 0) { this.held--; this.pool.release(this.id); } }
   grow(n) { const p = this.pool, until = performance.now() + 20000; for (;;) { const r = p.grow(this.id, n, this.max); this.sync(); if (r >= 0) return r;
     // step aside while waiting, so that another program that is growing can finish

@@ -38,8 +38,7 @@ WebKit: 18 of 18 shell checks, and Python starts; slow.
 
 ## Not done
 
-- `.so` modules work with separate memories only: for the shared memory they would have to be converted too.
-- A program stuck in a loop that makes no system call cannot be stopped, not even with `kill -9`, and with one virtual CPU it freezes the whole system (`t-loop.sh`). In walios, `kill -9` did not stop it within 2 s either. Linux only gets control at a system call; a fix would add a check to loops when converting programs. Not tried.
+- With separate memories a program stuck in a loop that makes no system call cannot be stopped, not even with `kill -9`, and with one virtual CPU it freezes the system. The shared memory version can (below). In walios, `kill -9` did not stop it within 2 s.
 - Starting programs from Python: a real Linux child that shares Python's memory carries out the child part's system calls, then execs (vfork part of `wali-adapter.js`). `os.fork()` itself still answers ENOSYS, as in walios.
 - WebKit, 30 programs started from Python (`t-spawn.py`): reserving 2 GB per program, the page crashed in 2 of 3 runs; reserving 512 MB (`MAXMB=512 node patch-host.mjs`) 3 of 3 runs finished; shared 4 GB memory, 1 of 1.
 - The first tests and all timings here used `python.wasm`, a small build that cannot load modules anywhere; walios runs `python_cxx.wasm`, now the default.
@@ -87,12 +86,35 @@ Chromium 159, five alternating rounds, best of each (busy PC):
 The limit check must not contain a call: with one on its failure path the same benchmark took 1,632.6 ms or more.
 
 Limits: programs running at the same moment must fit together; a program with threads has no limit check, so a
-bug in it could touch its neighbours; a full shared memory is never given back to the browser; `.so` modules not
-tried; WebKit here is Playwright's build on Windows, not Safari on a Mac or iPhone, and why the separate version
+bug in it could touch its neighbours; a full shared memory is never given back to the browser; WebKit here is Playwright's build on Windows, not Safari on a Mac or iPhone, and why the separate version
 crashes there was not traced.
 
     node to-block.mjs bin/python.wasm bin/python.blk.wasm     # and busybox
     BLOCKS=128 PY=1 node run-node.mjs "$(cat t-swap.sh)" 2 80      # BLOCKS = shared memory in MB
+
+# `.so` modules and stopping programs in the shared memory (2026-12-17)
+
+- `to-block.js` converts side modules too; `dlopen` converts one that is not converted yet. Converting numpy's modules while
+  loading took 9.55 s for the import, converted beforehand 1.87 s (Node), so do it when a package is installed. The runners keep them in `bin/blk/`.
+- Every loop looks at one word before its program's block. The swap worker sets it every 10 ms; the program then makes a system
+  call, where Linux delivers signals, runs timers and switches to other programs. So `kill`, Ctrl+C, timers, stop and continue
+  work in loops, inside numpy calls and with threads, also with one virtual CPU (`t-stop.sh`).
+- A loop without calls or inner loops looks every 1,024th time round, and the call sits in a loop wrapped around it. With the
+  call inside, `inv` took 17.64 ms instead of 9.68.
+
+| check, shared memory | result |
+|---|---|
+| 18 shell checks | 18 in Node (also in 32 MB), Chromium, Firefox, WebKit |
+| 15 Python and numpy checks (`t-mods.py`) | 15 in Node, Chromium, Firefox, WebKit; pandas in Chromium |
+| 12 stop checks (`t-stop.sh`) | 12 in Node, Chromium, Firefox, WebKit |
+| four numpy programs in 320 MB, Node (`t-npswap.sh`) | all correct, 77 move-outs |
+
+Python benchmark in Chromium, best of three rounds: separate 548.1 ms, shared without loop check 918.5 ms, with it 989.9 ms.
+numpy, best times in ms without / with the check: matmul 14.71 / 12.09, inv 10.55 / 8.87, sort 42.56 / 59.25 (busy PC).
+
+Limits: a C function that only calls itself, with no loop, cannot be stopped until it returns. A child branch of Python's
+vfork cannot either. The 10 ms tick runs even when every program waits. WebKit is slow in every version: Python needs 2 to 5 s to
+print an error and exit.
 
 # Fast program start (2026-12-17)
 
@@ -122,5 +144,8 @@ Checks on the final build: 18 shell checks in Chromium, both modes. On earlier b
 WebKit, 15 Python checks in Chromium (separate), five Pythons in 128 MB (Node), `t-start.sh` (changed files, failed execs, kills, 3,000 starts).
 WebKit: only 2 idle memories are kept, more ran out of memory. The shared mode stalled at times and crashed the page once;
 after a fix for copies through an outdated view the stress test passed 14 of 14.
+
+Merged with the .so modules and loop checks above, Chromium, both modes: 18 shell checks, 15 Python checks, 16 in `t-start.sh`; 12 stop checks (shared);
+WebKit 18 shell checks in both modes. Shared 4 GB, one run: fork 1.8 ms, start /bin/true 2.1 ms, fork then exec 4.2 ms, a | b 4.4 ms.
 
     TRACE=1 node patch-host.mjs; TRACE=t.json node -r ./pw-159.cjs run-chrome.mjs linux "$(cat t-trace.sh)" 4; node trace.mjs t.json

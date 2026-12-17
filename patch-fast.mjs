@@ -20,7 +20,7 @@ if (process.env.FAST !== '0') {
                 }`);
   sub('maximum = Math.min(bi[1], rlimit_pages); }', 'maximum = Math.min(bi[1], rlimit_pages); }\n                    if (fast) { fast.cap = bi ? bi[1] : Number(memory_import.type.maximum); MAXMB_HERE; fast.images.store(original, module, minimum, fast.cap); }');
   s = s.replace('MAXMB_HERE;', process.env.MAXMB ? 'fast.cap = Math.min(fast.cap, ' + process.env.MAXMB * 16 + ');' : '');
-  sub('b.inst = created; b.sync();', 'b.inst = created; b.g = b.l = -1; b.sync();');   // a block can get a second instance now
+  sub('            w.attach(created);', '            if (context.blk) { context.blk.g = context.blk.l = -1; context.blk.sides = []; }   // a block can get a second instance now\n            w.attach(created);');
   // a vfork helper runs no program code, so it gets no program instance unless a signal handler needs one
   sub('    let call_entry = call_start;\n', `    let call_entry = call_start, helper_at = 0, pending_exec = null;
     const late = () => { if (!instance && context && helper_at) { context.blk?.acquire(); instance = instantiate(context); const p = instance.exports.__stack_pointer; if (p) p.value = helper_at + 2 * 65536 - 16; } };
@@ -143,7 +143,8 @@ function fast_context(init, next) {
 }
 function block_context(init, u, module) {
     const src = new Block(pool, u.block, u.maximum_pages);
-    if (!init.copy) { if (!init.vfork) src.acquire(); return { module, memory: pool.memory, blk: src, maximum_pages: u.maximum_pages, shares: u.shares, borrowed: true }; }
+    if (!init.copy) { if (!init.vfork) src.acquire(); return { module, dl: u.dl, memory: pool.memory, blk: src, maximum_pages: u.maximum_pages, shares: u.shares, borrowed: true }; }
+    if (u.dl) u.dl.fork = true;
     src.acquire();   // brings it back if it was moved out
     try {
         const size = src.size, from = u.top && u.sp > 4096 && u.sp <= u.top ? (u.sp - 1024) & ~4095 : 0;
@@ -151,13 +152,13 @@ function block_context(init, u, module) {
         if (s) {
             blk = s.blk; blk.max = u.maximum_pages; growTo(s, size / 65536); extra = blk.size - size;
             const old = bytesOf({ blk: src, memory: pool.memory }), u8 = bytesOf(s); if (s.program && extra) u8.fill(0, size);   // bytesOf: another worker may have enlarged the shared memory
-            u8.set(old.subarray(from, size), from); if (s.module === module) program = s.program;
+            u8.set(old.subarray(from, size), from); if (s.module === module && !u.dl) program = s.program;
         } else {
             const id = pool.alloc(size / 65536, u.block, from >>> 16); if (id < 0) throw new RangeError("shared memory is full");
             blk = new Block(pool, id, u.maximum_pages); if (pool.allocOut) { src.release(); blk.acquire(); } else blk.held = 1;   // no room for both: the parent may go out for the child
         }
         if (program) blk.release(); else blk.inst = null;   // instantiating lets go of it
-        return { module, memory: pool.memory, blk, maximum_pages: u.maximum_pages, own: true, shares: new Int32Array(new SharedArrayBuffer(4)), top: u.top, size, extra, program };
+        return { module, dl: u.dl, memory: pool.memory, blk, maximum_pages: u.maximum_pages, own: true, shares: new Int32Array(new SharedArrayBuffer(4)), top: u.top, size, extra, program };
     } finally { src.release(); }
 }
 function start_fast(init) {
