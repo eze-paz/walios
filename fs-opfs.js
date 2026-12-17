@@ -12,6 +12,7 @@
 //
 // Safari's OPFS takes 'a' and 'A' for one file, and lists accented letters in another form. There the first such name in a folder is stored as it is,
 // and another one that would meet it gets a stored name of its own (README~1k3f9a.md), kept in the journal.
+// On a Mac its path, with Safari's own folders before it, may have 1,024 bytes: a longer one is refused at once with ENAMETOOLONG (about 840 are left).
 import { fsError } from './fs-fuse.js';
 const IFMT = 0o170000, IFDIR = 0o040000, IFREG = 0o100000, IFLNK = 0o120000, STATE = '.penguin', BS = '';
 // OPFS refuses '\' in a name; walios stores the same stand-in
@@ -65,6 +66,9 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
       const i = n.lastIndexOf('.'), ext = i > 0 && n.length - i < 12 ? n.slice(i) : ''; let h = 7; for (const c of n) h = Math.imul(h ^ c.codePointAt(0), 16777619) >>> 0;
       do a = esc([...n.slice(0, n.length - ext.length)].slice(0, 40).join('') + '~' + (h++).toString(36) + ext); while (own.has(foldKey(a))); (d.alias ??= new Map()).set(n, a); }
     own.set(foldKey(a), n); add(['a', d.ino, n, a]); return []; }
+  let longest = Infinity; const bytes = (n) => te.encode(n.normalize('NFD')).length;
+  const deep = (f) => { let m = 0; if (f.ents) for (const e of f.ents.values()) if (real(e.f)) m = Math.max(m, 1 + bytes(stored(f, e.name)) + deep(e.f)); return m; };
+  const fits = (d, n, f) => { if (longest !== Infinity && bytes(pathOf(d, n)) + (f ? deep(f) : 0) > longest) throw fsError('ENAMETOOLONG'); };
   const pathOf = (d, n) => { const p = [stored(d, n)]; for (let x = d; x !== root; x = x.par) p.unshift(stored(x.par, x.name)); return p.join('/'); };
   const same = (d, n) => (m) => m[0] === d && m[1] === n;
   function name(f, d, n) { if (!f.par) { f.par = d; f.name = n; } else if (!(f.par === d && f.name === n)) (f.more ??= []).push([d, n]); f.nlink = 1 + (f.more?.length || 0); }
@@ -111,7 +115,11 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   }
 
   const SMALL = 256 << 10, data = await openRetry(await st.getFileHandle('data', { create: true })), unsaved = new Set(); let dataPos = data.getSize();
-  { const has = (n) => st.getFileHandle(n).then(() => true, () => false); await st.getFileHandle('\u00fc', { create: true }); folds = await has('DATA') || await has('u\u0308'); }
+  { const has = (n) => st.getFileHandle(n).then(() => true, () => false); await st.getFileHandle('\u00fc', { create: true }); folds = await has('DATA') || await has('u\u0308');
+    if (folds) { await st.removeEntry('probe', { recursive: true }).catch(() => {}); let d = await st.getDirectoryHandle('probe', { create: true }), n = STATE.length + 6, lo = 0, hi = 201; const ok = (p) => p.then((h) => h, () => null);
+      for (let h; n < 4096 && (h = await ok(d.getDirectoryHandle('p'.repeat(200), { create: true }))); n += 201) d = h;
+      if (n < 4096) { while (hi - lo > 1) { const k = (lo + hi) >> 1; if (await ok(d.getFileHandle('q'.repeat(k), { create: true }))) lo = k; else hi = k; } longest = n + 1 + lo - 10; }   // 10: a name of its own may be longer
+      await st.removeEntry('probe', { recursive: true }).catch(() => {}); } }
   { // read the newest complete journal
     const logs = [];
     for (const i of [0, 1]) {
@@ -296,12 +304,12 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   const tick = (d) => { d.mt = d.ct = now(); touch(d); };
   const dirOk = (d, n) => { if (d.gone) throw fsError('ENOENT'); if (d === root && n === STATE) throw fsError('EPERM'); };
   function born(d, n, f, ctx) { const sg = d.mode & 0o2000; f.uid = ctx.uid; f.gid = sg ? d.gid : ctx.gid; if (sg && isDir(f)) f.mode |= 0o2000; f.par = d; f.name = n; f.j = true; persist(d); put(d, n, f, !real(f)); dirty.add(f); add(['e', d.ino, n, f.ino, real(f) ? 0 : 1]); tick(d); if (real(f)) create(d, n, f); }
-  const make = (d, n, mode, ctx, more) => after(fresh(d), () => { dirOk(d, n); if (d.ents.has(n)) throw fsError('EEXIST'); const f = Object.assign(inode(nextIno++, mode), more); if (f.ents) { f.loaded = true; f.listed = performance.now(); } born(d, n, f, ctx); return after(room(), () => f.id); });
+  const make = (d, n, mode, ctx, more) => after(fresh(d), () => { dirOk(d, n); if (d.ents.has(n)) throw fsError('EEXIST'); if (real({ mode })) fits(d, n); const f = Object.assign(inode(nextIno++, mode), more); if (f.ents) { f.loaded = true; f.listed = performance.now(); } born(d, n, f, ctx); return after(room(), () => f.id); });
   const strip = (f) => { if (isDir(f)) return; f.mode &= ~0o4000; if (f.mode & 0o10) f.mode &= ~0o2000; f.x?.delete('security.capability'); };
   function detach(d, n, f) { const home = f.par === d && f.name === n; cut(d, n); persist(d); if (f.j) add(['d', d.ino, n]); f.ct = now();
     if (f.more?.length) { unname(f, d, n); touch(f); if (home) { add(['h', f.ino, f.par.ino, f.name]); if (isReg(f)) follow(f, d, n, f.par, f.name); } return; }
     f.nlink = 0; inodes.delete(f.ino); if (isReg(f)) ghost(d, n, f); else f.gone = true; }
-  function rename(d1, n1, d2, n2, flags) { const a = d1.ents.get(n1), b = d2.ents.get(n2); if (!a) throw fsError('ENOENT'); dirOk(d2, n2); if (b && flags & 1) throw fsError('EEXIST'); const f = a.f; persist(f); persist(d2);
+  function rename(d1, n1, d2, n2, flags) { const a = d1.ents.get(n1), b = d2.ents.get(n2); if (!a) throw fsError('ENOENT'); dirOk(d2, n2); if (b && flags & 1) throw fsError('EEXIST'); const f = a.f; if (real(f)) fits(d2, n2, f); if (flags & 2 && b && real(b.f)) fits(d1, n1, b.f); persist(f); persist(d2);
     if (flags & 2) { if (!b) throw fsError('ENOENT'); persist(b.f); swap(d1, n1, f, d2, n2, b.f); return room(); }
     if (b) { if (b.f === f) return; if (b.f.ents && !f.ents) throw fsError('EISDIR'); if (!b.f.ents && f.ents) throw fsError('ENOTDIR'); if (b.f.ents) rmFolder(d2, n2, b.f); else detach(d2, n2, b.f); }
     const home = f.par === d1 && f.name === n1; cut(d1, n1); if (home) { f.par = d2; f.name = n2; } else f.more = f.more.map((m) => (same(d1, n1)(m) ? [d2, n2] : m)); put(d2, n2, f, a.ok);
@@ -322,7 +330,7 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
     list: ({ f: d }) => after(fresh(d), () => (d.arr ||= [...d.ents.values()].map((e) => ({ name: e.name, cookie: e.cookie, node: e.f.id })))),
     readlink: ({ f }) => f.target, mknod: ({ f: d }, n, mode, rdev, ctx) => make(d, n, mode & IFMT ? mode : mode | IFREG, ctx, { rdev }), mkdir: ({ f: d }, n, mode, ctx) => make(d, n, IFDIR | mode, ctx),
     symlink: ({ f: d }, n, target, ctx) => make(d, n, IFLNK | 0o777, ctx, { target, size: te.encode(target).length }),
-    link: ({ f }, { f: d }, n) => after(fresh(d), () => { dirOk(d, n); if (d.ents.has(n)) throw fsError('EEXIST'); if (f.gone) throw fsError('ENOENT'); persist(f); persist(d); ghostAway(d, n); put(d, n, f, true); name(f, d, n); add(['e', d.ino, n, f.ino, 1]); f.ct = now(); touch(f); tick(d); }),
+    link: ({ f }, { f: d }, n) => after(fresh(d), () => { dirOk(d, n); if (d.ents.has(n)) throw fsError('EEXIST'); if (f.gone) throw fsError('ENOENT'); if (isReg(f)) fits(d, n); persist(f); persist(d); ghostAway(d, n); put(d, n, f, true); name(f, d, n); add(['e', d.ino, n, f.ino, 1]); f.ct = now(); touch(f); tick(d); }),
     unlink: ({ f: d }, n) => after(fresh(d), () => { const e = d.ents.get(n); if (!e) throw fsError('ENOENT'); if (e.f.ents) throw fsError('EISDIR'); detach(d, n, e.f); tick(d); return room(); }),
     rmdir: ({ f: d }, n) => after(fresh(d), () => { const f = d.ents.get(n)?.f; if (!f) throw fsError('ENOENT'); if (!f.ents) throw fsError('ENOTDIR'); return after(fresh(f), () => { if (f.ents.size) throw fsError('ENOTEMPTY'); rmFolder(d, n, f); tick(d); return room(); }); }),
     rename: ({ f: d1 }, n1, { f: d2 }, n2, flags) => after(fresh(d1), () => after(fresh(d2), () => { const b = d2.ents.get(n2)?.f; return b?.ents && !(flags & 2) ? after(fresh(b), () => { if (b.ents.size) throw fsError('ENOTEMPTY'); return rename(d1, n1, d2, n2, flags); }) : rename(d1, n1, d2, n2, flags); })),

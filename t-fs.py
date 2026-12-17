@@ -81,6 +81,14 @@ def case():
     w('w/c/gone', b'6'); os.remove('w/c/gone'); w('w/c/Gone', b'7'); os.sync()
     return eq((sorted(os.listdir('w/c')), r('w/c/readme.md'), r('w/c/README.md'), r('w/c/ONE'), r('w/c/Dir/x'), r('w/c/dir/X'), r('w/c/Gone')), (['Dir', 'Gone', 'ONE', 'README.md', 'dir', 'readme.md'], b'1', b'2', b'3', b'4', b'5', b'7'))
 t('names that differ only in upper and lower case', case)
+def long():   # Safari on a Mac stops at about 840: then Linux has to say so, and what it accepted has to be there after a reload
+    p = 'w/long'; os.mkdir(p); n = 0
+    for i in range(7):
+        try: os.mkdir(p + '/' + 'n' * 200)
+        except OSError as e: return eq((e.errno, i > 2, err(errno.ENAMETOOLONG, w, p + '/' + 'f' * 201, b'')), (errno.ENAMETOOLONG, True, True))
+        p += '/' + 'n' * 200; w(p + '/file', p.encode())
+    return True
+t('very long paths: kept, or refused', long)
 def fifo(): os.mkfifo('w/ff'); p = subprocess.Popen('echo through > w/ff', shell=True); x = r('w/ff'); p.wait(); return eq((x, stat.S_ISFIFO(os.stat('w/ff').st_mode)), (b'through\n', True))
 t('fifo', fifo)
 def xa():   # this Python has no calls for them; overlay keeps its marks for replaced folders in them
