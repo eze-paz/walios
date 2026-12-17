@@ -31,10 +31,10 @@ export class Pool {
     const end = base + n + 1, have = this.memory.grow(0); if (have < end) this.memory.grow(end - have); const u8 = new Uint8Array(this.memory.buffer);
     for (let i = base; i < base + n; i++) { if (this.dirty[i] && (!keep || i < base + from)) u8.fill(0, i * PAGE, (i + 1) * PAGE); this.dirty[i] = 1; }
     if (end > this.c[STATS.peak]) this.c[STATS.peak] = end; return u8; }
-  header(base, n) { new Int32Array(this.memory.buffer, base * PAGE - 8, 1)[0] = n * PAGE; }
+  header(base, n) { new Int32Array(this.memory.buffer, base * PAGE - 65528, 1)[0] = n * PAGE; }
   // Asks every running program to enter Linux soon. Skipped while somebody is moving blocks.
   tickAll() { const c = this.c; if (Atomics.compareExchange(c, LOCK, 0, 1) !== 0) return; try { let m = null; for (let i = 0; i < MAXB; i++) { const o = this.f(i, 0); if (!c[o + USED] || Atomics.load(c, o + STATE) <= 0 || c[o + BASE] <= 0) continue;
-    const at = c[o + BASE] * PAGE - 12; m ||= this.memory.buffer; if (m.byteLength < at + 12) { this.memory.grow(0); m = this.memory.buffer; } Atomics.store(new Int32Array(m, at, 1), 0, 1); } } finally { this.unlock(); } }
+    const at = c[o + BASE] * PAGE - 65532; m ||= this.memory.buffer; if (m.byteLength < at + 12) { this.memory.grow(0); m = this.memory.buffer; } Atomics.store(new Int32Array(m, at, 1), 0, 1); } } finally { this.unlock(); } }
   // Runs `get` under the lock until it finds room, giving running programs a moment to start waiting.
   retry(get, ms) { const until = performance.now() + ms; for (;;) { this.lock(); let r; try { r = get(); } finally { this.unlock(); } if (r > 0 || performance.now() > until) return r; Atomics.add(this.c, STATS.waits, 1); Atomics.wait(this.c, GEN, Atomics.load(this.c, GEN), 5); } }
   alloc(n, copyFrom, from = 0) { // new block, held once by the caller; -1 when nothing fits. from: pages at the start of copyFrom that need no copy (dead stack)
@@ -81,7 +81,7 @@ export class Block {
   // a .so linked into this program: same block, same limit, and the table slot of the program's loop-check function
   adopt(s) { const e = s.exports; e.__blk_G.value = this.g; e.__blk_L.value = this.l; e.__blk_T.value = this.slot; this.sides.push(s); if (e.__blk_start) e.__blk_start(); }
   // the loop checks read this word; tickAll sets it, the program clears it and makes a system call
-  ticked() { Atomics.store(new Int32Array(this.pool.memory.buffer, this.base - 12, 1), 0, 0); }
+  ticked() { Atomics.store(new Int32Array(this.pool.memory.buffer, this.base - 65532, 1), 0, 0); }
   acquire() { this.pool.acquire(this.id); this.held++; this.sync(); } release() { if (this.held > 0) { this.held--; this.pool.release(this.id); } }
   grow(n) { const p = this.pool, until = performance.now() + 20000; for (;;) { const r = p.grow(this.id, n, this.max); this.sync(); if (r >= 0) return r;
     // step aside while waiting, so that another program that is growing can finish

@@ -9,7 +9,7 @@
 // and it keeps __blk_G in a local until something runs that may move the block (a call, a system call).
 // Two assumptions, true in pool.js: a program's size never shrinks while a function of it runs, and a block's memory is
 // followed by a spare page. Each option below switches one idea off, for measurements.
-const enc = new TextEncoder(), dec = new TextDecoder(), SPARE = 65536, BIG = 2 ** 32 - 1, HI = 2 ** 30, STEP = 4096;
+const enc = new TextEncoder(), dec = new TextDecoder(), SPARE = 65536, FRONT = 65536 - 64, BIG = 2 ** 32 - 1, HI = 2 ** 30, STEP = 4096, TICK = 65532, SIZE = 65528;   // the two header words, counted back from the block's start
 // How many values each plain instruction takes (each gives one back), and how many bytes each load and store touches.
 const UN = new Uint8Array(256), WID = new Uint8Array(256), STORE = new Uint8Array(256);
 for (let o = 0x45; o <= 0xc4; o++) UN[o] = o === 0x45 || o === 0x50 || (o >= 0x67 && o <= 0x69) || (o >= 0x79 && o <= 0x7b) || (o >= 0x8b && o <= 0x91) || (o >= 0x99 && o <= 0x9f) || o >= 0xa7 ? 1 : 2;
@@ -18,8 +18,9 @@ for (const [o, t] of [[0x36, 0x7f], [0x3a, 0x7f], [0x3b, 0x7f], [0x37, 0x7e], [0
 const SIMD1 = new Set([...[15, 16, 17, 18, 19, 20, 21, 22, 24, 25, 27, 29, 31, 33, 77, 83, 94, 95, 96, 97, 98, 99, 100, 103, 104, 105, 106, 116, 117, 122, 124, 125, 126, 127, 128, 129, 131, 132, 135, 136, 137, 138, 148, 160, 161, 163, 164, 167, 168, 169, 170, 192, 193, 195, 196, 199, 200, 201, 202, 224, 225, 227, 236, 237, 239], ...[248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 259, 260]]);
 const simdArity = (s) => (s === 12 ? 0 : SIMD1.has(s) ? 1 : s === 82 || (s >= 261 && s <= 268) || s === 275 ? 3 : 2);
 const RM = [0x7f, 0x7e, 0x7f, 0x7f, 0x7e, 0x7e, 0x7e], RMW = [4, 8, 1, 2, 1, 2, 4], SW = [16, 8, 8, 8, 8, 8, 8, 1, 2, 4, 8, 16];
-export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = true, keepL = false, facts = true, still = true, loopFacts = true, hintChecks = false, form = 'if', names = false } = {}) {
+export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = true, keepL = false, facts = true, still = true, loopFacts = true, hintChecks = false, form = 'if', stayG = false, softL = false, names = false } = {}) {
   const U = (n) => { n >>>= 0; const r = []; do { let b = n & 127; n >>>= 7; if (n) b |= 128; r.push(b); } while (n); return r; };
+  const S = (n) => { n |= 0; const r = []; for (;;) { const b = n & 127; n >>= 7; if ((n === 0 && !(b & 64)) || (n === -1 && b & 64)) { r.push(b); return r; } r.push(b | 128); } }, LOOK = [0x41, ...S(TICK), 0x6b, 0xfe, 0x10, 2, 0];
   const str = (s) => [...U(s.length), ...enc.encode(s)];
   let p = 8; const u = () => { let b = src[p++]; if (b < 128) return b; let r = b & 127, s = 128; do { b = src[p++]; r += (b & 127) * s; s *= 128; } while (b & 128); return r; }, sk = () => { while (src[p++] & 128); };
   const si = () => { let r = 0, s = 0, b; do { b = src[p++]; r |= (b & 127) << s; s += 7; } while (b & 128); return s < 32 && b & 64 ? r | (-1 << s) : r; };
@@ -61,7 +62,7 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = 
       else if (op >= 0x28 && op <= 0x3e) { acc++; memarg(); }
       else if (op === 0x10) { const f = u(); calls++; if (f < nif) move = 1; else if (!move) (seen ||= []).push(f); }
       else if (op === 0x04) { sk(); if (nifs === ifs.length) ifs = twice(ifs); ifs[nifs] = 0; open.push({ n: nifs++ }); } else if (op === 0x05) { const b = open[open.length - 1]; if (b) ifs[b.n] = 1; } else if (op === 0x02 || op === 0x06) { sk(); open.push(null); }
-      else if (op === 0x03) { const l = { at: a, leaf: src[a + 1] >= 0x40 && src[a + 1] < 0x80, asg0: asg.length, calls0: calls, acc0: acc, move: false, acc: false, asg: null, as: null, no: new Set() }; sk(); for (const b of open) if (b) b.leaf = false; open.push(l); list.push(l); }
+      else if (op === 0x03) { const l = { at: a, leaf: src[a + 1] >= 0x40 && src[a + 1] < 0x80, asg0: asg.length, calls0: calls, acc0: acc, move: false, acc: false, asg: null, as: null, no: new Set(), tops: null, grow: new Map() }; sk(); for (const b of open) if (b) b.leaf = false; open.push(l); list.push(l); }
       else if (op === 0x0b) { const l = open.pop(); if (l && l.asg0 !== undefined) { l.move = calls > l.calls0; if (l.move) l.leaf = false; l.acc = acc > l.acc0; l.asg = [...new Set(asg.slice(l.asg0))]; } }
       else if (op === 0x11 || op === 0x13) { u(); u(); calls++; move = 1; } else if (op === 0x12 || op === 0x14 || op === 0x15) { sk(); calls++; move = 1; }
       else if (op === 0x40) { p++; calls++; move = 1; } else if (op === 0x3f) { p++; acc++; }
@@ -89,7 +90,7 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = 
     const code = codeAt[i], end = codeEnd[i], nl = locN[i], list = loopOf[i], w0 = w, ty = types[ft[nif + i]], code0 = w0 + 40; if (B.length < code0 + (end - code) * 8 + 4096) { const b = new Uint8Array(B.length * 2 + (end - code) * 8); b.set(B.subarray(0, w0)); B = b; } w = code0; from = p = code;
     // new locals, in this order, the unused end left out: address, block start, size, loop counter, length, two values of each type
     const T = nl, LG = nl + 1, LL = nl + 2, C = nl + 3, N = nl + 4, VT = { 0x7f: nl + 5, 0x7e: nl + 7, 0x7c: nl + 9, 0x7d: nl + 11, 0x7b: nl + 13 }; let last = nl - 1; const use = (x) => { if (x > last) last = x; return x; };
-    const lb = new Int32Array(nl), lc = new Int32Array(nl), stamp = new Int32Array(nl), fv = new Map(), marks = []; let round = 0, nlist = 0, nif_ = if0[i], wrapAt = -1;
+    const lb = new Int32Array(nl), lc = new Int32Array(nl), stamp = new Int32Array(nl), fv = new Map(), made = new Map(), marks = []; let round = 0, nlist = 0, nif_ = if0[i], wrapAt = -1;
     nv = 0; sp = 0; fk[0] = facts ? 1 : 0; flo[0] = 0; fhi[0] = MINB - 1; top[0] = 0; for (let j = 0; j < ty[0].length; j++) lb[j] = fresh();
     // tr: how to undo facts and assignments when control comes from an earlier state; asg: every assigned local in code order.
     // gOK, lOK: the locals hold __blk_G, __blk_L; gAt, lAt: since where in B. barrier: code before it must not be added to.
@@ -102,41 +103,44 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = 
     // Where paths meet (the end of a block, an if, a try): f.n paths so far, f.tr = how much of the trail all of them share. For a local that differs
     // from the shared part, f.vars has what is known on every path that changed it (n of them): the same value, or at least a common fact. f.facts: the same for facts about bases.
     const back = (q) => { while (tr.length > q) { const e = tr.pop(), d = tr.pop(), c = tr.pop(), b = tr.pop(); if (tr.pop() === 1) { lb[b] = c; lc[b] = d; } else { fk[b] = e; flo[b] = c; fhi[b] = d; } } };
-    const meet = (d, v, c) => { if (d.v === -1) { d.v = v; d.c = c; } else if (d.v !== v || d.c !== c) d.v = -2; if (!fk[v]) d.ok = false; else if (d.ok) { d.lo = Math.max(d.lo, flo[v] - c); d.hi = Math.min(d.hi, fhi[v] - c); } };
+    const meet = (d, v, c) => { d.top = Math.max(d.top, most(v, c)); if (d.v === -1) { d.v = v; d.c = c; } else if (d.v !== v || d.c !== c) d.v = -2; if (!fk[v]) d.ok = false; else if (d.ok) { d.lo = Math.max(d.lo, flo[v] - c); d.hi = Math.min(d.hi, fhi[v] - c); } };
     // adds the present state to f, for everything that changed since trail position q: as one more path, or (low) as what all paths had that did not change it later
-    const note = (f, q, low) => { round++; f.vars ||= new Map(); f.facts ||= new Map(); for (let j = tr.length - 5; j >= q; j -= 5) { const x = tr[j + 1]; if (tr[j] === 1) { if (stamp[x] === round) continue; stamp[x] = round; let d = f.vars.get(x); if (!d) f.vars.set(x, d = { n: 0, v: -1, c: 0, ok: facts, lo: -Infinity, hi: Infinity });
+    const note = (f, q, low) => { round++; f.vars ||= new Map(); f.facts ||= new Map(); for (let j = tr.length - 5; j >= q; j -= 5) { const x = tr[j + 1]; if (tr[j] === 1) { if (stamp[x] === round) continue; stamp[x] = round; let d = f.vars.get(x); if (!d) f.vars.set(x, d = { n: 0, v: -1, c: 0, top: 0, ok: facts, lo: -Infinity, hi: Infinity });
         if (!low || d.n < f.n) { meet(d, lb[x], lc[x]); d.n = low ? f.n : d.n + 1; } }
       else { let d = f.facts.get(x); if (!d) f.facts.set(x, d = { n: 0, at: 0, lo: -Infinity, hi: Infinity }); if (d.at === round) continue; d.at = round; if (low && d.n === f.n) continue; d.n = low ? f.n : d.n + 1; if (fk[x]) { d.lo = Math.max(d.lo, flo[x]); d.hi = Math.min(d.hi, fhi[x]); } else { d.lo = Infinity; d.hi = -Infinity; } } } };
     const undo = (q) => { let l = null; for (const f of fr) if (f.n && f.tr > q) (l ||= []).push(f); if (l) { l.sort((x, y) => y.tr - x.tr); for (const f of l) { back(f.tr); note(f, q, true); f.tr = q; } } back(q); };
     const join = (f) => { undo(f.tr); const vars = f.vars, fs = f.facts; if (vars) { for (const [x, d] of vars) { if (d.n < f.n) meet(d, lb[x], lc[x]); } for (const [x, d] of fs) if (d.n === f.n && d.lo < Infinity && d.hi > -Infinity) { tr.push(2, x, flo[x], fhi[x], fk[x]); fk[x] = 1; flo[x] = d.lo; fhi[x] = d.hi; }
-        for (const [x, d] of vars) { if (d.v >= 0) { assign(x, d.v, d.c); continue; } const v = fresh(); if (d.ok && d.hi > -SPARE && d.lo < SPARE) { fk[v] = 1; flo[v] = d.lo; fhi[v] = d.hi; } assign(x, v, 0); } } if (f.rest >= 0) renew(f.rest); };
+        for (const [x, d] of vars) { if (d.v >= 0) { assign(x, d.v, d.c); continue; } const v = fresh(d.top); if (!fk[v] && d.ok && d.hi > -SPARE && d.lo < SPARE) { fk[v] = 1; flo[v] = d.lo; fhi[v] = d.hi; } assign(x, v, 0); } } if (f.rest >= 0) renew(f.rest); };
     const renew = (a) => { round++; if (asg.length - a > nl * 2) { for (let x = 0; x < nl; x++) assign(x, fresh(), 0); } else for (let j = a, n = asg.length; j < n; j++) { const x = asg[j]; if (stamp[x] !== round) { stamp[x] = round; assign(x, fresh(), 0); } } };
     // in a loop: a local that always comes back as a checked pointer moved by less than STEP is taken as one at the loop's start, too.
     // First every assigned local is taken as such; if one turns out not to be, the function is converted again without it.
-    const holds = (x) => { const v = lb[x], c = lc[x]; return fk[v] && flo[v] <= c && fhi[v] - c >= -STEP; }, notSo = (f, all) => { for (const x of f.list.as) if (all || !holds(x)) { f.list.no.add(x); again = true; } };
+    const holds = (x) => { const v = lb[x], c = lc[x]; return fk[v] && flo[v] - c <= STEP && fhi[v] - c >= -STEP; }, notSo = (f, all) => { const l = f.list; for (const x of l.as) if (all || !holds(x)) { l.no.add(x); again = true; } for (const [x, m] of l.tops) if (all || most(lb[x], lc[x]) > m) { l.grow.set(x, all ? BIG : Math.max(most(lb[x], lc[x]), l.grow.get(x) || 0)); again = true; } };
     const mark = (f) => { if (f.op === 3) { notSo(f, false); return; } if (!f.n++) { f.tr = tr.length; f.g = gOK; f.l = lOK; } else { f.g &&= gOK; f.l &&= lOK; note(f, f.tr, false); } };
     const stop = () => { dead = true; sp = fr[fr.length - 1].h; };
-    const loseG = () => { gOK = lOK = false; barrier = now(); };
-    const maxOf = (j) => { const v = sb[j], c = sc[j]; if (v === 0) return c >>> 0; const m = top[v]; return m < BIG && c >= 0 && m + c < BIG ? m + c : BIG; };
+    const loseG = () => { if (!stayG) gOK = false; if (!softL) lOK = false; barrier = now(); };
+    const most = (v, c) => { if (v === 0) return c >>> 0; const m = top[v]; return m < BIG && c >= 0 && m + c < BIG ? m + c : BIG; }, maxOf = (j) => most(sb[j], sc[j]);
+    // the same calculation with the same values gives the same base again; its fact follows from the facts of what it was made of
+    const calc = (op, v, c, w, d, m) => { const key = op + ',' + v + ',' + c + ',' + w + ',' + d; let x = made.get(key); if (x === undefined) made.set(key, x = fresh(m)); return x; };
+    const derive = (x, lo, hi) => { if (facts && !fk[x] && lo < SPARE && hi > -SPARE) { tr.push(2, x, 0, 0, 0); fk[x] = 1; flo[x] = lo; fhi[x] = Math.min(hi, HI); } return x; };
     const get = (x) => { B[w++] = 0x20; pU(x); }, set = (x) => { B[w++] = 0x21; pU(use(x)); }, tee = (x) => { B[w++] = 0x22; pU(use(x)); };
     const pushG = () => { if (gOK) get(LG); else { put(gg); if (keepG) { tee(LG); gOK = true; gAt = w; } } };
     const pushL = () => { if (lOK) get(LL); else { put(gl); if (keepL) { tee(LL); lOK = true; lAt = w; } } };
     const reload = () => { if (keepG) { put(gg); set(LG); gOK = true; gAt = w; } if (keepL) { put(gl); set(LL); lOK = true; lAt = w; } };
     // An access of `size` bytes by the instruction at a..opEnd, with values of the types `vals` above the address; p is behind the offset.
     const access = (a, opEnd, al, off, size, vals) => { sites++; const j = sp - 1 - vals.length, aEnd = p; if (j < fr[fr.length - 1].h) throw Error('address in function ' + i); const v = sb[j], c = sc[j], q = se[j]; if (al >= 64) throw Error('memory index');
-      const need = !fk[v] || c < flo[v] || c + off + size - fhi[v] > SPARE, big = need && off + size > SPARE, k = big ? c + off : c;
+      const need = !fk[v] || c < flo[v] - FRONT || c + off + size - fhi[v] > SPARE, big = need && off + size > SPARE, k = big ? c + off : c;
       // the values above the address: if only plain code made them, the address is made ready before them, else they are set aside
       const aside = vals.length > 0 && q < barrier, l0 = lOK; let tail = null; flush(a); const at = vals.length ? q : w;
       if (aside) { for (let n = vals.length - 1; n >= 0; n--) set(VT[vals[n]] + (n > 0 && vals[0] === vals[n] ? 1 : 0)); } else if (vals.length) { tail = B.slice(q, w); w = q; if (gAt > q) gOK = false; if (lAt > q) lOK = false; }
       if (big) { B[w++] = 0x41; pS(off | 0); B[w++] = 0x6a; }
       if (need) { checks++; let x = big || aside || q !== at ? -1 : sx[j];
         if (form === 'none') { /* for measurements only: not safe */ } else if (form === 'div') { if (x < 0) { tee(x = T); } get(x); pushL(); B[w++] = 0x49; B[w++] = 0x6e; B[w++] = 0x1a; get(x); }
-        else { if (x < 0) tee(x = T); pushL(); B[w++] = 0x4f; if (hintChecks) marks.push(w); B[w++] = 0x04; B[w++] = 0x40; B[w++] = 0; B[w++] = 0x0b; get(x); }
+        else { if (x < 0) tee(x = T); pushL(); B[w++] = 0x4f; if (hintChecks) marks.push(w); B[w++] = 0x04; B[w++] = 0x40; if (softL) { get(x); put(gl); B[w++] = 0x4f; B[w++] = 0x04; B[w++] = 0x40; } B[w++] = 0; B[w++] = 0x0b; if (softL) B[w++] = 0x0b; get(x); }
         if (facts) { const near = fk[v] && Math.abs(k - flo[v]) <= SPARE && Math.abs(k - fhi[v]) <= SPARE; if (near || !fk[v] || top[v] === BIG) { tr.push(2, v, flo[v], fhi[v], fk[v]); if (near) { if (k < flo[v]) flo[v] = k; if (k > fhi[v]) fhi[v] = k; } else { fk[v] = 1; flo[v] = fhi[v] = k; } } } }
       pushG(); B[w++] = 0x6a;
       if (tail) { if (hintChecks) { const by = w - q; let m = marks.length - (need ? 2 : 1); while (m >= 0 && marks[m] >= q) marks[m--] += by; if (need) { const me = marks.pop(); marks.splice(m + 1, 0, me); } } for (let n = 0; n < tail.length; n++) B[w++] = tail[n]; if (l0 && !lOK) { lOK = true; lAt = w; } } else if (aside) for (let n = 0; n < vals.length; n++) get(VT[vals[n]] + (n > 0 && vals[0] === vals[n] ? 1 : 0));
       from = a; flush(opEnd); pU(al); pU(big ? 0 : off); from = aEnd; };
-    const look = () => put([0x41, 12, 0x6b, 0xfe, 0x10, 2, 0]), arm = () => { marks.push(w); B[w++] = 0x04; B[w++] = 0x40; };
+    const look = () => put(LOOK), arm = () => { marks.push(w); B[w++] = 0x04; B[w++] = 0x40; };
     const open = (op) => { let np = 0, nr = 0; const b = src[p]; if (b === 0x40) p++; else if (b > 0x40 && b < 0x80) { p++; nr = 1; if (b < 0x6a) throw Error('block type'); } else { const t = types[si()]; np = t[0].length; nr = t[1].length; } if (op === 4) pop(1);
       return { op, h: sp - np, np, nr, n: 0, tr: 0, vars: null, facts: null, rest: -1, g: false, l: false, tr0: tr.length, asg0: asg.length, g0: gOK, l0: lOK, wrap: false, list: null }; };
     const lab = (d) => (wrapAt >= 0 && fr.length - 1 - d < wrapAt ? d + 1 : d);   // a wrapped loop is two loops
@@ -154,19 +158,21 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = 
       else if (op === 0x21) { const x = u(); pop(1); assign(x, sb[sp], sc[sp]); }
       else if (op === 0x22) { const x = u(); assign(x, sb[sp - 1], sc[sp - 1]); se[sp - 1] = now(); sx[sp - 1] = x; }
       else if (op === 0x41) push(0, si());
-      else if (op === 0x6a) { pop(2); const j = sp; if (sb[j + 1] === 0) push(sb[j], (sc[j] + sc[j + 1]) | 0); else if (sb[j] === 0) push(sb[j + 1], (sc[j] + sc[j + 1]) | 0); else push(fresh(Math.min(maxOf(j) + maxOf(j + 1), BIG)), 0); }
-      else if (op === 0x6b) { pop(2); if (sb[sp + 1] === 0) push(sb[sp], (sc[sp] - sc[sp + 1]) | 0); else push(fresh(), 0); }
+      else if (op === 0x6a) { pop(2); let v = sb[sp], c = sc[sp], w = sb[sp + 1], d = sc[sp + 1]; if (w === 0) push(v, (c + d) | 0); else if (v === 0) push(w, (c + d) | 0);
+        else { const k = maxOf(sp), m = maxOf(sp + 1), x = calc(op, v, 0, w, 0, Math.min(k + m, BIG)); if (k < m) { [v, c, w, d] = [w, d, v, c]; } if (fk[v] && Math.min(k, m) < 32768) derive(x, flo[v] + d, fhi[v] + d - Math.min(k, m)); push(x, (c + d) | 0); } }   // a pointer plus a small index
+      else if (op === 0x6b) { pop(2); if (sb[sp + 1] === 0) push(sb[sp], (sc[sp] - sc[sp + 1]) | 0); else push(calc(op, sb[sp], sc[sp], sb[sp + 1], sc[sp + 1], BIG), 0); }
       else if (op >= 0x28 && op <= 0x35) { const al = u(), off = u(); access(a, a + 1, al, off, WID[op], []); sp--; push(fresh(op === 0x2d ? 255 : op === 0x2f ? 65535 : BIG), 0); }
       else if (op >= 0x36 && op <= 0x3e) { const al = u(), off = u(); access(a, a + 1, al, off, WID[op], [STORE[op]]); pop(2); }
       else if (op >= 0x45 && op <= 0xc4) { const n = UN[op]; pop(n); let m = BIG, f = -1;
         if (op <= 0x66) m = 1; else if (op <= 0x69) m = 32;
         else if (op >= 0x6c && op <= 0x78) { const x = maxOf(sp), y = maxOf(sp + 1), k = sb[sp + 1] === 0 ? sc[sp + 1] : null;
-          if (op === 0x71) { m = Math.min(x, y); const j = k !== null && k < 0 ? sp : sb[sp] === 0 && sc[sp] < 0 ? sp + 1 : -1, v = j < 0 ? 0 : sb[j], h = j < 0 ? 0 : fhi[v] - sc[j];
-            if (j >= 0 && facts && m >= MINB && fk[v] && flo[v] <= sc[j] && h > -SPARE) { f = fresh(m); fk[f] = 1; flo[f] = 0; fhi[f] = Math.min(h, HI); } }   // rounding a checked pointer down
+          const j = sb[sp] === 0 ? sp : sp + 1, o = j === sp ? sp + 1 : sp, mk = sc[j], v = sb[o], c = sc[o];
+          if (op === 0x71) { m = Math.min(x, y); if (sb[j] === 0 && mk < 0) { f = calc(op, v, c, 0, mk, m); if (fk[v]) { if (flo[v] <= c) derive(f, 0, fhi[v] - c); else if (mk >= -4096) derive(f, flo[v] - c - mk - 1, fhi[v] - c); } } }   // a checked pointer, rounded down
+          else if (op === 0x72 && sb[j] === 0 && mk > 0 && mk < 4096 && fk[v] && x >= 2 ** 31) { f = calc(op, v, c, 0, mk, BIG); derive(f, flo[v] - c, fhi[v] - c - mk); }
           else if (op === 0x72 || op === 0x73) { if (x < 2 ** 31 && y < 2 ** 31) m = 2 ** (32 - Math.clz32(Math.max(x, y))) - 1; }
           else if (op === 0x74) { if (k !== null && x * 2 ** (k & 31) < BIG) m = x * 2 ** (k & 31); } else if (op === 0x76) m = k !== null ? Math.floor(x / 2 ** (k & 31)) : x; else if (op === 0x75) { if (x < 2 ** 31) m = x; }
           else if (op === 0x6c) { if (x * y < BIG) m = x * y; } else if (op === 0x6e) m = x; else if (op === 0x70) m = Math.min(x, Math.max(y - 1, 0)); }
-        push(f > 0 ? f : fresh(m), 0); }
+        push(f > 0 ? f : op >= 0x6a && op <= 0x78 ? calc(op, sb[sp], sc[sp], sb[sp + 1], sc[sp + 1], m) : fresh(m), 0); }
       else if (op === 0x10) { const f = u(), t = types[ft[f]]; pop(t[0].length); if (moves[f]) loseG(); some(t[1]); }
       else if (op === 0x11) { const t = types[u()]; u(); pop(1 + t[0].length); loseG(); some(t[1]); }
       else if (op === 0x23) { const x = u(); let v; if (fixed[x]) { v = fv.get(x); if (v === undefined) fv.set(x, v = fresh()); } else v = fresh(); push(v, 0); }
@@ -175,13 +181,15 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = 
       else if (op === 0x0e) { pop(1); const c = u(), ds = []; for (let j = 0; j <= c; j++) ds.push(u()); if (wrapAt >= 0) { flush(a); B[w++] = op; pU(c); for (const d of ds) pU(lab(d)); from = p; } for (const d of new Set(ds)) mark(fr[fr.length - 1 - d]); stop(); }
       else if (op === 0x02 || op === 0x04 || op === 0x06) { const f = open(op); fr.push(f); if (op === 4 && !ifs[nif_++]) mark(f); barrier = now(); }
       else if (op === 0x03) { const l = list[nlist++], f = open(op), bt = src.subarray(a + 1, p), want = l.acc && ((keepG && !gOK) || (keepL && !lOK)); if (l.at !== a) throw Error('loop list'); fr.push(f); flush(a);
-        f.list = l; l.as = []; for (const x of l.asg) { const ok = loopFacts && facts && tries < 8 && !l.no.has(x) && holds(x), v = fresh(); if (ok) { fk[v] = 1; flo[v] = 0; fhi[v] = -STEP; l.as.push(x); } else l.no.add(x); assign(x, v, 0); } for (let j = 0; j < f.np; j++) { sb[f.h + j] = fresh(); sc[f.h + j] = 0; }
+        f.list = l; l.as = []; l.tops = [];
+        for (const x of l.asg) { let m = Math.max(most(lb[x], lc[x]), l.grow.get(x) || 0); m = !loopFacts || tries > 8 || m > 65535 ? BIG : m > 255 ? 65535 : m > 1 ? 255 : 1; const ok = loopFacts && facts && tries <= 8 && !l.no.has(x) && holds(x), v = fresh(m); if (m < BIG) l.tops.push([x, m]); if (fk[v]) { assign(x, v, 0); continue; }
+          if (ok) { fk[v] = 1; flo[v] = STEP; fhi[v] = -STEP; l.as.push(x); } else l.no.add(x); assign(x, v, 0); } for (let j = 0; j < f.np; j++) { sb[f.h + j] = fresh(); sc[f.h + j] = 0; }
         if (loops && l.leaf && every > 1) { // loop { if the counter is full { look, perhaps call; counter = 0 }; loop { count; if full, back to the outer loop; body } }: no call inside the hot loop
           nloops++; f.wrap = true; wrapAt = fr.length - 1; if (want) reload();
           B[w++] = 3; put(bt); get(use(C)); B[w++] = 0x41; pS(every); B[w++] = 0x4e; arm(); put(gg); look(); arm(); put(tick); if (gOK || lOK) reload(); B[w++] = 0x0b; B[w++] = 0x41; B[w++] = 0; set(C); B[w++] = 0x0b;
           B[w++] = 3; put(bt); get(C); B[w++] = 0x41; B[w++] = 1; B[w++] = 0x6a; tee(C); B[w++] = 0x41; pS(every); B[w++] = 0x4e; marks.push(w); B[w++] = 0x0d; B[w++] = 1; from = p; }
-        else if (loops) { nloops++; if (want && !l.move && keepL && !lOK) reload(); gOK = false; if (l.move) lOK = false; B[w++] = 3; put(bt); pushG(); look(); arm(); put(tick); if (gOK || lOK) { const x = lOK; reload(); lOK = x; } B[w++] = 0x0b; from = p; }
-        else if (l.move) gOK = lOK = false; else if (want) { reload(); from = a; }
+        else if (loops) { nloops++; if (want && !l.move && keepL && !lOK) reload(); if (stayG || softL) { if (want) reload(); } if (!stayG) gOK = false; if (l.move && !softL) lOK = false; B[w++] = 3; put(bt); pushG(); look(); arm(); put(tick); if (gOK || lOK) { const x = lOK; reload(); lOK = x; } B[w++] = 0x0b; from = p; }
+        else if (l.move && !stayG && !softL) gOK = lOK = false; else if (want) { reload(); from = a; }
         barrier = now(); }
       else if (op === 0x05) { const f = fr[fr.length - 1]; if (!dead) { if (sp !== f.h + f.nr) throw Error('else in function ' + i); mark(f); } undo(f.tr0); gOK = f.g0; lOK = f.l0; gAt = lAt = 0; dead = false; f.op = 5; sp = f.h; for (let j = 0; j < f.np; j++) push(fresh(), 0); barrier = now(); }
       else if (op === 0x07 || op === 0x19) { const f = fr[fr.length - 1]; if (!dead) mark(f); undo(f.tr0); renew(f.asg0); gOK = lOK = false; dead = false; f.op = 7; sp = f.h; if (op === 7) some(types[tags[u()]][0]); barrier = now(); }
@@ -194,7 +202,7 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = 
       else if (op === 0x1a) pop(1);
       else if (op === 0x1b || op === 0x1c) { if (op === 0x1c) { const c = u(); p += c; } pop(3); const x = sb[sp], y = sb[sp + 1], v = fresh(Math.max(maxOf(sp), maxOf(sp + 1))); if (facts && !fk[v] && fk[x] && fk[y]) { fk[v] = 1; flo[v] = Math.max(flo[x] - sc[sp], flo[y] - sc[sp + 1]); fhi[v] = Math.min(fhi[x] - sc[sp], fhi[y] - sc[sp + 1]); } push(v, 0); }
       else if (op === 0x42) { sk(); push(fresh(), 0); } else if (op === 0x43) { p += 4; push(fresh(), 0); } else if (op === 0x44) { p += 8; push(fresh(), 0); }
-      else if (op === 0x3f) { p++; flush(a); pushG(); put([0x41, 8, 0x6b, 0x28, 2, 0, 0x41, 16, 0x76]); from = p; push(fresh(), 0); }
+      else if (op === 0x3f) { p++; flush(a); pushG(); put([0x41, ...S(SIZE), 0x6b, 0x28, 2, 0, 0x41, 16, 0x76]); from = p; push(fresh(), 0); }
       else if (op === 0x40) { if (side) throw Error('memory.grow in a side module'); p++; pop(1); flush(a); B[w++] = 0x41; pS(-0x80000000); B[w++] = 0x72; B[w++] = 0x10; pU(brk); B[w++] = 0xa7; from = p; loseG(); push(fresh(), 0); }
       else if (op === 0x12 || op === 0x15) { sk(); stop(); } else if (op === 0x13) { u(); u(); stop(); }
       else if (op === 0x14) { const t = types[u()]; pop(1 + t[0].length); loseG(); some(t[1]); }
@@ -225,7 +233,7 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = 
   for (let i = 0; i < nf; i++) for (let t = 0; !one(i, t);) t++;
   // xl(address, length) for the bulk instructions; the block's true size is kept just before its start.
   // (The check must stay free of calls: a call on its failure path made Python over twice as slow in Chromium.)
-  const g = (x) => [0x20, x], xl = [1, 1, 0x7f, ...gg, 0x41, 8, 0x6b, 0x28, 2, 0, 0x22, 2, ...g(0), 0x49, ...g(1), ...g(2), ...g(0), 0x6b, 0x4b, 0x72, 0x04, 0x40, 0x00, 0x0b, ...g(0), ...gg, 0x6a, 0x0b];
+  const g = (x) => [0x20, x], xl = [1, 1, 0x7f, ...gg, 0x41, ...S(SIZE), 0x6b, 0x28, 2, 0, 0x22, 2, ...g(0), 0x49, ...g(1), ...g(2), ...g(0), 0x6b, 0x4b, 0x72, 0x04, 0x40, 0x00, 0x0b, ...g(0), ...gg, 0x6a, 0x0b];
   const extra = []; for (const f of side ? [xl] : [xl, [0, 0x41, 0x7f, 0x10, ...U(brk), 0x1a, 0x0b]]) extra.push(...U(f.length), ...f);
   const parts = [src.subarray(0, 8)]; const len = (b) => b.reduce((t, x) => t + x.length, 0), add = (id, b) => { parts.push(Uint8Array.from([id, ...U(len(b))])); for (const x of b) parts.push(x instanceof Uint8Array ? x : Uint8Array.from(x)); };
   for (const s of secs) { const raw = src.subarray(s.s, s.e);
