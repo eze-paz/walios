@@ -1,0 +1,15 @@
+spare-twice
+front-twice
+call-keeps-G
+facts-not-undone
+loop-facts-unproved
+loop-size-unproved
+into-unchecked
+offset-in-fact
+no-renew-at-merge
+merge-keeps-G
+tick-keeps-G
+merge-best-low
+merge-best-high
+size-without-constant
+late-G
