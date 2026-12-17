@@ -34,8 +34,10 @@ def half():
     s = conn(9); s.sendall(b'a' * 1000000); s.shutdown(socket.SHUT_WR); return rest(s).decode().split() == ['1000000', hashlib.sha256(b'a' * 1000000).hexdigest()]
 def reset():
     s = conn(12); s.send(b'x'); return err(lambda: s.recv(10)) == 'ECONNRESET'
-def pipe():      # the server closed; Linux answers the first write with a reset and the next with EPIPE
-    s = conn(11); r = rest(s); time.sleep(.3); a = err(lambda: s.send(b'x')); time.sleep(.3); b = err(lambda: s.send(b'x')); return (r, a, b) in ((b'bye\n', 1, 'EPIPE'), (b'bye\n', 1, 'ECONNRESET')) or (r, a, b)
+def pipe():      # the server has closed: writing fails soon (the relay, a Node program, sees the reset only at its next write)
+    s = conn(11); r = rest(s); time.sleep(.3); e = []
+    while len(e) < 6 and e[-1:] in ([], [1]): e.append(err(lambda: s.send(b'x'))); time.sleep(.2)
+    return r == b'bye\n' and e[0] == 1 and e[-1] in ('EPIPE', 'ECONNRESET') or (r, e)
 def resetout():
     import struct; n = int(rest14()); s = conn(13); s.recv(1); s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0)); s.close(); time.sleep(.5); m = int(rest14()); return m == n + 1 or (n, m)
 def rest14():

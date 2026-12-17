@@ -21,6 +21,6 @@ t cut-short "$(wget -O /dev/null http://web.test/cut 2>&1 | grep -o 'Connection 
 mkfifo /tmp/p; wget -q -O - 'http://web.test/down?n=100000000&slow' >/tmp/p & exec 3</tmp/p; sleep 3; s1=$(wget -q -O - http://web.test/sent); sleep 2; s2=$(wget -q -O - http://web.test/sent); echo "     a program that does not read: the server had sent $s1, then $s2 bytes of 100000000"
 t slow-reader-waits "$([ "$s1" = "$s2" ] && [ $s1 -lt 60000000 ] && echo yes)" yes
 t slow-reader-whole "$(sha256sum <&3 | cut -d' ' -f1)" "$(wget -q -O - 'http://web.test/sum?n=100000000')"; exec 3<&-
-for i in $(seq 1 100); do echo "c$i" | nc web.test 10 >/tmp/c$i & done; wait
+for i in $(seq 1 100); do printf "c$i" | nc web.test 10 >/tmp/c$i & done; wait
 t hundred "$(for i in $(seq 1 100); do head -1 /tmp/c$i; done | grep -c ' of 100$') $(cat /tmp/c? /tmp/c?? /tmp/c??? | wc -c)" "100 $((100*100000 + 292 + 100*8))"
 t fifty-one-after-another "$(i=0; while [ $i -lt 50 ]; do wget -q -O - http://web.test/$i; i=$((i+1)); done | grep -c hello)" 50
