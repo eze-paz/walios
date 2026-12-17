@@ -88,7 +88,7 @@ With a relay that lacks them, as walios's does:
 - after a program has finished sending (`nc`, `shutdown`), the connection closes once nothing has come back for 5 s (`linger`).
 
 Expected failures with walios's relay (`NET=walios sh t-net-all.sh <folder> chromium`): unreachable and blocked hosts show as "Connection refused" (three checks, the
-connection errors in Python among them), half close (two checks; the answer after the program finished sending is lost, because the relay drops it), a reset by a program reaches the server as a close, no UDP.
+connection errors in Python among them), half close (two checks; the server is never told that the program has finished sending, so it does not answer), a reset by a program reaches the server as a close, no UDP.
 To spare the 100 ms, a destination that sent data in the last 5 minutes is taken as connected at once.
 The relay must use `fb` only after the client has named it in an INFO packet of its own (ours does): walios waited for ever on a relay that did not.
 
