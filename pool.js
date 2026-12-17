@@ -42,6 +42,7 @@ export class Pool {
   // Makes the pages up to `end` exist. The browser may refuse: then this is all the memory there is, found out while running.
   reach(end) { const c = this.c, have = this.memory.grow(0); if (have >= end) return true;
     for (const to of [Math.min(end + STEP, c[TOTAL]), end]) try { if (to >= end) { this.memory.grow(to - have); return true; } } catch { /* refused */ }
+    for (let k = STEP; k >= 1; k >>= 1) try { this.memory.grow(k); } catch { /* take what there is */ }
     const now = this.memory.grow(0); if (now >= end) return true; if (now < c[TOTAL]) c[TOTAL] = now; return false; }
   // Pages [base, base + n) become usable. Those used before are zeroed, except [a, z) counted from base: the caller overwrites these.
   claim(base, n, a = 0, z = 0) { const u8 = new Uint8Array(this.memory.buffer), d = this.dirty; if (base + n + 1 > this.c[STATS.peak]) this.c[STATS.peak] = base + n + 1;

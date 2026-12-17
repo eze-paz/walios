@@ -25,7 +25,7 @@ work(k)
 if k % 3 == 0: ts = [threading.Thread(target=work, args=(k * 100 + i,)) for i in range(3)]; [t.start() for t in ts]; [t.join() for t in ts]
 for v, n, b in have:
     if b.count(v) != n * 1048576: fail.append('%d MB of %d at the end' % (n, v))
-try: bytearray(3000 << 20); fail.append('3000 MB given')
+try: bytearray(2000 << 20); fail.append('2000 MB given')
 except MemoryError: pass
 print('FAIL' if fail else 'ok  ', 'program', k, 'threads' if k % 3 == 0 else '', 'refused %d' % full if full else '', *fail, flush=True)
 P
