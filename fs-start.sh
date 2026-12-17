@@ -9,4 +9,4 @@ fi
 R=./pw-browsers.cjs; [ "$1" = chromium ] && R=./pw-159.cjs
 exec node -r $R run-chrome.mjs linux "mem() { awk '/MemTotal/{t=\$2}/MemFree/{f=\$2}END{printf \"%d MB\", (t-f)/1024}' /proc/meminfo; }; echo \"# Linux is up: \$(mem) used\"; echo '@page up'; $M; echo '@page mounted'
 python3 -c 'import time; t = time.time(); import numpy; print(\"import numpy: %d ms\" % ((time.time() - t) * 1000))'; echo '@page numpy'; echo \"# after it: \$(mem) used\"
-for i in 1 2 3; do python3 -c 'import time; t = time.time(); import numpy; print(\"again: %d ms\" % ((time.time() - t) * 1000))'; done; echo 3 > /proc/sys/vm/drop_caches; echo \"# without what Linux can drop: \$(mem)\"; sleep 0.1" 4
+for i in 1 2 3; do python3 -c 'import time; t = time.time(); import numpy; print(\"again: %d ms\" % ((time.time() - t) * 1000))'; done; for i in 1 2 3; do PYTHONPYCACHEPREFIX=/none python3 -c 'import time; t = time.time(); import numpy; print(\"again, without compiled .pyc files: %d ms\" % ((time.time() - t) * 1000))'; done; echo 3 > /proc/sys/vm/drop_caches; echo \"# without what Linux can drop: \$(mem)\"; sleep 0.1" 4

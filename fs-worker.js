@@ -10,6 +10,7 @@ const KINDS = {
 addEventListener('message', async function first(e) {
   removeEventListener('message', first); const o = e.data;
   try {
+    if (o.before) await import(o.before);   // for tests
     let dev; const times = new Map();
     if (o.kind === 'disk') dev = { device: await (await import('./fs-disk.js')).diskDevice(o), backend: {} };
     else { const backend = await KINDS[o.kind](o); dev = { ...fuseDevice(backend, { tag: o.tag, writeback: o.writeback, trace: o.trace ? (op, ms) => { const t = times.get(op) || [0, 0]; t[0]++; t[1] += ms; times.set(op, t); } : null }), backend }; }
