@@ -159,5 +159,5 @@ makes an ordinary copy. Both avoid waiting for one block while holding another.
 
 ## For the merge
 
-- penguin-webkit changed `claim()` and `swap-worker.js` ("[other] shared memory grows in 64 MB steps"). The same is in here (`reach`, `STEP`, first 128 MB at boot): take this version of both files.
+- penguin-webkit took its change to `pool.js` and `swap-worker.js` back (the slow `memory.grow` was only WebKit's Windows build), so there is no conflict with that branch. The 64 MB steps stay in here: tested, harmless, no longer needed.
 - penguin-access moved the two header words. Take this version of `pool.js` and set `WORDS = 65532`; nothing else there knows the place. Not tested together.

@@ -12,7 +12,7 @@ const PAGE = 65536, LOCK = 0, REQ = 2, OP = 3, RID = 4, RBASE = 5, RSIZE = 6, TO
 const USED = 0, STATE = 1, BASE = 2, SIZE = 3, LAST = 4, REFS = 5, GATE = 6, KEPT = 7, SEQ = 8, IN = 9, WAIT = 10;
 const BUSY = -1, OUT = -2;                         // STATE: n >= 0 = in memory with n holders
 const STAY = 100;                                  // ms a running program keeps its place at least
-// The shared memory grows by at least this many pages: WebKit takes about 40 ms for every grow of a 4 GB shared memory, even by one page (penguin-webkit).
+// The shared memory grows by at least this many pages, so that grows are rare. Only WebKit's Windows build needs it (40 ms per grow); on the Mac a grow takes under 1 ms (penguin-webkit).
 export const STEP = 1024;
 export const WORDS = 12;                                  // the block's loop-check word is this far before its start, its size 4 bytes after that (fixed by to-block.js)
 export const STATS = { outs: 8, ins: 9, outPages: 10, moves: 11, peak: 12, failed: 13, waits: 14, denied: 16, usMoved: 17, asked: 24, blocks: 25, ticks: 26, slid: 27, given: 28, touched: 29 };   // touched: pages ever used and not given back, the real memory this costs
