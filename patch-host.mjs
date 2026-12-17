@@ -42,6 +42,8 @@ fs.writeFileSync('host/dist/worker.js', s); console.log('host/ ready');
   if (i < 0 || j < 0) throw new Error('waliFfiImports not found'); fs.writeFileSync('host/dist/wali-ffi.js', 'export ' + w.slice(i, j + 2) + '\n'); }
 
 await import('./patch-blocks.mjs');
+await import('./patch-fast.mjs');
+await import('./patch-trace.mjs');
 
 // Process start speed: the worker's code as one file loaded from a blob (no fetches per worker),
 // and POOL workers started ahead of time. Chromium and Firefox; Node keeps the original path.
@@ -57,7 +59,7 @@ p = p.replace(old, () => `    spawn_worker(name, handlers) {
 p = p.replace('const web = {', () => `const POOL = globalThis.WORKER_POOL ?? 8, pool = [];
 let blobUrl = null, filling = false;
 const fresh = () => new Worker(blobUrl || new URL("./worker.js", import.meta.url), { type: "module" });
-const refill = () => { if (filling || pool.length >= POOL) return; filling = true; setTimeout(() => { filling = false; while (pool.length < POOL) pool.push(fresh()); }, 0); };
+const refill = () => { if (${process.env.FAST !== '0'} || filling || pool.length >= POOL) return; filling = true; setTimeout(() => { filling = false; while (pool.length < POOL) pool.push(fresh()); }, 0); };
 export async function preparePool() { blobUrl = URL.createObjectURL(await (await fetch(new URL("./worker.bundle.js", import.meta.url))).blob()); for (let i = 0; i < POOL; i++) pool.push(fresh()); }
 const web = {`);
 fs.writeFileSync('host/dist/platform.js', p);
