@@ -5,9 +5,12 @@ import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node
 import { cpio } from './cpio.mjs'; import { WALIOS } from './walios-dir.mjs'; import { toBlock, OPT } from './to-block.mjs'; import { toPassive } from './to-passive.mjs';
 const root = new URL('.', import.meta.url);
 const isWasm = (d) => d.length > 8 && d[0] === 0 && d[1] === 0x61 && d[2] === 0x73 && d[3] === 0x6d;
-// an object file (crt1.o) is wasm too, with a section called "linking": it stays as it is
-const isObject = (d) => { let p = 8; const u = () => { let r = 0, s = 0, b; do { b = d[p++]; r += (b & 127) * 2 ** s; s += 7; } while (b & 128); return r; }; while (p < d.length) { const id = d[p++], n = u(), e = p + n; if (id === 0 && d[p] === 7 && String.fromCharCode(...d.subarray(p + 1, p + 8)) === 'linking') return true; p = e; } return false; };
-export function convert(d) { if (!process.env.BLOCKS || !isWasm(d) || isObject(d)) return d;
+// Wasm files that no program here can run or load stay as they are: object files (crt1.o; they have a section "linking") and libraries of other
+// systems, which want a memory that is not shared (the libc.so that clang brings for WASI).
+const isData = (d) => { let p = 8; const u = () => { let r = 0, s = 0, b; do { b = d[p++]; r += (b & 127) * 2 ** s; s += 7; } while (b & 128); return r; }, skip = () => { const n = u(); p += n; }, limits = () => { const f = d[p++]; u(); if (f & 1) u(); return f; };
+  while (p < d.length) { const id = d[p++], n = u(), e = p + n; if (id === 0 && d[p] === 7 && String.fromCharCode(...d.subarray(p + 1, p + 8)) === 'linking') return true;
+    if (id === 2) for (let i = u(); i > 0; i--) { skip(); skip(); const k = d[p++]; if (k === 0) u(); else if (k === 1) { p++; limits(); } else if (k === 2) { if (!(limits() & 2)) return true; } else if (k === 3) p += 2; else { p++; u(); } } p = e; } return false; };
+export function convert(d) { if (!process.env.BLOCKS || !isWasm(d) || isData(d)) return d;
   const f = new URL('bin/blk/' + crypto.createHash('sha1').update(d).update(toBlock.toString()).digest('hex'), root);
   if (!fs.existsSync(f)) { fs.mkdirSync(new URL('.', f), { recursive: true }); fs.writeFileSync(f, toBlock(toPassive(d), OPT)); } return fs.readFileSync(f); }
 // a package's tar: with links and modes, which tar.mjs leaves out (hard links become copies)
