@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 if (process.env.FAST !== '0') {
   let s; const sub = (a, b) => { if (s.split(a).length !== 2) throw new Error('fast anchor (' + (s.split(a).length - 1) + '): ' + a); s = s.replace(a, () => b); };
-  fs.copyFileSync('fast.js', 'host/dist/fast.js');
+  for (const f of ['fast.js', 'warm-worker.js']) fs.copyFileSync(f, 'host/dist/' + f);
 
   s = fs.readFileSync('host/dist/worker.js', 'utf8');
   sub('import { assert } from "./util.js";', 'import { assert } from "./util.js";\nimport { Crew, Images, SPARE_PAGES, empty, wipe } from "./fast.js";\nlet fast = null;   // this worker\'s part in fast starts, see start_fast()');
@@ -203,13 +203,14 @@ function worker_imports({ vmlinux, memory }, user) {`);
   fs.writeFileSync('host/dist/wasm.js', s);
 
   s = fs.readFileSync('host/dist/index.js', 'utf8');
-  sub('import { platform } from "./platform.js";', 'import { platform } from "./platform.js";\nimport { createFleet } from "./fast.js";');
+  sub('import { platform } from "./platform.js";', 'import { platform } from "./platform.js";\nimport { createFleet, startWarm } from "./fast.js";');
   sub('        const start_worker = (name, init) => {', '        let fleet = null;\n        const start_worker = (name, init, on) => {\n            if (fleet && !on) { init.fleet = true; init.vmlinux = init.memory = init.exec = null; fleet.start(init); return; }');
   sub('                on_message(raw) {', '                on_message(raw) {\n                    if (on && on(raw)) return;');
   sub('            worker.post(init, init.type', '            if (on) return worker;\n            worker.post(init, init.type');
   sub('        const spawn_worker = (fn, arg, name, user_memory, user) => {', '        fleet = createFleet((on) => start_worker("", null, on), { vmlinux, pool: options.pool, memory: wasm_memory }, globalThis.WORKER_POOL ?? 8);\n        const spawn_worker = (fn, arg, name, user_memory, user) => {');
   sub('        closed = true;\n        finish_promise', '        closed = true; stop_fleet();\n        finish_promise');
   sub('    let closed = false;\n', '    let closed = false, stop_fleet = () => {};\n');
+  sub('        const unavailable = () => {', '        if (options.warm) startWarm(options.warm, initcpio, { pool: options.pool, shared: fleet.shared }, fleet.hear);\n        const unavailable = () => {');
   // the page's own kernel instance comes first: it fills in the kernel's data
   sub('        instance = (await WebAssembly.instantiate(vmlinux, imports));', '        instance = (await WebAssembly.instantiate(vmlinux, imports));\n        if (fleet) { stop_fleet = fleet.close; fleet.open(); }');
   fs.writeFileSync('host/dist/index.js', s);

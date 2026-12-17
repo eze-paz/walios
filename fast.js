@@ -27,7 +27,7 @@ export function createFleet(spawn, base, want) {
     case 'fast_refill': refill(); return true;
     case 'fast_module': modules.push([m.i, m.module]); for (const [k, w] of all) if (k !== id) w.post({ type: 'module', i: m.i, module: m.module }); return true;
     case 'fast_gone': all.delete(id); refill(); return true; } return false; }
-  return { open: refill, start(init) { for (const [id, w] of all) if (Atomics.compareExchange(t, ST + id, READY, BUSY) === READY || Atomics.compareExchange(t, ST + id, FULL, BUSY) === FULL) { Atomics.sub(t, IDLE, 1); w.post(init); refill(); return; } add(Atomics.add(t, NEXT, 1), false).post(init); refill(); },
+  return { open: refill, shared, hear: (m) => on(-1, m), start(init) { for (const [id, w] of all) if (Atomics.compareExchange(t, ST + id, READY, BUSY) === READY || Atomics.compareExchange(t, ST + id, FULL, BUSY) === FULL) { Atomics.sub(t, IDLE, 1); w.post(init); refill(); return; } add(Atomics.add(t, NEXT, 1), false).post(init); refill(); },
     close: () => { closed = true; } };
 }
 
@@ -83,3 +83,14 @@ export class Images {
 export function wipe(u, top) { u.fill(0, top); const M = 1 << 20;
   for (let hi = top; hi > 0; hi -= M) { const lo = Math.max(0, hi - M); if (hi !== top && empty(u, lo, hi)) break; u.fill(0, lo, hi); } }
 export function empty(u, lo, hi) { const w = new Int32Array(u.buffer, u.byteOffset + lo, (hi - lo) >> 2); for (let i = 0; i < w.length; i += 1) if (w[i] !== 0) return false; return true; }
+
+// Programs to run ahead of time while Linux boots (warm-worker.js), taken from the initial files. spec: { path, runs, env, cwd, files: RegExp }
+export function startWarm(spec, cpio, { pool, shared }, hear) {
+  if (!pool || !cpio || !spec) return; const dec = new TextDecoder(), hex = (o) => parseInt(dec.decode(cpio.subarray(o, o + 8)), 16), files = new Map(), move = []; let bytes = null;
+  for (let o = 0; o + 110 < cpio.length;) { const n = hex(o + 94), size = hex(o + 54), name = '/' + dec.decode(cpio.subarray(o + 110, o + 109 + n)), at = (o + 110 + n + 3) & ~3; if (name === '/TRAILER!!!') break; o = (at + size + 3) & ~3;
+    if (name === spec.path) bytes = cpio.slice(at, at + size); else if (size && spec.files.test(name)) { const b = cpio.slice(at, at + size); files.set(name, b); move.push(b.buffer); } }
+  if (!bytes) return; move.push(bytes.buffer); files.set(spec.path, new Uint8Array(1));
+  const w = new Worker(new URL('./warm-worker.js', import.meta.url), { type: 'module' });
+  w.onmessage = ({ data: m }) => { if (m.type === 'warm_done') { globalThis.__warm = m.log.join(', '); w.terminate(); } else hear(m); };
+  w.postMessage({ pool, shared, program: { bytes, path: spec.path, runs: spec.runs, env: spec.env, cwd: spec.cwd, files } }, move);
+}
