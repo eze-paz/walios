@@ -3,15 +3,15 @@
 // 2. Random programs, original against converted: same result and same memory whenever the original runs to its end; whatever happens,
 //    nothing outside the block changes, and nothing outside it can be seen (two runs with other bytes around the block give the same result).
 //    The host moves the block at calls, at loop checks and when memory grows. Programs and side modules.
-import fs from 'node:fs'; import { toBlock } from './to-block.mjs';
+import './queue.mjs'; import fs from 'node:fs'; import { toBlock } from './to-block.mjs';
 const PAGE = 65536, U = (n) => { n = Number(BigInt.asUintN(64, BigInt(n))); const r = []; do { let b = n % 128; n = Math.floor(n / 128); if (n) b |= 128; r.push(b); } while (n); return r; };
 const S = (v) => { v = BigInt(v); const r = []; for (;;) { const b = Number(v & 127n); v >>= 7n; if ((v === 0n && !(b & 64)) || (v === -1n && b & 64)) { r.push(b); return r; } r.push(b | 128); } };
 const str = (s) => [...U(s.length), ...Buffer.from(s)], vec = (l) => [...U(l.length), ...l.flat()], sec = (id, b) => [id, ...U(b.length), ...b];
 const I = 0x7f, J = 0x7e, F = 0x7d, D = 0x7c, V = 0x7b, K = (n) => [0x41, ...S(n | 0)], get = (x) => [0x20, ...U(x)], set = (x) => [0x21, ...U(x)], tee = (x) => [0x22, ...U(x)];
 // funcs: [type, locals, code]; function 0 is the import env.move, 1 is wali.SYS_brk
 function build(types, funcs, { side = false, min = 2, max = 8 } = {}) {
-  const imp = [[...str('env'), ...str('move'), 0, 0], [...str('wali'), ...str('SYS_brk'), 0, 1], [...str('env'), ...str('memory'), 2, 1, min, max], [...str('env'), ...str('base'), 3, I, 0], [...str('env'), ...str('table'), 1, 0x70, 0, 1]];
-  return Uint8Array.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...(side ? sec(0, [...str('dylink.0'), 1, 4, 0, 0, 0, 0]) : []), ...sec(1, vec([[0x60, 0, 0], [0x60, 1, I, 1, J], ...types.map(([a, r]) => [0x60, ...vec(a.map((x) => [x])), ...vec(r.map((x) => [x]))])])), ...sec(2, vec(imp)), ...sec(3, vec(funcs.map((f) => U(f[0] + 2)))),
+  const imp = [[...str('env'), ...str('move'), 0, 0], [...str('wali'), ...str('SYS_brk'), 0, 1], [...str('env'), ...str('memory'), 2, 1, min, max], [...str('env'), ...str('__memory_base'), 3, I, 0], [...str('env'), ...str('table'), 1, 0x70, 0, 1]];
+  return Uint8Array.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...(side ? sec(0, [...str('dylink.0'), 1, 6, ...U(60000), 0, 0, 0]) : []), ...sec(1, vec([[0x60, 0, 0], [0x60, 1, I, 1, J], ...types.map(([a, r]) => [0x60, ...vec(a.map((x) => [x])), ...vec(r.map((x) => [x]))])])), ...sec(2, vec(imp)), ...sec(3, vec(funcs.map((f) => U(f[0] + 2)))),
     ...sec(6, vec([[I, 1, ...K(0), 0x0b]])), ...sec(7, vec(funcs.map((f, i) => [...str('f' + i), 0, ...U(i + 2)]))), ...sec(12, [1]), ...sec(10, vec(funcs.map((f) => { const b = [...vec(f[1].map((t) => [1, t])), ...f[2], 0x0b]; return [...U(b.length), ...b]; }))), ...sec(11, [1, 1, ...U(300), ...Array(300).fill(0x5a)])]);
 }
 let seed = +(process.argv[3] || Date.now() % 1e9); const seed0 = seed, rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; let x = seed; x ^= x >>> 15; x = Math.imul(x, 0x2c1b3c6d); x ^= x >>> 12; return (x >>> 0) / 2 ** 32; }, R = (n) => Math.floor(rnd() * n), one = (l) => l[R(l.length)];
@@ -25,7 +25,7 @@ function boot(mod, side, noise, pages, plan, data) {
   const sync = () => { const e = inst.exports; e.__blk_G.value = at * PAGE; e.__blk_L.value = size * PAGE; };
   const place = (n2) => { const to = 3 + ((moves = (moves + 7) % 25)), keep = all.slice(at * PAGE, (at + size) * PAGE), spare = all.slice((at + size) * PAGE, (at + size + 1) * PAGE), front = all.slice((at - 1) * PAGE, at * PAGE); fill(at - 1, at + size + 1); at = to; size = n2; all.fill(0, at * PAGE, (at + size) * PAGE); all.set(keep, at * PAGE); all.set(n2 * PAGE === keep.length ? spare : spare.fill(0x77), (at + size) * PAGE); all.set(front, (at - 1) * PAGE); head(); sync(); };
   const brk = (v) => { if (v === -1) { new Int32Array(shared.buffer, at * PAGE - 65532, 1)[0] = plan.ticks && n++ < 50 ? 1 : 0; place(size); return 0n; } const add = v & 0x7fffffff, old = size; if (size + add > 8) return -1n; place(size + add); return BigInt(old); };
-  inst = new WebAssembly.Instance(mod, { env: { move: () => place(size), memory: shared, base: new WebAssembly.Global({ value: 'i32' }, 1000), table }, wali: { SYS_brk: brk } });
+  inst = new WebAssembly.Instance(mod, { env: { move: () => place(size), memory: shared, __memory_base: new WebAssembly.Global({ value: 'i32' }, 1000), table }, wali: { SYS_brk: brk } });
   if (side) { table.set(0, new WebAssembly.Instance(ticker, { e: { f: () => brk(-1) } }).exports.f); inst.exports.__blk_T.value = 0; } sync();
   return { f: inst.exports, mem: () => all.slice(at * PAGE, (at + size) * PAGE), outside: () => { for (let i = 0; i < PAGES; i++) { if (i >= at - 1 && i <= at + size) continue; const want = (noise * 37 + i * 11 + 3) & 255, b = all.subarray(i * PAGE, (i + 1) * PAGE); if (b[0] !== want || Buffer.compare(b.subarray(1), b.subarray(0, b.length - 1))) return i; } return new Int32Array(shared.buffer, at * PAGE - 65528, 1)[0] === size * PAGE ? -1 : at - 1; }, get at() { return at; } };
 }
@@ -43,7 +43,7 @@ kinds.push({ name: 'notify', op: [0xfe, 0], n: 4, vals: [I], res: I, atomic: tru
 for (const [s, n] of [[0, 16], [1, 8], [2, 8], [3, 8], [4, 8], [5, 8], [6, 8], [7, 1], [8, 2], [9, 4], [10, 8], [92, 4], [93, 8]]) kinds.push({ name: 'simd load ' + s, op: [0xfd, s], n, vals: [], res: V });
 kinds.push({ name: 'simd store', op: [0xfd, 11], n: 16, vals: [V], res: 0 }); for (let i = 0; i < 8; i++) kinds.push({ name: 'simd lane ' + (84 + i), op: [0xfd, 84 + i], n: 1 << (i & 3), vals: [V], res: i < 4 ? V : 0, lane: true });
 const drop = (k, code) => (k.res ? [...code, 0x1a] : code); let tried = 0;
-for (const side of [false, true]) for (const opt of [{}, { keepG: false, facts: false }, { keepL: true, still: false }, { loops: false }]) {
+for (const side of [false, true]) for (const opt of [{}, { facts: false }, { fold: false }, { loops: false }]) {
   for (const k of kinds) { const offs = [0, 16, 65520, 64992, 65536, 200000, 2 ** 31, 2 ** 32 - 16], acc = (off, lane = 0) => [...k.op, k.atomic ? L2[k.n] : 0, ...U(off), ...(k.lane ? [lane] : [])], v = k.vals.flatMap((t) => zero[t]);
     const one = (off) => [...get(0), ...v, ...acc(off)]; const fs = [];
     for (const off of offs) fs.push([0, [], drop(k, one(off))]);                                                          // plain
@@ -88,11 +88,11 @@ function program(side) {
   return build(types, funcs, { side });
 }
 const N = +(process.argv[2] || 3000); let done = 0, full = 0, calls = 0; const t0 = performance.now();
-for (let i = 0; i < N && bad < 10; i++) { const s1 = seed, side = R(3) === 0, src = program(side), opt = { every: one([2, 3, 1024]), keepG: R(5) > 0, keepL: R(3) === 0, facts: R(6) > 0, still: R(5) > 0, loops: R(6) > 0, loopFacts: R(5) > 0, hintChecks: R(3) === 0 }; let a, b; const note = `program ${i} (seed ${s1})${side ? ' side' : ''} ${JSON.stringify(opt)}`;
+for (let i = 0; i < N && bad < 10; i++) { const s1 = seed, side = R(3) === 0, src = program(side), opt = { every: one([2, 3, 1024]), facts: R(6) > 0, loops: R(6) > 0, loopFacts: R(5) > 0, fold: R(6) > 0 }; let a, b; const note = `program ${i} (seed ${s1})${side ? ' side' : ''} ${JSON.stringify(opt)}`;
   try { a = new WebAssembly.Module(src); } catch (e) { throw Error('the generator made an invalid program: ' + e.message); } try { b = new WebAssembly.Module(toBlock(src, opt)); } catch (e) { fail(note + ': ' + e.message); if (process.env.KEEP) fs.writeFileSync('bad.wasm', src); continue; } done++;
   const data = new Uint8Array(2 * PAGE); for (let j = 0; j < 600; j++) { const v = R(150000); data.set([v & 255, (v >> 8) & 255, v >> 16, 0], 4 * R(PAGE / 2)); } const plan = { ticks: R(2) };
   for (let c = 0; c < 3; c++) { calls++; const args = [one([0, 64, 1000, 65536, 131000, 131072, 131068, R(131072), -4, 196608]), one([4, 2000, 70000, 131060, R(140000), R(140000)])], mem = new WebAssembly.Memory({ initial: 2, maximum: 8 }); new Uint8Array(mem.buffer).set(data);
-    const m = () => { const r = mem.buffer.byteLength; return r; }, A = new WebAssembly.Instance(a, { env: { move: () => {}, memory: mem, base: new WebAssembly.Global({ value: 'i32' }, 1000), table: new WebAssembly.Table({ initial: 1, element: 'anyfunc' }) }, wali: { SYS_brk: () => 0n } }), r = run(A.exports.f0, args); m();
+    const m = () => { const r = mem.buffer.byteLength; return r; }, A = new WebAssembly.Instance(a, { env: { move: () => {}, memory: mem, __memory_base: new WebAssembly.Global({ value: 'i32' }, 1000), table: new WebAssembly.Table({ initial: 1, element: 'anyfunc' }) }, wali: { SYS_brk: () => 0n } }), r = run(A.exports.f0, args); m();
     const B1 = boot(b, side, 1, 2, plan, data), r1 = run(B1.f.f0, args), o1 = B1.outside(), m1 = B1.mem(), B2 = boot(b, side, 90, 2, plan, data), r2 = run(B2.f.f0, args), o2 = B2.outside(), m2 = B2.mem();
     if (o1 >= 0 || o2 >= 0) fail(`${note} f0(${args}) changed page ${Math.max(o1, o2)}`); if (!!r1.trap !== !!r2.trap || r1.r !== r2.r || Buffer.compare(m1, m2)) fail(`${note} f0(${args}) saw something outside its block: ${JSON.stringify([r1, r2])}`);
     if (!r.trap) { full++; if (r1.trap || r.r !== r1.r || Buffer.compare(new Uint8Array(mem.buffer), m1)) { fail(`${note} f0(${args}): ${JSON.stringify(r)} became ${JSON.stringify(r1)}`); if (process.env.KEEP) fs.writeFileSync('bad.wasm', src); } } } }

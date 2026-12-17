@@ -1,0 +1,6 @@
+// TIMING=1 node t-convert.mjs [versions]: how long conversions take and how big the results are (names: to-block.mjs), best of three, taking turns.
+import './queue.mjs'; import fs from 'node:fs'; import { convert } from './to-block.mjs'; import { untar } from './tar.mjs';
+const np = untar('bin/walios-numpy.tar.gz', '').filter((e) => /\.so$/.test(e.path) && e.data?.length).map((e) => e.data), jobs = { python: [fs.readFileSync('bin/python_cxx.wasm')], busybox: [fs.readFileSync('bin/busybox.wasm')], ['numpy, ' + np.length + ' modules']: np }, V = (process.argv[2] || 'old,new').split(',');
+for (const [n, l] of Object.entries(jobs)) { const best = {}, size = {}; for (let i = 0; i < 3; i++) for (const v of V) { const t = performance.now(), r = l.map((d) => convert(v, d)); best[v] = Math.min(best[v] ?? 1e9, performance.now() - t); size[v] = r.reduce((a, b) => a + b.length, 0); if (!i) r.forEach((b) => new WebAssembly.Module(b)); if (!i && r[0].checks !== undefined) size[v] += ' bytes, ' + r.reduce((a, b) => a + b.sites, 0) + ' accesses, ' + r.reduce((a, b) => a + b.checks, 0) + ' checks'; else if (i) size[v] = size[v + '0'] ; size[v + '0'] = size[v]; }
+  console.log(n + ', ' + l.reduce((a, b) => a + b.length, 0) + ' bytes'); for (const v of V) console.log('  ' + v.padEnd(10) + (Math.round(best[v]) + ' ms').padStart(9) + '  ' + size[v]); }
+process.exit(0);
