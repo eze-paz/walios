@@ -9,10 +9,14 @@
 // Opening a file for writing takes Chromium 25 ms on disk, so a new small file (up to 256 KB) goes into memory and, at once, into one data log,
 // .penguin/data; its own OPFS file is written in the background. fsync and sync make journal and log durable. Journal lines may be up to 50 ms
 // old when the tab dies.
+//
+// Safari's OPFS takes 'a' and 'A' for one file, and lists accented letters in another form. There the first such name in a folder is stored as it is,
+// and another one that would meet it gets a stored name of its own (README~1k3f9a.md), kept in the journal.
 import { fsError } from './fs-fuse.js';
 const IFMT = 0o170000, IFDIR = 0o040000, IFREG = 0o100000, IFLNK = 0o120000, STATE = '.penguin', BS = '';
 // OPFS refuses '\' in a name; walios stores the same stand-in
 const esc = (n) => (n.includes('\\') ? n.replaceAll('\\', BS) : n), unesc = (n) => (n.includes(BS) ? n.replaceAll(BS, '\\') : n);
+const foldKey = (n) => n.normalize('NFD').toUpperCase().toLowerCase().normalize('NFD');
 const isDir = (f) => (f.mode & IFMT) === IFDIR, isReg = (f) => (f.mode & IFMT) === IFREG, real = (f) => isDir(f) || isReg(f);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ms2t = (ms) => [Math.floor(ms / 1000), Math.floor((ms % 1000) * 1e6)];
 let lastT = 0; const now = () => { let t = performance.timeOrigin + performance.now(); if (t <= lastT) t = lastT + 0.001; lastT = t; return ms2t(t); };
@@ -51,7 +55,17 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   const root = inode(1, IFDIR | 0o755, started); root.h = top; root.j = true; root.par = root;
   const put = (d, n, f, ok) => { d.ents.set(n, { name: n, f, cookie: d.cookie++, ok }); d.arr = null; };   // ok: it is in OPFS
   const cut = (d, n) => { d.ents.delete(n); d.arr = null; };
-  const pathOf = (d, n) => { const p = [esc(n)]; for (let x = d; x !== root; x = x.par) p.unshift(esc(x.name)); return p.join('/'); };
+  let folds = false;   // this browser's OPFS ignores case; then d.owner: key -> the name stored under it, d.alias: name -> what it is stored as
+  const stored = (d, n) => d.alias?.get(n) ?? esc(n);
+  const named = (d, s) => (folds ? d.owner?.get(foldKey(s)) ?? unesc(s).normalize('NFC') : unesc(s));
+  const lives = (d, n) => { const f = d.ents.get(n)?.f; return (d === root && n === STATE) || !!f && real(f) && f.par === d && f.name === n; };
+  /** Before a name is written to OPFS. Returns the names whose operations have to end first. */
+  function claim(d, n) { if (!folds) return []; const own = d.owner ??= new Map(), k = foldKey(esc(n)), o = own.get(k); let a = d.alias?.get(n);
+    if (!a) { if (o === undefined || o === n || !lives(d, o)) { own.set(k, n); if (o === undefined || o === n) return []; ghostAway(d, o); return [[d, o]]; }
+      const i = n.lastIndexOf('.'), ext = i > 0 && n.length - i < 12 ? n.slice(i) : ''; let h = 7; for (const c of n) h = Math.imul(h ^ c.codePointAt(0), 16777619) >>> 0;
+      do a = esc([...n.slice(0, n.length - ext.length)].slice(0, 40).join('') + '~' + (h++).toString(36) + ext); while (own.has(foldKey(a))); (d.alias ??= new Map()).set(n, a); }
+    own.set(foldKey(a), n); add(['a', d.ino, n, a]); return []; }
+  const pathOf = (d, n) => { const p = [stored(d, n)]; for (let x = d; x !== root; x = x.par) p.unshift(stored(x.par, x.name)); return p.join('/'); };
   const same = (d, n) => (m) => m[0] === d && m[1] === n;
   function name(f, d, n) { if (!f.par) { f.par = d; f.name = n; } else if (!(f.par === d && f.name === n)) (f.more ??= []).push([d, n]); f.nlink = 1 + (f.more?.length || 0); }
   function unname(f, d, n) {
@@ -78,7 +92,7 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   }
   function compact() {
     let s = JSON.stringify(['begin', gen + 1, nextIno]) + '\n' + JSON.stringify(irec(root)) + '\n'; const did = new Set();
-    const walk = (d) => { for (const e of d.ents.values()) { const f = e.f; if (!f.j) continue; if (!did.has(f)) { did.add(f); s += JSON.stringify(irec(f)) + '\n'; } s += JSON.stringify(['e', d.ino, e.name, f.ino, e.ok ? 1 : 0]) + '\n'; if (f.ents) walk(f); } };
+    const walk = (d) => { for (const e of d.ents.values()) { const f = e.f; if (!f.j) continue; if (!did.has(f)) { did.add(f); s += JSON.stringify(irec(f)) + '\n'; } s += JSON.stringify(['e', d.ino, e.name, f.ino, e.ok ? 1 : 0]) + '\n'; if (d.alias?.has(e.name)) s += JSON.stringify(['a', d.ino, e.name, d.alias.get(e.name)]) + '\n'; if (f.ents) walk(f); } };
     walk(root); for (const f of did) if (f.more?.length) s += JSON.stringify(['h', f.ino, f.par.ino, f.name]) + '\n';
     for (const f of unsaved) if (!f.gone) { data.write(f.mem.subarray(0, f.size), { at: dataPos }); s += JSON.stringify(['t', f.ino, 0]) + '\n' + JSON.stringify(['w', f.ino, 0, f.size, dataPos]) + '\n'; dataPos += f.size; }
     data.flush(); for (const [k, r] of intents) s += JSON.stringify([...r, k]) + '\n'; s += '["end"]\n';
@@ -90,13 +104,14 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   // Moves a file or folder inside OPFS. Chromium cannot move folders: then every file in it is moved.
   async function moveAny(h, d, n, d2, n2) {
     if (h.kind === 'file') return h.move(d2, n2);
-    if (typeof h.move === 'function') { try { await h.move(d2, n2); return; } catch (e) { if (!/TypeError|NotSupported|InvalidModification|NotAllowed|InvalidState/.test(e.name)) throw e; } }
+    if (typeof h.move === 'function') { try { await h.move(d2, n2); return; } catch (e) { if ((folds && foldKey(n) === foldKey(n2) && await d.isSameEntry(d2)) || !/TypeError|NotSupported|InvalidModification|NotAllowed|InvalidState/.test(e.name)) throw e; } }
     const to = await d2.getDirectoryHandle(n2, { create: true }), l = []; for await (const [k, c] of h.entries()) l.push([k, c]);
     for (let i = 0; i < l.length; i += 32) await Promise.all(l.slice(i, i + 32).map(([k, c]) => moveAny(c, h, k, to, k)));
     await d.removeEntry(n, { recursive: true });
   }
 
   const SMALL = 256 << 10, data = await openRetry(await st.getFileHandle('data', { create: true })), unsaved = new Set(); let dataPos = data.getSize();
+  { const has = (n) => st.getFileHandle(n).then(() => true, () => false); await st.getFileHandle('\u00fc', { create: true }); folds = await has('DATA') || await has('u\u0308'); }
   { // read the newest complete journal
     const logs = [];
     for (const i of [0, 1]) {
@@ -117,6 +132,7 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
         case 'l': { const f = inodes.get(r[1]); if (f) f.wall = r[2]; break; }   // we wrote it later than its 'i' line says
         case 'h': { const f = inodes.get(r[1]), d = D(r[2]); if (f && d) rehome(f, d, r[3]); break; }
         case 's': { const d1 = D(r[1]), d2 = D(r[3]), a = d1?.ents.get(r[2]), b = d2?.ents.get(r[4]); if (a && b) exchange(d1, r[2], a.f, d2, r[4], b.f); break; }
+        case 'a': { const d = D(r[1]); if (d) (d.alias ??= new Map()).set(r[2], r[3]); break; }
         case 'x': case 'm': { const k = r[r.length - 1]; open.set(k, r); nextIntent = Math.max(nextIntent, k + 1); break; }
         case 'y': open.delete(r[1]); break;
         case 't': case 'w': { const f = inodes.get(r[1]); if (f) (f.pend ??= []).push(r); break; }
@@ -125,6 +141,8 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
     }
     for (const f of inodes.values()) if (f.pend) { f.size = 0; f.mem = new Uint8Array(0); for (const r of f.pend) { if (r[0] === 't') memSize(f, r[2]); else { memSize(f, Math.max(f.size, r[2] + r[3])); data.read(f.mem.subarray(r[2], r[2] + r[3]), { at: r[4] }); } } f.pend = null; f.known = true; unsaved.add(f); }
     for (const f of [...inodes.values()]) if (!f.par) inodes.delete(f.ino);
+    for (const d of inodes.values()) if (d.alias) for (const n of d.alias.keys()) if (!d.ents.has(n)) d.alias.delete(n);
+    if (folds) { root.owner = new Map([[foldKey(STATE), STATE]]); for (const d of inodes.values()) if (d.ents) for (const e of d.ents.values()) if (lives(d, e.name)) (d.owner ??= new Map()).set(foldKey(stored(d, e.name)), e.name); }
     const at = async (p, make) => { const a = p.split('/'), n = a.pop(); let d = top; for (const x of a) d = await d.getDirectoryHandle(x, { create: make }); return [d, n]; };
     const get = async (d, n) => { try { return await d.getFileHandle(n); } catch (e) { if (e.name === 'TypeMismatchError') return d.getDirectoryHandle(n); throw e; } };
     for (const r of open.values()) {
@@ -158,8 +176,8 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   // Linux does not wait for OPFS (what is still to do is in the journal) unless far too much is open.
   const room = () => (running.size > 20000 ? Promise.race(running) : undefined);
   const dirH = async (d) => { while (!d.h && d.busy) await d.busy; return handle(d); };
-  const find = async (d, n, dir) => { const h = await dirH(d); return dir ? h.getDirectoryHandle(esc(n)) : h.getFileHandle(esc(n)); };
-  const handle = async (f) => { while (!f.h) { const m = mark(f), h = await find(...(f.loc || [f.par, f.name]), isDir(f)); if (mark(f) === m) f.h = h; } return f.h; };   // moved while we looked: that handle is wrong already
+  const find = async (d, n, dir) => { const h = await dirH(d); return dir ? h.getDirectoryHandle(n) : h.getFileHandle(n); };   // n: as stored
+  const handle = async (f) => { while (!f.h) { const m = mark(f), h = await find(...(f.loc || [f.par, stored(f.par, f.name)]), isDir(f)); if (mark(f) === m) f.h = h; } return f.h; };   // moved while we looked: that handle is wrong already
   // A moved folder: the handles of everything in it are wrong, also of what left it while it was moving (so: collected before and after).
   const within = (f, s = new Set()) => { s.add(f); if (f.ents) for (const g of [...[...f.ents.values()].filter((e) => e.f.par === f).map((e) => e.f), ...(f.ghosts?.values() || [])]) within(g, s); return s; };
   const forget = (...sets) => { for (const s of sets) for (const f of s) f.h = null; };
@@ -168,8 +186,8 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   /** Before a folder moves: deleted files that are still open leave it (their place is in the journal as a path), and all that is in it is returned. */
   const clear = (f) => { const w = within(f); for (const d of w) for (const n of [...(d.ghosts?.keys() || [])]) ghostAway(d, n); return w; };
 
-  function create(d, n, f) { f.known = true; f.own = true; f.loc = [d, n]; ghostAway(d, n);
-    phys([[d, n]], f, async () => { const dh = await dirH(d); f.h = isDir(f) ? await dh.getDirectoryHandle(esc(n), { create: true }) : await dh.getFileHandle(esc(n), { create: true }); const e = f.par.ents.get(f.name); if (e?.f === f) { e.ok = true; f.wall = f.closed = Date.now(); add(['c', f.ino, f.wall]); } }); }
+  function create(d, n, f) { f.known = true; f.own = true; const wait = claim(d, n), s = stored(d, n); f.loc = [d, s]; ghostAway(d, n);
+    phys([[d, n], ...wait], f, async () => { const dh = await dirH(d); f.h = isDir(f) ? await dh.getDirectoryHandle(s, { create: true }) : await dh.getFileHandle(s, { create: true }); const e = f.par.ents.get(f.name); if (e?.f === f) { e.ok = true; f.wall = f.closed = Date.now(); add(['c', f.ino, f.wall]); } }); }
   // Not found, but a move began meanwhile: the name in memory was ahead of OPFS. Look again after the move.
   const mark = (f) => f.moves + ':' + walls, early = (e, f, m) => e.name === 'NotFoundError' && mark(f) !== m;
   // A deleted file stays where it is until Linux has let go of it, or until its name is wanted again.
@@ -177,22 +195,22 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   function burn(f) {
     if (f.mem) { f.mem = null; memDone(f); }
     if (f.trashed) { phys([], f, async () => { await shut(f); await trash.removeEntry(String(f.ino)); }); return; } if (!f.gd) return;
-    const d = f.gd, n = f.gn; f.gd = null; d.ghosts.delete(n); phys([[d, n]], f, async () => { await shut(f); try { await (await dirH(d)).removeEntry(esc(n)); } catch (e) { if (e.name !== 'NotFoundError') throw e; } f.done(); });
+    const d = f.gd, n = f.gn, s = stored(d, n); f.gd = null; d.ghosts.delete(n); phys([[d, n]], f, async () => { await shut(f); try { await (await dirH(d)).removeEntry(s); } catch (e) { if (e.name !== 'NotFoundError') throw e; } f.done(); });
   }
   function ghostAway(d, n) { const f = d.ghosts?.get(n); if (!f) return; if (!f.held) return burn(f); d.ghosts.delete(n); f.gd = null; f.trashed = true;
     phys([[d, n]], f, async () => { const h = await handle(f); await shut(f); await h.move(trash, String(f.ino)); f.h = h; f.loc = [{ h: trash }, String(f.ino)]; f.done(); }); }
-  function follow(f, d1, n1, d2, n2) { const done = intent('m', pathOf(d1, n1), pathOf(d2, n2)); ghostAway(d2, n2);
-    if (isDir(f)) { const w = clear(f); alone(async () => { for (const x of w) await shut(x); await moveAny(await handle(f), await dirH(d1), esc(n1), await dirH(d2), esc(n2)); f.loc = [d2, n2]; forget(w, within(f)); done(); }); }
-    else phys([[d1, n1], [d2, n2]], f, async () => { const h = await handle(f); await shut(f); await h.move(await dirH(d2), esc(n2)); f.h = h; f.loc = [d2, n2]; done(); }); }
+  function follow(f, d1, n1, d2, n2) { const wait = claim(d2, n2), s1 = stored(d1, n1), s2 = stored(d2, n2), done = intent('m', pathOf(d1, n1), pathOf(d2, n2)); ghostAway(d2, n2);
+    if (isDir(f)) { const w = clear(f); alone(async () => { for (const x of w) await shut(x); await moveAny(await handle(f), await dirH(d1), s1, await dirH(d2), s2); f.loc = [d2, s2]; forget(w, within(f)); done(); }); }
+    else phys([[d1, n1], [d2, n2], ...wait], f, async () => { const h = await handle(f); await shut(f); await h.move(await dirH(d2), s2); f.h = h; f.loc = [d2, s2]; done(); }); }
   function rmFolder(d, n, f) { cut(d, n); persist(d); if (f.j) add(['d', d.ino, n]); for (const g of [...(f.ghosts?.keys() || [])]) ghostAway(f, g); f.gone = true; f.nlink = 0; inodes.delete(f.ino);
-    const done = intent('x', pathOf(d, n)); alone(async () => { try { await (await dirH(d)).removeEntry(esc(n), { recursive: true }); } catch (e) { if (e.name !== 'NotFoundError') throw e; } done(); }); }
+    const s = stored(d, n), done = intent('x', pathOf(d, n)); alone(async () => { try { await (await dirH(d)).removeEntry(s, { recursive: true }); } catch (e) { if (e.name !== 'NotFoundError') throw e; } done(); }); }
   function swap(d1, n1, f, d2, n2, g) {
-    const p1 = pathOf(d1, n1), p2 = pathOf(d2, n2), h1 = real(f) && f.par === d1 && f.name === n1, h2 = real(g) && g.par === d2 && g.name === n2, t = 'swap' + nextIntent;
+    const p1 = pathOf(d1, n1), p2 = pathOf(d2, n2), s1 = stored(d1, n1), s2 = stored(d2, n2), h1 = real(f) && f.par === d1 && f.name === n1, h2 = real(g) && g.par === d2 && g.name === n2, t = 'swap' + nextIntent;
     exchange(d1, n1, f, d2, n2, g); add(['s', d1.ino, n1, d2.ino, n2]); for (const x of [f, g]) { x.ct = now(); touch(x); } tick(d1); if (d2 !== d1) tick(d2); ghostAway(d1, n1); ghostAway(d2, n2); const w = [clear(f), clear(g)];
-    const i1 = h1 && intent('m', p1, STATE + '/' + t), i2 = h2 && intent('m', p2, p1), i3 = h1 && intent('m', STATE + '/' + t, p2);
+    if (h1) claim(d2, n2); if (h2) claim(d1, n1); const e1 = stored(d1, n1), e2 = stored(d2, n2), i1 = h1 && intent('m', p1, STATE + '/' + t), i2 = h2 && intent('m', p2, pathOf(d1, n1)), i3 = h1 && intent('m', STATE + '/' + t, pathOf(d2, n2));
     alone(async () => { const D1 = await dirH(d1), D2 = await dirH(d2), get = (d, n, x) => (isDir(x) ? d.getDirectoryHandle(n) : d.getFileHandle(n)); for (const x of [...w[0], ...w[1]]) await shut(x);
-      if (h1) { await moveAny(await get(D1, esc(n1), f), D1, esc(n1), st, t); i1(); } if (h2) { await moveAny(await get(D2, esc(n2), g), D2, esc(n2), D1, esc(n1)); i2(); } if (h1) { await moveAny(await get(st, t, f), st, t, D2, esc(n2)); i3(); }
-      if (h1) f.loc = [d2, n2]; if (h2) g.loc = [d1, n1]; forget(...w, within(f), within(g)); });
+      if (h1) { await moveAny(await get(D1, s1, f), D1, s1, st, t); i1(); } if (h2) { await moveAny(await get(D2, s2, g), D2, s2, D1, e1); i2(); } if (h1) { await moveAny(await get(st, t, f), st, t, D2, e2); i3(); }
+      if (h1) f.loc = [d2, e2]; if (h2) g.loc = [d1, e1]; forget(...w, within(f), within(g)); });
   }
 
   // ---- small new files: in memory and in the data log until they have their own OPFS file ----
@@ -244,11 +262,11 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   // the inode number of a file that nobody changed yet: from its path, so it is the same after a reload
   const hash = (s) => { let a = 0x811c9dc5, b = 0x1234567; for (let i = 0; i < s.length; i++) { a = Math.imul(a ^ s.charCodeAt(i), 16777619); b = Math.imul(b ^ s.charCodeAt(i), 0x5bd1e995) ^ (b >>> 13); } return 2 ** 40 + (a >>> 0) * 1024 + (b & 1023); };
   function adopt(d, n, h) { const e = d.ents.get(n), dir = h.kind === 'directory';   // true: it is new here
-    if (e) { if (!real(e.f)) return false; if (isDir(e.f) === dir) { if (e.f.par === d && e.f.name === n) { e.f.h ||= h; e.f.loc = [d, n]; } e.ok = true; return false; } vanish(e.f); }
-    let ino = hash(pathOf(d, n)); while (inodes.has(ino)) ino++; const f = inode(ino, dir ? IFDIR | 0o755 : IFREG | 0o644, started); f.h = h; f.loc = [d, n]; put(d, n, f, true); name(f, d, n); return true; }
+    if (e) { if (!real(e.f)) return false; if (isDir(e.f) === dir) { if (e.f.par === d && e.f.name === n) { e.f.h ||= h; e.f.loc = [d, stored(d, n)]; } e.ok = true; return false; } vanish(e.f); }
+    let ino = hash(pathOf(d, n)); while (inodes.has(ino)) ino++; const f = inode(ino, dir ? IFDIR | 0o755 : IFREG | 0o644, started); f.h = h; f.loc = [d, stored(d, n)]; put(d, n, f, true); name(f, d, n); if (folds) (d.owner ??= new Map()).set(foldKey(esc(n)), n); return true; }
   const load = (d) => d.loading ||= (async () => {
     try { if (wall) await wall; while (d.busy) await d.busy; if (d.gone) return;
-      await track((async () => { const dh = await handle(d), was = [...d.ents.values()], busy = new Set(d.names?.keys()), found = new Map(); for await (const [n, h] of dh.entries()) found.set(unesc(n), h); if (d === root) found.delete(STATE);
+      await track((async () => { const dh = await handle(d), was = [...d.ents.values()], busy = new Set(d.names?.keys()), found = new Map(); for await (const [n, h] of dh.entries()) found.set(named(d, n), h); if (d === root) found.delete(STATE);
         const skip = (n) => busy.has(n) || d.names?.has(n) || d.ghosts?.has(n); let changed = false;
         for (const [n, h] of found) if (!skip(n) && adopt(d, n, h)) changed = true;
         for (const e of was) if (d.ents.get(e.name) === e && !found.has(e.name) && real(e.f) && e.f.par === d && e.f.name === e.name && !skip(e.name)) { if (e.ok) { vanish(e.f); changed = true; } else { if (!e.f.mem) e.f.size = 0; create(d, e.name, e.f); } }
@@ -258,16 +276,16 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   /** Looks at one name in OPFS. */
   const probe = (d, n) => track((async () => { if (wall) await wall; while (d.busy) await d.busy; if (d.gone || d.names?.has(n) || d.ghosts?.has(n)) return; const e = d.ents.get(n); if (e && (!real(e.f) || e.f.par !== d || e.f.name !== n || !e.ok)) return;
     if (e && !e.f.ents) { if (!e.f.sah && !e.f.mem) { e.f.hint = true; await look(e.f).catch(() => {}); } return; }
-    let h = null; const dh = await handle(d); try { h = await dh.getFileHandle(esc(n)); } catch (x) { if (x.name === 'TypeMismatchError') h = await dh.getDirectoryHandle(esc(n)).catch(() => null); }
+    let h = null; const dh = await handle(d); try { h = await dh.getFileHandle(stored(d, n)); } catch (x) { if (x.name === 'TypeMismatchError') h = await dh.getDirectoryHandle(stored(d, n)).catch(() => null); }
     if (d.gone || wall || d.ents.get(n) !== e || d.names?.has(n) || d.ghosts?.has(n)) return; if (h ? adopt(d, n, h) : e && (vanish(e.f), true)) { d.mt = d.ct = now(); stats.external++; } })().catch(() => {}));
   // A notice about a name that we changed ourselves a moment ago is most likely about that: it is checked later, when there is nothing else to do.
   const doubts = new Map(); let doubter = null;
   const doubt = (d, n) => { doubts.set(d.ino + '/' + n, [d, n]); doubter ??= setTimeout(settle, 1200); };
   async function settle() { for (const [k, [d, n]] of doubts) { if (running.size || wall) break; if (d.gone) { doubts.delete(k); continue; } if (d.names?.has(n) || d.ghosts?.has(n) || d.ents.get(n)?.f.mem || performance.now() - (d.recent?.get(n) ?? -1e9) < 1000) continue; doubts.delete(k); await probe(d, n); } doubter = doubts.size ? setTimeout(settle, 500) : null; }
   /** The page (or Chromium's observer) says that this path changed. */
-  function changed(path, sure = true) { const a = (typeof path === 'string' ? path.split('/') : path).filter(Boolean).map(unesc); if (!a.length || a[0] === STATE) return; const n = a.pop(); let d = root;
-    for (const s of a) { const e = d.ents?.get(s); if (!e) return changed([...a.slice(0, a.indexOf(s) + 1)], sure); if (!e.f.ents) return; d = e.f; }
-    const e = d.ents.get(n); if (!d.loaded && !e) return; if (!sure && ours(d, n)) return doubt(d, n); if (e && isReg(e.f)) e.f.hint = true; return probe(d, n); }
+  function changed(path, sure = true) { const a = (typeof path === 'string' ? path.split('/') : path).filter(Boolean); if (!a.length || a[0] === STATE) return; const last = a.pop(); let d = root;
+    for (let i = 0; i < a.length; i++) { const e = d.ents?.get(named(d, a[i])); if (!e) return changed(a.slice(0, i + 1), sure); if (!e.f.ents) return; d = e.f; }
+    const n = named(d, last), e = d.ents.get(n); if (!d.loaded && !e) return; if (!sure && ours(d, n)) return doubt(d, n); if (e && isReg(e.f)) e.f.hint = true; return probe(d, n); }
   if (recheck !== Infinity && typeof FileSystemObserver === 'function') try {
     const o = new FileSystemObserver((rs) => { for (const r of rs) { const p = r.relativePathComponents || [], from = r.relativePathMovedFrom;
       if (r.type === 'errored' || r.type === 'unknown') { for (const f of inodes.values()) if (f.ents) f.hint = true; else f.seen = -1e9; if (r.type === 'errored') recheck = 2000; continue; }
@@ -292,7 +310,7 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   function out(f) { let nlink = f.nlink; if (f.ents) { nlink = 2; for (const e of f.ents.values()) if (e.f.ents) nlink++; } return { ino: f.ino, mode: f.mode, size: f.ents ? 4096 : f.size, nlink: f.gone ? 0 : nlink, uid: f.uid, gid: f.gid, rdev: f.rdev, atime: f.at, mtime: f.mt, ctime: f.ct }; }
   const all = async () => { while (running.size || unsaved.size) if (!running.size) await new Promise((r) => waiters.push(r)); else await Promise.all([...running].map((p) => p.catch(() => {}))); };
   // Created in memory and in the journal, but the tab died before OPFS had it.
-  (function again(d) { for (const e of [...d.ents.values()]) { const f = e.f; if (!real(f) || f.par !== d || f.name !== e.name) continue; f.loc = [d, e.name]; if (!e.ok) { create(d, e.name, f); if (!f.mem && !f.ents) f.known = false; } if (f.ents) again(f); } })(root);
+  (function again(d) { for (const e of [...d.ents.values()]) { const f = e.f; if (!real(f) || f.par !== d || f.name !== e.name) continue; f.loc = [d, stored(d, e.name)]; if (!e.ok) { create(d, e.name, f); if (!f.mem && !f.ents) f.known = false; } if (f.ents) again(f); } })(root);
   let est = { t: 0 };
   if (unsaved.size) saveLater(500);   // what the last session did not get to
 

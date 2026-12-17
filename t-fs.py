@@ -76,6 +76,11 @@ N = ['ü' * 100, 'a\\b', 'a:b*?"<>|', 'con', 'CON', ' lead', 'trail ', 'dot.', '
 def names():
     os.mkdir('w/n'); [w('w/n/' + x, x.encode()) for x in N]; return eq((sorted(os.listdir('w/n')), [x for x in N if r('w/n/' + x) != x.encode()], err(errno.ENAMETOOLONG, w, 'w/n/' + 'x' * 256, b'')), (sorted(N), [], True))
 t('names that browsers or Windows dislike, %d of them' % len(N), names)
+def case():
+    os.mkdir('w/c'); w('w/c/readme.md', b'1'); w('w/c/README.md', b'2'); w('w/c/one', b'3'); os.rename('w/c/one', 'w/c/ONE'); os.mkdir('w/c/dir'); w('w/c/dir/x', b'4'); os.rename('w/c/dir', 'w/c/Dir'); os.mkdir('w/c/dir'); w('w/c/dir/X', b'5')
+    w('w/c/gone', b'6'); os.remove('w/c/gone'); w('w/c/Gone', b'7'); os.sync()
+    return eq((sorted(os.listdir('w/c')), r('w/c/readme.md'), r('w/c/README.md'), r('w/c/ONE'), r('w/c/Dir/x'), r('w/c/dir/X'), r('w/c/Gone')), (['Dir', 'Gone', 'ONE', 'README.md', 'dir', 'readme.md'], b'1', b'2', b'3', b'4', b'5', b'7'))
+t('names that differ only in upper and lower case', case)
 def fifo(): os.mkfifo('w/ff'); p = subprocess.Popen('echo through > w/ff', shell=True); x = r('w/ff'); p.wait(); return eq((x, stat.S_ISFIFO(os.stat('w/ff').st_mode)), (b'through\n', True))
 t('fifo', fifo)
 def xa():   # this Python has no calls for them; overlay keeps its marks for replaced folders in them
