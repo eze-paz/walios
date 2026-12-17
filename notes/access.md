@@ -37,7 +37,16 @@ Best of each version, taking turns in one page, ms. "before" is the old converte
 
 `inv` in Firefox did not get better (3.74 before, 3.84 now). Its short inner loops pay for the loop check: 1.52 with no checks at all.
 
-WebKit, on the PC: one round only, with an earlier version of this converter, short slices: separate 2,157 ms, before 5,396, now 4,287. Final version: not run.
+WebKit runs on the PC, one round of each, so these are rough (short slices and numpy):
+
+| WebKit, PC | separate | before | now |
+|---|---:|---:|---:|
+| the 7 workloads of bench.py | 1,187.8 | 2,980.2 | 1,591.3 |
+| matmul | 14.12 | 23.28 | 24.00 |
+| inv | 12.96 | 21.14 | 17.38 |
+| sort | 27.68 | 48.38 | 29.98 |
+| sum | 1.72 | 2.42 | 2.46 |
+| fft | 3.60 | 4.16 | 4.26 |
 
 | converting (Mac, best of three) | before | now |
 |---|---:|---:|
@@ -106,6 +115,4 @@ With `BLOCKS=4095`, and `t-fork.sh` also without it:
 |---|---:|---:|---:|---:|---:|
 | Chromium | 18 ok | 15 ok | 12 ok | 16 ok | 18 ok |
 | Firefox | 18 ok | 15 ok | 12 ok | 16 ok | 18 ok |
-| WebKit | not run | not run | not run | not run | not run |
-
-WebKit runs only on the PC, and its queue was held by two runs of another session.
+| WebKit (PC) | 18 ok | 15 ok | 12 ok | 16 ok | 18 ok |
