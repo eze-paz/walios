@@ -1,0 +1,3 @@
+# walios's own C system call tests (tests/c, read only), built by t-sys-cc.mjs into bin/t/<test>long32.wasm and long64; each passes when its last line is PASS.
+#   FILES=$(ls bin/t/*long??.wasm | sed 's#.*/\(.*\).wasm#&=ct/\1#' | paste -sd,) node run-node.mjs "$(cat t-sys-c.sh)" 4 110
+mkdir -p /tmp/ct; cd /tmp/ct; n=0; g=0; for f in /ct/*; do n=$((n+1)); timeout -s KILL 15 $f >/tmp/o 2>&1 </dev/null; r=$?; if tail -1 /tmp/o | grep -q PASS; then g=$((g+1)); else echo "${f##*/} ended with $r: $(grep -v '^ok' /tmp/o | tail -4 | cut -c1-160 | tr '\n' '|')"; fi; done; echo "walios C tests: $g of $n PASS"

@@ -1,0 +1,50 @@
+// Programs built for WASI preview 1 (walios's clang.wasm and qjs.wasm), on Linux system calls. Used by wali-adapter.js.
+// As on walios, the folder "/" is open as number 3, so a relative path means a path from "/": these programs have no current folder.
+const E = { 1: 63, 2: 44, 3: 71, 4: 27, 5: 29, 6: 60, 7: 1, 8: 45, 9: 8, 10: 12, 11: 6, 12: 48, 13: 2, 14: 21, 16: 10, 17: 20, 18: 75, 19: 43, 20: 54, 21: 31, 22: 28, 23: 41, 24: 33, 25: 59, 26: 74, 27: 22, 28: 51, 29: 70, 30: 69, 31: 34, 32: 64, 33: 18, 34: 68, 35: 16, 36: 37, 38: 52, 39: 55, 40: 32, 75: 61, 95: 58, 110: 73 };
+const TYPE = { 2: 2, 4: 3, 6: 1, 8: 4, 10: 7, 12: 6 }, DTYPE = { 2: 2, 4: 3, 6: 1, 8: 4, 10: 7, 12: 6 };
+export function makeWasi({ K, NR, S, view, bytes, args, exit, stat }) {
+  const ret = (r) => (r < 0 ? E[-r] ?? 29 : 0), D8 = (v) => Number(BigInt.asUintN(32, BigInt(v))), H8 = (v) => Number(BigInt.asIntN(32, BigInt(v) >> 32n));
+  let opened = false; const root = () => { if (opened) return; opened = true; const r = K(NR.openat, -100, str('/'), 0x90000 /* O_DIRECTORY | O_CLOEXEC */, 0, 0, 0); if (r >= 0 && r !== 3) { K(NR.dup3, r, 3, 0x80000, 0, 0, 0); K(NR.close, r, 0, 0, 0, 0, 0); } };
+  const str = (s) => { const p = S() + 8192; view(); const u = bytes(); u[p] = s.charCodeAt(0); u[p + 1] = 0; return p; };
+  const path = (p, n, second) => { root(); const q = S() + (second ? 12288 : 8192); view(); const u = bytes(); if (n > 4094) return -1; if (!n) { u[q] = 46; u[q + 1] = 0; return q; } u.copyWithin(q, p, p + n); u[q + n] = 0; return q; };
+  // struct stat as wali-adapter.js writes it (x86-64) -> filestat
+  const filestat = (fd, p, flags, out) => { const t = S() + 512, r = stat(fd, p, flags, t); if (r < 0) return ret(r); const d = view(), c = (to, from) => d.setBigUint64(out + to, d.getBigUint64(t + from, true), true), ns = (to, from) => d.setBigUint64(out + to, d.getBigUint64(t + from, true) * 1000000000n + BigInt(d.getUint32(t + from + 8, true)), true);
+    c(0, 0); c(8, 8); d.setBigUint64(out + 16, BigInt(TYPE[d.getUint32(t + 24, true) >> 12] || 0), true); c(24, 16); c(32, 48); ns(40, 72); ns(48, 88); ns(56, 104); return 0; };
+  const times = (at, mt, f) => { const t = S(), d = view(), one = (o, v, set, now) => { v = BigInt.asUintN(64, BigInt(v)); d.setBigInt64(t + o, set ? v / 1000000000n : 0n, true); d.setBigInt64(t + o + 8, set ? v % 1000000000n : now ? 0x3fffffffn : 0x3ffffffen, true); }; one(0, at, f & 1, f & 2); one(16, mt, f & 4, f & 8); return t; };
+  const strings = (list, av, buf) => { const d = view(), u = bytes(); for (const s of list) { d.setUint32(av, buf, true); av += 4; u.set(s, buf); u[buf + s.length] = 0; buf += s.length + 1; } return 0; };
+  const sizes = (list, n, b) => { const d = view(); d.setUint32(n, list.length, true); d.setUint32(b, list.reduce((x, s) => x + s.length + 1, 0), true); return 0; };
+  const count = (r, out) => { if (r < 0) return ret(r); view().setUint32(out, r, true); return 0; };
+  const w = {
+    args_sizes_get: (n, b) => sizes(args().argv, n, b), args_get: (a, b) => strings(args().argv, a, b), environ_sizes_get: (n, b) => sizes(args().env, n, b), environ_get: (a, b) => strings(args().env, a, b),
+    clock_time_get: (id, prec, out) => { const t = S(), r = K(NR.clock_gettime64, id, t, 0, 0, 0, 0); if (r < 0) return ret(r); const d = view(); d.setBigUint64(out, d.getBigUint64(t, true) * 1000000000n + d.getBigUint64(t + 8, true), true); return 0; },
+    clock_res_get: (id, out) => { const t = S(), r = K(NR.clock_getres64, id, t, 0, 0, 0, 0); if (r < 0) return ret(r); const d = view(); d.setBigUint64(out, d.getBigUint64(t + 8, true), true); return 0; },
+    fd_close: (fd) => ret(K(NR.close, fd, 0, 0, 0, 0, 0)), fd_sync: (fd) => ret(K(NR.fsync, fd, 0, 0, 0, 0, 0)), fd_datasync: (fd) => ret(K(NR.fdatasync, fd, 0, 0, 0, 0, 0)),
+    fd_fdstat_get: (fd, out) => { root(); const t = S() + 1024, r = filestat(fd, 0, 0x1000, t); if (r) return r; const f = K(NR.fcntl, fd, 3, 0, 0, 0, 0), d = view(), ty = d.getUint8(t + 16); for (let i = 0; i < 24; i += 8) d.setBigUint64(out + i, 0n, true); d.setUint8(out, ty);
+      d.setUint16(out + 2, (f & 0x400 ? 1 : 0) | (f & 0x800 ? 4 : 0), true); const rights = ty === 2 ? 0x3fffffffn & ~0x24n : 0x3fffffffn; d.setBigUint64(out + 8, rights, true); d.setBigUint64(out + 16, rights, true); return 0; },
+    fd_fdstat_set_flags: (fd, f) => ret(K(NR.fcntl, fd, 4, (f & 1 ? 0x400 : 0) | (f & 4 ? 0x800 : 0), 0, 0, 0)), fd_fdstat_set_rights: () => 0,
+    fd_filestat_get: (fd, out) => filestat(fd, 0, 0x1000, out), fd_filestat_set_size: (fd, n) => ret(K(NR.ftruncate, fd, D8(n), H8(n), 0, 0, 0)), fd_filestat_set_times: (fd, a, m, f) => ret(K(NR.utimensat64, fd, 0, times(a, m, f), 0, 0, 0)),
+    fd_prestat_get: (fd, out) => { if (fd !== 3) return 8; root(); const d = view(); d.setUint32(out, 0, true); d.setUint32(out + 4, 1, true); return 0; }, fd_prestat_dir_name: (fd, p, n) => { if (fd !== 3) return 8; view(); if (n) bytes()[p] = 47; return 0; },
+    fd_read: (fd, v, n, out) => count(K(NR.readv, fd, v, n, 0, 0, 0), out), fd_write: (fd, v, n, out) => count(K(NR.writev, fd, v, n, 0, 0, 0), out), fd_pread: (fd, v, n, o, out) => count(K(NR.preadv, fd, v, n, D8(o), H8(o), 0), out), fd_pwrite: (fd, v, n, o, out) => count(K(NR.pwritev, fd, v, n, D8(o), H8(o), 0), out),
+    fd_seek: (fd, o, wh, out) => { const t = S(), r = K(NR.llseek, fd, H8(o), D8(o), t, wh, 0); if (r < 0) return ret(r); const d = view(); d.setBigUint64(out, d.getBigUint64(t, true), true); return 0; }, fd_tell: (fd, out) => w.fd_seek(fd, 0n, 1, out), fd_advise: () => 0, fd_allocate: (fd, o, n) => ret(K(NR.fallocate, fd, 0, D8(o), H8(o), D8(n), H8(n))),
+    fd_renumber: (a, b) => { const r = K(NR.dup3, a, b, 0x80000, 0, 0, 0); if (r < 0) return ret(r); K(NR.close, a, 0, 0, 0, 0, 0); return 0; },
+    fd_readdir: (fd, buf, len, cookie, out) => { const t = S() + 2048; let r = K(NR.llseek, fd, H8(cookie), D8(cookie), S(), 0, 0); if (r < 0) return ret(r); let used = 0;
+      while (used < len) { r = K(NR.getdents64, fd, t, 4096, 0, 0, 0); if (r < 0) return ret(r); if (!r) break; const d = view(), u = bytes();
+        for (let q = t; q < t + r && used < len; q += d.getUint16(q + 16, true)) { let e = q + 19; while (u[e]) e++; const n = e - q - 19, h = new Uint8Array(24 + n), x = new DataView(h.buffer); x.setBigUint64(0, d.getBigUint64(q + 8, true), true); x.setBigUint64(8, d.getBigUint64(q, true), true); x.setUint32(16, n, true); x.setUint8(20, DTYPE[u[q + 18]] || 0); h.set(u.subarray(q + 19, e), 24);
+          const k = Math.min(h.length, len - used); u.set(h.subarray(0, k), buf + used); used += k; } }
+      view().setUint32(out, used, true); return 0; },
+    path_create_directory: (d, p, n) => ret(K(NR.mkdirat, d, path(p, n), 0o777, 0, 0, 0)), path_remove_directory: (d, p, n) => ret(K(NR.unlinkat, d, path(p, n), 0x200, 0, 0, 0)), path_unlink_file: (d, p, n) => ret(K(NR.unlinkat, d, path(p, n), 0, 0, 0, 0)),
+    path_filestat_get: (d, f, p, n, out) => filestat(d, path(p, n), f & 1 ? 0 : 0x100, out), path_filestat_set_times: (d, f, p, n, a, m, fl) => ret(K(NR.utimensat64, d, path(p, n), times(a, m, fl), f & 1 ? 0 : 0x100, 0, 0)),
+    path_link: (d, f, p, n, e, q, m) => ret(K(NR.linkat, d, path(p, n), e, path(q, m, 1), f & 1 ? 0x400 : 0, 0)), path_rename: (d, p, n, e, q, m) => ret(K(NR.renameat2, d, path(p, n), e, path(q, m, 1), 0, 0)), path_symlink: (p, n, d, q, m) => ret(K(NR.symlinkat, path(p, n), d, path(q, m, 1), 0, 0, 0)),
+    path_readlink: (d, p, n, b, len, out) => count(K(NR.readlinkat, d, path(p, n), b, len, 0, 0), out),
+    path_open: (d, df, p, n, o, rights, inh, ff, out) => { const rd = BigInt(rights) & 0x4002n, wr = BigInt(rights) & 0x40n; let f = 0x88000 /* O_CLOEXEC | O_LARGEFILE */ | (wr ? (rd ? 2 : 1) : 0); if (o & 1) f |= 0x40; if (o & 2) f = f & ~3 | 0x10000; if (o & 4) f |= 0x80; if (o & 8) f |= 0x200; if (ff & 1) f |= 0x400; if (ff & 4) f |= 0x800; if (ff & 26) f |= 0x101000; if (!(df & 1)) f |= 0x20000;
+      const q = path(p, n); let r = K(NR.openat, d, q, f, 0o666, 0, 0); if (r === -21 && !(o & 1)) r = K(NR.openat, d, q, f & ~3, 0, 0, 0); return count(r, out); },   // wasi-libc asks for every right, also for a folder
+    poll_oneoff: (inp, outp, n, got) => { const d = view(), t = S(), fds = t + 1024; if (n > 200) return 28; let wait = Infinity, nf = 0; const subs = [];
+      for (let i = 0; i < n; i++) { const p = inp + 48 * i, tag = d.getUint8(p + 8), s = { user: d.getBigUint64(p, true), tag }; subs.push(s); if (tag === 0) { let v = Number(d.getBigUint64(p + 24, true)); if (d.getUint16(p + 40, true) & 1) { K(NR.clock_gettime64, d.getUint32(p + 16, true), t, 0, 0, 0, 0); const e = view(); v -= Number(e.getBigUint64(t, true)) * 1e9 + e.getUint32(t + 8, true); } s.at = Math.max(0, v); wait = Math.min(wait, s.at); } else { const e = view(); s.k = nf; e.setInt32(fds + 8 * nf, d.getUint32(p + 16, true), true); e.setUint32(fds + 8 * nf + 4, tag === 1 ? 1 : 4, true); nf++; } }
+      if (wait !== Infinity) { const e = view(); e.setBigInt64(t, BigInt(Math.floor(wait / 1e9)), true); e.setBigInt64(t + 8, BigInt(Math.floor(wait % 1e9)), true); } const r = K(NR.ppoll64, fds, nf, wait === Infinity ? 0 : t, 0, 0, 0); if (r < 0) return ret(r);
+      const e = view(); let k = 0; for (const s of subs) { const re = s.tag ? e.getUint16(fds + 8 * s.k + 6, true) : 0; if (s.tag ? !re : r > 0 || s.at > wait) continue; const o = outp + 32 * k++; for (let i = 0; i < 32; i += 8) e.setBigUint64(o + i, 0n, true); e.setBigUint64(o, s.user, true); e.setUint8(o + 10, s.tag); if (s.tag) { if (re & 32) e.setUint16(o + 8, 8, true); e.setBigUint64(o + 16, 1n, true); if (re & 16) e.setUint16(o + 24, 1, true); } }
+      e.setUint32(got, k, true); return 0; },
+    proc_exit: (c) => { exit(c); }, proc_raise: () => 52, sched_yield: () => ret(K(NR.sched_yield, 0, 0, 0, 0, 0, 0)), random_get: (p, n) => { for (let o = 0; o < n;) { const r = K(NR.getrandom, p + o, n - o, 0, 0, 0, 0); if (r < 0) return ret(r); o += r; } return 0; },
+    sock_recv: () => 52, sock_send: () => 52, sock_shutdown: () => 52, sock_accept: () => 52,
+  };
+  return w;
+}
