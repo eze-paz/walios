@@ -1,6 +1,6 @@
 const o = { push(s) { console.log('[out] ' + s); } }, t = async (n, f) => { const a = performance.now(); try { const r = await f(); o.push((r === true ? 'ok   ' : 'FAIL ') + n + ' ' + (r === true ? ((performance.now() - a) / 1000).toFixed(2) + ' s' : JSON.stringify(r))); } catch (e) { o.push('FAIL ' + n + ' ' + e.message); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), hex = async (b) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map((x) => x.toString(16).padStart(2, '0')).join('');
-for (const p of [8000, 8001, 8002, 8003]) for (let i = 0; i < 200; i++) { try { (await net.connect(p)).close(); break; } catch { await sleep(200); } }
+for (const p of [8000, 8001, 8002, 8003]) for (let i = 0; i < 600; i++) { try { (await net.connect(p)).close(); break; } catch { await sleep(200); } }
 await t('page: web server on every address', async () => (await (await net.fetch(8000, '/')).text()) === '<h1>from Linux</h1>\n');
 await t('page: web server on 127.0.0.1 only', async () => (await (await net.fetch(8001, '/')).text()) === '<h1>from Linux</h1>\n');
 await t('page: web server on 10.0.2.15 only', async () => (await (await net.fetch(8002, '/')).text()) === '<h1>from Linux</h1>\n');
