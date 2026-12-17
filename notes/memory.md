@@ -84,7 +84,7 @@ Chromium on the Mac, three rounds taking turns, best of each:
 | | before | now |
 |---|---:|---:|
 | bench.py, 7 workloads, ms | 442.2 | 429.2 |
-| a, us | b | 2450 |
+| a then pipe to b, us | 2450 | 850 |
 | fork (true), us | 1333 | 1333 |
 | fork then exec, us | 1600 | 1350 |
 | getppid, us | 0.33 | 0.34 |
