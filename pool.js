@@ -73,13 +73,15 @@ export class Pool {
   drop(id) { const c = this.c, o = this.f(id, 0); if (Atomics.sub(c, o + REFS, 1) !== 1) return; this.lock(); try { if (Atomics.load(c, o + STATE) === OUT) this.ask(3, id, 0, 0); c[o + BASE] = 0; Atomics.store(c, o + USED, 0); } finally { this.unlock(); } Atomics.add(c, GEN, 1); Atomics.notify(c, GEN); }
 }
 // One worker's use of one block.
+// tells a converted module where its block starts and ends (modules of the first converter exported the two globals)
+const place = (e, g, l) => { if (e.__blk_set) e.__blk_set(g, l); else { e.__blk_G.value = g; e.__blk_L.value = l; } };
 export class Block {
   constructor(pool, id, max) { this.pool = pool; this.id = id; this.max = max; this.held = 0; this.inst = null; this.sides = []; this.g = this.l = -1; }
   get base() { return this.pool.c[this.pool.f(this.id, BASE)] * PAGE; } get size() { return this.pool.c[this.pool.f(this.id, SIZE)] * PAGE; }
   // With threads there is no limit check: another thread may have grown the block since this one last looked.
-  sync() { const i = this.inst; if (!i) return; const b = this.base, l = this.pool.c[this.pool.f(this.id, REFS)] > 1 ? 0xffffffff : this.size; if (b !== this.g) { i.exports.__blk_G.value = this.g = b; for (const s of this.sides) s.exports.__blk_G.value = b; } if (l !== this.l) { i.exports.__blk_L.value = this.l = l; for (const s of this.sides) s.exports.__blk_L.value = l; } }
+  sync() { const i = this.inst; if (!i) return; const b = this.base, l = this.pool.c[this.pool.f(this.id, REFS)] > 1 ? 0xffffffff : this.size; if (b !== this.g || l !== this.l) { this.g = b; this.l = l; for (const s of [i, ...this.sides]) place(s.exports, b, l); } }
   // a .so linked into this program: same block, same limit, and the table slot of the program's loop-check function
-  adopt(s) { const e = s.exports; e.__blk_G.value = this.g; e.__blk_L.value = this.l; e.__blk_T.value = this.slot; this.sides.push(s); if (e.__blk_start) e.__blk_start(); }
+  adopt(s) { const e = s.exports; place(e, this.g, this.l); e.__blk_T.value = this.slot; this.sides.push(s); if (e.__blk_start) e.__blk_start(); }
   // the loop checks read this word; tickAll sets it, the program clears it and makes a system call
   ticked() { Atomics.store(new Int32Array(this.pool.memory.buffer, this.base - 65532, 1), 0, 0); }
   acquire() { this.pool.acquire(this.id); this.held++; this.sync(); } release() { if (this.held > 0) { this.held--; this.pool.release(this.id); } }
