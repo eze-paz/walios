@@ -20,7 +20,7 @@ const simdArity = (s) => (s === 12 ? 0 : SIMD1.has(s) ? 1 : s === 82 || (s >= 26
 const RM = [0x7f, 0x7e, 0x7f, 0x7f, 0x7e, 0x7e, 0x7e], RMW = [4, 8, 1, 2, 1, 2, 4], SW = [16, 8, 8, 8, 8, 8, 8, 1, 2, 4, 8, 16];
 export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = true, facts = true, loopFacts = true, fold = true, check = true, names = false } = {}) {
   const U = (n) => { n >>>= 0; const r = []; do { let b = n & 127; n >>>= 7; if (n) b |= 128; r.push(b); } while (n); return r; };
-  const S = (n) => { n |= 0; const r = []; for (;;) { const b = n & 127; n >>= 7; if ((n === 0 && !(b & 64)) || (n === -1 && b & 64)) { r.push(b); return r; } r.push(b | 128); } }, LOOK = [0x41, ...S(TICK), 0x6b, 0xfe, 0x10, 2, 0];
+  const S = (n) => { n |= 0; const r = []; for (;;) { const b = n & 127; n >>= 7; if ((n === 0 && !(b & 64)) || (n === -1 && b & 64)) { r.push(b); return r; } r.push(b | 128); } }, LOOK = [0x41, ...S(TICK), 0x6b, 0x28, 2, 0];   // an ordinary load is enough: the loop it is in also has the tick call, so no compiler moves it out; an atomic one cost 2 to 12 ms of 250 to 340
   const str = (s) => [...U(s.length), ...enc.encode(s)];
   let p = 8; const u = () => { let b = src[p++]; if (b < 128) return b; let r = b & 127, s = 128; do { b = src[p++]; r += (b & 127) * s; s *= 128; } while (b & 128); return r; }, sk = () => { while (src[p++] & 128); };
   const si = () => { let r = 0, s = 0, b; do { b = src[p++]; r |= (b & 127) << s; s += 7; } while (b & 128); return s < 32 && b & 64 ? r | (-1 << s) : r; };

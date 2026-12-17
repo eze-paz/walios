@@ -59,6 +59,8 @@ for (const side of [false, true]) for (const opt of [{}, { facts: false }, { fol
 console.log((bad ? 'FAIL' : 'ok  ') + ' every kind of access at the edges: ' + tried + ' tries, ' + kinds.length + ' kinds');
 
 // --- 2. random programs
+// Global 1 counts the loop rounds of a run and ends it at 3,000: the converted program may go on where the original trapped, and a round that moves the block takes a millisecond.
+const FUEL = [0x23, 1, ...K(1), 0x6a, 0x24, 1, 0x23, 1, ...K(3000), 0x4b, 0x04, 0x40, 0x00, 0x0b];
 function program(side) {
   const types = [[[I, I], [I]], [[I], [I]]], funcs = []; const nf = 4;
   for (let f = nf - 1; f >= 0; f--) { const leaf = f >= nf - 2 && R(2), np = f ? 1 : 2, vars = [I, I, I, I, J, F, D, V], locals = vars, li = (t) => { const c = []; for (let i = 0; i < np; i++) if (t === I) c.push(i); vars.forEach((x, i) => { if (x === t) c.push(np + i); }); return one(c); }; let depth = [], fuel = np + vars.length; locals.push?.(); let budget = 60, nloop = 0; const loopVars = [];
@@ -77,7 +79,7 @@ function program(side) {
       if (r < 8) { const [o, t] = one([[0x36, I], [0x37, J], [0x38, F], [0x39, D], [0x3a, I], [0x3b, I], [0x3e, J], [0xfd, V]]); return [...ptr(2), ...ex(t, 1 + R(2)), ...(o === 0xfd ? [0xfd, 11] : [o]), ...mem()]; }
       if (r === 8) return [...ex(I), 0x04, 0x40, ...inner(() => stmts(1 + R(3))), ...(R(2) ? [0x05, ...inner(() => stmts(1 + R(3)))] : []), 0x0b];
       if (r === 9) return [0x02, 0x40, ...inner(() => stmts(1 + R(4))), 0x0b];
-      if (r < 12) { nloop++; const c = np + vars.length + nloop - 1; return [...K(0), ...set(c), 0x03, 0x40, ...inner(() => [...stmts(1 + R(3)), ...get(c), ...K(1), 0x6a, ...tee(c), ...K(1 + R(12)), 0x49, 0x0d, 0]), 0x0b]; }
+      if (r < 12) { nloop++; const c = np + vars.length + nloop - 1; return [...K(0), ...set(c), 0x03, 0x40, ...inner(() => [...FUEL, ...stmts(1 + R(3)), ...get(c), ...K(1), 0x6a, ...tee(c), ...K(1 + R(12)), 0x49, 0x0d, 0]), 0x0b]; }
       if (r === 12 && depth.length) { const d = R(depth.length); return depth[depth.length - 1 - d] === 0 && d < depth.length && !types.x ? [...ex(I), 0x04, 0x40, ...stmts(1), 0x0f, 0x0b].length ? [...ex(I), 0x04, 0x40, ...ex(I), 0x0f, 0x0b] : [] : []; }
       if (r === 13) return leaf ? [...ex(I), ...ex(I), 0x6a, ...set(li(I))] : [0x10, 0]; if (r === 14) return [...ptr(2), ...K(-4), 0x71, ...ex(I, 1), 0xfe, 0x1e, 2, ...U(4 * R(30)), 0x1a];
       if (r === 15) return R(2) ? [...ptr(1), ...ex(I, 1), ...K(R(200)), 0xfc, 11, 0] : [...ptr(1), ...ptr(1), ...K(R(200)), 0xfc, 10, 0, 0];
@@ -87,12 +89,13 @@ function program(side) {
     funcs[f] = [f ? 1 : 0, [...vars, ...Array(nloop).fill(I)], code]; }
   return build(types, funcs, { side });
 }
-const N = +(process.argv[2] || 3000); let done = 0, full = 0, calls = 0; const t0 = performance.now();
-for (let i = 0; i < N && bad < 10; i++) { const s1 = seed, side = R(3) === 0, src = program(side), opt = { every: one([2, 3, 1024]), facts: R(6) > 0, loops: R(6) > 0, loopFacts: R(5) > 0, fold: R(6) > 0 }; let a, b; const note = `program ${i} (seed ${s1})${side ? ' side' : ''} ${JSON.stringify(opt)}`;
-  try { a = new WebAssembly.Module(src); } catch (e) { throw Error('the generator made an invalid program: ' + e.message); } try { b = new WebAssembly.Module(toBlock(src, opt)); } catch (e) { fail(note + ': ' + e.message); if (process.env.KEEP) fs.writeFileSync('bad.wasm', src); continue; } done++;
+// SHOW=1: a seed every 50 programs, SHOW=2: every step, to find where a run hangs
+const N = +(process.argv[2] || 3000); let done = 0, full = 0, calls = 0; const show = (x, n = 1) => { if (+(process.env.SHOW || 0) >= n) fs.writeSync(1, x + '\n'); }; const t0 = performance.now();
+for (let i = 0; i < N && bad < 10; i++) { if (i % 50 === 0) { show(`at ${i} seed ${seed}`); await new Promise((r) => setTimeout(r)); } const s1 = seed, side = R(3) === 0, src = program(side), opt = { every: one([2, 3, 1024]), facts: R(6) > 0, loops: R(6) > 0, loopFacts: R(5) > 0, fold: R(6) > 0 }; let a, b; const note = `program ${i} (seed ${s1})${side ? ' side' : ''} ${JSON.stringify(opt)}`;
+  show(note + ': convert', 2); try { a = new WebAssembly.Module(src); } catch (e) { throw Error('the generator made an invalid program: ' + e.message); } try { b = new WebAssembly.Module(toBlock(src, opt)); } catch (e) { fail(note + ': ' + e.message); if (process.env.KEEP) fs.writeFileSync('bad.wasm', src); continue; } done++;
   const data = new Uint8Array(2 * PAGE); for (let j = 0; j < 600; j++) { const v = R(150000); data.set([v & 255, (v >> 8) & 255, v >> 16, 0], 4 * R(PAGE / 2)); } const plan = { ticks: R(2) };
   for (let c = 0; c < 3; c++) { calls++; const args = [one([0, 64, 1000, 65536, 131000, 131072, 131068, R(131072), -4, 196608]), one([4, 2000, 70000, 131060, R(140000), R(140000)])], mem = new WebAssembly.Memory({ initial: 2, maximum: 8 }); new Uint8Array(mem.buffer).set(data);
-    const m = () => { const r = mem.buffer.byteLength; return r; }, A = new WebAssembly.Instance(a, { env: { move: () => {}, memory: mem, __memory_base: new WebAssembly.Global({ value: 'i32' }, 1000), table: new WebAssembly.Table({ initial: 1, element: 'anyfunc' }) }, wali: { SYS_brk: () => 0n } }), r = run(A.exports.f0, args); m();
+    const m = () => { const r = mem.buffer.byteLength; return r; }, A = new WebAssembly.Instance(a, { env: { move: () => {}, memory: mem, __memory_base: new WebAssembly.Global({ value: 'i32' }, 1000), table: new WebAssembly.Table({ initial: 1, element: 'anyfunc' }) }, wali: { SYS_brk: () => 0n } }), r = (show(`original f0(${args})`, 2), run(A.exports.f0, args)); show('original: ' + JSON.stringify(r) + '; converted', 2); m();
     const B1 = boot(b, side, 1, 2, plan, data), r1 = run(B1.f.f0, args), o1 = B1.outside(), m1 = B1.mem(), B2 = boot(b, side, 90, 2, plan, data), r2 = run(B2.f.f0, args), o2 = B2.outside(), m2 = B2.mem();
     if (o1 >= 0 || o2 >= 0) fail(`${note} f0(${args}) changed page ${Math.max(o1, o2)}`); if (!!r1.trap !== !!r2.trap || r1.r !== r2.r || Buffer.compare(m1, m2)) fail(`${note} f0(${args}) saw something outside its block: ${JSON.stringify([r1, r2])}`);
     if (!r.trap) { full++; if (r1.trap || r.r !== r1.r || Buffer.compare(new Uint8Array(mem.buffer), m1)) { fail(`${note} f0(${args}): ${JSON.stringify(r)} became ${JSON.stringify(r1)}`); if (process.env.KEEP) fs.writeFileSync('bad.wasm', src); } } } }
