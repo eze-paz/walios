@@ -1,0 +1,5 @@
+// What the WebKit test browser allows for wasm memory. node t-wkcaps.mjs
+import './queue.mjs'; import http from 'node:http'; import { createRequire } from 'node:module';
+const s = http.createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'text/html', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' }); r.end('<p>x'); }); await new Promise((r) => s.listen(0, '127.0.0.1', r));
+const b = await createRequire(import.meta.url)('playwright')[process.env.BROWSER || 'webkit'].launch(), p = await b.newPage(); await p.goto('http://127.0.0.1:' + s.address().port);
+console.log(b.version(), JSON.stringify(await p.evaluate(() => { const o = { coi: crossOriginIsolated, sab: typeof SharedArrayBuffer }; for (const mb of [64, 256, 1024, 2048, 4096]) for (const sh of [true, false]) try { new WebAssembly.Memory({ initial: 1, maximum: mb * 16, shared: sh }); o[mb + (sh ? ' shared' : '')] = 'ok'; } catch (e) { o[mb + (sh ? ' shared' : '')] = String(e).slice(0, 80); } return o; }), null, 1)); await b.close(); process.exit(0);
