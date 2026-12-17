@@ -15,7 +15,7 @@ const { bootMachine, consoleDevice, entropyDevice, traceBuf } = await import('/h
 if (${+(process.env.POOL ?? 8)}) { globalThis.WORKER_POOL = ${+(process.env.POOL ?? 8)}; await (await import('/host/dist/platform.js')).preparePool(); }
 let pool; if (${+(process.env.BLOCKS || 0)}) { const P = await import('/host/dist/pool.js'); pool = P.createPool(Math.min(65535, ${+(process.env.BLOCKS || 0)} * 16));
   const sw = new Worker('/host/dist/swap-worker.js', { type: 'module' }); sw.postMessage({ ...pool, file: ${!!process.env.SWAPFILE} }); await new Promise((r) => { sw.onmessage = r; });
-  window.__mem = pool.memory; const c = new Int32Array(pool.ctl); window.__stats = () => Object.entries(P.STATS).map(([k, i]) => k + '=' + c[i]).join(' '); }
+  const c = new Int32Array(pool.ctl); window.__stats = () => Object.entries(P.STATS).map(([k, i]) => k + '=' + c[i]).join(' '); }
 window.__out = ''; const d = new TextDecoder(), t0 = performance.now();
 const con = new WritableStream({ write(b) { const s = d.decode(b); if (!window.__boot) window.__boot = performance.now() - t0; window.__out += s; if (${!!process.env.MIRROR}) console.log('[out] ' + s); } });
 try { const init = new Uint8Array(await (await fetch('/init.cpio')).arrayBuffer());
@@ -38,4 +38,4 @@ try {
     await pg.evaluate(async (fs) => { const d = await navigator.storage.getDirectory(); for (const [n, s] of fs) { const w = await (await d.getFileHandle(n, { create: true })).createWritable(); await w.write(s); await w.close(); } }, [['bench.py', bench.toString()], ['micro.py', micro.toString()], ['s.sh', 'cd /root\n' + script + '\necho __DONE__\n']]);
     await pg.evaluate(() => term.paste('sh /root/s.sh\n')); await pg.waitForFunction(`/^__DONE__/m.test(${scr})`, null, { timeout: TMO, polling: 500 }); await pg.evaluate((s) => { window.__out = eval(s); }, scr); }
 } catch (e) { console.log('FAIL ' + e.message.split('\n')[0]); await pg.evaluate(() => { if (!window.__out && window.term) { const b = term.buffer.active; let o = ''; for (let i = 0; i < b.length; i++) o += b.getLine(i).translateToString(true) + '\n'; window.__out = o; } }).catch(() => {}); }
-console.log((await pg.evaluate(() => window.__out || '').catch(() => '(page gone)')).replace(/\n\s*\n+/g, '\n').slice(-(process.env.OUT || 3500))); const ps = await pg.evaluate(() => window.__stats?.()).catch(() => ''); if (ps) console.log('[pool] ' + ps); if (process.env.DUMP) console.log('[dump] ' + await pg.evaluate(() => Array.from(new Uint32Array(window.__mem.buffer, 0, 16384)).map((v, i) => (v && i >= 256 ? i + ':' + v : '')).filter(Boolean).join(' '))); await b.close(); srv.close(); process.exit(0);
+console.log((await pg.evaluate(() => window.__out || '').catch(() => '(page gone)')).replace(/\n\s*\n+/g, '\n').slice(-(process.env.OUT || 3500))); const ps = await pg.evaluate(() => window.__stats?.()).catch(() => ''); if (ps) console.log('[pool] ' + ps); await b.close(); srv.close(); process.exit(0);
