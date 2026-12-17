@@ -5,7 +5,9 @@ import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node
 import { cpio } from './cpio.mjs'; import { WALIOS } from './walios-dir.mjs'; import { toBlock, OPT } from './to-block.mjs'; import { toPassive } from './to-passive.mjs';
 const root = new URL('.', import.meta.url);
 const isWasm = (d) => d.length > 8 && d[0] === 0 && d[1] === 0x61 && d[2] === 0x73 && d[3] === 0x6d;
-export function convert(d) { if (!process.env.BLOCKS || !isWasm(d)) return d;
+// an object file (crt1.o) is wasm too, with a section called "linking": it stays as it is
+const isObject = (d) => { let p = 8; const u = () => { let r = 0, s = 0, b; do { b = d[p++]; r += (b & 127) * 2 ** s; s += 7; } while (b & 128); return r; }; while (p < d.length) { const id = d[p++], n = u(), e = p + n; if (id === 0 && d[p] === 7 && String.fromCharCode(...d.subarray(p + 1, p + 8)) === 'linking') return true; p = e; } return false; };
+export function convert(d) { if (!process.env.BLOCKS || !isWasm(d) || isObject(d)) return d;
   const f = new URL('bin/blk/' + crypto.createHash('sha1').update(d).update(toBlock.toString()).digest('hex'), root);
   if (!fs.existsSync(f)) { fs.mkdirSync(new URL('.', f), { recursive: true }); fs.writeFileSync(f, toBlock(toPassive(d), OPT)); } return fs.readFileSync(f); }
 // a package's tar: with links and modes, which tar.mjs leaves out (hard links become copies)

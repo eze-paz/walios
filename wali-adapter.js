@@ -57,7 +57,16 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   let ctl = 0, top = 0, threadPage = false, alt = [0, 2, 0], mask = null;
   let spare = null;   // [start, length] of zeroed memory behind the program that it did not ask for (patch-fast.mjs reuses memories)   // see "control page"
   const view = blk ? () => { const b = blk.base, n = blk.size; if (b !== vb || u8.length !== n || memory.buffer !== buf) { if (memory.buffer.byteLength < b + n) memory.grow(0); vb = b; buf = memory.buffer; dv = new DataView(buf, b, n); u8 = new Uint8Array(buf, b, n); u32 = new Uint32Array(buf, b, n >> 2); i32 = new Int32Array(buf, b, n >> 2); } return dv; } : () => { if (memory.buffer !== buf || buf.byteLength !== u8.length) { buf = memory.buffer; dv = new DataView(buf); u8 = new Uint8Array(buf); u32 = new Uint32Array(buf); i32 = new Int32Array(buf); } return dv; };
-  // Go grows its memory itself and takes it for granted that nobody else does: what the adapter needs is set aside before Go starts (attach).
+  // Go's memory starts behind its data and goes on to the end of memory, whatever is there, and it takes for granted that nobody else lets memory
+  // grow. So before Go starts 17 pages are put between its data and its heap, by moving the end of the data (`end` in runtime.lastmoduledatap).
+  function setAside() {
+    const N = 17 * PAGE; let room = spare ? spare[1] : 0; if (room < N) { const r = growBy(Math.ceil((N - room) / PAGE)); if (r < 0) throw new Error('out of memory'); if (!spare) spare = [r, N]; }
+    view(); const top = size(), w = (i) => (u32[i + 1] ? -1 : u32[i]); let at = -1, end = 0;
+    // noptrdata, enoptrdata, data, edata, bss, ebss, noptrbss, enoptrbss, covctrs, ecovctrs, end: eleven addresses in order, and gcdata behind them is lower
+    for (let i = 1024; i + 24 < top >> 2; i += 2) { let a = u32[i]; if (a < 4096 || a >= top || u32[i + 1]) continue; const e = w(i + 20); if (e <= end || e > top || e <= a) continue; let k = 1; for (; k < 11; k++) { const b = w(i + 2 * k); if (b < a) break; a = b; } if (k === 11 && w(i + 22) < e) { at = i + 20; end = e; } }
+    const p = Math.ceil(end / PAGE) * PAGE; if (at >= 0 && p + N <= top) { spare = [p, N]; u8.fill(0, p, p + N); u32[at] = p + N; }
+    S(); full = true;
+  }
   let full = false; const growBy = (n) => { if (full) return ENOMEM; if (blk) { const r = blk.grow(n); return r < 0 ? ENOMEM : r * PAGE; } try { return memory.grow(n) * PAGE; } catch { return ENOMEM; } };
   // A page of the program's own memory for converting structs, one per thread: three levels of 16 KB, because a signal handler's
   // system calls may run in the middle of another one (handler() below). Its address survives a fork (see fork header).
@@ -109,11 +118,15 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
       p = tail ? tp : r; view(); if (tail) u8.fill(0, p, p + tail); const end = r + pages * PAGE; if (end > p + need) release(p + need, end - p - need); return p;
     }
   }
+  // An address that is only wished for: taken if it is free. With MAP_FIXED_NOREPLACE it is an error if it is not, and memory grows up to it.
+  function place(p, n, must) {
+    if (!p && !must) return 0; if (p % PG) return must ? EINVAL : 0; const e = p + n, miss = e - size(); if (miss > 0 && (must || miss <= 1 << 25)) { const g = Math.ceil(miss / PAGE), r = growBy(g); if (r < 0) return ENOMEM; release(r, g * PAGE); }
+    const c = lock(), ok = p >= PG && e <= size() && claim(c, p, e, true); unlock(); if (ok) u8.fill(0, p, e); return ok ? p : must ? -17 : 0; }
   function mmap(addr, len, prot, flags, fd, off) {
     addr >>>= 0; len >>>= 0; off = Number(off); if (!len || off % PG || len > 0x7ff00000) return len > 0x7ff00000 ? ENOMEM : EINVAL; const anon = flags & 0x20, shared = flags & 1; let p;
     if (!anon) { const fl = K(NR.fcntl, fd, 3, 0, 0, 0, 0); if (fl < 0) return EBADF; if ((fl & 3) === 1 || (shared && prot & 2 && (fl & 3) !== 2)) return EACCES; }
     if (flags & 0x10) { p = addr; if (p % PG) return EINVAL; const e = p + up(len), miss = e - size(); if (miss > 0 && growBy(Math.ceil(miss / PAGE)) < 0) return ENOMEM; if (nshared()) dropShared(p, up(len)); const c = lock(); claim(c, p, e); unlock(); u8.fill(0, p, e); }
-    else { p = alloc(len); if (p < 0) return p; }
+    else if (!(p = place(addr, up(len), flags & 0x100000))) { p = alloc(len); if (p < 0) return p; } else if (p < 0) return p;
     if (!anon) { let at = off, got = 0;
       while (got < len) { const r = K(NR.pread64, fd, p + got, len - got, at >>> 0, Math.floor(at / 4294967296), 0);
         if (r < 0) { release(p, len); return r === -29 ? -19 : r; } if (!r) break; got += r; at += r; } }
@@ -333,7 +346,8 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
       const o = old ? old >>> 0 : S() + 600, r = K(NR.rt_sigprocmask, how, set || 0, o, n, 0, 0); if (r < 0) { mask = before; return r; } if (!mask) { view(); const was = [dv.getUint32(o, true), dv.getUint32(o + 4, true)]; mask = a ? now(was) : was; } return r; },
     // Handlers run on the normal stack here: nothing in wasm overflows into a guard page. The answer is remembered, as programs check it.
     sigaltstack: (n, o) => { view(); const was = alt; if (n) { n >>>= 0; const f = dv.getInt32(n + AS[1], true), z = dv.getUint32(n + AS[2], true); if (f & ~0x80000002) return EINVAL; if (!(f & 2) && z < 2048) return ENOMEM; alt = f & 2 ? [0, 2, 0] : [dv.getUint32(n, true), 0, z]; } if (o) for (let i = 0; i < 3; i++) dv.setUint32((o >>> 0) + AS[i], was[i], true); return 0; },
-    signalfd: (fd, m, n) => K(NR.signalfd4, fd, m, n, 0, 0, 0), memfd_create: (n, f) => { const r = K(NR.memfd_create, n, f, 0, 0, 0, 0); return r === ENOSYS ? unnamed(f & 1 ? 0x80000 : 0) : r; },
+    signalfd: (fd, m, n) => K(NR.signalfd4, fd, m, n, 0, 0, 0), membarrier: (c) => (c ? EINVAL : 0),   // none of its commands; wasm's atomics order everything
+    memfd_create: (n, f) => { if (f & ~0x1f) return EINVAL; const r = K(NR.memfd_create, n, f, 0, 0, 0, 0); return r === ENOSYS ? unnamed(f & 1 ? 0x80000 : 0) : r; },
     timer_settime: (t, f, n, o) => K(NR.timer_settime64, t, f, n, o, 0, 0), timer_gettime: (t, o) => K(NR.timer_gettime64, t, o, 0, 0, 0, 0), sched_rr_get_interval: (p, t) => K(NR.sched_rr_get_interval64, p, t, 0, 0, 0, 0),
     sendmsg, recvmsg, sendmmsg: (fd, v, n, fl) => (L === 4 ? K(NR.sendmmsg, fd, v, n, fl, 0, 0) : many(sendmsg, fd, v, n, fl, 0)), recvmmsg: (fd, v, n, fl, t) => (L === 4 ? K(NR.recvmmsg64, fd, v, n, fl, t, 0) : many(recvmsg, fd, v, n, fl, t)),
     setsockopt: (fd, l, o, p, n) => K(NR.setsockopt, fd, l, l === 1 && SOPT[o] || o, p, n, 0), getsockopt: (fd, l, o, p, n) => K(NR.getsockopt, fd, l, l === 1 && SOPT[o] || o, p, n, 0), ioctl,
@@ -506,7 +520,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
 
   // Runs the program; a fork() comes back here with its stack saved in memory, Linux copies the
   // process, and both copies replay their stack from that memory.
-  function run() { if (blk) blk.acquire(); ready = true; loop(); }
+  function run() { if (blk) blk.acquire(); if (LP && !full) setAside(); ready = true; loop(); }
   function loop() {
     for (;;) {
       inst.exports._start();
@@ -539,7 +553,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
       if (x instanceof WebAssembly.Exception && !win) { const q = S() + 600; view(); const m = was || [sig < 33 ? 2 ** (sig - 1) : 0, sig < 33 ? 0 : 2 ** (sig - 33)]; dv.setUint32(q, m[0], true); dv.setUint32(q + 4, m[1], true); K1(NR.rt_sigprocmask, was ? 2 : 1, q, 0, 8, 0, 0); mask = was; } throw x; }
     finally { if (w0) { win = w0; outer--; } if (extra) release(extra, PAGE); scratch = s0 || scratch; top = t0; }
   }
-  return { imports, addRoom: (p, n) => { spare = n ? [p, n] : null; }, attach: (i) => { inst = i; stackTop = i.exports.__stack_pointer?.value >>> 0; if (blk) { const t = i.exports.__indirect_function_table; if (t) { const n = t.length; try { t.grow(1); t.set(n, i.exports.__blk_tick); blk.slot = n; } catch { /* a fixed table: this program cannot load modules */ } } blk.inst = i; blk.sync(); } if (LP && !full) { if (!spare) { const r = growBy(17); if (r > 0) spare = [r, 17 * PAGE]; } S(); full = true; } if (dlFrom) relink(dlFrom); }, dlState, run, forkChild, vforkChild, threadChild, callHandler, handlerOf };
+  return { imports, addRoom: (p, n) => { spare = n ? [p, n] : null; }, attach: (i) => { inst = i; stackTop = i.exports.__stack_pointer?.value >>> 0; if (blk) { const t = i.exports.__indirect_function_table; if (t) { const n = t.length; try { t.grow(1); t.set(n, i.exports.__blk_tick); blk.slot = n; } catch { /* a fixed table: this program cannot load modules */ } } blk.inst = i; blk.sync(); } if (dlFrom) relink(dlFrom); }, dlState, run, forkChild, vforkChild, threadChild, callHandler, handlerOf };
 }
 
 // A program that defines its memory (python.wasm) -> the same program importing it as env.memory,
