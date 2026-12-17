@@ -17,6 +17,23 @@ Best of each version, taking turns in one page, ms. "before" is the old converte
 | Firefox, bench.py | 246.5 | 358.9 | 332.5 | 281.1 |
 | Firefox, short slices | 250.0 | 354.7 | 334.4 | 281.7 |
 
+### Cold and warm
+
+`t-warm.sh`: bench.py five times in a new page, sum of the 7 workloads, ms.
+
+| | separate | before | now |
+|---|---:|---:|---:|
+| Chromium, first run | 275.4 | 439.7 | 356.6 |
+| Chromium, best later run | 207.1 | 291.7 | 265.8 |
+| Firefox, first run | 287.9 | 509.3 | 421.7 |
+| Firefox, best later run | 248.3 | 357.1 | 338.1 |
+
+The first run is slow with separate memories, too. The likely reason: Python's main loop is one long call, and browsers do not change to optimised code in the middle of a call, so
+the first run stays in quickly made code. Later Pythons in the page start with the optimised code. Chromium's second run can still be cold (353.7 here).
+The converter cannot change that; a short warm-up of Python by the page could. Not tried.
+
+Firefox's warm time is also much better than its cold one (on the old converter 357 after 509), unlike the earlier measurement where it stayed at 491. I do not know why that one stayed.
+
 | bench.py, Chromium | separate | before | now |
 |---|---:|---:|---:|
 | nbody | 35.7 | 48.5 | 43.7 |
@@ -71,7 +88,9 @@ because the hot ones follow pointers just loaded from memory, and nothing is kno
 | constants moved into the instruction | 252.1 to 249.2. Kept |
 | checking the pointer instead of pointer plus constant | 252.1 to 268.8, worse. Dropped |
 | looking at the loop word every round instead of every 1,024 in innermost loops | Python 248.9 to 246.4, but numpy `matmul` 3.65 to 3.88 and `inv` 2.40 to 2.85, Firefox `inv` 3.82 to 4.64. Dropped |
-| branch hints, trapping by division, the limit in a local | nothing. Dropped |
+| branch hints on the limit checks | Firefox 332.4 to 334.6, nothing; Chromium 251.0 to 272.0, worse. Dropped |
+| all checks of a function jump to one trap at its end | Firefox 332.4 to 333.6, Chromium 251.0 to 249.7, nothing. Dropped |
+| trapping by division, the limit in a local | nothing. Dropped |
 
 Not tried: telling a function that its pointer parameters were already checked by the caller. About 277 of 1,876 million executed checks are on parameters.
 
