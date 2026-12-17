@@ -28,7 +28,6 @@ const srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.spl
   let f = p.startsWith('/host/') ? path.resolve('./' + (process.env.HOSTDIR || 'host') + p.slice(5)) : p.startsWith('/walios/') ? path.join(WAL, p.slice(8)) : ''; if (f && p.endsWith('/')) f = path.join(f, 'index.html');
   if (!f || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); } r.writeHead(200, { ...H, 'Content-Type': T[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r); });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const O = 'http://127.0.0.1:' + srv.address().port;
-setTimeout(() => { console.log('[gave up: the browser stopped answering]'); process.exit(3); }, TMO + 60000);   // a hung browser must not hold up the queue
 const pw = createRequire(import.meta.url)('playwright'), b = await pw[process.env.BROWSER || 'chromium'].launch({ headless: true }), pg = await b.newPage();
 pg.on('console', (m) => { if (process.env.VERBOSE || /adapter|^.out/.test(m.text())) console.log('[console] ' + m.text().slice(0, 300)); }); pg.on('crash', () => console.log('[page crashed]'));
 try {
