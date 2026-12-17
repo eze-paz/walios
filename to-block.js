@@ -1,99 +1,243 @@
 // Converts a walios program so that it runs inside a block of one memory shared by all programs.
-// Every address gets a bounds check and the block's start added: both are globals the host sets, so
-// the block can be moved while the program waits in a system call. Every loop also looks at one word of the
-// block's header, so that Linux can stop the program (kill, Ctrl+C) or give another one its turn.
+// An address is checked against the program's size (global __blk_L) and the block's start is added (global __blk_G);
+// the host sets both, so the block can be moved while the program waits in a system call. Every loop also looks at one
+// word of the block's header, so that Linux can stop the program (kill, Ctrl+C) or give another one its turn.
 // Works on programs and on .so side modules. Command line: to-block.mjs.
-const enc = new TextEncoder(), dec = new TextDecoder();
-export function toBlock(src, { loops = true, every = 1024, hint = true, strip = true } = {}) {
+//
+// What makes it cheap: the converter follows every value through a function. It knows which addresses are "a checked
+// pointer plus a small number" and leaves their check out (the spare page after a block's memory belongs to the block),
+// and it keeps __blk_G in a local until something runs that may move the block (a call, a system call).
+// Two assumptions, true in pool.js: a program's size never shrinks while a function of it runs, and a block's memory is
+// followed by a spare page. Each option below switches one idea off, for measurements.
+const enc = new TextEncoder(), dec = new TextDecoder(), SPARE = 65536, BIG = 2 ** 32 - 1, HI = 2 ** 30, STEP = 4096;
+// How many values each plain instruction takes (each gives one back), and how many bytes each load and store touches.
+const UN = new Uint8Array(256), WID = new Uint8Array(256), STORE = new Uint8Array(256);
+for (let o = 0x45; o <= 0xc4; o++) UN[o] = o === 0x45 || o === 0x50 || (o >= 0x67 && o <= 0x69) || (o >= 0x79 && o <= 0x7b) || (o >= 0x8b && o <= 0x91) || (o >= 0x99 && o <= 0x9f) || o >= 0xa7 ? 1 : 2;
+[4, 8, 4, 8, 1, 1, 2, 2, 1, 1, 2, 2, 4, 4, 4, 8, 4, 8, 1, 2, 1, 2, 4].forEach((n, i) => { WID[0x28 + i] = n; });
+for (const [o, t] of [[0x36, 0x7f], [0x3a, 0x7f], [0x3b, 0x7f], [0x37, 0x7e], [0x3c, 0x7e], [0x3d, 0x7e], [0x3e, 0x7e], [0x38, 0x7d], [0x39, 0x7c]]) STORE[o] = t;
+const SIMD1 = new Set([...[15, 16, 17, 18, 19, 20, 21, 22, 24, 25, 27, 29, 31, 33, 77, 83, 94, 95, 96, 97, 98, 99, 100, 103, 104, 105, 106, 116, 117, 122, 124, 125, 126, 127, 128, 129, 131, 132, 135, 136, 137, 138, 148, 160, 161, 163, 164, 167, 168, 169, 170, 192, 193, 195, 196, 199, 200, 201, 202, 224, 225, 227, 236, 237, 239], ...[248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 259, 260]]);
+const simdArity = (s) => (s === 12 ? 0 : SIMD1.has(s) ? 1 : s === 82 || (s >= 261 && s <= 268) || s === 275 ? 3 : 2);
+const RM = [0x7f, 0x7e, 0x7f, 0x7f, 0x7e, 0x7e, 0x7e], RMW = [4, 8, 1, 2, 1, 2, 4], SW = [16, 8, 8, 8, 8, 8, 8, 1, 2, 4, 8, 16];
+export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = true, keepL = false, facts = true, still = true, loopFacts = true, hintChecks = false, form = 'if', names = false } = {}) {
   const U = (n) => { n >>>= 0; const r = []; do { let b = n & 127; n >>>= 7; if (n) b |= 128; r.push(b); } while (n); return r; };
-  const S = (n) => { n |= 0; const r = []; for (;;) { const b = n & 127; n >>= 7; if ((n === 0 && !(b & 64)) || (n === -1 && (b & 64))) { r.push(b); return r; } r.push(b | 128); } };
   const str = (s) => [...U(s.length), ...enc.encode(s)];
-  let p = 8; const u = () => { let r = 0, s = 0, b; do { b = src[p++]; r += (b & 127) * 2 ** s; s += 7; } while (b & 128); return r; }, sk = () => { while (src[p++] & 128); };
+  let p = 8; const u = () => { let b = src[p++]; if (b < 128) return b; let r = b & 127, s = 128; do { b = src[p++]; r += (b & 127) * s; s *= 128; } while (b & 128); return r; }, sk = () => { while (src[p++] & 128); };
+  const si = () => { let r = 0, s = 0, b; do { b = src[p++]; r |= (b & 127) << s; s += 7; } while (b & 128); return s < 32 && b & 64 ? r | (-1 << s) : r; };
   const secs = []; while (p < src.length) { const id = src[p++], n = u(); secs.push({ id, s: p, e: p + n }); p += n; }
   const side = secs[0].id === 0 && dec.decode(src.subarray(secs[0].s + 1, secs[0].s + 9)) === 'dylink.0';
   const sec = (id) => secs.find((x) => x.id === id), body = (id) => { const s = sec(id); p = s.s; const n = u(); return [n, src.subarray(p, s.e)]; };
   // types, imports (functions, memory), globals
   p = sec(1).s; const types = []; for (let i = u(); i > 0; i--) { if (src[p++] !== 0x60) throw Error('type'); const np = u(), a = [...src.subarray(p, p + np)]; p += np; const nr = u(), r = [...src.subarray(p, p + nr)]; p += nr; types.push([a, r]); }
-  let min = 0, max = 0, brk = -1, nif = 0, nig = 0; const imps = [];
+  let min = 0, max = 0, brk = -1, nif = 0, nig = 0; const imps = [], ft = [], fixed = [], tags = [];
   p = sec(2).s; for (let i = u(); i > 0; i--) { const a = p; const ml = u(), m = dec.decode(src.subarray(p, p + ml)); p += ml; const fl = u(), f = dec.decode(src.subarray(p, p + fl)); p += fl; const k = src[p++];
-    if (k === 0) { const t = u(); if (m === 'wali' && f === 'SYS_brk') { brk = nif; if (types[t][0].join() !== '127' || types[t][1].join() !== '126') throw Error('brk type'); } nif++; imps.push(src.subarray(a, p)); }
+    if (k === 0) { const t = u(); if (m === 'wali' && f === 'SYS_brk') { brk = nif; if (types[t][0].join() !== '127' || types[t][1].join() !== '126') throw Error('brk type'); } nif++; ft.push(t); imps.push(src.subarray(a, p)); }
     else if (k === 2) { u(); min = u(); max = u(); }
-    else if (k === 3) { p += 2; nig++; imps.push(src.subarray(a, p)); } else if (k === 1) { p++; const g = u(); u(); if (g & 1) u(); imps.push(src.subarray(a, p)); } else if (k === 4) { p++; u(); imps.push(src.subarray(a, p)); } else throw Error('import kind ' + k); }
+    else if (k === 3) { p++; fixed.push(!src[p++]); nig++; imps.push(src.subarray(a, p)); } else if (k === 1) { p++; const g = u(); u(); if (g & 1) u(); imps.push(src.subarray(a, p)); } else if (k === 4) { p++; tags.push(u()); imps.push(src.subarray(a, p)); } else throw Error('import kind ' + k); }
   if (sec(5)) { p = sec(5).s; u(); u(); min = u(); max = u(); }
+  if (sec(13)) { p = sec(13).s; for (let i = u(); i > 0; i--) { p++; tags.push(u()); } }
   if (brk < 0 && !side) throw Error('no SYS_brk import to carry memory.grow');
-  p = sec(3).s; const ft = []; for (let i = u(); i > 0; i--) ft.push(u());
-  const [ng, globs] = body(6), [ne, exps] = body(7), G = nig + ng, L = G + 1, XL = nif + ft.length;
+  p = sec(3).s; for (let i = u(); i > 0; i--) ft.push(u());
+  if (sec(6)) { p = sec(6).s; for (let i = u(); i > 0; i--) { p++; fixed.push(!src[p++]); for (let o; (o = src[p++]) !== 0x0b;) { if (o === 0x43) p += 4; else if (o === 0x44) p += 8; else if (o === 0xfd) { u(); p += 16; } else if (o < 0x6a || o > 0x7e) sk(); } } }
+  const nf = ft.length - nif, [ng, globs] = body(6), [ne, exps] = body(7), G = nig + ng, L = G + 1, TK = G + 2, XL = ft.length;
   if (sec(11)) { p = sec(11).s; for (let i = u(); i > 0; i--) { if (src[p] !== 1) throw Error('active data segment'); p++; const n = u(); p += n; } }
-  const g = (x) => [0x20, ...U(x)], st = (x) => [0x21, ...U(x)], te = (x) => [0x22, ...U(x)], k = (n) => [0x41, ...S(n)], gg = [0x23, ...U(G)], gl = [0x23, ...U(L)];
-  const VT = { 0x7f: 0, 0x7e: 1, 0x7d: 2, 0x7c: 3, 0x7b: 4 }, STORE = { 0x36: 0x7f, 0x3a: 0x7f, 0x3b: 0x7f, 0x37: 0x7e, 0x3c: 0x7e, 0x3d: 0x7e, 0x3e: 0x7e, 0x38: 0x7d, 0x39: 0x7c };
-  const RM = [0x7f, 0x7e, 0x7f, 0x7f, 0x7e, 0x7e, 0x7e];
+  // a program is never smaller than it starts: lower addresses need no check. A .so does not know its program.
+  const MINB = side ? SPARE : Math.min(min * SPARE, HI), gg = [0x23, ...U(G)], gl = [0x23, ...U(L)];
   // a program calls its own SYS_brk import with -1; a side module reaches that function through the table
-  const TK = G + 2, tick = side ? [0x23, ...U(TK), 0x11, ...U(types.length + 1), 0] : [0x10, ...U(XL + 1)]; let nloops = 0, nh = 0; const hints = [];
-  let sites = 0; const bodies = []; p = sec(10).s; const n = u(), chunks = [];
-  for (let i = 0; i < n; i++) {
-    const size = u(), end = p + size, ls = p; let nl = types[ft[i]][0].length; const lg = u(), l0 = p; for (let j = 0; j < lg; j++) { nl += u(); p++; } const locals = src.subarray(l0, p), code = p;
-    const T = nl, N = nl + 1; let o = []; // locals: T address, N length; then two of each value type
-    const V = (ty, nth) => nl + 2 + VT[ty] * 2 + nth; let used = false, from = p; const C = nl + 12; let open = [], marks = []; const inner = new Map(); let wraps = null; const s0 = sites, n0 = nloops; const flush = (to) => { if (to > from) o.push(src.subarray(from, to)); };
-    const emit = (a, bytes) => { flush(a); o.push(bytes); from = p; used = true; };
-    // [address] -> [address inside the shared memory]; small offsets stay in the instruction (each block is followed by a spare page)
-    const tr = (off) => [...(off >= 65000 ? [0x41, ...S(off), 0x6a] : []), ...te(T), ...gl, 0x4f, 0x04, 0x40, 0x00, 0x0b, ...g(T), ...gg, 0x6a];
-    const acc = (a, pre, vals) => { const al = u(), off = u(); if (al >= 64) throw Error('memory index'); const lane = pre.lane ? [src[p++]] : []; sites++; const c = {}, idx = vals.map((v) => V(v, (c[v] = (c[v] ?? -1) + 1)));
-      emit(a, [...idx.slice().reverse().flatMap(st), ...tr(off), ...idx.flatMap(g), ...pre.op, ...U(al), ...U(off >= 65000 ? 0 : off), ...lane]); };
-    for (;;) {
-    while (p < end) {
-      const a = p, op = src[p++];
-      if (op === 0x0c || op === 0x0d || op === 0x0e) { const wi = open.findIndex((b) => b?.wrap), lab = (d) => (wi >= 0 && open.length - 1 - d < wi ? d + 1 : d);
-        if (op !== 0x0e) { const d = u(); if (lab(d) !== d) emit(a, [op, ...U(d + 1)]); } else { const c = u(), ds = []; for (let j = 0; j <= c; j++) ds.push(lab(u())); if (wi >= 0) emit(a, [op, ...U(c), ...ds.flatMap(U)]); } continue; }
-      if ((op >= 0x10 && op <= 0x15) || (op >= 0x06 && op <= 0x09) || op === 0x18 || op === 0x1f || op === 0xd5 || op === 0xd6) for (const b of open) if (b) b.leaf = false;
-      if (op >= 0x28 && op <= 0x3e) { acc(a, { op: [op] }, STORE[op] ? [STORE[op]] : []); continue; }
-      if (op === 0x3f) { p++; emit(a, [...gg, ...k(8), 0x6b, 0x28, 2, 0, ...k(16), 0x76]); continue; }
-      if (op === 0x40) { if (side) throw Error('memory.grow in a side module'); p++; emit(a, [...k(-0x80000000), 0x72, 0x10, ...U(brk), 0xa7]); continue; }
-      if (op === 0xfc) { const s = u();
-        if (s === 8) { const seg = u(); p++; emit(a, [...st(N), ...st(V(0x7f, 0)), ...g(N), 0x10, ...U(XL), ...g(V(0x7f, 0)), ...g(N), 0xfc, 8, ...U(seg), 0]); }
-        else if (s === 10) { p += 2; emit(a, [...st(N), ...st(V(0x7f, 0)), ...g(N), 0x10, ...U(XL), ...g(V(0x7f, 0)), ...g(N), 0x10, ...U(XL), ...g(N), 0xfc, 10, 0, 0]); }
-        else if (s === 11) { p++; emit(a, [...st(N), ...st(V(0x7f, 0)), ...g(N), 0x10, ...U(XL), ...g(V(0x7f, 0)), ...g(N), 0xfc, 11, 0]); }
-        else if (s === 12 || s === 14) { u(); u(); } else if (s > 7) u(); continue; }
-      if (op === 0xfe) { const s = u(), pre = { op: [0xfe, ...U(s)] };
-        if (s === 3) p++; else if (s === 0) acc(a, pre, [0x7f]); else if (s === 1) acc(a, pre, [0x7f, 0x7e]); else if (s === 2) acc(a, pre, [0x7e, 0x7e]); else if (s <= 0x16) acc(a, pre, []);
-        else if (s <= 0x1d) acc(a, pre, [RM[s - 0x17]]); else if (s <= 0x47) acc(a, pre, [RM[(s - 0x1e) % 7]]); else { const t = RM[s - 0x48]; acc(a, pre, [t, t]); } continue; }
-      if (op === 0xfb) { const s = u(); if (s >= 20 && s <= 23) sk(); else if (s < 28) throw Error('gc opcode ' + s); continue; }   // ref.test, ref.cast: CPython's call trampolines
-      if (op === 0xfd) { const s = u(), pre = { op: [0xfd, ...U(s)] };
-        if (s <= 10 || s === 92 || s === 93) acc(a, pre, []); else if (s === 11) acc(a, pre, [0x7b]); else if (s >= 84 && s <= 91) acc(a, { ...pre, lane: true }, [0x7b]);
-        else if (s === 12 || s === 13) p += 16; else if (s >= 21 && s <= 34) p++; continue; }
-      if (op === 0x03) { sk(); const l = { leaf: true, at: null, key: a, plain: src[a + 1] >= 0x40 && src[a + 1] < 0x80, wrap: !!wraps?.has(a) }; for (const b of open) if (b) b.leaf = false; open.push(l); if (l.wrap) { nloops++; const look = [...gg, ...k(12), 0x6b, 0xfe, 0x10, 2, 0], bt = src[a + 1];
-        // loop { look; loop { every 1024th time round: back to the outer loop; body } }: no call inside the hot loop
-        const b = [0x03, bt, ...look, 0x04, 0x40, ...tick, 0x0b, 0x03, bt, ...g(C), ...k(1), 0x6a, ...te(C), ...k(every - 1), 0x71, 0x45, 0x0d, 1]; marks.push([b, 2 + look.length], [b, b.length - 2]); flush(a); from = p; emit(p, b); } else if (loops) { nloops++; l.at = []; emit(p, l.at); } }
-      else if (op === 0x0b) { const l = open.pop(); if (l?.wrap) emit(p, [0x0b]); if (l?.leaf && l.plain) inner.set(l.key, 1); if (l?.at) { const look = [...gg, ...k(12), 0x6b, 0xfe, 0x10, 2, 0];
-        // a loop without calls or inner loops looks only every 1024th time round; V8 and others are told that the call is unlikely
-        if (l.leaf && every > 1) { const pre = [...g(C), ...k(1), 0x6a, ...te(C), ...k(every - 1), 0x71, 0x45]; l.at.push(...pre, 0x04, 0x40, ...look, 0x04, 0x40, ...tick, 0x0b, 0x0b); marks.push([l.at, pre.length], [l.at, pre.length + 2 + look.length]); }
-        else { l.at.push(...look, 0x04, 0x40, ...tick, 0x0b); marks.push([l.at, look.length]); } } }
-      else if (op === 0x02 || op === 0x04 || op === 0x06) { sk(); open.push(null); }
-      else if (op === 0x07 || op === 0x08 || op === 0x09 || op === 0x10 || op === 0x12 || (op >= 0x20 && op <= 0x26) || op === 0x41 || op === 0x42 || op === 0xd0 || op === 0xd2) sk();
-      else if (op === 0x18) { sk(); open.pop(); }
-      else if (op === 0x11 || op === 0x13) { u(); u(); } else if (op === 0x1c) { const c = u(); p += c; }
-      else if (op === 0x1f) { sk(); open.push(null); for (let c = u(); c > 0; c--) { const t = src[p++]; if (t < 2) u(); u(); } }
-      else if (op === 0x43) p += 4; else if (op === 0x44) p += 8; else if (op > 0xc4) throw Error('opcode ' + op.toString(16));
-    }
-    if (!loops || !strip || wraps || !inner.size) break; wraps = inner; p = from = code; o = []; open = []; marks = []; used = false; sites = s0; nloops = n0; }
-    if (!used) { chunks.push(src.subarray(ls, end)); continue; }
-    flush(end); const head = [...U(lg + 7), ...locals, 2, 0x7f, 2, 0x7f, 2, 0x7e, 2, 0x7d, 2, 0x7c, 2, 0x7b, 1, 0x7f]; chunks.push([head, ...o]);
-    if (hint && marks.length) { const pos = new Map(); let q = head.length; for (const x of o) { pos.set(x, q); q += x.length; } const at = marks.map(([x, d]) => pos.get(x) + d).sort((a, b) => a - b); hints.push([...U(nif + i), ...U(at.length)]); for (const a of at) hints.push([...U(a), 1, 0]); nh++; }
-  }
+  const tick = side ? [0x23, ...U(TK), 0x11, ...U(types.length + 1), 0] : [0x10, ...U(XL + 1)];
+
+  const twice = (a) => { const b = new a.constructor(a.length * 2); b.set(a); return b; };
+  // First pass: what each loop contains (assigned locals, calls, memory accesses), and which functions can never move the block.
+  const codeAt = new Int32Array(nf), codeEnd = new Int32Array(nf), locN = new Int32Array(nf), locAt = new Int32Array(nf); p = sec(10).s; if (u() !== nf) throw Error('function count');
+  const moves = new Uint8Array(ft.length), loopOf = new Array(nf).fill(null), callers = []; let ifs = new Uint8Array(4096), nifs = 0; const if0 = new Int32Array(nf); moves.fill(1, 0, nif);
+  const memarg = () => { if (src[p] >= 64) throw Error('memory index'); p++; sk(); };
+  const fcSkip = (s) => { if (s === 8 || s === 10 || s === 12 || s === 14) { u(); u(); } else if (s > 7) u(); };
+  const fbSkip = (s) => { if (s >= 20 && s <= 23) sk(); else throw Error('gc opcode ' + s); };   // ref.test, ref.cast: CPython's call trampolines
+  const fdSkip = (s) => { if (s <= 11 || s === 92 || s === 93) memarg(); else if (s >= 84 && s <= 91) { memarg(); p++; } else if (s === 12 || s === 13) p += 16; else if (s >= 21 && s <= 34) p++; };
+  for (let i = 0; i < nf; i++) { const size = u(), end = p + size; locAt[i] = p; codeEnd[i] = end; let nl = types[ft[nif + i]][0].length; for (let j = u(); j > 0; j--) { nl += u(); p++; } codeAt[i] = p; locN[i] = nl;
+    if0[i] = nifs; const asg = [], open = [], list = []; let acc = 0, calls = 0, move = 0, seen = null;
+    while (p < end) { const a = p, op = src[p++];
+      if (op === 0x20 || op === 0x23 || op === 0x24 || op === 0x41 || op === 0x42 || op === 0x0c || op === 0x0d) sk();
+      else if (op === 0x21 || op === 0x22) { const x = u(); if (open.length) asg.push(x); }
+      else if (op >= 0x28 && op <= 0x3e) { acc++; memarg(); }
+      else if (op === 0x10) { const f = u(); calls++; if (f < nif) move = 1; else if (!move) (seen ||= []).push(f); }
+      else if (op === 0x04) { sk(); if (nifs === ifs.length) ifs = twice(ifs); ifs[nifs] = 0; open.push({ n: nifs++ }); } else if (op === 0x05) { const b = open[open.length - 1]; if (b) ifs[b.n] = 1; } else if (op === 0x02 || op === 0x06) { sk(); open.push(null); }
+      else if (op === 0x03) { const l = { at: a, leaf: src[a + 1] >= 0x40 && src[a + 1] < 0x80, asg0: asg.length, calls0: calls, acc0: acc, move: false, acc: false, asg: null, as: null, no: new Set() }; sk(); for (const b of open) if (b) b.leaf = false; open.push(l); list.push(l); }
+      else if (op === 0x0b) { const l = open.pop(); if (l && l.asg0 !== undefined) { l.move = calls > l.calls0; if (l.move) l.leaf = false; l.acc = acc > l.acc0; l.asg = [...new Set(asg.slice(l.asg0))]; } }
+      else if (op === 0x11 || op === 0x13) { u(); u(); calls++; move = 1; } else if (op === 0x12 || op === 0x14 || op === 0x15) { sk(); calls++; move = 1; }
+      else if (op === 0x40) { p++; calls++; move = 1; } else if (op === 0x3f) { p++; acc++; }
+      else if (op === 0x0e) { for (let c = u(); c >= 0; c--) sk(); } else if (op === 0x43) p += 4; else if (op === 0x44) p += 8; else if (op === 0x1c) { const c = u(); p += c; }
+      else if (op === 0x07 || op === 0x08 || op === 0x09) { sk(); calls++; } else if (op === 0x25 || op === 0x26 || op === 0xd0 || op === 0xd2 || op === 0xd5 || op === 0xd6) sk(); else if (op === 0x19 || op === 0x0a) calls++;
+      else if (op === 0x18) { sk(); calls++; open.pop(); }
+      else if (op === 0x1f) { sk(); calls++; open.push(null); for (let c = u(); c > 0; c--) { if (src[p++] < 2) u(); u(); } }
+      else if (op === 0xfc) { const s = u(); if (s === 8 || s === 10 || s === 11) acc++; fcSkip(s); } else if (op === 0xfd) { const s = u(); if (s <= 11 || (s >= 84 && s <= 93)) acc++; fdSkip(s); }
+      else if (op === 0xfe) { acc++; if (u() === 3) p++; else memarg(); } else if (op === 0xfb) fbSkip(u()); else if (op > 0xc4) throw Error('opcode ' + op.toString(16)); }
+    if (p !== end) throw Error('function end'); if (list.length) { loopOf[i] = list; if (loops) move = 1; }
+    if (!still) move = 1; moves[nif + i] = move; if (!move && seen) callers.push([nif + i, seen]); }
+  for (let again = true; again;) { again = false; for (const [f, l] of callers) if (!moves[f] && l.some((x) => moves[x])) { moves[f] = 1; again = true; } }
+
+  // Second pass: writes the new code to B. `w` is its end; the bytes from..p of the source are still to be copied.
+  let B = new Uint8Array(src.length * 2), w = 0, from = 0, sites = 0, checks = 0, nloops = 0, nh = 0; const hints = [];
+  const flush = (to) => { const n = to - from; if (n > 0) { if (n < 24) for (let i = from; i < to; i++) B[w++] = src[i]; else { B.set(src.subarray(from, to), w); w += n; } } from = to; };
+  const put = (a) => { for (let i = 0; i < a.length; i++) B[w++] = a[i]; }, pU = (n) => { while (n > 127) { B[w++] = (n & 127) | 128; n >>>= 7; } B[w++] = n; }, pS = (n) => { for (;;) { const b = n & 127; n >>= 7; if ((n === 0 && !(b & 64)) || (n === -1 && b & 64)) { B[w++] = b; return; } B[w++] = b | 128; } };
+  // A value is a base (a number for "this unknown value") plus a constant. A fact (lo, hi) about base X says: X + lo >= 0 and
+  // X + hi < the program's size, where X is the base or the base - 2^32. Base 0 is the number zero. top: the largest value the base can have.
+  let fk = new Uint8Array(4096), flo = new Float64Array(4096), fhi = new Float64Array(4096), top = new Float64Array(4096), nv = 0;
+  const fresh = (m = BIG) => { if (++nv === fk.length) { fk = twice(fk); flo = twice(flo); fhi = twice(fhi); top = twice(top); } top[nv] = m; if (facts && m < MINB) { fk[nv] = 1; flo[nv] = 0; fhi[nv] = MINB - 1 - m; } else fk[nv] = 0; return nv; };
+  // the operand stack: base, constant, where the value's code ends in B, the local it was read from or -1
+  let sb = new Int32Array(1024), sc = new Int32Array(1024), se = new Int32Array(1024), sx = new Int32Array(1024), sp = 0;
+  const one = (i, tries) => { let again = false; const sites0 = sites, checks0 = checks, nloops0 = nloops;
+    const code = codeAt[i], end = codeEnd[i], nl = locN[i], list = loopOf[i], w0 = w, ty = types[ft[nif + i]], code0 = w0 + 40; if (B.length < code0 + (end - code) * 8 + 4096) { const b = new Uint8Array(B.length * 2 + (end - code) * 8); b.set(B.subarray(0, w0)); B = b; } w = code0; from = p = code;
+    // new locals, in this order, the unused end left out: address, block start, size, loop counter, length, two values of each type
+    const T = nl, LG = nl + 1, LL = nl + 2, C = nl + 3, N = nl + 4, VT = { 0x7f: nl + 5, 0x7e: nl + 7, 0x7c: nl + 9, 0x7d: nl + 11, 0x7b: nl + 13 }; let last = nl - 1; const use = (x) => { if (x > last) last = x; return x; };
+    const lb = new Int32Array(nl), lc = new Int32Array(nl), stamp = new Int32Array(nl), fv = new Map(), marks = []; let round = 0, nlist = 0, nif_ = if0[i], wrapAt = -1;
+    nv = 0; sp = 0; fk[0] = facts ? 1 : 0; flo[0] = 0; fhi[0] = MINB - 1; top[0] = 0; for (let j = 0; j < ty[0].length; j++) lb[j] = fresh();
+    // tr: how to undo facts and assignments when control comes from an earlier state; asg: every assigned local in code order.
+    // gOK, lOK: the locals hold __blk_G, __blk_L; gAt, lAt: since where in B. barrier: code before it must not be added to.
+    const tr = [], asg = [], fr = []; let gOK = false, gAt = 0, lOK = false, lAt = 0, barrier = 0, dead = false;
+    const now = () => w + (p - from);
+    const push = (v, c, x = -1) => { if (sp === sb.length) { sb = twice(sb); sc = twice(sc); se = twice(se); sx = twice(sx); } sb[sp] = v; sc[sp] = c; se[sp] = w + (p - from); sx[sp++] = x; };
+    const some = (t) => { for (let j = 0; j < t.length; j++) push(fresh(), 0); };
+    const pop = (n) => { sp -= n; if (sp < fr[fr.length - 1].h) throw Error('stack in function ' + i); };
+    const assign = (x, v, c) => { tr.push(1, x, lb[x], lc[x], 0); asg.push(x); lb[x] = v; lc[x] = c; };
+    // Where paths meet (the end of a block, an if, a try): f.n paths so far, f.tr = how much of the trail all of them share. For a local that differs
+    // from the shared part, f.vars has what is known on every path that changed it (n of them): the same value, or at least a common fact. f.facts: the same for facts about bases.
+    const back = (q) => { while (tr.length > q) { const e = tr.pop(), d = tr.pop(), c = tr.pop(), b = tr.pop(); if (tr.pop() === 1) { lb[b] = c; lc[b] = d; } else { fk[b] = e; flo[b] = c; fhi[b] = d; } } };
+    const meet = (d, v, c) => { if (d.v === -1) { d.v = v; d.c = c; } else if (d.v !== v || d.c !== c) d.v = -2; if (!fk[v]) d.ok = false; else if (d.ok) { d.lo = Math.max(d.lo, flo[v] - c); d.hi = Math.min(d.hi, fhi[v] - c); } };
+    // adds the present state to f, for everything that changed since trail position q: as one more path, or (low) as what all paths had that did not change it later
+    const note = (f, q, low) => { round++; f.vars ||= new Map(); f.facts ||= new Map(); for (let j = tr.length - 5; j >= q; j -= 5) { const x = tr[j + 1]; if (tr[j] === 1) { if (stamp[x] === round) continue; stamp[x] = round; let d = f.vars.get(x); if (!d) f.vars.set(x, d = { n: 0, v: -1, c: 0, ok: facts, lo: -Infinity, hi: Infinity });
+        if (!low || d.n < f.n) { meet(d, lb[x], lc[x]); d.n = low ? f.n : d.n + 1; } }
+      else { let d = f.facts.get(x); if (!d) f.facts.set(x, d = { n: 0, at: 0, lo: -Infinity, hi: Infinity }); if (d.at === round) continue; d.at = round; if (low && d.n === f.n) continue; d.n = low ? f.n : d.n + 1; if (fk[x]) { d.lo = Math.max(d.lo, flo[x]); d.hi = Math.min(d.hi, fhi[x]); } else { d.lo = Infinity; d.hi = -Infinity; } } } };
+    const undo = (q) => { let l = null; for (const f of fr) if (f.n && f.tr > q) (l ||= []).push(f); if (l) { l.sort((x, y) => y.tr - x.tr); for (const f of l) { back(f.tr); note(f, q, true); f.tr = q; } } back(q); };
+    const join = (f) => { undo(f.tr); const vars = f.vars, fs = f.facts; if (vars) { for (const [x, d] of vars) { if (d.n < f.n) meet(d, lb[x], lc[x]); } for (const [x, d] of fs) if (d.n === f.n && d.lo < Infinity && d.hi > -Infinity) { tr.push(2, x, flo[x], fhi[x], fk[x]); fk[x] = 1; flo[x] = d.lo; fhi[x] = d.hi; }
+        for (const [x, d] of vars) { if (d.v >= 0) { assign(x, d.v, d.c); continue; } const v = fresh(); if (d.ok && d.hi > -SPARE && d.lo < SPARE) { fk[v] = 1; flo[v] = d.lo; fhi[v] = d.hi; } assign(x, v, 0); } } if (f.rest >= 0) renew(f.rest); };
+    const renew = (a) => { round++; if (asg.length - a > nl * 2) { for (let x = 0; x < nl; x++) assign(x, fresh(), 0); } else for (let j = a, n = asg.length; j < n; j++) { const x = asg[j]; if (stamp[x] !== round) { stamp[x] = round; assign(x, fresh(), 0); } } };
+    // in a loop: a local that always comes back as a checked pointer moved by less than STEP is taken as one at the loop's start, too.
+    // First every assigned local is taken as such; if one turns out not to be, the function is converted again without it.
+    const holds = (x) => { const v = lb[x], c = lc[x]; return fk[v] && flo[v] <= c && fhi[v] - c >= -STEP; }, notSo = (f, all) => { for (const x of f.list.as) if (all || !holds(x)) { f.list.no.add(x); again = true; } };
+    const mark = (f) => { if (f.op === 3) { notSo(f, false); return; } if (!f.n++) { f.tr = tr.length; f.g = gOK; f.l = lOK; } else { f.g &&= gOK; f.l &&= lOK; note(f, f.tr, false); } };
+    const stop = () => { dead = true; sp = fr[fr.length - 1].h; };
+    const loseG = () => { gOK = lOK = false; barrier = now(); };
+    const maxOf = (j) => { const v = sb[j], c = sc[j]; if (v === 0) return c >>> 0; const m = top[v]; return m < BIG && c >= 0 && m + c < BIG ? m + c : BIG; };
+    const get = (x) => { B[w++] = 0x20; pU(x); }, set = (x) => { B[w++] = 0x21; pU(use(x)); }, tee = (x) => { B[w++] = 0x22; pU(use(x)); };
+    const pushG = () => { if (gOK) get(LG); else { put(gg); if (keepG) { tee(LG); gOK = true; gAt = w; } } };
+    const pushL = () => { if (lOK) get(LL); else { put(gl); if (keepL) { tee(LL); lOK = true; lAt = w; } } };
+    const reload = () => { if (keepG) { put(gg); set(LG); gOK = true; gAt = w; } if (keepL) { put(gl); set(LL); lOK = true; lAt = w; } };
+    // An access of `size` bytes by the instruction at a..opEnd, with values of the types `vals` above the address; p is behind the offset.
+    const access = (a, opEnd, al, off, size, vals) => { sites++; const j = sp - 1 - vals.length, aEnd = p; if (j < fr[fr.length - 1].h) throw Error('address in function ' + i); const v = sb[j], c = sc[j], q = se[j]; if (al >= 64) throw Error('memory index');
+      const need = !fk[v] || c < flo[v] || c + off + size - fhi[v] > SPARE, big = need && off + size > SPARE, k = big ? c + off : c;
+      // the values above the address: if only plain code made them, the address is made ready before them, else they are set aside
+      const aside = vals.length > 0 && q < barrier, l0 = lOK; let tail = null; flush(a); const at = vals.length ? q : w;
+      if (aside) { for (let n = vals.length - 1; n >= 0; n--) set(VT[vals[n]] + (n > 0 && vals[0] === vals[n] ? 1 : 0)); } else if (vals.length) { tail = B.slice(q, w); w = q; if (gAt > q) gOK = false; if (lAt > q) lOK = false; }
+      if (big) { B[w++] = 0x41; pS(off | 0); B[w++] = 0x6a; }
+      if (need) { checks++; let x = big || aside || q !== at ? -1 : sx[j];
+        if (form === 'none') { /* for measurements only: not safe */ } else if (form === 'div') { if (x < 0) { tee(x = T); } get(x); pushL(); B[w++] = 0x49; B[w++] = 0x6e; B[w++] = 0x1a; get(x); }
+        else { if (x < 0) tee(x = T); pushL(); B[w++] = 0x4f; if (hintChecks) marks.push(w); B[w++] = 0x04; B[w++] = 0x40; B[w++] = 0; B[w++] = 0x0b; get(x); }
+        if (facts) { const near = fk[v] && Math.abs(k - flo[v]) <= SPARE && Math.abs(k - fhi[v]) <= SPARE; if (near || !fk[v] || top[v] === BIG) { tr.push(2, v, flo[v], fhi[v], fk[v]); if (near) { if (k < flo[v]) flo[v] = k; if (k > fhi[v]) fhi[v] = k; } else { fk[v] = 1; flo[v] = fhi[v] = k; } } } }
+      pushG(); B[w++] = 0x6a;
+      if (tail) { if (hintChecks) { const by = w - q; let m = marks.length - (need ? 2 : 1); while (m >= 0 && marks[m] >= q) marks[m--] += by; if (need) { const me = marks.pop(); marks.splice(m + 1, 0, me); } } for (let n = 0; n < tail.length; n++) B[w++] = tail[n]; if (l0 && !lOK) { lOK = true; lAt = w; } } else if (aside) for (let n = 0; n < vals.length; n++) get(VT[vals[n]] + (n > 0 && vals[0] === vals[n] ? 1 : 0));
+      from = a; flush(opEnd); pU(al); pU(big ? 0 : off); from = aEnd; };
+    const look = () => put([0x41, 12, 0x6b, 0xfe, 0x10, 2, 0]), arm = () => { marks.push(w); B[w++] = 0x04; B[w++] = 0x40; };
+    const open = (op) => { let np = 0, nr = 0; const b = src[p]; if (b === 0x40) p++; else if (b > 0x40 && b < 0x80) { p++; nr = 1; if (b < 0x6a) throw Error('block type'); } else { const t = types[si()]; np = t[0].length; nr = t[1].length; } if (op === 4) pop(1);
+      return { op, h: sp - np, np, nr, n: 0, tr: 0, vars: null, facts: null, rest: -1, g: false, l: false, tr0: tr.length, asg0: asg.length, g0: gOK, l0: lOK, wrap: false, list: null }; };
+    const lab = (d) => (wrapAt >= 0 && fr.length - 1 - d < wrapAt ? d + 1 : d);   // a wrapped loop is two loops
+    fr.push({ op: 2, h: 0, np: 0, nr: ty[1].length, n: 0, tr: 0, vars: null, facts: null, rest: -1, g: false, l: false, tr0: 0, asg0: 0, g0: false, l0: false, wrap: false });
+    while (p < end) { const a = p;
+      if (dead) { // unreachable code is left out
+        let d = 0; for (;;) { const o = src[p]; if (d === 0 && (o === 0x0b || o === 0x05 || o === 0x07 || o === 0x19 || o === 0x18)) break; p++;
+          if (o === 0x0b) d--; else if (o === 0x18) { sk(); d--; } else if (o === 0x02 || o === 0x03 || o === 0x04 || o === 0x06) { if (o === 3) nlist++; else if (o === 4) nif_++; sk(); d++; } else if (o === 0x1f) { sk(); d++; for (let c = u(); c > 0; c--) { if (src[p++] < 2) u(); u(); } }
+          else if ((o >= 0x20 && o <= 0x26) || o === 0x41 || o === 0x42 || o === 0x0c || o === 0x0d || o === 0x10 || o === 0x12 || o === 0x14 || o === 0x15 || (o >= 0x07 && o <= 0x09) || o === 0xd0 || o === 0xd2 || o === 0xd5 || o === 0xd6) sk();
+          else if (o === 0x11 || o === 0x13) { u(); u(); } else if (o >= 0x28 && o <= 0x3e) memarg(); else if (o === 0x3f || o === 0x40) p++; else if (o === 0x0e) { for (let c = u(); c >= 0; c--) sk(); } else if (o === 0x43) p += 4; else if (o === 0x44) p += 8; else if (o === 0x1c) { const c = u(); p += c; }
+          else if (o === 0xfc) fcSkip(u()); else if (o === 0xfd) fdSkip(u()); else if (o === 0xfe) { if (u() === 3) p++; else memarg(); } else if (o === 0xfb) fbSkip(u()); }
+        if (p > a) { flush(a); from = p; continue; } }
+      const op = src[p++];
+      if (op === 0x20) { const x = u(); push(lb[x], lc[x], x); }
+      else if (op === 0x21) { const x = u(); pop(1); assign(x, sb[sp], sc[sp]); }
+      else if (op === 0x22) { const x = u(); assign(x, sb[sp - 1], sc[sp - 1]); se[sp - 1] = now(); sx[sp - 1] = x; }
+      else if (op === 0x41) push(0, si());
+      else if (op === 0x6a) { pop(2); const j = sp; if (sb[j + 1] === 0) push(sb[j], (sc[j] + sc[j + 1]) | 0); else if (sb[j] === 0) push(sb[j + 1], (sc[j] + sc[j + 1]) | 0); else push(fresh(Math.min(maxOf(j) + maxOf(j + 1), BIG)), 0); }
+      else if (op === 0x6b) { pop(2); if (sb[sp + 1] === 0) push(sb[sp], (sc[sp] - sc[sp + 1]) | 0); else push(fresh(), 0); }
+      else if (op >= 0x28 && op <= 0x35) { const al = u(), off = u(); access(a, a + 1, al, off, WID[op], []); sp--; push(fresh(op === 0x2d ? 255 : op === 0x2f ? 65535 : BIG), 0); }
+      else if (op >= 0x36 && op <= 0x3e) { const al = u(), off = u(); access(a, a + 1, al, off, WID[op], [STORE[op]]); pop(2); }
+      else if (op >= 0x45 && op <= 0xc4) { const n = UN[op]; pop(n); let m = BIG, f = -1;
+        if (op <= 0x66) m = 1; else if (op <= 0x69) m = 32;
+        else if (op >= 0x6c && op <= 0x78) { const x = maxOf(sp), y = maxOf(sp + 1), k = sb[sp + 1] === 0 ? sc[sp + 1] : null;
+          if (op === 0x71) { m = Math.min(x, y); const j = k !== null && k < 0 ? sp : sb[sp] === 0 && sc[sp] < 0 ? sp + 1 : -1, v = j < 0 ? 0 : sb[j], h = j < 0 ? 0 : fhi[v] - sc[j];
+            if (j >= 0 && facts && m >= MINB && fk[v] && flo[v] <= sc[j] && h > -SPARE) { f = fresh(m); fk[f] = 1; flo[f] = 0; fhi[f] = Math.min(h, HI); } }   // rounding a checked pointer down
+          else if (op === 0x72 || op === 0x73) { if (x < 2 ** 31 && y < 2 ** 31) m = 2 ** (32 - Math.clz32(Math.max(x, y))) - 1; }
+          else if (op === 0x74) { if (k !== null && x * 2 ** (k & 31) < BIG) m = x * 2 ** (k & 31); } else if (op === 0x76) m = k !== null ? Math.floor(x / 2 ** (k & 31)) : x; else if (op === 0x75) { if (x < 2 ** 31) m = x; }
+          else if (op === 0x6c) { if (x * y < BIG) m = x * y; } else if (op === 0x6e) m = x; else if (op === 0x70) m = Math.min(x, Math.max(y - 1, 0)); }
+        push(f > 0 ? f : fresh(m), 0); }
+      else if (op === 0x10) { const f = u(), t = types[ft[f]]; pop(t[0].length); if (moves[f]) loseG(); some(t[1]); }
+      else if (op === 0x11) { const t = types[u()]; u(); pop(1 + t[0].length); loseG(); some(t[1]); }
+      else if (op === 0x23) { const x = u(); let v; if (fixed[x]) { v = fv.get(x); if (v === undefined) fv.set(x, v = fresh()); } else v = fresh(); push(v, 0); }
+      else if (op === 0x24) { sk(); pop(1); }
+      else if (op === 0x0c || op === 0x0d) { if (op === 0x0d) pop(1); const d = u(), n = lab(d); if (n !== d) { flush(a); B[w++] = op; pU(n); from = p; } mark(fr[fr.length - 1 - d]); if (op === 0x0c) stop(); barrier = now(); }
+      else if (op === 0x0e) { pop(1); const c = u(), ds = []; for (let j = 0; j <= c; j++) ds.push(u()); if (wrapAt >= 0) { flush(a); B[w++] = op; pU(c); for (const d of ds) pU(lab(d)); from = p; } for (const d of new Set(ds)) mark(fr[fr.length - 1 - d]); stop(); }
+      else if (op === 0x02 || op === 0x04 || op === 0x06) { const f = open(op); fr.push(f); if (op === 4 && !ifs[nif_++]) mark(f); barrier = now(); }
+      else if (op === 0x03) { const l = list[nlist++], f = open(op), bt = src.subarray(a + 1, p), want = l.acc && ((keepG && !gOK) || (keepL && !lOK)); if (l.at !== a) throw Error('loop list'); fr.push(f); flush(a);
+        f.list = l; l.as = []; for (const x of l.asg) { const ok = loopFacts && facts && tries < 8 && !l.no.has(x) && holds(x), v = fresh(); if (ok) { fk[v] = 1; flo[v] = 0; fhi[v] = -STEP; l.as.push(x); } else l.no.add(x); assign(x, v, 0); } for (let j = 0; j < f.np; j++) { sb[f.h + j] = fresh(); sc[f.h + j] = 0; }
+        if (loops && l.leaf && every > 1) { // loop { if the counter is full { look, perhaps call; counter = 0 }; loop { count; if full, back to the outer loop; body } }: no call inside the hot loop
+          nloops++; f.wrap = true; wrapAt = fr.length - 1; if (want) reload();
+          B[w++] = 3; put(bt); get(use(C)); B[w++] = 0x41; pS(every); B[w++] = 0x4e; arm(); put(gg); look(); arm(); put(tick); if (gOK || lOK) reload(); B[w++] = 0x0b; B[w++] = 0x41; B[w++] = 0; set(C); B[w++] = 0x0b;
+          B[w++] = 3; put(bt); get(C); B[w++] = 0x41; B[w++] = 1; B[w++] = 0x6a; tee(C); B[w++] = 0x41; pS(every); B[w++] = 0x4e; marks.push(w); B[w++] = 0x0d; B[w++] = 1; from = p; }
+        else if (loops) { nloops++; if (want && !l.move && keepL && !lOK) reload(); gOK = false; if (l.move) lOK = false; B[w++] = 3; put(bt); pushG(); look(); arm(); put(tick); if (gOK || lOK) { const x = lOK; reload(); lOK = x; } B[w++] = 0x0b; from = p; }
+        else if (l.move) gOK = lOK = false; else if (want) { reload(); from = a; }
+        barrier = now(); }
+      else if (op === 0x05) { const f = fr[fr.length - 1]; if (!dead) { if (sp !== f.h + f.nr) throw Error('else in function ' + i); mark(f); } undo(f.tr0); gOK = f.g0; lOK = f.l0; gAt = lAt = 0; dead = false; f.op = 5; sp = f.h; for (let j = 0; j < f.np; j++) push(fresh(), 0); barrier = now(); }
+      else if (op === 0x07 || op === 0x19) { const f = fr[fr.length - 1]; if (!dead) mark(f); undo(f.tr0); renew(f.asg0); gOK = lOK = false; dead = false; f.op = 7; sp = f.h; if (op === 7) some(types[tags[u()]][0]); barrier = now(); }
+      else if (op === 0x0b || op === 0x18) { const f = fr[fr.length - 1]; if (!dead && sp !== f.h + f.nr) throw Error('end in function ' + i + ' at ' + (a - code)); if (op === 0x18) sk();
+        fr.pop(); if (!fr.length) { if (p !== end) throw Error('code after the end'); break; }
+        if (f.wrap) { flush(p); B[w++] = 0x0b; wrapAt = -1; }
+        if (f.n) { if (!dead) mark(f); dead = false; gOK = f.g; lOK = f.l; join(f); }
+        gAt = lAt = 0; sp = f.h; for (let j = 0; j < f.nr; j++) push(fresh(), 0); barrier = now(); if (dead) { flush(p); B[w++] = 0; stop(); } }
+      else if (op === 0x0f || op === 0x00) stop(); else if (op === 0x01) { /* nop */ }
+      else if (op === 0x1a) pop(1);
+      else if (op === 0x1b || op === 0x1c) { if (op === 0x1c) { const c = u(); p += c; } pop(3); const x = sb[sp], y = sb[sp + 1], v = fresh(Math.max(maxOf(sp), maxOf(sp + 1))); if (facts && !fk[v] && fk[x] && fk[y]) { fk[v] = 1; flo[v] = Math.max(flo[x] - sc[sp], flo[y] - sc[sp + 1]); fhi[v] = Math.min(fhi[x] - sc[sp], fhi[y] - sc[sp + 1]); } push(v, 0); }
+      else if (op === 0x42) { sk(); push(fresh(), 0); } else if (op === 0x43) { p += 4; push(fresh(), 0); } else if (op === 0x44) { p += 8; push(fresh(), 0); }
+      else if (op === 0x3f) { p++; flush(a); pushG(); put([0x41, 8, 0x6b, 0x28, 2, 0, 0x41, 16, 0x76]); from = p; push(fresh(), 0); }
+      else if (op === 0x40) { if (side) throw Error('memory.grow in a side module'); p++; pop(1); flush(a); B[w++] = 0x41; pS(-0x80000000); B[w++] = 0x72; B[w++] = 0x10; pU(brk); B[w++] = 0xa7; from = p; loseG(); push(fresh(), 0); }
+      else if (op === 0x12 || op === 0x15) { sk(); stop(); } else if (op === 0x13) { u(); u(); stop(); }
+      else if (op === 0x14) { const t = types[u()]; pop(1 + t[0].length); loseG(); some(t[1]); }
+      else if (op === 0x08 || op === 0x09) { sk(); stop(); } else if (op === 0x0a) stop();
+      else if (op === 0x1f) { const f = open(op), g = gOK, l = lOK; gOK = lOK = false; for (let c = u(); c > 0; c--) { if (src[p++] < 2) u(); const at = p, d = u(), n = lab(d); if (n !== d) { flush(at); pU(n); from = p; } const t = fr[fr.length - 1 - d]; if (t.op === 3) notSo(t, true); else { mark(t); if (t.rest < 0) t.rest = asg.length; } } gOK = g; lOK = l; fr.push(f); barrier = now(); }
+      else if (op === 0x25) { sk(); pop(1); push(fresh(), 0); } else if (op === 0x26) { sk(); pop(2); } else if (op === 0xd0 || op === 0xd2) { sk(); push(fresh(), 0); } else if (op === 0xd1 || op === 0xd4) { pop(1); push(fresh(), 0); } else if (op === 0xd3) { pop(2); push(fresh(), 0); }
+      else if (op === 0xd5 || op === 0xd6) { if (wrapAt >= 0) throw Error('br_on_null in a loop'); pop(1); mark(fr[fr.length - 1 - u()]); if (op === 0xd5) push(fresh(), 0); barrier = now(); }
+      else if (op === 0xfb) { fbSkip(u()); pop(1); push(fresh(), 0); }
+      else if (op === 0xfc) { const s = u();
+        if (s < 8) { pop(1); push(fresh(), 0); } else if (s === 9 || s === 13) u(); else if (s === 15) { u(); pop(2); push(fresh(), 0); } else if (s === 16) { u(); push(fresh(), 0); } else if (s === 12 || s === 14) { u(); u(); pop(3); } else if (s === 17) { u(); pop(3); }
+        else { const seg = s === 8 ? u() : 0, A = VT[0x7f], xl = () => { get(N); B[w++] = 0x10; pU(XL); }; p += s === 10 ? 2 : 1; pop(3); flush(a);   // the true size is checked by a function of its own (xl), also when the program has threads
+          set(N); set(A); xl(); get(A); if (s === 10) xl(); get(N); B[w++] = 0xfc; pU(s); if (s === 8) pU(seg); B[w++] = 0; if (s === 10) B[w++] = 0; from = p; } }
+      else if (op === 0xfe) { const s = u(), oe = p; if (s === 3) p++; else { const al = u(), off = u(); let n = [], sz, r = true;
+          if (s === 0) { n = [0x7f]; sz = 4; } else if (s === 1) { n = [0x7f, 0x7e]; sz = 4; } else if (s === 2) { n = [0x7e, 0x7e]; sz = 8; } else if (s <= 0x16) sz = RMW[s - 0x10]; else if (s <= 0x1d) { n = [RM[s - 0x17]]; sz = RMW[s - 0x17]; r = false; }
+          else if (s <= 0x47) { n = [RM[(s - 0x1e) % 7]]; sz = RMW[(s - 0x1e) % 7]; } else { const t = RM[s - 0x48]; n = [t, t]; sz = RMW[s - 0x48]; } access(a, oe, al, off, sz, n); pop(1 + n.length); if (r) push(fresh(), 0); } }
+      else if (op === 0xfd) { const s = u(), oe = p;
+        if (s <= 11 || (s >= 84 && s <= 93)) { const al = u(), off = u(), lane = s >= 84 && s <= 91, n = s === 11 || lane ? [0x7b] : []; access(a, oe, al, off, s <= 11 ? SW[s] : s === 92 ? 4 : s === 93 ? 8 : 1 << ((s - 84) & 3), n); if (lane) p++; pop(1 + n.length); if (s !== 11 && !(s >= 88 && s <= 91)) push(fresh(), 0); }
+        else { fdSkip(s); pop(simdArity(s)); push(fresh(), 0); } }
+      else throw Error('opcode ' + op.toString(16)); }
+    if (again) { w = w0; sites = sites0; checks = checks0; nloops = nloops0; return false; }
+    flush(end);
+    // size, locals and code, moved down to where the function starts
+    p = locAt[i]; const lg = u(), ol = src.subarray(p, code), add = []; let left = last - nl + 1; for (const [n, t] of [[7, 0x7f], [2, 0x7e], [2, 0x7c], [2, 0x7d], [2, 0x7b]]) if (left > 0) { add.push(Math.min(n, left), t); left -= n; }
+    const head = U(lg + add.length / 2), hl = head.length + ol.length + add.length, n = w - code0, size = U(hl + n), body0 = w0 + size.length; B.copyWithin(body0 + hl, code0, w);
+    w = w0; put(size); put(head); put(ol); put(add); w += n; p = end;
+    if (hint && marks.length) { for (const x of U(nif + i)) hints.push(x); for (const x of U(marks.length)) hints.push(x); for (const m of marks) { for (const x of U(m - code0 + hl)) hints.push(x); hints.push(1, 0); } nh++; }
+    return true; };
+  for (let i = 0; i < nf; i++) for (let t = 0; !one(i, t);) t++;
   // xl(address, length) for the bulk instructions; the block's true size is kept just before its start.
   // (The check must stay free of calls: a call on its failure path made Python over twice as slow in Chromium.)
-  const xl = [1, 1, 0x7f, ...gg, ...k(8), 0x6b, 0x28, 2, 0, 0x22, 2, ...g(0), 0x49, ...g(1), ...g(2), ...g(0), 0x6b, 0x4b, 0x72, 0x04, 0x40, 0x00, 0x0b, ...g(0), ...gg, 0x6a, 0x0b];
-  chunks.push(xl); if (!side) chunks.push([0, 0x41, ...S(-1), 0x10, ...U(brk), 0x1a, 0x0b]);
+  const g = (x) => [0x20, x], xl = [1, 1, 0x7f, ...gg, 0x41, 8, 0x6b, 0x28, 2, 0, 0x22, 2, ...g(0), 0x49, ...g(1), ...g(2), ...g(0), 0x6b, 0x4b, 0x72, 0x04, 0x40, 0x00, 0x0b, ...g(0), ...gg, 0x6a, 0x0b];
+  const extra = []; for (const f of side ? [xl] : [xl, [0, 0x41, 0x7f, 0x10, ...U(brk), 0x1a, 0x0b]]) extra.push(...U(f.length), ...f);
   const parts = [src.subarray(0, 8)]; const len = (b) => b.reduce((t, x) => t + x.length, 0), add = (id, b) => { parts.push(Uint8Array.from([id, ...U(len(b))])); for (const x of b) parts.push(x instanceof Uint8Array ? x : Uint8Array.from(x)); };
   for (const s of secs) { const raw = src.subarray(s.s, s.e);
-    if (side && s === secs[0]) { add(0, [raw]); continue; }
+    if (s.id === 0 && (s === secs[0] ? side : names && dec.decode(raw.subarray(1, 5)) === 'name')) { add(0, [raw]); continue; }
     if (s.id === 0 || s.id === 5 || s.id === 8) continue;
     if (s.id === 1) { p = s.s; const c = u(); add(1, [U(c + 2), src.subarray(p, s.e), [0x60, 2, 0x7f, 0x7f, 1, 0x7f, 0x60, 0, 0]]); }
     else if (s.id === 2) add(2, [U(imps.length + 1), ...imps, [...str('env'), ...str('memory'), 2, 3, 1, ...U(65536)]]);
-    else if (s.id === 3) { p = s.s; u(); add(3, [U(ft.length + (side ? 1 : 2)), src.subarray(p, s.e), U(types.length), side ? [] : U(types.length + 1)]); }
+    else if (s.id === 3) { p = s.s; u(); add(3, [U(nf + (side ? 1 : 2)), src.subarray(p, s.e), U(types.length), side ? [] : U(types.length + 1)]); }
     else if (s.id === 6) add(6, [U(ng + 3), globs, [0x7f, 1, 0x41, 0, 0x0b, 0x7f, 1, 0x41, 0, 0x0b, 0x7f, 1, 0x41, 0, 0x0b]]);
     else if (s.id === 7) { const ex = [[...str('__blk_G'), 3, ...U(G)], [...str('__blk_L'), 3, ...U(L)], [...str('__blk_T'), 3, ...U(TK)]]; if (!side) ex.push([...str('__blk_tick'), 0, ...U(XL + 1)]); if (sec(8)) { p = sec(8).s; ex.push([...str('__blk_start'), 0, ...U(u())]); } add(7, [U(ne + ex.length), exps, ...ex]); }
-    else if (s.id === 10) { if (nh) add(0, [[...str('metadata.code.branch_hint')], U(nh), ...hints]); const b = [U(chunks.length)]; for (const c of chunks) { const list = c instanceof Uint8Array ? [c] : Array.isArray(c[0]) || c[0] instanceof Uint8Array ? c : [c]; b.push(U(len(list))); for (const x of list) b.push(x); } add(10, b); }
+    else if (s.id === 10) { if (nh) add(0, [str('metadata.code.branch_hint'), U(nh), hints]); add(10, [U(nf + (side ? 1 : 2)), B.subarray(0, w), extra]); }
     else add(s.id, [raw]); }
   add(0, [str('walios.block'), [...new Uint8Array(new Uint32Array([min, max]).buffer)]]);
-  const out = new Uint8Array(len(parts)); let q = 0; for (const x of parts) { out.set(x, q); q += x.length; } out.sites = sites; out.loops = nloops; return out;
+  const out = new Uint8Array(len(parts)); let q = 0; for (const x of parts) { out.set(x, q); q += x.length; } out.sites = sites; out.checks = checks; out.loops = nloops; return out;
 }
