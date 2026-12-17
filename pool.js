@@ -47,8 +47,9 @@ export class Pool {
     if (base < 0) { Atomics.add(c, STATS.failed, 1); return -1; } this.allocOut = out; return id;
   }
   grow(id, add, max) { // the caller holds it; returns the old size in pages or -1
-    const c = this.c, o = this.f(id, 0), old = c[o + SIZE], n = old + add; if (!add) return old; if (n > max) return -1;
-    const r = this.retry(() => { const b = c[o + BASE], total = c[TOTAL], near = () => this.resident(id).filter((r) => r[1] > b + old && r[0] < b + n + 1), fits = b + n + 1 <= total;
+    const c = this.c, o = this.f(id, 0); let old = c[o + SIZE], n = old + add; if (!add) return old; if (n > max) return -1;
+    // the size is read again with the lock: another thread of the program may have grown it, and two must not get the same pages
+    const r = this.retry(() => { old = c[o + SIZE]; n = old + add; if (n > max) return -1; const b = c[o + BASE], total = c[TOTAL], near = () => this.resident(id).filter((r) => r[1] > b + old && r[0] < b + n + 1), fits = b + n + 1 <= total;
       const inPlace = () => { this.claim(b + old, add); this.header(b, n); Atomics.store(c, o + SIZE, n); return 1; };
       if (fits && !near().length) return inPlace();
       const move = (h) => { const u8 = this.claim(h, n, false); u8.copyWithin(h * PAGE, b * PAGE, (b + old) * PAGE); this.header(h, n); c[o + BASE] = h; Atomics.store(c, o + SIZE, n); c[STATS.moves]++; return 1; };
