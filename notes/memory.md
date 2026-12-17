@@ -72,6 +72,35 @@ thrown away (measured 2 s later; it may come back later). Windows counts the res
 `stop.sh`: the numpy program is killed after a fixed time and no block is moved whole any more (0 moves), so this is most likely what the program itself asked for by
 then; one run gave 34,082. Not traced further. `t-crowd.sh` asks for 2,000 MB at once in some programs, which decides its number. `t-start.sh` varies from run to run (2,487 and 4,626 now, 5,623 before).
 
+## Replacing the whole memory when nothing runs: not built, the shell cannot be carried over
+
+**Why not.** walios builds busybox with Asyncify for `fork` only (`build/os/busybox/build.sh`: `asyncify-imports@wali.SYS_fork`, `asyncify-ignore-indirect`). 288 of 2,983 functions can be
+unwound. The functions that really wait in `read`, `poll`, `wait4`, `rt_sigsuspend` and `nanosleep` cannot. `t-unwind.mjs` runs the real shell with stub system calls, types "ech" and then leaves the wait at
+the prompt by Asyncify. With each of three answers (nothing, EINTR, input ended) the shell crashes with `unreachable`. The same shell works when it is left alone.
+In simpler cases (`read x`, `sleep`) the program does unwind, back to the last function that can; a rewind (not tried there) would start everything below it again from its beginning.
+At the prompt that would be the line editor, with the half-typed line lost. So this cannot be made safe from outside busybox.
+
+**Does a browser let go of the old 4 GB?** `t-release.mjs`, Mac, run alone, 600 MB used, MB of the browser's processes:
+
+| | empty page | used | 2 to 3 s after its workers ended | 20 replacements in a row, 300 MB each |
+|---|---:|---:|---:|---|
+| WebKit, page never had the memory | 92 | 668 | 52 | stays at 358 |
+| WebKit, the page passed it on | 95 | 669 | 653 | refused from round 14 on, 5,238 |
+| Chromium, the page passed it on | 46 | 655 | 650 | grows to 6,670 |
+| Firefox, the page passed it on | 349 | 958 | 955 | grows to 6,976 |
+
+Chromium without the page: 655 back to 51, 20 replacements stay at 366 (this run shared the Mac with other runs; its "empty page" number was wrong because of that).
+- Every worker that had the memory must be ended. Dropping the reference is not enough: after 9 s all of it was still there, in all three.
+- The page must never have the memory. Today it does (`createPool` runs in the page).
+- Firefox does not pass a shared memory through a MessagePort ("messageerror"), so there the page has to pass it on. `t-realmem.mjs` got it back in Firefox by making 2 GB of garbage in the page. Workers started by the
+  keeper worker instead of by the page might avoid that: not tried.
+- `ps` does not show WebKit's reservation, so for WebKit "released" rests on the footprint and on 20 replacements without a refusal.
+
+**What could work instead** (an idea, nothing built): the same design in every browser, but two shared memories. Small one: busybox programs, so init and the shell. Large one: all others. `exec` chooses, a fork stays where its
+parent is. When the last program in the large one has ended, its workers are ended and it is made new; nobody has to be carried over. Limits: an idle Python or server keeps the large one, and a busybox program that needs much (`sort`)
+leaves its pages in the small one. Kernel threads' workers must not get the memory, and both points about the page above apply.
+The other way is building busybox in walios with Asyncify on its waiting calls too. That is a change in walios, and it costs speed: its build notes measured `sort -n` at 3.5 and 4.6 s now against 6.9 and 6.4 s with nearly everything covered.
+
 ## The tick
 
 When no program has run for three ticks, the swap worker sleeps without a timer. A program that starts to run looks at one word (QUIET) and wakes it.
@@ -112,6 +141,9 @@ Final build, `sh full.sh 1` and single runs. All without a failure.
 Chromium: `t-fork.sh` with separate memories 18, five Pythons in 128 MB with the swap file 6, 30 Pythons in 256 MB 30.
 Node: `t-fork.sh` in 32 MB 18 and in 4 GB 18, `t-swap.sh` in 128 MB 6, `t-npswap.sh` in 320 MB 4, `t-busy.sh` in 90 MB 6, 30 programs in 200 MB 31.
 `t-pool.mjs` in 128, 250, 400 (ends at 100) and 1,000 MB: contents right, no lost blocks. Not run: the swap file in WebKit.
+
+Threads that start and end again and again (`t-threads.sh`, reported by penguin-files as a hang with the old `pool.js`): 5 runs of 1,600 threads finish on this build (Chromium 4 and 1 CPUs, Firefox, WebKit), and 2 runs before that.
+Shells that fork at the same time (`t-shells.sh`, their "can't fork: Not supported"): 4 of 4 runs right (Chromium 2, Firefox, WebKit). The WebKit runs of these two were on the PC.
 
 ## Not done
 

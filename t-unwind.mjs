@@ -1,0 +1,22 @@
+// node t-unwind.mjs: can busybox's shell leave a waiting system call by Asyncify, so that it could move to another memory? (No: notes/memory.md, "Replacing the whole memory".)
+// An interactive ash outside Linux, stub system calls. It gets the keys "e","c","h"; at the next wait: unwind, then rewind with the same memory, then the keys "o hi\n".
+import './queue.mjs'; import fs from 'node:fs'; const m=new WebAssembly.Module(fs.readFileSync('bin/busybox.wasm')); const mi=WebAssembly.Module.imports(m);
+const run=(title,argv0,keys,later,point,fake)=>{ console.log('== '+title); const argv=argv0.map(s=>Buffer.from(s)); let mem,inst,state='run',b=0,out='',n4=0; const log=[]; const U=()=>new Uint8Array(mem.buffer),D=()=>new DataView(mem.buffer); let q=[...Buffer.from(keys)],raw=0,tio=new Uint8Array(60),phase=0,cnt=0;
+ tio.set([0,5,0,0,5,0,0,0,0xbf,0,0,0,0x3b,0x8a,0,0]); const say=(s)=>{ if(state==='unwinding'){log.push('write '+JSON.stringify(s));return} process.stdout.write('   '+(phase?'after ':'before ')+JSON.stringify(s)+'\n') };
+ const start=()=>{ b=mem.grow(16)*65536;D().setUint32(b,b+64,true);D().setUint32(b+4,b+16*65536,true);inst.exports.asyncify_start_unwind(b);state='unwinding';console.log('   -- unwind starts in '+cur); }; let cur='';
+ const imports={env:{}}; for(const i of mi){imports[i.module]??={}; if(i.kind!=='function')continue; const big=i.name.startsWith('SYS_')&&i.name!=='SYS_posix_spawn',n=i.name;
+  imports[i.module][n]=(...a)=>{ a=a.map(Number); let r=0; cur=n; if(state==='rewinding'){inst.exports.asyncify_stop_rewind();state='run';phase=1;console.log('   -- rewound, first call made again: '+n);} if(state==='unwinding'){log.push(n); if(++cnt>2000) throw Error('never stops while unwinding');}
+   if(n==='__cl_get_argc')r=argv.length; else if(n==='__cl_get_argv_len')r=argv[a[0]].length; else if(n==='__cl_copy_argv'){U().set(argv[a[1]],a[0]);U()[a[0]+argv[a[1]].length]=0;r=argv[a[1]].length}
+   else if(n==='SYS_brk')r=mem.buffer.byteLength; else if(n==='SYS_mmap')r=mem.grow(Math.ceil(a[1]/65536))*65536; else if(n==='SYS_getpid'||n==='SYS_getpgid'||n==='SYS_getpgrp')r=5; else if(n==='SYS_dup3'||n==='SYS_dup2')r=a[1]; else if(n==='SYS_fcntl')r=a[1]===0||a[1]===1030?10:0;
+   else if(n==='SYS_writev'){let t=0,s='';for(let k=0;k<a[2];k++){const p=D().getUint32(a[1]+8*k,true),l=D().getUint32(a[1]+8*k+4,true);s+=Buffer.from(U().slice(p,p+l));t+=l}say(s);r=t} else if(n==='SYS_write'){say(Buffer.from(U().slice(a[1],a[1]+a[2])).toString());r=a[2]}
+   else if(/SYS_exit/.test(n))throw Error('program exits with '+a[0]); else if(n==='SYS_getcwd'){U().set([47,0],a[0]);r=2}
+   else if(n==='SYS_ioctl'){ if(a[1]===0x5401){U().set(tio,a[2])} else if(a[1]>=0x5402&&a[1]<=0x5404){ if(state!=='unwinding'){tio=U().slice(a[2],a[2]+60);console.log('   '+(phase?'after ':'before ')+'terminal set, line mode '+(tio[12]&2?'on':'off'))}} else if(a[1]===0x540f)D().setInt32(a[2],5,true); else if(a[1]===0x5413)U().set([24,0,80,0],a[2]); else r=0 }
+   else if(n==='SYS_poll'){ if(state==='unwinding')r=fake.poll; else if(q.length||(phase&&!point)){D().setInt16(a[0]+6,1,true);r=1} else if(!phase&&point){start();r=fake.poll} else {if(later){q=[...Buffer.from(later)];later='';D().setInt16(a[0]+6,1,true);r=1}else {D().setInt16(a[0]+6,1,true);r=1}} }
+   else if(n==='SYS_read'){ if(state==='unwinding')r=fake.read; else if(q.length){U()[a[1]]=q.shift();r=1} else r=0 }
+   else if(n==='SYS_wait4'){ if(state==='unwinding')r=-10; else if(point==='wait4'&&!phase){start();r=-10} else {n4++; r=-10}}
+   else if(/open|stat|access|readlink|socket/.test(n))r=-2; return big?BigInt(r):r; };}
+ mem=new WebAssembly.Memory({initial:2000,maximum:32768,shared:true}); imports.env.memory=mem; inst=new WebAssembly.Instance(m,imports);
+ try{ inst.exports._start(); if(state==='unwinding'){ inst.exports.asyncify_stop_unwind(); console.log('   -- unwound completely; calls the program made on the way out: '+(log.join(' ').slice(0,400)||'none')); state='rewinding'; inst.exports.asyncify_start_rewind(b); inst.exports._start(); } }catch(e){console.log('   '+e.message+(state==='unwinding'?' (on the way out, after: '+log.slice(0,14).join(' ')+' ... '+log.length+' calls)':''))} };
+run('prompt, no interruption',['sh','-i'],'echo hi\n','',null,{});
+for (const [t,f] of [['the wait answers "nothing" (0)',{poll:0,read:0}],['the wait answers EINTR',{poll:-4,read:-4}],['the wait answers "input ended"',{poll:1,read:0}]]) run('prompt with "ech" typed; '+t,['sh','-i'],'ech','o hi\n','poll',f);
+process.exit(0);
