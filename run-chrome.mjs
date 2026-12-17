@@ -18,8 +18,7 @@ let pool; if (${+(process.env.BLOCKS || 0)}) { const P = await import('/host/dis
 window.__out = ''; const d = new TextDecoder(), t0 = performance.now();
 const con = new WritableStream({ write(b) { const s = d.decode(b); if (!window.__boot) window.__boot = performance.now() - t0; window.__out += s; if (${!!process.env.MIRROR}) console.log('[out] ' + s); } });
 try { const init = new Uint8Array(await (await fetch('/init.cpio')).arrayBuffer());
-  const WARM = ${!!process.env.WARM} && { path: '/usr/bin/python3', cwd: '/root', env: ['PYTHONHOME=/py', 'PYTHONPATH=/site-packages/_shims:/py/Lib:/site-packages', 'PYTHONDONTWRITEBYTECODE=1', 'HOME=/root', 'PATH=/usr/bin:/bin'], files: /^\\/py\\/Lib\\/(__pycache__\\/)?[^/]*$|^\\/py\\/Lib\\/(encodings|re|collections|importlib|json|pathlib|_pyrepl)\\//, runs: ${process.env.WARM || '[]'} };
-  const m = await bootMachine({ warm: WARM, pool, cpus: ${+cpus}, args: ['rdinit=/init', 'quiet'], initcpio: init, plugins: [consoleDevice(null, con), entropyDevice()] });
+  const m = await bootMachine({ pool, cpus: ${+cpus}, args: ['rdinit=/init', 'quiet'], initcpio: init, plugins: [consoleDevice(null, con), entropyDevice()] });
   await m.closed; } catch (e) { window.__out += '[machine] ' + e.message; } if (window.__traceBuf) { const c = new Int32Array(window.__traceBuf, 0, 1)[0]; window.__tr = Array.from(new Float64Array(window.__traceBuf, 16, Math.min(c, 2000000) * 4)); } window.__done = true;
 </script>`;
 const srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.split('?')[0]);
@@ -28,11 +27,14 @@ const srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.spl
   let f = p.startsWith('/host/') ? path.resolve('./' + (process.env.HOSTDIR || 'host') + p.slice(5)) : p.startsWith('/walios/') ? path.join(WAL, p.slice(8)) : ''; if (f && p.endsWith('/')) f = path.join(f, 'index.html');
   if (!f || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); } r.writeHead(200, { ...H, 'Content-Type': T[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r); });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const O = 'http://127.0.0.1:' + srv.address().port;
-const pw = createRequire(import.meta.url)('playwright'), b = await pw[process.env.BROWSER || 'chromium'].launch({ headless: true }), pg = await b.newPage();
+const pw = createRequire(import.meta.url)('playwright'), kind = pw[process.env.BROWSER || 'chromium'],
+  // WebKit gives file storage only to a window with a profile on disk
+  prof = process.env.BROWSER === 'webkit' && process.platform === 'darwin' && fs.mkdtempSync('/tmp/penguin-webkit-'), b = prof ? await kind.launchPersistentContext(prof, { headless: true }) : await kind.launch({ headless: true }), pg = await b.newPage();
+if (prof) process.on('exit', () => fs.rmSync(prof, { recursive: true, force: true }));
 pg.on('console', (m) => { if (process.env.VERBOSE || /adapter|^.out/.test(m.text())) console.log('[console] ' + m.text().slice(0, 300)); }); pg.on('crash', () => console.log('[page crashed]'));
 try {
   if (which === 'linux') { await pg.goto(O + '/linux.html'); await pg.waitForFunction(() => window.__done, null, { timeout: TMO, polling: 250 }); if (process.env.TRACE) fs.writeFileSync(process.env.TRACE, JSON.stringify(await pg.evaluate(() => window.__tr)));
-    const wm = await pg.evaluate(() => window.__warm); if (wm) console.log('[warm] ' + wm); console.log('boot to first output: ' + Math.round(await pg.evaluate(() => window.__boot)) + ' ms'); }
+    console.log('boot to first output: ' + Math.round(await pg.evaluate(() => window.__boot)) + ' ms'); }
   else { const scr = `(() => { const b = term.buffer.active, o = []; for (let i = 0; i < b.length; i++) o.push(b.getLine(i).translateToString(true)); return o.join('\\n'); })()`; const t0 = Date.now();
     await pg.goto(O + '/walios/'); await pg.waitForFunction(`typeof term !== 'undefined' && term.buffer && /walios:\\S*\\$\\s*$/.test(${scr})`, null, { timeout: 60000 }); console.log('page to prompt: ' + (Date.now() - t0) + ' ms');
     await pg.evaluate(async (fs) => { const d = await navigator.storage.getDirectory(); for (const [n, s] of fs) { const w = await (await d.getFileHandle(n, { create: true })).createWritable(); await w.write(s); await w.close(); } }, [['bench.py', bench.toString()], ['micro.py', micro.toString()], ['s.sh', 'cd /root\n' + script + '\necho __DONE__\n']]);

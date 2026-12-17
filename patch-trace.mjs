@@ -46,7 +46,6 @@ globalThis.__T = (c, v = 0, t = __now()) => { if (!__tb) { if (__early) __early.
     ['  const growBy = (n) => { if (blk) { const r = blk.grow(n);', `  const growBy = (n) => { if (blk) { __T(${C('grow>')}, n); const r = blk.grow(n); __T(${C('grow<')});`],
     ["function forkChild(at) {", `function forkChild(at) { __T(${C('rewind>')});`],
   ]);
-  edit('host/dist/warm-worker.js', [["import { Block, Pool } from './pool.js';", "import './trace-in.js'; import { Block, Pool } from './pool.js';"]]);
   edit('host/dist/index.js', [
     ['import { generate_devicetree } from "./devicetree.js";', 'import "./trace-in.js";\nimport { generate_devicetree } from "./devicetree.js";\nexport const traceBuf = new SharedArrayBuffer(16 + 8 * 4 * 2000000); __trace(traceBuf);'],
     ['                vmlinux,\n                pool: options.pool,', '                vmlinux, trace: traceBuf,\n                pool: options.pool,'],

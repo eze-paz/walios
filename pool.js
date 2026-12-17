@@ -2,7 +2,6 @@
 // A block is "held" while its program runs or Linux copies to or from it. When space runs out, the block
 // waiting longest in a system call is copied out by the swap worker and its space is reused; it comes back,
 // possibly somewhere else, before its program or Linux touches it again.
-export const STEP = 1024;
 const PAGE = 65536, LOCK = 0, CLOCK = 1, REQ = 2, OP = 3, RID = 4, RBASE = 5, RSIZE = 6, TOTAL = 7, GEN = 15, B0 = 64, STRIDE = 8, MAXB = 1000;
 const USED = 0, STATE = 1, BASE = 2, SIZE = 3, LAST = 4, REFS = 5;
 const BUSY = -1, OUT = -2;                         // STATE: n >= 0 = in memory with n holders
@@ -29,11 +28,9 @@ export class Pool {
     const idle = this.resident(-1).filter((r) => Atomics.load(c, this.f(r[2], STATE)) === 0).sort((x, y) => c[this.f(x[2], LAST)] - c[this.f(y[2], LAST)]);
     if (!idle.some((r) => this.evict(r[2]))) return -1; } }
   claim(base, n, keep, from = 0) { // make [base, base + n) usable; pages used before are zeroed unless the caller overwrites them
-    const end = base + n + 1, seen = this.memory.buffer.byteLength / PAGE; if (seen < end) { const have = this.memory.grow(0); if (have < end) this.enlarge(end, have); } const u8 = new Uint8Array(this.memory.buffer);
+    const end = base + n + 1, have = this.memory.grow(0); if (have < end) this.memory.grow(end - have); const u8 = new Uint8Array(this.memory.buffer);
     for (let i = base; i < base + n; i++) { if (this.dirty[i] && (!keep || i < base + from)) u8.fill(0, i * PAGE, (i + 1) * PAGE); this.dirty[i] = 1; }
     if (end > this.c[STATS.peak]) this.c[STATS.peak] = end; return u8; }
-  // In steps of 64 MB: WebKit takes about 40 ms for every grow of a 4 GB shared memory, even by one page, and Python's first start made dozens.
-  enlarge(end, have) { const n = Math.min(Math.max(end - have, STEP), this.c[TOTAL] - have); try { this.memory.grow(Math.max(n, end - have)); } catch { this.memory.grow(end - have); } }
   header(base, n) { new Int32Array(this.memory.buffer, base * PAGE - 8, 1)[0] = n * PAGE; }
   // Asks every running program to enter Linux soon. Skipped while somebody is moving blocks.
   tickAll() { const c = this.c; if (Atomics.compareExchange(c, LOCK, 0, 1) !== 0) return; try { let m = null; for (let i = 0; i < MAXB; i++) { const o = this.f(i, 0); if (!c[o + USED] || Atomics.load(c, o + STATE) <= 0 || c[o + BASE] <= 0) continue;
