@@ -2,7 +2,7 @@
 
 ## Short answer
 Files outside memory work, with Linux's own caching, and behave like files on real Linux: pjdfstest passes 8,750 of 8,798 checks on browser storage.
-20 fail, all calls with a NULL name (address 0 is ordinary memory in wasm); files in memory and on real ext4 fail the same ones. 28 are marked unclear by the test itself.
+20 fail, all calls with a NULL name (address 0 is ordinary memory in wasm); real ext4 fails 20 as well, files in memory 21. 28 are marked unclear by the test itself.
 
 - **For Linux's own files use the ext4 disk** (`disk`): one browser file that holds a disk. It writes 5,000 small files in 52 ms (memory: 43 ms, walios's browser storage: 3,856 ms).
 - **For files the page must see use the folder** (`opfs`): 1,359 ms for the same, the rest of the browser's work follows in the background.
@@ -96,17 +96,32 @@ Checks:
 
 | | Chromium 159 | Firefox | WebKit 26.5 (this PC) |
 |---|---|---|---|
-| browser storage, before and after a reload | 23 and 27 of 27 | 23 and 27 of 27 | no such storage in this WebKit; @@WK@@ |
-| packages with a writable ext4 layer, two starts | all | all | @@PKGWK@@ |
+| browser storage, before and after a reload | 23 and 27 of 27 | 23 and 27 of 27 | not tested: no such storage in this WebKit |
+| packages with a writable ext4 layer, two starts | all | all | not run |
 | other storage, slow and failing | 20 of 20 | 20 of 20 | 20 of 20 |
 | pjdfstest on browser storage | 8,750 of 8,798 | 8,750 of 8,798 | not run |
 | pjdfstest on memory / ext4 disk | 8,749 of 8,798 / 8,779 of 8,827 | not run | not run |
-| full check of `CLAUDE.md` | passes | passes | @@FULLWK@@ |
+| full check of `CLAUDE.md` | passes | passes | not run |
 
 Without shared memory (no `BLOCKS`): browser storage in Chromium and Firefox, packages and other storage in Chromium: all pass. The rest is not run.
 `t-fs-model.mjs` (random operations, the tab dies, the folder is opened again): more than 30 runs with 2,000 to 6,000 operations each since the last fix of a fault, 0 failures.
 For pjdfstest, `mknod` in my local `host/` had a fix that is not in this branch: it is on penguin-packages' branch (eabd928). Without it about 2,800 checks fail for that reason alone.
 In this test the shell's `expect` is replaced by a version with fewer processes.
+
+### Open in WebKit
+Only the remote store is tested there. Run on the Mac once somebody is logged in at its screen (the runner then uses the Mac's WebKit by itself):
+
+    BROWSER=webkit node -r ./pw-159.cjs t-fs-caps.mjs   # does it have browser storage? (storage, fileHandle, syncHandle not "undefined")
+    sh fs-test.sh webkit 2                              # browser storage, with a reload
+    sh fs-test-pkg.sh webkit                            # packages and the ext4 disk
+    sh fs-pjd.sh webkit 4 /m                            # pjdfstest; more boots if WebKit is slow
+    N=1000 sh fs-bench.sh webkit                        # speed
+    sh fs-start.sh webkit memory; sh fs-start.sh webkit packages
+
+and the full check of `CLAUDE.md` with `BROWSER=webkit`. If it has no browser storage: `FAKE=- sh fs-test.sh webkit 1` and `FAKE=- sh fs-test-pkg.sh webkit` put a stand-in
+in memory behind it (in Chromium: 22 of 22, and the package test passes). On this PC the first of these two did not finish in WebKit within 240 s and was ended; where it stopped is
+not known, because output comes only at the end. `MIRROR=1 VERBOSE=1` prints while it runs. Whether it is slow (the PC was busy) or hangs has to be found out.
+Safari has no shared or read-only mode for open files and may refuse shared memory for reading and writing; both have a way round in the code that only this test can prove.
 
 ## Found on the way, not mine
 - With shared memory, Python with 8 threads that start and end repeatedly hangs, with files only in memory (3 of 3 runs; without shared memory 0 of 2). Reported to penguin-memory; `hang-python-threads.md` in the shared notes.
