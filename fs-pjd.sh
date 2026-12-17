@@ -3,4 +3,4 @@ PJD=${PJD:-../../../../pjd-e2e/fuse-walios-8}; export BROWSER=$1 HOOK=./fs-hook.
 mkdir -p bin/pjd; cp $PJD/pjdfstest.wasm $PJD/pjdfstest-tests.tar.gz bin/pjd/ 2>/dev/null; PJD=bin/pjd; W=$PJD/pjdfstest.wasm; if [ -z "$BLOCKS" ]; then unset BLOCKS; else W=bin/pjdfstest.blk.wasm; [ -e $W ] || node to-block.mjs $PJD/pjdfstest.wasm $W; fi
 export FILES=$W=root/pjdfstest.wasm,$PJD/pjdfstest-tests.tar.gz=root/pjd.tar.gz FS='[{"kind":"opfs","tag":"home","folder":"home"},{"kind":"disk","file":"penguin.disk"}]'
 R=./pw-browsers.cjs; [ "$1" = chromium ] && R=./pw-159.cjs
-exec node -r $R run-chrome.mjs linux "DIRS='${3:-/m /tmp}'; $(cat t-fs-pjd.sh)" 4
+exec node -r $R run-chrome.mjs linux "DIRS='${3:-/m /tmp}' TESTS='$TESTS'; $(cat t-fs-pjd.sh)" 4
