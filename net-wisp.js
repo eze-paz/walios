@@ -2,7 +2,7 @@
 //   1 CONNECT  2 DATA  3 CONTINUE (how many DATA packets the relay takes)  4 CLOSE  5 INFO; walios's additions: f1/f2 ping, f6 resolve, fa pause/resume.
 // WISP cannot say "connected" nor "I have sent everything, now you". A relay that can says so in an INFO packet, in the format of WISP 2,
 // right before its first CONTINUE (walios and other WISP 1 clients skip it): feature 05 = a CONTINUE for the stream once it is connected,
-// fb = packet fb, either way, ends one direction. With any other relay a connection counts as made after `grace` ms without a CLOSE,
+// fb = packet fb, either way, ends one direction (we answer with an INFO naming fb; to a client that does not, the relay must send CLOSE). With any other relay a connection counts as made after `grace` ms without a CLOSE,
 // and one that Linux has finished sending on is closed once nothing has come back for `linger` ms.
 const T = { CONNECT: 1, DATA: 2, CONTINUE: 3, CLOSE: 4, INFO: 5, PING: 0xf1, PONG: 0xf2, RESOLVE: 0xf6, PAUSE: 0xfa, FIN: 0xfb };
 const PIECE = 16384, BUFFERED = 1 << 20;       // Chromium cuts bigger WebSocket messages up, which some relays misread; bytes kept in the WebSocket
@@ -37,7 +37,7 @@ class Link {
   got(b) {
     if (b.length < 5) return; const type = b[0], id = (b[1] | (b[2] << 8) | (b[3] << 16) | (b[4] << 24)) >>> 0, p = b.subarray(5);
     if (type === T.PONG || type === T.RESOLVE) return this.asked.get(id)?.(p);
-    if (type === T.INFO) { for (let i = 2; i + 5 <= p.length; i += 5 + (p[i + 1] | (p[i + 2] << 8))) { if (p[i] === 5) this.confirms = true; if (p[i] === T.FIN) this.fins = true; } return; }
+    if (type === T.INFO) { for (let i = 2; i + 5 <= p.length; i += 5 + (p[i + 1] | (p[i + 2] << 8))) { if (p[i] === 5) this.confirms = true; if (p[i] === T.FIN) this.fins = true; } if (this.fins) this.send(T.INFO, 0, Uint8Array.of(2, 0, T.FIN, 0, 0, 0, 0)); return; }
     if (type === T.CONTINUE && id === 0) { this.credit = p[0] | (p[1] << 8) | (p[2] << 16) | (p[3] << 24); clearTimeout(this.limit); return this.start(); }
     const s = this.streams.get(id); if (!s) return;
     if (type === T.DATA) s.gotData(p); else if (type === T.CLOSE) s.gotClose(p[0]); else if (type === T.FIN) s.gotFin();

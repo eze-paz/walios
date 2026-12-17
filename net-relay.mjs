@@ -14,7 +14,7 @@ export async function startRelay({ services, ips, real = false, streams = 32 }) 
     Object.assign(process.env, { WISP_ENABLED: '1', WISP_ALLOW_HOSTS: '*', WISP_ALLOW_PORTS: '*' }); srv.prependListener('upgrade', (q) => { delete q.headers.origin; }); req(dir + '/wisp.js').attachWisp(srv, {});
   } else srv.on('upgrade', (q, sock) => {
     sock.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + crypto.createHash('sha1').update(q.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64') + '\r\n\r\n'); sock.setNoDelay(true); seen.sockets++;
-    const live = new Map(), full = new Set();
+    const live = new Map(), full = new Set(); let fins = false;   // the client knows fb
     const send = (type, id, p = Buffer.alloc(0)) => { const n = 5 + p.length, h = n < 126 ? 2 : n < 65536 ? 4 : 10, b = Buffer.allocUnsafe(h + 5); b[0] = 0x82; if (h === 2) b[1] = n; else if (h === 4) { b[1] = 126; b.writeUInt16BE(n, 2); } else { b[1] = 127; b.writeBigUInt64BE(BigInt(n), 2); } b[h] = type; b.writeUInt32LE(id, h + 1); if (!sock.writable) return true; sock.cork(); sock.write(b); const r = sock.write(p); process.nextTick(() => sock.uncork()); seen.buffered = Math.max(seen.buffered, sock.writableLength); return r; };
     const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; }, shut = (id, why) => { if (live.delete(id)) { seen.streams--; send(4, id, Buffer.of(why)); } };
     send(5, 0, Buffer.of(2, 0, 5, 0, 0, 0, 0, 0xfb, 0, 0, 0, 0)); send(3, 0, u32(CREDIT));
@@ -23,8 +23,9 @@ export async function startRelay({ services, ips, real = false, streams = 32 }) 
       if (live.size > streams) return shut(id, 0x49); if (to === 'dead') return shut(id, 0x42); if (to === 'blocked') return shut(id, 0x48); if (udp && !to) return shut(id, 0x44);
       const e = live.get(id); e.got = 0; e.early = []; if (udp) { e.s = dgram.createSocket('udp4'); e.s.connect(to || 1, '127.0.0.1', () => { for (const b of e.early) e.s.send(b); e.early = null; }); e.s.on('message', (b) => send(2, id, b)); e.s.on('error', () => { shut(id, 0x44); e.s.close(); }); return; }
       const s = e.s = net.connect({ host: '127.0.0.1', port: to || 1, allowHalfOpen: true }); s.setNoDelay(true); s.on('connect', () => { e.on = true; send(3, id, u32(CREDIT)); });
-      s.on('data', (d) => { if (!send(2, id, d) && sock.writableLength > RESUME) { full.add(e); s.pause(); } }); s.on('end', () => send(0xfb, id)); s.on('error', (x) => shut(id, !e.on ? 0x44 : 3)); s.on('close', () => shut(id, 2)); };
+      s.on('data', (d) => { if (!send(2, id, d) && sock.writableLength > RESUME) { full.add(e); s.pause(); } }); s.on('end', () => { if (fins) send(0xfb, id); else { shut(id, 2); s.end(); } }); s.on('error', (x) => shut(id, !e.on ? 0x44 : 3)); s.on('close', () => shut(id, 2)); };
     const got = (b) => { const type = b[0], id = b.readUInt32LE(1), p = b.subarray(5), e = live.get(id);
+      if (type === 5) { for (let i = 2; i + 5 <= p.length; i += 5 + p.readUInt16LE(i + 1)) if (p[i] === 0xfb) fins = true; return; }
       if (type === 1) open(id, p); else if (type === 2 && e) { if (!e.s.write) { if (e.early) e.early.push(Buffer.from(p)); else e.s.send(p); return; } const ok = e.s.write(p), give = () => { e.got = 0; send(3, id, u32(CREDIT)); }; if (++e.got >= CREDIT / 2) { if (ok) give(); else if (!e.wait) { e.wait = true; e.s.once('drain', () => { e.wait = false; give(); }); } } }
       else if (type === 4 && e) { live.delete(id); seen.streams--; if (!e.s) return; if (!e.s.write) e.s.close(); else if (p[0] === 3) e.s.resetAndDestroy(); else { e.s.end(); e.s.resume(); e.s.removeAllListeners('data'); } }
       else if (type === 0xfb && e) e.s.end?.(); else if (type === 0xfa && e?.s?.pause) { e.paused = p[0] === 1; if (e.paused) { seen.paused++; e.s.pause(); } else e.s.resume(); }
