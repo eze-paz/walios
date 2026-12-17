@@ -6,3 +6,4 @@ host/
 tools/node_modules/
 *.log
 host-*/
+.claude/

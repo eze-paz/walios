@@ -1,4 +1,5 @@
 // node -r pre.cjs run-chrome.mjs <linux|walios> '<script>' [cpus]: the same shell script in headless Chromium on either kernel.
+import './queue.mjs';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { createRequire } from 'node:module'; import { rootfs } from './rootfs.mjs'; import { untar } from './tar.mjs'; import { WALIOS } from './walios-dir.mjs'; import { convertModules, OPT } from './to-block.mjs';
 const blkSo = (l) => (process.env.BLOCKS && !process.env.RAWSO ? convertModules(l) : l);
 // MULTI=none,both: several converted Pythons side by side, as /usr/bin/py-<name> with numpy in /site-<name> (t-loopcost.sh)

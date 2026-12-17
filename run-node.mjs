@@ -1,4 +1,5 @@
 // node run-node.mjs '<shell script>' [cpus] [timeout s]: boots Linux in Node with walios's busybox and runs the script.
+import './queue.mjs';
 import { rootfs } from './rootfs.mjs'; import { bootMachine, consoleDevice, entropyDevice } from './host/dist/index.js'; import { bootConsole } from './host/dist/plugin.js';
 import fs from 'node:fs'; import { untar } from './tar.mjs'; import { WALIOS } from './walios-dir.mjs'; import { convertModules } from './to-block.mjs';
 const blkSo = (l) => (process.env.BLOCKS && !process.env.RAWSO ? convertModules(l) : l);
