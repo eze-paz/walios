@@ -1,5 +1,0 @@
-firefox fork: 18 ok, 0 failed
-firefox mods: 15 ok, 0 failed
-firefox stop: 12 ok, 0 failed
-firefox start: 16 ok, 0 failed
-firefox fork-sep: 18 ok, 0 failed
