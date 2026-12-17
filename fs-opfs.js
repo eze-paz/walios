@@ -113,13 +113,14 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
           const o = r[10] || {}; f.target = o.t ?? null; f.rdev = o.r || 0; f.x = o.x ? new Map(o.x.map(([k, v]) => [k, unb64(v)])) : null; break; }
         case 'e': { const d = D(r[1]), f = inodes.get(r[3]); if (d && f) { put(d, r[2], f, !!r[4]); name(f, d, r[2]); } break; }
         case 'd': { const d = D(r[1]), e = d?.ents.get(r[2]); if (e) { cut(d, r[2]); unname(e.f, d, r[2]); } break; }
-        case 'c': { const f = inodes.get(r[1]), e = f?.par?.ents.get(f.name); if (e) e.ok = true; break; }
+        case 'c': { const f = inodes.get(r[1]), e = f?.par?.ents.get(f.name); if (f) f.wall = r[2]; if (e) e.ok = true; break; }
+        case 'l': { const f = inodes.get(r[1]); if (f) f.wall = r[2]; break; }   // we wrote it later than its 'i' line says
         case 'h': { const f = inodes.get(r[1]), d = D(r[2]); if (f && d) rehome(f, d, r[3]); break; }
         case 's': { const d1 = D(r[1]), d2 = D(r[3]), a = d1?.ents.get(r[2]), b = d2?.ents.get(r[4]); if (a && b) exchange(d1, r[2], a.f, d2, r[4], b.f); break; }
         case 'x': case 'm': { const k = r[r.length - 1]; open.set(k, r); nextIntent = Math.max(nextIntent, k + 1); break; }
         case 'y': open.delete(r[1]); break;
         case 't': case 'w': { const f = inodes.get(r[1]); if (f) (f.pend ??= []).push(r); break; }
-        case 'v': { const f = inodes.get(r[1]); if (f) f.pend = null; break; }
+        case 'v': { const f = inodes.get(r[1]); if (f) { f.pend = null; f.wall = r[2]; } break; }
       }
     }
     for (const f of inodes.values()) if (f.pend) { f.size = 0; f.mem = new Uint8Array(0); for (const r of f.pend) { if (r[0] === 't') memSize(f, r[2]); else { memSize(f, Math.max(f.size, r[2] + r[3])); data.read(f.mem.subarray(r[2], r[2] + r[3]), { at: r[4] }); } } f.pend = null; f.known = true; unsaved.add(f); }
@@ -141,31 +142,34 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   }
 
   // ---- OPFS follows ----
+  const note = (d, n) => { const m = d.recent ??= new Map(); if (m.size > 5000) m.clear(); m.set(n, performance.now()); }; let moved = -1e9;   // what we did in OPFS lately, to know our own changes in the browser's notices
+  const ours = (d, n) => performance.now() - moved < 1000 || performance.now() - (d.recent?.get(n) ?? -1e9) < 1000 || !!d.names?.has(n) || !!d.ghosts?.has(n) || !!d.ents.get(n)?.f.own;
   const running = new Set(); let walls = 0, wall = null;   // wall: a folder is being moved or removed, everything later waits for it
-  const oops = (f) => (e) => { stats.errors++; console.error('[opfs] ' + (f ? f.name + ': ' : '') + e.name + ' ' + e.message, e); if (f) f.err = e; };
+  const oops = (f) => (e) => { stats.errors++; (stats.log ??= []).push((f ? f.name + ': ' : '') + e.name + ' ' + e.message + ' ' + String(e.stack).split('\n').slice(1, 4).join(' ').replace(/https?:\/\/[^/]*/g, '')); if (stats.log.length > 10) stats.log.shift(); console.error('[opfs] ' + (f ? f.name + ': ' : '') + e.name + ' ' + e.message, e); if (f) f.err = e; };
   const track = (p) => { running.add(p); const end = () => running.delete(p); p.then(end, end); return p; };
   // The end of an operation is written before the next one on that name starts: otherwise a new mount could repeat it on a newer file.
   const intent = (...r) => { const k = nextIntent++; intents.set(k, r); buf.push([...r, k]); commit(); return () => { intents.delete(k); buf.push(['y', k]); commit(); }; };
   function phys(keys, f, fn) {
     const w = [wall, f?.busy, ...keys.map(([d, n]) => d.names?.get(n))].filter(Boolean); stats.opfsOps++; if (f) f.moves++;
-    const p = (async () => { if (w.length) await Promise.all(w); await fn(); })().catch(oops(f)).then(() => { if (f) f.moves++; for (const [d, n] of keys) if (d.names?.get(n) === p) d.names.delete(n); if (f?.busy === p) f.busy = null; });
+    const p = (async () => { if (w.length) await Promise.all(w); await fn(); })().catch(oops(f)).then(() => { if (f) f.moves++; for (const [d, n] of keys) { note(d, n); if (d.names?.get(n) === p) d.names.delete(n); } if (f?.busy === p) f.busy = null; });
     for (const [d, n] of keys) (d.names ??= new Map()).set(n, p); if (f) f.busy = p; return track(p);
   }
-  function alone(fn) { const w = [...running]; stats.opfsOps++; walls++; const p = (async () => { await Promise.all(w.map((x) => x.catch(() => {}))); await fn(); })().catch(oops()).then(() => { walls++; if (wall === p) wall = null; }); wall = p; return track(p); }
-  const room = () => (running.size > 400 ? Promise.race(running) : undefined);
+  function alone(fn) { const w = [...running]; stats.opfsOps++; walls++; const p = (async () => { await Promise.all(w.map((x) => x.catch(() => {}))); await fn(); })().catch(oops()).then(() => { walls++; moved = performance.now(); if (wall === p) wall = null; }); wall = p; return track(p); }
+  // Linux does not wait for OPFS (what is still to do is in the journal) unless far too much is open.
+  const room = () => (running.size > 20000 ? Promise.race(running) : undefined);
   const dirH = async (d) => { while (!d.h && d.busy) await d.busy; return handle(d); };
   const find = async (d, n, dir) => { const h = await dirH(d); return dir ? h.getDirectoryHandle(esc(n)) : h.getFileHandle(esc(n)); };
   const handle = async (f) => { while (!f.h) { const m = mark(f), h = await find(...(f.loc || [f.par, f.name]), isDir(f)); if (mark(f) === m) f.h = h; } return f.h; };   // moved while we looked: that handle is wrong already
   // A moved folder: the handles of everything in it are wrong, also of what left it while it was moving (so: collected before and after).
   const within = (f, s = new Set()) => { s.add(f); if (f.ents) for (const g of [...[...f.ents.values()].filter((e) => e.f.par === f).map((e) => e.f), ...(f.ghosts?.values() || [])]) within(g, s); return s; };
   const forget = (...sets) => { for (const s of sets) for (const f of s) f.h = null; };
-  const close = (f) => { if (f.sah) { f.sah.close(); f.sah = null; f.closed = Date.now(); } opened.delete(f); };
+  const close = (f) => { if (f.sah) { f.sah.close(); f.sah = null; f.closed = Date.now(); if (f.own && !f.gone) { f.wall = f.closed; add(['l', f.ino, f.wall]); note(f.par, f.name); } } opened.delete(f); };
   const shut = async (f) => { if (f.opening) await f.opening.catch(() => {}); close(f); };
   /** Before a folder moves: deleted files that are still open leave it (their place is in the journal as a path), and all that is in it is returned. */
   const clear = (f) => { const w = within(f); for (const d of w) for (const n of [...(d.ghosts?.keys() || [])]) ghostAway(d, n); return w; };
 
   function create(d, n, f) { f.known = true; f.own = true; f.loc = [d, n]; ghostAway(d, n);
-    phys([[d, n]], f, async () => { const dh = await dirH(d); f.h = isDir(f) ? await dh.getDirectoryHandle(esc(n), { create: true }) : await dh.getFileHandle(esc(n), { create: true }); const e = f.par.ents.get(f.name); if (e?.f === f) { e.ok = true; add(['c', f.ino]); } }); }
+    phys([[d, n]], f, async () => { const dh = await dirH(d); f.h = isDir(f) ? await dh.getDirectoryHandle(esc(n), { create: true }) : await dh.getFileHandle(esc(n), { create: true }); const e = f.par.ents.get(f.name); if (e?.f === f) { e.ok = true; f.wall = Date.now(); add(['c', f.ino, f.wall]); } }); }
   // Not found, but a move began meanwhile: the name in memory was ahead of OPFS. Look again after the move.
   const mark = (f) => f.moves + ':' + walls, early = (e, f, m) => e.name === 'NotFoundError' && mark(f) !== m;
   // A deleted file stays where it is until Linux has let go of it, or until its name is wanted again.
@@ -199,13 +203,13 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   function memWrite(f, off, segs, len) { memStart(f); const old = f.size; memSize(f, Math.max(old, off + len)); let o = off; for (const p of segs) { f.mem.set(p, o); o += p.length; }
     if (data.write(f.mem.subarray(off, off + len), { at: dataPos }) !== len) { memSize(f, old); throw fsError('ENOSPC'); } buf.push(['w', f.ino, off, len, dataPos]); dataPos += len; memBytes += len; later(); return len; }
   function memDone(f) { f.mem = null; unsaved.delete(f); if (!unsaved.size && dataPos) { commit(); dataPos = 0; memBytes = 0; } else if (memBytes > 0) memBytes = Math.max(0, memBytes - f.size); for (const w of waiters.splice(0)) w(); }
-  function saveLater(ms) { saver ??= setTimeout(() => { saver = null; for (const f of unsaved) { if (saving >= 4) break; if (f.saving) continue; f.saving = true; saving++; using(f, () => 0, 0).catch(oops(f)).finally(() => { f.saving = false; saving--; if (unsaved.size) saveLater(f.mem ? 1000 : 0); }); } }, ms); }
+  function saveLater(ms) { saver ??= setTimeout(() => { saver = null; for (const f of unsaved) { if (saving >= 4) break; if (f.saving) continue; f.saving = true; saving++; using(f, () => 0).catch((e) => { if (!f.gone) oops(f)(e); }).finally(() => { f.saving = false; saving--; if (unsaved.size) saveLater(f.mem ? 1000 : 0); }); } }, ms); }
 
   // ---- open files: one handle each, closed when idle so that the page can write the file too ----
   const opened = new Set(); let sweeper = null;
   function sweep() { sweeper = null; const t = performance.now(); for (const f of opened) if (t - f.used > idleClose) close(f); if (opened.size) sweeper = setTimeout(sweep, idleClose); }
   async function open(f) {
-    for (;;) {
+    for (;;) { if (f.gone && !f.gd && !f.trashed) throw fsError('ESTALE');
       if (wall) { await wall; continue; } if (f.busy) { await f.busy; continue; } if (f.sah) return; if (f.opening) { await f.opening; continue; } if (f.err) { const e = f.err; f.err = null; throw e; }
       if (opened.size > 100) for (const g of opened) { if (!g.opening) { close(g); break; } }
       const m = mark(f); f.opening = (async () => { f.sah = await openRetry(await handle(f), { mode: 'readwrite-unsafe' }); stats.opens++; if (!f.mem) f.size = f.sah.getSize(); f.known = true; f.used = performance.now(); opened.add(f); sweeper ??= setTimeout(sweep, idleClose); })().finally(() => { f.opening = null; });
@@ -214,14 +218,14 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   }
   /** Runs fn(handle) at once when the file is open, else as soon as it is; nothing can close it in between. */
   const using = (f, fn) => { f.used = performance.now(); if (!f.sah || f.busy) return open(f).then(() => using(f, fn));
-    if (f.mem) { const s = f.sah, b = f.mem.subarray(0, f.size); s.truncate(0); if (s.write(b, { at: 0 }) !== b.length) throw fsError('ENOSPC'); f.own = f.unsynced = true; buf.push(['v', f.ino]); later(); memDone(f); } return fn(f.sah); };
+    if (f.mem) { const s = f.sah, b = f.mem.subarray(0, f.size); s.truncate(0); if (s.write(b, { at: 0 }) !== b.length) throw fsError('ENOSPC'); f.own = f.unsynced = true; f.wall = Date.now(); buf.push(['v', f.ino, f.wall]); later(); memDone(f); } return fn(f.sah); };
   /** A small file that is not open: the browser's snapshot, several times cheaper than opening it. */
   async function snapshot(f, off, segs) { for (let i = 0; ; i++) { while (wall || f.busy) await (wall || f.busy); if (f.mem || f.sah) return read(f, off, segs);
       try { const F = f.F || await (await handle(f)).getFile(); f.F = null; const b = new Uint8Array(await F.arrayBuffer()); if (f.mem || f.sah) return read(f, off, segs); return copyOut(b, b.length, off, segs); } catch (e) { if (i > 2) throw e; } } }
   const copyOut = (b, size, off, segs) => { let n = 0; for (const p of segs) { const k = Math.max(0, Math.min(p.length, size - off - n)); p.set(b.subarray(off + n, off + n + k)); n += k; if (k < p.length) break; } return n; };
   function read(f, off, segs) { if (f.mem) return copyOut(f.mem, f.size, off, segs); if (!f.sah && !f.gone && f.size <= SMALL) return snapshot(f, off, segs); return using(f, (s) => { let n = 0; for (const p of segs) { const k = move(s, p, off + n, false); n += k; if (k < p.length) break; } return n; }); }
   // A browser that refuses shared memory in read() and write() gets a buffer of our own.
-  let sharedOk = true, tmp = null;
+  let sharedOk = true, tmp = null, watched = false;
   function move(s, p, at, write) {
     if (sharedOk) try { return write ? s.write(p, { at }) : s.read(p, { at }); } catch (e) { if (e.name !== 'TypeError') throw e; sharedOk = false; }
     tmp ??= new Uint8Array(1 << 20); let n = 0; while (n < p.length) { const t = tmp.subarray(0, Math.min(tmp.length, p.length - n)); if (write) t.set(p.subarray(n, n + t.length)); const k = write ? s.write(t, { at: at + n }) : s.read(t, { at: at + n }); if (!write) p.set(t.subarray(0, k), n); n += k; if (k < t.length) break; } return n;
@@ -239,25 +243,39 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   function vanish(f) { for (const [d, n] of [[f.par, f.name], ...(f.more || [])]) if (d.ents.get(n)?.f === f) { cut(d, n); if (f.j) add(['d', d.ino, n]); d.mt = d.ct = now(); } stats.external++; f.gone = true; f.nlink = 0; inodes.delete(f.ino); }
   // the inode number of a file that nobody changed yet: from its path, so it is the same after a reload
   const hash = (s) => { let a = 0x811c9dc5, b = 0x1234567; for (let i = 0; i < s.length; i++) { a = Math.imul(a ^ s.charCodeAt(i), 16777619); b = Math.imul(b ^ s.charCodeAt(i), 0x5bd1e995) ^ (b >>> 13); } return 2 ** 40 + (a >>> 0) * 1024 + (b & 1023); };
+  function adopt(d, n, h) { const e = d.ents.get(n), dir = h.kind === 'directory';   // true: it is new here
+    if (e) { if (!real(e.f)) return false; if (isDir(e.f) === dir) { if (e.f.par === d && e.f.name === n) { e.f.h ||= h; e.f.loc = [d, n]; } e.ok = true; return false; } vanish(e.f); }
+    let ino = hash(pathOf(d, n)); while (inodes.has(ino)) ino++; const f = inode(ino, dir ? IFDIR | 0o755 : IFREG | 0o644, started); f.h = h; f.loc = [d, n]; put(d, n, f, true); name(f, d, n); return true; }
   const load = (d) => d.loading ||= (async () => {
     try { if (wall) await wall; while (d.busy) await d.busy; if (d.gone) return;
       await track((async () => { const dh = await handle(d), was = [...d.ents.values()], busy = new Set(d.names?.keys()), found = new Map(); for await (const [n, h] of dh.entries()) found.set(unesc(n), h); if (d === root) found.delete(STATE);
         const skip = (n) => busy.has(n) || d.names?.has(n) || d.ghosts?.has(n); let changed = false;
-        for (const [n, h] of found) { if (skip(n)) continue; const e = d.ents.get(n), dir = h.kind === 'directory';
-          if (e) { if (!real(e.f)) continue; if (isDir(e.f) === dir) { if (e.f.par === d && e.f.name === n) { e.f.h ||= h; e.f.loc = [d, n]; } e.ok = true; continue; } vanish(e.f); }
-          let ino = hash(pathOf(d, n)); while (inodes.has(ino)) ino++; const f = inode(ino, dir ? IFDIR | 0o755 : IFREG | 0o644, started); f.h = h; f.loc = [d, n]; put(d, n, f, true); name(f, d, n); changed = true; }
+        for (const [n, h] of found) if (!skip(n) && adopt(d, n, h)) changed = true;
         for (const e of was) if (d.ents.get(e.name) === e && !found.has(e.name) && real(e.f) && e.f.par === d && e.f.name === e.name && !skip(e.name)) { if (e.ok) { vanish(e.f); changed = true; } else { if (!e.f.mem) e.f.size = 0; create(d, e.name, e.f); } }
         if (changed && d.loaded) { d.mt = d.ct = now(); stats.external++; } d.loaded = true; d.hint = false; d.listed = performance.now(); })());
     } catch (e) { if (e.name === 'NotFoundError' && d !== root) { if (!d.gone) vanish(d); throw fsError('ENOENT'); } throw e; } finally { d.loading = null; } })();
   const fresh = (d) => (d.gone || (d.loaded && !d.hint && performance.now() - d.listed <= recheck) ? null : load(d));
+  /** Looks at one name in OPFS. */
+  const probe = (d, n) => track((async () => { if (wall) await wall; while (d.busy) await d.busy; if (d.gone || d.names?.has(n) || d.ghosts?.has(n)) return; const e = d.ents.get(n); if (e && (!real(e.f) || e.f.par !== d || e.f.name !== n || !e.ok)) return;
+    if (e && !e.f.ents) { if (!e.f.sah && !e.f.mem) { e.f.hint = true; await look(e.f).catch(() => {}); } return; }
+    let h = null; const dh = await handle(d); try { h = await dh.getFileHandle(esc(n)); } catch (x) { if (x.name === 'TypeMismatchError') h = await dh.getDirectoryHandle(esc(n)).catch(() => null); }
+    if (d.gone || wall || d.ents.get(n) !== e || d.names?.has(n) || d.ghosts?.has(n)) return; if (h ? adopt(d, n, h) : e && (vanish(e.f), true)) { d.mt = d.ct = now(); stats.external++; } })().catch(() => {}));
+  // A notice about a name that we changed ourselves a moment ago is most likely about that: it is checked later, when there is nothing else to do.
+  const doubts = new Map(); let doubter = null;
+  const doubt = (d, n) => { doubts.set(d.ino + '/' + n, [d, n]); doubter ??= setTimeout(settle, 1200); };
+  async function settle() { for (const [k, [d, n]] of doubts) { if (running.size || wall) break; if (d.gone) { doubts.delete(k); continue; } if (d.names?.has(n) || d.ghosts?.has(n) || d.ents.get(n)?.f.mem || performance.now() - (d.recent?.get(n) ?? -1e9) < 1000) continue; doubts.delete(k); await probe(d, n); } doubter = doubts.size ? setTimeout(settle, 500) : null; }
   /** The page (or Chromium's observer) says that this path changed. */
-  function changed(path) { const a = path.split('/').filter(Boolean); if (a[0] === STATE) return; let d = root; for (const s of a) { const n = unesc(s), e = d.ents?.get(n); if (!e) { if (d.loaded && !d.names?.has(n) && !d.ghosts?.has(n)) d.hint = true; return; } if (!e.f.ents) { if (isReg(e.f)) { e.f.hint = true; e.f.seen = Math.min(e.f.seen, performance.now() - 1); } return; } d = e.f; } d.hint = true; }
-  let observer = null; if (recheck !== Infinity && typeof FileSystemObserver === 'function') try { observer = new FileSystemObserver((rs) => { for (const r of rs) if (r.type === 'disappeared' || r.type === 'moved' || r.type === 'unknown' || r.type === 'errored') { const p = (r.relativePathComponents || []).slice(0, -1); hintDir(p); if (r.relativePathMovedFrom) hintDir(r.relativePathMovedFrom.slice(0, -1)); changed((r.relativePathComponents || []).join('/')); } else changed((r.relativePathComponents || []).join('/')); }); await observer.observe(top, { recursive: true }); recheck = Infinity; } catch { observer = null; }
-  // our own deletes and moves are reported too: look at the folder again only when a name is there that should not be
-  function hintDir(p) { let d = root; for (const s of p) { const e = d.ents?.get(unesc(s)); if (!e?.f.ents) return; d = e.f; } if (d.loaded && !running.size && performance.now() - (d.ownAt || 0) > 500) d.hint = true; }
+  function changed(path, sure = true) { const a = (typeof path === 'string' ? path.split('/') : path).filter(Boolean).map(unesc); if (!a.length || a[0] === STATE) return; const n = a.pop(); let d = root;
+    for (const s of a) { const e = d.ents?.get(s); if (!e) return changed([...a.slice(0, a.indexOf(s) + 1)], sure); if (!e.f.ents) return; d = e.f; }
+    const e = d.ents.get(n); if (!d.loaded && !e) return; if (!sure && ours(d, n)) return doubt(d, n); if (e && isReg(e.f)) e.f.hint = true; return probe(d, n); }
+  if (recheck !== Infinity && typeof FileSystemObserver === 'function') try {
+    const o = new FileSystemObserver((rs) => { for (const r of rs) { const p = r.relativePathComponents || [], from = r.relativePathMovedFrom;
+      if (r.type === 'errored' || r.type === 'unknown') { for (const f of inodes.values()) if (f.ents) f.hint = true; else f.seen = -1e9; if (r.type === 'errored') recheck = 2000; continue; }
+      if (from) changed(from, false); if (r.type === 'disappeared') { let d = root; for (const s of p.slice(0, -1)) d = d?.ents?.get(unesc(s))?.f; if (!d?.ents?.has(unesc(p[p.length - 1] || ''))) continue; } changed(p, false); } });
+    await o.observe(top, { recursive: true }); recheck = Infinity; watched = true; } catch {}
 
   // ---- what Linux asks for ----
-  const tick = (d) => { d.mt = d.ct = now(); d.ownAt = performance.now(); touch(d); };
+  const tick = (d) => { d.mt = d.ct = now(); touch(d); };
   const dirOk = (d, n) => { if (d.gone) throw fsError('ENOENT'); if (d === root && n === STATE) throw fsError('EPERM'); };
   function born(d, n, f, ctx) { const sg = d.mode & 0o2000; f.uid = ctx.uid; f.gid = sg ? d.gid : ctx.gid; if (sg && isDir(f)) f.mode |= 0o2000; f.par = d; f.name = n; f.j = true; persist(d); put(d, n, f, !real(f)); dirty.add(f); add(['e', d.ino, n, f.ino, real(f) ? 0 : 1]); tick(d); if (real(f)) create(d, n, f); }
   const make = (d, n, mode, ctx, more) => after(fresh(d), () => { dirOk(d, n); if (d.ents.has(n)) throw fsError('EEXIST'); const f = Object.assign(inode(nextIno++, mode), more); if (f.ents) { f.loaded = true; f.listed = performance.now(); } born(d, n, f, ctx); return after(room(), () => f.id); });
@@ -278,7 +296,7 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   let est = { t: 0 };
   if (unsaved.size) saveLater(500);   // what the last session did not get to
 
-  return { root: root.id, stats, changed, idle: all, valid: recheck === Infinity && !observer ? { entry: 3600, attr: 3600, missing: 3600 } : { entry: 1, attr: 1, missing: 1 },
+  return { root: root.id, stats, changed, idle: all, valid: recheck === Infinity && !watched ? { entry: 3600, attr: 3600, missing: 3600 } : { entry: 1, attr: 1, missing: 1 },
     hold: (i) => { i.f.held++; }, forget: (i) => { const f = i.f; if (--f.held <= 0 && f.gone && isReg(f)) burn(f); }, kind: ({ f }) => f,
     attr: ({ f }) => { const p = isReg(f) ? stale(f) && look(f) : f.ents && !f.loaded && !f.gone && load(f); return p ? p.then(() => out(f)) : out(f); },
     lookup: ({ f: d }, n) => after(fresh(d), () => { const e = d.ents.get(n); if (e && isReg(e.f) && stale(e.f)) return look(e.f).then(() => e.f.id, () => null); return e ? e.f.id : null; }),

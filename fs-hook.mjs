@@ -4,9 +4,10 @@
 //   ROOTFILES  a=b,c=d: more files for the initramfs; FILES the same, with only busybox besides
 //   SMALL  1: only busybox in the initramfs (no Python), to see what an empty start costs
 //   WHEN   JavaScript in the page, run when the output first contains a line "@page <name>": a function of (name, st, out) per boot
+//   PROFILE  a browser profile folder to keep and use again, so that a later run finds the files (default: a new one, deleted at the end)
 // The browser gets a profile on disk, because a private window keeps OPFS in memory and answers much faster than a user's browser.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { rootfs } from './rootfs.mjs';
-const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'penguin-fs-')), E = process.env; process.on('exit', () => { try { fs.rmSync(prof, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} });
+const E = process.env, prof = E.PROFILE || fs.mkdtempSync(path.join(os.tmpdir(), 'penguin-fs-')); process.on('exit', () => { if (!E.PROFILE) try { fs.rmSync(prof, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} });
 export const launch = (B) => B.launchPersistentContext(prof, { headless: true });
 const extra = (E.FILES || '').split(',').filter(Boolean).map((p) => { const [a, b] = p.split('='); return { path: b, data: fs.readFileSync(a) }; });
 export const files = (E.ROOTFILES || '').split(',').filter(Boolean).map((p) => { const [a, b] = p.split('='); return { path: b, data: fs.readFileSync(a) }; });   // added to the usual initramfs
