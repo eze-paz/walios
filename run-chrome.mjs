@@ -5,7 +5,7 @@ const bench = fs.readFileSync(WAL + '/tests/bench/python/bench.py'), micro = fs.
 const init = which === 'linux' && rootfs('export PYTHONHOME=/py PYTHONPATH=/site-packages/_shims:/py/Lib:/site-packages PYTHONDONTWRITEBYTECODE=1\ncd /root\n' + script, [{ path: 'py', dir: true }, ...untar('bin/pylib.tar.gz', 'py/'), { path: 'site-packages', dir: true }, ...(process.env.PKGS || '').split(',').filter(Boolean).flatMap((p) => untar('bin/' + p + '.tar.gz', 'site-packages/')).filter((e) => !/\/(tests|__pycache__)(\/|$)|\.pyi$/.test(e.path)).map((e) => ({ ...e, path: e.path.replace('/./', '/') })).filter((e) => !/\/\.?$/.test(e.path) && new RegExp(process.env.ONLY || '.').test(e.path)), { path: 'root/mods.py', data: fs.readFileSync('t-mods.py') }, { path: 'root/spawn.py', data: fs.readFileSync('t-spawn.py') }, { path: 'usr/bin/python3', data: fs.readFileSync(process.env.BLOCKS ? (process.env.PYBLK || 'bin/python.blk.wasm') : (process.env.PYBIN || 'bin/python_cxx.wasm')) }, { path: 'root/bench.py', data: bench }, { path: 'root/micro.py', data: micro }]);
 const H = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' }, T = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json' };
 const page = `<!doctype html><meta charset=utf-8><script type=module>
-globalThis.WORKER_POOL = ${+(process.env.POOL ?? 8)};
+globalThis.WORKER_POOL = ${+(process.env.POOL ?? 8)}; ${process.env.HOLD ? 'globalThis.SPARE_MEMORIES = ' + +process.env.HOLD + ';' : ''}
 const { bootMachine, consoleDevice, entropyDevice, traceBuf } = await import('/host/dist/index.js'); window.__traceBuf = traceBuf;
 if (${+(process.env.POOL ?? 8)}) { globalThis.WORKER_POOL = ${+(process.env.POOL ?? 8)}; await (await import('/host/dist/platform.js')).preparePool(); }
 let pool; if (${+(process.env.BLOCKS || 0)}) { const P = await import('/host/dist/pool.js'); pool = P.createPool(Math.min(65535, ${+(process.env.BLOCKS || 0)} * 16));
@@ -20,7 +20,7 @@ try { const init = new Uint8Array(await (await fetch('/init.cpio')).arrayBuffer(
 const srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.split('?')[0]);
   if (p === '/linux.html') { r.writeHead(200, { ...H, 'Content-Type': 'text/html' }); return r.end(page); }
   if (p === '/init.cpio') { r.writeHead(200, H); return r.end(init); }
-  let f = p.startsWith('/host/') ? path.resolve('.' + p) : p.startsWith('/walios/') ? path.join(WAL, p.slice(8)) : ''; if (f && p.endsWith('/')) f = path.join(f, 'index.html');
+  let f = p.startsWith('/host/') ? path.resolve('./' + (process.env.HOSTDIR || 'host') + p.slice(5)) : p.startsWith('/walios/') ? path.join(WAL, p.slice(8)) : ''; if (f && p.endsWith('/')) f = path.join(f, 'index.html');
   if (!f || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); } r.writeHead(200, { ...H, 'Content-Type': T[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r); });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const O = 'http://127.0.0.1:' + srv.address().port;
 const pw = createRequire(import.meta.url)('playwright'), b = await pw[process.env.BROWSER || 'chromium'].launch({ headless: true }), pg = await b.newPage();

@@ -77,7 +77,7 @@ function setup_fast(m) {
         const grow = (memory) => { const have = memory.buffer.byteLength / 65536; if (have < image.minimum_pages) memory.grow(image.minimum_pages - have); };
         const s = fast.spare;
         if (fits(s)) {
-            fast.spare = null; const same = s.module === image.module;
+            fast.spare = null; crew.letGo(); const same = s.module === image.module;
             if (!same && s.program) wipe(s.memory, s.top); grow(s.memory);
             return { module: image.module, memory: s.memory, maximum_pages: s.maximum_pages, wanted: s.wanted, own: true, fresh: image.minimum_pages, top: s.top, program: same ? s.program : null };
         }
@@ -109,7 +109,7 @@ function prepare_fast() {
     instance = new WebAssembly.Instance(m.vmlinux, worker_imports(m, user)); fast.next = { user, instance };
     const s = fast.spare; if (!s) return;
     try { const c = { module: s.module, memory: s.memory, maximum_pages: s.maximum_pages, fresh: s.minimum_pages }; s.program = user.instantiate(c); s.top = c.top; }
-    catch { s.program = null; fast.spare = null; fast.worn = true; }
+    catch { s.program = null; fast.spare = null; fast.crew.letGo(); fast.worn = true; }
 }
 function fast_context(init, next) {
     const u = init.user; init.user = null; if (!u) return null;
@@ -117,7 +117,7 @@ function fast_context(init, next) {
     if (!init.copy) return { module, memory: u.memory, maximum_pages: u.maximum_pages, dl: u.dl, shares: u.shares, borrowed: true };
     const size = u.memory.buffer.byteLength; let s = fast.spare, memory, program = null, extra = 0;
     if (s && s.maximum_pages === u.maximum_pages && s.memory.buffer.byteLength <= size + (256 << 16)) {
-        fast.spare = null; memory = s.memory; const have = memory.buffer.byteLength; if (have < size) memory.grow((size - have) / 65536); else extra = have - size;
+        fast.spare = null; fast.crew.letGo(); memory = s.memory; const have = memory.buffer.byteLength; if (have < size) memory.grow((size - have) / 65536); else extra = have - size;
         if (s.program) { if (s.module === module && !u.dl) program = s.program; if (extra) new Uint8Array(memory.buffer, size).fill(0); }
     } else { memory = allocate_shared_memory(size / 65536, u.maximum_pages).memory; }
     // The stack below the stack pointer is dead: leave it out when the stack lies at the bottom of memory.
@@ -152,11 +152,11 @@ function retire() {
         release_share(c);
         if (c.own) {
             const image = fast.images.ids.get(c.module), pages = c.memory.buffer.byteLength / 65536;
-            if (fast.spare || !fast.alone(c) || image === undefined || pages > SPARE_PAGES) fast.worn = true;
+            if (fast.spare || !fast.alone(c) || image === undefined || pages > SPARE_PAGES || !fast.crew.keep() || !fast.crew.hold()) fast.worn = true;
             else { wipe(c.memory, c.top || 0); fast.spare = { module: c.module, memory: c.memory, maximum_pages: c.maximum_pages, wanted: c.wanted, minimum_pages: fast.images.e(image, 2), top: c.top || 0, program: null }; }
         }
     }
-    if (fast.worn || !fast.crew.keep()) { fast.crew.gone(); postMessage({ type: "worker_exit" }); platform.quit(); return; }
+    if (fast.worn || !fast.crew.keep()) { if (fast.spare) fast.crew.letGo(); fast.crew.gone(); postMessage({ type: "worker_exit" }); platform.quit(); return; }
     prepare_fast(); fast.crew.ready();
 }
 function worker_imports({ vmlinux, memory }, user) {`);

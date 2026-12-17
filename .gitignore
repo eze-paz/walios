@@ -5,3 +5,4 @@ bin/
 host/
 tools/node_modules/
 *.log
+host-*/

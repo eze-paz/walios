@@ -1,7 +1,7 @@
 // TRACE=1: a timeline shared by every worker, to see where a program start spends its time. trace.mjs reads it.
 // Each event is [time, worker, code, value] in one shared buffer, so events of different workers are in true order.
 import fs from 'node:fs';
-export const CODES = ['', 'sys>', 'sys<', 'spawn_worker>', 'spawn_worker<', 'page', 'message', 'context', 'kernel inst', 'program inst', 'reported', 'enter', 'compile>', 'write>', 'write<', 'end>', 'end<', 'handoff>', 'go', 'halt', 'unwind>', 'unwind<', 'rewind>', 'rewind<', 'call', 'prepare>', 'prepare<', 'reset>', 'reset<'];
+export const CODES = ['', 'sys>', 'sys<', 'spawn_worker>', 'spawn_worker<', 'page', 'message', 'context', 'kernel inst', 'program inst', 'reported', 'enter', 'compile>', 'write>', 'write<', 'end>', 'end<', 'handoff>', 'go', 'halt', 'unwind>', 'unwind<', 'rewind>', 'rewind<', 'call', 'prepare>', 'prepare<', 'ready'];
 const C = (n) => { const i = CODES.indexOf(n); if (i < 0) throw new Error(n); return i; };
 if (process.env.TRACE && process.argv[1].endsWith('patch-host.mjs')) {
   const edit = (f, list) => { let s = fs.readFileSync(f, 'utf8'); for (const [a, b, opt] of list) { if (s.split(a).length !== 2) { if (opt) continue; throw new Error('trace anchor (' + (s.split(a).length - 1) + ') in ' + f + ': ' + a); } s = s.replace(a, () => b); } fs.writeFileSync(f, s); };
@@ -12,7 +12,15 @@ globalThis.__T = (c, v = 0, t = __now()) => { if (!__tb) { if (__early) __early.
   fs.writeFileSync('host/dist/trace-in.js', X);
   edit('host/dist/worker.js', [
     ['import { listen_endpoint, post_endpoint } from "./endpoint.js";', 'import "./trace-in.js";\nimport { listen_endpoint, post_endpoint } from "./endpoint.js";'],
-    ['function start(init) {', `function start(init) {\n    __trace(init.trace); __T(${C('message')});`],
+    ['function start(init) {', `function start(init) {\n    __trace(init.trace); if (!init.fleet) __T(${C('message')});`],
+    ['function start_fast(init) {', `function start_fast(init) { __T(${C('message')});`, 1],
+    ['function setup_fast(m) {', 'function setup_fast(m) { __trace(m.trace);', 1],
+    ['        user.adopt(context, program);', `        __T(${C('context')}); user.adopt(context, program);`, 1],
+    ['    if (spawn_wait !== null) report_spawn(memory, spawn_wait, 1, instance);\n    for (let next = { fn, arg }; next; next = user.take_exec()) {', `    __T(${C('program inst')}); if (spawn_wait !== null) report_spawn(memory, spawn_wait, 1, instance); __T(${C('reported')});\n    for (let next = { fn, arg }; next; next = user.take_exec()) { __T(${C('enter')});`, 1],
+    ['function retire() {', `function retire() { __T(${C('halt')});`, 1],
+    ['    prepare_fast(); fast.crew.ready();', `    prepare_fast(); fast.crew.ready(); __T(${C('ready')});`, 1],
+    ['            exec_prepare() {', `            exec_prepare() { __T(${C('prepare>')});`, 1],
+    ['            exec_instantiate() {', `            exec_instantiate() { __T(${C('prepare<')});`, 1],
     ['    let instance;\n    try {\n        instance = new WebAssembly.Instance(vmlinux, worker_imports(init, user));', `    let instance;\n    __T(${C('context')});\n    try {\n        instance = new WebAssembly.Instance(vmlinux, worker_imports(init, user));\n        __T(${C('kernel inst')});`, 1],
     ['        user.prepare();', `        user.prepare(); __T(${C('program inst')});`, 1],
     ['        report_spawn(memory, spawn_wait, 1, instance);', `        { report_spawn(memory, spawn_wait, 1, instance); __T(${C('reported')}); }`, 1],
@@ -22,7 +30,7 @@ globalThis.__T = (c, v = 0, t = __now()) => { if (!__tb) { if (__early) __early.
     ['            compile_end(maximum_memory_pages) {', `            compile_end(m) { __T(${C('end>')}); const r = this_end(m); __T(${C('end<')}); return r; },\n            compile_end0(maximum_memory_pages) {`, 1],
     ['            exec_handoff() {', `            exec_handoff() { __T(${C('handoff>')});`, 1],
     ['            call() {', `            call() { __T(${C('call')});`, 1],
-    ['            worker_exit() {', `            worker_exit() { __T(${C('halt')});`, 1],
+    ['            worker_exit() {\n                leave();', `            worker_exit() { __T(${C('halt')});\n                leave();`, 1],
     ['            spawn_worker(fn, arg, name, user_memory, context, spawn_wait) {', `            spawn_worker(...a) { __T(${C('spawn_worker>')}, a[3]); const r = spawn_worker0(...a); __T(${C('spawn_worker<')}); return r; },\n            spawn_worker0(fn, arg, name, user_memory, context, spawn_wait) {`, 1],
     ['                    vmlinux,\n                    pool: poolRaw,', '                    vmlinux, trace: init.trace,\n                    pool: poolRaw,', 1],
   ]);
@@ -40,6 +48,7 @@ globalThis.__T = (c, v = 0, t = __now()) => { if (!__tb) { if (__early) __early.
   edit('host/dist/index.js', [
     ['import { generate_devicetree } from "./devicetree.js";', 'import "./trace-in.js";\nimport { generate_devicetree } from "./devicetree.js";\nexport const traceBuf = new SharedArrayBuffer(16 + 8 * 4 * 2000000); __trace(traceBuf);'],
     ['                vmlinux,\n                pool: options.pool,', '                vmlinux, trace: traceBuf,\n                pool: options.pool,'],
+    ['{ vmlinux, memory: wasm_memory }, globalThis', '{ vmlinux, memory: wasm_memory, trace: traceBuf }, globalThis', 1],
     ['                        case "spawn_worker":', `                        case "spawn_worker": __T(${C('page')});`],
   ]);
 }

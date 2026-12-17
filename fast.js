@@ -2,7 +2,7 @@
 // it (new kernel instance, cleaned memory, program instance ready) and takes the next program. A worker that starts
 // a program hands it straight to an idle worker over a port of its own; the page is only asked for new workers.
 // Compiled programs are kept, found again by comparing the whole file, and given to every worker.
-const PAGE = 65536, IDLE = 0, NEXT = 1, MAXID = 60000, ST = 16, GONE = 0, READY = 1, BUSY = 2;
+const PAGE = 65536, IDLE = 0, NEXT = 1, HELD = 2, HOLD = 3, MAXID = 60000, ST = 16, GONE = 0, READY = 1, BUSY = 2;
 export const KEEP = 12, SPARE_PAGES = 512;          // idle workers kept; a program that grew past 32 MB takes its worker with it
 const SLOTS = 64, CHUNK = 262144, IMAGES = SLOTS * CHUNK, IMAGES_MAX = 2048 * PAGE, MAXIMG = 256;
 // (a, b, n) -> 1 when the n bytes at a and b are the same
@@ -15,6 +15,8 @@ export const createShared = () => ({ table: new SharedArrayBuffer((ST + MAXID) *
 // --- the page: makes workers, passes ports on, gives every worker each compiled program
 export function createFleet(spawn, base, want) {
   const shared = createShared(), t = new Int32Array(shared.table), all = new Map(), modules = []; let closed = false, later = false;
+  // How many idle workers may hold a memory. WebKit crashes the page when many memories of 2 GB are reserved at once.
+  t[HOLD] = globalThis.SPARE_MEMORIES ?? (/AppleWebKit/.test(globalThis.navigator?.userAgent || '') && !/Chrom/.test(navigator.userAgent) ? 2 : KEEP);
   const add = (id, idle) => { Atomics.store(t, ST + id, BUSY); const w = spawn((m) => on(id, m)); if (!w) return { post() {} }; all.set(id, w); w.post({ type: 'setup', id, idle, shared, modules, ...base }); return w; };   // an idle one says READY itself
   const refill = () => { if (later || closed) return; later = true; setTimeout(() => { later = false; if (closed) return; for (let n = want - Atomics.load(t, IDLE) - pending; n > 0; n--) { pending++; add(Atomics.add(t, NEXT, 1), true); } }, 0); };
   let pending = 0;
@@ -39,6 +41,8 @@ export class Crew {
   took() { if (Atomics.sub(this.t, IDLE, 1) === KEEP >> 1) this.post({ type: 'fast_refill' }); }
   link(port, on) { this.listen(port, { message: on }); port.start?.(); }
   keep() { return Atomics.load(this.t, IDLE) < KEEP; }
+  hold() { if (Atomics.add(this.t, HELD, 1) < this.t[HOLD]) return true; this.letGo(); return false; }   // may this worker keep its memory while idle?
+  letGo() { Atomics.sub(this.t, HELD, 1); }
   ready() { Atomics.add(this.t, IDLE, 1); Atomics.store(this.t, ST + this.id, READY); }
   gone() { Atomics.store(this.t, ST + this.id, GONE); this.post({ type: 'fast_gone' }); }
 }
