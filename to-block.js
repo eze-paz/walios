@@ -18,7 +18,7 @@ for (const [o, t] of [[0x36, 0x7f], [0x3a, 0x7f], [0x3b, 0x7f], [0x37, 0x7e], [0
 const SIMD1 = new Set([...[15, 16, 17, 18, 19, 20, 21, 22, 24, 25, 27, 29, 31, 33, 77, 83, 94, 95, 96, 97, 98, 99, 100, 103, 104, 105, 106, 116, 117, 122, 124, 125, 126, 127, 128, 129, 131, 132, 135, 136, 137, 138, 148, 160, 161, 163, 164, 167, 168, 169, 170, 192, 193, 195, 196, 199, 200, 201, 202, 224, 225, 227, 236, 237, 239], ...[248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 259, 260]]);
 const simdArity = (s) => (s === 12 ? 0 : SIMD1.has(s) ? 1 : s === 82 || (s >= 261 && s <= 268) || s === 275 ? 3 : 2);
 const RM = [0x7f, 0x7e, 0x7f, 0x7f, 0x7e, 0x7e, 0x7e], RMW = [4, 8, 1, 2, 1, 2, 4], SW = [16, 8, 8, 8, 8, 8, 8, 1, 2, 4, 8, 16];
-export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = true, facts = true, loopFacts = true, fold = true, check = true, names = false } = {}) {
+export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = true, facts = true, loopFacts = true, fold = true, check = true, trap = 'if', own = true, names = false } = {}) {
   const U = (n) => { n >>>= 0; const r = []; do { let b = n & 127; n >>>= 7; if (n) b |= 128; r.push(b); } while (n); return r; };
   const S = (n) => { n |= 0; const r = []; for (;;) { const b = n & 127; n >>= 7; if ((n === 0 && !(b & 64)) || (n === -1 && b & 64)) { r.push(b); return r; } r.push(b | 128); } }, LOOK = [0x41, ...S(TICK), 0x6b, 0x28, 2, 0];   // an ordinary load is enough: the loop it is in also has the tick call, so no compiler moves it out; an atomic one cost 2 to 12 ms of 250 to 340
   const str = (s) => [...U(s.length), ...enc.encode(s)];
@@ -138,11 +138,13 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = 
       const aside = vals.length > 0 && q < barrier; let tail = null; flush(a); const at = vals.length ? q : w;
       if (aside) { for (let n = vals.length - 1; n >= 0; n--) set(VT[vals[n]] + (n > 0 && vals[0] === vals[n] ? 1 : 0)); } else if (vals.length) { tail = B.slice(q, w); w = q; if (gAt > q) gOK = false; }
       // a checked address "x plus the constant n": n moves into the instruction, so that several accesses through x share one addition
-      const n = sn[j], into = fold && n !== 0 && q === at && !aside && !need && !bad(c - n, 0) && off + n >= 0 && off + n <= BIG ? n : 0, bare = into !== 0 && sx[j] === -2; if (into) w = sq[j];
+      let pick = -1; const n = sn[j], into = fold && n !== 0 && q === at && !aside && !need && !bad(c - n, 0) && off + n >= 0 && off + n <= BIG ? n : 0, bare = into !== 0 && sx[j] === -2; if (into) w = sq[j];
       if (big) { B[w++] = 0x41; pS(off | 0); B[w++] = 0x6a; }
-      if (need) { checks++; if (check) { let x = big || aside || q !== at ? -1 : sx[j]; if (x < 0) tee(x = T); put(gl); B[w++] = 0x4f; B[w++] = 0x04; B[w++] = 0x40; B[w++] = 0; B[w++] = 0x0b; get(x); }
+      if (need) { checks++; if (check) { let x = big || aside || q !== at ? -1 : sx[j]; if (x < 0) tee(x = T);
+          if (trap === 'pick') pick = x; else if (trap === 'div') { B[w++] = 0x41; B[w++] = 1; get(x); put(gl); B[w++] = 0x49; B[w++] = 0x6e; B[w++] = 0x1a; }
+          else { put(gl); B[w++] = 0x4f; B[w++] = 0x04; B[w++] = 0x40; B[w++] = 0; B[w++] = 0x0b; get(x); } }
         if (facts) { const near = fk[v] && Math.abs(k - flo[v]) <= SPARE && Math.abs(k - fhi[v]) <= SPARE; if (near || !fk[v] || top[v] === BIG) { tr.push(2, v, flo[v], fhi[v], fk[v]); if (near) { if (k < flo[v]) flo[v] = k; if (k > fhi[v]) fhi[v] = k; } else { fk[v] = 1; flo[v] = fhi[v] = k; } } } }
-      pushG(); if (!bare) B[w++] = 0x6a;
+      pushG(); if (!bare) B[w++] = 0x6a; if (pick >= 0) { B[w++] = 0x41; B[w++] = 0x7f; get(pick); put(gl); B[w++] = 0x49; B[w++] = 0x1b; }
       if (tail) for (let n = 0; n < tail.length; n++) B[w++] = tail[n]; else if (aside) for (let n = 0; n < vals.length; n++) get(VT[vals[n]] + (n > 0 && vals[0] === vals[n] ? 1 : 0));
       from = a; flush(opEnd); pU(al); pU(big ? 0 : off + into); from = aEnd; };
     const look = () => put(LOOK), arm = () => { marks.push(w); B[w++] = 0x04; B[w++] = 0x40; };
@@ -239,17 +241,18 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = 
   // xl(address, length) for the bulk instructions; the block's true size is kept just before its start.
   // (The check must stay free of calls: a call on its failure path made Python over twice as slow in Chromium.)
   const g = (x) => [0x20, x], xl = [1, 1, 0x7f, ...gg, 0x41, ...S(SIZE), 0x6b, 0x28, 2, 0, 0x22, 2, ...g(0), 0x49, ...g(1), ...g(2), ...g(0), 0x6b, 0x4b, 0x72, 0x04, 0x40, 0x00, 0x0b, ...g(0), ...gg, 0x6a, 0x0b];
-  const extra = []; for (const f of side ? [xl] : [xl, [0, 0x41, 0x7f, 0x10, ...U(brk), 0x1a, 0x0b]]) extra.push(...U(f.length), ...f);
+  const setter = [0, 0x20, 0, 0x24, ...U(G), 0x20, 1, 0x24, ...U(L), 0x0b], more = (side ? 1 : 2) + (own ? 1 : 0);   // __blk_set(start, limit)
+  const extra = []; for (const f of [xl, ...(side ? [] : [[0, 0x41, 0x7f, 0x10, ...U(brk), 0x1a, 0x0b]]), ...(own ? [setter] : [])]) extra.push(...U(f.length), ...f);
   const parts = [src.subarray(0, 8)]; const len = (b) => b.reduce((t, x) => t + x.length, 0), add = (id, b) => { parts.push(Uint8Array.from([id, ...U(len(b))])); for (const x of b) parts.push(x instanceof Uint8Array ? x : Uint8Array.from(x)); };
   for (const s of secs) { const raw = src.subarray(s.s, s.e);
     if (s.id === 0 && (s === secs[0] ? side : names && dec.decode(raw.subarray(1, 5)) === 'name')) { add(0, [raw]); continue; }
     if (s.id === 0 || s.id === 5 || s.id === 8) continue;
-    if (s.id === 1) { p = s.s; const c = u(); add(1, [U(c + 2), src.subarray(p, s.e), [0x60, 2, 0x7f, 0x7f, 1, 0x7f, 0x60, 0, 0]]); }
+    if (s.id === 1) { p = s.s; const c = u(); add(1, [U(c + 3), src.subarray(p, s.e), [0x60, 2, 0x7f, 0x7f, 1, 0x7f, 0x60, 0, 0, 0x60, 2, 0x7f, 0x7f, 0]]); }
     else if (s.id === 2) add(2, [U(imps.length + 1), ...imps, [...str('env'), ...str('memory'), 2, 3, 1, ...U(65536)]]);
-    else if (s.id === 3) { p = s.s; u(); add(3, [U(nf + (side ? 1 : 2)), src.subarray(p, s.e), U(types.length), side ? [] : U(types.length + 1)]); }
+    else if (s.id === 3) { p = s.s; u(); add(3, [U(nf + more), src.subarray(p, s.e), U(types.length), side ? [] : U(types.length + 1), own ? U(types.length + 2) : []]); }
     else if (s.id === 6) add(6, [U(ng + 3), globs, [0x7f, 1, 0x41, 0, 0x0b, 0x7f, 1, 0x41, 0, 0x0b, 0x7f, 1, 0x41, 0, 0x0b]]);
-    else if (s.id === 7) { const ex = [[...str('__blk_G'), 3, ...U(G)], [...str('__blk_L'), 3, ...U(L)], [...str('__blk_T'), 3, ...U(TK)]]; if (!side) ex.push([...str('__blk_tick'), 0, ...U(XL + 1)]); if (sec(8)) { p = sec(8).s; ex.push([...str('__blk_start'), 0, ...U(u())]); } add(7, [U(ne + ex.length), exps, ...ex]); }
-    else if (s.id === 10) { if (nh) add(0, [str('metadata.code.branch_hint'), U(nh), hints]); add(10, [U(nf + (side ? 1 : 2)), B.subarray(0, w), extra]); }
+    else if (s.id === 7) { const ex = [...(own ? [[...str('__blk_set'), 0, ...U(XL + more - 1)]] : [[...str('__blk_G'), 3, ...U(G)], [...str('__blk_L'), 3, ...U(L)]]), [...str('__blk_T'), 3, ...U(TK)]]; if (!side) ex.push([...str('__blk_tick'), 0, ...U(XL + 1)]); if (sec(8)) { p = sec(8).s; ex.push([...str('__blk_start'), 0, ...U(u())]); } add(7, [U(ne + ex.length), exps, ...ex]); }
+    else if (s.id === 10) { if (nh) add(0, [str('metadata.code.branch_hint'), U(nh), hints]); add(10, [U(nf + more), B.subarray(0, w), extra]); }
     else add(s.id, [raw]); }
   add(0, [str('walios.block'), [...new Uint8Array(new Uint32Array([min, max]).buffer)]]);
   const out = new Uint8Array(len(parts)); let q = 0; for (const x of parts) { out.set(x, q); q += x.length; } out.sites = sites; out.checks = checks; out.loops = nloops; return out;

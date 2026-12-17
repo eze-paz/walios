@@ -22,7 +22,7 @@ function boot(mod, side, noise, pages, plan, data) {
   const fill = (a, b) => { for (let i = a; i < b; i++) all.fill((noise * 37 + i * 11 + 3) & 255, i * PAGE, (i + 1) * PAGE); };
   fill(0, PAGES); all.fill(0, at * PAGE, (at + size) * PAGE); all.fill(0x77, (at + size) * PAGE, (at + size + 1) * PAGE); all.fill(0x66, (at - 1) * PAGE, at * PAGE); if (data) all.set(data, at * PAGE); head();
   const table = new WebAssembly.Table({ initial: 1, element: 'anyfunc' }); let inst;
-  const sync = () => { const e = inst.exports; e.__blk_G.value = at * PAGE; e.__blk_L.value = size * PAGE; };
+  const sync = () => { const e = inst.exports; e.__blk_set(at * PAGE, size * PAGE); };
   const place = (n2) => { const to = 3 + ((moves = (moves + 7) % 25)), keep = all.slice(at * PAGE, (at + size) * PAGE), spare = all.slice((at + size) * PAGE, (at + size + 1) * PAGE), front = all.slice((at - 1) * PAGE, at * PAGE); fill(at - 1, at + size + 1); at = to; size = n2; all.fill(0, at * PAGE, (at + size) * PAGE); all.set(keep, at * PAGE); all.set(n2 * PAGE === keep.length ? spare : spare.fill(0x77), (at + size) * PAGE); all.set(front, (at - 1) * PAGE); head(); sync(); };
   const brk = (v) => { if (v === -1) { new Int32Array(shared.buffer, at * PAGE - 65532, 1)[0] = plan.ticks && n++ < 50 ? 1 : 0; place(size); return 0n; } const add = v & 0x7fffffff, old = size; if (size + add > 8) return -1n; place(size + add); return BigInt(old); };
   inst = new WebAssembly.Instance(mod, { env: { move: () => place(size), memory: shared, __memory_base: new WebAssembly.Global({ value: 'i32' }, 1000), table }, wali: { SYS_brk: brk } });
@@ -43,7 +43,7 @@ kinds.push({ name: 'notify', op: [0xfe, 0], n: 4, vals: [I], res: I, atomic: tru
 for (const [s, n] of [[0, 16], [1, 8], [2, 8], [3, 8], [4, 8], [5, 8], [6, 8], [7, 1], [8, 2], [9, 4], [10, 8], [92, 4], [93, 8]]) kinds.push({ name: 'simd load ' + s, op: [0xfd, s], n, vals: [], res: V });
 kinds.push({ name: 'simd store', op: [0xfd, 11], n: 16, vals: [V], res: 0 }); for (let i = 0; i < 8; i++) kinds.push({ name: 'simd lane ' + (84 + i), op: [0xfd, 84 + i], n: 1 << (i & 3), vals: [V], res: i < 4 ? V : 0, lane: true });
 const drop = (k, code) => (k.res ? [...code, 0x1a] : code); let tried = 0;
-for (const side of [false, true]) for (const opt of [{}, { facts: false }, { fold: false }, { loops: false }]) {
+for (const side of [false, true]) for (const opt of [{}, { facts: false }, { fold: false }, { loops: false }, { trap: 'div' }, { trap: 'pick' }]) {
   for (const k of kinds) { const offs = [0, 16, 65520, 64992, 65536, 200000, 2 ** 31, 2 ** 32 - 16], acc = (off, lane = 0) => [...k.op, k.atomic ? L2[k.n] : 0, ...U(off), ...(k.lane ? [lane] : [])], v = k.vals.flatMap((t) => zero[t]);
     const one = (off) => [...get(0), ...v, ...acc(off)]; const fs = [];
     for (const off of offs) fs.push([0, [], drop(k, one(off))]);                                                          // plain
@@ -109,7 +109,7 @@ function pointers(side) { const funcs = [], NEAR = [0, 0, 4, 8, -4, -8, 100, 400
   return build([[[I, I], [I]], [[I], [I]]], funcs, { side }); }
 // SHOW=1: a seed every 50 programs, SHOW=2: every step, to find where a run hangs
 const N = +(process.argv[2] || 3000); let done = 0, full = 0, calls = 0; const show = (x, n = 1) => { if (+(process.env.SHOW || 0) >= n) fs.writeSync(1, x + '\n'); }; const t0 = performance.now();
-for (let i = 0; i < N && bad < 10; i++) { if (i % 50 === 0) { show(`at ${i} seed ${seed}`); await new Promise((r) => setTimeout(r)); } const s1 = seed, side = R(3) === 0, near = R(2), src = near ? pointers(side) : program(side), opt = { every: one([2, 3, 1024]), facts: R(6) > 0, loops: R(6) > 0, loopFacts: R(5) > 0, fold: R(6) > 0 }; let a, b; const note = `program ${i} (seed ${s1})${side ? ' side' : ''} ${JSON.stringify(opt)}`;
+for (let i = 0; i < N && bad < 10; i++) { if (i % 50 === 0) { show(`at ${i} seed ${seed}`); await new Promise((r) => setTimeout(r)); } const s1 = seed, side = R(3) === 0, near = R(2), src = near ? pointers(side) : program(side), opt = { every: one([2, 3, 1024]), facts: R(6) > 0, loops: R(6) > 0, loopFacts: R(5) > 0, fold: R(6) > 0, trap: one(['if', 'div', 'pick']) }; let a, b; const note = `program ${i} (seed ${s1})${side ? ' side' : ''} ${JSON.stringify(opt)}`;
   show(note + ': convert', 2); try { a = new WebAssembly.Module(src); } catch (e) { throw Error('the generator made an invalid program: ' + e.message); } try { b = new WebAssembly.Module(toBlock(src, opt)); } catch (e) { fail(note + ': ' + e.message); if (process.env.KEEP) fs.writeFileSync('bad.wasm', src); continue; } done++;
   const data = new Uint8Array(2 * PAGE); for (let j = 0; j < 600; j++) { const v = R(150000); data.set([v & 255, (v >> 8) & 255, v >> 16, 0], 4 * R(PAGE / 2)); } const plan = { ticks: R(2) };
   for (let c = 0; c < 3; c++) { calls++; const E = () => one([0, 4, 100, 4096, 30000, 65536, 100000, 126972, 131000, 131064, 131068, 131071, 131072 - R(200), R(200), -4, -R(5000)]), args = near ? [E(), E()] : [one([0, 64, 1000, 65536, 131000, 131072, 131068, R(131072), -4, 196608]), one([4, 2000, 70000, 131060, R(140000), R(140000)])], mem = new WebAssembly.Memory({ initial: 2, maximum: 8 }); new Uint8Array(mem.buffer).set(data);
