@@ -2,7 +2,7 @@
 // it (new kernel instance, cleaned memory, program instance ready) and takes the next program. A worker that starts
 // a program hands it straight to an idle worker over a port of its own; the page is only asked for new workers.
 // Compiled programs are kept, found again by comparing the whole file, and given to every worker.
-const PAGE = 65536, IDLE = 0, NEXT = 1, HELD = 2, HOLD = 3, MAXID = 60000, ST = 16, GONE = 0, READY = 1, BUSY = 2;
+const PAGE = 65536, IDLE = 0, NEXT = 1, HELD = 2, HOLD = 3, MAXID = 60000, ST = 16, GONE = 0, READY = 1, BUSY = 2, FULL = 3;   // FULL: idle, with an empty memory and a program instance ready
 export const KEEP = 12, SPARE_PAGES = 512;          // idle workers kept; a program that grew past 32 MB takes its worker with it
 const SLOTS = 64, CHUNK = 262144, IMAGES = SLOTS * CHUNK, IMAGES_MAX = 2048 * PAGE, MAXIMG = 256;
 // (a, b, n) -> 1 when the n bytes at a and b are the same
@@ -16,7 +16,8 @@ export const createShared = () => ({ table: new SharedArrayBuffer((ST + MAXID) *
 export function createFleet(spawn, base, want) {
   const shared = createShared(), t = new Int32Array(shared.table), all = new Map(), modules = []; let closed = false, later = false;
   // How many idle workers may hold a memory. WebKit crashes the page when many memories of 2 GB are reserved at once.
-  t[HOLD] = globalThis.SPARE_MEMORIES ?? (/AppleWebKit/.test(globalThis.navigator?.userAgent || '') && !/Chrom/.test(navigator.userAgent) ? 2 : KEEP);
+  // In the one shared memory: one for every 64 MB of it.
+  t[HOLD] = base.pool ? Math.min(KEEP, new Int32Array(base.pool.ctl)[7] >> 10) : globalThis.SPARE_MEMORIES ?? (/AppleWebKit/.test(globalThis.navigator?.userAgent || '') && !/Chrom/.test(navigator.userAgent) ? 2 : KEEP);
   const add = (id, idle) => { Atomics.store(t, ST + id, BUSY); const w = spawn((m) => on(id, m)); if (!w) return { post() {} }; all.set(id, w); w.post({ type: 'setup', id, idle, shared, modules, ...base }); return w; };   // an idle one says READY itself
   const refill = () => { if (later || closed) return; later = true; setTimeout(() => { later = false; if (closed) return; for (let n = want - Atomics.load(t, IDLE) - pending; n > 0; n--) { pending++; add(Atomics.add(t, NEXT, 1), true); } }, 0); };
   let pending = 0;
@@ -26,24 +27,26 @@ export function createFleet(spawn, base, want) {
     case 'fast_refill': refill(); return true;
     case 'fast_module': modules.push([m.i, m.module]); for (const [k, w] of all) if (k !== id) w.post({ type: 'module', i: m.i, module: m.module }); return true;
     case 'fast_gone': all.delete(id); refill(); return true; } return false; }
-  return { open: refill, start(init) { for (const [id, w] of all) if (Atomics.compareExchange(t, ST + id, READY, BUSY) === READY) { Atomics.sub(t, IDLE, 1); w.post(init); refill(); return; } add(Atomics.add(t, NEXT, 1), false).post(init); refill(); },
+  return { open: refill, start(init) { for (const [id, w] of all) if (Atomics.compareExchange(t, ST + id, READY, BUSY) === READY || Atomics.compareExchange(t, ST + id, FULL, BUSY) === FULL) { Atomics.sub(t, IDLE, 1); w.post(init); refill(); return; } add(Atomics.add(t, NEXT, 1), false).post(init); refill(); },
     close: () => { closed = true; } };
 }
 
 // --- a worker
 export class Crew {
   constructor(m, post, listen) { this.id = m.id; this.post = post; this.listen = listen; this.t = new Int32Array(m.shared.table); this.links = new Map(); }
-  send(init) { const t = this.t;
-    for (const [id, p] of this.links) { const s = Atomics.load(t, ST + id); if (s === GONE) { this.links.delete(id); p.close(); } else if (s === READY && Atomics.compareExchange(t, ST + id, READY, BUSY) === READY) { this.took(); p.postMessage(init); return; } }
-    let to = -1, n = Math.min(Atomics.load(t, NEXT), MAXID); for (let i = n - 1; i >= 0 && Atomics.load(t, IDLE) > 0; i--) if (Atomics.compareExchange(t, ST + i, READY, BUSY) === READY) { to = i; break; }
-    const add = to < 0; if (add) { to = Atomics.add(t, NEXT, 1); if (to >= MAXID) throw new Error('out of worker numbers'); Atomics.store(t, ST + to, BUSY); } else this.took();
-    const c = new MessageChannel(); this.post({ type: 'fast_link', to, add, port: c.port1 }, [c.port1]); c.port2.postMessage(init); this.links.set(to, c.port2); }
+  // A program goes to a worker that has a memory ready, a kernel thread to one that has not; any idle worker will do.
+  send(init) { const t = this.t, first = init.user ? FULL : READY, claim = (id, s) => Atomics.compareExchange(t, ST + id, s, BUSY) === s;
+    for (const want of [first, READY + FULL - first]) {
+      for (const [id, p] of this.links) { const s = Atomics.load(t, ST + id); if (s === GONE) { this.links.delete(id); p.close(); } else if (s === want && claim(id, s)) { this.took(); p.postMessage(init); return; } }
+      const n = Math.min(Atomics.load(t, NEXT), MAXID); for (let i = n - 1; i >= 0 && Atomics.load(t, IDLE) > 0; i--) if (Atomics.load(t, ST + i) === want && claim(i, want)) { this.took(); this.join(i, false, init); return; } }
+    const to = Atomics.add(t, NEXT, 1); if (to >= MAXID) throw new Error('out of worker numbers'); Atomics.store(t, ST + to, BUSY); this.join(to, true, init); }
+  join(to, add, init) { const c = new MessageChannel(); this.post({ type: 'fast_link', to, add, port: c.port1 }, [c.port1]); c.port2.postMessage(init); this.links.set(to, c.port2); }
   took() { if (Atomics.sub(this.t, IDLE, 1) === KEEP >> 1) this.post({ type: 'fast_refill' }); }
   link(port, on) { this.listen(port, { message: on }); port.start?.(); }
   keep() { return Atomics.load(this.t, IDLE) < KEEP; }
   hold() { if (Atomics.add(this.t, HELD, 1) < this.t[HOLD]) return true; this.letGo(); return false; }   // may this worker keep its memory while idle?
   letGo() { Atomics.sub(this.t, HELD, 1); }
-  ready() { Atomics.add(this.t, IDLE, 1); Atomics.store(this.t, ST + this.id, READY); }
+  ready(full) { Atomics.add(this.t, IDLE, 1); Atomics.store(this.t, ST + this.id, full ? FULL : READY); }
   gone() { Atomics.store(this.t, ST + this.id, GONE); this.post({ type: 'fast_gone' }); }
 }
 
@@ -77,6 +80,6 @@ export class Images {
 
 // Empties a program's memory. `top`: where its stack starts when the stack lies at the bottom of memory (else 0). Below the part
 // that was used the stack was never written, so cleaning stops at the first megabyte that is still empty.
-export function wipe(memory, top) { const u = new Uint8Array(memory.buffer); u.fill(0, top); const M = 1 << 20;
-  for (let hi = top; hi > 0; hi -= M) { const lo = Math.max(0, hi - M); if (hi !== top && empty(memory, lo, hi)) break; u.fill(0, lo, hi); } }
-export function empty(memory, lo, hi) { const w = new Int32Array(memory.buffer, lo, (hi - lo) >> 2); for (let i = 0; i < w.length; i += 1) if (w[i] !== 0) return false; return true; }
+export function wipe(u, top) { u.fill(0, top); const M = 1 << 20;
+  for (let hi = top; hi > 0; hi -= M) { const lo = Math.max(0, hi - M); if (hi !== top && empty(u, lo, hi)) break; u.fill(0, lo, hi); } }
+export function empty(u, lo, hi) { const w = new Int32Array(u.buffer, u.byteOffset + lo, (hi - lo) >> 2); for (let i = 0; i < w.length; i += 1) if (w[i] !== 0) return false; return true; }

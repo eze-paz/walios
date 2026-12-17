@@ -18,7 +18,7 @@ globalThis.__T = (c, v = 0, t = __now()) => { if (!__tb) { if (__early) __early.
     ['        user.adopt(context, program);', `        __T(${C('context')}); user.adopt(context, program);`, 1],
     ['    if (spawn_wait !== null) report_spawn(memory, spawn_wait, 1, instance);\n    for (let next = { fn, arg }; next; next = user.take_exec()) {', `    __T(${C('program inst')}); if (spawn_wait !== null) report_spawn(memory, spawn_wait, 1, instance); __T(${C('reported')});\n    for (let next = { fn, arg }; next; next = user.take_exec()) { __T(${C('enter')});`, 1],
     ['function retire() {', `function retire() { __T(${C('halt')});`, 1],
-    ['    prepare_fast(); fast.crew.ready();', `    prepare_fast(); fast.crew.ready(); __T(${C('ready')});`, 1],
+    ['    prepare_fast(); fast.crew.ready(!!fast.spare);', `    prepare_fast(); fast.crew.ready(!!fast.spare); __T(${C('ready')});`, 1],
     ['            exec_prepare() {', `            exec_prepare() { __T(${C('prepare>')});`, 1],
     ['            exec_instantiate() {', `            exec_instantiate() { __T(${C('prepare<')});`, 1],
     ['    let instance;\n    try {\n        instance = new WebAssembly.Instance(vmlinux, worker_imports(init, user));', `    let instance;\n    __T(${C('context')});\n    try {\n        instance = new WebAssembly.Instance(vmlinux, worker_imports(init, user));\n        __T(${C('kernel inst')});`, 1],
@@ -48,7 +48,7 @@ globalThis.__T = (c, v = 0, t = __now()) => { if (!__tb) { if (__early) __early.
   edit('host/dist/index.js', [
     ['import { generate_devicetree } from "./devicetree.js";', 'import "./trace-in.js";\nimport { generate_devicetree } from "./devicetree.js";\nexport const traceBuf = new SharedArrayBuffer(16 + 8 * 4 * 2000000); __trace(traceBuf);'],
     ['                vmlinux,\n                pool: options.pool,', '                vmlinux, trace: traceBuf,\n                pool: options.pool,'],
-    ['{ vmlinux, memory: wasm_memory }, globalThis', '{ vmlinux, memory: wasm_memory, trace: traceBuf }, globalThis', 1],
+    ['pool: options.pool, memory: wasm_memory }, globalThis', 'pool: options.pool, memory: wasm_memory, trace: traceBuf }, globalThis', 1],
     ['                        case "spawn_worker":', `                        case "spawn_worker": __T(${C('page')});`],
   ]);
 }

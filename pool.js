@@ -27,19 +27,19 @@ export class Pool {
   room(n) { if (n + 2 > this.c[TOTAL]) return -1; const c = this.c; for (;;) { const h = this.hole(n); if (h > 0) return h;
     const idle = this.resident(-1).filter((r) => Atomics.load(c, this.f(r[2], STATE)) === 0).sort((x, y) => c[this.f(x[2], LAST)] - c[this.f(y[2], LAST)]);
     if (!idle.some((r) => this.evict(r[2]))) return -1; } }
-  claim(base, n, keep) { // make [base, base + n) usable; pages used before are zeroed unless the caller overwrites them
+  claim(base, n, keep, from = 0) { // make [base, base + n) usable; pages used before are zeroed unless the caller overwrites them
     const end = base + n + 1, have = this.memory.grow(0); if (have < end) this.memory.grow(end - have); const u8 = new Uint8Array(this.memory.buffer);
-    for (let i = base; i < base + n; i++) { if (this.dirty[i] && !keep) u8.fill(0, i * PAGE, (i + 1) * PAGE); this.dirty[i] = 1; }
+    for (let i = base; i < base + n; i++) { if (this.dirty[i] && (!keep || i < base + from)) u8.fill(0, i * PAGE, (i + 1) * PAGE); this.dirty[i] = 1; }
     if (end > this.c[STATS.peak]) this.c[STATS.peak] = end; return u8; }
   header(base, n) { new Int32Array(this.memory.buffer, base * PAGE - 8, 1)[0] = n * PAGE; }
   // Runs `get` under the lock until it finds room, giving running programs a moment to start waiting.
   retry(get, ms) { const until = performance.now() + ms; for (;;) { this.lock(); let r; try { r = get(); } finally { this.unlock(); } if (r > 0 || performance.now() > until) return r; Atomics.add(this.c, STATS.waits, 1); Atomics.wait(this.c, GEN, Atomics.load(this.c, GEN), 5); } }
-  alloc(n, copyFrom) { // new block, held once by the caller; -1 when nothing fits
+  alloc(n, copyFrom, from = 0) { // new block, held once by the caller; -1 when nothing fits. from: pages at the start of copyFrom that need no copy (dead stack)
     const c = this.c; let id = -1;
     let out = false;
     const base = this.retry(() => { const b = this.room(n); if (b < 0 && copyFrom !== undefined) { // no room for a fork's copy next to its parent: the copy starts moved out
         for (id = 0; c[this.f(id, USED)]; id++); const o = this.f(id, 0); if (id >= MAXB || !this.ask(1, id, c[this.f(copyFrom, BASE)], n)) return -1;
-        c[o + BASE] = 0; c[o + SIZE] = n; c[o + REFS] = 1; c[o + STATE] = OUT; Atomics.store(c, o + USED, 1); c[STATS.outs]++; c[STATS.outPages] += n; out = true; return 1; } if (b < 0) return b; for (id = 0; c[this.f(id, USED)]; id++); if (id >= MAXB) return -1; const u8 = this.claim(b, n, copyFrom !== undefined); if (copyFrom !== undefined) { const s = c[this.f(copyFrom, BASE)] * PAGE; u8.copyWithin(b * PAGE, s, s + n * PAGE); } this.header(b, n);
+        c[o + BASE] = 0; c[o + SIZE] = n; c[o + REFS] = 1; c[o + STATE] = OUT; Atomics.store(c, o + USED, 1); c[STATS.outs]++; c[STATS.outPages] += n; out = true; return 1; } if (b < 0) return b; for (id = 0; c[this.f(id, USED)]; id++); if (id >= MAXB) return -1; const u8 = this.claim(b, n, copyFrom !== undefined, from); if (copyFrom !== undefined) { const s = c[this.f(copyFrom, BASE)] * PAGE; u8.copyWithin((b + from) * PAGE, s + from * PAGE, s + n * PAGE); } this.header(b, n);
       const o = this.f(id, 0); c[o + BASE] = b; c[o + SIZE] = n; c[o + REFS] = 1; c[o + LAST] = c[CLOCK]; c[o + STATE] = 1; Atomics.store(c, o + USED, 1); return b; }, 2000);
     if (base < 0) { Atomics.add(c, STATS.failed, 1); return -1; } this.allocOut = out; return id;
   }

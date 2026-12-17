@@ -32,8 +32,7 @@ Chromium, this PC (busy, so rough):
 | fork + exit + wait (best run) | 14 ms | 4 ms |
 | fork + exec (best run) | 30 ms | 2 ms |
 
-Starting a process is slow because the whole memory is copied for a fork and the program is instantiated
-again every time. walios avoids both (it copies only pages in use and reuses workers).
+Process start in this table is from before the fast start, see the last section.
 
 WebKit: 18 of 18 shell checks, and Python starts; slow.
 
@@ -94,3 +93,34 @@ crashes there was not traced.
 
     node to-block.mjs bin/python.wasm bin/python.blk.wasm     # and busybox
     BLOCKS=128 PY=1 node run-node.mjs "$(cat t-swap.sh)" 2 80      # BLOCKS = shared memory in MB
+
+# Fast program start (2026-12-17)
+
+Question: is slow program start Linux's fault or the bridge's? **The bridge's.** One `(true)` took 14.4 ms (traced):
+about 1.5 ms in Linux, the rest in our JavaScript: message through the page 2.4, new memory and copy 6.2, kernel instance 0.8,
+program instance 2.7. `/bin/true` also compiled the program every time (4.5 to 6 ms).
+
+What changed (`fast.js`, `patch-fast.mjs`; `FAST=0 node patch-host.mjs` builds the old way):
+- a worker is reused: after its program ends it cleans its memory and gets new instances ready, while nobody waits for it;
+- programs start each other directly, worker to worker, without the page;
+- compiled programs are kept for all workers, found by comparing the whole file;
+- a fork leaves out the unused part of the 8 MB stack; exec stays in the same worker.
+
+It works with separate memories and with the shared 4 GB memory. Chromium 159, `short2.sh`:
+
+| | fork | start /bin/true |
+|---|---:|---:|
+| separate, before (PC fairly quiet, `short.sh`) | 14 ms | 17 to 20 ms |
+| separate, now (PC fairly quiet) | 1.3 ms | 1.2 to 1.5 ms |
+| separate, now (later, single run) | 3.4 ms | 2.6 ms |
+| shared 4 GB, now (same moment, single run) | 2.7 ms | 3.5 ms |
+| shared 4 GB, before (PC busy, single run) | 27.8 ms | 40.2 ms |
+
+The planned alternating rounds were stopped early, so compare only rows with the same load.
+
+Checks on the final build: 18 shell checks in Chromium, both modes. On earlier builds of the same day: 18 in Node, Firefox and
+WebKit, 15 Python checks in Chromium (separate), five Pythons in 128 MB (Node), `t-start.sh` (changed files, failed execs, kills, 3,000 starts).
+WebKit: only 2 idle memories are kept, more ran out of memory. The shared mode stalled at times and crashed the page once;
+after a fix for copies through an outdated view the stress test passed 14 of 14.
+
+    TRACE=1 node patch-host.mjs; TRACE=t.json node -r ./pw-159.cjs run-chrome.mjs linux "$(cat t-trace.sh)" 4; node trace.mjs t.json
