@@ -28,7 +28,11 @@ new place and the new limit before it runs on.
    - ENOMEM: when the request is larger than the whole shared memory, or the swap worker cannot store more. A start or fork fails with -12.
    - The browser may refuse to enlarge the memory. Before, that was an uncaught error. Now the size reached is taken as the size of the shared memory
      and programs take turns in it. Tested with a memory that ends at 100 MB while 400 MB were configured (`t-pool.mjs 400 12 6 100`).
-   - Two bugs found: a page that had been a block's header or spare page could be handed out as new memory without being zeroed;
+   - **WebKit froze** in crowded memory: the page and all its workers stopped, 8 of 12 runs of `t-crowd.sh` and `t-busy.sh`. The swap worker made a new buffer for
+     every program moved out, and WebKit frees none of them while that worker never rests; one run said "[swap] Out of memory" after about 90 move-outs.
+     The old build makes its buffers the same way. Now it uses 1 MB pieces again and again: 6 of 6 runs finished.
+   - A worker's view of the shared memory can be too short after another worker enlarged it. All uses in `pool.js` refresh it first now.
+   - Two more bugs: a page that had been a block's header or spare page could be handed out as new memory without being zeroed;
      the swap file never joined its free parts. When the file is full, programs are now kept in ordinary buffers.
 
 Rules against deadlocks are at the top of `pool.js`. The lock is never held while waiting for a program. Who waits holds no block; the one
@@ -48,7 +52,8 @@ exception is a fork, which holds the parent: it never waits, and its copy starts
 | ended, filled with zeros, 5 s later | 664 | 965 |
 | the whole shared memory thrown away | 53 | 353 |
 
-WebKit: WKREAL
+WebKit (on the PC, 30 blocks of 10 MB, memory in RAM): 152 MB with nothing used, 469 with the programs, 469 after they ended, 489 after the whole memory was
+thrown away (measured 2 s later; it may come back later). Windows counts the reserved 4 GB as promised memory from the start (1,063 to 5,187 MB).
 
 - Reserving 4 GB costs nothing. A page costs real memory from its first use until the whole memory is thrown away. Zeroing does not help.
 - No engine has `memory.discard`. The swap worker looks for it and, if it exists, gives free pages back after 1 s of rest. That path has never run: untested.
@@ -62,8 +67,10 @@ WebKit: WKREAL
 | `t-fork.sh` | 1,888 | 1,591 |
 | `t-mods.py` | 3,161 | 3,023 |
 | `t-crowd.sh`, 20 programs | 48,203 | 50,230 |
+| `stop.sh` with numpy | 33,718 | 48,693 |
 
-`t-crowd.sh` asks for 2,000 MB at once in some programs, which decides its number. `t-start.sh` varies from run to run (2,487 and 4,626 now, 5,623 before).
+`stop.sh`: the numpy program is killed after a fixed time and no block is moved whole any more (0 moves), so this is most likely what the program itself asked for by
+then; one run gave 34,082. Not traced further. `t-crowd.sh` asks for 2,000 MB at once in some programs, which decides its number. `t-start.sh` varies from run to run (2,487 and 4,626 now, 5,623 before).
 
 ## The tick
 
@@ -74,11 +81,37 @@ When no program has run for three ticks, the swap worker sleeps without a timer.
 
 Chromium on the Mac, three rounds taking turns, best of each:
 
-SPEEDTABLE
+| | before | now |
+|---|---:|---:|
+| bench.py, 7 workloads, ms | 442.2 | 429.2 |
+| a, us | b | 2450 |
+| fork (true), us | 1333 | 1333 |
+| fork then exec, us | 1600 | 1350 |
+| getppid, us | 0.33 | 0.34 |
+| open+read+close, us | 2.4 | 2.42 |
+| pipe write+read, us | 1.33 | 1.36 |
+| read 64 B, us | 0.63 | 0.65 |
+| start /bin/true, us | 566 | 600 |
+| stat, us | 1.83 | 1.92 |
 
 ## Checks
 
-CHECKTABLE
+Final build, `sh full.sh 1` and single runs. All without a failure.
+
+| | Chromium | Firefox | WebKit |
+|---|---:|---:|---:|
+| `t-fork.sh`, 4 GB | 18 | 18 | 18 |
+| `mods.py` | 15 | 15 | 15 |
+| `stop.sh` (with the numpy check) | 13 | 13 | 13 |
+| `t-start.sh` | 16 | 16 | 16 |
+| `t-limit.sh` | 7 | 7 | 7 |
+| `t-crowd.sh`, 12 programs in 160 MB | 13 | 13 | 13 |
+| `t-busy.sh`, 160 MB | 6 | 6 | 6 |
+| `t-idle.sh` | 2 | 2 | 2 |
+
+Chromium: `t-fork.sh` with separate memories 18, five Pythons in 128 MB with the swap file 6, 30 Pythons in 256 MB 30.
+Node: `t-fork.sh` in 32 MB 18 and in 4 GB 18, `t-swap.sh` in 128 MB 6, `t-npswap.sh` in 320 MB 4, `t-busy.sh` in 90 MB 6, 30 programs in 200 MB 31.
+`t-pool.mjs` in 128, 250, 400 (ends at 100) and 1,000 MB: contents right, no lost blocks. Not run: the swap file in WebKit.
 
 ## Not done
 
@@ -91,3 +124,8 @@ CHECKTABLE
 
 `take_spare` takes the ready block only if it can have it at once (`tryAcquire`), and a fork whose ready block cannot grow next to the parent gives it up and
 makes an ordinary copy. Both avoid waiting for one block while holding another.
+
+## For the merge
+
+- penguin-webkit changed `claim()` and `swap-worker.js` ("[other] shared memory grows in 64 MB steps"). The same is in here (`reach`, `STEP`, first 128 MB at boot): take this version of both files.
+- penguin-access moved the two header words. Take this version of `pool.js` and set `WORDS = 65532`; nothing else there knows the place. Not tested together.
