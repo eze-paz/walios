@@ -27,7 +27,10 @@ const srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.spl
   let f = p.startsWith('/host/') ? path.resolve('./' + (process.env.HOSTDIR || 'host') + p.slice(5)) : p.startsWith('/walios/') ? path.join(WAL, p.slice(8)) : ''; if (f && p.endsWith('/')) f = path.join(f, 'index.html');
   if (!f || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); } r.writeHead(200, { ...H, 'Content-Type': T[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r); });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const O = 'http://127.0.0.1:' + srv.address().port;
-const pw = createRequire(import.meta.url)('playwright'), b = await pw[process.env.BROWSER || 'chromium'].launch({ headless: true }), pg = await b.newPage();
+const pw = createRequire(import.meta.url)('playwright'), kind = pw[process.env.BROWSER || 'chromium'],
+  // WebKit gives file storage only to a window with a profile on disk
+  prof = process.env.BROWSER === 'webkit' && process.platform === 'darwin' && fs.mkdtempSync('/tmp/penguin-webkit-'), b = prof ? await kind.launchPersistentContext(prof, { headless: true }) : await kind.launch({ headless: true }), pg = await b.newPage();
+if (prof) process.on('exit', () => fs.rmSync(prof, { recursive: true, force: true }));
 pg.on('console', (m) => { if (process.env.VERBOSE || /adapter|^.out/.test(m.text())) console.log('[console] ' + m.text().slice(0, 300)); }); pg.on('crash', () => console.log('[page crashed]'));
 try {
   if (which === 'linux') { await pg.goto(O + '/linux.html'); await pg.waitForFunction(() => window.__done, null, { timeout: TMO, polling: 250 }); if (process.env.TRACE) fs.writeFileSync(process.env.TRACE, JSON.stringify(await pg.evaluate(() => window.__tr)));
