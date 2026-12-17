@@ -8,13 +8,17 @@ const here = path.dirname(fileURLToPath(import.meta.url)), dir = mac ? os.homedi
 fs.mkdirSync(dir, { recursive: true });
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 // tickets: <time>-<pid>-<t|n>; the oldest goes first, so nobody is overtaken for ever
-const list = () => fs.readdirSync(dir).filter((f) => { const pid = +f.split('-')[1]; if (alive(pid)) return true; try { fs.rmSync(path.join(dir, f), { force: true }); } catch { /* another run is removing it at this moment */ } return false; }).sort();
-const me = String(Date.now()).padStart(15, '0') + '-' + process.pid + '-' + (process.env.TIMING ? 't' : 'n'), t0 = Date.now(); let said = false;
+const list = () => fs.readdirSync(dir).filter((f) => { const pid = +f.split('-')[1]; if (alive(pid)) return true; try { fs.rmSync(path.join(dir, f), { force: true }); } catch {} return false; }).sort();
+const me = String(Date.now()).padStart(15, '0') + '-' + process.pid + '-' + (process.env.TIMING ? 't' : 'n'), t0 = Date.now(); let said = false, first, since = Date.now();
 fs.writeFileSync(path.join(dir, me), here); process.on('exit', () => fs.rmSync(path.join(dir, me), { force: true }));
-for (;;) { const l = list(), i = l.indexOf(me), before = l.slice(0, i), slots = mac ? 4 : os.freemem() > 4 * 2 ** 30 ? 2 : 1;
+for (;;) { const l = list(), i = l.indexOf(me); if (i < 0) { fs.writeFileSync(path.join(dir, me), here); continue; }   // somebody removed our ticket: without it we would wait for ever
+  const before = l.slice(0, i), slots = mac ? 4 : os.freemem() > 4 * 2 ** 30 ? 2 : 1;
+  // a run that is first for 7 minutes hangs, in a worktree whose queue.mjs has no time limit yet: take its place away
+  if (l[0] !== first) { first = l[0]; since = Date.now(); } else if (i > 0 && Date.now() - since > +(process.env.STALE || 420) * 1000) { console.log('[queue] gave up on a hung run: ' + first); try { fs.rmSync(path.join(dir, first), { force: true }); } catch {} continue; }
   if (i === 0 || (!process.env.TIMING && before.length < slots && !before.some((f) => f.endsWith('-t')))) break;
   if (!said) { said = true; console.log('[queue] waiting for ' + before.length + ' other run(s)'); } await new Promise((r) => setTimeout(r, 500)); }
 if (said) console.log('[queue] started after ' + Math.round((Date.now() - t0) / 1000) + ' s');
-// A run whose main thread hangs (a test that blocks it) would hold its place for ever: this thread ends it after 60 s without a sign of life.
+// A run whose main thread hangs (a test that blocks it) would hold its place for ever: this thread ends it after 60 s without a sign of life,
+// and any run after MAXRUN seconds (240) counted from its start, for example when a browser hangs.
 const { Worker } = await import('node:worker_threads'), beat = new Int32Array(new SharedArrayBuffer(4)); setInterval(() => Atomics.add(beat, 0, 1), 1000).unref();
-const dog = new Worker(`const { workerData: b } = require('worker_threads'); let last = 0, n = 0; setInterval(() => { const v = Atomics.load(b, 0); n = v === last ? n + 1 : 0; last = v; if (n >= 12) { require('fs').writeSync(1, '\\n[queue] this run hung for 60 s and was ended\\n'); process.kill(process.pid, 'SIGKILL'); } }, 5000);`, { eval: true, workerData: beat }); dog.unref();
+const dog = new Worker(`const { workerData: b } = require('worker_threads'); let last = 0, n = 0; const t0 = Date.now(), end = (why) => { require('fs').writeSync(1, '\\n[queue] this run ' + why + ' and was ended\\n'); process.kill(process.pid, 'SIGKILL'); }; setInterval(() => { if (Date.now() - t0 > ${+(process.env.MAXRUN || 240)}000) end('took longer than ${+(process.env.MAXRUN || 240)} s'); const v = Atomics.load(b, 0); n = v === last ? n + 1 : 0; last = v; if (n >= 12) end('hung for 60 s'); }, 5000);`, { eval: true, workerData: beat }); dog.unref();
