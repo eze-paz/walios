@@ -1,6 +1,6 @@
 t() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] want [$3]"; fi; }
 cp /bin/busybox /tmp/busybox1; t copy "$(/tmp/busybox1 echo one)" one
-o=1407998   # where 'applet not found' is in bin/busybox.wasm
+o=$(strings -t d /bin/busybox | awk '/applet not found/ { print $1 + index($0, "applet") - index($0, $2); exit }')   # where 'applet not found' is in this busybox
 t old-text "$(/tmp/busybox1 nosuch 2>&1)" "nosuch: applet not found"
 printf 'XXXXXX' | dd of=/tmp/busybox1 bs=1 seek=$o conv=notrunc 2>/dev/null
 t changed-file-same-size "$(/tmp/busybox1 nosuch 2>&1)" "nosuch: XXXXXX not found"
