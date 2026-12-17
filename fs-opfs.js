@@ -169,7 +169,7 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   const clear = (f) => { const w = within(f); for (const d of w) for (const n of [...(d.ghosts?.keys() || [])]) ghostAway(d, n); return w; };
 
   function create(d, n, f) { f.known = true; f.own = true; f.loc = [d, n]; ghostAway(d, n);
-    phys([[d, n]], f, async () => { const dh = await dirH(d); f.h = isDir(f) ? await dh.getDirectoryHandle(esc(n), { create: true }) : await dh.getFileHandle(esc(n), { create: true }); const e = f.par.ents.get(f.name); if (e?.f === f) { e.ok = true; f.wall = Date.now(); add(['c', f.ino, f.wall]); } }); }
+    phys([[d, n]], f, async () => { const dh = await dirH(d); f.h = isDir(f) ? await dh.getDirectoryHandle(esc(n), { create: true }) : await dh.getFileHandle(esc(n), { create: true }); const e = f.par.ents.get(f.name); if (e?.f === f) { e.ok = true; f.wall = f.closed = Date.now(); add(['c', f.ino, f.wall]); } }); }
   // Not found, but a move began meanwhile: the name in memory was ahead of OPFS. Look again after the move.
   const mark = (f) => f.moves + ':' + walls, early = (e, f, m) => e.name === 'NotFoundError' && mark(f) !== m;
   // A deleted file stays where it is until Linux has let go of it, or until its name is wanted again.
@@ -236,7 +236,7 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   const look = (f) => f.looking ||= (async () => { let m;
     try { while (wall || f.busy) await (wall || f.busy); m = mark(f); if (f.sah || f.gone || f.mem) { f.known = true; return; }
       await track((async () => { const first = f.lm === undefined, own = f.own; f.own = false; f.hint = false; const F = await (await handle(f)).getFile(); if (f.sah || f.own || f.gone || f.mem) return; f.F = F;
-        const other = own ? F.size !== f.size || F.lastModified > f.closed + 100 : first ? !f.j || F.size !== f.size || F.lastModified > f.wall + 1500 : F.lastModified !== f.lm || F.size !== f.size;
+        const other = !F.size && !f.size && (own || f.j) ? false : own ? F.size !== f.size || F.lastModified > f.closed + 100 : first ? !f.j || F.size !== f.size || F.lastModified > f.wall + 1500 : F.lastModified !== f.lm || F.size !== f.size;
         f.lm = F.lastModified; f.known = true; f.seen = performance.now(); if (!other) return;
         f.size = F.size; f.mt = f.ct = ms2t(F.lastModified); if (!f.j) f.at = f.mt; if (!first || own) { stats.external++; f.id = { f }; } if (f.j) touch(f); })());
     } catch (e) { if (e.name !== 'NotFoundError') throw e; if (mark(f) !== m) { f.looking = null; if (!f.gone) await look(f); return; } if (!f.gone) vanish(f); throw fsError('ENOENT'); } finally { f.looking = null; } })();
@@ -296,7 +296,8 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   let est = { t: 0 };
   if (unsaved.size) saveLater(500);   // what the last session did not get to
 
-  return { root: root.id, stats, changed, idle: all, valid: recheck === Infinity && !watched ? { entry: 3600, attr: 3600, missing: 3600 } : { entry: 1, attr: 1, missing: 1 },
+  return { root: root.id, stats, changed, idle: all, state: () => ({ running: running.size, wall: !!wall, unsaved: unsaved.size, saving, opened: opened.size, waiters: waiters.length, doubts: doubts.size }), about: (i) => i && { name: i.f.name, busy: !!i.f.busy, opening: !!i.f.opening, sah: !!i.f.sah, mem: i.f.mem?.length, looking: !!i.f.looking, gone: i.f.gone, size: i.f.size, saving: !!i.f.saving },
+    valid: recheck === Infinity && !watched ? { entry: 3600, attr: 3600, missing: 3600 } : { entry: 1, attr: 1, missing: 1 },
     hold: (i) => { i.f.held++; }, forget: (i) => { const f = i.f; if (--f.held <= 0 && f.gone && isReg(f)) burn(f); }, kind: ({ f }) => f,
     attr: ({ f }) => { const p = isReg(f) ? stale(f) && look(f) : f.ents && !f.loaded && !f.gone && load(f); return p ? p.then(() => out(f)) : out(f); },
     lookup: ({ f: d }, n) => after(fresh(d), () => { const e = d.ents.get(n); if (e && isReg(e.f) && stale(e.f)) return look(e.f).then(() => e.f.id, () => null); return e ? e.f.id : null; }),

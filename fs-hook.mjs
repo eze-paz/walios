@@ -7,8 +7,10 @@
 //   PROFILE  a browser profile folder to keep and use again, so that a later run finds the files (default: a new one, deleted at the end)
 // The browser gets a profile on disk, because a private window keeps OPFS in memory and answers much faster than a user's browser.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { rootfs } from './rootfs.mjs';
+// remote.mjs passes on the settings it finds written like this: process.env.FS process.env.BOOTS process.env.ROOTFILES process.env.FILES process.env.SMALL process.env.WHEN process.env.STATS process.env.DELAY process.env.PROFILE
 const E = process.env, prof = E.PROFILE || fs.mkdtempSync(path.join(os.tmpdir(), 'penguin-fs-')); process.on('exit', () => { if (!E.PROFILE) try { fs.rmSync(prof, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} });
-export const launch = (B) => B.launchPersistentContext(prof, { headless: true });
+let late;
+export const launch = (B) => B.launchPersistentContext(prof, { headless: true }).then((b) => { late = setTimeout(() => { const pg = b.pages().at(-1); if (E.STATS && pg) report(pg, 1); }, (+(E.TMO || 100) - 2) * 1000); return b; });
 const extra = (E.FILES || '').split(',').filter(Boolean).map((p) => { const [a, b] = p.split('='); return { path: b, data: fs.readFileSync(a) }; });
 export const files = (E.ROOTFILES || '').split(',').filter(Boolean).map((p) => { const [a, b] = p.split('='); return { path: b, data: fs.readFileSync(a) }; });   // added to the usual initramfs
 export const init = (script) => (E.SMALL || extra.length ? rootfs(script, extra) : null);
@@ -42,5 +44,6 @@ export function serve(q, r, p, H) {
 }
 const report = async (pg, n) => { const s = await pg.evaluate(async () => ({ ms: Math.round(window.__storageMs), boot: Math.round(window.__boot), st: Object.fromEntries(await Promise.all(Object.entries(window.__st).map(async ([k, s]) => [k, await Promise.race([s.stats(), new Promise((r) => setTimeout(() => r('no answer'), 3000))])]))) })).catch((e) => ({ e: String(e).slice(0, 200) })); if (E.STATS) console.log('[fs] boot ' + n + ' ' + JSON.stringify(s)); };
 export async function after({ pg, TMO }) {
-  await report(pg, 1); for (let i = 2; i <= +(E.BOOTS || 1); i++) { console.log(await pg.evaluate(() => window.__out)); await pg.reload(); await pg.waitForFunction(() => window.__done, null, { timeout: TMO, polling: 250 }); await report(pg, i); }
+  clearTimeout(late);
+  await report(pg, 1); for (let i = 2; i <= +(E.BOOTS || 1); i++) { console.log(await pg.evaluate(() => window.__out)); await pg.reload(); try { await pg.waitForFunction(() => window.__done, null, { timeout: TMO, polling: 250 }); } finally { await report(pg, i); } }
 }

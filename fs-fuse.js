@@ -45,7 +45,7 @@ class Out { constructor() { this.b = new Uint8Array(1024); this.v = new DataView
 
 export function fuseDevice(fs, { tag, writeback = !!fs.write, trace = null } = {}) {
   const ids = new Map([[1, { n: fs.root, refs: 1 }]]), byNode = new WeakMap([[fs.root, 1]]); let next = 2;
-  const stats = { ops: new Map(), maxAtOnce: 0, now: 0 }, off = new Set();   // off: what the backend does not have; Linux asks once
+  const stats = { ops: new Map(), maxAtOnce: 0, now: 0 }, now = new Set(), off = new Set();   // now: requests without an answer yet; off: off: what the backend does not have; Linux asks once
   const valid = { entry: 1, attr: 1, missing: 1, ...fs.valid };
   const node = (id) => { const r = ids.get(id); if (!r) throw fsError('ESTALE'); return r.n; };
   const hold = (n) => { let id = byNode.get(n); if (!id || !ids.has(id)) { id = next++; byNode.set(n, id); ids.set(id, { n, refs: 0 }); } const r = ids.get(id); if (!r.refs++ && id !== 1) fs.hold?.(n); return id; };
@@ -118,9 +118,9 @@ export function fuseDevice(fs, { tag, writeback = !!fs.write, trace = null } = {
     // Everything but a write's data is small: copy it out of Linux's memory.
     const first = new Uint8Array(40); { let o = 0; for (const s of inS) { if (o >= 40) break; const p = s.subarray(0, 40 - o); first.set(p, o); o += p.length; } }
     const hv = new DataView(first.buffer), op = hv.getUint32(4, true), len = op === 16 ? 80 : hv.getUint32(0, true), b = new Uint8Array(len); { let o = 0; for (const s of inS) { if (o >= len) break; const p = s.subarray(0, len - o); b.set(p, o); o += p.length; } }
-    const q = { b, v: new DataView(b.buffer), end: 0, direct: -1, text: (a, e) => td.decode(b.subarray(a, e)) }, o = new Out(), t0 = trace ? performance.now() : 0; let over = false;
+    const q = { b, v: new DataView(b.buffer), end: 0, direct: -1, text: (a, e) => td.decode(b.subarray(a, e)) }, o = new Out(), t0 = trace ? performance.now() : 0; let over = false, me = { op, node: hv.getUint32(16, true), since: performance.now() }; now.add(me);
     stats.ops.set(op, (stats.ops.get(op) || 0) + 1); stats.now++; stats.maxAtOnce = Math.max(stats.maxAtOnce, stats.now);
-    const done = (r, e) => { if (over) return; over = true; stats.now--; if (trace) trace(op, performance.now() - t0, e);
+    const done = (r, e) => { if (over) return; over = true; stats.now--; now.delete(me); if (trace) trace(op, performance.now() - t0, e);
       if (r === -1 && !e) return chain.release(0);
       const direct = !e && q.direct >= 0, total = e ? 16 : direct ? 16 + q.direct : o.n; if (cap < 16) return chain.release(0);
       o.v.setUint32(0, total, true); o.v.setInt32(4, e ? -errnoOf(e) : 0, true); o.b.set(b.subarray(8, 16), 8); const src = direct || e ? o.b.subarray(0, 16) : o.b.subarray(0, o.n);
@@ -133,6 +133,6 @@ export function fuseDevice(fs, { tag, writeback = !!fs.write, trace = null } = {
     kick(_q, queue) { for (const chain of queue) { const p = handle(chain); if (p) this.spawn(p); } }
     reset() { for (const [id, r] of ids) if (id !== 1) { ids.delete(id); byNode.delete(r.n); fs.forget?.(r.n); } }
     close() { return fs.destroy?.(); } }
-  return Object.assign(Object.create(null), { device: public_handle(new Dev(), {}), stats });
+  return Object.assign(Object.create(null), { device: public_handle(new Dev(), {}), stats, waiting: () => [...now].map((w) => [w.op, w.node, Math.round(performance.now() - w.since), fs.about?.(ids.get(w.node)?.n)]) });
 }
 Out.prototype.u64s = function (v) { const o = this.need(8); this.v.setUint32(o, v >>> 0, true); this.v.setInt32(o + 4, Math.floor(v / 4294967296), true); return this; };

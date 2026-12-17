@@ -103,10 +103,8 @@ def hole():
     with open('w/hole', 'wb') as f: f.seek(40 << 20); f.write(b'end')
     with open('w/hole', 'rb') as f: f.seek((40 << 20) - 3); return eq((f.read(), os.stat('w/hole').st_size), (b'\0\0\0end', (40 << 20) + 3))
 t('a hole of 40 MB', hole)
-def par():
-    def job(k):
-        for i in range(20): w('w/p%d' % k, b'%d,' % i, 'ab')
-    l = [threading.Thread(target=job, args=(k,)) for k in range(8)]; [x.start() for x in l]; [x.join() for x in l]; want = b''.join(b'%d,' % i for i in range(20)); return all(r('w/p%d' % k) == want for k in range(8))
+def par():   # shells, not threads: Python's threads are somebody else's test
+    l = [subprocess.Popen(['sh', '-c', 'i=0; while [ $i -lt 20 ]; do echo $i >> w/p%d; echo x >> w/all; i=$((i+1)); done' % k]) for k in range(8)]; [p.wait() for p in l]; want = b''.join(b'%d\n' % i for i in range(20)); return eq((all(r('w/p%d' % k) == want for k in range(8)), r('w/all')), (True, b'x\n' * 160))
 t('eight writers at once', par)
 def sq():
     import sqlite3; c = sqlite3.connect('w/db'); c.execute('create table a(x)'); [(c.execute('insert into a values(?)', (i,)), c.commit()) for i in range(20)]; c.close(); return eq(sqlite3.connect('w/db').execute('select sum(x) from a').fetchone()[0], 190)
