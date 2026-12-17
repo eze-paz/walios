@@ -12,7 +12,7 @@ const PAGE = 65536, LOCK = 0, REQ = 2, OP = 3, RID = 4, RBASE = 5, RSIZE = 6, TO
 const USED = 0, STATE = 1, BASE = 2, SIZE = 3, LAST = 4, REFS = 5, GATE = 6, KEPT = 7, SEQ = 8, IN = 9, WAIT = 10;
 const BUSY = -1, OUT = -2;                         // STATE: n >= 0 = in memory with n holders
 const STAY = 100, STEP = 256;                      // ms a running program keeps its place at least; pages the shared memory grows by
-export const STATS = { outs: 8, ins: 9, outPages: 10, moves: 11, peak: 12, failed: 13, waits: 14, denied: 16, usMoved: 17, asked: 24, blocks: 25, ticks: 26, slid: 27, given: 28 };
+export const STATS = { outs: 8, ins: 9, outPages: 10, moves: 11, peak: 12, failed: 13, waits: 14, denied: 16, usMoved: 17, asked: 24, blocks: 25, ticks: 26, slid: 27, given: 28, touched: 29 };   // touched: pages ever used and not given back, the real memory this costs
 export const ctlBytes = (B0 + STRIDE * MAXB) * 4 + 65536;
 // limit: tests use it to make the browser's memory end before `pages`
 export function createPool(pages, limit = 65536) {
@@ -46,8 +46,9 @@ export class Pool {
     const now = this.memory.grow(0); if (now >= end) return true; if (now < c[TOTAL]) c[TOTAL] = now; return false; }
   // Pages [base, base + n) become usable. Those used before are zeroed, except [a, z) counted from base: the caller overwrites these.
   claim(base, n, a = 0, z = 0) { const u8 = new Uint8Array(this.memory.buffer), d = this.dirty; if (base + n + 1 > this.c[STATS.peak]) this.c[STATS.peak] = base + n + 1;
-    for (let i = base; i < base + n; i++) { if (d[i] && (i < base + a || i >= base + z)) u8.fill(0, i * PAGE, (i + 1) * PAGE); d[i] = 1; } return u8; }
-  header(base, n) { const h = new Int32Array(this.memory.buffer, base * PAGE - 12, 2); h[0] = 0; h[1] = n * PAGE; this.dirty[base - 1] = this.dirty[base + n] = 1; }
+    for (let i = base; i < base + n; i++) { if (d[i] && (i < base + a || i >= base + z)) u8.fill(0, i * PAGE, (i + 1) * PAGE); this.touch(i); } return u8; }
+  header(base, n) { const h = new Int32Array(this.memory.buffer, base * PAGE - 12, 2); h[0] = 0; h[1] = n * PAGE; this.touch(base - 1); this.touch(base + n); }
+  touch(i) { if (!this.dirty[i]) { this.dirty[i] = 1; this.c[STATS.touched]++; } }
   // May this waiting block be moved out now? Not when it just came in and is in use again and again: two programs would only take turns moving.
   idle(id, seen) { const c = this.c, o = this.f(id, 0); if (Atomics.load(c, o + STATE) !== 0) return false; const t = ms(); if (!seen || t - c[o + IN] >= STAY || t - c[o + LAST] >= 20) return true;
     const s = seen.get(id); if (s && s[0] === c[o + SEQ]) return t - s[1] >= 2; seen.set(id, [c[o + SEQ], t]); return false; }
@@ -86,7 +87,7 @@ export class Pool {
   anyRuns() { const c = this.c; for (let i = 0; i < c[HIGH]; i++) { const o = this.f(i, 0); if (c[o + USED] && Atomics.load(c, o + STATE) > 0) return true; } return false; }
   // Gives free pages back to the computer, in browsers that can (see freer).
   giveBack(give) { const c = this.c; this.locked(() => { const busy = new Uint8Array(c[STATS.peak] + 2); for (const [a, b] of this.resident()) busy.fill(1, a, b);
-    for (let i = 1; i < busy.length; i++) { if (busy[i] || !this.dirty[i]) continue; let j = i; while (j < busy.length && !busy[j] && this.dirty[j]) j++; try { give(i * PAGE, (j - i) * PAGE); } catch { return; } this.dirty.fill(0, i, j); c[STATS.given] += j - i; i = j; } }); }
+    for (let i = 1; i < busy.length; i++) { if (busy[i] || !this.dirty[i]) continue; let j = i; while (j < busy.length && !busy[j] && this.dirty[j]) j++; try { give(i * PAGE, (j - i) * PAGE); } catch { return; } this.dirty.fill(0, i, j); c[STATS.given] += j - i; c[STATS.touched] -= j - i; i = j; } }); }
   // Waits until nobody holds the blocks in ids (their gates are closed, so nobody takes them again). The caller holds none of them.
   want(ids, until) { const c = this.c; let spin = 0; for (;;) { const left = ids.filter((id) => c[this.f(id, USED)] && Atomics.load(c, this.f(id, STATE)) > 0); if (!left.length) return true; if (performance.now() > until) return false;
     this.locked(() => left.forEach((id) => this.poke(id))); Atomics.add(c, STATS.asked, 1); this.pause(spin++ < 5 ? 0.2 : 1); } }
@@ -154,10 +155,15 @@ export class Pool {
     finally { out = !c[o + BASE]; if (!ok) old = -1; if (!out) blk.held = 1; Atomics.store(c, o + STATE, out ? OUT : 1); Atomics.notify(c, o + STATE); if (gate) this.open(id); this.stir(); }
     while (blk.held < had) blk.acquire(); while (blk.held > had) blk.release(); return ok && c[o + SIZE] >= old + add ? old : this.deny(); }
   deny() { Atomics.add(this.c, STATS.denied, 1); return -1; }
+  // Waiting blocks in the way of block `self` growing in place to n pages go elsewhere, if that is less to copy than the growing block.
+  aside(self, n) { const c = this.c, b = c[this.f(self, BASE)], from = b - 1, to = b + n + 1; if (to > c[TOTAL]) return false; const R = this.resident(), near = R.filter((r) => r[2] !== self && r[1] > from && r[0] < to);
+    if (near.reduce((s, r) => s + r[1] - r[0], 0) > c[this.f(self, SIZE)] || !near.every((r) => Atomics.load(c, this.f(r[2], STATE)) === 0)) return false;
+    for (const r of near) { const need = r[1] - r[0], at = [...this.resident().filter((x) => x[2] !== r[2]), [from, to]].sort((x, y) => x[0] - y[0]); let p = 0; for (const x of [...at, [c[TOTAL]]]) { if (x[0] - p >= need) break; if (x[1] > p) p = x[1]; }
+      if (p + need > c[TOTAL] || !this.reach(p + need) || !this.slide(r[2], p + 1)) return false; } return true; }
   // 1: done, 0: not now, -1: cannot. With the lock; nobody else uses the block. last: rather move it out than wait longer (stay: but not while this worker holds another block).
   resize(id, n, seen, last, stay) { const c = this.c, o = this.f(id, 0), b = c[o + BASE], old = c[o + SIZE]; if (!b) { c[o + SIZE] = n; return 1; } if (n + 2 > c[TOTAL]) return -1;
-    const next = this.resident().find((r) => r[0] >= b + old), wide = () => { this.claim(b + old, n - old); this.header(b, n); c[o + SIZE] = n; return 1; };
-    if ((!next || next[0] >= b + n + 1) && b + n + 1 <= c[TOTAL] && this.reach(b + n + 1)) return wide();
+    const x = this.resident().find((r) => r[0] >= b + old), wide = () => { this.claim(b + old, n - old); this.header(b, n); c[o + SIZE] = n; return 1; };
+    if ((!x || x[0] >= b + n + 1 || this.aside(id, n)) && b + n + 1 <= c[TOTAL] && this.reach(b + n + 1)) return wide();
     let h = this.place(n, seen, { self: id }); if (h > 0) { this.claim(h, n, 0, old).copyWithin(h * PAGE, b * PAGE, (b + old) * PAGE); this.header(h, n); c[o + BASE] = h; c[o + SIZE] = n; c[STATS.moves]++; return 1; }
     h = this.place(n, seen, { self: id, fixed: b }); if (h > 0) return wide();
     if (!last) return 0; if (stay || n + 2 > c[TOTAL] || !this.sendOut(id, b, old)) return -1; c[o + SIZE] = n; return 1; }
