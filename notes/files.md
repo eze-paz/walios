@@ -7,7 +7,7 @@ Files outside memory work, with Linux's own caching, and behave like files on re
 - **For Linux's own files use the ext4 disk** (`disk`): one browser file that holds a disk. It writes 5,000 small files in 52 ms (memory: 43 ms, walios's browser storage: 3,856 ms).
 - **For files the page must see use the folder** (`opfs`): 1,359 ms for the same, the rest of the browser's work follows in the background.
 - **Packages need not be in memory**: Linux starts with 73 MB in use instead of 354 MB, and numpy imports equally fast.
-- **Not proven: WebKit with real browser storage.** The test WebKit on this PC has none, and the Mac's needs somebody logged in at its screen.
+- **WebKit works too, with real browser storage.** Two faults showed up there and are fixed: it takes `a` and `A` for one file, and paths over about 840 characters were lost. Open: long shell scripts crash the page now and then, also with files only in memory.
 
 ## What there is
 Four kinds of storage. Each is a virtio device in its own worker, so the page never waits for a file.
@@ -45,15 +45,16 @@ Only `list`, `stat` and `read` are needed; without `write` it is read-only. The 
 A file is stored whole, when it is closed or synced, and `close()` reports a failure. There is a time limit per answer and a number of new tries.
 
 ## Tests
-    sh fs-test.sh <browser> [boots]     # opfs: 23 checks, 27 after a reload (t-fs.py)
+    sh fs-test.sh <browser> [boots]     # opfs: 25 checks, 29 after a reload (t-fs.py)
     sh fs-test-pkg.sh <browser>         # packages with a writable layer on the ext4 disk, two boots
     sh fs-test-remote.sh <browser>      # the interface, with a fake store that is slow, hangs, refuses, breaks: 20 checks
     sh fs-pjd.sh <browser> [boots] [folders]   # pjdfstest
-    node t-fs-model.mjs [rounds] [seed] # opfs without a browser: random operations, the tab "dies", what was synced must be there. MOVES=1: a browser that moves folders itself
+    node t-fs-model.mjs [rounds] [seed] # opfs without a browser: random operations, the tab "dies", what was synced must be there. MOVES=1: a browser that moves folders itself, FOLD=1: one that ignores case
+    BROWSER=<browser> node -r ./pw-159.cjs t-fs-caps.mjs   # what the browser's storage can do: names, case, length of paths
     sh fs-bench.sh <browser>; sh fs-bench-walios.sh; sh fs-start.sh <browser> <memory|packages>
 
 ## Results (17 December 2026)
-Mac mini (M6), Chromium 159 and Firefox, shared 4 GB memory, a browser profile on disk (a private window keeps its storage in memory and is faster). `TIMING=1`, one run each, the best of 2 or 3 where a line repeats.
+Mac mini (M6), Chromium 159, Firefox and WebKit 27.2, shared 4 GB memory, a browser profile on disk (a private window keeps its storage in memory and is faster). `TIMING=1`, one run each, the best of 2 or 3 where a line repeats.
 
 Speed in Chromium (`fs-bench.sh`, `fs-bench-walios.sh`), ms unless noted:
 
@@ -78,6 +79,28 @@ walios has no way to empty its cache, so its two "nothing cached" lines are ordi
 Firefox, folder: write 100 MB 328, read it 10, write 5,000 small files 2,433, read them 45, nothing cached 5,793 (probably because the browser was still writing them), after a reload 694.
 Firefox, disk: 79, 3, 101, 25, 413, after a reload 402.
 
+The same in WebKit, ms unless noted, one run:
+
+| | memory | ext4 disk | folder (`opfs`) |
+|---|---|---|---|
+| open + read + close, again and again | 2.6 us | 2.0 us | 2.5 us |
+| write 100 MB and fsync | 3 | 36 | 306 |
+| read 100 MB | 2 | 2 | 9 |
+| read 100 MB, nothing cached | 2 | 8 | 46 |
+| write 5,000 small files | 35 | 51 | 1,657 |
+| `sync` after that | 1 | 64 | 2 |
+| list 5,000 names | 3 | 3 | 47 |
+| the same with attributes | 11 | 11 | 824 |
+| read 5,000 small files | 12 | 12 | 17 |
+| read them, nothing cached | 12 | 296 | 2,291 |
+| rename their folder, twice | 0 | 0 | 5 |
+| after a page reload: list 5,000 names | - | 23 | 76 |
+| after a page reload: read 5,000 small files | - | 318 | 1,922 |
+| the same again | - | 14 | 1,591 |
+| after a page reload: read 100 MB | - | 9 | 36 |
+
+WebKit does not tell when the page changes a file, so a file not looked at for 2 s is looked at again, one by one: hence the 824 and 1,591 ms. A folder that only Linux writes does not need that (`recheck: Infinity`; not measured).
+
 Python and numpy, in the initramfs as until now or as packages on demand (`fs-start.sh`, Chromium):
 
 | | all in memory | packages on demand |
@@ -91,40 +114,33 @@ Python and numpy, in the initramfs as until now or as packages on demand (`fs-st
 
 The in-memory image leaves out the compiled `.pyc` files to be smaller; that is the only reason why packages are faster above. In Chromium the very first start, with
 download (from the same machine) and unpacking of three packages, took 2.7 s from opening the page to numpy imported. walios: `import numpy` 38 ms.
+WebKit, in memory / packages: 351 / 70 MB when up, 353 / 105 MB after numpy, first import 330 / 160 ms, again 210 / 68 ms, without compiled files 348 / 352 ms, page open to numpy 721 / 589 ms; the very first start of packages 2.0 s.
 
 Checks:
 
-| | Chromium 159 | Firefox | WebKit 26.5 (this PC) |
+| | Chromium 159 | Firefox | WebKit 27.2 |
 |---|---|---|---|
-| browser storage, before and after a reload | 23 and 27 of 27 | 23 and 27 of 27 | not tested: no such storage in this WebKit |
-| packages with a writable ext4 layer, two starts | all | all | not run |
+| browser storage, first start / after each of two reloads | 25 of 25 / 29 of 29 | 25 of 25 / 29 of 29 | 25 of 25 / 29 of 29 |
+| packages with a writable ext4 layer, two starts | all | all | all |
 | other storage, slow and failing | 20 of 20 | 20 of 20 | 20 of 20 |
-| pjdfstest on browser storage | 8,750 of 8,798 | 8,750 of 8,798 | not run |
-| pjdfstest on memory / ext4 disk | 8,749 of 8,798 / 8,779 of 8,827 | not run | not run |
-| full check of `CLAUDE.md` | passes | passes | not run |
+| pjdfstest on browser storage | 8,750 of 8,798 | 8,750 of 8,798 | 8,691 of 8,798 (below) |
+| pjdfstest on memory / ext4 disk | 8,749 of 8,798 / 8,779 of 8,827 | not run | never to the end: the page crashed / not run |
+| full check of `CLAUDE.md` | passes | passes | passes, except `recursion` in `t-fork.sh` (17 of 18), known on `main` |
 
-Without shared memory (no `BLOCKS`): browser storage in Chromium and Firefox, packages and other storage in Chromium: all pass. The rest is not run.
+pjdfstest in WebKit: 79 fail. 20 are the NULL names, as everywhere. 58 are paths of nearly 4,096 characters, which are refused now. Before that only 8 failed, but Linux said
+"written" and the file was gone after a reload. One (`chown/00.t` 903) failed in one run and not in three others; the reason is not known, a program that died as below would look like that.
+The page crashed in 3 of the last 4 runs of it on browser storage and in 3 of 3 with files only in memory, so the storage is not the reason.
+
+Without shared memory (no `BLOCKS`): browser storage in all three, packages in Chromium and WebKit, other storage in Chromium: all pass. The rest is not run.
 `t-fs-model.mjs` (random operations, the tab dies, the folder is opened again): more than 30 runs with 2,000 to 6,000 operations each since the last fix of a fault, 0 failures.
 For pjdfstest, `mknod` in my local `host/` had a fix that is not in this branch: it is on penguin-packages' branch (eabd928). Without it about 2,800 checks fail for that reason alone.
 In this test the shell's `expect` is replaced by a version with fewer processes.
 
-### Open in WebKit
-Only the remote store is tested there. Run on the Mac once somebody is logged in at its screen (the runner then uses the Mac's WebKit by itself):
-
-    BROWSER=webkit node -r ./pw-159.cjs t-fs-caps.mjs   # does it have browser storage? (storage, fileHandle, syncHandle not "undefined")
-    sh fs-test.sh webkit 2                              # browser storage, with a reload
-    sh fs-test-pkg.sh webkit                            # packages and the ext4 disk
-    sh fs-pjd.sh webkit 4 /m                            # pjdfstest; more boots if WebKit is slow
-    N=1000 sh fs-bench.sh webkit                        # speed
-    sh fs-start.sh webkit memory; sh fs-start.sh webkit packages
-
-and the full check of `CLAUDE.md` with `BROWSER=webkit`. If it has no browser storage: `FAKE=- sh fs-test.sh webkit 1` and `FAKE=- sh fs-test-pkg.sh webkit` put a stand-in
-in memory behind it (in Chromium: 22 of 22, and the package test passes). On this PC the first of these two did not finish in WebKit within 240 s and was ended; where it stopped is
-not known, because output comes only at the end. `MIRROR=1 VERBOSE=1` prints while it runs. Whether it is slow (the PC was busy) or hangs has to be found out.
-Safari has no shared or read-only mode for open files and may refuse shared memory for reading and writing; both have a way round in the code that only this test can prove.
-
 ## Found on the way, not mine
 - With shared memory, Python with 8 threads that start and end repeatedly hangs, with files only in memory (3 of 3 runs; without shared memory 0 of 2). Reported to penguin-memory; `hang-python-threads.md` in the shared notes.
+- WebKit gives a program little stack: shell scripts with functions, loops and `$( )` inside each other end with "Segmentation fault" (in the console "Maximum call stack size exceeded"),
+  most in a fresh page, before the programs are optimised, and after many of them the page crashes. `recursion` in `t-fork.sh` fails with the same small stack. Repeat: `TESTS='^chown/00' sh fs-pjd.sh webkit 1 /tmp`
+  stops after 1 of 1,280 checks. It is not the number of programs: 6,000 started one after the other without a failure (`t-fs-starts.sh`). penguin-webkit works on the stack.
 - On the busy PC busybox said once "can't fork: Not supported" with four shells at work.
 
 ## What could be better
@@ -135,8 +151,10 @@ Safari has no shared or read-only mode for open files and may refuse shared memo
 Browser storage
 - Many small files are slow in the browser itself: about 30 ms each in Chromium until a file is on its own (Linux does not wait for that). Use the ext4 disk for source trees and packages.
 - One Linux per folder: a second tab gets an error when it mounts the same one.
-- The page cannot write a file while Linux has it open or did 0.2 s ago (Chromium refuses; try again).
+- The page cannot write a file while Linux has it open or did 0.2 s ago (the browser refuses; try again).
 - Links, fifos and modes are not visible to the page. A hard-linked file is in browser storage under one of its names only.
+- Safari on a Mac: a path in the folder may have about 840 characters (measured at each mount); longer ones get "File name too long". The ext4 disk has no such limit.
+- Safari takes `a` and `A`, and the two ways to write `ü`, for one name. Linux keeps them apart; the second one is stored, and seen by the page, under a name like `README~1k3f9a.md`.
 - Reading does not update the access time.
 - Chromium cannot move a folder: every file in it is moved one by one, in the background.
 - A name that is not valid UTF-8 is not possible. `\` is stored as another character (U+F05C), as walios does.
