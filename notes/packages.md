@@ -1,12 +1,12 @@
 # Packages and system calls (penguin-packages, 2026-12-17)
 
-**53 of the 60 packages tried work.** The same 53 in Node and Chromium with separate and with shared memory, and in Firefox with shared memory.
+**53 of the 60 packages tried work.** The same 53 in Node and Chromium with separate and with shared memory, and in Firefox and WebKit with shared memory.
 With the adapter from before this work it was 44 of 60 (Chromium, separate memory, same jobs).
 
 Each job starts the program, does one real thing and compares the output: `node t-pkg.mjs [names]` (`BLOCKS=4095`, `BROWSER=`). Nothing is said here about packages that were not tried;
 walios's index has 1,454. Many walios packages hold only one program of the original package (binutils is only addr2line); the table says so.
 
-WebKit: not finished, stopped because it held up the shared PC. Of 60: 21 right, 3 wrong (tar, socat, lighttpd, as elsewhere), 16 without a result because their two starts of Linux ran out of time, 20 not run.
+WebKit ran on the Mac mini. An earlier run on the PC was too slow to finish.
 
 | package | kind | result | remark |
 |---|---|---|---|
@@ -114,9 +114,10 @@ walios's own C tests (`t-sys-c.sh`): 39 of 57 separate, 38 of 57 shared. The res
 |---|---:|---:|---:|---:|---:|
 | Chromium | 18 ok | 15 ok | 12 ok | 16 ok | 18 ok |
 | Firefox | 18 ok | 15 ok | 12 ok | 16 ok | 18 ok |
-| WebKit (PC) | 18 ok | 15 ok | 12 ok | **hangs in the last check** | 18 ok |
+| WebKit (Mac) | **17 ok**, `recursion` fails | 15 ok | 12 ok | 16 ok | not run; 18 ok on the PC |
 
 `t-stop.sh` was changed: a script's `&` programs ignore Ctrl+C, so the test now asks for the default action. It passed before only because of the SIG_IGN fault.
 
-**WebKit hang, for penguin-webkit:** `t-start.sh`, last check `many` (1,500 rounds of `(true); /bin/true`). Shared memory, this PC, 2 of 2 runs: ended by the queue after 240 s. In the run that was watched, the checks
-before it took about 4 s, then nothing for 3 min 45 s. Not known: whether it slows down or stops, at which round, and whether it happens without this branch (penguin-access reports 16 ok on its branch).
+`recursion` in WebKit also fails on `main`; penguin-webkit has it. It passed in WebKit on the PC.
+
+WebKit on the PC: the last check of `t-start.sh` (3,000 programs) never ended, 2 of 2 runs. On the Mac it passes with the same code, so it is not this branch alone. Cause not known.
