@@ -20,7 +20,7 @@ export async function startRelay({ services, ips, real = false, streams = 32 }) 
     send(5, 0, Buffer.of(2, 0, 5, 0, 0, 0, 0, 0xfb, 0, 0, 0, 0)); send(3, 0, u32(CREDIT));
     sock.on('drain', () => { for (const e of full) if (!e.paused) e.s.resume(); full.clear(); });
     const open = (id, p) => { const udp = p[0] === 2, port = p.readUInt16LE(1), to = find(p.toString('utf8', 3), port); live.set(id, {}); seen.streams++; seen.max = Math.max(seen.max, seen.streams);
-      if (live.size > streams) return shut(id, 0x49); if (to === 'dead') return shut(id, 0x42); if (to === 'blocked') return shut(id, 0x48);
+      if (live.size > streams) return shut(id, 0x49); if (to === 'dead') return shut(id, 0x42); if (to === 'blocked') return shut(id, 0x48); if (udp && !to) return shut(id, 0x44);
       const e = live.get(id); e.got = 0; e.early = []; if (udp) { e.s = dgram.createSocket('udp4'); e.s.connect(to || 1, '127.0.0.1', () => { for (const b of e.early) e.s.send(b); e.early = null; }); e.s.on('message', (b) => send(2, id, b)); e.s.on('error', () => { shut(id, 0x44); e.s.close(); }); return; }
       const s = e.s = net.connect({ host: '127.0.0.1', port: to || 1, allowHalfOpen: true }); s.setNoDelay(true); s.on('connect', () => { e.on = true; send(3, id, u32(CREDIT)); });
       s.on('data', (d) => { if (!send(2, id, d) && sock.writableLength > RESUME) { full.add(e); s.pause(); } }); s.on('end', () => send(0xfb, id)); s.on('error', (x) => shut(id, !e.on ? 0x44 : 3)); s.on('close', () => shut(id, 2)); };

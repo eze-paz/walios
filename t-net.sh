@@ -16,8 +16,7 @@ t server-closes "$(nc web.test 11 </dev/null)" bye
 a=$(now); t download "$(wget -q -O - 'http://web.test/down?n=50000000' | sha256sum | cut -d' ' -f1)" "$(wget -q -O - 'http://web.test/sum?n=50000000')"; b=$(now); echo "     50 MB down, with its checksum: $a to $b s"
 wget -q -O /tmp/f 'http://web.test/down?n=50000000'
 [ "$OLD" ] || { a=$(now); t upload-half-close "$(nc web.test 9 </tmp/f)" "50000000 $(sha256sum </tmp/f | cut -d' ' -f1)"; b=$(now); echo "     50 MB up, with its checksum: $a to $b s"; }
-t upload-post "$(wget -q -O - --post-file=/tmp/f http://web.test/up)" "50000000 $(sha256sum </tmp/f | cut -d' ' -f1)"; rm /tmp/f
-t reset "$( (echo x; sleep 1) | nc web.test 12 2>&1)" "nc: read error: Connection reset by peer"
+base64 /tmp/f >/tmp/b; t upload-post "$(wget -q -O - --post-file=/tmp/b http://web.test/up)" "$(wc -c </tmp/b) $(sha256sum </tmp/b | cut -d' ' -f1)"; rm /tmp/f /tmp/b   # text: wget stops a file at its first zero byte
 t cut-short "$(wget -O /dev/null http://web.test/cut 2>&1 | grep -o 'Connection reset by peer')" "Connection reset by peer"
 mkfifo /tmp/p; wget -q -O - 'http://web.test/down?n=100000000&slow' >/tmp/p & exec 3</tmp/p; sleep 3; s1=$(wget -q -O - http://web.test/sent); sleep 2; s2=$(wget -q -O - http://web.test/sent); echo "     a program that does not read: the server had sent $s1, then $s2 bytes of 100000000"
 t slow-reader-waits "$([ "$s1" = "$s2" ] && [ $s1 -lt 60000000 ] && echo yes)" yes

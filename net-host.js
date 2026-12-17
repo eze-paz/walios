@@ -15,7 +15,7 @@ export async function createNetwork(options) {
   const got = (m) => { if (m.t === 'stats') { asked.get(m.id)?.(m.stats); asked.delete(m.id); } };
   if (node) w.on('message', got); else w.onmessage = (e) => got(e.data);
   w.postMessage({ t: 'start', cfg, port: dev.port2 }, [dev.port2]);
-  const failed = new Promise((_, no) => { if (node) w.on('error', no); else w.onerror = (e) => no(new Error('network worker: ' + (e.message || 'failed to load'))); }); failed.catch(() => {});
+  const failed = new Promise((_, no) => { if (node) w.on('error', no); else w.onerror = (e) => no(new Error('network worker: ' + (e.message || 'failed to load'))); }); failed.catch((e) => console.error('[network] ' + (e.stack || e)));
   const device = await Promise.race([workerDevice(dev.port1), failed]); device.closed.catch(() => {}).then(() => { dev.port1.close(); w.terminate(); });
   const net = {
     device, args: [`ip=${cfg.ip}::${cfg.gateway}:${cfg.mask}:${cfg.hostname}:eth0:off:${cfg.dns}`, 'sysctl.net.ipv4.conf.all.route_localnet=1'],

@@ -173,8 +173,8 @@ class Conn {
     if (left > 0) { const n = Math.min(left, room, SEG); if (n <= 0 || (n < left && n < MSS && under > 0)) { this.r.tick(); return false; }
       if (under === 0) this.sentAt = Date.now(); this.ackDue = false; this.adv = this.window();
       this.r.tcpOut(this, n === left ? ACK | PSH : ACK, this.nxt, { len: n, copy: (b, o) => this.take(b, o, n) }); this.advance(n); this.r.tick(); return true; }
+    if (this.ended && this.resetAfter) { this.r.tcpOut(this, RST | ACK, this.nxt); this.drop(); return false; }
     if (!this.ended || this.finSent) return false;
-    if (this.resetAfter) { this.r.tcpOut(this, RST | ACK, this.nxt); this.drop(); return false; }
     this.finSent = true; if (under === 0) this.sentAt = Date.now(); this.r.tcpOut(this, FIN | ACK, this.nxt); this.advance(1); this.r.tick(); return false;
   }
   advance(n) { this.nxt = (this.nxt + n) | 0; if (((this.nxt - this.max) | 0) > 0) this.max = this.nxt; }
