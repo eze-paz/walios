@@ -14,9 +14,9 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, strip = 
   const sec = (id) => secs.find((x) => x.id === id), body = (id) => { const s = sec(id); p = s.s; const n = u(); return [n, src.subarray(p, s.e)]; };
   // types, imports (functions, memory), globals
   p = sec(1).s; const types = []; for (let i = u(); i > 0; i--) { if (src[p++] !== 0x60) throw Error('type'); const np = u(), a = [...src.subarray(p, p + np)]; p += np; const nr = u(), r = [...src.subarray(p, p + nr)]; p += nr; types.push([a, r]); }
-  let min = 0, max = 0, brk = -1, nif = 0, nig = 0; const imps = [];
+  let min = 0, max = 0, brk = -1, wide = true, nif = 0, nig = 0; const imps = [];
   p = sec(2).s; for (let i = u(); i > 0; i--) { const a = p; const ml = u(), m = dec.decode(src.subarray(p, p + ml)); p += ml; const fl = u(), f = dec.decode(src.subarray(p, p + fl)); p += fl; const k = src[p++];
-    if (k === 0) { const t = u(); if (m === 'wali' && f === 'SYS_brk') { brk = nif; if (types[t][0].join() !== '127' || types[t][1].join() !== '126') throw Error('brk type'); } nif++; imps.push(src.subarray(a, p)); }
+    if (k === 0) { const t = u(); if (m === 'wasi_snapshot_preview1' && f === 'fd_close') { brk = nif; wide = false; } /* a WASI program has no SYS_brk: wasi.js takes this call instead */ if (m === 'wali' && f === 'SYS_brk') { brk = nif; wide = true; if (types[t][0].join() !== '127' || types[t][1].join() !== '126') throw Error('brk type'); } nif++; imps.push(src.subarray(a, p)); }
     else if (k === 2) { u(); min = u(); max = u(); }
     else if (k === 3) { p += 2; nig++; imps.push(src.subarray(a, p)); } else if (k === 1) { p++; const g = u(); u(); if (g & 1) u(); imps.push(src.subarray(a, p)); } else if (k === 4) { p++; u(); imps.push(src.subarray(a, p)); } else throw Error('import kind ' + k); }
   if (sec(5)) { p = sec(5).s; u(); u(); min = u(); max = u(); }
@@ -47,7 +47,7 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, strip = 
       if ((op >= 0x10 && op <= 0x15) || (op >= 0x06 && op <= 0x09) || op === 0x18 || op === 0x1f || op === 0xd5 || op === 0xd6) for (const b of open) if (b) b.leaf = false;
       if (op >= 0x28 && op <= 0x3e) { acc(a, { op: [op] }, STORE[op] ? [STORE[op]] : []); continue; }
       if (op === 0x3f) { p++; emit(a, [...gg, ...k(8), 0x6b, 0x28, 2, 0, ...k(16), 0x76]); continue; }
-      if (op === 0x40) { if (side) throw Error('memory.grow in a side module'); p++; emit(a, [...k(-0x80000000), 0x72, 0x10, ...U(brk), 0xa7]); continue; }
+      if (op === 0x40) { if (side) throw Error('memory.grow in a side module'); p++; emit(a, [...k(-0x80000000), 0x72, 0x10, ...U(brk), ...(wide ? [0xa7] : [])]); continue; }
       if (op === 0xfc) { const s = u();
         if (s === 8) { const seg = u(); p++; emit(a, [...st(N), ...st(V(0x7f, 0)), ...g(N), 0x10, ...U(XL), ...g(V(0x7f, 0)), ...g(N), 0xfc, 8, ...U(seg), 0]); }
         else if (s === 10) { p += 2; emit(a, [...st(N), ...st(V(0x7f, 0)), ...g(N), 0x10, ...U(XL), ...g(V(0x7f, 0)), ...g(N), 0x10, ...U(XL), ...g(N), 0xfc, 10, 0, 0]); }
@@ -86,6 +86,7 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, strip = 
   const parts = [src.subarray(0, 8)]; const len = (b) => b.reduce((t, x) => t + x.length, 0), add = (id, b) => { parts.push(Uint8Array.from([id, ...U(len(b))])); for (const x of b) parts.push(x instanceof Uint8Array ? x : Uint8Array.from(x)); };
   for (const s of secs) { const raw = src.subarray(s.s, s.e);
     if (side && s === secs[0]) { add(0, [raw]); continue; }
+    if (s.id === 0 && dec.decode(raw.subarray(1, 9)) === 'wali.abi') add(0, [raw]);   // says how long a long is
     if (s.id === 0 || s.id === 5 || s.id === 8) continue;
     if (s.id === 1) { p = s.s; const c = u(); add(1, [U(c + 2), src.subarray(p, s.e), [0x60, 2, 0x7f, 0x7f, 1, 0x7f, 0x60, 0, 0]]); }
     else if (s.id === 2) add(2, [U(imps.length + 1), ...imps, [...str('env'), ...str('memory'), 2, 3, 1, ...U(65536)]]);
