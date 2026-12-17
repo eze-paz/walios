@@ -72,6 +72,7 @@ static void t_siginfo(void) {
   union sigval v = { .sival_int = 4711 }; T("sigqueue", !sigqueue(getpid(), SIGUSR1, v)); T("si_value", gcode == SI_QUEUE && gval == 4711);
   a.sa_sigaction = on_chld; sigaction(SIGCHLD, &a, 0); pid_t p = start("exit", "9"); T("spawn", p > 0); T("exit code", ended(p) == 9);
   T("SIGCHLD siginfo", csig == SIGCHLD && cst == 9 && cpid == p && ccode == CLD_EXITED); signal(SIGCHLD, SIG_DFL);
+  T("SIG_IGN", signal(SIGPIPE, SIG_IGN) == SIG_DFL && !raise(SIGPIPE) && signal(SIGPIPE, SIG_DFL) == SIG_IGN); signal(SIGCHLD, SIG_IGN); p = start("exit", "1"); T("no zombie with SIGCHLD ignored", waitpid(p, 0, 0) == -1 && errno == ECHILD); signal(SIGCHLD, SIG_DFL);
   struct sigaction o; a.sa_sigaction = on_info; a.sa_flags = SA_SIGINFO | SA_RESTART; sigaddset(&a.sa_mask, SIGUSR2); sigaction(SIGUSR1, &a, 0);
   T("sigaction reads back", !sigaction(SIGUSR1, 0, &o) && o.sa_sigaction == on_info && (o.sa_flags & (SA_SIGINFO | SA_RESTART)) == (SA_SIGINFO | SA_RESTART) && sigismember(&o.sa_mask, SIGUSR2) && !sigismember(&o.sa_mask, SIGTERM));
   stack_t ss = { .ss_sp = malloc(16384), .ss_size = 16384 }, old; T("sigaltstack", !sigaltstack(&ss, 0) && !sigaltstack(0, &old) && old.ss_sp == ss.ss_sp && old.ss_size == 16384);
@@ -223,10 +224,13 @@ static void t_shared(void) {
 static sem_t sem; static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t cv = PTHREAD_COND_INITIALIZER; static int cnt; static __thread int tl = 5;
 static void *adder(void *x) { for (int i = 0; i < 2000; i++) { pthread_mutex_lock(&mx); cnt++; pthread_mutex_unlock(&mx); } tl++; pthread_mutex_lock(&mx); pthread_cond_signal(&cv); pthread_mutex_unlock(&mx); sem_post(&sem); return (void *)(size_t)tl; }
 static void *big(void *x) { char b[300000]; memset(b, 1, sizeof b); return (void *)(size_t)(b[299999] + 1); }
+const char __cp_begin[1], __cp_end[1], __cp_cancel[1]; /* walios builds its packages with the same three (build/compiler/shim/cancel.c) */
+static int cp[2]; static void *c_read(void *a) { char b; int r = read(cp[0], &b, 1); return (void *)(long)(r == -1 && errno == EINTR ? 7 : 1); }
 static void t_threads(void) {
   sem_init(&sem, 0, 0); pthread_t t[8]; int ok = 1; for (int i = 0; i < 8; i++) ok &= !pthread_create(t + i, 0, adder, 0); T("8 threads", ok); for (int i = 0; i < 8; i++) sem_wait(&sem); for (int i = 0; i < 8; i++) { void *r; pthread_join(t[i], &r); ok &= r == (void *)6; } T("count and thread locals", cnt == 16000 && ok && tl == 5);
   struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 60000000; if (ts.tv_nsec >= 1000000000) ts.tv_sec++, ts.tv_nsec -= 1000000000; pthread_mutex_lock(&mx); long t0 = ms(); T("cond timedwait", pthread_cond_timedwait(&cv, &mx, &ts) == ETIMEDOUT && ms() - t0 >= 40 && ms() - t0 < 2000); pthread_mutex_unlock(&mx);
-  void *r; /* pthread_cancel does not link with walios's libc, so no program has it */
+  /* In walios's libc a cancelled call only answers EINTR and the thread goes on: its read() does not end the thread. The signal must not come for ever. */
+  void *r = 0; pipe(cp); pthread_create(t, 0, c_read, 0); usleep(50000); pthread_cancel(t[0]); T("pthread_cancel interrupts a read", !pthread_join(t[0], &r) && (r == (void *)7 || r == PTHREAD_CANCELED));
   pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 1 << 20); pthread_create(t, &at, big, 0); pthread_join(t[0], &r); T("thread with a large stack", r == (void *)2); T("setuid with threads", !setuid(getuid()));
 }
 static jmp_buf jb; static void on_jump(int s) { siglongjmp(jb, 3); }

@@ -57,7 +57,8 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   let ctl = 0, top = 0, threadPage = false, alt = [0, 2, 0], mask = null;
   let spare = null;   // [start, length] of zeroed memory behind the program that it did not ask for (patch-fast.mjs reuses memories)   // see "control page"
   const view = blk ? () => { const b = blk.base, n = blk.size; if (b !== vb || u8.length !== n || memory.buffer !== buf) { if (memory.buffer.byteLength < b + n) memory.grow(0); vb = b; buf = memory.buffer; dv = new DataView(buf, b, n); u8 = new Uint8Array(buf, b, n); u32 = new Uint32Array(buf, b, n >> 2); i32 = new Int32Array(buf, b, n >> 2); } return dv; } : () => { if (memory.buffer !== buf || buf.byteLength !== u8.length) { buf = memory.buffer; dv = new DataView(buf); u8 = new Uint8Array(buf); u32 = new Uint32Array(buf); i32 = new Int32Array(buf); } return dv; };
-  const growBy = (n) => { if (blk) { const r = blk.grow(n); return r < 0 ? ENOMEM : r * PAGE; } try { return memory.grow(n) * PAGE; } catch { return ENOMEM; } };
+  // Go grows its memory itself and takes it for granted that nobody else does: what the adapter needs is set aside before Go starts (attach).
+  let full = false; const growBy = (n) => { if (full) return ENOMEM; if (blk) { const r = blk.grow(n); return r < 0 ? ENOMEM : r * PAGE; } try { return memory.grow(n) * PAGE; } catch { return ENOMEM; } };
   // A page of the program's own memory for converting structs, one per thread: three levels of 16 KB, because a signal handler's
   // system calls may run in the middle of another one (handler() below). Its address survives a fork (see fork header).
   const S = () => { if (!scratch) { if (ctl) { scratch = alloc(PAGE); threadPage = true; } else { const r = spare; spare = null; if (r && r[1] >= PAGE) { scratch = r[0]; ctl = scratch + CTL; if (r[1] > PAGE) release(scratch + PAGE, r[1] - PAGE); } else { scratch = growBy(1); ctl = scratch + CTL; } } if (scratch < 0) throw new Error('out of memory'); } return scratch + top; };
@@ -199,7 +200,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   const widen = (from, to, n) => { view(); for (let i = n - 1; i >= 0; i--) { const v = dv.getInt32(from + 4 * i, true); if (L === 4) dv.setInt32(to + 4 * i, v, true); else dv.setBigInt64(to + 8 * i, BigInt(v), true); } };
   const narrow = (from, to, n) => { view(); for (let i = 0; i < n; i++) dv.setInt32(to + 4 * i, L === 4 ? dv.getInt32(from + 4 * i, true) : lo(dv.getBigInt64(from + 8 * i, true)), true); };
   function statfs(nr, a, out) { const t = S(), r = K(nr, a, 88, t, 0, 0, 0); if (r < 0) return r; view(); const g = (o) => dv.getUint32(t + o, true), p = out >>> 0;
-    u8.fill(0, p, p + 120); const W = (i, v) => dv.setUint32(p + L * i, v, true); W(0, g(0)); W(1, g(4)); for (let i = 0; i < 5; i++) { dv.setUint32(p + 16 + 8 * i, g(8 + 8 * i), true); dv.setUint32(p + 20 + 8 * i, g(12 + 8 * i), true); }
+    u8.fill(0, p, p + 120); dv.setUint32(p, g(0), true); dv.setUint32(p + 8, g(4), true); for (let i = 0; i < 5; i++) { dv.setUint32(p + 16 + 8 * i, g(8 + 8 * i), true); dv.setUint32(p + 20 + 8 * i, g(12 + 8 * i), true); }
     for (const [to, from] of [[56, 48], [60, 52], [64, 56], [72, 60], [80, 64]]) dv.setUint32(p + to, g(from), true); return 0; }
   // the kernel's siginfo -> the program's (and back, for sigqueue): with a 64-bit long everything after the first three words is 4 bytes further
   function putSiginfo(k, p) { view(); if (L === 4) { u8.copyWithin(p, k, k + 128); return; }
@@ -209,12 +210,11 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   function getSiginfo(p, k) { view(); if (L === 4) { u8.copyWithin(k, p, p + 128); return; } u8.copyWithin(k, p, p + 12); u8.copyWithin(k + 12, p + 16, p + 128); u8.fill(0, k + 124, k + 128); }
   function sysinfo(p) { if (L === 4) return K(NR.sysinfo, p, 0, 0, 0, 0, 0); const t = S(), r = K(NR.sysinfo, t, 0, 0, 0, 0, 0); if (r < 0) return r; p >>>= 0; view(); const u = (from, to, n) => { for (let i = 0; i < n; i++) dv.setBigUint64(p + to + 8 * i, BigInt(dv.getUint32(t + from + 4 * i, true)), true); };
     u8.fill(0, p, p + 112); u(0, 0, 10); dv.setUint16(p + 80, dv.getUint16(t + 40, true), true); u(44, 88, 2); dv.setUint32(p + 104, dv.getUint32(t + 52, true), true); return 0; }
-  // struct timex: this kernel takes the 64-bit form from everybody
-  const TX = [[0, 0, 4], [8, 4, 8], [16, 8, 8], [24, 12, 8], [32, 16, 8], [40, 20, 4], [48, 24, 8], [56, 28, 8], [64, 32, 8], [72, 40, 0], [80, 48, 0], [88, 56, 8], [96, 60, 8], [104, 64, 8], [112, 68, 4], [120, 72, 8], [128, 76, 8], [136, 80, 8], [144, 84, 8], [152, 88, 8], [160, 92, 4]];
+  // struct timex: this kernel takes the 64-bit form from everybody; a libc with a 32-bit long passes the old one, where every field is an int
+  const TX = [[0, 0], [8, 4], [16, 8], [24, 12], [32, 16], [40, 20], [48, 24], [56, 28], [64, 32], [72, 36], [80, 40], [88, 44], [96, 48], [104, 52], [112, 56], [120, 60], [128, 64], [136, 68], [144, 72], [152, 76], [160, 80]];
   function adjtime(clock, p) { p >>>= 0; if (L === 8) return K(NR.clock_adjtime64, clock, p, 0, 0, 0, 0); const t = S(); view(); u8.fill(0, t, t + 208);
-    for (const [k, u, n] of TX) if (n === 0) dv.setBigInt64(t + k, dv.getBigInt64(p + u, true), true); else if (n === 4) dv.setInt32(t + k, dv.getInt32(p + u, true), true); else dv.setBigInt64(t + k, BigInt(dv.getInt32(p + u, true)), true);
-    const r = K(NR.clock_adjtime64, clock, t, 0, 0, 0, 0); if (r < 0) return r; view();
-    for (const [k, u, n] of TX) if (n === 0) dv.setBigInt64(p + u, dv.getBigInt64(t + k, true), true); else dv.setInt32(p + u, dv.getInt32(t + k, true), true); return r; }
+    for (const [k, u] of TX) if (k === 0 || k === 40 || k === 112 || k === 160) dv.setInt32(t + k, dv.getInt32(p + u, true), true); else dv.setBigInt64(t + k, BigInt(dv.getInt32(p + u, true)), true);
+    const r = K(NR.clock_adjtime64, clock, t, 0, 0, 0, 0); if (r < 0) return r; view(); for (const [k, u] of TX) dv.setInt32(p + u, dv.getInt32(t + k, true), true); return r; }
   // Messages on sockets: with a 64-bit long the msghdr and every control message header have 4 bytes of padding more, and the time options keep their old numbers.
   const SOPT = L === 8 ? { 20: 66, 21: 67, 29: 63, 35: 64, 37: 65 } : {}, SBACK = { 63: 29, 64: 35, 65: 37 }, al = (n) => (n + 3) & ~3, CMAX = 1024;
   const MH = LP ? { iov: 16, iovlen: 24, ctl: 32, len: 40, flags: 48, al: (n) => (n + 7) & ~7 } : { iov: 8, iovlen: 12, ctl: 20, len: 24, flags: 32, al };
@@ -259,13 +259,17 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     if (cmd !== 2) return cmd === 11 || cmd === 12 ? 0 : cmd === 3 || cmd === 14 ? 0 : EINVAL;
     return shmOpen(id, (fd, n) => { const w = (o, v) => dv.setUint32(p + o, v, true), [seg, at, cp, na, full] = L === 4 ? [36, 40, 64, 72, 88] : [48, 56, 80, 88, 112]; u8.fill(0, p, p + full);
       w(0, u32[n + 1]); w(4, u32[n + 9]); w(8, u32[n + 10]); w(12, u32[n + 9]); w(16, u32[n + 10]); w(20, u32[n + 8]); w(seg, u32[n]); w(at, u32[n + 5]); w(at + 8, u32[n + 6]); w(at + 16, u32[n + 7]); w(cp, u32[n + 3]); w(cp + 4, u32[n + 4]); w(na, u32[n + 2]); return 0; }); }
+  // walios's libc calls SIG_IGN -2, because a function pointer is a number in a table and 1 is a real one. For Linux SIG_IGN is 1, so function 1 gets
+  // another number there; the call of a handler turns it back (handlerOf, used by patch-host.mjs).
+  const FIRST = 0x7fffff01, toLinux = (h) => (h === 0xfffffffe ? 1 : h === 1 ? FIRST : h), fromLinux = (h) => (h === 1 ? 0xfffffffe : h === FIRST ? 1 : h), handlerOf = (h) => (h >>> 0 === FIRST ? 1 : h >>> 0);
   function sigaction(sig, act, old) {
     const t = S(), o = t + 64; view();
-    if (act) { act >>>= 0; const fl = dv.getUint32(act + SA[0], true);
-      dv.setUint32(t, dv.getUint32(act, true), true); dv.setUint32(t + 4, fl, true); dv.setUint32(t + 8, 0, true);
+    if (act) { act >>>= 0; let fl = dv.getUint32(act + SA[0], true); if (sig === 33) fl &= ~0x10000000;   // the cancel signal must end a waiting call, see handler()
+     
+      dv.setUint32(t, toLinux(dv.getUint32(act, true)), true); dv.setUint32(t + 4, fl, true); dv.setUint32(t + 8, 0, true);
       dv.setUint32(t + 12, dv.getUint32(act + SA[1], true), true); dv.setUint32(t + 16, dv.getUint32(act + SA[1] + 4, true), true); }
     const r = K(NR.rt_sigaction, sig, act ? t : 0, old ? o : 0, 8, 0, 0); if (r < 0) return r;
-    if (old) { old >>>= 0; view(); if (LP) u8.fill(0, old, old + 32); dv.setUint32(old, dv.getUint32(o, true), true); dv.setUint32(old + SA[0], dv.getUint32(o + 4, true), true);
+    if (old) { old >>>= 0; view(); if (LP) u8.fill(0, old, old + 32); dv.setUint32(old, fromLinux(dv.getUint32(o, true)), true); dv.setUint32(old + SA[0], dv.getUint32(o + 4, true), true);
       if (!LP) dv.setBigInt64(old + 8, 0n, true); dv.setUint32(old + SA[1], dv.getUint32(o + 12, true), true); dv.setUint32(old + SA[1] + 4, dv.getUint32(o + 16, true), true); }
     return r;
   }
@@ -313,7 +317,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     timerfd_settime: (a, b, c, d) => K(NR.timerfd_settime64, a, b, c, d, 0, 0), timerfd_gettime: (a, b) => K(NR.timerfd_gettime64, a, b, 0, 0, 0, 0),
     getrlimit: (r, p) => { if (L === 8) return K(NR.prlimit64, 0, r, 0, p, 0, 0); const t = S(), x = K(NR.prlimit64, 0, r, 0, t, 0, 0); if (x < 0) return x; view(); for (const i of [0, 1]) dv.setUint32((p >>> 0) + 4 * i, dv.getUint32(t + 8 * i + 4, true) ? 0xffffffff : dv.getUint32(t + 8 * i, true), true); return 0; },
     setrlimit: (r, p) => { if (L === 8) return K(NR.prlimit64, 0, r, p, 0, 0, 0); const t = S(); view(); for (const i of [0, 1]) { const v = dv.getUint32((p >>> 0) + 4 * i, true); dv.setUint32(t + 8 * i, v, true); dv.setUint32(t + 8 * i + 4, v === 0xffffffff ? v : 0, true); } return K(NR.prlimit64, 0, r, t, 0, 0, 0); },
-    exit_group: (c) => { if (nshared()) sync(true); return K(NR.exit_group, c, 0, 0, 0, 0, 0); },
+    exit_group: (c) => { if (nshared()) { sync(true); if (!win) for (let m = 0; m < MMAX; m++) { const e = ment(m); if (u32[e + 1] && u32[e + 7]) shmdt(u32[e]); } } return K(NR.exit_group, c, 0, 0, 0, 0, 0); },
     exit: (c) => { if (nshared()) sync(true); if (threadPage && !win) { const p = scratch; scratch = 0; threadPage = false; release(p, PAGE); } return K(NR.exit, c, 0, 0, 0, 0, 0); },
     wait4: (p, s, o, u) => { const t = u ? S() : 0, r = K(NR.wait4, p, s, o, t, 0, 0); if (r > 0 && u) widen(t, u >>> 0, 18); return r; },
     getrusage: (w, u) => { const t = S(), r = K(NR.getrusage, w, t, 0, 0, 0, 0); if (r >= 0) widen(t, u >>> 0, 18); return r; },
@@ -324,8 +328,9 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     rt_sigtimedwait: (m, i, t) => { const k = S() + 128, r = K(NR.rt_sigtimedwait64, m, i ? k : 0, t, 8, 0, 0); if (r > 0 && i) putSiginfo(k, i >>> 0); return r; },
     rt_sigqueueinfo: (p, s, i) => { const k = S(); getSiginfo(i >>> 0, k); return K(NR.rt_sigqueueinfo, p, s, k, 0, 0, 0); }, rt_tgsigqueueinfo: (g, p, s, i) => { const k = S(); getSiginfo(i >>> 0, k); return K(NR.rt_tgsigqueueinfo, g, p, s, k, 0, 0); },
     // The mask is remembered, for a handler that leaves with siglongjmp (handler() below).
-    rt_sigprocmask: (how, set, old, n) => { let a = null; if (set) { view(); set >>>= 0; a = [dv.getUint32(set, true), dv.getUint32(set + 4, true)]; } const o = old ? old >>> 0 : S() + 600, r = K(NR.rt_sigprocmask, how, set || 0, o, n, 0, 0); if (r < 0) return r; view();
-      mask = [0, 1].map((i) => { const b = dv.getUint32(o + 4 * i, true); return !a ? b : how === 0 ? b | a[i] : how === 1 ? b & ~a[i] : a[i]; }); return r; },
+    rt_sigprocmask: (how, set, old, n) => { let a = null; if (set) { view(); set >>>= 0; a = [dv.getUint32(set, true), dv.getUint32(set + 4, true)]; } const now = (was) => [0, 1].map((i) => (how === 0 ? was[i] | a[i] : how === 1 ? was[i] & ~a[i] : a[i]));
+      if (win) return K(NR.rt_sigprocmask, how, set || 0, old || 0, n, 0, 0); const before = mask; if (a && (mask || how === 2)) mask = now(mask || a);   // before the call: a signal that it lets in runs its handler inside it
+      const o = old ? old >>> 0 : S() + 600, r = K(NR.rt_sigprocmask, how, set || 0, o, n, 0, 0); if (r < 0) { mask = before; return r; } if (!mask) { view(); const was = [dv.getUint32(o, true), dv.getUint32(o + 4, true)]; mask = a ? now(was) : was; } return r; },
     // Handlers run on the normal stack here: nothing in wasm overflows into a guard page. The answer is remembered, as programs check it.
     sigaltstack: (n, o) => { view(); const was = alt; if (n) { n >>>= 0; const f = dv.getInt32(n + AS[1], true), z = dv.getUint32(n + AS[2], true); if (f & ~0x80000002) return EINVAL; if (!(f & 2) && z < 2048) return ENOMEM; alt = f & 2 ? [0, 2, 0] : [dv.getUint32(n, true), 0, z]; } if (o) for (let i = 0; i < 3; i++) dv.setUint32((o >>> 0) + AS[i], was[i], true); return 0; },
     signalfd: (fd, m, n) => K(NR.signalfd4, fd, m, n, 0, 0, 0), memfd_create: (n, f) => { const r = K(NR.memfd_create, n, f, 0, 0, 0, 0); return r === ENOSYS ? unnamed(f & 1 ? 0x80000 : 0) : r; },
@@ -375,8 +380,8 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     const r = words(); if (Atomics.load(r, 0) === 1) return r[9];
     win = null; if (saved) { view(); u8.set(saved[1], saved[0]); saved = null; } return CHILD_DONE;
   }
-  function vforkBegin() {
-    if (win) return -11; S(); if (nshared()) { sync(true); backAnon(); } if (!vpage) { vpage = alloc(2 * PAGE); if (vpage < 0) { vpage = 0; return ENOMEM; } }
+  let outer = 0; function vforkBegin() {
+    if (win || outer) return -11; S(); if (nshared()) { sync(true); backAnon(); } if (!vpage) { vpage = alloc(2 * PAGE); if (vpage < 0) { vpage = 0; return ENOMEM; } }
     words().fill(0); words()[10] = ctl; const sp = inst.exports.__stack_pointer?.value >>> 0;
     if (stackTop && sp < stackTop && stackTop - sp < 1 << 24) { view(); saved = [sp, u8.slice(sp, stackTop)]; }   // the parent gets its own stack back, as after a real fork
     const pid = K1(NR.clone, VFORK_ENTRY, vpage, 0x100 | 17 /* CLONE_VM, SIGCHLD */, 0, 0, 0); if (pid < 0) { saved = null; return pid; }
@@ -453,6 +458,12 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     const at = h === -1 || h === LIBC_SELF ? [inst, ...dl].findIndex((x) => typeof x.exports[n] === 'function') - 1 : h, f = (at < 0 ? (h < 0 || h === LIBC_SELF ? inst : null) : dl[at])?.exports[n];
     const i = typeof f === 'function' ? addFn(f, at, n) : -1; dlCache.set(key, i); return i; }
 
+  // The file has no name of its own: it goes away with the program's first close, which is that of its own copy.
+  let envFd = -1; function envFile(p, n, end) { loadArgs(); if (!envBytes.length) return 0; const len = envBytes.length, q = alloc(len); if (q < 0) return 0; view();
+    for (let i = 0; i < len; i++) u8[q + i] = end && envBytes[i] === 10 ? 32 : envBytes[i] || end;
+    const fd = unnamed(0x80000 /* O_CLOEXEC */); if (fd < 0) { release(q, len); return 0; } K(NR.write, fd, q, len, 0, 0, 0); release(q, len); const name = enc.encode('/proc/self/fd/' + fd + '\0'); if (name.length > n) { K(NR.close, fd, 0, 0, 0, 0, 0); return 0; } view(); u8.set(name, p >>> 0); envFd = fd; return 1; }
+  sys.close = (fd) => { const r = K(NR.close, fd, 0, 0, 0, 0, 0); if (envFd >= 0) { K(NR.close, envFd, 0, 0, 0, 0, 0); envFd = -1; } return r; };
+
   let ffi = null; const ffiFn = (n) => (...a) => (ffi ||= waliFfiImports(() => new Proxy(inst.exports, { get: (t, k) => (k === 'memory' ? memory : k === '__at' ? (blk ? blk.base : 0) : t[k]) })))[n](...a);
   const local = {
     ...Object.fromEntries(['call', 'table_alloc', 'closure', 'closure_free'].map((n) => ['__wali_ffi_' + n, ffiFn('__wali_ffi_' + n)])),
@@ -461,14 +472,8 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     __cl_get_argc: () => (loadArgs(), argv.length), __cl_get_argv_len: (i) => (loadArgs(), (argv[i] || []).length),
     __cl_copy_argv: (p, i) => { loadArgs(); view(); const b = argv[i] || new Uint8Array(0); p >>>= 0; u8.set(b, p); u8[p + b.length] = 0; return b.length; },
     __get_init_env0: (p, n) => { loadArgs(); if (p && n >= envBytes.length) { view(); u8.set(envBytes, p >>> 0); } return envBytes.length; },
-    __get_init_envfile0: () => 0,
-    // Older binaries read their environment from a newline-separated file whose name goes in buf.
-    __get_init_envfile: (p, n) => { loadArgs(); if (!envBytes.length) return 0;
-      const name = enc.encode('/tmp/.wali-env-' + K(NR.getpid, 0, 0, 0, 0, 0, 0)); if (name.length + 1 > n) return 0;
-      const q = growBy(Math.ceil((envBytes.length + 1) / PAGE)); view(); p >>>= 0; u8.set(name, p); u8[p + name.length] = 0;
-      for (let i = 0; i < envBytes.length; i++) u8[q + i] = envBytes[i] === 10 ? 32 : envBytes[i] || 10;
-      const fd = K(NR.openat, AT_FDCWD, p, 0x241, 0o600, 0, 0); if (fd < 0) return 0;
-      K(NR.write, fd, q, envBytes.length, 0, 0, 0); K(NR.close, fd, 0, 0, 0, 0, 0); return 1; },
+    // Most programs read their environment from a file whose name goes in buf: entries end with a 0, or with a newline in older ones.
+    __get_init_envfile0: (p, n) => envFile(p, n, 0), __get_init_envfile: (p, n) => envFile(p, n, 10),
     // pthread_create: a Linux thread (CLONE_VM | FS | FILES | SIGHAND | THREAD | SYSVSEM) in a new worker.
     __wasm_thread_spawn: (entry, arg) => { S(); view(); const c = (ctl >> 2) + 960; let i = 0; while (Atomics.compareExchange(i32, c + i, 0, arg) !== 0) i = (i + 1) & 63; const r = K(NR.clone, THREAD_ENTRY, (c + i) * 4, 0x50f00, 0, 0, 0); if (r < 0) { view(); i32[c + i] = 0; } return r; }, SYS_posix_spawn: (...a) => spawn(...a.map(Number)),
     __proc_exit: (c) => { sys.exit_group(c); },
@@ -479,7 +484,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   const wasiClose = wasiFn('fd_close');   // in the shared memory a WASI program grows its memory and answers loop checks with it, as the others do with SYS_brk (to-block.js)
   // SYS_* return i64 and the rest i32; the module's own types decide (sigs from wasm_binary.js)
   function imports(sigs) {
-    const out = {};
+    const out = {}, threads = listImports(module).some((i) => i.name === '__wasm_thread_spawn');
     for (const i of listImports(module)) {
       if (i.kind !== 'function') continue;
       const bag = out[i.module] || (out[i.module] = {}), big = /->i64$/.test(sigs.get(i.module + '\0' + i.name) || '');
@@ -490,6 +495,8 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
         f = NONE.has(n) ? () => ENOSYS : sys[n] || (nr !== undefined ? (a, b, c, d, e, g) => K(nr, Number(a) | 0, Number(b) | 0, Number(c) | 0, Number(d) | 0, Number(e) | 0, Number(g) | 0)
           : (stats.unknown.add('wali.SYS_' + n), () => { const k = 'SYS_' + n; if (!stats.missing.has(k)) console.error('[adapter] not translated: ' + k); stats.missing.set(k, 1); return ENOSYS; })); }
       else stats.unknown.add(i.module + '.' + i.name), f = () => { const k = i.module + '.' + i.name; if (!stats.missing.has(k)) console.error('[adapter] no import: ' + k); stats.missing.set(k, 1); return -1; };
+      if (threads && CANCEL.has(i.name)) { const g = f, wait = i.name === 'SYS_futex', stop = (op) => { if (wait && (Number(op) & 127) % 9) return false; if (!wait) cancelled = 2; return true; };
+        f = (a, b, c, d, e, h) => { if (cancelled === 1 && stop(b)) return EINTR; const r = g(a, b, c, d, e, h); return cancelled === 1 && stop(b) ? EINTR : r; }; }
       if (i.module === 'wali' && (STRONG.has(i.name) || WEAK.has(i.name))) { const g = f, strong = STRONG.has(i.name); f = (a, b, c, d, e, h) => { if (!nshared()) return g(a, b, c, d, e, h); sync(strong); const r = g(a, b, c, d, e, h); sync(strong); return r; }; }
       bag[i.name] = big ? (...a) => BigInt(f(...a)) : f;
     }
@@ -518,14 +525,21 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   function threadChild(arg) { stackTop = 0; if (blk) blk.acquire(); ready = true; view(); ctl = (arg & ~(PAGE - 1)) + CTL; const a = Atomics.exchange(i32, arg >> 2, 0); inst.exports.__wasm_thread_start_libc(K(NR.gettid, 0, 0, 0, 0, 0, 0), a); sys.exit(0); }
   // A handler with three arguments (SA_SIGINFO) gets the siginfo in its program's layout, and an empty ucontext.
   function callHandler(f, sig, copySiginfo) { if (!blk) return handler(f, sig, copySiginfo); blk.acquire(); try { return handler(f, sig, copySiginfo); } finally { blk.release(); } }
+  let cancelled = 0; const EINTR = -4; const CANCEL = new Set('read write readv writev pread64 pwrite64 preadv pwritev open openat recvfrom sendto recvmsg sendmsg accept accept4 connect poll ppoll select pselect6 epoll_wait epoll_pwait nanosleep clock_nanosleep wait4 waitid fsync fdatasync pause rt_sigsuspend rt_sigtimedwait futex'.split(' ').map((n) => 'SYS_' + n));
   function handler(f, sig, copySiginfo) {
+    // The signal is the parent's: while a child branch runs here, its handler must not make its calls through the child.
+    const w0 = win; if (win) { win = null; outer++; }
     const s0 = scratch, t0 = top, was = mask; let extra = 0; if (scratch) { if (top < 32768) top += 16384; else { scratch = extra = alloc(PAGE); top = 0; } }
-    try { if (f.length < 2) return f(sig); const k = S() + 12288, p = k + 128; view(); u8.fill(0, k, k + 2048); dv.setInt32(k, sig, true); if (copySiginfo) copySiginfo(k); putSiginfo(k, p); f(sig, p, p + 128); }
+    try { if (f.length < 2) return f(sig); const k = S() + 12288, p = k + 128; view(); u8.fill(0, k, k + 2048); dv.setInt32(k, sig, true); if (copySiginfo) copySiginfo(k); putSiginfo(k, p); 
+      // Cancelling a thread: musl's handler finds out from the interrupted address whether the thread may end there, which wasm does not have, and
+      // otherwise sends the signal again. Here the next call that may be cancelled answers EINTR, and then the libc ends the thread.
+      if (sig === 33) { if (cancelled) return; const m = p + 128 + (L === 4 ? 148 : 280); f(sig, p, p + 128); view(); if (dv.getUint32(m + 4, true) & 1) cancelled = 1; return; }
+      f(sig, p, p + 128); }
     catch (x) { // siglongjmp: walios's libc does not put the mask back, its kernel does
       if (x instanceof WebAssembly.Exception && !win) { const q = S() + 600; view(); const m = was || [sig < 33 ? 2 ** (sig - 1) : 0, sig < 33 ? 0 : 2 ** (sig - 33)]; dv.setUint32(q, m[0], true); dv.setUint32(q + 4, m[1], true); K1(NR.rt_sigprocmask, was ? 2 : 1, q, 0, 8, 0, 0); mask = was; } throw x; }
-    finally { if (extra) release(extra, PAGE); scratch = s0 || scratch; top = t0; }
+    finally { if (w0) { win = w0; outer--; } if (extra) release(extra, PAGE); scratch = s0 || scratch; top = t0; }
   }
-  return { imports, addRoom: (p, n) => { spare = n ? [p, n] : null; }, attach: (i) => { inst = i; stackTop = i.exports.__stack_pointer?.value >>> 0; if (blk) { const t = i.exports.__indirect_function_table; if (t) { const n = t.length; try { t.grow(1); t.set(n, i.exports.__blk_tick); blk.slot = n; } catch { /* a fixed table: this program cannot load modules */ } } blk.inst = i; blk.sync(); } if (dlFrom) relink(dlFrom); }, dlState, run, forkChild, vforkChild, threadChild, callHandler };
+  return { imports, addRoom: (p, n) => { spare = n ? [p, n] : null; }, attach: (i) => { inst = i; stackTop = i.exports.__stack_pointer?.value >>> 0; if (blk) { const t = i.exports.__indirect_function_table; if (t) { const n = t.length; try { t.grow(1); t.set(n, i.exports.__blk_tick); blk.slot = n; } catch { /* a fixed table: this program cannot load modules */ } } blk.inst = i; blk.sync(); } if (LP && !full) { if (!spare) { const r = growBy(17); if (r > 0) spare = [r, 17 * PAGE]; } S(); full = true; } if (dlFrom) relink(dlFrom); }, dlState, run, forkChild, vforkChild, threadChild, callHandler, handlerOf };
 }
 
 // A program that defines its memory (python.wasm) -> the same program importing it as env.memory,

@@ -27,11 +27,11 @@ export function packages(list) { const idx = JSON.parse(fs.readFileSync(WALIOS +
 function tree(entries) { const m = new Map(); const dir = (p) => { const u = p.split('/').slice(0, -1); for (let i = 1; i <= u.length; i++) { const d = u.slice(0, i).join('/'); if (!m.has(d)) m.set(d, { path: d, dir: true }); } };
   for (const e of entries) { dir(e.path); if (e.dir && m.has(e.path)) continue; m.delete(e.path); m.set(e.path, e); } return [...m.values()]; }
 export function rootfs(script, extra = []) {
-  const bb = fs.readFileSync(new URL(process.env.BLOCKS ? 'bin/busybox.blk.wasm' : 'bin/busybox.wasm', root)), links = fs.readFileSync(WALIOS + '/kernel/busybox.links', 'utf8').split(/\s+/).filter(Boolean);
+  const bb = convert(fs.readFileSync(new URL('bin/busybox.wasm', root))), links = fs.readFileSync(WALIOS + '/kernel/busybox.links', 'utf8').split(/\s+/).filter(Boolean);
   const e = ['bin', 'sbin', 'usr', 'usr/bin', 'usr/sbin', 'proc', 'sys', 'tmp', 'dev', 'root', 'etc', 'usr/lib'].map((p) => ({ path: p, dir: true }));
   e.push({ path: 'dev/console', node: [5, 1] }, { path: 'dev/null', node: [1, 3] }, { path: 'bin/busybox', data: bb });
   const seen = new Set(['/bin/busybox']); for (const l of [...links, '/bin/sh', '/bin/ash']) if (!seen.has(l)) { seen.add(l); e.push({ path: l.slice(1), link: '/bin/busybox' }); }
-  e.push({ path: 'init', data: '#!/bin/sh\nexport PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root\nmount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev 2>/dev/null; mkdir -p /dev/pts /dev/shm; mount -t devpts pts /dev/pts 2>/dev/null\n' + script + '\necho __DONE__\npoweroff -f\n' });
+  e.push({ path: 'init', data: '#!/bin/sh\nexport PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root\nmount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev 2>/dev/null; mkdir -p /dev/pts /dev/shm; mount -t devpts pts /dev/pts 2>/dev/null; ln -sf /proc/self/fd /dev/fd; ln -sf fd/0 /dev/stdin; ln -sf fd/1 /dev/stdout; ln -sf fd/2 /dev/stderr\n' + script + '\necho __DONE__\npoweroff -f\n' });
   const more = [...packages((process.env.APPS || '').split(',').filter(Boolean)), ...(process.env.FILES || '').split(',').filter(Boolean).flatMap((s) => { const i = s.lastIndexOf('='), h = s.slice(0, i), g = s.slice(i + 1).replace(/^\//, ''); return /\.tar\.gz$/.test(h) ? untarAll(h, g) : [{ path: g, data: fs.readFileSync(h) }]; })]
     .map((x) => (x.data && typeof x.data !== 'string' ? { ...x, data: convert(x.data) } : x));
   return cpio(tree([...e, ...extra, ...more]));
