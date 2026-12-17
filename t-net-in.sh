@@ -11,4 +11,4 @@ class H(socketserver.BaseRequestHandler):
 socketserver.ThreadingTCPServer.request_queue_size = 100
 socketserver.ThreadingTCPServer(('', 8003), H).serve_forever()
 E
-nc -l -p 8099; echo "page is done"
+nc -l -p 8099 </dev/null; echo "page is done"
