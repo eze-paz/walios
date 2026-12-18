@@ -2,7 +2,7 @@
 
 **Works in Chromium, Firefox and WebKit (Mac mini): one Linux boots once per tab, every conversation is a session of it with its own
 `/root`, `/tmp` and processes, and a terminated conversation's processes end while the others keep running. 24 of 24 checks in each
-browser (`t-core.mjs`), driven with the messages a walios host sends.** Linux boots in 268 to 512 ms; a command in a conversation
+browser, twice (`t-core.mjs`), driven with the messages a walios host sends.** Linux boots in 268 to 608 ms; a command in a conversation
 that already ran one takes 4 to 9 ms.
 
 ## How a host gets one Linux per tab
@@ -83,18 +83,18 @@ dropped; `listening` -> no ports; `tcp-open` -> `refused` + `tcp-closed`; `fbuf-
 pg-packages' interface (`startPkg`, device, `initLines`, `run`, `addPkg`, `mountTar`, `hostcallReply`) fits these points; asked of them:
 a host call must say which conversation it came from (each conversation's `/dev/hostcall` can link to `/.walios/hostcall/<sid>`).
 
-## Numbers (Mac mini, `node -r ./pw-159.cjs t-core.mjs`, one run each, not alone on the Mac)
+## Numbers (Mac mini, `node -r ./pw-159.cjs t-core.mjs`, not alone on the Mac; range of two rounds: before and after merging `penguin` 2d2df73, both in this worktree's own Mac folder)
 
 | | Chromium | Firefox | WebKit |
 |---|---:|---:|---:|
-| Linux boot: machine start to pengd ready | 275 to 287 ms | 512 ms | 268 ms |
-| first command of the tab (`echo`, includes the boot), run message to `exit` | 335 to 349 ms | 598 ms | 354 ms |
-| next command, same conversation (`true`) | 5 ms | 4 ms | 9 ms |
-| first command of a new conversation, Linux up | 25 to 29 ms | 64 ms | 58 ms |
-| its next command | 4 ms | 4 ms | 7 ms |
-| four new conversations, first command each, at once | 101 to 112 ms | 403 ms | 104 ms |
-| shared memory used, 1 conversation | 55.6 to 64.3 MB | 46.1 MB | 54.8 MB |
-| shared memory used, 5 conversations | 155.8 to 181.8 MB | 130.4 MB | 154.5 MB |
+| Linux boot: machine start to pengd ready | 275 to 321 ms | 512 to 608 ms | 268 to 324 ms |
+| first command of the tab (`echo`, includes the boot), run message to `exit` | 335 to 369 ms | 598 to 726 ms | 354 to 426 ms |
+| next command, same conversation (`true`) | 5 ms | 4 to 6 ms | 7 to 9 ms |
+| first command of a new conversation, Linux up | 25 to 29 ms | 64 to 67 ms | 32 to 58 ms |
+| its next command | 4 ms | 4 ms | 5 to 7 ms |
+| four new conversations, first command each, at once | 101 to 130 ms | 403 to 429 ms | 101 to 104 ms |
+| shared memory used, 1 conversation | 54.8 to 64.3 MB | 46.1 to 46.9 MB | 46.1 to 54.8 MB |
+| shared memory used, 5 conversations | 155.8 to 181.8 MB | 130.4 MB | 154.5 to 170.3 MB |
 
 "Shared memory used": pages of the 4 GB shared memory touched so far (the pool's `touched`); it never goes down (a terminated
 conversation's blocks are reused, not given back). It leaves out each process worker's own JavaScript memory; the browser's total was not
