@@ -1,6 +1,6 @@
 # The kernel options penguin.config turns on, with walios's own programs (in penguin/):
 #   node fetch-bin.mjs pkg:inotify-tools perl.wasm perllib.tar.gz
-#   APPS=inotify-tools FILES=bin/perl.wasm=/usr/bin/perl,bin/perllib.tar.gz=/usr/lib/perl5 node run-node.mjs "$(cat kernel-build/t-kernel.sh)" 2 60
+#   APPS=inotify-tools FILES=bin/perl.wasm=usr/bin/perl,bin/perllib.tar.gz=usr/lib/perl5 node run-node.mjs "$(cat kernel-build/t-kernel.sh)" 2 60
 # On low.land's kernel inotify and System V answer ENOSYS ("Function not implemented").
 t() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] want [$3]"; fi; }
 grep -q -- -penguin /proc/version && echo "kernel $(cut -d' ' -f3 /proc/version)" || echo "kernel $(cut -d' ' -f3 /proc/version) (not Penguin's build)"
