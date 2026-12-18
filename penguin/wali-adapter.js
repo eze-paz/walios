@@ -131,6 +131,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
       while (got < len) { const r = K(NR.pread64, fd, p + got, len - got, at >>> 0, Math.floor(at / 4294967296), 0);
         if (r < 0) { release(p, len); return r === -29 ? -19 : r; } if (!r) break; got += r; at += r; } }
     if (shared) { const r = track(p, len, anon ? -1 : fd, off, prot & 2 ? 1 : 0); if (r < 0) { release(p, len); return r; } }
+    if (shared && !anon && blk?.pool) display(fd, p, len);
     return p;
   }
   function munmap(p, len) { p >>>= 0; len >>>= 0; if (p % PG || !len) return EINVAL; S(); if (p < scratch && !threadPage) return 0; const n = Math.min(up(len), size() - p); if (n <= 0) return 0; if (nshared()) dropShared(p, n); release(p, n); return 0; }
@@ -295,7 +296,33 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     for (let i = 0; i < r; i++) { dv.setUint32(ev + 12 * i, dv.getUint32(t + 16 * i, true), true); for (let k = 0; k < 8; k++) u8[ev + 12 * i + 4 + k] = u8[t + 16 * i + 8 + k]; } return r; }
 
   const AS = LP ? [0, 8, 16] : [0, 4, 8], SA = LP ? [8, 24] : [4, 16];   // stack_t; sigaction: flags, mask
+  // ---- the X display, as walios has it (x11-session.js, x11-fbuf.js)
+  // (Bytes are copied with slice() before decoding: TextDecoder takes no view of shared memory.)
+  // Xvfb's framebuffer (-fbdir /tmp): its shared mapping of /tmp/Xvfb_screen0 is marked in the pool, so the page reads the pixels where Xvfb draws them.
+  function display(fd, p, len) { const t = S() + 1024, q = enc.encode('/proc/self/fd/' + fd + '\0'); view(); u8.set(q, t); const n = K1(NR.readlinkat, AT_FDCWD, t, t + 64, 200, 0, 0); if (n <= 0) return; view();
+    if (!/^\/tmp\/Xvfb_screen\d+$/.test(dec.decode(u8.slice(t + 64, t + 64 + n)))) return; const c = blk.pool.c, o = blk.pool.f(blk.id, 11); c[o + 1] = len; Atomics.store(c, o, p); }
+  // A server started on its first client, as walios's kernel does it ("autostart"). $PENGUIN_AUTOSTART lists the addresses: "need=addr,addr;..." with addr a port
+  // on 127.0.0.1 or a Unix socket's path ('@' for an abstract one). A connect() to one of them that finds nobody while `need` is installed asks the starter in
+  // Linux (it reads the fifo /run/autostart) and tries again every 100 ms for up to 30 s. Anything else, or no starter: the error at once.
+  function connect(fd, a, n) {
+    const r = K(NR.connect, fd, a, n, 0, 0, 0); if (r !== -111 && r !== -2) return r; a >>>= 0; view();
+    const fam = dv.getUint16(a, true); let key = null;
+    if (fam === 1 && n > 2) { const b = u8.slice(a + 2, a + n); key = b[0] === 0 ? '@' + dec.decode(b.subarray(1)).replace(/\0+$/, '') : dec.decode(b.subarray(0, b.indexOf(0) < 0 ? b.length : b.indexOf(0))); }
+    else if (fam === 2 && u8[a + 4] === 127) key = String((u8[a + 2] << 8) | u8[a + 3]);
+    if (!key) return r; loadArgs(); const env = dec.decode(envBytes).split('\0').find((e) => e.startsWith('PENGUIN_AUTOSTART=')); if (!env) return r;
+    const entry = env.slice(18).split(';').map((x) => x.split('=')).find(([, l]) => (l || '').split(',').includes(key)); if (!entry) return r;
+    const t = S() + 1024, put = (x) => { const b = enc.encode(x + '\0'); view(); u8.set(b, t); return t; };
+    if (entry[0] && !['/usr/bin/', '/bin/', '/usr/local/bin/'].some((d) => K(NR.faccessat, AT_FDCWD, put(d + entry[0]), 1, 0, 0, 0) === 0)) return r;
+    const f = K(NR.openat, AT_FDCWD, put('/run/autostart'), 0x80801 /* O_WRONLY | O_NONBLOCK | O_CLOEXEC */, 0, 0, 0); if (f < 0) return r;
+    const line = enc.encode(key + '\n'); view(); u8.set(line, t); K(NR.write, f, t, line.length, 0, 0, 0); K(NR.close, f, 0, 0, 0, 0, 0);
+    // An abstract socket the server may not offer (this Xvfb listens on the file only): once the entry's file is there, the client goes on to it.
+    const file = key[0] === '@' && entry[1].split(',').includes(key.slice(1)) ? key.slice(1) : '';
+    for (let i = 0; i < 300; i++) { view(); dv.setBigInt64(t, 0n, true); dv.setBigInt64(t + 8, 100000000n, true); if (K(NR.clock_nanosleep64, 1, 0, t, 0, 0, 0) === -4) return -4;
+      const again = K(NR.connect, fd, a, n, 0, 0, 0); if (again !== r) return again; if (file && K(NR.faccessat, AT_FDCWD, put(file), 0, 0, 0, 0) === 0) return r; }
+    return r;
+  }
   const D = AT_FDCWD, sys = {
+    connect,
     open: (p, f, m) => K(NR.openat, D, p, f | 0x8000, m, 0, 0), openat: (d, p, f, m) => K(NR.openat, d, p, f | 0x8000 /* O_LARGEFILE */, m, 0, 0), stat: (p, o) => stat(D, p, 0, o), lstat: (p, o) => stat(D, p, 0x100, o),
     fstat: (fd, o) => stat(fd, empty(), 0x1000, o), newfstatat: (d, p, o, f) => stat(d, p, f, o),
     access: (p, m) => K(NR.faccessat, D, p, m, 0, 0, 0), chmod: (p, m) => K(NR.fchmodat, D, p, m, 0, 0, 0),
