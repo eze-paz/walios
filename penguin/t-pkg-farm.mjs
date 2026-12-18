@@ -7,6 +7,7 @@
 //   EVERY=5 (every 5th package)  START=0  ONLY=a,b  SHARD=14 (cases per run)  CASE=40  BROWSER= as run-chrome.mjs   WALIOS_E2E=<e2e.json of walios's run>
 // Tar listings (mod and pkg cases need them) are read once from the mirrors and kept in bin/t/farm/names.json.
 // Results: bin/t/farm/penguin-<browser>.json; prints X of N for Penguin and walios's result on the same N.
+import './t-pkg-hook.mjs';   // copies this checkout's walios files to bin/t/walios (the page loads them from there)
 import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { spawn } from 'node:child_process';
 const E = process.env, DIR = 'bin/t/farm', BROWSER = E.BROWSER || 'chromium';
 fs.mkdirSync(DIR, { recursive: true });
@@ -15,6 +16,10 @@ const WE = JSON.parse(fs.readFileSync(E.WALIOS_E2E || path.join(DIR, 'e2e-futex-
 const EVERY = +(E.EVERY || 5), START = +(E.START || 0), SHARD = +(E.SHARD || 14), CASE = +(E.CASE || 40);
 let pkgs = Object.keys(WE).filter((k) => P[k] && P[k].file && ['exe', 'mod', 'pkg'].includes(P[k].kind) && WE[k].kind === P[k].kind).sort();
 pkgs = E.ONLY ? E.ONLY.split(',') : pkgs.filter((_, i) => i % EVERY === START);
+// walios's apk installs Alpine's x86-64 build for these (X86_FIRST in walios-backend.js: their wasm build fails walios's own e2e); that needs the
+// internet, which this test page has not: left out of both numbers (walios's e2e ran their wasm builds)
+const X86 = new Set(JSON.parse(/const X86_FIRST = new Set\((\[[^\]]*\])\)/.exec(fs.readFileSync('../kernel/walios-backend.js', 'utf8'))[1]));
+const x86 = pkgs.filter((k) => X86.has(k)); pkgs = pkgs.filter((k) => !X86.has(k));
 
 // ---- tar listings, from the first mirror that answers
 const NF = path.join(DIR, 'names.json'); const NAMES = fs.existsSync(NF) ? JSON.parse(fs.readFileSync(NF, 'utf8')) : {};
@@ -87,7 +92,8 @@ for (const c of cases) { if (res[c.pkg] && !E.AGAIN) continue; if (c.fail) res[c
 const retried = new Set(); let runs = 0; const t0 = Date.now();
 while (todo.length) {
   const batch = todo.splice(0, SHARD); runs++;
-  const script = batch.map((c, i) => `cat > /tmp/c${i}.sh <<'__CASE_END__'\n${c.cmd}\n__CASE_END__\necho "=== ${c.pkg}"; timeout ${CASE} sh /tmp/c${i}.sh </dev/null >/tmp/co 2>&1; x=$?; head -c 1500 /tmp/co; echo; echo "=== end $x"`).join('\n') + '\necho "=== shard done"';
+  // every case starts with walios's own apk (a package like apk-tools installs Alpine's apk over it): one boot is shared by a shard's cases
+  const script = 'A=$(command -v apk); cp "$A" /tmp/apk.w\n' + batch.map((c, i) => `for d in /bin /sbin /usr/bin /usr/sbin /usr/local/bin; do [ "$d/apk" = "$A" ] || rm -f $d/apk; done; cp /tmp/apk.w "$A"\ncat > /tmp/c${i}.sh <<'__CASE_END__'\n${c.cmd}\n__CASE_END__\necho "=== ${c.pkg}"; timeout ${CASE} sh /tmp/c${i}.sh </dev/null >/tmp/co 2>&1; x=$?; head -c 1500 /tmp/co; echo; echo "=== end $x"`).join('\n') + '\necho "=== shard done"';
   let out = ''; const t = Date.now();
   await new Promise((ok) => { const ch = spawn(process.execPath, ['-r', './pw-159.cjs', 'run-chrome.mjs', 'linux', script, '4'], { env: { ...E, HOOK: './t-pkg-hook.mjs', TMO: E.TMO || '110', OUT: '200000' } });
     ch.stdout.on('data', (d) => { out += d; }); ch.stderr.on('data', (d) => { out += d; }); ch.on('close', ok); });
@@ -108,4 +114,5 @@ const pen = (k) => (res[k] ? res[k].r[0] : 'none'), wal = (k) => ((WE[k] && WE[k
 console.log(`Penguin (${BROWSER}): ${pkgs.filter((k) => pen(k) === 'pass').length} of ${pkgs.length} pass ${JSON.stringify(tally(pen))}`);
 console.log(`walios (its farm e2e, Chromium): ${pkgs.filter((k) => wal(k) === 'pass').length} of ${pkgs.length} pass ${JSON.stringify(tally(wal))}`);
 for (const k of pkgs) if (pen(k) !== wal(k)) console.log(`  ${k} (${P[k].kind}): Penguin ${pen(k)}, walios ${wal(k)}  ${res[k] ? res[k].r[1] : ''}`.slice(0, 400));
+console.log(`left out (apk installs Alpine's x86-64 build, no internet here): ${x86.length}: ${x86.join(' ')}; walios's e2e on them: ${x86.filter((k) => wal(k) === 'pass').length} pass`);
 console.log(`${runs} runs, ${Math.round((Date.now() - t0) / 1000)} s`);

@@ -1,6 +1,7 @@
 // node t-pkg-walios.mjs [names]   walios's package features in Penguin, through walios's own walios-backend.js (t-pkg-hook.mjs):
 // stubs and lazy programs, apk add (the pkg host call) of a program, a module and a package, Python's import miss (the mount host call),
 // companion tars, an x86-64 program through blink, cc, node. BROWSER= as for run-chrome.mjs. Prints ok / WRONG per check.
+import './t-pkg-hook.mjs';   // copies this checkout's walios files to bin/t/walios (the page loads them from there)
 import fs from 'node:fs'; import { spawn } from 'node:child_process';
 // a static x86-64 Linux program: write(1, "hi\n", 3); exit(0)
 const code = [0xb8, 1, 0, 0, 0, 0xbf, 1, 0, 0, 0, 0x48, 0x8d, 0x35, 0x10, 0, 0, 0, 0xba, 3, 0, 0, 0, 0x0f, 0x05, 0xb8, 60, 0, 0, 0, 0x31, 0xff, 0x0f, 0x05, 0x68, 0x69, 0x0a];

@@ -2,7 +2,8 @@
 //   run/<name>        the program the manifest names: fetched, converted for the shared memory and its companion tars unpacked on the first lookup
 //   hostcall/<sid>    a channel: request lines in, reply lines out. /dev/hostcall links to hostcall/<sid>; <sid> is any name (the conversation;
 //                     '-' = none) and comes with each request. Every open gets its own channel (see below)
-//   ctl, tar/<n>      the guest helper's channel and the tars it unpacks
+//   ctl, ack, tar/<n> the guest helper's commands (it reads), its answers (it writes) and the tars it unpacks. Two files: one fd for both
+//                     shares one offset, and the helper's answer was written over the commands queued behind the one it ran
 //
 // Channels without direct I/O: FUSE's direct I/O needs the program's pages pinned, which this kernel cannot do (a wasm program's memory is
 // not the kernel's): every write ended in EFAULT. So a channel is an ordinary cached file that only grows: what the program writes, then the
@@ -22,7 +23,7 @@ export function pkgFs(api) {
   let ino = 2; const nodes = new Map(), byKey = new Map();
   const mk = (key, mode, more) => { let n = key && byKey.get(key); if (n) return n; n = { ino: ino++, key, mode, size: 0, ...more }; nodes.set(n.ino, n); if (key) byKey.set(key, n); return n; };
   const root = { ino: 1, key: '/', mode: DIR | 0o755, size: 0 }; nodes.set(1, root);
-  const run = mk('/run', DIR | 0o755), tars = mk('/tar', DIR | 0o755), hcDir = mk('/hostcall', DIR | 0o755), ctl = mk('/ctl', REG | 0o600, { ch: chan(true, '') });
+  const run = mk('/run', DIR | 0o755), tars = mk('/tar', DIR | 0o755), hcDir = mk('/hostcall', DIR | 0o755), ctl = mk('/ctl', REG | 0o600, { ch: chan(true, '') }), ack = mk('/ack', REG | 0o600, { ch: Object.assign(chan(true, ''), { sink: true }) });
   const handles = new Map(); let fh = 1;
 
   // A channel: its bytes (writes where they were written, replies appended), whether a reply came since the size was last told.
@@ -33,7 +34,7 @@ export function pkgFs(api) {
   const grow = (c, n) => { if (n > c.buf.length) { const b = new Uint8Array(Math.max(n, c.buf.length * 2)); b.set(c.buf.subarray(0, c.len)); c.buf = b; } };
 
   async function lookup(dir, name) {
-    if (dir === root) return { run, tar: tars, ctl, hostcall: hcDir }[name] || null;
+    if (dir === root) return { run, tar: tars, ctl, ack, hostcall: hcDir }[name] || null;
     if (dir === hcDir) return mk(null, REG | 0o666, { ch: chan(false, name === '-' ? '' : name), temp: true });
     if (dir === run) { const p = api.program(name); if (!p) return null; const bytes = await p; if (!bytes) return null;
       return mk('/run/' + name + '\0' + bytes.length + '\0' + (bytes.uid || ''), REG | 0o755, { bytes }); }
@@ -42,13 +43,13 @@ export function pkgFs(api) {
   }
   const size = (n) => (n.ch ? n.ch.len : n.bytes ? n.bytes.length : 0);
   function listing(n) {
-    if (n === root) return [['run', run], ['tar', tars], ['hostcall', hcDir], ['ctl', ctl]];
+    if (n === root) return [['run', run], ['tar', tars], ['hostcall', hcDir], ['ctl', ctl], ['ack', ack]];
     if (n === run) return api.names().map((x) => [x, null]);
     return [];
   }
   // the size of a channel; waits for a reply while the channel has a request without one (the helper's channel: always)
   async function chanSize(c) {
-    if (!c.out.length && c.opened && (c.ctl || c.pend > 0)) await new Promise((r) => { const t = setTimeout(r, WAIT); c.waits.push(() => { clearTimeout(t); r(); }); });
+    if (!c.out.length && c.opened && ((c.ctl && !c.sink) || c.pend > 0)) await new Promise((r) => { const t = setTimeout(r, WAIT); c.waits.push(() => { clearTimeout(t); r(); }); });
     c.flush(); return c.len;
   }
   function write(n, off, data) {
@@ -91,13 +92,13 @@ export function pkgFs(api) {
       case 42: for (let i = 0, c = u32(0); i < c; i++) forget(u32(8 + i * 16)); return -1;
       case 3: case 4: { const n = nodeOf(id), sz = n.ch ? await chanSize(n.ch) : size(n); o.u64(n.ch ? 0 : 1).u32(0).u32(0); attr(o, n, sz); return; }   // SETATTR (O_TRUNC of a channel) changes nothing
       case 14: { const n = nodeOf(id); if (n.mode & DIR) throw fail(EISDIR); const h = { n, id: fh++ }; handles.set(h.id, h);
-        if (n.ch) { if (!n.ch.opened++ && n.ch.ctl) api.ctl.opened(n.ch); } o.u64(h.id).u32(n.ch ? 0 : 2).u32(0); return; }   // KEEP_CACHE for programs and tars
+        if (n.ch) { if (!n.ch.opened++ && n.ch.ctl && !n.ch.sink) api.ctl.opened(n.ch); } o.u64(h.id).u32(n.ch ? 0 : 2).u32(0); return; }   // KEEP_CACHE for programs and tars
       case 15: { const h = handles.get(u64(0)), off = u64(8), want = u32(16); if (!h) throw fail(EINVAL); const n = h.n;
         const src = n.ch ? n.ch.buf.subarray(0, n.ch.len) : n.bytes || new Uint8Array(0); o.bytes(src.subarray(Math.min(off, src.length), Math.min(off + want, src.length))); return; }
       case 16: { const h = handles.get(u64(0)); if (!h) throw fail(EINVAL); const off = u64(8), sz = u32(16), data = new Uint8Array(sz); let k = 0, skip = 80;
         for (const s of inSegs) { if (skip >= s.length) { skip -= s.length; continue; } const p = s.subarray(skip, skip + sz - k); data.set(p, k); k += p.length; skip = 0; if (k >= sz) break; }
         o.u32(write(h.n, off, data)).u32(0); return; }
-      case 18: { const h = handles.get(u64(0)); if (h) { handles.delete(h.id); const c = h.n.ch; if (c && !--c.opened) { if (c.ctl) api.ctl.closed(c); for (const w of c.waits.splice(0)) w(); } } return; }
+      case 18: { const h = handles.get(u64(0)); if (h) { handles.delete(h.id); const c = h.n.ch; if (c && !--c.opened) { if (c.ctl && !c.sink) api.ctl.closed(c); for (const w of c.waits.splice(0)) w(); } } return; }
       case 25: case 29: case 20: case 38: return;
       case 17: o.u64(0).u64(0).u64(0).u64(0).u64(0).u32(4096).u32(255).u32(4096).u32(0).zero(24); return;
       case 28: { const n = nodeOf(id); if (!(n.mode & DIR)) throw fail(ENOTDIR); const from = u64(8), max = 16 + u32(16), l = [['.', n], ['..', root], ...listing(n)];

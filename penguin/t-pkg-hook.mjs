@@ -6,10 +6,15 @@
 import fs from 'node:fs'; import path from 'node:path'; import { rootfs } from './rootfs.mjs'; import { initLines } from './pkg-host.js';
 // remote.mjs passes on the settings it finds written like this: process.env.KIND process.env.PKGLOG process.env.PKGFILES
 const E = process.env;
+// walios's own files from THIS checkout (the Mac's walios copy is shared and may be older): copied to bin/t/walios/, which remote.mjs syncs;
+// a file not copied comes from the Mac's /walios/. PKGWALIOS=mac: the Mac's copy only.
+const MINE = E.PKGWALIOS !== 'mac', WDIR = 'bin/t/walios';
+if (MINE && fs.existsSync('../kernel/walios-backend.js')) for (const f of ['settings.json', 'package-index.json', 'kernel/walios-backend.js', 'kernel/walios-sitecustomize.py', 'kernel/cacert.pem', 'kernel/busybox.links',
+  ...fs.readdirSync('../kernel/bin').map((n) => 'kernel/bin/' + n)]) { const to = path.join(WDIR, f); fs.mkdirSync(path.dirname(to), { recursive: true }); const a = fs.readFileSync('../' + f); if (!fs.existsSync(to) || !a.equals(fs.readFileSync(to))) fs.writeFileSync(to, a); }
 const extra = (E.PKGFILES || '').split(',').filter(Boolean).map((p) => { const i = p.lastIndexOf('='); return { path: p.slice(i + 1).replace(/^\//, ''), data: fs.readFileSync(p.slice(0, i)) }; });
 export const init = (script) => rootfs(initLines + 'n=0; until [ -e /tmp/.pkgready ]; do usleep 50000; n=$((n+1)); [ $n = 200 ] && { echo "[hook] waiting 10 s:"; grep walios /proc/mounts; ls -la /.walios /dev/hostcall; ps; }; [ $n -gt 1200 ] && { echo "[hook] packages not ready"; break; }; done\n. /tmp/.pkgenv\ncd /root\n' + script, extra);
 export const page = `
-await import('/walios/kernel/walios-backend.js'); const B = globalThis.WALIOS_BACKEND, base = '/walios/kernel/';
+const W = ${JSON.stringify(MINE ? '/p/' + WDIR + '/' : '/walios/')}; await import(W + 'kernel/walios-backend.js'); const B = globalThis.WALIOS_BACKEND, base = W + 'kernel/';
 const { startPkg } = await import('/p/pkg-host.js');
 let ch = null; const early = [];
 const on = (m) => { if (!ch) return early.push(m); if (m.t === 'hostcall') ch.hostcall(m); else if (m.t === 'tar-mounted') ch.mounted(m); };
@@ -27,6 +32,8 @@ window.__pkg = pkg; window.__plugins = async () => [pkg.device];
 `;
 const types = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm' };
 export function serve(q, r, p, H) {
-  if (!p.startsWith('/p/')) return false; const f = path.resolve(p.slice(3)); if (!f.startsWith(path.resolve('.')) || !fs.existsSync(f)) { r.writeHead(404); r.end(); return true; }
+  if (!p.startsWith('/p/')) return false; const f = path.resolve(p.slice(3));
+  if (p.startsWith('/p/' + WDIR + '/') && !fs.existsSync(f)) { r.writeHead(302, { ...H, Location: '/walios/' + p.slice(WDIR.length + 4) + (q.url.includes('?') ? q.url.slice(q.url.indexOf('?')) : '') }); r.end(); return true; }   // the rest of walios: the Mac's copy
+  if (!f.startsWith(path.resolve('.')) || !fs.existsSync(f)) { r.writeHead(404); r.end(); return true; }
   r.writeHead(200, { ...H, 'Content-Type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r); return true;
 }

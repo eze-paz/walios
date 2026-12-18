@@ -3,10 +3,11 @@
 //   bootMachine({ plugins: [..., pkg.device] }); pkg.initLines go into /init; pkg.run(m) for every run message;
 //   'add-pkg' -> pkg.addPkg(m), 'mount-tar' -> pkg.mountTar(m), 'hostcall-reply' -> pkg.hostcallReply(m)
 
-// The guest helper: unpacks the tars the device hands it (x) and runs its small scripts (s). An empty read is the device's 2 s wait ending.
-const HELPER = `exec 3<>/.walios/ctl; echo "hello $$" >&3
+// The guest helper: unpacks the tars the device hands it (x) and runs its small scripts (s); commands come on ctl, answers go to ack.
+// An empty read is the device's 2 s wait ending.
+const HELPER = `exec 3</.walios/ctl 4>/.walios/ack; echo "hello $$" >&4
 while :; do IFS=' ' read -r op n d <&3 || continue
-  case $op in x) mkdir -p "$d" && tar -xf /.walios/tar/$n -C "$d"; echo "done $n $?" >&3;; s) sh /.walios/tar/$n; echo "done $n $?" >&3;; esac
+  case $op in x) mkdir -p "$d" && tar -xf /.walios/tar/$n -C "$d"; echo "done $n $?" >&4;; s) sh /.walios/tar/$n; echo "done $n $?" >&4;; esac
 done`;
 export const initLines = `mkdir -p /.walios && mount -t virtiofs walios /.walios && ln -sf /.walios/hostcall/- /dev/hostcall
 sh -c '${HELPER.replace(/'/g, "'\\''")}' </dev/null >/dev/null 2>/dev/console &

@@ -425,7 +425,8 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     else { const [h, real] = head(path);
       if (isStub(h)) np = RUN + base(real);
       else if (h && h.length > 2 && h[0] === 0x23 && h[1] === 0x21) { let nl = h.indexOf(10); if (nl < 0) nl = h.length; const line = dec.decode(h.subarray(2, nl)).trim(), sp = line.search(/\s/);
-        const interp = sp < 0 ? line : line.slice(0, sp), arg = sp < 0 ? '' : line.slice(sp + 1).trim(); const [ih, ireal] = interp.startsWith('/') ? head(interp) : [null, ''];
+        const interp = sp < 0 ? line : line.slice(0, sp), arg = sp < 0 ? '' : line.slice(sp + 1).trim(); let [ih, ireal] = interp.startsWith('/') ? head(interp) : [null, ''];
+        if (!ih && interp.startsWith('/')) [ih, ireal] = head('/bin/' + base(interp));   // #!/usr/bin/perl with perl only in the manifest: by its name, as walios does
         if (isStub(ih)) { np = RUN + base(ireal); args = [interp.split('/').pop(), ...(arg ? [arg] : []), path, ...list(argvP).slice(1).map(cstr)]; } }
       else if (h && h.length >= 20 && h[0] === 0x7f && h[1] === 0x45 && h[2] === 0x4c && h[3] === 0x46) {
         if (h[4] !== 2 || h[5] !== 1 || (h[18] | (h[19] << 8)) !== 62) { release(t, 8192); return null; }   // not x86-64: Linux says ENOEXEC
