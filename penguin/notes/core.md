@@ -45,6 +45,8 @@ tested once in Chromium (first command 340 ms, its own Linux).
   `/`), with its changes in `/run/pg/s/<id>/up` (RAM); one sleeping process holds it. Runs enter with `nsenter -t <holder> -m -r`.
 - This kernel has no PID namespaces (`unshare -p`: EINVAL) and no usable cgroups, so a conversation's processes are the processes in
   its mount namespace; pengd finds and signals them (`Q`, `A` frames). `killall`, `stopall`, `contall`, `stats` and `terminate()` use that.
+- The overlay is also mounted in the base namespace at `/run/pg/s/<id>/m` (without the conversation's own mounts), so a helper in the
+  base (packages) can write into one conversation's root.
 - The run message's first tar (walios's `rootfs.tar.gz`) goes into the base once; other tars, blobs and links go into the
   conversation, and a blob already written with the same bytes is not written again. walios's `#!busybox applet` marker files become
   links to busybox where nothing exists (the base has every applet link).
@@ -80,8 +82,14 @@ root (mount its `/root` here); `beforeRun(session, msg)`; `messages: { t: (sessi
 Stubs answer until the owners plug in: `opfs-sab`, `wisp-sab`, `add-pkg`, `autostart`, `host-read` kept; `fsop` -> `fsop-r` ENOSYS;
 `disk-sync` -> `disk-synced`; `vm-snapshot` -> empty (walios's stateless answer); `mount-tar` -> `tar-mounted` ok:false; `hostcall-reply`
 dropped; `listening` -> no ports; `tcp-open` -> `refused` + `tcp-closed`; `fbuf-open` -> `fbuf` ok:false; `dumpfile`, `readfile` -> not found.
-pg-packages' interface (`startPkg`, device, `initLines`, `run`, `addPkg`, `mountTar`, `hostcallReply`) fits these points; asked of them:
-a host call must say which conversation it came from (each conversation's `/dev/hostcall` can link to `/.walios/hostcall/<sid>`).
+pg-packages (branch pg-pkg, 4f1440d) is ready to plug in, not connected here yet: `startPkg({ post, base, remote })` (pass the host's
+`virtio/remote.js` module), `pkg.device` in `setup`, `pkg.initLines` in `initLines`, `pkg.run(m)` in `beforeRun`, `addPkg`, `mountTar`,
+`hostcallReply`; host calls come as `{t:'hostcall', id, frame, sid}` from `/.walios/hostcall/<name>` (a conversation's `/dev/hostcall`
+should link to `/.walios/hostcall/<sid>`); `loadTar(url, prefix, root)` and `writeFiles(files, mode, root)` take root =
+`/run/pg/s/<sid>/m`. Their `mount`/`mount-tar` unpack into the base: the lower layer changes under mounted overlays (new files show; a
+name a conversation already missed may stay missing).
+pg-files' first interface assumed one Linux per conversation (devices per bridge); asked for devices that serve every conversation and
+calls that name the conversation.
 
 ## Numbers (Mac mini, `node -r ./pw-159.cjs t-core.mjs`, not alone on the Mac; range of two rounds: before and after merging `penguin` 2d2df73, both in this worktree's own Mac folder)
 
