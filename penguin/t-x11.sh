@@ -4,7 +4,7 @@
 APPS=xorg-server,xkbcomp,xkeyboard-config,font-misc-misc,font-cursor-misc,font-dejavu,encodings,font-alias,twm,xeyes,xsetroot,xdpyinfo
 starter=$(node --input-type=module -e "const m = await import('./x11-session.js'); process.stdout.write(m.starterScript())")
 env=$(node --input-type=module -e "const m = await import('./x11-session.js'); process.stdout.write(m.autostartEnv())")
-for b in ${*:-chromium firefox webkit}; do for first in guest page; do
+for b in ${*:-chromium firefox webkit}; do for first in ${FIRSTS:-guest page}; do
   script="export PENGUIN_AUTOSTART='$env' FIRST=$first
 mkdir -p /etc; [ -s /etc/passwd ] || echo 'root:x:0:0:root:/root:/bin/sh' >/etc/passwd
 cat >/sbin/penguin-autostart <<'E_O_F'
