@@ -1,0 +1,49 @@
+// One Linux per browser tab, for a host that makes one walios kernel worker per conversation (classic script, importScripts-able).
+//   importScripts('.../penguin/kernel/tab.js');
+//   PenguinTab.kernel()   -> a Worker-like object (postMessage, onmessage, addEventListener, terminate) for one conversation;
+//                            every one shares the tab's single Linux (machine-worker.js), each in its own namespace.
+//   PenguinTab.patch()    -> from now on, `new Worker(url)` for a url ending in wali-worker.js gives PenguinTab.kernel() instead,
+//                            so a host that creates walios kernel workers by url needs no change at all (see notes/core.md for the risks).
+//   PenguinTab.boot()     -> start Linux now (else it starts with the first conversation).
+// PenguinTab.base: the url of this folder (default: next to walios's kernel folder, /walios/penguin/kernel/).
+(function (g) {
+  if (g.PenguinTab) return;
+  const RealWorker = g.Worker, live = new Set();
+  let mw = null, n = 0, asks = new Map();
+  const P = g.PenguinTab = { base: null, RealWorker };
+  function machineWorker() {
+    if (mw) return mw;
+    const base = P.base || new URL('/walios/penguin/kernel/', g.location.href).href;
+    mw = new RealWorker(new URL('machine-worker.js', base), { type: 'module' });
+    mw.onmessage = (e) => { const d = e.data || {}; if (d.t === 'machine-dead') for (const k of live) k._fail(d.why); else if ((d.t === 'mem' || d.t === 'ctl') && asks.has(d.id)) { asks.get(d.id)(d); asks.delete(d.id); } else if (d.t === 'machine-up') P.bootMs = d.ms; };
+    mw.onerror = (e) => { const why = 'the Linux worker failed: ' + ((e && e.message) || 'could not load'); mw = null; for (const k of [...live]) k._fail(why); };
+    return mw;
+  }
+  class Kernel extends EventTarget {
+    constructor() {
+      super(); this.sid = 'k' + (++n); this.onmessage = null; this.onerror = null; this.onmessageerror = null; this._over = false;
+      const ch = new MessageChannel(); this._port = ch.port1;
+      this._port.onmessage = (e) => {
+        const d = e.data; if (d && d.t === '__error') return this._fail(d.message);
+        const ev = new MessageEvent('message', { data: d }); this.dispatchEvent(ev); if (typeof this.onmessage === 'function') this.onmessage.call(this, ev);
+      };
+      live.add(this); machineWorker().postMessage({ t: 'open', sid: this.sid, port: ch.port2 }, [ch.port2]);
+    }
+    postMessage(m, transfer) { if (!this._over) this._port.postMessage(m, transfer || []); }
+    terminate() { if (this._over) return; this._over = true; live.delete(this); try { this._port.close(); } catch (_) {} try { mw && mw.postMessage({ t: 'end', sid: this.sid }); } catch (_) {} }
+    _fail(why) {
+      if (this._over) return;
+      const ev = new ErrorEvent('error', { message: String(why || 'the Linux machine stopped') }); this.dispatchEvent(ev); if (typeof this.onerror === 'function') this.onerror.call(this, ev);
+    }
+  }
+  P.kernel = () => new Kernel();
+  P.boot = () => machineWorker().postMessage({ t: 'boot' });
+  P.mem = () => new Promise((r) => { const id = ++n; asks.set(id, r); machineWorker().postMessage({ t: 'mem', id }); });
+  P.ctl = (argv, stdin) => new Promise((r) => { const id = ++n; asks.set(id, r); machineWorker().postMessage({ t: 'ctl', id, argv, stdin }); });   // tests, diagnosis
+  P.patch = (o) => {
+    const match = (o && o.match) || /\/wali-worker\.js(?:[?#]|$)/;
+    if (g.Worker && g.Worker.__penguin) return;
+    const W = function Worker(url, opts) { if (match.test(String(url))) return P.kernel(); return new RealWorker(url, opts); };
+    W.prototype = RealWorker.prototype; W.__penguin = true; g.Worker = W;
+  };
+})(self);
