@@ -213,6 +213,10 @@ function worker_imports({ vmlinux, memory }, user) {`);
   sub('    let closed = false;\n', '    let closed = false, stop_fleet = () => {};\n');
   // the page's own kernel instance comes first: it fills in the kernel's data
   sub('        instance = (await WebAssembly.instantiate(vmlinux, imports));', '        instance = (await WebAssembly.instantiate(vmlinux, imports));\n        if (fleet) { stop_fleet = fleet.close; fleet.open(); }');
+  // Chromium keeps the compiled JavaScript of all workers of a page in one space of fixed size and ends the page when it is full, at about 375 workers (measured).
+  // So Linux allows fewer tasks there (its own count, about 50 of them for the kernel) and starting one more fails with an error. MAX_TASKS sets another limit, 0 none.
+  sub('bootargs: `console=hvc0 ${configured.args.join(" ")}`,', 'bootargs: `console=hvc0 ${[...(max_tasks ? ["sysctl.kernel.threads-max=" + max_tasks] : []), ...configured.args].join(" ")}`,');
+  sub('        const devicetree = {\n', '        const max_tasks = globalThis.MAX_TASKS ?? (/Chrom/.test(globalThis.navigator?.userAgent || "") ? 320 : 0);\n        const devicetree = {\n');
   fs.writeFileSync('host/dist/index.js', s);
 
   s = fs.readFileSync('host/dist/wali-adapter.js', 'utf8');

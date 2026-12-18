@@ -1,7 +1,7 @@
 // TRACE=1: a timeline shared by every worker, to see where a program start spends its time. trace.mjs reads it.
 // Each event is [time, worker, code, value] in one shared buffer, so events of different workers are in true order.
 import fs from 'node:fs';
-export const CODES = ['', 'sys>', 'sys<', 'spawn_worker>', 'spawn_worker<', 'page', 'message', 'context', 'kernel inst', 'program inst', 'reported', 'enter', 'compile>', 'write>', 'write<', 'end>', 'end<', 'handoff>', 'go', 'halt', 'unwind>', 'unwind<', 'rewind>', 'rewind<', 'call', 'prepare>', 'prepare<', 'ready'];
+export const CODES = ['', 'sys>', 'sys<', 'spawn_worker>', 'spawn_worker<', 'page', 'message', 'context', 'kernel inst', 'program inst', 'reported', 'enter', 'compile>', 'write>', 'write<', 'end>', 'end<', 'handoff>', 'go', 'halt', 'unwind>', 'unwind<', 'rewind>', 'rewind<', 'call', 'prepare>', 'prepare<', 'ready', 'grow>', 'grow<', 'program file'];
 const C = (n) => { const i = CODES.indexOf(n); if (i < 0) throw new Error(n); return i; };
 if (process.env.TRACE && process.argv[1].endsWith('patch-host.mjs')) {
   const edit = (f, list) => { let s = fs.readFileSync(f, 'utf8'); for (const [a, b, opt] of list) { if (s.split(a).length !== 2) { if (opt) continue; throw new Error('trace anchor (' + (s.split(a).length - 1) + ') in ' + f + ': ' + a); } s = s.replace(a, () => b); } fs.writeFileSync(f, s); };
@@ -43,6 +43,7 @@ globalThis.__T = (c, v = 0, t = __now()) => { if (!__tb) { if (__early) __early.
     ["e.asyncify_start_unwind(abuf + 16); state = 'unwinding'; return 0;", `__T(${C('unwind>')}); e.asyncify_start_unwind(abuf + 16); state = 'unwinding'; return 0;`],
     ["inst.exports.asyncify_stop_unwind();", `inst.exports.asyncify_stop_unwind(); __T(${C('unwind<')});`],
     ["if (state === 'rewinding') { inst.exports.asyncify_stop_rewind();", `if (state === 'rewinding') { inst.exports.asyncify_stop_rewind(); __T(${C('rewind<')});`],
+    ['  const growBy = (n) => { if (blk) { const r = blk.grow(n);', `  const growBy = (n) => { if (blk) { __T(${C('grow>')}, n); const r = blk.grow(n); __T(${C('grow<')});`],
     ["function forkChild(at) {", `function forkChild(at) { __T(${C('rewind>')});`],
   ]);
   edit('host/dist/index.js', [
@@ -51,4 +52,13 @@ globalThis.__T = (c, v = 0, t = __now()) => { if (!__tb) { if (__early) __early.
     ['pool: options.pool, memory: wasm_memory }, globalThis', 'pool: options.pool, memory: wasm_memory, trace: traceBuf }, globalThis', 1],
     ['                        case "spawn_worker":', `                        case "spawn_worker": __T(${C('page')});`],
   ]);
+}
+// BOOTLOG=1: the page logs when each step of booting is done (run-chrome's VERBOSE=1 shows it); `dmesg` in the script has Linux's own times.
+if (process.env.BOOTLOG && process.argv[1].endsWith('patch-host.mjs')) {
+  let s = fs.readFileSync('host/dist/index.js', 'utf8'); const at = (a, b) => { if (s.split(a).length !== 2) throw new Error('boot anchor (' + (s.split(a).length - 1) + '): ' + a); s = s.replace(a, () => b); };
+  const L = (n) => `console.log('BOOT ${n} ' + Math.round(performance.now()));`;
+  at('        const { sections, vmlinux, initramfs, memory: memory_type } = await load_resources();', `        ${L('bootMachine called')}\n        const { sections, vmlinux, initramfs, memory: memory_type } = await load_resources(); ${L('kernel fetched and compiled')}`);
+  at('        devicetree.chosen.sections = sections;', `        ${L('init files copied in')}\n        devicetree.chosen.sections = sections;`);
+  at('        instance.exports.boot();', `        ${L('kernel instance')}\n        instance.exports.boot(); ${L('boot() returned')}`);
+  fs.writeFileSync('host/dist/index.js', s);
 }
