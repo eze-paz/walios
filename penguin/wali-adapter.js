@@ -304,8 +304,9 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   // A server started on its first client, as walios's kernel does it ("autostart"). $PENGUIN_AUTOSTART lists the addresses: "need=addr,addr;..." with addr a port
   // on 127.0.0.1 or a Unix socket's path ('@' for an abstract one). A connect() to one of them that finds nobody while `need` is installed asks the starter in
   // Linux (it reads the fifo /run/autostart) and tries again every 100 ms for up to 30 s. Anything else, or no starter: the error at once.
-  // $PENGUIN_AUTOSTART from /proc/self/environ: asking the kernel for the program's arguments again (loadArgs) can fail late in a program's life.
-  function autostartEnv() { const t = S() + 1024; let b = enc.encode('/proc/self/environ\0'); view(); u8.set(b, t); const f = K(NR.openat, AT_FDCWD, t, 0x80000 /* O_RDONLY | O_CLOEXEC */, 0, 0, 0); if (f < 0) return null;
+  // $PENGUIN_AUTOSTART: from the environment the program started with, as the adapter holds it; else /proc/self/environ. Not loadArgs(): asking the
+  // kernel for the arguments late in a program's life killed xfce4-panel.
+  function autostartEnv() { if (envBytes) return dec.decode(envBytes).split('\0').find((e) => e.startsWith('PENGUIN_AUTOSTART=')) || null; const t = S() + 1024; let b = enc.encode('/proc/self/environ\0'); view(); u8.set(b, t); const f = K(NR.openat, AT_FDCWD, t, 0x80000 /* O_RDONLY | O_CLOEXEC */, 0, 0, 0); if (f < 0) return null;
     const parts = []; for (let i = 0; i < 64; i++) { const k = K(NR.read, f, t, 2048, 0, 0, 0); if (k <= 0) break; view(); parts.push(u8.slice(t, t + k)); } K(NR.close, f, 0, 0, 0, 0, 0);
     b = new Uint8Array(parts.reduce((x, p) => x + p.length, 0)); let o = 0; for (const p of parts) { b.set(p, o); o += p.length; }
     return dec.decode(b).split('\0').find((e) => e.startsWith('PENGUIN_AUTOSTART=')) || null; }
@@ -576,7 +577,10 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     // The signal is the parent's: while a child branch runs here, its handler must not make its calls through the child.
     const w0 = win; if (win) { win = null; outer++; }
     const s0 = scratch, t0 = top, was = mask; let extra = 0; if (scratch) { if (top < 32768) top += 16384; else { scratch = extra = alloc(PAGE); top = 0; } }
-    try { if (f.length < 2) return f(sig); const k = S() + 12288, p = k + 128; view(); u8.fill(0, k, k + 2048); dv.setInt32(k, sig, true); if (copySiginfo) copySiginfo(k); putSiginfo(k, p); 
+    // binaryen's --fpcast-emu (walios builds every GObject program so) gives every table entry one type, 16 or 32 i64 -> i64: called with Numbers
+    // it threw "Cannot convert 17 to a BigInt" and the program died at its first SIGCHLD (xfce4-panel starting an app). Pointers are zero-extended.
+    const N = f.length === 16 || f.length === 32 ? f.length : 0; if (N) { const g = f; f = (...a) => { const b = a.map((v) => BigInt(v >>> 0)); while (b.length < N) b.push(0n); g(...b); }; }
+    try { if (f.length < 2 && !N) return f(sig); const k = S() + 12288, p = k + 128; view(); u8.fill(0, k, k + 2048); dv.setInt32(k, sig, true); if (copySiginfo) copySiginfo(k); putSiginfo(k, p); 
       // Cancelling a thread: musl's handler finds out from the interrupted address whether the thread may end there, which wasm does not have, and
       // otherwise sends the signal again. Here the next call that may be cancelled answers EINTR, and then the libc ends the thread.
       if (sig === 33) { if (cancelled) return; const m = p + 128 + (L === 4 ? 148 : 280); f(sig, p, p + 128); view(); if (dv.getUint32(m + 4, true) & 1) cancelled = 1; return; }
