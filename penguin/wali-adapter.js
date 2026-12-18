@@ -304,12 +304,17 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   // A server started on its first client, as walios's kernel does it ("autostart"). $PENGUIN_AUTOSTART lists the addresses: "need=addr,addr;..." with addr a port
   // on 127.0.0.1 or a Unix socket's path ('@' for an abstract one). A connect() to one of them that finds nobody while `need` is installed asks the starter in
   // Linux (it reads the fifo /run/autostart) and tries again every 100 ms for up to 30 s. Anything else, or no starter: the error at once.
+  // $PENGUIN_AUTOSTART from /proc/self/environ: asking the kernel for the program's arguments again (loadArgs) can fail late in a program's life.
+  function autostartEnv() { const t = S() + 1024; let b = enc.encode('/proc/self/environ\0'); view(); u8.set(b, t); const f = K(NR.openat, AT_FDCWD, t, 0x80000 /* O_RDONLY | O_CLOEXEC */, 0, 0, 0); if (f < 0) return null;
+    const parts = []; for (let i = 0; i < 64; i++) { const k = K(NR.read, f, t, 2048, 0, 0, 0); if (k <= 0) break; view(); parts.push(u8.slice(t, t + k)); } K(NR.close, f, 0, 0, 0, 0, 0);
+    b = new Uint8Array(parts.reduce((x, p) => x + p.length, 0)); let o = 0; for (const p of parts) { b.set(p, o); o += p.length; }
+    return dec.decode(b).split('\0').find((e) => e.startsWith('PENGUIN_AUTOSTART=')) || null; }
   function connect(fd, a, n) {
     const r = K(NR.connect, fd, a, n, 0, 0, 0); if (r !== -111 && r !== -2) return r; a >>>= 0; view();
     const fam = dv.getUint16(a, true); let key = null;
     if (fam === 1 && n > 2) { const b = u8.slice(a + 2, a + n); key = b[0] === 0 ? '@' + dec.decode(b.subarray(1)).replace(/\0+$/, '') : dec.decode(b.subarray(0, b.indexOf(0) < 0 ? b.length : b.indexOf(0))); }
     else if (fam === 2 && u8[a + 4] === 127) key = String((u8[a + 2] << 8) | u8[a + 3]);
-    if (!key) return r; loadArgs(); const env = dec.decode(envBytes).split('\0').find((e) => e.startsWith('PENGUIN_AUTOSTART=')); if (!env) return r;
+    if (!key) return r; const env = autostartEnv(); if (!env) return r;
     const entry = env.slice(18).split(';').map((x) => x.split('=')).find(([, l]) => (l || '').split(',').includes(key)); if (!entry) return r;
     const t = S() + 1024, put = (x) => { const b = enc.encode(x + '\0'); view(); u8.set(b, t); return t; };
     if (entry[0] && !['/usr/bin/', '/bin/', '/usr/local/bin/'].some((d) => K(NR.faccessat, AT_FDCWD, put(d + entry[0]), 1, 0, 0, 0) === 0)) return r;
