@@ -75,9 +75,9 @@ tested once in Chromium (first command 340 ms, its own Linux).
 A plug is an object passed to `startMachine({ plugs })` (in `machine-worker.js` and `wali-worker.js`); every field is optional:
 `setup({post, log})` -> `{devices, args}` before boot; `initLines(machine)` shell lines once after boot, in the base namespace (helpers
 there are never killed by a conversation's `killall`); `sessionLines(session)` shell lines inside a new conversation's namespace, `$M` its
-root (mount its `/root` here); `beforeRun(session, msg)`; `messages: { t: (session, msg) => ... }` (return `undefined` to pass on);
+root (mount its `/root` here); `beforeRun(session, msg)`; `afterRun(session, msg, code)` (awaited before `exit` is sent); `messages: { t: (session, msg) => ... }` (return `undefined` to pass on);
 `end(session)`. A session has `sid`, `holder` (pid), `send(msg, transfer)`, `plug` (per-plug state). The machine has
-`ctl(argv, {stdin})`, `spawn`, `procs(pid)`, `signalAll(pid, sig)`, `untar`, `memory()`.
+`ctl(argv, {stdin, raw})` (raw: output as bytes), `spawn`, `procs(pid)`, `signalAll(pid, sig)`, `untar`, `memory()`.
 
 Stubs answer until the owners plug in: `opfs-sab`, `wisp-sab`, `add-pkg`, `autostart`, `host-read` kept; `fsop` -> `fsop-r` ENOSYS;
 `disk-sync` -> `disk-synced`; `vm-snapshot` -> empty (walios's stateless answer); `mount-tar` -> `tar-mounted` ok:false; `hostcall-reply`
@@ -89,8 +89,9 @@ sidRoot: '/run/pg/s/{sid}/m' })` (pass the host's `virtio/remote.js` module), `p
 line); `loadTar(url, prefix, root)` and `writeFiles(files, mode, root)` take root = `/run/pg/s/<sid>/m`. Companion tars (Python's
 library, perl, the clang sysroot) still go once into the base: the lower layer changes under mounted overlays (new files show; a name a
 conversation already missed may stay missing).
-pg-files' first interface assumed one Linux per conversation (devices per bridge); asked for devices that serve every conversation and
-calls that name the conversation.
+pg-files (branch pg-files, 092622c, `waliosPlug()` in `fs-walios.js`) is ready to plug in before the stubs, not connected here yet:
+two devices whose roots have a folder per conversation, mounted once in the base at `/run/pg/wf/b` and `/run/pg/wf/i`, bound onto the
+conversation's `/root` (or `m.disk`/`m.opfs`) by `beforeRun`; `afterRun` closes the bridge's files and runs the image's end-of-run pass.
 
 ## Numbers (Mac mini, `node -r ./pw-159.cjs t-core.mjs`, not alone on the Mac; range of two rounds: before and after merging `penguin` 2d2df73, both in this worktree's own Mac folder)
 

@@ -6,10 +6,12 @@
 //                             start helpers: they are in the base namespace, so a conversation's killall never reaches them)
 //   sessionLines(session)     shell lines run inside a new conversation's namespace before its first command; $M is that
 //                             conversation's root (e.g. `mount -t virtiofs home$SID $M/root`); session.sid, session.plug (yours: session.plug[name])
-//   beforeRun(session, msg)   awaited before each run's process starts (msg = walios's run message)
+//   beforeRun(session, msg)   awaited before each run's process starts (msg = walios's run message); session.ensure() -> holder pid
+//   afterRun(session, msg, code)  awaited after the run's root process ended, before 'exit' is sent (close files, end-of-run passes)
 //   messages: { t: (session, msg) => ... }   walios messages this plug answers; return undefined to pass the message on.
 //                             session.send(msg, transfer) answers the conversation; session.holder is the pid holding its namespace
-//                             (machine.procs(pid), machine.signalAll(pid, sig), machine.ctl(argv, { stdin }) run things inside Linux)
+//                             (machine.procs(pid), machine.signalAll(pid, sig), machine.ctl(argv, { stdin, raw }) run things inside Linux;
+//                             a conversation's root is /run/pg/s/<sid>/m, in the base namespace too)
 //   end(session)              the conversation is over
 //
 // The stubs below answer every message the other parts will take over, the way walios's kernel answers when that part is missing.

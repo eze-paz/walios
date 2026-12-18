@@ -114,9 +114,10 @@ export async function startMachine(o = {}) {
     return r;
   }
   // a command whose output is wanted: { code, out, err }
-  function ctl(argv, { stdin, env = ['PATH=/usr/sbin:/usr/bin:/sbin:/bin'] } = {}) {
+  // raw: out and err as bytes (Uint8Array) instead of text
+  function ctl(argv, { stdin, env = ['PATH=/usr/sbin:/usr/bin:/sbin:/bin'], raw = false } = {}) {
     return new Promise((yes) => { const o1 = [], o2 = []; const r = spawn(argv, { env });
-      r.onOut = (fd, b) => (fd === 1 ? o1 : o2).push(b); r.onExit = (code) => yes({ code, out: td.decode(cat(...o1)), err: td.decode(cat(...o2)) });
+      r.onOut = (fd, b) => (fd === 1 ? o1 : o2).push(b); r.onExit = (code) => { const a = cat(...o1), b = cat(...o2); yes(raw ? { code, out: a, err: b } : { code, out: td.decode(a), err: td.decode(b) }); };
       if (stdin) r.stdin(stdin); r.eof(); });
   }
   const ask = (type, payload) => new Promise((yes) => { if (dead) return yes(type === 'A' ? 0 : ''); const id = nextId++; asks.set(id, yes); send(type, id, payload); });
@@ -196,8 +197,9 @@ export class Session {
       this.send({ t: 'boot', ms: performance.now() - t0 });
       const t1 = performance.now();
       const tick = setInterval(() => this.stats(t1).then((s) => this.send(s)), 1000);
-      p.onExit = (code) => {
+      p.onExit = async (code) => {
         clearInterval(tick);
+        for (const pl of M.plugs) try { await pl.afterRun?.(this, m, code); } catch (e) { this.send({ t: 'out', fd: 2, s: '[host] ' + (pl.name || 'plug') + ' after the run: ' + ((e && e.message) || e) + '\n' }); }   // before 'exit', as walios's end-of-run disk pass
         for (const fd of [1, 2]) { const s = dec[fd].decode(); if (s) this.send({ t: 'out', fd, s }); }
         this.stats(t1).then((s) => this.send({ ...s, done: true }));
         this.send({ t: 'exit', code, ms: performance.now() - t1, syscalls: 0, procs: Math.max(1, (p.forks1 || 0) - (p.forks0 || 0)) });
