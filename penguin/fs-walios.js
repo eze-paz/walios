@@ -102,3 +102,98 @@ export function keepTar(raw, max) {
   const buf = new Uint8Array(bytes + 1024); let o = 0; for (const x of parts) { buf.set(x, o); o += x.length; }
   return { buf, files, skipped, bytes: buf.length };
 }
+
+// ---- one Linux per tab (pg-core's kernel/machine-worker.js): every conversation is a folder of the same two devices ----
+// The devices are mounted once in the base namespace at WF/b and WF/i; a conversation's folder there (WF/b/<sid>, WF/i/<sid>) is bound
+// into its namespace ($M = its root) for each run. Calls take the conversation's sid first; post(sid, msg) gets what goes to it.
+export const WF = '/run/pg/wf';
+export async function waliosTab({ post = () => {}, bridgeTag = 'wbridge', imageTag = 'wimage', base } = {}) {
+  const ch = new MessageChannel();
+  const opts = (kind, tag, port) => ({ kind, tag, writeback: false, peer: port, transfer: [port], onEvent: (e) => { if (e && e.sid !== undefined) post(e.sid, e.m); }, ...(base || {}) });
+  const [bridge, image] = await Promise.all([storage(opts('walios-bridges', bridgeTag, ch.port1)), storage(opts('walios-images', imageTag, ch.port2))]);
+  const conv = new Map();
+  const st = (sid) => { sid = String(sid); let s = conv.get(sid); if (!s) conv.set(sid, (s = { sid, cfg: null, sab: null, bridgeOn: false, imageOn: false, mounted: { image: null, bridge: null }, binds: new Set(), links: new Set() })); return s; };
+  const addImage = async (s) => { if (s.imageOn) return; await image.call('add', { sid: s.sid }); s.imageOn = true; if (s.cfg) await image.call('hostCfg', { sid: s.sid, m: s.cfg }); };
+  const t = {
+    devices: [bridge.device, image.device], bridge, image,
+    initLines: () => `mkdir -p ${WF}/b ${WF}/i && mount -t virtiofs ${bridgeTag} ${WF}/b && mount -t virtiofs ${imageTag} ${WF}/i`,
+    async hostCfg(sid, m) { const s = st(sid); s.cfg = m; if (s.bridgeOn) await bridge.call('hostCfg', { sid: s.sid, m }); if (s.imageOn) await image.call('hostCfg', { sid: s.sid, m }); },
+    async opfsSab(sid, m) {
+      const s = st(sid); s.sab = { sab: m.sab, scope: m.scope };
+      if (!s.bridgeOn) { await bridge.call('add', { sid: s.sid }); s.bridgeOn = true; if (s.cfg) await bridge.call('hostCfg', { sid: s.sid, m: s.cfg }); }
+      await bridge.call('sab', { sid: s.sid, m: s.sab });
+    },
+    // -> shell lines for the conversation's namespace (not chrooted: $M is its root, WF is visible); throws as walios's run does
+    async beforeRun(sid, m) {
+      const s = st(sid), sh = [], at = (p) => '"$M"' + q(p);
+      let opfs = m.opfs ? normAbs(m.opfs) : null;
+      if (m.disk && opfs === normAbs(m.disk)) opfs = null;
+      if (m.disk) {
+        await addImage(s);
+        const r = await image.call('mount', { sid: s.sid, m: { ...m, opfs } });
+        if (!r || !r.mounted) { post(s.sid, { t: 'disk-gone', legacy: !!(r && r.legacy) }); throw new Error(r && r.legacy ? 'ESTALE: the workspace was moved back to plain OPFS in another tab: reload this tab' : 'EIO: the disk image (/root) could not be opened: reload this tab'); }
+        if (!s.mounted.image) { s.mounted.image = r.mount; sh.push(`mkdir -p ${at(r.mount)} && mount --bind ${WF}/i/${s.sid} ${at(r.mount)}`); }
+      }
+      if (opfs) {
+        if (!s.bridgeOn) post(s.sid, { t: 'out', fd: 2, s: `[host] OPFS requested but no opfs bridge; ${opfs} is RAM-only\n` });
+        else { await bridge.call('run', { sid: s.sid, m: { opfs, opfsHidden: m.opfsHidden, opfsWritable: m.opfsWritable } }); if (!s.mounted.bridge) { s.mounted.bridge = opfs; sh.push(`mkdir -p ${at(opfs)} && mount --bind ${WF}/b/${s.sid} ${at(opfs)}`); } }
+      }
+      for (const b of Array.isArray(m.binds) ? m.binds : []) {
+        const a = normAbs(b && b[0]), z = normAbs(b && b[1]);
+        if (a === '/' || z === '/' || a === z || z.startsWith(a + '/') || a.startsWith(z + '/') || s.binds.has(z)) continue;
+        s.binds.add(z); sh.push(`mkdir -p ${at(a)} ${at(z)} && mount --bind ${at(a)} ${at(z)}`);
+      }
+      for (const [p, tgt] of Object.entries(m.links || {})) {
+        const lp = normAbs(p); if (s.links.has(lp)) continue; s.links.add(lp);
+        sh.push(`[ -e ${at(lp)} ] || [ -L ${at(lp)} ] || { mkdir -p ${at(lp.slice(0, lp.lastIndexOf('/')) || '/')} && ln -s ${q(tgt)} ${at(lp)}; }`);
+      }
+      return sh.join('\n');
+    },
+    afterRun: (sid) => { const s = st(sid); return Promise.all([s.mounted.image ? image.call('runEnd', { sid: s.sid }) : 0, s.bridgeOn ? bridge.call('runEnd', { sid: s.sid }) : 0]); },
+    async fsop(sid, m) { const s = st(sid); let r; try { await addImage(s); r = await image.call('fsop', { sid: s.sid, m }); } catch (e) { r = { error: String((e && e.message) || e) }; }
+      post(s.sid, r && r.t === 'fsop-r' ? r : { t: 'fsop-r', id: m.id, ok: false, error: (r && r.error) || 'EIO: no answer' }); },
+    async diskSync(sid, m) { const s = st(sid); try { if (s.imageOn) await image.call('sync', { sid: s.sid }); } finally { post(s.sid, { t: 'disk-synced', id: m.id }); } },
+    async vmSnapshot(sid, m, { exec, pkgs = [] } = {}) {
+      const s = st(sid); let r;
+      try { r = await snapshot(m.roots || ['/tmp', '/usr/local', '/opt'], m.max || (128 << 20), exec, [s.mounted.image, s.mounted.bridge, ...s.binds].filter(Boolean)); }
+      catch (e) { r = { error: String((e && e.message) || e) }; }
+      r.pkgs = pkgs; post(s.sid, Object.assign({ t: 'vm-snapshot', id: m.id }, r));
+    },
+    async end(sid) { const s = conv.get(String(sid)); if (!s) return; conv.delete(s.sid); await Promise.all([s.bridgeOn ? bridge.call('end', { sid: s.sid }) : 0, s.imageOn ? image.call('end', { sid: s.sid }) : 0]); },
+    stats: async () => ({ bridge: await bridge.stats(), image: await image.stats() }),
+  };
+  return t;
+}
+
+// The plug for pg-core's startMachine({ plugs }) (kernel/plugs.js): put it before the stubs.
+export function waliosPlug(o = {}) {
+  let tab, machine; const sessions = new Map();
+  const b64 = (s) => { const t = atob(s.replace(/\s+/g, '')), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u; };
+  const inside = (session, script, root) => machine.ctl(['/usr/bin/nsenter', '-t', String(session.holder), '-m', ...(root ? ['-r', '-w'] : []), '/bin/sh', '-c', script]);
+  const known = (s) => { sessions.set(s.sid, s); return s; };
+  return {
+    name: 'walios-files',
+    async setup({ post, log }) {
+      tab = await waliosTab({ ...o, post: (sid, msg) => { const s = sessions.get(String(sid)); if (s) s.send(msg); else log?.('[walios-files] for an unknown conversation ' + sid + ': ' + (msg && msg.t)); } });
+      return { devices: tab.devices };
+    },
+    initLines(m) { machine = m; return tab.initLines(); },
+    async beforeRun(session, msg) {
+      known(session); await session.ensure?.();
+      const sh = await tab.beforeRun(session.sid, msg); if (!sh) return;
+      const r = await inside(session, `M=/run/pg/s/${session.sid}/m\n${sh}`, false);
+      if (r.code) throw new Error('walios files: ' + (r.err || r.out).trim());
+    },
+    messages: {
+      'host-cfg': (s, m) => { known(s); tab.hostCfg(s.sid, m); return undefined; },   // the core keeps it too
+      'opfs-sab': (s, m) => { known(s); tab.opfsSab(s.sid, m); return true; },
+      'fsop': (s, m) => { known(s); tab.fsop(s.sid, m); return true; },
+      'disk-sync': (s, m) => { known(s); tab.diskSync(s.sid, m); return true; },
+      'vm-snapshot': (s, m) => { known(s);
+        const exec = async (script) => { await s.ensure?.(); const r = await inside(s, `(${script}) | base64`, true); if (r.code) throw new Error((r.err || 'tar failed').trim()); return b64(r.out); };
+        tab.vmSnapshot(s.sid, m, { exec, pkgs: s.plug['add-pkg'] ? [s.plug['add-pkg']] : [] }); return true; },
+    },
+    async end(session) { sessions.delete(session.sid); await tab.end(session.sid); },
+    tab: () => tab,
+  };
+}

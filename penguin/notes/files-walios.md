@@ -13,6 +13,7 @@ Proven on the Mac mini in Chromium 159, Firefox and WebKit against walios's real
 | `fs-walios-test.sh`: first boot, second boot (page reloaded) | 14 ok, 17 ok | 14 ok, 17 ok | 14 ok, 17 ok |
 | pjdfstest on the image (`/d`), 238 test files, 8,798 checks | 8,748 passed, 22 failed | 8,748 passed, 22 failed | 8,748 passed, 22 failed |
 | pjdfstest on the bridge (`/m`), 238 test files, 8,798 checks | 8,585 passed, 185 failed | 8,585 passed, 185 failed | 8,529 passed, 241 failed |
+| `fs-walios-tab-test.sh`: two conversations in one Linux, boot 1, boot 2 | 9 ok, 6 ok | 9 ok, 6 ok | 9 ok, 6 ok |
 | `node fs-walios-test-node.mjs` (no browser) | 32 ok | | |
 
 pjdfstest marks 28 more checks as unclear itself, in every column. Full check of `CLAUDE.md` (`BLOCKS=4095`): `t-fork.sh` 18 ok,
@@ -68,6 +69,30 @@ Nothing else needs doing for files: no `sync` in the guest (writes reach the dev
 itself every 2 s while something changed, on `fsync`/`sync`, and around host operations. `/files -> /root` is the run message's `links` (walios's).
 
 Not mine to do: `opfsAlso` (extra bridge folders) is not supported (sandpie does not use it).
+
+## One Linux per tab (pg-core's kernel/machine-worker.js)
+The same two devices serve every conversation of the tab: each device's root has a folder per conversation (`fs-walios-multi.js`, kinds
+`walios-bridges` and `walios-images`), each folder with a bridge or image of its own (that conversation's SAB and scope, its disk options).
+Both are mounted once in the base namespace (`/run/pg/wf/b`, `/run/pg/wf/i`); for a run, the conversation's folder is bound into its
+namespace. For pg-core's plugs (`kernel/plugs.js`), put `waliosPlug()` from `fs-walios.js` before the stubs:
+
+| plug point | what it does |
+|---|---|
+| `setup` | starts the two devices (`waliosTab()`), returns them |
+| `initLines` | mounts both devices at `/run/pg/wf/b` and `/run/pg/wf/i` (before any conversation's namespace exists) |
+| `messages['host-cfg']` | kept per conversation, passed on (the core keeps it too) |
+| `messages['opfs-sab']` | adds the conversation's folder to the bridge device |
+| `beforeRun` | adds the conversation to the image device if the run has `disk`, mounts it (walios's `run` options), then runs the bind lines with `nsenter -t <holder> -m` (no `-r`: `$M=/run/pg/s/<sid>/m` and `/run/pg/wf` are both there) |
+| `messages.fsop`, `['disk-sync']`, `['vm-snapshot']` | as walios answers them, to that conversation (`session.send`); the snapshot's tar runs with `nsenter -m -r` and comes back base64 (ctl gives text) |
+| `end` | the conversation's folders go (Linux gets ESTALE there), its bridge's files are closed |
+
+Without pg-core's machine: `waliosTab({ post(sid, msg) })` has the same calls with the conversation first: `hostCfg(sid, m)`,
+`opfsSab(sid, m)`, `beforeRun(sid, m)` -> lines with `$M`, `afterRun(sid)`, `fsop(sid, m)`, `diskSync(sid, m)`, `vmSnapshot(sid, m, { exec })`, `end(sid)`.
+`sh fs-walios-tab-test.sh <browser>`: two conversations (two SAB channels and scopes of walios's opfs-worker.js, two disk prefixes) in one
+Linux, with the lines `waliosTab` gives, one conversation ended in between, two boots: 9 ok, 6 ok in Chromium, Firefox and WebKit.
+Not run: the plug inside pg-core's machine (its `nsenter` lines, `vm-snapshot` through base64); the plug points have no "after a run"
+hook, so the bridge's RELEASE and the image's end-of-run pass happen only at `end` (files are still closed when Linux closes them, and
+the image saves itself every 2 s).
 
 ## How it works
 - `fs-walios-bridge.js`: the guest's file operations become walios's bridge requests (READDIR, OPEN, READ, WRITE, TRUNC, CLOSE, UNLINK, MKDIR,
