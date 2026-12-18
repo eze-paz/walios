@@ -5,7 +5,7 @@ kernel with it. `README.md` has what is known; read it first.
 
 ## Setup in a worktree
 `node setup-worktree.mjs` once. After changing any file that goes into `host/`: `node patch-host.mjs`.
-The shared 4 GB memory (`BLOCKS=4095`) is the version that will ship; keep the separate version working too.
+The shared 4 GB memory is the only design (decided 2026-12-17): `queue.mjs` sets `BLOCKS=4095` for every run. Separate memories per program are gone; do not bring them back.
 
 ## Tests
 - `run-node.mjs` and `run-chrome.mjs` run on the **Mac mini** (M6, 12 cores), not on this PC: they copy what changed and print the output here
@@ -19,7 +19,7 @@ The shared 4 GB memory (`BLOCKS=4095`) is the version that will ship; keep the s
 - Measurements: `TIMING=1` (runs alone). Compare versions taking turns, in one page if possible, and keep each one's best.
 - Full check before you finish, with `BLOCKS=4095`, Chromium (`-r ./pw-159.cjs`), then Firefox and WebKit (`BROWSER=`):
   `t-fork.sh` 18 ok; `python3 mods.py` 15 ok with `PKGS=walios-extras,walios-numpy ONLY='site-packages/(numpy|_shims|[^/]*$)'`;
-  `sh stop.sh` 12 ok; `"$(cat t-start.sh)"` 16 ok. `t-fork.sh` also without `BLOCKS`.
+  `sh stop.sh` 12 ok; `"$(cat t-start.sh)"` 16 ok.
 - A run that hangs for 60 s, or takes longer than 240 s, is ended by `queue.mjs`. Do not weaken that: one stuck run blocks everybody.
 - Temporary files: in your own scratchpad or worktree, never with short names in `%TEMP%`, which all sessions share.
 - Report what you ran. A check you did not run is "not run", never "passes".

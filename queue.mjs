@@ -1,6 +1,8 @@
 // One queue for every test run of every worktree on this PC: run-node.mjs and run-chrome.mjs import it first.
 // On this PC a run goes to the Mac mini (remote.mjs), and waits in the Mac's queue: four at a time. With HERE=1 it runs on this PC:
 // two at a time, one when less than 4 GB of memory is free. TIMING=1: alone, for measurements.
+// Shared memory is the only design (owner, 2026-12-17): every run gets BLOCKS=4095 unless it asks for another size; empty or unset is not 'separate' any more.
+if (!+process.env.BLOCKS) process.env.BLOCKS = '4095';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 if (process.platform === 'win32' && !process.env.HERE) { const { runRemote } = await import('./remote.mjs'); const code = await runRemote(); if (code !== 77) process.exit(code); console.log('[mac] nobody is logged in on its screen, so WebKit runs on this PC'); }
 const mac = process.platform === 'darwin';

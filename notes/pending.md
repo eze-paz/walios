@@ -7,7 +7,7 @@ Collected from the six sessions' notes and reports. Details are in each `notes/<
   `read`/`poll`/`wait4`; `t-unwind.mjs`). Idea, not built: two shared memories in every browser, a small one for busybox (init, the shell) and a
   large one for the rest that is made new when its last program ends. Needs: the page never holding the memory, kernel threads' workers not
   getting it, Firefox passing it through a worker (not a MessagePort). Other way: Asyncify on busybox's waiting calls in walios (slower `sort`). (memory)
-- **Separate memories to be removed:** shared memory is the one design. (owner, 2026-12-17)
+- **Separate memories removed** from the test runners (`queue.mjs` always sets `BLOCKS`). `MULTI=sep` in `t-cost.sh` still runs an unconverted Python for speed comparisons only.
 - **Kernel options:** inotify (21 programs need it), System V semaphores and messages. Needs a kernel build (on GitHub Actions, once `walios-penguin` exists). (packages, files)
 - **Private GitHub repo `walios-penguin`:** the owner makes it empty; then add the remote and push `main`.
 
