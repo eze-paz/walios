@@ -25,6 +25,7 @@ jobs:
             extra-trusted-public-keys = linuxwasm.cachix.org-1:+z2SehaESo/3sYp7afTgyXBHUkSj/Y+BokzAkWZEmeM=
             accept-flake-config = true
       - name: Build
+        shell: bash   # -eo pipefail: the tee must not hide a failed build
         run: bash penguin/kernel-build/build.sh "$RUNNER_TEMP/k" 2>&1 | tee "$RUNNER_TEMP/build.log"
       - uses: actions/upload-artifact@v4
         if: always()
