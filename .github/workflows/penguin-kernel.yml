@@ -18,15 +18,28 @@ jobs:
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
+      - name: Room for the clang build
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /
       - uses: cachix/install-nix-action@v31
         with:
           extra_nix_config: |
             extra-substituters = https://linuxwasm.cachix.org
             extra-trusted-public-keys = linuxwasm.cachix.org-1:+z2SehaESo/3sYp7afTgyXBHUkSj/Y+BokzAkWZEmeM=
             accept-flake-config = true
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}   # fetchFromGitHub got 429 without it
+      # tombl's clang is not on linuxwasm.cachix.org for this pin: built once (about 2 h), then kept in the Actions cache.
+      - id: nixcache
+        uses: nix-community/cache-nix-action/restore@v7
+        with: { primary-key: 'penguin-kernel-${{ runner.os }}-${{ hashFiles(''penguin/kernel-build/pin.env'') }}' }
+      - name: Toolchain
+        shell: bash
+        run: bash penguin/kernel-build/build.sh "$RUNNER_TEMP/k" toolchain 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - if: steps.nixcache.outputs.hit-primary-key != 'true'
+        uses: nix-community/cache-nix-action/save@v7
+        with: { primary-key: '${{ steps.nixcache.outputs.cache-primary-key }}' }
       - name: Build
         shell: bash   # -eo pipefail: the tee must not hide a failed build
-        run: bash penguin/kernel-build/build.sh "$RUNNER_TEMP/k" 2>&1 | tee "$RUNNER_TEMP/build.log"
+        run: bash penguin/kernel-build/build.sh "$RUNNER_TEMP/k" 2>&1 | tee -a "$RUNNER_TEMP/build.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: penguin-kernel, path: "${{ runner.temp }}/k/out/*.tar.gz", if-no-files-found: ignore, retention-days: 14 }

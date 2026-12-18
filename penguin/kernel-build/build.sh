@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Builds Penguin's kernel package with Nix, the way tombl/distro (low.land) builds its own:
-#   bash penguin/kernel-build/build.sh <work dir>
+#   bash penguin/kernel-build/build.sh <work dir> [toolchain]     (toolchain: only fetch the source and build tombl's clang)
 # Needs Nix with flakes and the linuxwasm.cachix.org substituter (its clang fork is a 2-hour build).
 # Leaves in <work dir>/out:
-#   stock/    low.land's kernel rebuilt from the pinned source: vmlinux.wasm, dist/ (host), bytes/, guest/
+#   stock/    low.land's kernel rebuilt from the pinned source: vmlinux.wasm, dist/ (host), bytes/
+#             (low.land's guest/ is left out: Penguin does not load it, and it needs the whole userland built)
 #   penguin/  the same with penguin.config appended to the kernel's defconfig
 #   penguin-kernel-<variant>.tar.gz   static/<variant>-<sha8 of vmlinux>/... (what Penguin's vendor/low holds)
 #   report.md
@@ -20,6 +21,7 @@ sys=$(nix eval --impure --raw --expr builtins.currentSystem)
 [ -d "$work/distro" ] || git clone -q https://github.com/tombl/distro "$work/distro"
 git -C "$work/distro" fetch -q origin "$DISTRO_REV"; git -C "$work/distro" checkout -q "$DISTRO_REV"
 cd "$work/distro"
+if [ "${2:-}" = toolchain ]; then nix build -L ".#llvm-toolchain-unwrapped" -o "$work/toolchain"; exit 0; fi
 
 say "# Penguin kernel build"
 say ""
@@ -33,7 +35,7 @@ if nix build -L ".#linux" --rebuild -o "$work/linux-stock"; then
 else
   say "- stock kernel: --rebuild did not reproduce the cached build (see the job log)"
 fi
-nix build -L ".#kernel" ".#bytes" ".#linux-guest" -o "$work/js"
+nix build -L ".#kernel" ".#bytes" -o "$work/js"
 
 # 2. With penguin.config appended to the defconfig.
 cfg=$here/penguin.config
@@ -57,7 +59,6 @@ pack() { # variant vmlinux
   cp -L "$2" "$d/vmlinux.wasm"
   cp -rL "$work/js/dist" "$d/dist"                 # @lowland/kernel (the host)
   cp -rL "$work/js-1/dist" "$d/bytes"              # @lowland/bytes
-  cp -rL "$work/js-2/dist" "$d/guest"              # @lowland/guest
   chmod -R u+w "$out/$v"
   tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$out/$v" -cf - static | gzip -9n > "$out/penguin-kernel-$v.tar.gz"
 }
@@ -71,7 +72,7 @@ ss=$(sha256sum "$work/linux-stock/vmlinux.wasm" | cut -c1-64)
 if [ "$ss" = "$LOWLAND_VMLINUX_SHA256" ]; then say "- vmlinux.wasm: identical ($ss)"; else say "- vmlinux.wasm: DIFFERS: built $ss, low.land $LOWLAND_VMLINUX_SHA256"; fi
 same=0; diff=0; miss=0
 st=$(ls -d "$out"/stock/static/*)
-for f in $(cd "$st" && find dist bytes guest -name '*.js' | sort); do
+for f in $(cd "$st" && find dist bytes -name '*.js' | sort); do
   if curl -fsSL "https://low.land/static/$LOWLAND_STATIC/$f" -o "$work/ll.js" 2>/dev/null; then
     if cmp -s "$work/ll.js" "$st/$f"; then same=$((same+1)); else diff=$((diff+1)); say "- differs: $f"; fi
   else miss=$((miss+1)); fi
