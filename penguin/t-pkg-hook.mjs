@@ -2,7 +2,7 @@
 // kernel/walios-backend.js, builds its run message (manifest, package index, lazy tars, blobs, env) and serves `apk add` with its hostChannel;
 // pkg-host.js (the packages device) plays the kernel's part. Packages come from walios's mirrors on the internet.
 // The script starts when the /bin stubs, the blobs and /tmp/.pkgenv (the run message's env) are in place.
-//   KIND=tool|terminal (default tool)   PKGLOG=1: the device's log on the console
+//   KIND=tool|terminal (default tool)   PKGLOG=1: the device's log on the console   PKGFILES=file=/path,...: files put in the image (kept over walios's blobs)
 import fs from 'node:fs'; import path from 'node:path'; import { rootfs } from './rootfs.mjs'; import { initLines } from './pkg-host.js';
 // remote.mjs passes on the settings it finds written like this: process.env.KIND process.env.PKGLOG process.env.PKGFILES
 const E = process.env;
@@ -19,7 +19,7 @@ window.__pkg = pkg; window.__plugins = async () => [pkg.device];
   const fake = { postMessage(x) { if (x.t === 'add-pkg') pkg.addPkg(x); else if (x.t === 'mount-tar') pkg.mountTar(x); else if (x.t === 'hostcall-reply') pkg.hostcallReply(x); else if (x.t === 'stdin') {} } };
   ch = B.hostChannel({ worker: fake, pkgs, onScreen: () => {} }); for (const x of early.splice(0)) on(x);
   console.log('[out] [hook] run message: ' + Object.keys(m.manifest).length + ' programs'); await pkg.run(m); console.log('[out] [hook] stubs made'); const env = Object.entries(m.env).map(([k, v]) => 'export ' + k + "='" + String(v).replace(/'/g, "'\\\\''") + "'").join('\\n') + '\\n';
-  const blobs = {}; for (const [k, v] of Object.entries(m.blobs || {})) { const b = new Uint8Array(v); if (new TextDecoder().decode(b.subarray(0, 17)) !== '#!busybox applet\\n') blobs[k] = b; }   // walios's applet markers: here /bin has busybox's links
+  const blobs = {}; for (const [k, v] of Object.entries(m.blobs || {})) { const b = new Uint8Array(v); if (new TextDecoder().decode(b.subarray(0, 17)) !== '#!busybox applet\\n' && !${JSON.stringify(extra.map((e) => '/' + e.path))}.includes(k)) blobs[k] = b; }   // walios's applet markers: here /bin has busybox's links
   await pkg.writeFiles(blobs, 0o755);
   await pkg.writeFiles({ '/tmp/.pkgenv': env }); await pkg.writeFiles({ '/tmp/.pkgready': '' });
   console.log('[out] [hook] packages ready in ' + Math.round(performance.now() - t0) + ' ms, ' + Object.keys(m.manifest).length + ' programs in the manifest');

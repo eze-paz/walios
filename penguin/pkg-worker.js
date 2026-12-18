@@ -96,8 +96,8 @@ function hdr(h, size, type, mode) { const put = (o, s) => h.set(te.encode(s), o)
   put(124, size.toString(8).padStart(11, '0') + '\0'); put(136, Math.floor(Date.now() / 1000).toString(8).padStart(11, '0') + '\0'); h[156] = type.charCodeAt(0); put(257, 'ustar\x0000');
   h.fill(32, 148, 156); let s = 0; for (const x of h) s += x; put(148, s.toString(8).padStart(6, '0') + '\0 '); }
 // /bin/<name> stubs for manifest names that have no file there; `force`: also over a busybox applet link (an added package named like an applet)
-function stubs(names, force) { if (!names.length) return Promise.resolve();
-  const s = 'cd /bin || exit 1\nfor n in ' + names.map(sq).join(' ') + '; do\n' + (force ? '  [ -L "$n" ] && [ "$(readlink "$n")" = /bin/busybox ] && rm -f "$n"\n' : '') +
+function stubs(names, force, r) { if (!names.length) return Promise.resolve();
+  const s = 'cd ' + root(r, '/bin') + ' || exit 1\nfor n in ' + names.map(sq).join(' ') + '; do\n' + (force ? '  [ -L "$n" ] && [ "$(readlink "$n")" = /bin/busybox ] && rm -f "$n"\n' : '') +
     '  [ -e "$n" ] || [ -L "$n" ] || { printf \'#!wali-manifest\\n\' > "$n" && chmod 755 "$n"; }\ndone\n';
   return helperDo('s', te.encode(s)); }
 
@@ -118,18 +118,21 @@ function companion(url) { const l = lazyTars[url]; if (!l || !l.length) return t
 let callSeq = 0; const calls = new Map();
 function hostcall(f, reply, sid) {
   const a = f.args || {};
-  if (f.op === 'mount') { if (!a.url) return reply({ ok_call: false, error: 'mount without url' }); loadTar(a.url, a.prefix).then(() => reply({ ok_call: true }), (e) => reply({ ok_call: false, error: String(e.message || e) })); return; }
+  if (f.op === 'mount') { if (!a.url) return reply({ ok_call: false, error: 'mount without url' }); loadTar(a.url, a.prefix, sidRoot(sid)).then(() => reply({ ok_call: true }), (e) => reply({ ok_call: false, error: String(e.message || e) })); return; }
   const id = ++callSeq; calls.set(id, reply); postMessage({ pkg: 'hostcall', id, frame: f, sid });
 }
 
+// a conversation's root as the helper (base namespace) sees it: cfg.sidRoot '/run/pg/s/{sid}/m'; '-' or no template = '/'
+let SIDROOT = '';
+const sidRoot = (sid) => (SIDROOT && sid && sid !== '-' ? SIDROOT.replace('{sid}', sid) : '');
 const stats = { progs: 0, progMs: 0, tars: 0, tarMs: 0, converted: 0, convMs: 0, cacheHits: 0 };
 const DEBUG = /[?&]debug/.test(self.location.search);
 addEventListener('message', async (e) => { const m = e.data; if (!m?.pkg) return; let r = null; if (DEBUG) log('[pkg] message ' + m.pkg + '\n');
   try {
-    if (m.pkg === 'cfg') { if (m.base) BASE = m.base; if (m.packages?.index) CFG = { index: new URL(m.packages.index, BASE).href, mirrors: m.packages.mirrors || ['dropbox', 'cloudflare'] };
+    if (m.pkg === 'cfg') { if (m.base) BASE = m.base; if (m.sidRoot !== undefined) SIDROOT = m.sidRoot; if (m.packages?.index) CFG = { index: new URL(m.packages.index, BASE).href, mirrors: m.packages.mirrors || ['dropbox', 'cloudflare'] };
       const fresh = Object.keys(m.manifest || {}).filter((n) => manifest[n] !== m.manifest[n]); Object.assign(manifest, m.manifest || {}); Object.assign(lazyTars, m.lazyTars || {}); await stubs(fresh, false); }
     if (m.pkg === 'add') { manifest[m.name] = m.url; added.set(m.name, { name: m.name, url: m.url, tars: m.tars, lazyTars: m.lazyTars });
-      if (Array.isArray(m.tars) && m.tars.length) lazyTars[m.url] = m.tars; if (m.lazyTars) Object.assign(lazyTars, m.lazyTars); await stubs([m.name], true); }
+      if (Array.isArray(m.tars) && m.tars.length) lazyTars[m.url] = m.tars; if (m.lazyTars) Object.assign(lazyTars, m.lazyTars); await stubs([m.name], true, m.root); }
     if (m.pkg === 'mount') await loadTar(m.url, m.prefix, m.root);
     if (m.pkg === 'files') await helperDo('x', filesTar(m.files, m.mode), m.root || '/');
     if (m.pkg === 'reply') { const f = calls.get(m.id); if (f) { calls.delete(m.id); f(m.reply || { ok_call: false, error: 'empty reply' }); } return; }

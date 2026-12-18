@@ -13,7 +13,9 @@ sh -c '${HELPER.replace(/'/g, "'\\''")}' </dev/null >/dev/null 2>/dev/console &
 `;
 
 // remote: the host package's virtio/remote.js as the kernel worker imported it (the device must come from the same module copy as bootMachine)
-export async function startPkg({ post = () => {}, base, log = (s) => console.log(s.trimEnd()), worker, remote, debug } = {}) {
+// sidRoot: where a conversation's root is seen from the base namespace, '{sid}' standing for its id (pg-core: '/run/pg/s/{sid}/m');
+//   a `mount` host call on /.walios/hostcall/<sid> unpacks there. Without it everything goes to '/'.
+export async function startPkg({ post = () => {}, base, log = (s) => console.log(s.trimEnd()), worker, remote, debug, sidRoot = '' } = {}) {
   const { workerDevice } = remote || await import('./host/dist/virtio/remote.js');
   const w = worker || new Worker(new URL('./pkg-worker.js' + (debug ? '?debug' + (debug === 'trace' ? '&trace' : '') : ''), import.meta.url), { type: 'module', name: 'pkg' });
   const asks = new Map(); let next = 1, helperPid = 0, gotHelper; const helperP = new Promise((r) => { gotHelper = r; });
@@ -30,9 +32,10 @@ export async function startPkg({ post = () => {}, base, log = (s) => console.log
     device, worker: w, initLines, helper: helperP,
     get helperPid() { return helperPid; },
     // a run message: where packages come from, the manifest and companion tars; makes the /bin stubs (the first call waits for the helper)
-    run(m) { const c = ask({ pkg: 'cfg', base, packages: m.packages, manifest: m.manifest, lazyTars: m.lazyTars }); cfgd = true; return c; },
-    addPkg(m) { if (!m?.name || !m.url) return Promise.resolve(); added.set(m.name, { name: m.name, url: m.url, tars: m.tars, lazyTars: m.lazyTars }); return ask({ pkg: 'add', name: m.name, url: m.url, tars: m.tars, lazyTars: m.lazyTars }); },
-    mountTar(m) { return ask({ pkg: 'mount', url: m.url, prefix: m.prefix }).then(() => post({ t: 'tar-mounted', url: m.url, ok: true }), (e) => post({ t: 'tar-mounted', url: m.url, ok: false, err: String(e.message || e) })); },
+    run(m) { const c = ask({ pkg: 'cfg', base, sidRoot, packages: m.packages, manifest: m.manifest, lazyTars: m.lazyTars }); cfgd = true; return c; },
+    // root (optional): the conversation's root the stub or the tar goes into, as the base namespace sees it
+    addPkg(m, root) { if (!m?.name || !m.url) return Promise.resolve(); added.set(m.name, { name: m.name, url: m.url, tars: m.tars, lazyTars: m.lazyTars }); return ask({ pkg: 'add', name: m.name, url: m.url, tars: m.tars, lazyTars: m.lazyTars, root }); },
+    mountTar(m, root) { return ask({ pkg: 'mount', url: m.url, prefix: m.prefix, root }).then(() => post({ t: 'tar-mounted', url: m.url, ok: true }), (e) => post({ t: 'tar-mounted', url: m.url, ok: false, err: String(e.message || e) })); },
     hostcallReply(m) { w.postMessage({ pkg: 'reply', id: m.id, reply: m.reply }); },
     loadTar: (url, prefix, root) => ask({ pkg: 'mount', url, prefix, root }),
     writeFiles: (files, mode, root) => ask({ pkg: 'files', files, mode, root }),
