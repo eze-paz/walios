@@ -2,14 +2,19 @@
 L='while True: pass'
 dead() { for j in 1 2 3 4 5 6; do [ -d /proc/$1 ] && ! grep -q "^State:.Z" /proc/$1/status && sleep .5; done; if [ -d /proc/$1 ] && ! grep -q '^State:.Z' /proc/$1/status; then echo "FAIL $2: $(grep State /proc/$1/status)"; kill -9 $1; else echo "ok   $2"; fi; }
 python3 -c "$L" & p=$!; sleep 2; kill $p; sleep 1; dead $p 'kill'
-python3 -c "$L" 2>/tmp/e & p=$!; sleep 2; kill -INT $p; sleep 1; dead $p 'kill -INT'
+# a shell without a terminal starts '&' programs with SIGINT ignored, so they set it themselves; and Python needs a while to start on a busy machine
+up() { for j in $(seq 40); do [ -s /tmp/up ] && break; sleep .5; done; rm -f /tmp/up; }
+python3 -c "
+import signal
+signal.signal(signal.SIGINT, signal.SIG_DFL); open('/tmp/up', 'w').write('1')
+$L" 2>/tmp/e & p=$!; up; sleep 1; kill -INT $p; sleep 1; dead $p 'kill -INT'
 python3 -c "
 import signal
 signal.signal(signal.SIGINT, signal.default_int_handler)
-print('ready', flush=True)
+open('/tmp/up', 'w').write('1')
 try:
     $L
-except KeyboardInterrupt: print('ok   Python sees KeyboardInterrupt', flush=True)" & p=$!; sleep 2; kill -INT $p; sleep 1; dead $p 'and it ended'
+except KeyboardInterrupt: print('ok   Python sees KeyboardInterrupt', flush=True)" & p=$!; up; sleep 1; kill -INT $p; sleep 1; dead $p 'and it ended'
 mkdir -p /dev/pts; mount -t devpts devpts /dev/pts 2>/dev/null
 python3 -c "
 import os, pty, time, subprocess

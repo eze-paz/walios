@@ -106,13 +106,14 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   function statfs(nr, a, out) { const t = S(), r = K(nr, a, 88, t, 0, 0, 0); if (r < 0) return r; view(); const g = (o) => dv.getUint32(t + o, true), p = out >>> 0;
     u8.fill(0, p, p + 88); const L = (i, v) => dv.setUint32(p + 8 * i, v, true); L(0, g(0)); L(1, g(4)); for (let i = 0; i < 5; i++) { dv.setUint32(p + 16 + 8 * i, g(8 + 8 * i), true); dv.setUint32(p + 20 + 8 * i, g(12 + 8 * i), true); }
     return 0; }
+  const SIG_IGN = 0xfffffffe;      // "ignore" in walios's libc; Linux's own value is 1
   function sigaction(sig, act, old) {
     const t = S(), o = t + 64; view();
     if (act) { act >>>= 0; const fl = dv.getUint32(act + 4, true);
-      dv.setUint32(t, dv.getUint32(act, true), true); dv.setUint32(t + 4, fl, true); dv.setUint32(t + 8, 0, true);
+      const h = dv.getUint32(act, true); dv.setUint32(t, h === SIG_IGN ? 1 : h, true); dv.setUint32(t + 4, fl, true); dv.setUint32(t + 8, 0, true);
       dv.setUint32(t + 12, dv.getUint32(act + 16, true), true); dv.setUint32(t + 16, dv.getUint32(act + 20, true), true); }
     const r = K(NR.rt_sigaction, sig, act ? t : 0, old ? o : 0, 8, 0, 0); if (r < 0) return r;
-    if (old) { old >>>= 0; view(); dv.setUint32(old, dv.getUint32(o, true), true); dv.setUint32(old + 4, dv.getUint32(o + 4, true), true);
+    if (old) { old >>>= 0; view(); const h = dv.getUint32(o, true); dv.setUint32(old, h === 1 ? SIG_IGN : h, true); dv.setUint32(old + 4, dv.getUint32(o + 4, true), true);
       dv.setBigInt64(old + 8, 0n, true); dv.setUint32(old + 16, dv.getUint32(o + 12, true), true); dv.setUint32(old + 20, dv.getUint32(o + 16, true), true); }
     return r;
   }
