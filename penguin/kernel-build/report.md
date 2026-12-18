@@ -1,128 +1,126 @@
 # Penguin kernel build
 
-- tombl/distro d099b98a8d430f72c4d9a1735dbfc196b66ceafd, tombl/linux "4e884b98f8c63a62a7760ee5a9a4eef2f975d39e", system x86_64-linux
-
-Run 50275590590 on 0504a549: failure
+Run 50276226963 on d4f0043a: failure
 
 ```
-llvm-toolchain-unwrapped>   backslashes.
-llvm-toolchain-unwrapped> 
-llvm-toolchain-unwrapped>   Since the policy is not set, backslashes in the arguments:
-llvm-toolchain-unwrapped> 
-llvm-toolchain-unwrapped>    "// \\\n//\nint main(void) {return 0;}"
-llvm-toolchain-unwrapped> 
-llvm-toolchain-unwrapped>   will be interpreted as escape sequences for compatibility.
-llvm-toolchain-unwrapped> 
-llvm-toolchain-unwrapped>   Set the policy to NEW to instead pass
-llvm-toolchain-unwrapped> 
-llvm-toolchain-unwrapped>    "// \\\\\\n//\\nint main(void) {return 0;}"
-llvm-toolchain-unwrapped> 
-llvm-toolchain-unwrapped>   so that argument parsing will preserve the original values.
-llvm-toolchain-unwrapped> Call Stack (most recent call first):
-llvm-toolchain-unwrapped>   CMakeLists.txt:1071 (include)
-llvm-toolchain-unwrapped> This warning is for project developers.  Use -Wno-author or -Wno-policy to
-llvm-toolchain-unwrapped> suppress it.
-llvm-toolchain-unwrapped> 
-llvm-toolchain-unwrapped> -- Performing Test C_WCOMMENT_ALLOWS_LINE_WRAP
-llvm-toolchain-unwrapped> -- Performing Test C_WCOMMENT_ALLOWS_LINE_WRAP - Success
-llvm-toolchain-unwrapped> -- Performing Test C_SUPPORTS_MISLEADING_INDENTATION_FLAG
-llvm-toolchain-unwrapped> -- Performing Test C_SUPPORTS_MISLEADING_INDENTATION_FLAG - Success
-llvm-toolchain-unwrapped> -- Performing Test CXX_SUPPORTS_MISLEADING_INDENTATION_FLAG
-llvm-toolchain-unwrapped> -- Performing Test CXX_SUPPORTS_MISLEADING_INDENTATION_FLAG - Success
-llvm-toolchain-unwrapped> -- Performing Test C_SUPPORTS_CTAD_MAYBE_UNSPPORTED_FLAG
-llvm-toolchain-unwrapped> -- Performing Test C_SUPPORTS_CTAD_MAYBE_UNSPPORTED_FLAG - Success
-llvm-toolchain-unwrapped> -- Performing Test CXX_SUPPORTS_CTAD_MAYBE_UNSPPORTED_FLAG
-source>   0      0   0      0   0      0      0      0           00:18              0
-llvm-toolchain-unwrapped> -- Performing Test CXX_SUPPORTS_CTAD_MAYBE_UNSPPORTED_FLAG - Success
-llvm-toolchain-unwrapped> -- Performing Test LINKER_SUPPORTS_COLOR_DIAGNOSTICS
-llvm-toolchain-unwrapped> -- Performing Test LINKER_SUPPORTS_COLOR_DIAGNOSTICS - Failed
-llvm-toolchain-unwrapped> -- Looking for os_signpost_interval_begin
-llvm-toolchain-unwrapped> -- Looking for os_signpost_interval_begin - not found
-llvm-toolchain-unwrapped> -- Looking for flock
-llvm-toolchain-unwrapped> -- Looking for flock - found
-llvm-toolchain-unwrapped> -- Linker detection: GNU ld
-llvm-toolchain-unwrapped> -- Performing Test LLVM_LINKER_SUPPORTS_B_SYMBOLIC_FUNCTIONS
-llvm-toolchain-unwrapped> -- Performing Test LLVM_LINKER_SUPPORTS_B_SYMBOLIC_FUNCTIONS - Success
-llvm-toolchain-unwrapped> -- Performing Test HAS_WERROR_GLOBAL_CTORS
-llvm-toolchain-unwrapped> -- Performing Test HAS_WERROR_GLOBAL_CTORS - Success
-llvm-toolchain-unwrapped> -- Performing Test LLVM_HAS_NOGLOBAL_CTOR_MUTEX
-llvm-toolchain-unwrapped> -- Performing Test LLVM_HAS_NOGLOBAL_CTOR_MUTEX - Success
-llvm-toolchain-unwrapped> -- Looking for __x86_64__
-llvm-toolchain-unwrapped> -- Looking for __x86_64__ - found
-llvm-toolchain-unwrapped> -- Could NOT find Git (missing: GIT_EXECUTABLE)
-llvm-toolchain-unwrapped> -- Looking for logf128
-source>   0      0   0      0   0      0      0      0           00:19              0
-llvm-toolchain-unwrapped> -- Looking for logf128 - found
-llvm-toolchain-unwrapped> -- Targeting X86
-llvm-toolchain-unwrapped> -- Targeting WebAssembly
-llvm-toolchain-unwrapped> -- LLD version: 22.1.8
-llvm-toolchain-unwrapped> -- Could NOT find Git (missing: GIT_EXECUTABLE)
-llvm-toolchain-unwrapped> -- Could NOT find Git (missing: GIT_EXECUTABLE)
-llvm-toolchain-unwrapped> -- Looking for sys/resource.h
-llvm-toolchain-unwrapped> -- Looking for sys/resource.h - found
-llvm-toolchain-unwrapped> -- Looking for dlfcn.h
-llvm-toolchain-unwrapped> -- Looking for dlfcn.h - found
-llvm-toolchain-unwrapped> -- Looking for dladdr
-llvm-toolchain-unwrapped> -- Looking for dladdr - found
-llvm-toolchain-unwrapped> -- Clang version: 22.1.8
-llvm-toolchain-unwrapped> -- Could NOT find Git (missing: GIT_EXECUTABLE)
-llvm-toolchain-unwrapped> -- Could NOT find Git (missing: GIT_EXECUTABLE)
-llvm-toolchain-unwrapped> -- Looking for include file sys/inotify.h
-llvm-toolchain-unwrapped> -- Looking for include file sys/inotify.h - found
-llvm-toolchain-unwrapped> -- Performing Test HAVE_LINKER_FLAG_LONG_PLT
-source>   0      0   0      0   0      0      0      0           00:20              0
-llvm-toolchain-unwrapped> -- Performing Test HAVE_LINKER_FLAG_LONG_PLT - Failed
-llvm-toolchain-unwrapped> -- Registering ExampleIRTransforms as a pass plugin (static build: OFF)
-llvm-toolchain-unwrapped> -- Registering Bye as a pass plugin (static build: OFF)
-llvm-toolchain-unwrapped> -- Configuring done (11.2s)
-source>   0      0   0      0   0      0      0      0           00:21              0
-llvm-toolchain-unwrapped> -- Generating done (1.0s)
-llvm-toolchain-unwrapped> CMake Warning (unused-cli):
-llvm-toolchain-unwrapped>   Manually-specified variables were not used by the project:
-llvm-toolchain-unwrapped> 
-llvm-toolchain-unwrapped>     LLVM_ENABLE_TERMINFO
-llvm-toolchain-unwrapped> 
-llvm-toolchain-unwrapped> 
-llvm-toolchain-unwrapped> -- Build files have been written to: /build/source/build
-llvm-toolchain-unwrapped> Running phase: buildPhase
-source>   0      0   0      0   0      0      0      0           00:22              0
-source>   0      0   0      0   0      0      0      0           00:23              0
-source> curl: (22) The requested URL returned error: 429
-source> error: cannot download source from any mirror
-error: Cannot build '/nix/store/d8c1afvygvv5ib37sv26d06qr7ci2r4f-source.drv'.
-       Reason: builder failed with exit code 1.
-       Output paths:
-         /nix/store/a6n92fmnqalpv98rzbpxq3yaiwid0d7g-source
-       Last 25 log lines:
-       >   0      0   0      0   0      0      0      0           00:01              0
-       >   0      0   0      0   0      0      0      0           00:02              0
-       >   0      0   0      0   0      0      0      0           00:03              0
-       >   0      0   0      0   0      0      0      0           00:04              0
-       >   0      0   0      0   0      0      0      0           00:05              0
-       >   0      0   0      0   0      0      0      0           00:06              0
-       >   0      0   0      0   0      0      0      0           00:07              0
-       >   0      0   0      0   0      0      0      0           00:08              0
-       >   0      0   0      0   0      0      0      0           00:09              0
-       >   0      0   0      0   0      0      0      0           00:10              0
-       >   0      0   0      0   0      0      0      0           00:11              0
-       >   0      0   0      0   0      0      0      0           00:12              0
-       >   0      0   0      0   0      0      0      0           00:13              0
-       >   0      0   0      0   0      0      0      0           00:14              0
-       >   0      0   0      0   0      0      0      0           00:15              0
-       >   0      0   0      0   0      0      0      0           00:16              0
-       >   0      0   0      0   0      0      0      0           00:17              0
-       >   0      0   0      0   0      0      0      0           00:18              0
-       >   0      0   0      0   0      0      0      0           00:19              0
-       >   0      0   0      0   0      0      0      0           00:20              0
-       >   0      0   0      0   0      0      0      0           00:21              0
-       >   0      0   0      0   0      0      0      0           00:22              0
-       >   0      0   0      0   0      0      0      0           00:23              0
-       > curl: (22) The requested URL returned error: 429
-       > error: cannot download source from any mirror
-       For full logs, run:
-         nix log /nix/store/d8c1afvygvv5ib37sv26d06qr7ci2r4f-source.drv
-error: Cannot build '/nix/store/1zksh3gdklmapvrnq0qsc37p9fv8y0mw-linux-0.0.0.drv'.
-       Reason: 1 dependency failed.
-       Output paths:
-         /nix/store/xkqy9qj9kb44v0rasfr27vg1cqkzym9m-linux-0.0.0
+llvm-toolchain-unwrapped> -- Installing: /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/include/llvm/IR/IntrinsicsXCore.h
+llvm-toolchain-unwrapped> -- Installing: /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/include/llvm/IR/IntrinsicsSPIRV.h
+llvm-toolchain-unwrapped> -- Installing: /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/include/llvm/IR/IntrinsicsLoongArch.h
+llvm-toolchain-unwrapped> -- Installing: /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/include/llvm/IR/IntrinsicsHexagon.h
+llvm-toolchain-unwrapped> -- Installing: /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/include/llvm/IR/IntrinsicEnums.inc
+llvm-toolchain-unwrapped> -- Up-to-date: /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/include/llvm/Analysis
+llvm-toolchain-unwrapped> -- Installing: /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/include/llvm/Analysis/TargetLibraryInfo.inc
+llvm-toolchain-unwrapped> -- Installing: /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/lib/cmake/llvm/LLVMConfigExtensions.cmake
+llvm-toolchain-unwrapped> buildPhase completed in 1 hours 47 minutes 42 seconds
+llvm-toolchain-unwrapped> Running phase: installPhase
+llvm-toolchain-unwrapped> Running phase: fixupPhase
+llvm-toolchain-unwrapped> shrinking RPATHs of ELF executables and libraries in /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-c-test
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/verify-uselistorder
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/not
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/clang-22
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-lto
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/obj2yaml
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-offload-binary
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-debuginfod
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/lli-child-target
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-mca
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-pdbutil
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-ifs
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-dwp
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/yaml2obj
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/yaml-bench
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-rc
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/clang-tblgen
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-gsymutil
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/clang-extdef-mapping
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-cov
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-libtool-darwin
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/clang-linker-wrapper
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-opt-report
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/FileCheck
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-config
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-diff
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/clang-repl
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-profdata
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/sancov
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-split
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/clang-nvlink-wrapper
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-cxxmap
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-stress
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-ml
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-debuginfo-analyzer
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-rtdyld
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-offload-wrapper
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llc
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/dsymutil
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-readtapi
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-strings
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-cgdata
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/clang-sycl-linker
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-test-mustache-spec
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/clang-check
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-cxxdump
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-symbolizer
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-objcopy
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-jitlink
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/lld
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-dwarfutil
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-objdump
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/diagtool
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-lto2
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/clang-scan-deps
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-cfi-verify
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/offload-arch
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/clang-refactor
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-cat
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/split-file
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-cvtres
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-cas
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-PerfectShuffle
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-readobj
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-ar
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/clang-offload-bundler
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-tli-checker
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-undname
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-bcanalyzer
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/clang-format
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/UnicodeNameMappingGenerator
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-mt
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/lli
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-as
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-lipo
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/bugpoint
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-reduce
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-ir2vec
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-extract
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-ctxprof-util
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-nm
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-modextract
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/clang-installapi
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/sanstats
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-size
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-sim
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-debuginfod-find
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-remarkutil
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-dwarfdump
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/reduce-chunk-list
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-profgen
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/opt
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-link
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-xray
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-tblgen
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-mc
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-dis
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-cxxfilt
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/llvm-jitlink-executor
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/bin/count
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/lib/libclang.so.22.1.8
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/lib/libRemarks.so.22.1
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/lib/libclang-cpp.so.22.1
+llvm-toolchain-unwrapped> shrinking /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/lib/libLTO.so.22.1
+llvm-toolchain-unwrapped> checking for references to /build/ in /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8...
+llvm-toolchain-unwrapped> gzipping man pages under /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/share/man/
+llvm-toolchain-unwrapped> patching script interpreter paths in /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8
+llvm-toolchain-unwrapped> stripping (with command strip and flags -S -p) in /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/lib /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-unwrapped-22.1.8/libexec /nix/store/rl1wbkqd8qsv8rj4n4c8cw032hyd7k7z-llvm-toolchain-u
 ```
