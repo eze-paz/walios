@@ -83,16 +83,16 @@ namespace. For pg-core's plugs (`kernel/plugs.js`), put `waliosPlug()` from `fs-
 | `messages['host-cfg']` | kept per conversation, passed on (the core keeps it too) |
 | `messages['opfs-sab']` | adds the conversation's folder to the bridge device |
 | `beforeRun` | adds the conversation to the image device if the run has `disk`, mounts it (walios's `run` options), then runs the bind lines with `nsenter -t <holder> -m` (no `-r`: `$M=/run/pg/s/<sid>/m` and `/run/pg/wf` are both there) |
-| `messages.fsop`, `['disk-sync']`, `['vm-snapshot']` | as walios answers them, to that conversation (`session.send`); the snapshot's tar runs with `nsenter -m -r` and comes back base64 (ctl gives text) |
+| `messages.fsop`, `['disk-sync']`, `['vm-snapshot']` | as walios answers them, to that conversation (`session.send`); the snapshot's tar runs with `nsenter -m -r`, its bytes through `ctl(..., { raw: true })` (base64 with a core that has no `raw`) |
+| `afterRun` | the bridge closes the run's files (RELEASE), the image makes its end-of-run pass (pg-core 9707e42 has this point) |
 | `end` | the conversation's folders go (Linux gets ESTALE there), its bridge's files are closed |
 
 Without pg-core's machine: `waliosTab({ post(sid, msg) })` has the same calls with the conversation first: `hostCfg(sid, m)`,
 `opfsSab(sid, m)`, `beforeRun(sid, m)` -> lines with `$M`, `afterRun(sid)`, `fsop(sid, m)`, `diskSync(sid, m)`, `vmSnapshot(sid, m, { exec })`, `end(sid)`.
 `sh fs-walios-tab-test.sh <browser>`: two conversations (two SAB channels and scopes of walios's opfs-worker.js, two disk prefixes) in one
 Linux, with the lines `waliosTab` gives, one conversation ended in between, two boots: 9 ok, 6 ok in Chromium, Firefox and WebKit.
-Not run: the plug inside pg-core's machine (its `nsenter` lines, `vm-snapshot` through base64); the plug points have no "after a run"
-hook, so the bridge's RELEASE and the image's end-of-run pass happen only at `end` (files are still closed when Linux closes them, and
-the image saves itself every 2 s).
+pg-core confirmed the paths and order the plug relies on (`$M`, `session.ensure()`, base mounts before any namespace, busybox
+`/usr/bin/nsenter`). Not run: the plug inside pg-core's machine (nobody has connected it there yet).
 
 ## How it works
 - `fs-walios-bridge.js`: the guest's file operations become walios's bridge requests (READDIR, OPEN, READ, WRITE, TRUNC, CLOSE, UNLINK, MKDIR,

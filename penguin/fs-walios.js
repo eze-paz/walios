@@ -169,7 +169,8 @@ export async function waliosTab({ post = () => {}, bridgeTag = 'wbridge', imageT
 export function waliosPlug(o = {}) {
   let tab, machine; const sessions = new Map();
   const b64 = (s) => { const t = atob(s.replace(/\s+/g, '')), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u; };
-  const inside = (session, script, root) => machine.ctl(['/usr/bin/nsenter', '-t', String(session.holder), '-m', ...(root ? ['-r', '-w'] : []), '/bin/sh', '-c', script]);
+  const td = new TextDecoder();
+  const inside = (session, script, root, raw) => machine.ctl(['/usr/bin/nsenter', '-t', String(session.holder), '-m', ...(root ? ['-r', '-w'] : []), '/bin/sh', '-c', script], raw ? { raw: true } : {});
   const known = (s) => { sessions.set(s.sid, s); return s; };
   return {
     name: 'walios-files',
@@ -184,13 +185,18 @@ export function waliosPlug(o = {}) {
       const r = await inside(session, `M=/run/pg/s/${session.sid}/m\n${sh}`, false);
       if (r.code) throw new Error('walios files: ' + (r.err || r.out).trim());
     },
+    // after each run (pg-core 9707e42): the bridge closes this run's files (RELEASE), the image makes its end-of-run pass, as walios does
+    afterRun: (session) => tab.afterRun(session.sid),
     messages: {
       'host-cfg': (s, m) => { known(s); tab.hostCfg(s.sid, m); return undefined; },   // the core keeps it too
       'opfs-sab': (s, m) => { known(s); tab.opfsSab(s.sid, m); return true; },
       'fsop': (s, m) => { known(s); tab.fsop(s.sid, m); return true; },
       'disk-sync': (s, m) => { known(s); tab.diskSync(s.sid, m); return true; },
       'vm-snapshot': (s, m) => { known(s);
-        const exec = async (script) => { await s.ensure?.(); const r = await inside(s, `(${script}) | base64`, true); if (r.code) throw new Error((r.err || 'tar failed').trim()); return b64(r.out); };
+        // ctl's raw: true gives the bytes (pg-core 9707e42); an older core gives text, so then the tar comes as base64
+        const exec = async (script) => { await s.ensure?.(); let r = await inside(s, script, true, true);
+          if (r.out instanceof Uint8Array) { if (r.code) throw new Error((td.decode(r.err) || 'tar failed').trim()); return r.out; }
+          r = await inside(s, `(${script}) | base64`, true); if (r.code) throw new Error((r.err || 'tar failed').trim()); return b64(r.out); };
         tab.vmSnapshot(s.sid, m, { exec, pkgs: s.plug['add-pkg'] ? [s.plug['add-pkg']] : [] }); return true; },
     },
     async end(session) { sessions.delete(session.sid); await tab.end(session.sid); },
