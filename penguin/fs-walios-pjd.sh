@@ -5,4 +5,5 @@ PJD=${PJD:-../../../../pjd-e2e/fuse-walios-8}; export BROWSER=$1 HOOK=./fs-walio
 mkdir -p bin/pjd; cp $PJD/pjdfstest.wasm $PJD/pjdfstest-tests.tar.gz bin/pjd/ 2>/dev/null; PJD=bin/pjd; W=$PJD/pjdfstest.wasm; [ -z "$BLOCKS" ] && unset BLOCKS   # rootfs() converts it for BLOCKS itself
 export FILES=$W=root/pjdfstest.wasm,$PJD/pjdfstest-tests.tar.gz=root/pjd.tar.gz WSCOPE=pjd WCFG='{"t":"host-cfg","appDir":"nothing-here"}' WRUN='{"disk":"/d","diskStore":".walios-image-pjd","opfs":"/m"}'
 R=./pw-browsers.cjs; [ "$1" = chromium ] && R=./pw-159.cjs
-exec node -r $R run-chrome.mjs linux "DIRS='${3:-/m /d}' TESTS='$TESTS'; $(sed 's|mount -t virtiofs home /m;|mount -t virtiofs wbridge /m \&\& mkdir -p /d \&\& mount -t virtiofs wimage /d \|\| echo "FAIL mount";|' t-fs-pjd.sh)" 4
+exec node -r $R run-chrome.mjs linux "DIRS='${3:-/m /d}' TESTS='$TESTS'; $(sed 's|mount -t virtiofs home /m;|mount -t virtiofs wbridge /m \&\& mkdir -p /d \&\& mount -t virtiofs wimage /d \|\| echo "FAIL mount";|' t-fs-pjd.sh)
+for f in \$R/*; do read d n o b t < \$f; [ \"\${b:-0}\" -gt 0 ] && echo \"### \$d \${f##*/} planned \$n passed \$o failed \$b\"; done; true" 4
