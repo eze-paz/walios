@@ -354,7 +354,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     futimesat: (d, p, v) => { let t = 0; if (v) { t = S(); view(); v >>>= 0; for (const i of [0, 16]) { dv.setBigInt64(t + i, dv.getBigInt64(v + i, true), true); dv.setBigInt64(t + i + 8, BigInt(dv.getInt32(v + i + 8, true) * 1000), true); } } return K(NR.utimensat64, d, p, t, 0, 0, 0); }, utimes: (p, v) => sys.futimesat(D, p, v),
     utime: (p, v) => { let t = 0; if (v) { t = S(); view(); v >>>= 0; for (const i of [0, 1]) { dv.setBigInt64(t + 16 * i, dv.getBigInt64(v + 8 * i, true), true); dv.setBigInt64(t + 16 * i + 8, 0n, true); } } return K(NR.utimensat64, D, p, t, 0, 0, 0); },
     readv: (fd, v, n) => K(NR.readv, fd, iov(v, few(n)), few(n), 0, 0, 0), writev: (fd, v, n) => K(NR.writev, fd, iov(v, few(n)), few(n), 0, 0, 0),
-    execve: (p, a, e) => { if (!LP) return K(NR.execve, p, a, e, 0, 0, 0); const list = (q) => { if (!q) return 0; q >>>= 0; view(); let n = 0; while (dv.getUint32(q + 8 * n, true)) n++; const t = alloc(4 * n + 4); if (t < 0) return 0; view(); for (let i = 0; i < n; i++) dv.setUint32(t + 4 * i, dv.getUint32(q + 8 * i, true), true); return t; }; return K(NR.execve, p, list(a), list(e), 0, 0, 0); },
+    execve: (p, a, e) => { const x = execPrep(p, a, e); if (x) { const r = K(NR.execve, x[0], x[1], x[2], 0, 0, 0); if (x[3]) release(x[3], x[4]); return r; } if (!LP) return K(NR.execve, p, a, e, 0, 0, 0); const list = (q) => { if (!q) return 0; q >>>= 0; view(); let n = 0; while (dv.getUint32(q + 8 * n, true)) n++; const t = alloc(4 * n + 4); if (t < 0) return 0; view(); for (let i = 0; i < n; i++) dv.setUint32(t + 4 * i, dv.getUint32(q + 8 * i, true), true); return t; }; return K(NR.execve, p, list(a), list(e), 0, 0, 0); },
     adjtimex: (p) => adjtime(0, p), clock_adjtime: adjtime,
     mq_open: (n, f, m, a) => { const t = a ? S() : 0; if (a) narrow(a >>> 0, t, 4); return K(NR.mq_open, n, f, m, t, 0, 0); }, mq_getsetattr: (q, n, o) => { const t = S(); if (n) narrow(n >>> 0, t, 4); const r = K(NR.mq_getsetattr, q, n ? t : 0, o ? t + 64 : 0, 0, 0, 0); if (r >= 0 && o) widen(t + 64, o >>> 0, 4); return r; },
     mq_timedsend: (q, p, n, i, t) => K(NR.mq_timedsend64, q, p, n, i, t, 0), mq_timedreceive: (q, p, n, i, t) => K(NR.mq_timedreceive64, q, p, n, i, t, 0),
@@ -405,6 +405,43 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     K1(NR.set_tid_address, at, 0, 0, 0, 0, 0);
     for (;;) { while (Atomics.load(words(), 1) === 0) K1(NR.futex64, at + 4, 0 | PRIV, 0, 0, 0, 0); let w = words(); Atomics.store(w, 1, 0);
       const r = K1(w[2], w[3], w[4], w[5], w[6], w[7], w[8]); w = words(); w[9] = r; Atomics.store(w, 0, 1); K1(NR.futex64, at, 1, 1, 0, 0, 0); } }
+  // ---- exec of walios's packages (notes/pkg-host.md). Linux runs only what is a file, so: a '#!wali-manifest' stub in /bin becomes
+  // /.walios/run/<name> (argv unchanged); a '#!' script whose interpreter is a stub the same; /proc/self/exe for a package added under an
+  // applet's name (busybox re-execs its applets that way); an x86-64 ELF runs through blink as walios's x86ExecRewrite does.
+  // Returns null (exec as asked) or [path, argv, envp, scratch, its size] with 4-byte pointer arrays.
+  const RUN = '/.walios/run/', STUB = '#!wali-manifest', X86 = '/opt/x86_64';
+  function execPrep(pathP, argvP, envP) {
+    const path = cstr(pathP); if (!path) return null;
+    const t = alloc(8192); if (t < 0) return null;
+    const head = (f) => { view(); const b = enc.encode(f + '\0'); if (b.length > 4096) return [null, '']; u8.set(b, t); const fd = K(NR.openat, -100, t, 0x80000, 0, 0, 0); if (fd < 0) return [null, ''];
+      const n = K(NR.read, fd, t + 4096, 256, 0, 0, 0); view(); const h = n > 0 ? u8.slice(t + 4096, t + 4096 + n) : new Uint8Array(0);
+      u8.set(enc.encode('/proc/self/fd/' + fd + '\0'), t); const k = K(NR.readlinkat, -100, t, t + 4352, 3000, 0, 0); view(); const real = k > 0 ? dec.decode(u8.slice(t + 4352, t + 4352 + k)) : f;
+      K(NR.close, fd, 0, 0, 0, 0, 0); return [h, real]; };
+    const isStub = (h) => h && h.length >= STUB.length && dec.decode(h.subarray(0, STUB.length)) === STUB;
+    const base = (f) => f.slice(f.lastIndexOf('/') + 1);
+    const W = LP ? 8 : 4, list = (q) => { const r = []; if (!q) return r; q >>>= 0; view(); for (let i = 0; ; i++) { const s = dv.getUint32(q + W * i, true); if (!s) return r; r.push(s); } };
+    let args = null, env = null, np = null;
+    if (path === '/proc/self/exe') { const av = list(argvP); if (!av.length) { release(t, 8192); return null; } const a0 = base(cstr(av[0])); const [h] = a0 ? head('/bin/' + a0) : [null]; if (isStub(h)) np = RUN + a0; }
+    else { const [h, real] = head(path);
+      if (isStub(h)) np = RUN + base(real);
+      else if (h && h.length > 2 && h[0] === 0x23 && h[1] === 0x21) { let nl = h.indexOf(10); if (nl < 0) nl = h.length; const line = dec.decode(h.subarray(2, nl)).trim(), sp = line.search(/\s/);
+        const interp = sp < 0 ? line : line.slice(0, sp), arg = sp < 0 ? '' : line.slice(sp + 1).trim(); const [ih, ireal] = interp.startsWith('/') ? head(interp) : [null, ''];
+        if (isStub(ih)) { np = RUN + base(ireal); args = [interp.split('/').pop(), ...(arg ? [arg] : []), path, ...list(argvP).slice(1).map(cstr)]; } }
+      else if (h && h.length >= 20 && h[0] === 0x7f && h[1] === 0x45 && h[2] === 0x4c && h[3] === 0x46) {
+        if (h[4] !== 2 || h[5] !== 1 || (h[18] | (h[19] << 8)) !== 62) { release(t, 8192); return null; }   // not x86-64: Linux says ENOEXEC
+        const gp = real.startsWith(X86 + '/') ? real.slice(X86.length) : path, av = list(argvP).map(cstr); let a0 = av.length ? av[0] : gp; if (a0.startsWith(X86 + '/')) a0 = a0.slice(X86.length);
+        np = RUN + 'blink'; args = ['blink', '-0', gp, a0, ...av.slice(1)];
+        env = list(envP).map(cstr).filter((kv) => !(kv.startsWith('PYTHONHOME=') && kv === 'PYTHONHOME=/py') && !(kv.startsWith('PYTHONPATH=') && kv.slice(11).split(':').some((d) => d === '/py/Lib' || d.startsWith('/site-packages'))));
+        if (!env.some((kv) => kv.startsWith('BLINK_OVERLAYS='))) env.push('BLINK_OVERLAYS=' + X86 + ':/'); } }
+    release(t, 8192); if (!np) return null;
+    // the new path and arrays: strings first, then the pointer arrays
+    const strs = [np, ...(args || []), ...(env || [])].map((x) => enc.encode(x + '\0')), keepA = args ? null : list(argvP), keepE = env ? null : list(envP);
+    const nA = args ? args.length : keepA.length, nE = env ? env.length : keepE.length, size = strs.reduce((n, b) => n + b.length, 0) + 4 * (nA + nE + 2) + 8;
+    const m = alloc(size); if (m < 0) return null; view(); let o = m; const at = strs.map((b) => { const q = o; u8.set(b, o); o += b.length; return q; }); o = (o + 3) & ~3;
+    const arr = (vals) => { const q = o; for (const v of vals) { dv.setUint32(o, v, true); o += 4; } dv.setUint32(o, 0, true); o += 4; return q; };
+    const A = arr(args ? at.slice(1, 1 + args.length) : keepA), E = arr(env ? at.slice(1 + (args ? args.length : 0)) : keepE);
+    return [at[0], A, E, m, size];
+  }
   // posix_spawn(path, argv, envp, pairs of [child fd, parent fd], count | flags << 16)
   function spawn(path, argvP, envP, map, n) {
     if (!envP) { const ev = inst.exports.environ || inst.exports.__environ; view(); envP = ev ? dv.getUint32(ev.value >>> 0, true) : 0; }
@@ -413,7 +450,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     for (const p of pairs) if (p[1] >= 0 && r >= 0) { r = K(NR.fcntl, p[1], 1030 /* F_DUPFD_CLOEXEC */, 200, 0, 0, 0); p[2] = r; }
     for (const p of pairs) if (r >= 0) { if (p[1] < 0) K(NR.close, p[0], 0, 0, 0, 0, 0); else r = K(NR.dup3, p[2], p[0], 0, 0, 0, 0); }
     if (n >> 16 & 1) K(NR.setsid, 0, 0, 0, 0, 0, 0);
-    if (r >= 0) r = K(NR.execve, path, argvP, envP, 0, 0, 0); if (r === CHILD_DONE && !win) return pid;
+    if (r >= 0) { const x = execPrep(path, argvP, envP); r = x ? K(NR.execve, x[0], x[1], x[2], 0, 0, 0) : K(NR.execve, path, argvP, envP, 0, 0, 0); if (x) release(x[3], x[4]); } if (r === CHILD_DONE && !win) return pid;
     K(NR.exit_group, 127, 0, 0, 0, 0, 0); K(NR.wait4, pid, 0, 0, 0, 0, 0); return r;
   }
 
