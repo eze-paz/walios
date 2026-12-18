@@ -1,0 +1,49 @@
+# Penguin's kernel (penguin/kernel-build/): Linux for WebAssembly built the way tombl/distro builds
+# low.land's, once as published and once with penguin.config, then put on Dropbox (walios-pkgs app,
+# /walios-pkgs/penguin-kernel/) with its sha256 in penguin/kernel-build/kernel.json. The run commits
+# report.md (and kernel.json when it published) back to the branch it ran on, so its result can be
+# read without Actions API rights. Pushes made with the job's token start no other workflow.
+name: penguin-kernel
+on:
+  push:
+    branches: [penguin, pg-kernel-build]
+    paths: ['penguin/kernel-build/pin.env', 'penguin/kernel-build/penguin.config', 'penguin/kernel-build/build.sh',
+            'penguin/kernel-build/publish.mjs', 'penguin/kernel-build/request', '.github/workflows/penguin-kernel.yml']
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: penguin-kernel-${{ github.ref }}, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            extra-substituters = https://linuxwasm.cachix.org
+            extra-trusted-public-keys = linuxwasm.cachix.org-1:+z2SehaESo/3sYp7afTgyXBHUkSj/Y+BokzAkWZEmeM=
+            accept-flake-config = true
+      - name: Build
+        run: bash penguin/kernel-build/build.sh "$RUNNER_TEMP/k" 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: penguin-kernel, path: "${{ runner.temp }}/k/out/*.tar.gz", if-no-files-found: ignore, retention-days: 14 }
+      - name: Publish to Dropbox
+        env: { DBX_CRED_JSON: '${{ secrets.DBX_CRED }}' }
+        run: |
+          if [ -z "$DBX_CRED_JSON" ]; then echo "- not published: secret DBX_CRED is not set" >> "$RUNNER_TEMP/k/out/report.md"; exit 0; fi
+          printf '%s' "$DBX_CRED_JSON" > "$RUNNER_TEMP/cred.json"
+          DBX_CRED="$RUNNER_TEMP/cred.json" node penguin/kernel-build/publish.mjs "$RUNNER_TEMP/k/out" | tee -a "$RUNNER_TEMP/k/out/report.md"
+          rm -f "$RUNNER_TEMP/cred.json"
+      - name: Report back to the branch
+        if: always()
+        run: |
+          f=penguin/kernel-build/report.md
+          { cat "$RUNNER_TEMP/k/out/report.md" 2>/dev/null || echo "# Penguin kernel build"; echo; echo "Run ${{ github.run_id }} on ${GITHUB_SHA:0:8}: ${{ job.status }}"
+            if [ "${{ job.status }}" != success ]; then echo; echo '```'; tail -n 120 "$RUNNER_TEMP/build.log" 2>/dev/null | cut -c1-300; echo '```'; fi; } > "$f"
+          cat "$f" >> "$GITHUB_STEP_SUMMARY"
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git add "$f" penguin/kernel-build/kernel.json 2>/dev/null || git add "$f"
+          git commit -qm "penguin-kernel: report of run ${{ github.run_id }}" || exit 0
+          for i in 1 2 3; do git pull -q --rebase origin "${GITHUB_REF_NAME}" && git push -q origin "HEAD:${GITHUB_REF_NAME}" && break; sleep 5; done
