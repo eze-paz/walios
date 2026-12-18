@@ -107,25 +107,26 @@ export function waliosBridgeBackend(o = {}) {
     return ents;
   }
   const stale = (d) => { if (d) d.list = null; };
+  const changed = (d) => { if (d) d.mt = d.ct = Date.now(); };   // a name made or gone: the folder's mtime and ctime (the bridge keeps no folder times, walios neither)
   function find(d, name, fresh) { const e = listing(d, fresh).get(name); if (!e) return null; const rel = join(d.rel, name); return virt.get(rel) || nodeFor(rel, e); }
   const parentOf = (rel) => nodes.get(rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
   function refresh(n) {   // the node's entry as the bridge has it now (its parent's listing, at most LIST_TTL old)
     if (n === root || n.virt) return;
     const p = parentOf(n.rel); if (!p) return;
     const e = listing(p).get(n.rel.slice(n.rel.lastIndexOf('/') + 1));
-    if (e) { if (!!e.d === n.dir) { const s = n.id && n.size !== undefined ? n.size : null; n.e = e; if (s !== null && !e.d) n.e = { ...e, s: Math.max(s, e.s | 0) }; } }
+    if (e) { if (!!e.d === n.dir) { const s = n.id && n.size !== undefined ? n.size : null; n.e = e; if (s !== null && !e.d) n.e = { ...e, s: Math.max(s, +e.s || 0) }; } }
     else if (!n.id) n.gone = true;
   }
   function attr(n) {
     refresh(n);
     const e = n.e, rel = n.rel, p = e.p;
-    const ino = e.i !== undefined ? e.i : pathIno((n.dir ? 'd:' : 'f:') + rel);
+    const ino = e.i !== undefined ? e.i : n.ino || (n.ino = pathIno((n.dir ? 'd:' : 'f:') + rel));   // kept by the node: a rename keeps st_ino in this kernel (walios: the same, in RAM)
     const ow = e.o || [0, 0];
     if (n.dir) { const mt = n.mt || Date.now(); return { ino, mode: S_IFDIR | (p !== undefined ? p & 0o7777 : 0o755), size: 4096, nlink: 2, uid: ow[0], gid: ow[1], atime: t2(mt), mtime: t2(mt), ctime: t2(mt) }; }
     if (n.virt) return { ...n.virt, ino };
     const link = p !== undefined && (p & S_IFMT) === S_IFLNK;
     const mode = link ? S_IFLNK | 0o777 : S_IFREG | (p !== undefined ? p & 0o7777 : guessMode(rel) & 0o7777);
-    const size = link ? te.encode(e.l || '').length : n.id && n.size !== undefined ? n.size : e.s | 0;
+    const size = link ? te.encode(e.l || '').length : n.id && n.size !== undefined ? n.size : +e.s || 0;   // not e.s | 0: a file over 2 GB
     const mt = n.mt !== undefined ? n.mt : e.m || 0;
     return { ino, mode, size, nlink: n.gone ? 0 : e.hn || 1, uid: ow[0], gid: ow[1], atime: t2(n.at || mt), mtime: t2(mt), ctime: t2(n.ct || mt) };
   }
@@ -146,7 +147,7 @@ export function waliosBridgeBackend(o = {}) {
     // the kept listing learns the size and time (a new listing per file closed made 200 small files cost 2 s); not written: nothing changed
     const p = parentOf(n.rel), name = n.rel.slice(n.rel.lastIndexOf('/') + 1), e = p && p.list && p.list.ents.get(name);
     if (!wrote) return; if (!e || e.d) return stale(p);
-    n.e = { ...e, s: size !== undefined ? size : e.s, m: Date.now() }; p.list.ents.set(name, n.e);
+    n.e = { ...e, ...(n.e.p !== undefined ? { p: n.e.p } : {}), s: size !== undefined ? size : e.s, m: Date.now() }; p.list.ents.set(name, n.e);
   }
   const max = () => data.length;
   function read(n, off, segs) {
@@ -163,7 +164,13 @@ export function waliosBridgeBackend(o = {}) {
     }
     return got;
   }
-  function write(n, off, segs) {
+  function dropPriv(n) {   // a write by someone else drops setuid/setgid (Linux asks with the write)
+    const p = n.e.p; if (p === undefined || (p & S_IFMT) === S_IFLNK) return; let m = p & 0o7777; const o = m;
+    if (m & 0o4000) m &= ~0o4000; if ((m & 0o2010) === 0o2010) m &= ~0o2000; if (m === o) return;
+    pathCall(OFS.SETMODE, n.rel, m); n.e = { ...n.e, p: m }; stale(parentOf(n.rel));
+  }
+  function write(n, off, segs, kill) {
+    if (kill) dropPriv(n);
     if (n.dir) throw fsError('EISDIR');
     const id = open(n); let done = 0;
     for (const s of segs) for (let k = 0; k < s.length;) {
@@ -183,7 +190,7 @@ export function waliosBridgeBackend(o = {}) {
     const n = nodeFor(rel, { n: name, s: 0, m: Date.now() }); n.id = r.res; n.size = 0; opened.add(n);
     if ((mode & 0o7777) !== 0o644) { pathCall(OFS.SETMODE, rel, mode & 0o7777); n.e = { ...n.e, p: mode & 0o7777 }; }   // walios: only a mode other than OPFS's default 0644 is kept; the rest is guessed (privateDirs 0600, *.sh 0755)
     if (ctx && (ctx.uid || ctx.gid)) { pathCall(OFS.SETOWNER, rel, ctx.uid, ctx.gid); n.e = { ...n.e, o: [ctx.uid, ctx.gid] }; }
-    if (d.list) d.list.ents.set(name, n.e); else stale(d);   // the new name goes into the kept listing: no new listing per file made
+    changed(d); if (d.list) d.list.ents.set(name, n.e); else stale(d);   // the new name goes into the kept listing: no new listing per file made
     return n;
   }
   function rename(d1, n1, d2, n2, flags) {
@@ -197,8 +204,11 @@ export function waliosBridgeBackend(o = {}) {
     if (dst && flags & 1) throw fsError('EEXIST');
     if (dst && src.dir && !dst.dir) throw fsError('ENOTDIR');
     if (dst && !src.dir && dst.dir) throw fsError('EISDIR');
+    if (dst && dst.dir && listing(dst, true).size) throw fsError('ENOTEMPTY');
     return (async () => {
       if (isAppPath(a) && !isAppPath(b)) await protectedDelete(a);   // moving the app's data out of its folder is deleting it
+      if (dst && dst.virt) { virt.delete(b); dst.gone = true; }   // a special file of this kernel's in the way
+      else if (dst && src.virt) { pathCall(dst.dir ? OFS.RMDIR : OFS.UNLINK, b); dst.gone = true; nodes.delete(b); }
       if (src.virt) { virt.delete(a); src.rel = b; src.e = { ...src.e, n: n2 }; virt.set(b, src); }
       else {
         if (src.id) close(src);
@@ -210,7 +220,7 @@ export function waliosBridgeBackend(o = {}) {
         for (const [k, v] of moved) { v.rel = b + k.slice(a.length); nodes.set(v.rel, v); }
         src.e = { ...src.e, n: n2 };
       }
-      stale(d1); stale(d2);
+      stale(d1); stale(d2); changed(d1); changed(d2);
     })();
   }
 
@@ -232,7 +242,8 @@ export function waliosBridgeBackend(o = {}) {
     read, write,
     setattr: (n, c) => {
       fence(n.rel);
-      if (n.virt) { if (c.mode !== undefined) n.virt.mode = (n.virt.mode & S_IFMT) | (c.mode & 0o7777); if (c.uid !== undefined) n.virt.uid = c.uid; if (c.gid !== undefined) n.virt.gid = c.gid; return; }
+      if (n.virt) { const v = n.virt, ms = (t) => (t === 'now' ? Date.now() : t[0] * 1000 + t[1] / 1e6); if (c.mode !== undefined) v.mode = (v.mode & S_IFMT) | (c.mode & 0o7777); if (c.killPriv) { if (v.mode & 0o4000) v.mode &= ~0o4000; if ((v.mode & 0o2010) === 0o2010) v.mode &= ~0o2000; } if (c.uid !== undefined) v.uid = c.uid; if (c.gid !== undefined) v.gid = c.gid;
+        if (c.mtime) v.mtime = t2(ms(c.mtime)); if (c.atime) v.atime = t2(ms(c.atime)); v.ctime = t2(Date.now()); return; }
       if (c.size !== undefined) { if (n.dir) throw fsError('EISDIR'); const id = open(n), r = call(OFS.TRUNC, id, c.size, 0, null); if (r.res < 0) throw fail(r.res); n.size = c.size; n.mt = undefined; n.wrote = true; }
       if (c.mode !== undefined || c.killPriv) {
         const a = attr(n); let m = c.mode !== undefined ? c.mode & 0o7777 : a.mode & 0o7777;
@@ -257,7 +268,7 @@ export function waliosBridgeBackend(o = {}) {
       if (find(d, name, true)) throw fsError('EEXIST');
       const n = new Node(rel, false), now = t2(Date.now());   // the bridge has no special files: this kernel keeps them
       n.e = { n: name, s: 0, m: Date.now() }; n.virt = { mode, size: 0, nlink: 1, uid: ctx?.uid | 0, gid: ctx?.gid | 0, rdev, atime: now, mtime: now, ctime: now };
-      virt.set(rel, n); stale(d); return n;
+      virt.set(rel, n); stale(d); changed(d); return n;
     },
     mkdir: (d, name, mode, ctx) => {
       const rel = join(d.rel, name); fence(rel);
@@ -266,14 +277,14 @@ export function waliosBridgeBackend(o = {}) {
       const e = { n: name, d: 1 };
       if ((mode & 0o7777) !== 0o755) { pathCall(OFS.SETMODE, rel, mode & 0o7777); e.p = mode & 0o7777; }
       if (ctx && (ctx.uid || ctx.gid)) { pathCall(OFS.SETOWNER, rel, ctx.uid, ctx.gid); e.o = [ctx.uid, ctx.gid]; }
-      stale(d); const n = nodeFor(rel, e); n.mt = Date.now(); return n;
+      stale(d); changed(d); const n = nodeFor(rel, e); n.mt = Date.now(); return n;
     },
     symlink: (d, name, target, ctx) => {
       const rel = join(d.rel, name); fence(rel);
       pathCall(OFS.SYMLINK, rel + '\0' + target);
       const e = { n: name, s: target.length, m: Date.now(), p: S_IFLNK | 0o777, l: target };
       if (ctx && (ctx.uid || ctx.gid)) { pathCall(OFS.SETOWNER, rel, ctx.uid, ctx.gid); e.o = [ctx.uid, ctx.gid]; }
-      stale(d); return nodeFor(rel, e);
+      stale(d); changed(d); return nodeFor(rel, e);
     },
     link: (n, d, name) => {
       if (n.dir) throw fsError('EPERM');
@@ -281,16 +292,17 @@ export function waliosBridgeBackend(o = {}) {
       if (n.virt) throw fsError('EPERM');
       if (n.id) close(n);   // pending writes land first
       pathCall(OFS.LINK, n.rel + '\0' + rel);
-      stale(d); stale(parentOf(n.rel)); refresh(n);
+      stale(d); changed(d); stale(parentOf(n.rel)); refresh(n); n.ct = Date.now();
+      return find(d, name, true) || n;   // the new name's own node: OPFS keeps a copy there (walios), and each name has to outlive the other
     },
     unlink: async (d, name) => {
       const rel = join(d.rel, name); fence(rel);
-      if (virt.has(rel)) { virt.get(rel).gone = true; virt.delete(rel); stale(d); return; }
+      if (virt.has(rel)) { virt.get(rel).gone = true; virt.delete(rel); stale(d); changed(d); return; }
       await protectedDelete(rel);
       const n = nodes.get(rel); if (n && n.id) close(n);
       pathCall(OFS.UNLINK, rel);
       if (n) { n.gone = true; nodes.delete(rel); }
-      stale(d);
+      stale(d); changed(d);
     },
     rmdir: async (d, name) => {
       const rel = join(d.rel, name); fence(rel);
@@ -298,7 +310,7 @@ export function waliosBridgeBackend(o = {}) {
       if (listing(n, true).size) throw fsError('ENOTEMPTY');
       await protectedDelete(rel);
       pathCall(OFS.RMDIR, rel);
-      n.gone = true; nodes.delete(rel); stale(d);
+      n.gone = true; nodes.delete(rel); stale(d); changed(d);
     },
     rename,
     flush: (n) => { if (n.id) close(n); },

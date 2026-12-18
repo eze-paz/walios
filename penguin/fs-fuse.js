@@ -8,7 +8,7 @@
 //   lookup(dir, name)                     node, or null
 //   list(dir)                             [{ name, node, cookie }], cookies >= 3 growing and never reused: reading goes on from a cookie
 //   read(n, off, segs) / write(n, off, segs)   bytes moved; segs are views of Linux's own memory, valid until the promise settles
-//   setattr(n, c)  mknod(dir, name, mode, rdev, ctx)  mkdir  symlink(dir, name, target, ctx)  link(n, dir, name)
+//   setattr(n, c)  mknod(dir, name, mode, rdev, ctx)  mkdir  symlink(dir, name, target, ctx)  link(n, dir, name) (may return a node of its own for the new name)
 //   unlink(dir, name)  rmdir  rename(d1, n1, d2, n2, flags)  readlink  fsync(n)  fallocate(n, mode, off, len)  statfs()
 //   getxattr(n, name)  setxattr(n, name, bytes, flags)  listxattr(n)  removexattr(n, name)
 //   hold(n)  forget(n)                    Linux starts to know the node / holds the node no longer (not open, not cached): a deleted file can go now
@@ -83,7 +83,7 @@ export function fuseDevice(fs, { tag, writeback = !!fs.write, trace = null } = {
       case 10: return fs.unlink(n, str(0)); case 11: return fs.rmdir(n, str(0));
       case 12: { const a = str(8), b = str(q.end); return fs.rename(n, a, node(u64(0)), b, 0); }
       case 45: { const f = u32(8), a = str(16), b = str(q.end); return fs.rename(n, a, node(u64(0)), b, f); }
-      case 13: { const t = node(u64(0)); return made(o, then(fs.link(t, n, str(8)), () => t)); }
+      case 13: { const t = node(u64(0)); return made(o, then(fs.link(t, n, str(8)), (r) => r || t)); }   // a backend may give the new name its own node
       case 15: return then(fs.read(n, u64(8), runs(clip(after(out, 16), Math.min(u32(16), cap - 16)))), (k) => { q.direct = k; });
       case 16: { const size = u32(16); return then(fs.write(n, u64(8), runs(clip(after(inSegs, 80), size)), (u32(20) & 4) !== 0), (k) => void o.u32(k).u32(0)); }
       case 17: return then(fs.statfs ? fs.statfs() : {}, (s) => { const bs = s.bsize || 4096; o.u64(Math.floor((s.total || 0) / bs)).u64(Math.floor((s.free || 0) / bs)).u64(Math.floor((s.free || 0) / bs)).u64(s.files || 0).u64(s.filesFree ?? 1e9).u32(bs).u32(255).u32(bs).u32(0); o.b.fill(0, o.n, o.need(24) + 24); });

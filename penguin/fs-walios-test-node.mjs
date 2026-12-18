@@ -78,6 +78,14 @@ br.symlink(R, 'ln', 'hello.txt', ctx); check(br.readlink(br.lookup(R, 'ln')) ===
 br.setattr(f, { mode: 0o700 }); check((br.attr(br.lookup(R, 'hello.txt')).mode & 0o7777) === 0o700, 'chmod');
 await br.rename(R, 'hello.txt', R, 'moved.txt', 0); check(br.lookup(R, 'hello.txt') === null && readAll(br, br.lookup(R, 'moved.txt')) === 'hi there', 'rename');
 check((br.attr(br.lookup(R, 'moved.txt')).mode & 0o7777) === 0o700, 'mode follows the rename');
+{ const a = br.mknod(R, 'la', 0o100644, 0, ctx); br.write(a, 0, segs('L')); br.flush(a); br.link(a, R, 'lb');
+  const at = () => { const x = br.attr(a); return (x.mode & 0o7777).toString(8) + ',' + x.nlink + ',' + x.uid; };
+  const s1 = at(); br.setattr(a, { mode: 0o201 }); const s2 = at(); br.setattr(a, { uid: 65534, gid: 65533 }); const s3 = at();
+  const b = br.lookup(R, 'lb'); const s4 = b && br.attr(b).nlink;
+  check(s1 === '644,2,0' && s2 === '201,2,0' && s3 === '201,2,65534' && s4 === 2, 'hard link on the bridge keeps nlink 2 through chmod and chown: ' + [s1, s2, s3, s4]); }
+{ const a = br.mknod(R, 'suid', 0o100644, 0, ctx); br.flush(a); br.setattr(a, { uid: 65534, gid: 65533 }); br.setattr(a, { mode: 0o6555 });
+  const m1 = (br.attr(a).mode & 0o7777).toString(8); br.setattr(a, { uid: 65534, gid: 65532, killPriv: true }); const m2 = (br.attr(br.lookup(R, 'suid')).mode & 0o7777).toString(8);
+  check(m1 === '6555' && m2 === '555', 'chown (killPriv from Linux) drops setuid/setgid on the bridge: ' + m1 + ' ' + m2); }
 br.call('run', { opfs: '/root', opfsWritable: ['w'] });
 err = null; try { br.mknod(R, 'nope', 0o100644, 0, ctx); } catch (e) { err = e.code; } check(err === 'EROFS', 'opfsWritable: ' + err);
 br.call('runEnd');

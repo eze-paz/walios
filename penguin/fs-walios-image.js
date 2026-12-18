@@ -146,10 +146,11 @@ export function waliosImageBackend(o = {}) {
       let k = 0; for (const s of segs) { if (k >= b.length) break; const part = b.subarray(k, k + s.length); s.set(part); k += part.length; }
       return k;
     },
-    write: (n, off, segs) => {
+    write: (n, off, segs, kill) => {
       if (isDir(n)) throw fsError('EISDIR');
       if (n.gone && !n.data && !n.lzOut) throw fsError('ESTALE');
       let k = 0; for (const s of segs) { D.fileWrite(n, off + k, s); k += s.length; }
+      if (kill && n.mode !== undefined) { let m = n.mode; if (m & 0o4000) m &= ~0o4000; if ((m & 0o2010) === 0o2010) m &= ~0o2000; n.mode = m; }   // a write by someone else drops setuid/setgid (Linux asks)
       return k;
     },
     setattr: (n, c) => {
