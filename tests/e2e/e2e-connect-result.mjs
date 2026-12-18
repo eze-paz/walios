@@ -2,7 +2,8 @@
 // It returned 0 as soon as the CONNECT went out, so every port of every host looked open (nmap -sT)
 // and a refused connection read as a server that hung up. Checks, through the real relay:
 //   an open port connects; a closed one is ECONNREFUSED; one with no answer is ETIMEDOUT --
-//   blocking connect, non-blocking connect + select + SO_ERROR, and nmap -sT (open/closed/filtered).
+//   blocking connect, non-blocking connect + select + SO_ERROR, and nmap as an agent runs it
+//   (no -sT, no hand-made data files: open/closed/filtered, -sn).
 //
 //   node tests/e2e/e2e-connect-result.mjs        (headless Chromium; KERNEL_DIR: another kernel/)
 import net from 'node:net';
@@ -57,11 +58,18 @@ try {
   C.check('non-blocking connect: closed = EINPROGRESS, writable, SO_ERROR ECONNREFUSED', /N closed EINPROGRESS w=1 so=ECONNREFUSED/.test(o), o);
   C.check('non-blocking connect: no answer = SO_ERROR ETIMEDOUT', /N silent EINPROGRESS w=1 so=ETIMEDOUT/.test(o), o);
 
-  r = await rig.call('run', 'k', `apk add nmap >/dev/null 2>&1; [ -s /etc/services ] || printf "http 80/tcp\\n" > /etc/services; [ -s /etc/protocols ] || printf "ip 0 IP\\ntcp 6 TCP\\nudp 17 UDP\\n" > /etc/protocols; nmap -sT -Pn -n --max-retries 0 -p ${OPEN},${CLOSED} 10.99.0.2 2>&1; nmap -sT -Pn -n --max-retries 0 -p ${OPEN} 10.99.0.3 2>&1`, 120000);
+  // nmap as an agent runs it: no -sT, no data files made by hand. walios runs everything as uid 0
+  // without raw sockets: nmap took itself for privileged (a SYN scan, "failed to determine
+  // route") until NMAP_UNPRIVILEGED (walios-backend env()) and a build that can read it; and
+  // the 11-27 package had none of its data files (nmap-services, nmap-protocols...).
+  r = await rig.call('run', 'k', `apk add nmap >/dev/null 2>&1; nmap -Pn -n --max-retries 0 -p ${OPEN},${CLOSED} 10.99.0.2 2>&1; nmap -Pn -n --max-retries 0 -p ${OPEN} 10.99.0.3 2>&1; nmap -sn -n 10.99.0.2 2>&1 | tail -2`, 120000);
   const n = r.out;
-  C.check('nmap -sT: the open port is open', new RegExp(`${OPEN}/tcp\\s+open`).test(n), n + r.err);
-  C.check('nmap -sT: the closed port is closed (was: open)', new RegExp(`${CLOSED}/tcp\\s+closed`).test(n), n);
-  C.check('nmap -sT: a port with no answer is filtered (was: open)', new RegExp(`${OPEN}/tcp\\s+filtered`).test(n.split('10.99.0.3').slice(1).join('')), n);
+  C.check('nmap: its data files are there (no "Unable to find nmap-services")', !/Unable to (find|open)/.test(n), n + r.err);
+  C.check('nmap: scans by default (was: setup_target: failed to determine route)', !/failed to determine route/.test(n) && /Nmap scan report for 10\.99\.0\.2/.test(n), n);
+  C.check('nmap: the open port is open', new RegExp(`${OPEN}/tcp\\s+open`).test(n), n);
+  C.check('nmap: the closed port is closed (was: open)', new RegExp(`${CLOSED}/tcp\\s+closed`).test(n), n);
+  C.check('nmap: a port with no answer is filtered (was: open)', new RegExp(`${OPEN}/tcp\\s+filtered`).test(n.split('10.99.0.3').slice(1).join('')), n);
+  C.check('nmap -sn: the host is up', /1 host up/.test(n), n);
 } finally {
   net.connect = c0;
   await rig.close(); fx.close();
