@@ -3,7 +3,7 @@
 import fs from 'node:fs'; import { WALIOS } from './walios-dir.mjs';
 const src = 'vendor/low/static/' + fs.readdirSync('vendor/low/static')[0];
 fs.rmSync('host', { recursive: true, force: true }); fs.cpSync(src, 'host', { recursive: true });
-fs.writeFileSync('host/package.json', '{"type":"module"}'); fs.copyFileSync('wali-adapter.js', 'host/dist/wali-adapter.js');
+fs.writeFileSync('host/package.json', '{"type":"module"}'); fs.copyFileSync('wali-adapter.js', 'host/dist/wali-adapter.js'); fs.copyFileSync('wasi.js', 'host/dist/wasi.js');
 for (const f of fs.readdirSync('.')) if (/^net-.*\.js$/.test(f)) fs.copyFileSync(f, 'host/dist/' + f);
 for (const f of fs.readdirSync('host', { recursive: true })) if (/\.js$/.test(f)) { const p = 'host/' + f, s = fs.readFileSync(p, 'utf8'); if (s.includes('"@lowland/bytes"')) fs.writeFileSync(p, s.replaceAll('"@lowland/bytes"', JSON.stringify(f.split(/[\\/]/).slice(1).map(() => '..').join('/') + '/bytes/index.js'))); }
 let s = fs.readFileSync('host/dist/worker.js', 'utf8');
@@ -23,8 +23,8 @@ sub('created = new WebAssembly.Instance(context.module, {', `if (isWali(context.
 sub('const { _start } = instance.exports;', 'if (waliOf.has(instance)) { waliOf.get(instance).run(); return; }\n        const { _start } = instance.exports;');
 sub('call_entry = () => {', 'call_entry = () => {\n                    if (waliOf.has(instance) && (fn >>> 0) === FORK_ENTRY) { waliOf.get(instance).forkChild(arg); return; }\n                    if (waliOf.has(instance) && (fn >>> 0) === THREAD_ENTRY) { waliOf.get(instance).threadChild(arg); return; }\n                    if (waliOf.has(instance) && (fn >>> 0) === VFORK_ENTRY) { waliOf.get(instance).vforkChild(arg); return; }');
 sub('        get context() {\n            return context;\n        },', '        get context() {\n            return context;\n        },\n        dlState(fork) {\n            return waliOf.get(instance)?.dlState(fork);\n        },');
-s = s.replace('const f = user_function(fn, 1);\n                    return run_handler(() => f(sig))', 'const w = waliOf.get(instance);\n                    const f = w ? instance.exports.__indirect_function_table.get(fn >>> 0) : user_function(fn, 1);\n                    return run_handler(() => (w ? w.callHandler(f, sig) : f(sig)))');
-s = s.replace('const f = user_function(trampoline, 2, "Invalid siginfo trampoline");', 'const w = waliOf.get(instance);\n                        if (w) { const h = instance.exports.__indirect_function_table.get(fn >>> 0); return run_handler(() => w.callHandler(h, sig, w.copySiginfo)) ? 0 : WASM_HANDLER_ESCAPED; }\n                        const f = user_function(trampoline, 2, "Invalid siginfo trampoline");');
+s = s.replace('const f = user_function(fn, 1);\n                    return run_handler(() => f(sig))', 'const w = waliOf.get(instance);\n                    const f = w ? instance.exports.__indirect_function_table.get(w.handlerOf(fn)) : user_function(fn, 1);\n                    return run_handler(() => (w ? w.callHandler(f, sig) : f(sig)))');
+s = s.replace('const f = user_function(trampoline, 2, "Invalid siginfo trampoline");', 'const w = waliOf.get(instance);\n                        if (w) { const h = instance.exports.__indirect_function_table.get(w.handlerOf(fn)); return run_handler(() => w.callHandler(h, sig, w.copySiginfo)) ? 0 : WASM_HANDLER_ESCAPED; }\n                        const f = user_function(trampoline, 2, "Invalid siginfo trampoline");');
 if (s.split('w.callHandler').length !== 3) throw new Error('signal anchors');
 // Import types: JS cannot read them from a Module, so each module carries its own table.
 s += `

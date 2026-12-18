@@ -220,15 +220,8 @@ function worker_imports({ vmlinux, memory }, user) {`);
   fs.writeFileSync('host/dist/index.js', s);
 
   s = fs.readFileSync('host/dist/wali-adapter.js', 'utf8');
-  sub("export const isWali = (module) => WebAssembly.Module.imports(module).some((i) => i.module === 'wali');", "const importsOf = new WeakMap(), listImports = (m) => { let l = importsOf.get(m); if (!l) importsOf.set(m, l = WebAssembly.Module.imports(m)); return l; };\nexport const isWali = (module) => listImports(module).some((i) => i.module === 'wali');");
-  sub("    for (const i of WebAssembly.Module.imports(module)) {\n      if (i.kind !== 'function') continue;", "    for (const i of listImports(module)) {\n      if (i.kind !== 'function') continue;");
-  sub('scratch || (scratch = growBy(1))', 'scratch || (scratch = mapRange(PAGE))');
-  sub('const p = growBy(ARGS_PAGES),', 'const p = mapRange(ARGS_PAGES * PAGE),');
-  sub('if (!abuf) abuf = growBy(ASYNC_PAGES);', 'if (!abuf) abuf = mapRange(ASYNC_PAGES * PAGE);');
-  sub('vpage = growBy(2);', 'vpage = mapRange(2 * PAGE);');
   sub('      forkRet = K(NR.clone, FORK_ENTRY,', '      view(); globalThis.__waliForkSp = u32[abuf >> 2];\n      forkRet = K(NR.clone, FORK_ENTRY,');
   sub('const pid = K1(NR.clone, VFORK_ENTRY, vpage, 0x100 | 17 /* CLONE_VM, SIGCHLD */, 0, 0, 0);', 'globalThis.__waliVfork = true; const pid = K1(NR.clone, VFORK_ENTRY, vpage, 0x100 | 17 /* CLONE_VM, SIGCHLD */, 0, 0, 0); globalThis.__waliVfork = false;');
-  sub('vpage = at; const e = inst.exports; if (e.__stack_pointer)', 'vpage = at; const e = inst?.exports; if (e?.__stack_pointer)');
-  sub('  return { imports, attach:', '  return { imports, addRoom: (p, n) => { free.length = 0; if (n) free.push([p, n]); }, attach:');
+  sub('ctl = words()[10]; const e = inst.exports; if (e.__stack_pointer)', 'ctl = words()[10]; const e = inst?.exports; if (e?.__stack_pointer)');
   fs.writeFileSync('host/dist/wali-adapter.js', s);
 }

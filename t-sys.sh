@@ -1,0 +1,2 @@
+# FILES=bin/t/t-sys32.wasm=bin/t-sys32,bin/t/t-sys64.wasm=bin/t-sys64 node run-node.mjs "$(cat t-sys.sh)" 4 110   (built with t-sys-cc.mjs; also with BLOCKS=4095)
+for s in siginfo waitid threadmask ppoll epoll fds sendmsg locks files ipc shared threads jump info; do for b in 32 64; do timeout -s KILL 20 t-sys$b $s >/tmp/o 2>&1; r=$?; grep -v '^t-sys' /tmp/o | sed "s/^/long$b /"; [ $r -gt 1 ] && echo "long$b $s ended with $r"; done; done
