@@ -44,5 +44,9 @@ sub('                    vmlinux,\n                    memory,\n                
 sub('                const direct = new MessageChannel();', '                if (context?.block !== undefined && user_memory === UserMemory.Share) pool.ref(context.block);\n                const direct = new MessageChannel();');
 sub('                return user.context;\n', '                const c = user.context; if (!c) return c; const dl = user.dlState(false);\n                return c.blk ? { module: c.module, maximum_pages: c.maximum_pages, block: c.blk.id, dl } : { module: c.module, memory: c.memory, maximum_pages: c.maximum_pages, dl };\n');
 sub('            worker_exit() {\n', '            worker_exit() {\n                leave();\n');
+// A thread that breaks a rule (writes past the end, say) ends its whole program, as on any Linux; before, the other threads lived on and the program hung.
+sub('                    console.error("error running user module:", error);', `                    console.error("error running user module:", error);
+                    if (context?.blk) while (context.blk.held > 0) context.blk.release();
+                    if (waliOf.has(instance)) { const K = get_kernel_instance().exports.syscall; K(129 /* kill */, K(172 /* getpid */, 0, 0, 0, 0, 0, 0), 11 /* SIGSEGV */, 0, 0, 0, 0); K(94 /* exit_group: it had a handler */, 139, 0, 0, 0, 0, 0); }`);
 if (process.env.MAXMB) sub('if (maximum < minimum)', 'maximum = Math.min(maximum, ' + process.env.MAXMB * 16 + ');\n                if (maximum < minimum)');   // each program reserves at most this
 fs.writeFileSync('host/dist/worker.js', s);

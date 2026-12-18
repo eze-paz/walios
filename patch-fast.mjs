@@ -75,7 +75,7 @@ function setup_fast(m) {
     fast.drop = (c) => { if (c.own) { if (c.blk) c.blk.drop(); else fast.worn = true; } release_share(c); };
     // The spare memory, if it can hold a program of this kind. A block that was moved out meanwhile is not worth bringing back.
     fast.take_spare = (block) => { const s = fast.spare; if (!s || !s.blk === block) return null; fast.spare = null; crew.letGo();
-        if (s.blk) { if (pool.c[pool.f(s.blk.id, 1)] !== 0) { s.blk.drop(); return null; } s.blk.acquire(); } return s; };
+        if (s.blk && !s.blk.tryAcquire()) { s.blk.drop(); return null; } return s; };
     // Where the main stack starts when it lies at the very bottom of memory (nothing but zeros below it in a fresh program), else 0.
     fast.top_of = (c, program) => { const i = images.ids.get(c.module); if (i === undefined) return 0; let t = images.top(i); if (t >= 0) return t; if (!c.clean) return 0;
         t = program.exports.__stack_pointer?.value >>> 0; if (!(t && t % 4 === 0 && t <= sizeOf(c) && empty(bytesOf(c), 0, t))) t = 0; return images.top(i, t); };
@@ -148,9 +148,10 @@ function block_context(init, u, module) {
     src.acquire();   // brings it back if it was moved out
     try {
         const size = src.size, from = u.top && u.sp > 4096 && u.sp <= u.top ? (u.sp - 1024) & ~4095 : 0;
-        let blk = null, program = null, extra = 0; const s = fast.spare && sizeOf(fast.spare) <= size + (256 << 16) ? fast.take_spare(true) : null;
+        let blk = null, program = null, extra = 0; let s = fast.spare && sizeOf(fast.spare) <= size + (256 << 16) ? fast.take_spare(true) : null;
+        if (s) { s.blk.max = u.maximum_pages; try { growTo(s, size / 65536); } catch { s.blk.drop(); s = null; } }   // no room next to the parent: the copy may start moved out
         if (s) {
-            blk = s.blk; blk.max = u.maximum_pages; growTo(s, size / 65536); extra = blk.size - size;
+            blk = s.blk; extra = blk.size - size;
             const old = bytesOf({ blk: src, memory: pool.memory }), u8 = bytesOf(s); if (s.program && extra) u8.fill(0, size);   // bytesOf: another worker may have enlarged the shared memory
             u8.set(old.subarray(from, size), from); if (s.module === module && !u.dl) program = s.program;
         } else {
