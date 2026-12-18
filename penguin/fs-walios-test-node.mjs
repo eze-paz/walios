@@ -81,6 +81,13 @@ check((br.attr(br.lookup(R, 'moved.txt')).mode & 0o7777) === 0o700, 'mode follow
 br.call('run', { opfs: '/root', opfsWritable: ['w'] });
 err = null; try { br.mknod(R, 'nope', 0o100644, 0, ctx); } catch (e) { err = e.code; } check(err === 'EROFS', 'opfsWritable: ' + err);
 br.call('runEnd');
+// a scoped bridge whose OPFS folder is not there yet: empty, and the first file makes it
+const sab2 = new SharedArrayBuffer(32 + (1 << 20)); ow.postMessage({ t: 'sab', ch: 1, sab: sab2, scope: 'fresh' }); await new Promise((r) => setTimeout(r, 200));
+const b2 = waliosBridgeBackend({ emit: () => {} }); b2.call('sab', { sab: sab2, scope: 'fresh' }); b2.call('run', { opfs: '/root/fresh' });
+check(b2.list(b2.root).filter((e) => e.name !== '.ssh').length === 0, 'fresh scope lists empty');
+const nf = b2.mknod(b2.root, 'first.txt', 0o100644, 0, ctx); b2.write(nf, 0, segs('one')); b2.flush(nf);
+br.call('run', { opfs: '/root' }); const fd = br.lookup(R, 'fresh');
+check(!!fd && readAll(br, br.lookup(fd, 'first.txt')) === 'one', 'first file made the scope folder');
 console.log(ok + ' ok, ' + bad + ' failed');
 console.log((await k2.call('stat')).split('\n').filter((l) => /^(file|bytes|entries|passes|records|errors|last_error)/.test(l)).join('; '));
 ow.terminate(); process.exit(bad ? 1 : 0);

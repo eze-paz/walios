@@ -96,11 +96,13 @@ export function waliosBridgeBackend(o = {}) {
   const nodeFor = (rel, e) => { const dir = !!e.d; let n = nodes.get(rel); if (!n || n.dir !== dir || n.gone) { n = new Node(rel, dir); nodes.set(rel, n); } n.e = e; return n; };
   function listing(d, fresh) {
     if (!fresh && d.list && performance.now() - d.list.at < LIST_TTL) return d.list.ents;
-    const r = pathCall(OFS.READDIR, d.rel);
-    const arr = JSON.parse(td.decode(data.subarray(0, r.res))), ents = new Map();
+    let r;
+    // A scoped bridge whose folder does not exist yet (a fresh browser): the mount is empty, not gone; the first write makes it (walios: the same)
+    try { r = pathCall(OFS.READDIR, d.rel); } catch (e) { if (!(e.code === 'ENOENT' && d === root)) throw e; r = null; }
+    const arr = r ? JSON.parse(td.decode(data.slice(0, r.res))) : [], ents = new Map();
     for (const e of arr) ents.set(e.n, e);
     for (const [rel, n] of virt) if (rel.slice(0, rel.lastIndexOf('/') + 1 || 0) === (d.rel ? d.rel + '/' : '') && !ents.has(n.e.n)) ents.set(n.e.n, n.e);
-    if (r.aux > 0 && !d.cloudWarned) { d.cloudWarned = true; out('walios: ' + r.aux + ' files in ' + guest(d.rel) + ' are only in the cloud and cannot be downloaded in this tab\n'); }
+    if (r && r.aux > 0 && !d.cloudWarned) { d.cloudWarned = true; out('walios: ' + r.aux + ' files in ' + guest(d.rel) + ' are only in the cloud and cannot be downloaded in this tab\n'); }
     d.list = { at: performance.now(), ents };
     return ents;
   }
@@ -139,7 +141,13 @@ export function waliosBridgeBackend(o = {}) {
     n.id = r.res; n.size = big(r); opened.add(n); return n.id;
   }
   let quotaWarned = 0; const opened = new Set();
-  function close(n) { if (!n.id) return; const id = n.id; n.id = 0; n.size = undefined; opened.delete(n); call(OFS.CLOSE, id, 0, 0, null); stale(parentOf(n.rel)); }
+  function close(n) {
+    if (!n.id) return; const id = n.id, size = n.size, wrote = n.wrote; n.id = 0; n.size = n.wrote = undefined; opened.delete(n); call(OFS.CLOSE, id, 0, 0, null);
+    // the kept listing learns the size and time (a new listing per file closed made 200 small files cost 2 s); not written: nothing changed
+    const p = parentOf(n.rel), name = n.rel.slice(n.rel.lastIndexOf('/') + 1), e = p && p.list && p.list.ents.get(name);
+    if (!wrote) return; if (!e || e.d) return stale(p);
+    n.e = { ...e, s: size !== undefined ? size : e.s, m: Date.now() }; p.list.ents.set(name, n.e);
+  }
   const max = () => data.length;
   function read(n, off, segs) {
     if (n.dir) throw fsError('EISDIR');
@@ -164,18 +172,19 @@ export function waliosBridgeBackend(o = {}) {
       if (!r.res) { if (done) return done; throw fsError('EIO'); }
       k += r.res; done += r.res;
     }
-    n.size = Math.max(n.size || 0, off + done); n.mt = undefined;
+    n.size = Math.max(n.size || 0, off + done); n.mt = undefined; n.wrote = true;
     return done;
   }
   function makeFile(d, name, mode, ctx) {
     const rel = join(d.rel, name); fence(rel);
-    if (find(d, name, true)) throw fsError('EEXIST');
-    const b = te.encode(rel), r = call(OFS.OPEN, b.length, 3, 0, b);   // create, exclusive
+    if (virt.has(rel)) throw fsError('EEXIST');
+    const b = te.encode(rel), r = call(OFS.OPEN, b.length, 3, 0, b);   // create, exclusive: the bridge answers EEXIST (atomic there, as walios relies on)
     if (r.res <= 0) throw fail(r.res || -ERR.EIO);
     const n = nodeFor(rel, { n: name, s: 0, m: Date.now() }); n.id = r.res; n.size = 0; opened.add(n);
-    if ((mode & 0o7777) !== (guessMode(rel) & 0o7777)) { pathCall(OFS.SETMODE, rel, mode & 0o7777); n.e = { ...n.e, p: mode & 0o7777 }; }
+    if ((mode & 0o7777) !== 0o644) { pathCall(OFS.SETMODE, rel, mode & 0o7777); n.e = { ...n.e, p: mode & 0o7777 }; }   // walios: only a mode other than OPFS's default 0644 is kept; the rest is guessed (privateDirs 0600, *.sh 0755)
     if (ctx && (ctx.uid || ctx.gid)) { pathCall(OFS.SETOWNER, rel, ctx.uid, ctx.gid); n.e = { ...n.e, o: [ctx.uid, ctx.gid] }; }
-    stale(d); return n;
+    if (d.list) d.list.ents.set(name, n.e); else stale(d);   // the new name goes into the kept listing: no new listing per file made
+    return n;
   }
   function rename(d1, n1, d2, n2, flags) {
     if (flags & ~1) throw fsError('EINVAL');   // RENAME_EXCHANGE: the bridge has nothing for it
@@ -224,7 +233,7 @@ export function waliosBridgeBackend(o = {}) {
     setattr: (n, c) => {
       fence(n.rel);
       if (n.virt) { if (c.mode !== undefined) n.virt.mode = (n.virt.mode & S_IFMT) | (c.mode & 0o7777); if (c.uid !== undefined) n.virt.uid = c.uid; if (c.gid !== undefined) n.virt.gid = c.gid; return; }
-      if (c.size !== undefined) { if (n.dir) throw fsError('EISDIR'); const id = open(n), r = call(OFS.TRUNC, id, c.size, 0, null); if (r.res < 0) throw fail(r.res); n.size = c.size; n.mt = undefined; }
+      if (c.size !== undefined) { if (n.dir) throw fsError('EISDIR'); const id = open(n), r = call(OFS.TRUNC, id, c.size, 0, null); if (r.res < 0) throw fail(r.res); n.size = c.size; n.mt = undefined; n.wrote = true; }
       if (c.mode !== undefined || c.killPriv) {
         const a = attr(n); let m = c.mode !== undefined ? c.mode & 0o7777 : a.mode & 0o7777;
         if (c.killPriv) { if (m & 0o4000) m &= ~0o4000; if ((m & 0o2010) === 0o2010) m &= ~0o2000; }
