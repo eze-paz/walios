@@ -93,6 +93,13 @@ pg-files (branch pg-files, 092622c, `waliosPlug()` in `fs-walios.js`) is ready t
 two devices whose roots have a folder per conversation, mounted once in the base at `/run/pg/wf/b` and `/run/pg/wf/i`, bound onto the
 conversation's `/root` (or `m.disk`/`m.opfs`) by `beforeRun`; `afterRun` closes the bridge's files and runs the image's end-of-run pass.
 
+pg-net-x11 (branch pg-net-x11, 4894bb1, notes/net-x11.md "For pg-core") is ready, not connected here yet: `createNetwork({wisp:'sab',
+wispSab})` / `net.setWispSab`, `net.tcpOpen(dport, mp)`, `listeningPorts` from `/proc/net/tcp*`, X11 autostart (`starterFiles`,
+`STARTER_RUN` in `initLines`, `PENGUIN_AUTOSTART` env per run, `net.setAutostart`), `fbufOpen(mp, pool)`. One Linux has one network
+card, but a host sends a `wisp-sab` per conversation and terminates that conversation's network worker with it: the machine must keep a
+SAB of a live conversation and switch to another one when its owner ends (asked of pg-net-x11). Loopback ports and the X display are
+then shared by the tab's conversations.
+
 ## Numbers (Mac mini, `node -r ./pw-159.cjs t-core.mjs`, not alone on the Mac; range of two rounds: before and after merging `penguin` 2d2df73, both in this worktree's own Mac folder)
 
 | | Chromium | Firefox | WebKit |
