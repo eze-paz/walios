@@ -67,8 +67,8 @@ export function fewerLocals(src, { from: least = 24 } = {}) {
 
   p = sec(10).s; const n = u(), bodies = []; for (let i = 0; i < n; i++) { const a = p, size = u(), s = p; const b = one(types[ft[i]], s + size); p = s + size; bodies.push(b ? [U(b.length), b] : [src.subarray(a, p)]); }
   if (!stats.functions) return Object.assign(src.slice(), { stats });
-  const body = [U(n), ...bodies.flat()], size = body.reduce((t, x) => t + x.length, 0), parts = [src.subarray(0, 8)];
+  const body = [U(n)].concat(bodies.flat()), size = body.reduce((t, x) => t + x.length, 0), parts = [src.subarray(0, 8)];
   for (const s of secs) { // hints for branches name positions in the code, which have moved
-    if (s.id === 10) parts.push([10, ...U(size)], ...body); else if (!(s.id === 0 && dec.decode(src.subarray(s.s + 1, s.s + 1 + src[s.s])).startsWith('metadata.code.'))) parts.push(src.subarray(s.a, s.e)); }
+    if (s.id === 10) { parts.push([10, ...U(size)]); for (const x of body) parts.push(x); } else if (!(s.id === 0 && dec.decode(src.subarray(s.s + 1, s.s + 1 + src[s.s])).startsWith('metadata.code.'))) parts.push(src.subarray(s.a, s.e)); }
   const out = new Uint8Array(parts.reduce((t, x) => t + x.length, 0)); let q = 0; for (const x of parts) { out.set(x, q); q += x.length; } return Object.assign(out, { stats });
 }
