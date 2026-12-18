@@ -1,0 +1,18 @@
+// Fetches walios's published files by name from its package index and checks their sha256.
+//   node fetch-bin.mjs busybox.wasm            an OS file -> bin/busybox.wasm
+//   node fetch-bin.mjs pkg:bash pkg:git        a package -> bin/pkg/bash/bash.wasm, bin/pkg/git/git.pkg.tar.gz (with :deps also its module packages)
+import fs from 'node:fs'; import crypto from 'node:crypto'; import path from 'node:path'; import { pathToFileURL } from 'node:url'; import { WALIOS } from './walios-dir.mjs';
+export const index = JSON.parse(fs.readFileSync(WALIOS + '/package-index.json', 'utf8'));
+const walk = (o, n) => { if (o && typeof o === 'object') { if (o[n] && o[n].sha256) return o[n]; for (const k in o) { const r = walk(o[k], n); if (r) return r; } } };
+// where a package's file is kept: each one in a folder of its own
+export const pkgFile = (p) => { const e = index.packages[p]; return e?.file && new URL('bin/pkg/' + p + '/' + path.basename(e.file), import.meta.url); };
+export async function fetchOne(n) {
+  const pkg = /^pkg:([^:]+)(:deps)?$/.exec(n); let e, f;
+  if (pkg) { const p = index.packages[pkg[1]]; e = p && index.files[p.file]; f = pkgFile(pkg[1]);
+    if (pkg[2]) for (const d of p?.deps || []) if (index.packages[d]?.kind === 'mod') await fetchOne('pkg:' + d + ':deps'); }
+  else { e = walk(index, n); f = new URL('bin/' + path.basename(n), import.meta.url); }
+  if (!e) return console.log('not in index: ' + n); if (fs.existsSync(f)) return console.log('have ' + n);
+  const b = Buffer.from(await (await fetch(e.dropbox)).arrayBuffer()), h = crypto.createHash('sha256').update(b).digest('hex');
+  if (h !== e.sha256) throw new Error(n + ': sha256 differs (' + b.length + ' bytes)'); fs.mkdirSync(new URL('.', f), { recursive: true }); fs.writeFileSync(f, b); console.log(b.length, n);
+}
+if (import.meta.url === pathToFileURL(process.argv[1] || '').href) for (const n of process.argv.slice(2)) await fetchOne(n);

@@ -1,0 +1,85 @@
+// Fast program start. Workers are not ended when their program ends: each resets itself while nobody waits for
+// it (new kernel instance, cleaned memory, program instance ready) and takes the next program. A worker that starts
+// a program hands it straight to an idle worker over a port of its own; the page is only asked for new workers.
+// Compiled programs are kept, found again by comparing the whole file, and given to every worker.
+const PAGE = 65536, IDLE = 0, NEXT = 1, HELD = 2, HOLD = 3, MAXID = 60000, ST = 16, GONE = 0, READY = 1, BUSY = 2, FULL = 3;   // FULL: idle, with an empty memory and a program instance ready
+export const KEEP = 12, SPARE_PAGES = 512;          // idle workers kept; a program that grew past 32 MB takes its worker with it
+const SLOTS = 64, CHUNK = 262144, IMAGES = SLOTS * CHUNK, IMAGES_MAX = 2048 * PAGE, MAXIMG = 256;
+// (a, b, n) -> 1 when the n bytes at a and b are the same
+const SAME = Uint8Array.from([0,97,115,109,1,0,0,0, 1,8,1,96,3,127,127,127,1,127, 2,11,1,1,101,1,109,2,3,1,128,128,4, 3,2,1,0, 7,5,1,1,99,0,0,
+  10,77,1,75,0, 2,64, 2,64, 3,64, 32,2,65,8,73,13,1, 32,0,41,3,0,32,1,41,3,0,82,13,2, 32,0,65,8,106,33,0, 32,1,65,8,106,33,1, 32,2,65,8,107,33,2, 12,0, 11, 11,
+  3,64, 32,2,69,4,64,65,1,15,11, 32,0,45,0,0,32,1,45,0,0,71,13,1, 32,0,65,1,106,33,0, 32,1,65,1,106,33,1, 32,2,65,1,107,33,2, 12,0, 11, 11, 65,0, 11]);
+{ let i = SAME.indexOf(10, 42); const body = SAME.length - i - 4; SAME[i + 1] = body + 2; SAME[i + 3] = body; }
+export const createShared = () => ({ table: new SharedArrayBuffer((ST + MAXID) * 4), images: new WebAssembly.Memory({ initial: IMAGES / PAGE, maximum: IMAGES_MAX / PAGE, shared: true }), index: new SharedArrayBuffer((16 + SLOTS + MAXIMG * 8) * 4) });
+
+// --- the page: makes workers, passes ports on, gives every worker each compiled program
+export function createFleet(spawn, base, want) {
+  const shared = createShared(), t = new Int32Array(shared.table), all = new Map(), modules = []; let closed = false, later = false;
+  // How many idle workers may hold a memory. WebKit crashes the page when many memories of 2 GB are reserved at once.
+  // In the one shared memory: one for every 64 MB of it.
+  t[HOLD] = base.pool ? Math.min(KEEP, new Int32Array(base.pool.ctl)[7] >> 10) : globalThis.SPARE_MEMORIES ?? (/AppleWebKit/.test(globalThis.navigator?.userAgent || '') && !/Chrom/.test(navigator.userAgent) ? 2 : KEEP);
+  const add = (id, idle) => { Atomics.store(t, ST + id, BUSY); const w = spawn((m) => on(id, m)); if (!w) return { post() {} }; all.set(id, w); w.post({ type: 'setup', id, idle, shared, modules, ...base }); return w; };   // an idle one says READY itself
+  const refill = () => { if (later || closed) return; later = true; setTimeout(() => { later = false; if (closed) return; for (let n = want - Atomics.load(t, IDLE) - pending; n > 0; n--) { pending++; add(Atomics.add(t, NEXT, 1), true); } }, 0); };
+  let pending = 0;
+  function on(id, m) { switch (m.type) {
+    case 'fast_link': { let w = all.get(m.to); if (m.add) { w = add(m.to, false); refill(); } w?.post({ type: 'link', port: m.port }, [m.port]); return true; }
+    case 'fast_ready': pending--; return true;
+    case 'fast_refill': refill(); return true;
+    case 'fast_module': modules.push([m.i, m.module]); for (const [k, w] of all) if (k !== id) w.post({ type: 'module', i: m.i, module: m.module }); return true;
+    case 'fast_gone': all.delete(id); refill(); return true; } return false; }
+  return { open: refill, start(init) { for (const [id, w] of all) if (Atomics.compareExchange(t, ST + id, READY, BUSY) === READY || Atomics.compareExchange(t, ST + id, FULL, BUSY) === FULL) { Atomics.sub(t, IDLE, 1); w.post(init); refill(); return; } add(Atomics.add(t, NEXT, 1), false).post(init); refill(); },
+    close: () => { closed = true; } };
+}
+
+// --- a worker
+export class Crew {
+  constructor(m, post, listen) { this.id = m.id; this.post = post; this.listen = listen; this.t = new Int32Array(m.shared.table); this.links = new Map(); }
+  // A program goes to a worker that has a memory ready, a kernel thread to one that has not; any idle worker will do.
+  send(init) { const t = this.t, first = init.user ? FULL : READY, claim = (id, s) => Atomics.compareExchange(t, ST + id, s, BUSY) === s;
+    for (const want of [first, READY + FULL - first]) {
+      for (const [id, p] of this.links) { const s = Atomics.load(t, ST + id); if (s === GONE) { this.links.delete(id); p.close(); } else if (s === want && claim(id, s)) { this.took(); p.postMessage(init); return; } }
+      const n = Math.min(Atomics.load(t, NEXT), MAXID); for (let i = n - 1; i >= 0 && Atomics.load(t, IDLE) > 0; i--) if (Atomics.load(t, ST + i) === want && claim(i, want)) { this.took(); this.join(i, false, init); return; } }
+    const to = Atomics.add(t, NEXT, 1); if (to >= MAXID) throw new Error('out of worker numbers'); Atomics.store(t, ST + to, BUSY); this.join(to, true, init); }
+  join(to, add, init) { const c = new MessageChannel(); this.post({ type: 'fast_link', to, add, port: c.port1 }, [c.port1]); c.port2.postMessage(init); this.links.set(to, c.port2); }
+  took() { if (Atomics.sub(this.t, IDLE, 1) === KEEP >> 1) this.post({ type: 'fast_refill' }); }
+  link(port, on) { this.listen(port, { message: on }); port.start?.(); }
+  keep() { return Atomics.load(this.t, IDLE) < KEEP; }
+  hold() { if (Atomics.add(this.t, HELD, 1) < this.t[HOLD]) return true; this.letGo(); return false; }   // may this worker keep its memory while idle?
+  letGo() { Atomics.sub(this.t, HELD, 1); }
+  ready(full) { Atomics.add(this.t, IDLE, 1); Atomics.store(this.t, ST + this.id, full ? FULL : READY); }
+  gone() { Atomics.store(this.t, ST + this.id, GONE); this.post({ type: 'fast_gone' }); }
+}
+
+// Programs already compiled. The bytes are compared as Linux hands them over, so a changed file is never mistaken for an old one.
+// index: [0] lock, [1] count, [2] bytes used, [16..] scratch slots in use, then per program: offset, size, smallest and largest memory, 1 + stack top (0: not known yet)
+export class Images {
+  constructor(shared, post) { this.m = shared.images; this.x = new Int32Array(shared.index); this.post = post; this.mods = new Map(); this.ids = new WeakMap(); this.same = new WebAssembly.Instance(new WebAssembly.Module(SAME), { e: { m: shared.images } }).exports.c; }
+  add(i, module) { if (!this.mods.has(i)) { this.mods.set(i, module); this.ids.set(module, i); } }
+  e(i, k) { return this.x[16 + SLOTS + i * 8 + k]; }
+  u8() { const end = IMAGES + Atomics.load(this.x, 2); if (this.m.buffer.byteLength < end) this.m.grow(0); return new Uint8Array(this.m.buffer); }
+  begin(size) { this.size = size; this.buf = null; this.at = 0; this.cand = this.next(0); if (this.cand < 0) this.buf = new Uint8Array(size); }
+  next(i) { for (const n = Atomics.load(this.x, 1); i < n; i++) if (this.e(i, 1) === this.size && this.mods.has(i)) return i; return -1; }
+  write(kernel, from, to, n) {
+    if (this.buf) { if (to > this.size - n) return -22; this.buf.set(new Uint8Array(kernel, from, n), to); return 0; }
+    if (to !== this.at || to + n > this.size || n > CHUNK) { this.miss(-1); return this.write(kernel, from, to, n); }
+    const u = this.u8(); let s = this.id % SLOTS | 0; while (Atomics.compareExchange(this.x, 16 + s, 0, 1) !== 0) s = (s + 1) % SLOTS;
+    u.set(new Uint8Array(kernel, from, n), s * CHUNK);
+    while (this.cand >= 0 && !this.same(s * CHUNK, this.e(this.cand, 0) + to, n)) { const old = this.e(this.cand, 0); let c = this.next(this.cand + 1); while (c >= 0 && !this.same(old, this.e(c, 0), to)) c = this.next(c + 1); if (c < 0) this.miss(old); else this.cand = c; }
+    Atomics.store(this.x, 16 + s, 0); if (this.buf) return this.write(kernel, from, to, n); this.at = to + n; return 0; }
+  miss(old) { if (old < 0) old = this.e(this.cand, 0); this.buf = new Uint8Array(this.size); this.buf.set(new Uint8Array(this.u8().buffer, old, this.at)); this.cand = -1; }
+  hit() { if (this.buf || this.cand < 0 || this.at !== this.size) return null; const i = this.cand; return { module: this.mods.get(i), min: this.e(i, 2), max: this.e(i, 3) }; }
+  top(i, v) { const o = 16 + SLOTS + i * 8 + 4; if (v !== undefined) Atomics.store(this.x, o, v + 1); return Atomics.load(this.x, o) - 1; }
+  take() { const b = this.buf; this.buf = null; return b; }
+  store(bytes, module, min, max) { const x = this.x; while (Atomics.compareExchange(x, 0, 0, 1) !== 0) Atomics.wait(x, 0, 1, 5);
+    try { const i = x[1], at = IMAGES + x[2], size = (bytes.length + 15) & ~15; if (i >= MAXIMG || at + size > IMAGES_MAX) return;
+      const u0 = this.u8(); for (let k = 0; k < i; k++) if (this.e(k, 1) === bytes.length) { let same = true; for (let q = 0; q < bytes.length && same; q++) same = u0[this.e(k, 0) + q] === bytes[q]; if (same) { this.add(k, module); return; } }   // two workers compiled it at the same moment
+      const need = Math.ceil((at + size) / PAGE) - this.m.buffer.byteLength / PAGE; if (need > 0) this.m.grow(need);
+      new Uint8Array(this.m.buffer).set(bytes, at); const o = 16 + SLOTS + i * 8; x[o] = at; x[o + 1] = bytes.length; x[o + 2] = min; x[o + 3] = max; Atomics.store(x, 2, x[2] + size); Atomics.store(x, 1, i + 1);
+      this.add(i, module); this.post({ type: 'fast_module', i, module }); } catch { /* not kept: compiled again next time */ } finally { Atomics.store(x, 0, 0); Atomics.notify(x, 0, 1); } }
+}
+
+// Empties a program's memory. `top`: where its stack starts when the stack lies at the bottom of memory (else 0). Below the part
+// that was used the stack was never written, so cleaning stops at the first megabyte that is still empty.
+export function wipe(u, top) { u.fill(0, top); const M = 1 << 20;
+  for (let hi = top; hi > 0; hi -= M) { const lo = Math.max(0, hi - M); if (hi !== top && empty(u, lo, hi)) break; u.fill(0, lo, hi); } }
+export function empty(u, lo, hi) { const w = new Int32Array(u.buffer, u.byteOffset + lo, (hi - lo) >> 2); for (let i = 0; i < w.length; i += 1) if (w[i] !== 0) return false; return true; }

@@ -1,0 +1,1 @@
+const M=require('module'),o=M._resolveFilename;M._resolveFilename=function(r,...a){return r==='playwright'?(process.platform==='darwin'?require('os').homedir()+'/penguin/pw/node_modules/playwright/index.js':'C:/Users/aezequiel/Desktop/AI_Projects/sandpie-server/node_modules/playwright-core/index.js'):o.call(this,r,...a)};

@@ -1,0 +1,11 @@
+// BROWSER=webkit|firefox|chromium node -r ./pw-159.cjs t-access-web.mjs [random programs] [seed]: t-access.mjs inside a worker of a browser, since every engine compiles and stops programs in its own way.
+import './queue.mjs'; import fs from 'node:fs'; import http from 'node:http'; import { createRequire } from 'node:module';
+const test = fs.readFileSync('t-access.mjs', 'utf8').replace(/^import .*$/m, ''), conv = fs.readFileSync(process.env.CONV || 'to-block.js', 'utf8').replace('export function', 'function');
+const shim = `const process = { argv: ${JSON.stringify(['', '', ...process.argv.slice(2)])}, env: { SHOW: ${JSON.stringify(process.env.SHOW || '')} }, exit: (c) => { postMessage({ code: c }); } }, console = { log: (x) => postMessage({ line: x }) }, fs = { writeSync: (f, x) => console.log(x.trim()) };
+const Buffer = { from: (s) => new TextEncoder().encode(s), compare: (a, b) => { if (a.length !== b.length) return 1; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return 1; return 0; } }; onerror = (e) => { postMessage({ line: 'FAIL ' + e.message, code: 1 }); }; onunhandledrejection = (e) => { postMessage({ line: 'FAIL ' + e.reason, code: 1 }); };\n`;
+const srv = http.createServer((q, r) => { r.writeHead(200, { 'content-type': q.url === '/w.js' ? 'text/javascript' : 'text/html', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' });
+  r.end(q.url === '/w.js' ? shim + `const toBlock = (() => {${conv}\nreturn toBlock; })();\n` + test : '<!doctype html><title>t</title>'); });
+await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const name = process.env.BROWSER || 'chromium', b = await createRequire(import.meta.url)('playwright')[name].launch({ headless: true }), pg = await b.newPage(); let end; const over = new Promise((r) => { end = r; });
+await pg.exposeFunction('say', (m) => { if (m.line) console.log(name + ': ' + m.line); if (m.code !== undefined) end(m.code); });
+await pg.goto(`http://127.0.0.1:${srv.address().port}/`); await pg.evaluate(() => { const w = new Worker('/w.js', { type: 'module' }); w.onmessage = (e) => say(e.data); w.onerror = (e) => say({ line: 'FAIL ' + e.message, code: 1 }); });
+const code = await over; await b.close(); process.exit(code);
