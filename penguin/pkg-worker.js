@@ -124,6 +124,9 @@ function hostcall(f, reply, sid) {
 
 // a conversation's root as the helper (base namespace) sees it: cfg.sidRoot '/run/pg/s/{sid}/m'; '-' or no template = '/'
 let SIDROOT = '';
+// a host call's reply waits for the add-pkg messages that came before it: walios's hostChannel answers `apk add` right after posting them,
+// and the command must find its /bin stub (e2fsprogs: /bin/chattr was still busybox's link)
+let adds = Promise.resolve();
 const sidRoot = (sid) => (SIDROOT && sid && sid !== '-' ? SIDROOT.replace('{sid}', sid) : '');
 const stats = { progs: 0, progMs: 0, tars: 0, tarMs: 0, converted: 0, convMs: 0, cacheHits: 0 };
 const DEBUG = /[?&]debug/.test(self.location.search);
@@ -132,10 +135,10 @@ addEventListener('message', async (e) => { const m = e.data; if (!m?.pkg) return
     if (m.pkg === 'cfg') { if (m.base) BASE = m.base; if (m.sidRoot !== undefined) SIDROOT = m.sidRoot; if (m.packages?.index) CFG = { index: new URL(m.packages.index, BASE).href, mirrors: m.packages.mirrors || ['dropbox', 'cloudflare'] };
       const fresh = Object.keys(m.manifest || {}).filter((n) => manifest[n] !== m.manifest[n]); Object.assign(manifest, m.manifest || {}); Object.assign(lazyTars, m.lazyTars || {}); await stubs(fresh, false); }
     if (m.pkg === 'add') { manifest[m.name] = m.url; added.set(m.name, { name: m.name, url: m.url, tars: m.tars, lazyTars: m.lazyTars });
-      if (Array.isArray(m.tars) && m.tars.length) lazyTars[m.url] = m.tars; if (m.lazyTars) Object.assign(lazyTars, m.lazyTars); await stubs([m.name], true, m.root); }
+      if (Array.isArray(m.tars) && m.tars.length) lazyTars[m.url] = m.tars; if (m.lazyTars) Object.assign(lazyTars, m.lazyTars); const p = stubs([m.name], true, m.root); adds = adds.then(() => p).catch(() => {}); await p; }
     if (m.pkg === 'mount') await loadTar(m.url, m.prefix, m.root);
     if (m.pkg === 'files') await helperDo('x', filesTar(m.files, m.mode), m.root || '/');
-    if (m.pkg === 'reply') { const f = calls.get(m.id); if (f) { calls.delete(m.id); f(m.reply || { ok_call: false, error: 'empty reply' }); } return; }
+    if (m.pkg === 'reply') { const f = calls.get(m.id); if (f) { calls.delete(m.id); adds.then(() => f(m.reply || { ok_call: false, error: 'empty reply' })); } return; }
     if (m.pkg === 'stats') r = { ...stats, added: [...added.values()] };
   } catch (x) { r = { error: String(x.message || x) }; }
   if (m.id !== undefined) postMessage({ pkg: 'done', id: m.id, r });
