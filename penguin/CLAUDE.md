@@ -1,10 +1,12 @@
 # Penguin: rules for every session working here
 
-Penguin runs walios's unmodified wasm programs on the real Linux kernel compiled to wasm. Goal: replace walios's JavaScript
-kernel with it. `README.md` has what is known; read it first.
+Penguin runs walios's unmodified wasm programs on the real Linux kernel compiled to wasm. It lives in `penguin/` on walios's branch
+`penguin`. Goal (owner, 2026-12-18): a swap-in for walios's `kernel/wali-worker.js` that matches walios in function, is close to it in
+speed, runs one Linux per browser tab, and needs no change in sandpie (at most one line, if the owner agrees). `notes/swap-in.md` has the plan and the
+gaps, `notes/pending.md` what is open; `README.md` what is known.
 
 ## Setup in a worktree
-`node setup-worktree.mjs` once. After changing any file that goes into `host/`: `node patch-host.mjs`.
+In `penguin/`: `node setup-worktree.mjs` once (copies the kernel package and programs from `$PENGUIN_ASSETS`, by default `AI_Projects/walios-linux-spike`). After changing any file that goes into `host/`: `node patch-host.mjs`.
 The shared 4 GB memory is the only design (decided 2026-12-17): `queue.mjs` sets `BLOCKS=4095` for every run. Separate memories per program are gone; do not bring them back.
 
 ## Tests
@@ -27,8 +29,9 @@ The shared 4 GB memory is the only design (decided 2026-12-17): `queue.mjs` sets
 ## Rules
 - Browsers headless only. Never open a window, take focus or touch the owner's running apps. No heavy builds on this PC, no WSL.
   This PC has 15 GB of memory: stop what you start, and only that.
-- Local only: add no remote, push nothing, publish nothing.
-- walios (`../walios-layout`) is read-only here, and nothing from Penguin goes into walios or sandpie (the kernel is GPL-2.0).
+- Work happens in `penguin/` on walios's branch `penguin` (pushed to GitHub; the owner agreed the GPL-2.0 kernel may be there). Files of walios
+  outside `penguin/` are not changed on this branch until the swap-in step, and never on walios `main`. sandpie is not changed here.
+- Nothing sandpie-specific goes into Penguin (walios's rule): no sandpie names, paths or Dropbox sync code; sandpie's needs come as generic settings.
 - Several sessions run at once, each in its own worktree, and each owns files. Edit only the files your brief gives you. If you need a change
   in somebody else's file, keep it to a few lines, in a commit of its own whose message starts with `[other]` and says why.
 - Put your results in `notes/<your name>.md`, not in `README.md` (that would conflict).
