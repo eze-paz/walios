@@ -11,7 +11,7 @@ on:
             'penguin/kernel-build/publish.mjs', 'penguin/kernel-build/request', '.github/workflows/penguin-kernel.yml']
   workflow_dispatch:
 permissions: { contents: write }
-concurrency: { group: penguin-kernel-${{ github.ref }}, cancel-in-progress: true }
+concurrency: { group: 'penguin-kernel-${{ github.ref }}', cancel-in-progress: true }
 jobs:
   build:
     runs-on: ubuntu-24.04
