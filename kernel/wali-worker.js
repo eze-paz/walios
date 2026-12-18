@@ -10,7 +10,7 @@ try { self.addEventListener('unhandledrejection', (e) => { try { self.postMessag
 // (NXIO: open("/dev/tty") with no controlling terminal -- it was missing, so err(undefined)
 // trapped every program that probes /dev/tty first: bash.)
 const E = { PERM:1, NOENT:2, SRCH:3, INTR:4, IO:5, NXIO:6, BADF:9, CHILD:10, AGAIN:11, NOMEM:12, ACCES:13, EXIST:17, XDEV:18, NOTDIR:20, ISDIR:21, INVAL:22, NOEXEC:8, NOTTY:25, SPIPE:29, PIPE:32, NOSPC:28, NOSYS:38, NOTEMPTY:39,
-            ADDRINUSE:98, ADDRNOTAVAIL:99, CONNREFUSED:111, TIMEDOUT:110 };
+            ADDRINUSE:98, ADDRNOTAVAIL:99, CONNREFUSED:111, TIMEDOUT:110, ISCONN:106, ALREADY:114, INPROGRESS:115 };
 
 // LOOPBACK TCP, entirely inside this kernel.
 //
@@ -6582,7 +6582,7 @@ function initWisp() {
     wispStatAdd(op, performance.now() - t0);
     return { res: ctl[6], aux: ctl[7], data: wdata };
   };
-  wisp = { call, OP: { CONNECT: 1, SEND: 2, RECV: 3, CLOSE: 4, POLL: 5, UDP: 6, SENDTO: 7, RECVFROM: 8, LISTEN: 10, ACCEPT: 11, PING: 9, PINGPOLL: 12, SERIALCFG: 13, SIGNALS: 14, SERIALLIST: 15 } };
+  wisp = { call, OP: { CONNECT: 1, SEND: 2, RECV: 3, CLOSE: 4, POLL: 5, UDP: 6, SENDTO: 7, RECVFROM: 8, LISTEN: 10, ACCEPT: 11, PING: 9, PINGPOLL: 12, SERIALCFG: 13, SIGNALS: 14, SERIALLIST: 15, CONNSTATE: 16 } };
   return wisp;
 }
 function readSockaddr(S, p) { S.refresh();
@@ -6912,6 +6912,20 @@ class Process {
     if (!this.sigDelivered) return null;
     return (restartable && this.sigAllRestart) ? null : err(E.INTR);
   }
+  // A WISP socket's connect result (wisp-worker.js connState): 0 connected, -EAGAIN still
+  // connecting, or -errno it failed with. connect() used to return 0 as soon as the CONNECT went
+  // out, so every port looked open (nmap -sT) and a refused connection read as a hang-up. A
+  // failure stays in h.sock.failed (poll reports POLLERR|POLLHUP from then on) and in
+  // h.sock.soError until SO_ERROR (or connect) reads it, as on Linux.
+  sockConn(h) {
+    const k = h.sock; if (!k.connecting) return k.failed ? -k.failed : 0;
+    const br = initWisp(), r = br.call(br.OP.CONNSTATE, k.id, 0, 0).res;
+    if (r === -E.AGAIN) return r;
+    k.connecting = false;
+    // EINVAL: a wisp-worker.js without CONNSTATE (connected, as before); EBADF: no such stream
+    if (r < 0 && r !== -E.INVAL && r !== -E.BADF) { k.failed = -r; k.soError = -r; }
+    return k.failed ? -k.failed : 0;
+  }
   // Wait until a WISP socket is readable or a signal arrives. Polls the bridge
   // on a short timer and races it against a pending signal so a stuck recv stays
   // interruptible by ^C. Returns an EINTR (or restart) sentinel, or null once readable.
@@ -6982,6 +6996,9 @@ class Process {
   selectReady(fd, forWrite) { // one fd's readiness, for select() (mirrors poll's logic)
     const h = this.fds.get(fd);
     if (!h) return true;                                  // report ready; the read/write reports EBADF
+    if (h.sock && h.sock.id && (h.sock.connecting || h.sock.failed)) { const c = this.sockConn(h);
+      if (c === -E.AGAIN) return false;                   // still connecting
+      if (c < 0) return true; }                           // the connect failed: readable and writable (SO_ERROR says why)
     if (forWrite) return true;                            // pipes/sockets buffer unboundedly here
     if (h.std === 0) return stdinChunks.length > 0 || stdinEOF;
     if (h.std !== undefined) return true;
@@ -7007,8 +7024,11 @@ class Process {
   epollItem(fd, it, commit) {
     let re = 0;
     if (!this.fds.has(fd)) re |= 0x10;                                   // EPOLLHUP for a closed fd
-    else { if ((it.events & 1) && this.selectReady(fd, false)) re |= 1;  // EPOLLIN
-           if (it.events & 4) re |= 4; }                                 // EPOLLOUT: always writable here
+    else { const h = this.fds.get(fd), c = h && h.sock && h.sock.id && (h.sock.connecting || h.sock.failed) ? this.sockConn(h) : 0;
+           if (c === -E.AGAIN) { /* still connecting: nothing yet */ }
+           else if (c < 0) re |= (it.events & 1) | 0x18;                 // the connect failed: EPOLLERR|EPOLLHUP
+           else { if ((it.events & 1) && this.selectReady(fd, false)) re |= 1;  // EPOLLIN
+                  if (it.events & 4) re |= 4; } }                        // EPOLLOUT: always writable here
     // EPOLLET: a static fd and EPOLLOUT (always writable) are reported once, not on every wait.
     // Level reporting spun libmount's monitor (glib's GUnixMountMonitor): it drains
     // /proc/self/mountinfo with `while (epoll_wait(fd, ev, 1, 0) > 0)`, so thunar and xfdesktop's
@@ -7038,7 +7058,8 @@ class Process {
     let ready = false;
     for (const [fd, it] of ep) {
       if (this.epollItem(fd, it, false)) { ready = true; continue; }
-      const h = wait && (it.events & 1) && this.fds.get(fd); if (!h) continue;
+      const h = wait && (it.events & 1) && this.fds.get(fd);
+      if (!h) { const hs = wait && (it.events & 4) && this.fds.get(fd); if (hs && hs.sock && hs.sock.connecting) wait.sock = true; continue; }   // EPOLLOUT on a connecting socket: ticker
       if (h.std === 0) wait.stdin = true;
       else if (h.fifo) wait.fifos.push(h.fifo);
       else if (h.spair) wait.fifos.push(h.spair.rd);
@@ -9029,8 +9050,20 @@ class Process {
           h.spair = { rd: f2, wr: f1 };
           h.sock.connectedLocal = true;
           return 0n; }
+        // connect() again on a socket that has one going: EALREADY while it is, EISCONN once it
+        // is up; a failure is reported once, then the socket may try again (Linux's rules).
+        if (h.sock.id && !h.sock.listener) { const c = S.sockConn(h);
+          if (c === -E.AGAIN) return err(E.ALREADY);
+          if (!c) return err(E.ISCONN);
+          if (h.sock.soError) { h.sock.soError = 0; return BigInt(c); }
+          initWisp().call(initWisp().OP.CLOSE, h.sock.id, 0, 0); h.sock.id = 0; h.sock.failed = 0; }
         const br = initWisp(); const spec = te.encode(`${dst.ip}|${dst.port}${h.sock.tls ? '|T' : ''}`);
-        const r = br.call(br.OP.CONNECT, spec.length, 0, 0, spec); if (r.res < 0) return BigInt(r.res); h.sock.id = r.res; return 0n; }
+        const r = br.call(br.OP.CONNECT, spec.length, 0, 0, spec); if (r.res < 0) return BigInt(r.res); h.sock.id = r.res;
+        // Connected only once the relay says so (sockConn). Non-blocking: EINPROGRESS, then poll
+        // for POLLOUT and read SO_ERROR. Blocking: sysAsync 'connect' waits for the result.
+        h.sock.connecting = true; h.sock.failed = 0; h.sock.soError = 0;
+        if (!(h.nonblock || h.sock.nonblock)) S.connWait = h;
+        return err(E.INPROGRESS); }
       case 'sendto': case 'sendmsg': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         if (h.spair) { S.refresh(); let payload;
           if (name === 'sendmsg') {
@@ -9185,6 +9218,11 @@ class Process {
           const c = (h && h.peer) || { pid: S.selfPid, uid: S.cred.euid, gid: S.cred.egid };
           if (optval) { S.i32(optval, c.pid); S.i32(optval + 4, c.uid); S.i32(optval + 8, c.gid); }
           if (optlen) S.i32(optlen, 12); return 0n; }
+        // SO_ERROR (4): a WISP connect's failure, once (see sockConn). nmap -sT, python's
+        // create_connection with a timeout, curl: connect non-blocking, poll, then read this.
+        if (level === 1 && opt === 4) { const h = S.fds.get(a[0]); let v = 0;
+          if (h && h.sock && h.sock.id) { if (h.sock.connecting) S.sockConn(h); v = h.sock.soError || 0; h.sock.soError = 0; }
+          if (optval) S.i32(optval, v); if (optlen) S.i32(optlen, 4); return 0n; }
         if (optval) { let v = 0;
           if (level === 1 && opt === 3) { const h = S.fds.get(a[0]); v = (h && h.sock && (h.sock.udp || h.sock.icmp || h.sock.dgram)) ? 2 : 1; } // SO_TYPE
           else if (level === 1 && (opt === 7 || opt === 8)) v = 262144; // SO_SNDBUF / SO_RCVBUF
@@ -9353,10 +9391,18 @@ class Process {
         }
       }
       case 'wait4': return await S.wait4Async(a);
-      case 'connect': {   // only waits while an autostarted server comes up (sys sets autoWait)
+      case 'connect': {   // waits while an autostarted server comes up (sys sets autoWait), and for a
+        // blocking WISP connect's result (sys sets connWait)
         for (;;) {
-          S.autoWait = false;
+          S.autoWait = false; S.connWait = null;
           const r = (back(), S).sys(name, a);
+          if (S.connWait) { const h = S.connWait; S.connWait = null;
+            for (;;) {
+              back(); const c = S.sockConn(h);
+              if (c !== -E.AGAIN) { if (c < 0) { h.sock.soError = 0; return BigInt(c); } return 0n; }
+              const w = await S.sigRace((fin) => setTimeout(() => fin('t'), 10));
+              if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; }
+            } }
           if (!(S.autoWait && r === err(E.AGAIN))) return r;
           const w = await S.sigRace((fin) => setTimeout(() => fin('t'), 50));
           if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; }
@@ -9382,6 +9428,7 @@ class Process {
               else if (h.fusedev) { h.fusedev.readWaiters.push(() => fin(true)); hasOther = true; }
               else if (h.std === 0) { stdinWaiters.push(() => fin(true)); hasOther = true; }
               else if (h.sock) hasSock = true; }
+            for (const fd of wr) { const h = S.fds.get(fd); if (h && h.sock && h.sock.connecting) hasSock = true; }
             let ms = hasSock ? 15 : (hasOther ? Infinity : 50);
             ms = Math.min(ms, remaining);
             if (Number.isFinite(ms)) setTimeout(() => fin(false), ms);
@@ -9489,7 +9536,10 @@ class Process {
         // fell to the catch-all below (always ready), so a poll-driven server spun: ssh-agent
         // logged "accept from AUTH_SOCKET: Resource temporarily unavailable" in a tight loop.
         else if (h && h.sock && h.sock.local && h.sock.listener) { const rdy = h.sock.local.backlog.length > 0; if ((ev & 1) && rdy) re |= 1; else if (ev & 1) waitSock = true; }
-        else if (h && h.sock && h.sock.id) { const pk = initWisp().call(initWisp().OP.POLL, h.sock.id, 0, 0); if ((ev & 1) && pk.res > 0) re |= 1; else if (ev & 1) waitSock = true; if (ev & 4) re |= 4; }
+        else if (h && h.sock && h.sock.id) { const c = (h.sock.connecting || h.sock.failed) ? S.sockConn(h) : 0;
+          if (c === -E.AGAIN) waitSock = true;                            // still connecting: neither readable nor writable
+          else if (c < 0) re |= (ev & 1) | 0x18;                          // the connect failed: POLLERR|POLLHUP (+POLLIN), as Linux
+          else { const pk = initWisp().call(initWisp().OP.POLL, h.sock.id, 0, 0); if ((ev & 1) && pk.res > 0) re |= 1; else if (ev & 1) waitSock = true; if (ev & 4) re |= 4; } }
         else if (h && h.pty !== undefined) { const p = ptys.get(h.pty); const q = h.master ? p.toMaster : p.toSlave; const rdy = q.length || (!h.master && p.slaveEof); if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitPtys.push(h.master ? p.masterWaiters : p.slaveWaiters); }
         else if (h && h.tfd) { S.pollTfd(h.tfd); if ((ev & 1) && h.tfd.count > 0) re |= 1; if (!h.tfd.count) waitPtys.push(h.tfd.waiters); }
         else if (h && h.fusedev) { const c = h.fusedev, rdy = c.q.length || c.ended; if ((ev & 1) && rdy) re |= 1; if (c.ended) re |= 8; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(c); }   // POLLERR once unmounted (libfuse's fuse_kern_unmount asks)

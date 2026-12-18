@@ -4,7 +4,7 @@
 // sock-bridge op protocol so wali-worker.js uses the same call shape.
 'use strict';
 const OP = { CONNECT: 1, SEND: 2, RECV: 3, CLOSE: 4, POLL: 5, UDP: 6, SENDTO: 7, RECVFROM: 8, PING: 9, LISTEN: 10, ACCEPT: 11, PINGPOLL: 12,
-  SERIALCFG: 13, SIGNALS: 14, SERIALLIST: 15 };
+  SERIALCFG: 13, SIGNALS: 14, SERIALLIST: 15, CONNSTATE: 16 };
 // Desktop app only (the relay on this PC, see FALLBACK below): real UDP datagrams (WISP stream
 // type 0x02, one stream per destination) and serial ports (walios extension 0x80 / 0xF7-0xF9,
 // desktop/wisp/udp-serial.js). Elsewhere UDP stays DNS-only and serial ports do not exist.
@@ -13,7 +13,7 @@ let nextSerialList = 1;
 const listenReqs = new Map();     // listen stream id -> {status, port} (0xf5 reply)
 const listeners = new Map();      // listener id -> bound relay port
 const acceptQs = new Map();       // relay port -> [{sid, ip, port}] pending inbound conns
-const EAGAIN = -11, ECONNREFUSED = -111, EPIPE = -32, EBADF = -9, EINVAL = -22, ENETUNREACH = -101;
+const EAGAIN = -11, ECONNREFUSED = -111, EPIPE = -32, EBADF = -9, EINVAL = -22, ENETUNREACH = -101, ETIMEDOUT = -110, EHOSTUNREACH = -113;
 // WISP v1 + the riscv-vm's ICMP extension (see riscv-vm/web/wisp-egress.js)
 const F = { CONNECT: 0x01, DATA: 0x02, CONTINUE: 0x03, CLOSE: 0x04, PING: 0xf1, PONG: 0xf2 };
 
@@ -44,6 +44,31 @@ const streams = new Map();        // wisp stream id -> {rxq:[Uint8Array], closed
 // no local success, new connections go straight to FALLBACK.
 let FALLBACK = null, fb = null, localFails = 0, localOk = 0;
 const TX_KEEP = 1 << 20, FB_AFTER = 3;
+// Connect results (walios extension 0xfb, network/wisp.js connectFailReason). A relay that has
+// them says so with a 0xfb on stream 0 when it opens, then sends 0xfb on a stream once it is
+// connected, or a CLOSE saying why it could not be. CONNECT used to count as connected the
+// moment it was sent: every port of every host looked open (nmap -sT), and a refused
+// connection read as a server that hung up. caps[via]: that relay reports results. A relay
+// sends its 0xfb right after the CONTINUE that opens the window, so one with no 0xfb CAPS_WAIT
+// after that CONTINUE (capsAt[via]) has no results to give: its streams count as connected when
+// asked, as before. (capsAt starts 800 ms past the WebSocket's open, for a relay that sends no CONTINUE.)
+const caps = { p: false, f: false }, capsAt = { p: 0, f: 0 }, CAPS_WAIT = 200;
+// A CLOSE before the stream was connected -> the errno connect() reports (WISP v2 reasons).
+const CONNECT_ERR = { 0x42: EHOSTUNREACH, 0x43: ETIMEDOUT, 0x44: ECONNREFUSED, 0x48: ECONNREFUSED };
+// A literal private / loopback / link-local IPv4 address: the fallback relay (a server on the
+// internet) cannot reach it, so a local failure to it is final.
+const privateLiteral = (h) => /^(10|127)\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+// A stream's connect result, for the kernel's connect()/poll()/SO_ERROR: 0 connected, EAGAIN
+// not known yet, or the errno it failed with.
+function connState(id) {
+  const s = streams.get(id); if (!s) return EBADF;
+  if (s.conn === undefined) {
+    if (s.rx || s.via === 'o' || s.via === 'l') s.conn = 1;      // bytes came back / an old relay's live stream / a host service
+    else if (s.closed) s.conn = ECONNREFUSED;                     // gone with no reason (the relay went away)
+    else if (!caps[s.via || 'p'] && Date.now() - capsAt[s.via || 'p'] > CAPS_WAIT) s.conn = 1;   // a relay without results
+  }
+  return s.conn === undefined ? EAGAIN : s.conn === 1 ? 0 : s.conn;
+}
 const udpSocks = new Map();       // our udp id -> {rxq:[Uint8Array]}
 const pings = new Map();          // ping id -> {status|null}
 const resolves = new Map();       // resolve id -> {ip|null, done} (0xf6 reply)
@@ -64,7 +89,7 @@ function connectWS() {
   let w;
   try { w = ws = new WebSocket(RELAY); } catch (_) { relayDown(); _scheduleReconnect(); return; }
   w.binaryType = 'arraybuffer';
-  w.onopen = () => { if (gen !== wsGen) return; wsReady = true; wsErr = false; _reDelay = 500; relayState = 'up'; relayFails = 0; relayDownSaid = false; };
+  w.onopen = () => { if (gen !== wsGen) return; caps.p = false; capsAt.p = Date.now() + 800; wsReady = true; wsErr = false; _reDelay = 500; relayState = 'up'; relayFails = 0; relayDownSaid = false; };
   w.onerror = () => {};                       // onclose fires next → reconnect there
   // The relay went away (restart, proxy timeout): every stream is at EOF. Keep the entries,
   // marked closed, until the kernel closes each fd -- they used to be cleared here, and the
@@ -128,24 +153,36 @@ function onFrame(ev, via) {
     if (type === 0xf5) { const r = listenReqs.get(id); if (r) { r.status = payload[0]; r.port = payload[1] | (payload[2] << 8); } return; } // LISTEN reply
     if (type === 0xf4) { // relay-pushed inbound connection: [lport:u16][ip:4][pport:u16]
       const lport = payload[0] | (payload[1] << 8);
-      streams.set(id, { rxq: [], closed: false });
+      streams.set(id, { rxq: [], closed: false, conn: 1 });
       let q = acceptQs.get(lport); if (!q) { q = []; acceptQs.set(lport, q); }
       q.push({ sid: id, ip: `${payload[2]}.${payload[3]}.${payload[4]}.${payload[5]}`, port: payload[6] | (payload[7] << 8) });
       return; }
     const s = streams.get(id);
     if (s && (s.via || 'p') !== via) return;                             // a frame for the other relay's id
+    if (type === F.CONTINUE && !id) { if (via === 'p' || via === 'f') capsAt[via] = Date.now(); return; }   // the window opened (see caps)
+    if (type === 0xfb) {                                                 // connect results (see caps)
+      if (!id) { if (via === 'p' || via === 'f') caps[via] = true; }
+      else if (s && s.conn === undefined) s.conn = 1;
+      return; }
     if (type === 0xf9) { const r = serialLists.get(id); if (r) { r.text = new TextDecoder().decode(payload); r.done = true; } return; } // SERIALLIST reply
     if (type === F.DATA) {                                               // DATA
       if (!s) return;
       if (s.udp) { const u = udpSocks.get(s.udp); if (u) { u.rxq.push(payload.slice()); rset(s.udp, 1); } return; }   // one datagram
       if (!s.rx && via === 'p' && s.spec) localOk++;
+      if (s.conn === undefined) s.conn = 1;
       s.rx = true; s.tx = null; s.rxq.push(payload.slice()); rset(id, 1);
       s.rxBytes = (s.rxBytes || 0) + payload.length;
       if (!s.rxPaused && s.rxBytes > RX_HIGH) { s.rxPaused = true; rxCtl(id, s, RX_PAUSE); }
     } else if (type === F.CLOSE) {                                       // CLOSE
       if (!s) return;
-      if (via === 'p' && s.spec && !s.rx && payload[0] === 0x42 && FALLBACK && s.tx) { localFails++; reroute(id, s); }
-      else { s.closed = true; rset(id, 1); }
+      // Opened again through the fallback relay: what this PC could not reach (0x42) or got no
+      // answer from (0x43), unless it is on this PC's own network. A refusal (0x44) is final.
+      if (via === 'p' && s.spec && !s.rx && (payload[0] === 0x42 || payload[0] === 0x43) && FALLBACK && s.tx && !privateLiteral(s.host)) { localFails++; reroute(id, s); }
+      else {
+        // 0x02 is a normal close: the stream was connected (a relay without 0xfb sends it after
+        // an empty connection). Any other reason before 0xfb is why the connect failed.
+        if (s.conn === undefined) s.conn = payload[0] === 0x02 ? 1 : (CONNECT_ERR[payload[0]] || ECONNREFUSED);
+        s.closed = true; rset(id, 1); }
     }
     // CONTINUE (flow control) — ignored (relay buffer is generous)
   }
@@ -178,7 +215,7 @@ function fbOpen() {
   const go = () => {
     try { fb.ws = new WebSocket(FALLBACK); } catch (_) { return again(); }
     fb.ws.binaryType = 'arraybuffer';
-    fb.ws.onopen = () => { fb.ready = true; fb.delay = 500; };
+    fb.ws.onopen = () => { caps.f = false; capsAt.f = Date.now() + 800; fb.ready = true; fb.delay = 500; };
     fb.ws.onerror = () => {};
     fb.ws.onclose = () => { fb.ready = false; for (const [id, s] of streams) if (s.via === 'f') { s.closed = true; rsync(id, s); } again(); };
     fb.ws.onmessage = (ev) => onFrame(ev, 'f');
@@ -358,7 +395,7 @@ async function handle(op) {
       if (HOSTED.test(host)) {   // a host service: plain HTTP served by the host, never the relay
         if (+portStr !== 80) return finish(ECONNREFUSED);
         const id = nextStream++;
-        const s = { rxq: [], closed: false, via: 'l', rx: true, host, spec: null, tx: null, txBytes: 0 };
+        const s = { rxq: [], closed: false, via: 'l', rx: true, conn: 1, host, spec: null, tx: null, txBytes: 0 };
         s.http = httpConn(id, s, host);
         streams.set(id, s); rset(id, 0);
         return finish(id);
@@ -377,7 +414,7 @@ async function handle(op) {
       const id = nextStream++;
       const hb = new TextEncoder().encode(ip);
       const payload = new Uint8Array(3 + hb.length); payload[0] = 0x80; payload.set(hb, 3);
-      streams.set(id, { rxq: [], closed: false, via: 'p', rx: false, host: ip, spec: null, tx: null, txBytes: 0 });
+      streams.set(id, { rxq: [], closed: false, via: 'p', rx: false, conn: 1, host: ip, spec: null, tx: null, txBytes: 0 });
       wispSend(0x01, id, payload, 'p');
       return finish(id);
     }
@@ -469,6 +506,7 @@ async function handle(op) {
     // poll first); the DNS-only one gives up after ~5 s, as before.
     let n = 0; while (!st.rxq.length) { await sleep(2); if (!st.real && ++n > 2500) return finish(0); }
     const msg = st.rxq.shift(); rset(a0, st.rxq.length ? 1 : 0); const k = Math.min(msg.length, a1, data.length); data.set(msg.subarray(0, k), 0); return finish(k); }
+  if (op === OP.CONNSTATE) return finish(connState(a0));   // a0 = stream id (see connState)
   const s = streams.get(a0);
   if (op === OP.SEND) {
     if (!s || s.closed) return finish(EPIPE);
@@ -482,6 +520,8 @@ async function handle(op) {
   if (op === OP.RECV) {
     if (!s) return finish(EBADF);
     while (!s.rxq.length && !s.closed) await sleep(1);
+    // A connection that never came up reads its error once (ECONNREFUSED...), as on Linux; then EOF.
+    if (!s.rxq.length && s.conn < 0 && !s.connErrRead) { s.connErrRead = true; return finish(s.conn); }
     if (!s.rxq.length) return finish(0);  // closed = EOF
     // Every queued frame up to the asked size (never past the SAB window), not just the first:
     // relay frames are small (a git clone's 147 MB came as ~23,000 RECVs of ~6 KB).
