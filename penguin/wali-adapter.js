@@ -156,7 +156,9 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   // enough for two processes that meet only through atomic instructions (a spinlock or a mutex in shared memory).
   // Map: [0] start, [1] length, [2] file, [3..4] offset, [5] 1 = writable, [6] twin, [7] System V id + 1, [8..9] the file's change time last seen,
   // [10] 1 = Xvfb's screen, synced less often (see display())
-  const MMAX = 56, ment = (m) => (ctl >> 2) + 16 + 16 * m, nshared = () => { if (!ctl) return 0; view(); return u32[(ctl >> 2) + 3]; };
+  // shared-map table: entries 0-55 in the control area's first 4 KB (thread-spawn slots follow at word 960; the free ranges fill words 1024-4023),
+  // 56-247 in a page of their own, taken when the 57th map comes (its address in word 4090; until then they read as the empty entry at word 4064)
+  const MMAX = 248, ment = (m) => { if (m < 56) return (ctl >> 2) + 16 + 16 * m; const x = u32[(ctl >> 2) + 4090]; return x ? (x >> 2) + 16 * (m - 56) : (ctl >> 2) + 4064; }, nshared = () => { if (!ctl) return 0; view(); return u32[(ctl >> 2) + 3]; };
   const mapAt = (p) => { view(); for (let m = 0; m < MMAX; m++) { const e = ment(m); if (u32[e + 1] && p >= u32[e] && p < u32[e] + u32[e + 1]) return m; } return -1; };
   const STRONG = new Set(['fcntl', 'flock', 'kill', 'tgkill', 'wait4', 'waitid', 'semop', 'semtimedop', 'msgsnd', 'msgrcv', 'execve', 'execveat', 'fsync', 'fdatasync'].map((n) => 'SYS_' + n));
   const WEAK = new Set(['read', 'write', 'readv', 'writev', 'pread64', 'pwrite64', 'preadv', 'pwritev', 'sendmsg', 'recvmsg', 'sendto', 'recvfrom', 'poll', 'ppoll', 'select', 'pselect6', 'epoll_wait', 'epoll_pwait', 'nanosleep', 'clock_nanosleep',
@@ -191,7 +193,8 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   const high = (fd) => { const r = K1(NR.fcntl, fd, 1030 /* F_DUPFD_CLOEXEC */, 800, 0, 0, 0); return r < 0 ? K1(NR.fcntl, fd, 1030, 100, 0, 0, 0) : r; };
   function track(p, len, fd, off, writable, shmid) { // fd < 0: anonymous, needs no file until this process forks
     let h = -1, t = 0; if (fd >= 0) { h = high(fd); if (h < 0) return h; if (writable) { t = alloc(len); if (t < 0) { K1(NR.close, h, 0, 0, 0, 0, 0); return t; } } } view(); if (t) u8.copyWithin(t, p, p + len);
-    const c = lock(); for (let m = 0; m < MMAX; m++) { const e = ment(m); if (u32[e + 1]) continue; u32.set([p, up(len), h, off >>> 0, Math.floor(off / 4294967296), writable, t, shmid ? shmid + 1 : 0, 0, 0, 0], e); Atomics.add(u32, c + 3, 1); if (writable) u32[c + 5] += len; unlock(); return 0; }
+    if (nshared() >= 48 && !u32[(ctl >> 2) + 4090]) { const x = alloc(PAGE); view(); if (x > 0 && Atomics.compareExchange(u32, (ctl >> 2) + 4090, 0, x) !== 0) release(x, PAGE); view(); }
+    const c = lock(); for (let m = 0; m < MMAX; m++) { if (m >= 56 && !u32[c + 4090]) break; const e = ment(m); if (u32[e + 1]) continue; u32.set([p, up(len), h, off >>> 0, Math.floor(off / 4294967296), writable, t, shmid ? shmid + 1 : 0, 0, 0, 0], e); Atomics.add(u32, c + 3, 1); if (writable) u32[c + 5] += len; unlock(); return 0; }
     unlock(); if (h >= 0) K1(NR.close, h, 0, 0, 0, 0, 0); if (t) release(t, len); return ENOMEM;
   }
   function dropShared(p, len) { if (!nshared()) return; sync(true); for (let m = 0; m < MMAX; m++) { view(); const e = ment(m), a = u32[e], n = u32[e + 1], end = a + n; if (!n || a >= p + len || end <= p) continue; const fd = i32[e + 2], t = u32[e + 6], w = u32[e + 5] & 1;
