@@ -19,8 +19,8 @@ if (isMainThread) {
   const W = PAGE / 4, write = (b, seed, p) => { const a = mem(b, p, W); for (let k = 0; k < W; k += 64) a[k] = seed ^ p ^ k; a[W - 1] = seed ^ p; }, check = (b, seed, p) => { const a = mem(b, p, W); for (let k = 0; k < W; k += 64) if (k && a[k] !== (seed ^ p ^ k)) return false; return a[W - 1] === (seed ^ p); };
   // a faulty program converted with the mask may write anywhere up to the next power of two of its size and in its spare page; nobody else may see that
   const scribble = (b) => { const n = b.size / PAGE, e = P.span(n); for (let p = n; p <= e; p++) new Int32Array(raw.memory.buffer, b.base + p * PAGE, PAGE / 4).fill(0x5a5a5a5a ^ me); };
-  // a new block's room up to the power of two, and its spare page, read as zero
-  const room = (b) => { const n = b.size / PAGE; for (let p = n; p <= P.span(n); p++) if (new Int32Array(raw.memory.buffer, b.base + p * PAGE, PAGE / 4).some((x) => x)) { bad('room page ' + p + ' of a new block of ' + n + ' is not zero'); return; } };
+  // with a pool whose blocks own the next power of two (P.span, for to-block.js's 'mask'): a new block's room and spare page read as zero
+  const room = (b) => { if (!P.span) return; const n = b.size / PAGE; for (let p = n; p <= P.span(n); p++) if (new Int32Array(raw.memory.buffer, b.base + p * PAGE, PAGE / 4).some((x) => x)) { bad('room page ' + p + ' of a new block of ' + n + ' is not zero'); return; } };
   const zero = (b, p) => mem(b, p, W).every((x) => x === 0), look = (b) => { if (Atomics.load(new Int32Array(raw.memory.buffer, b.base - P.WORDS, 1), 0)) b.ticked(); };
   const grown = (b, seed, from, n) => { for (let p = from; p < from + n; p++) { if (!zero(b, p)) { bad('new page ' + p + ' is not zero'); return; } write(b, seed, p); look(b); } };
   // one program; page 0 word 0: pages written so far (threads add to it in order)
@@ -32,7 +32,7 @@ if (isMainThread) {
   function program() { const n = 1 + rnd(rnd(5) ? 150 : 700), id = pool.alloc(n); sum.programs++; if (id < 0) { sum.refused++; return; } const b = new P.Block(pool, id, rnd(8) ? 3000 : 400), seed = rnd(1e9); b.held = 1; b.inst = inst(); b.sync(); room(b); let shared = false; grown(b, seed, 0, n); mem(b, 0, W)[0] = n; b.release(); b.acquire(); run(b, seed, 0, 20);
     if (rnd(3) === 0) { sum.forks++; b.release(); const src = new P.Block(pool, id, 3000); src.acquire(); const k = src.size / PAGE, id2 = pool.alloc(k, id); const out = pool.allocOut; src.release(); if (id2 < 0) sum.refused++; else { const d = new P.Block(pool, id2, 3000); if (out) d.acquire(); else d.held = 1; d.inst = inst(); d.sync(); if (d.size / PAGE !== k) bad('copy has the wrong size'); run(d, seed, 0, 10); d.drop(); } b.acquire(); run(b, seed, 0, 5); }
     if (rnd(2) === 0) { shared = true; const t = 1 + rnd(3); for (let k = 0; k < t; k++) { pool.ref(id); parentPort.postMessage({ share: id, seed, max: b.max }); } b.release(); b.acquire(); run(b, seed, 0, 40); }
-    if (!shared && rnd(2) === 0) scribble(b); b.drop(); }
+    if (P.span && !shared && rnd(2) === 0) scribble(b); b.drop(); }
   function thread(m) { sum.threads++; const b = new P.Block(pool, m.share, m.max); b.inst = inst(); b.acquire(); run(b, m.seed, me + 1, 40); b.drop(); }
   parentPort.on('message', (m) => { try { thread(m); } catch (e) { bad(e.stack); } parentPort.postMessage({ ended: 1 }); });
   let done = false; const next = () => { if (Atomics.load(stop, 0)) { if (!done) { done = true; setTimeout(() => parentPort.postMessage({ sum }), 3000); } return; } try { program(); } catch (e) { bad(e.stack); } setImmediate(next); }; next();

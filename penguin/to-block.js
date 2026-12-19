@@ -18,7 +18,12 @@ for (const [o, t] of [[0x36, 0x7f], [0x3a, 0x7f], [0x3b, 0x7f], [0x37, 0x7e], [0
 const SIMD1 = new Set([...[15, 16, 17, 18, 19, 20, 21, 22, 24, 25, 27, 29, 31, 33, 77, 83, 94, 95, 96, 97, 98, 99, 100, 103, 104, 105, 106, 116, 117, 122, 124, 125, 126, 127, 128, 129, 131, 132, 135, 136, 137, 138, 148, 160, 161, 163, 164, 167, 168, 169, 170, 192, 193, 195, 196, 199, 200, 201, 202, 224, 225, 227, 236, 237, 239], ...[248, 249, 250, 251, 252, 253, 254, 255, 257, 258, 259, 260]]);
 const simdArity = (s) => (s === 12 ? 0 : SIMD1.has(s) ? 1 : s === 82 || (s >= 261 && s <= 268) || s === 275 ? 3 : 2);
 const RM = [0x7f, 0x7e, 0x7f, 0x7f, 0x7e, 0x7e, 0x7e], RMW = [4, 8, 1, 2, 1, 2, 4], SW = [16, 8, 8, 8, 8, 8, 8, 1, 2, 4, 8, 16];
-export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = true, facts = true, loopFacts = true, fold = true, check = true, trap = 'if', own = true, names = false, params = 0 } = {}) {
+// The form of the limit check, per browser (measured with bench.py, notes/speed.md): WebKit pays for a branch on every check, so there a bad
+// address is sent to the last byte of the 4 GB instead ('pick', branch-free); Chromium and Firefox do best with the branch ('if').
+// A program converted in one browser and run in another is still safe, only slower. In Node: BROWSER (the browser the test runs).
+const TRAP = (() => { try { const b = typeof process !== 'undefined' && process.env?.BROWSER; if (b) return b === 'webkit' ? 'pick' : 'if';
+  const ua = globalThis.navigator?.userAgent || ''; return /AppleWebKit/.test(ua) && !/Chrom|Android|Node/.test(ua) ? 'pick' : 'if'; } catch { return 'if'; } })();
+export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = true, facts = true, loopFacts = true, fold = true, check = true, trap = TRAP, own = true, names = false, params = 0 } = {}) {
   const U = (n) => { n >>>= 0; const r = []; do { let b = n & 127; n >>>= 7; if (n) b |= 128; r.push(b); } while (n); return r; };
   const S = (n) => { n |= 0; const r = []; for (;;) { const b = n & 127; n >>= 7; if ((n === 0 && !(b & 64)) || (n === -1 && b & 64)) { r.push(b); return r; } r.push(b | 128); } }, LOOK = [0x41, ...S(TICK), 0x6b, 0x28, 2, 0];   // an ordinary load is enough: the loop it is in also has the tick call, so no compiler moves it out; an atomic one cost 2 to 12 ms of 250 to 340
   const str = (s) => [...U(s.length), ...enc.encode(s)];
