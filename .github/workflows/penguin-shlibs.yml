@@ -88,14 +88,14 @@ jobs:
         run: |
           : > penguin/shlibs/report-desktop.md
           [ -n "${{ steps.want.outputs.pkgs }}" ] && export PKGS="${{ steps.want.outputs.pkgs }}"
-          bash penguin/shlibs/build-desktop.sh "$TC" "$RUNNER_TEMP/w" "$RUNNER_TEMP/out" penguin/shlibs/report-desktop.md || echo "build-desktop.sh failed: $?" >> penguin/shlibs/report-desktop.md
+          bash penguin/shlibs/build-desktop.sh "$TC" "$RUNNER_TEMP/w" "$RUNNER_TEMP/out" penguin/shlibs/report-desktop.md && touch "$RUNNER_TEMP/built" || echo "build-desktop.sh failed: $?" >> penguin/shlibs/report-desktop.md
           ls -la "$RUNNER_TEMP/out" | tee -a penguin/shlibs/report-desktop.md
       - if: steps.want.outputs.go
         name: Release (branch tag pg-shared-libs-<run>)
         run: |
           tag=pg-shared-libs-${{ github.run_number }}
-          ls "$RUNNER_TEMP"/out/*.tar.gz >/dev/null 2>&1 || exit 0
-          gh release create "$tag" --target "${{ github.sha }}" --prerelease --title "$tag" --notes "Penguin shared-library XFCE desktop (branch pg-shared-libs, run ${{ github.run_id }}); see penguin/shlibs/report-desktop.md" \
+          [ -f "$RUNNER_TEMP/built" ] || exit 0
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "${{ github.sha }}" --prerelease --title "$tag" --notes "Penguin shared-library XFCE desktop (branch pg-shared-libs, run ${{ github.run_id }}); see penguin/shlibs/report-desktop.md" \
             "$RUNNER_TEMP"/out/*.tar.gz "$RUNNER_TEMP"/out/sizes.json "$RUNNER_TEMP"/out/*.log && echo "release $tag" >> penguin/shlibs/report-desktop.md
       - if: steps.want.outputs.go && always()
         name: Commit the report to the branch

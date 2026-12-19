@@ -64,12 +64,12 @@ memory the pool touched (`[pool] touched`, 64 KiB pages; Penguin programs have n
 
 | | static Chromium | shared Chromium | static Firefox | shared Firefox | static WebKit | shared WebKit |
 |---|---:|---:|---:|---:|---:|---:|
-| download, compressed | 166,212,025 B | | | | | |
-| download, unpacked | 448,564,517 B | | | | | |
-| initramfs | 543,382,880 B | | | | | |
-| X ready | 5.77 s | | | | | |
-| settled | 21.02 s | | | | | |
-| shared memory touched | 341,245,952 B | | | | | |
+| download, compressed | 166,212,025 B | | 166,212,025 B | | 166,212,025 B | |
+| download, unpacked | 448,564,517 B | | 448,564,517 B | | 448,564,517 B | |
+| initramfs | 543,382,880 B | | 543,382,656 B | | 539,600,164 B | |
+| X ready | 5.77 s | | 5.85 s | | 5.91 s | |
+| settled | 21.02 s | | 21.12 s | | 18.86 s | |
+| shared memory touched | 341,245,952 B | | 304,283,648 B | | 310,181,888 B | |
 
 ## 4. What walios's kernel would need (not changed; walios `main` untouched)
 

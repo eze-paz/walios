@@ -7,7 +7,8 @@
 # 2. Each closure package's overlay comes from the newest farm release up to CUTOFF that built it (pick-overlays.mjs), so the
 #    libraries are the very archives the static desktop was linked from. They are PIC already (the farm compiles everything -fPIC).
 # 3. Each library archive becomes lib<name>.so: wasm-ld -shared --whole-archive --export-all (the farm compiles with hidden
-#    visibility), undefined symbols left for the loader; the sysroot's libffi and libc++/libc++abi too. Then --fpcast-emu 32 as
+#    visibility), undefined symbols left for the loader. The sysroot's libffi and libc++/libc++abi are not PIC: they are linked
+#    into each program as the libc is, exporting what the libraries use. Then --fpcast-emu 32 as
 #    every GObject program, and walios.needed (ld-tool.mjs deps).
 # 4. PKGS are built by build-one.sh as the farm builds them, with wali-cc-shared.sh in place of wali-cc: each program is also linked
 #    a second time against the libraries; those programs replace the static ones in the packages (fpcast-emu, walios.ld, walios.needed).
@@ -27,7 +28,7 @@ say "## build-desktop.sh: $PKGS (overlays up to $CUTOFF)"
 rm -rf "$W/aports"; git clone -q --depth 1 https://github.com/alpinelinux/aports.git "$W/aports" || exit 1
 for d in "$ROOT"/build/workarounds/aports/*/*/; do r=${d#$ROOT/build/workarounds/aports/}; r=${r%/}; rm -rf "$W/aports/$r"; mkdir -p "$W/aports/$r"; cp -r "$d." "$W/aports/$r"; done
 say "aports $(git -C "$W/aports" log -1 --format='%h %cs')"
-(cd "$ROOT" && APORTS_DIR="$W/aports" APORTS_LIST="$W/aports-list.txt" DEPS_OUT="$W/aports/deps.json" ALIASES_OUT="$W/aliases.json" PKGS="$PKGS" MAX=800 WAVES=28 CHUNK=1000 GITHUB_OUTPUT= node build/farm/plan.js > "$W/plan.json") || { say "plan.js failed"; exit 1; }
+(cd "$ROOT" && APORTS_DIR="$W/aports" APORTS_LIST="$W/aports-list.txt" DEPS_OUT="$W/aports/deps.json" ALIASES_OUT="$W/aliases.json" PKGS="$PKGS" MAX=800 WAVES=28 CHUNK=1000 GITHUB_OUTPUT= node build/farm/plan.js > "$W/plan.out") && tail -n +2 "$W/plan.out" > "$W/plan.json" && head -1 "$W/plan.out" | tee -a "$REPORT" || { say "plan.js failed"; exit 1; }
 node -e 'const p=require(process.argv[1]); const all=p.waves.flat(2).flatMap((c)=>String(c).split(/\s+/)).filter(Boolean); console.log([...new Set(all)].join("\n"))' "$W/plan.json" > "$W/closure-all.txt"
 grep -vxF -f <(echo "$PKGS" | tr ' ' '\n') "$W/closure-all.txt" > "$W/closure.txt"
 say "closure: $(wc -l < "$W/closure-all.txt") packages ($(wc -l < "$W/closure.txt") besides PKGS) [$(el)]"
@@ -69,13 +70,14 @@ for p in $(cat "$W/closure.txt"); do
     mkso "${b#lib}" "$f"
   done
 done 2>&1 | tee -a "$REPORT"
-{ [ -f "$WALI_SYSROOT/lib/libffi.a" ] && mkso ffi "$WALI_SYSROOT/lib/libffi.a"
-  [ -f "$WALI_SYSROOT/lib/libc++.a" ] && mkso c++ "$WALI_SYSROOT/lib/libc++.a" "$WALI_SYSROOT/lib/libc++abi.a"; } 2>&1 | tee -a "$REPORT"
+n=$(ls "$SO" | grep -c '\.so$'); [ "$n" -gt 0 ] || { say "no library made"; exit 1; }
+# the sysroot's libffi and libc++/libc++abi are not PIC (built with the toolchain): they stay in each program, as the libc does
+STATIC=(); for a in libffi.a libc++.a libc++abi.a; do [ -f "$WALI_SYSROOT/lib/$a" ] && STATIC+=("$WALI_SYSROOT/lib/$a"); done
 # what the program has to export for them: the libc (build/os/libc-closure.js) and the farm's own shims (libwali-farm.a)
 node "$ROOT/build/os/libc-closure.js" "$WALI_LLVM/llvm-nm" "$WALI_SYSROOT/lib/libc.a" > "$W/closure-libc.txt" 2>/dev/null
-"$WALI_LLVM/llvm-nm" -g --defined-only "$WALI_SYSROOT/lib/libwali-farm.a" 2>/dev/null | awk 'NF>=3{print $3}' >> "$W/closure-libc.txt"
+"$WALI_LLVM/llvm-nm" -g --defined-only "$WALI_SYSROOT/lib/libwali-farm.a" "${STATIC[@]}" 2>/dev/null | awk 'NF>=3{print $3}' >> "$W/closure-libc.txt"
 node "$LT" wants "$W/closure-libc.txt" "$W/shlib/libc.rsp" "$SO"/*.so 2>&1 | tee -a "$REPORT"
-sed -n 's/^-u //p' "$W/shlib/libc.rsp" > "$W/shlib/exported.txt"
+sed -n 's/^-u //p' "$W/shlib/libc.rsp" > "$W/shlib/exported.txt"; printf '%s\n' "${STATIC[@]}" >> "$W/shlib/libc.rsp"
 say "needed lists:"; node "$LT" deps "$W/shlib/exported.txt" "$SO" "$SO"/*.so 2>&1 | tail -80 | tee -a "$REPORT"
 say "fpcast-emu of the libraries [$(el)]"
 for f in "$SO"/*.so; do "$WOPT" --fpcast-emu --pass-arg=max-func-params@32 -O2 -g "$f" -o "$f.fpc" 2>>"$W/fpcast.log" && mv "$f.fpc" "$f" && node "$LT" fpcast "$f" 32 && node "$LT" slots "$f" || say "  fpcast FAILED: $f"; done
