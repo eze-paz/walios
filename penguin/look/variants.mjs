@@ -25,9 +25,9 @@ export const VARIANTS = {
       ['launcher', { items: 'xfce-settings-manager.desktop' }]] }] },
   // the second round (look2): vinceliuice's themes with their own xfwm4 themes and icons, a photo wallpaper, the compositor on, a slim top bar
   // and a dock at the bottom centre, the session as user "penguin"
-  whitesur: { ...look2(), gtk: 'WhiteSur-Light', icons: 'WhiteSur', wm: 'WhiteSur-Light', font: 'Inter', size: 10, mono: 'DejaVu Sans Mono', monoSize: 10 },
-  orchis: { ...look2(), gtk: 'Orchis-Dark', icons: 'Tela-dark', wm: 'Orchis-Dark', font: 'Roboto', size: 10, mono: 'DejaVu Sans Mono', monoSize: 10 },
-  fluent: { ...look2(), gtk: 'Fluent-Light', icons: 'Fluent', wm: 'Fluent-Light', font: 'Noto Sans', size: 10, mono: 'DejaVu Sans Mono', monoSize: 10 },
+  whitesur: { ...look2(), buttons: 'CHM|', gtk: 'WhiteSur-Light', icons: 'WhiteSur', wm: 'WhiteSur-Light', font: 'Inter', size: 10, mono: 'DejaVu Sans Mono', monoSize: 10 },
+  orchis: { ...look2(), buttons: '|HMC', gtk: 'Orchis-Dark', icons: 'Tela-dark', wm: 'Orchis-Dark', font: 'Roboto', size: 10, mono: 'DejaVu Sans Mono', monoSize: 10 },
+  fluent: { ...look2(), buttons: '|HMC', gtk: 'Fluent-Light', icons: 'Fluent', wm: 'Fluent-Light', font: 'Noto Sans', size: 10, mono: 'DejaVu Sans Mono', monoSize: 10 },
 };
 function look2() { return { conf: 'COMPOSITOR=1\nUSER_SESSION=1\n', css: '#XfcePanelWindow, .xfce4-panel.background { border-radius: 0; }\n',
   panels: [{ position: 'p=6;x=0;y=0', length: 100, size: 28, icon: 16, plugins: [['applicationsmenu', { 'button-title': 'Applications', 'show-button-title': 'bool:true', 'button-icon': 'view-app-grid-symbolic' }],
@@ -50,7 +50,7 @@ export function variantConfig(name) {
     + `<property name="Xft" type="empty">${P('DPI', 'int', 96)}${P('Antialias', 'int', 1)}${P('Hinting', 'int', 1)}${P('HintStyle', 'string', 'hintslight')}${P('RGBA', 'string', 'none')}</property>`
     + `<property name="Gtk" type="empty">${P('FontName', 'string', v.font + ' ' + v.size)}${P('MonospaceFontName', 'string', v.mono + ' ' + v.monoSize)}${P('CursorThemeName', 'string', 'Adwaita')}${P('CursorThemeSize', 'int', 24)}${P('DecorationLayout', 'string', 'menu:minimize,maximize,close')}${P('DialogsUseHeader', 'bool', 'false')}</property>`
     + `<property name="Gdk" type="empty">${P('WindowScalingFactor', 'int', 1)}</property></channel>\n`;
-  const wm = `<?xml version="1.0" encoding="UTF-8"?>\n<channel name="xfwm4" version="1.0"><property name="general" type="empty">${P('theme', 'string', v.wm)}${P('title_font', 'string', v.font + ' Bold ' + v.size)}${P('placement_mode', 'string', 'center')}${P('placement_ratio', 'int', 100)}${P('workspace_count', 'int', 1)}${P('show_frame_shadow', 'bool', 'true')}${P('show_popup_shadow', 'bool', 'true')}${P('box_resize', 'bool', 'false')}</property></channel>\n`;
+  const wm = `<?xml version="1.0" encoding="UTF-8"?>\n<channel name="xfwm4" version="1.0"><property name="general" type="empty">${P('theme', 'string', v.wm)}${P('title_font', 'string', v.font + ' Bold ' + v.size)}${P('placement_mode', 'string', 'center')}${P('placement_ratio', 'int', 100)}${P('workspace_count', 'int', 1)}${P('show_frame_shadow', 'bool', 'true')}${P('show_popup_shadow', 'bool', 'true')}${P('box_resize', 'bool', 'false')}${v.buttons ? P('button_layout', 'string', v.buttons) : ''}</property></channel>\n`;
   const ws = `<property name="workspace0" type="empty">${P('color-style', 'int', 0)}${P('image-style', 'int', 5)}${P('last-image', 'string', '/usr/share/backgrounds/penguin/wallpaper.jpg')}</property>`;
   const desk = `<?xml version="1.0" encoding="UTF-8"?>\n<channel name="xfce4-desktop" version="1.0"><property name="backdrop" type="empty"><property name="screen0" type="empty"><property name="monitorscreen" type="empty">${ws}</property><property name="monitor0" type="empty">${ws}</property></property></property>`
     + `<property name="desktop-icons" type="empty">${P('icon-size', 'uint', 48)}<property name="file-icons" type="empty">${P('show-filesystem', 'bool', 'false')}${P('show-trash', 'bool', 'false')}${P('show-removable', 'bool', 'false')}</property></property></channel>\n`;

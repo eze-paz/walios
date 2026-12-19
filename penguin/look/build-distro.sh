@@ -14,7 +14,13 @@ get() { local p=$1; ( cd "$w/debs" && apt-get download "$p" >/dev/null 2>&1 ) ||
   [ -f "$x/usr/share/doc/$p/copyright" ] && cp "$x/usr/share/doc/$p/copyright" "$r/usr/share/licenses/penguin-look/$p.copyright" || true; }
 gtk() { for t; do [ -d "$x/usr/share/themes/$t" ] || { echo "no theme $t; there are: $(ls "$x/usr/share/themes" | tr '\n' ' ')" >&2; exit 1; }
   mkdir -p "$r/usr/share/themes/$t"; cp -a "$x/usr/share/themes/$t/index.theme" "$r/usr/share/themes/$t/" 2>/dev/null || true
-  for s in gtk-3.0 xfwm4; do [ -d "$x/usr/share/themes/$t/$s" ] && cp -a "$x/usr/share/themes/$t/$s" "$r/usr/share/themes/$t/"; done; done; }
+  for s in gtk-3.0 xfwm4; do [ -d "$x/usr/share/themes/$t/$s" ] && cp -a "$x/usr/share/themes/$t/$s" "$r/usr/share/themes/$t/"; done
+  svg2png "$r/usr/share/themes/$t"; done; }
+# walios's gdk-pixbuf reads PNG and JPEG only: a theme's SVG pictures (xfwm4 buttons, GTK check boxes) become PNG at their own size, links
+# follow, and the CSS asks for the PNG
+svg2png() { local f; find "$1" -name '*.svg' -type f | while read -r f; do rsvg-convert "$f" -o "${f%.svg}.png" && rm "$f"; done
+  find "$1" -name '*.svg' -type l | while read -r f; do ln -sf "$(readlink "$f" | sed 's/\.svg$/.png/')" "${f%.svg}.png"; rm "$f"; done
+  find "$1" -name '*.css' -type f -exec sed -i -E 's/\.svg(["'"'"')])/.png\1/g' {} +; }
 icons() { for t; do [ -d "$x/usr/share/icons/$t" ] || { echo "no icons $t; there are: $(ls "$x/usr/share/icons" | tr '\n' ' ')" >&2; exit 1; }
   python3 "$here/icons.py" "$x/usr/share/icons/$t" "$r/usr/share/icons/$t" "$APPS"; done; }
 fonts() { local n=0 f; while read -r f; do cp "$f" "$r/usr/share/fonts/penguin/"; n=$((n+1)); done < <(find "$x/usr/share/fonts" -type f \( -name '*.ttf' -o -name '*.otf' \) | grep -E "$1" || true)
