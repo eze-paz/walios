@@ -12,7 +12,7 @@ const ch = new MessageChannel(), fb = new MessageChannel(); net.tcpOpen(6000, ch
 const s = WaliosX11.attach(ch.port1, canvas, { fbufPort: fb.port1, log: (m) => o.push('     x11: ' + m) }); await s.ready; o.push('     page: attached at ' + at());
 const g = () => canvas.getContext('2d').getImageData(0, 0, W, H).data;
 const colours = (d, y0, y1) => { const c = new Set(); for (let y = y0; y < y1; y += 2) for (let x = 0; x < W; x += 2) { const k = (y * W + x) * 4; c.add((d[k] >> 3) << 10 | (d[k + 1] >> 3) << 5 | d[k + 2] >> 3); } return c.size; };
-for (let i = 0; i < 280; i++) { const d = g(); if (colours(d, 0, H) > 300 && colours(d, 0, 34) > 12) break; await sleep(250); }
+for (let i = 0; i < 280; i++) { const d = g(); if (colours(d, 0, H) > 120 && (colours(d, 0, 34) > 12 || colours(d, H - 40, H) > 12)) break; await sleep(250); }
 o.push('     desktop drawn at ' + at()); await sleep(+(window.LOOK_SETTLE || 14000));
 const shot = (tag) => { const u = canvas.toDataURL('image/jpeg', 0.92).split(',')[1]; for (let i = 0; i * 250 < u.length; i++) o.push('@' + tag + ' ' + u.slice(i * 250, i * 250 + 250)); o.push('     ' + tag + ' at ' + at() + ', ' + u.length + ' chars'); };
 shot('jpg1');

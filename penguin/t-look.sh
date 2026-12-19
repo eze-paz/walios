@@ -13,7 +13,7 @@ console.log([...t, ...Object.values(d.desktop.programs), ...a].join(' '));")
 node fetch-bin.mjs $L >/dev/null || exit 1
 [ "$LOOK" = 0 ] || [ -n "$LOOK_VARIANT" ] || node --input-type=module -e "await (await import('./look/look.mjs')).fetchLook()" || exit 1
 F=; for f in $L; do b2=bin/${f##*/}; case $b2 in *.tar.gz) F="$F,$b2=.";; *) n=${b2##*/}; n=${n%.wasm}; [ $n = xorg-server ] && n=Xvfb; F="$F,$b2=usr/bin/$n";; esac; done
-G=$(sed 's|^nc -l -p 8099|( nc -l -p 6098 >/dev/null; thunar /root/Desktop >/tmp/thunar-win.log 2>\&1 \& sleep 2; xfce4-terminal --geometry=74x18+600+300 >/tmp/term-win.log 2>\&1 \& ) \&\nnc -l -p 8099|' t-x11-desktop-guest.sh)
+G=$(sed 's|^nc -l -p 8099|( nc -l -p 6098 >/dev/null; thunar /root/Desktop >/tmp/thunar-win.log 2>\&1 \& sleep 2; xfce4-terminal --geometry=68x15+560+230 >/tmp/term-win.log 2>\&1 \& ) \&\nnc -l -p 8099|' t-x11-desktop-guest.sh)
 # COMPOSITOR=1: xfwm4's compositor on (look/guest.sh), for shadows
 G=$(printf '%s\n' "$G" | sed 's|/tmp/xfconfd.log; do|/tmp/xfconfd.log /tmp/xfwm4.log; do|')
 [ "$COMPOSITOR" = 1 ] && G=$(printf '%s\n' "$G" | sed 's|^\[ -f /etc/penguin-look.sh \]|export PENGUIN_LOOK_COMPOSITOR=1; [ -f /etc/penguin-look.sh ]|')

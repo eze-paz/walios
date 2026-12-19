@@ -78,3 +78,27 @@ For Penguin the cheapest way keeps Xvfb and one shared screen, and makes the pag
 Total about 1,200 lines and 4 to 6 days, most of it in step 4. Not built in this session: too large for "small enough", and steps 1 and 2 need
 walios-x11.js's connection details that its owner may want to share instead of copying. The themed X desktop above is the base either way: GTK
 theme, icons and fonts carry over unchanged to page windows.
+
+## Comparison: looks of popular distributions (owner's request, 2026-12-19)
+
+Four looks, three views each (headless Chromium, 1280x720, `t-look.sh <variant>`): `notes/look-<variant>-desktop.jpg`, `-menu.jpg`
+(Applications menu open), `-windows.jpg` (Thunar and a terminal). The default look is unchanged; none of these packs is published.
+
+| variant | GTK / window frame | icons | font | panel |
+|---|---|---|---|---|
+| `current` | adw-gtk3-dark / Penguin (drawn here) | Papirus-Dark | Inter | top bar + bottom dock |
+| `mint` | Mint-Y / Mint-Y (xfwm4) | Mint-Y | Ubuntu 10 | one panel at the bottom |
+| `xubuntu` | Greybird / Greybird (xfwm4) | elementary-xfce-dark | Noto Sans 9 | dark panel at the top |
+| `yaru` | Yaru / Yaru (it has an xfwm4 theme) | Yaru | Ubuntu Sans 11 | top bar, clock in the middle, dock on the left |
+
+- Only the distributions' themes, icons and fonts (GPL-3.0 / CC-BY-SA, Ubuntu Font Licence; copyright files in each pack under
+  `usr/share/licenses/penguin-look/`). No logos: the menu button is a neutral grid icon (the distributions' "start-here" icons are their logos).
+  No distribution names on screen; one plain slate gradient (`look/neutral.svg`) for the three.
+- Built by `look/build-distro.sh` on GitHub Actions (`penguin-look-distros.yml`): Greybird, elementary-xfce, Yaru and the fonts from Ubuntu
+  24.04's archive, Mint-Y from Linux Mint's own pool when the archive lacks it. Icons through `look/icons.py` (PNG only, 16-48 px, trimmed as
+  above). Release `penguin-look-distros-2`: mint 7,405,826 bytes (5,070 files), xubuntu 5,408,475 (3,373), yaru 3,766,323 (1,837).
+- Settings per variant: `look/variants.mjs`. Use one with `LOOK_VARIANT=<variant>` and its pack in `bin/penguin-look-<variant>.tar.gz`
+  (x11-live.mjs and t-look.sh); `MENU=x,y` tells t-look.sh where the menu button is (mint 40,703; xubuntu 14,14; yaru 40,15).
+- Small tweaks beyond the distributions' files: xubuntu's desktop labels without their box (it is drawn opaque white without a compositor),
+  yaru's panel text in white on the dark bar.
+- Seen in all: Thunar's root warning bar (the session runs as root), and the terminal's GnuTLS warning (VTE built without GnuTLS).

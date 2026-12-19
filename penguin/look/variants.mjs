@@ -12,17 +12,17 @@ export const VARIANTS = {
       ['tasklist', { 'flat-buttons': 'bool:true', 'show-handle': 'bool:false' }], ['separator', { expand: 'bool:true', style: 'uint:0' }], ['systray', {}],
       ['clock', { mode: 'uint:2', 'digital-layout': 'uint:3', 'digital-time-format': '%H:%M' }], ['showdesktop', {}]] }] },
   // Xubuntu: a dark panel at the top: menu, window buttons, tray, clock
-  xubuntu: { gtk: 'Greybird', icons: 'elementary-xfce-dark', wm: 'Greybird', font: 'Noto Sans', size: 9, mono: 'DejaVu Sans Mono', monoSize: 10,
+  xubuntu: { css: 'XfdesktopIconView.view, XfdesktopIconView.view:active { background: transparent; color: #ffffff; text-shadow: 0 1px 2px alpha(black, 0.9); }\n', gtk: 'Greybird', icons: 'elementary-xfce-dark', wm: 'Greybird', font: 'Noto Sans', size: 9, mono: 'DejaVu Sans Mono', monoSize: 10,
     panels: [{ position: 'p=6;x=0;y=0', length: 100, size: 28, icon: 16, plugins: [['applicationsmenu', { 'show-button-title': 'bool:false', 'button-icon': 'view-app-grid-symbolic' }],
       ['tasklist', { 'flat-buttons': 'bool:true', 'show-handle': 'bool:false' }], ['separator', { expand: 'bool:true', style: 'uint:0' }], ['systray', {}],
       ['clock', { mode: 'uint:2', 'digital-layout': 'uint:3', 'digital-time-format': '%a %d %b, %H:%M' }]] }] },
   // Ubuntu (Yaru, with its own xfwm4 theme): a top bar with the clock in the middle, a dock on the left; Ubuntu Sans, as Ubuntu 24.04
-  yaru: { gtk: 'Yaru', icons: 'Yaru', wm: 'Yaru', font: 'Ubuntu Sans', size: 11, mono: 'Ubuntu Sans Mono', monoSize: 11, rgba: [0.09, 0.09, 0.09, 1],
+  yaru: { css: '.xfce4-panel.background, .xfce4-panel.background button, .xfce4-panel.background label { color: #ffffff; }\n', gtk: 'Yaru', icons: 'Yaru', wm: 'Yaru', font: 'Ubuntu Sans', size: 11, mono: 'Ubuntu Sans Mono', monoSize: 11, rgba: [0.09, 0.09, 0.09, 1],
     panels: [{ position: 'p=6;x=0;y=0', length: 100, size: 30, icon: 16, rgba: [0.09, 0.09, 0.09, 1], plugins: [['applicationsmenu', { 'button-title': 'Activities', 'show-button-title': 'bool:true', 'button-icon': 'view-app-grid-symbolic' }],
       ['separator', { expand: 'bool:true', style: 'uint:0' }], ['clock', { mode: 'uint:2', 'digital-layout': 'uint:3', 'digital-time-format': '%b %-d  %H:%M' }],
       ['separator', { expand: 'bool:true', style: 'uint:0' }], ['systray', {}]] },
-    { position: 'p=7;x=0;y=0', length: 100, size: 56, icon: 40, mode: 1, rgba: [0.13, 0.13, 0.13, 1], plugins: [['launcher', { items: 'thunar.desktop' }], ['launcher', { items: 'xfce4-terminal.desktop' }],
-      ['launcher', { items: 'xfce-settings-manager.desktop' }], ['tasklist', { 'show-labels': 'bool:false', 'flat-buttons': 'bool:true', 'show-handle': 'bool:false' }]] }] },
+    { position: 'p=7;x=0;y=0', length: 1, adjust: true, size: 56, icon: 40, mode: 1, rgba: [0.13, 0.13, 0.13, 1], plugins: [['launcher', { items: 'thunar.desktop' }], ['launcher', { items: 'xfce4-terminal.desktop' }],
+      ['launcher', { items: 'xfce-settings-manager.desktop' }]] }] },
 };
 
 const val = (v) => { const m = /^(bool|uint|int|double):(.*)$/.exec(v); return m ? [m[1], m[2]] : ['string', v]; };
@@ -31,7 +31,7 @@ function panelXml(panels) {
       const inner = Object.entries(props).map(([k, v]) => k === 'items' ? `<property name="items" type="array"><value type="string" value="${v}"/></property>` : P(k, ...val(v))).join('');
       plug.push(`<property name="plugin-${id}" type="string" value="${kind}">${inner}</property>`); return id; });
     const rgba = p.rgba ? `${P('background-style', 'uint', 1)}<property name="background-rgba" type="array">${p.rgba.map((c) => `<value type="double" value="${c}"/>`).join('')}</property>` : '';
-    return `<property name="panel-${i + 1}" type="empty">${P('position', 'string', p.position)}${P('length', 'double', p.length)}${P('position-locked', 'bool', 'true')}${P('size', 'uint', p.size)}${P('icon-size', 'uint', p.icon)}${p.mode ? P('mode', 'uint', p.mode) : ''}${rgba}<property name="plugin-ids" type="array">${ids.map((n) => `<value type="int" value="${n}"/>`).join('')}</property></property>`; });
+    return `<property name="panel-${i + 1}" type="empty">${P('position', 'string', p.position)}${P('length', 'double', p.length)}${P('position-locked', 'bool', 'true')}${P('size', 'uint', p.size)}${P('icon-size', 'uint', p.icon)}${p.mode ? P('mode', 'uint', p.mode) : ''}${p.adjust ? P('length-adjust', 'bool', 'true') : ''}${rgba}<property name="plugin-ids" type="array">${ids.map((n) => `<value type="int" value="${n}"/>`).join('')}</property></property>`; });
   return `<?xml version="1.0" encoding="UTF-8"?>\n<channel name="xfce4-panel" version="1.0">${P('configver', 'int', 2)}<property name="panels" type="array">${panels.map((_, i) => `<value type="int" value="${i + 1}"/>`).join('')}${pan.join('')}</property><property name="plugins" type="empty">${plug.join('')}</property></channel>\n`;
 }
 export function variantConfig(name) {
@@ -47,5 +47,5 @@ export function variantConfig(name) {
   const fam = (f) => `<family>${f}</family>`, al = (n, f) => `<alias binding="same"><family>${n}</family><prefer>${fam(f)}${fam(/Mono/.test(f) ? 'DejaVu Sans Mono' : 'DejaVu Sans')}</prefer></alias>`;
   const fc = `<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n<fontconfig><dir>/usr/share/fonts</dir><cachedir>/tmp/fontconfig</cachedir>${['Sans', 'sans', 'sans-serif', 'system-ui'].map((n) => al(n, v.font)).join('')}${['Monospace', 'monospace', 'mono'].map((n) => al(n, v.mono)).join('')}`
     + `<alias binding="same"><family>serif</family><prefer>${fam('DejaVu Serif')}</prefer></alias><match target="font"><edit name="antialias" mode="assign"><bool>true</bool></edit><edit name="hinting" mode="assign"><bool>true</bool></edit><edit name="hintstyle" mode="assign"><const>hintslight</const></edit><edit name="rgba" mode="assign"><const>none</const></edit></match></fontconfig>\n`;
-  return [[X + 'xsettings.xml', xs], [X + 'xfwm4.xml', wm], [X + 'xfce4-desktop.xml', desk], [X + 'xfce4-panel.xml', panelXml(v.panels)], ['etc/fonts/penguin.conf', fc]].map(([path, data]) => ({ path, data }));
+  return [[X + 'xsettings.xml', xs], [X + 'xfwm4.xml', wm], [X + 'xfce4-desktop.xml', desk], [X + 'xfce4-panel.xml', panelXml(v.panels)], ['etc/fonts/penguin.conf', fc], ...(v.css ? [['root/.config/gtk-3.0/gtk.css', v.css]] : [])].map(([path, data]) => ({ path, data }));
 }
