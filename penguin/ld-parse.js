@@ -39,8 +39,9 @@ export function parse(b) {
   const fname = new Map(); if (custom.name) { const s = custom.name[0]; let p = 0; const v = () => { let r = 0, h = 0, x; do { x = s[p++]; r += (x & 127) * 2 ** h; h += 7; } while (x & 128); return r; };
     while (p < s.length) { const k = s[p++], n = v(), e = p + n; if (k === 1) for (let c = v(); c-- > 0;) { const i = v(), m = v(); fname.set(i, dec.decode(s.subarray(p, p + m))); p += m; } p = e; } }
   const posOf = new Map(), posByName = new Map(); for (const [fi, at] of elem) { if (!posOf.has(fi)) posOf.set(fi, at); const n = fname.get(fi); if (n !== undefined && !posByName.has(n)) posByName.set(n, at); }
+  const kept = custom['walios.slots'] ? JSON.parse(dec.decode(custom['walios.slots'][0])) : null;   // written at build time (ld-tool.mjs slots): to-block.js drops the name section
   const ex = new Map(); for (const e of exports) { if (e.kind !== 0) { ex.set(e.name, { kind: KIND[e.kind] }); continue; }
-    const n = fname.get(e.index), own = (n !== undefined ? posByName.get('byn$fpcast-emu$' + n) : undefined) ?? posOf.get(e.index);
+    const n = fname.get(e.index), own = kept ? kept[e.name] : (n !== undefined ? posByName.get('byn$fpcast-emu$' + n) : undefined) ?? posOf.get(e.index);
     ex.set(e.name, { kind: 'function', sig: types[fnType(e.index)], ...(own !== undefined ? { own } : {}) }); }
   return { dl, fpcast, funcImports: fi.map((x) => ({ module: x.module, name: x.name, sig: types[x.type] })),
     imports: imports.map((x) => ({ module: x.module, name: x.name, kind: KIND[x.kind] })), exports: ex, block: !!custom['walios.block'] };

@@ -10,8 +10,10 @@
 //   node ld-tool.mjs deps <exported.txt> <so dir> <file>...           for each file (a library or a program), the libraries in <so dir>
 //        that define what it imports and the program does not export (exported.txt: the names the program exports for them),
 //        written into the file as walios.needed; prints what nothing defines
+//   node ld-tool.mjs slots <lib.so>...                          adds walios.slots: each exported function's own table slot, for &f to be one
+//        number in every module (Penguin's to-block.js drops the name section the loader would find binaryen's fpcast thunks by)
 //   node ld-tool.mjs info <file.wasm>...                         imports and exports by kind, sizes, needed list
-import fs from 'node:fs'; import { ldInfo } from '../ld-parse.js';
+import fs from 'node:fs'; import { ldInfo, parse } from '../ld-parse.js';
 const [cmd, ...a] = process.argv.slice(2);
 const leb = (v) => { const r = []; do { let x = v & 127; v >>>= 7; if (v) x |= 128; r.push(x); } while (v); return r; };
 const str = (s) => { const b = Buffer.from(s); return [...leb(b.length), ...b]; };
@@ -31,7 +33,9 @@ if (cmd === 'wants') {
 } else if (cmd === 'fpcast') {
   fs.appendFileSync(a[0], custom('walios.fpcast', [...Buffer.from(String(+a[1]))]));
 } else if (cmd === 'ldinfo') {
-  const b = fs.readFileSync(a[0]); fs.appendFileSync(a[0], custom('walios.ld', [...Buffer.from(ldInfo(new Uint8Array(b)))]));
+  // a program keeps no dylink.0 (wasm-ld writes one under import-dynamic): Penguin's to-block.js takes a module that starts with it for a library
+  let b = fs.readFileSync(a[0]); if (b[8] === 0) { let o = 9, n = 0, sh = 0, x; do { x = b[o++]; n |= (x & 127) << sh; sh += 7; } while (x & 128); if (b.subarray(o + 1, o + 1 + b[o]).toString() === 'dylink.0') b = Buffer.concat([b.subarray(0, 8), b.subarray(o + n)]); }
+  fs.writeFileSync(a[0], Buffer.concat([b, custom('walios.ld', [...Buffer.from(ldInfo(new Uint8Array(b)))])]));
 } else if (cmd === 'deps') {
   const [exported, dir, ...files] = a, have = new Set(fs.readFileSync(exported, 'utf8').split(/\s+/).filter(Boolean)), by = new Map();
   const sos = fs.readdirSync(dir).filter((f) => /\.so$/.test(f)).sort();
@@ -43,6 +47,8 @@ if (cmd === 'wants') {
     if (need.size) fs.appendFileSync(f, custom('walios.needed', [...Buffer.from([...need].join('\n'))])); total += none.length;
     console.log(self + ': needs ' + ([...need].join(' ') || 'nothing') + (none.length ? '; defined nowhere (' + none.length + '): ' + [...new Set(none)].slice(0, 40).join(' ') : '')); }
   console.log(total + ' imports defined nowhere');
+} else if (cmd === 'slots') {   // walios.slots: each exported function's own table slot (from __table_base), read while the name section is there
+  for (const f of a) { const i = parse(new Uint8Array(fs.readFileSync(f))), o = {}; for (const [n, e] of i.exports) if (e.own !== undefined) o[n] = e.own; fs.appendFileSync(f, custom('walios.slots', [...Buffer.from(JSON.stringify(o))])); }
 } else if (cmd === 'info') {
   for (const f of a) { const m = mod(f), c = {}; for (const i of WebAssembly.Module.imports(m)) { const k = i.module + ':' + i.kind; c[k] = (c[k] || 0) + 1; }
     const e = {}; for (const x of WebAssembly.Module.exports(m)) e[x.kind] = (e[x.kind] || 0) + 1;

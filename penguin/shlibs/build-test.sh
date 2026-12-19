@@ -29,7 +29,7 @@ done
 say "program linked with -Wl,$ok"
 for f in liba.so libb.so main.wasm; do cp $f "$OUT/plain/$f"; run $TC/binaryen/bin/wasm-opt --fpcast-emu --pass-arg=max-func-params@32 -O2 -g $f -o "$OUT/fpcast/$f" && node "$HERE/ld-tool.mjs" fpcast "$OUT/fpcast/$f" 32; done
 for d in plain fpcast; do
-  node "$HERE/ld-tool.mjs" needed "$OUT/$d/libb.so" liba.so; node "$HERE/ld-tool.mjs" needed "$OUT/$d/main.wasm" libb.so liba.so; node "$HERE/ld-tool.mjs" ldinfo "$OUT/$d/main.wasm"
+  node "$HERE/ld-tool.mjs" slots "$OUT/$d/liba.so" "$OUT/$d/libb.so"; node "$HERE/ld-tool.mjs" needed "$OUT/$d/libb.so" liba.so; node "$HERE/ld-tool.mjs" needed "$OUT/$d/main.wasm" libb.so liba.so; node "$HERE/ld-tool.mjs" ldinfo "$OUT/$d/main.wasm"
   run node "$HERE/ld-tool.mjs" info "$OUT/$d/liba.so" "$OUT/$d/libb.so" "$OUT/$d/main.wasm"
 done
 # what the modules import and export, for the loader's author

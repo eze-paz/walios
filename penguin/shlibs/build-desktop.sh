@@ -78,7 +78,7 @@ node "$LT" wants "$W/closure-libc.txt" "$W/shlib/libc.rsp" "$SO"/*.so 2>&1 | tee
 sed -n 's/^-u //p' "$W/shlib/libc.rsp" > "$W/shlib/exported.txt"
 say "needed lists:"; node "$LT" deps "$W/shlib/exported.txt" "$SO" "$SO"/*.so 2>&1 | tail -80 | tee -a "$REPORT"
 say "fpcast-emu of the libraries [$(el)]"
-for f in "$SO"/*.so; do "$WOPT" --fpcast-emu --pass-arg=max-func-params@32 -O2 -g "$f" -o "$f.fpc" 2>>"$W/fpcast.log" && mv "$f.fpc" "$f" && node "$LT" fpcast "$f" 32 || say "  fpcast FAILED: $f"; done
+for f in "$SO"/*.so; do "$WOPT" --fpcast-emu --pass-arg=max-func-params@32 -O2 -g "$f" -o "$f.fpc" 2>>"$W/fpcast.log" && mv "$f.fpc" "$f" && node "$LT" fpcast "$f" 32 && node "$LT" slots "$f" || say "  fpcast FAILED: $f"; done
 "$WALI_LLVM/llvm-objcopy" --version >/dev/null 2>&1 && for f in "$SO"/*.so; do "$WALI_LLVM/llvm-objcopy" --wildcard --remove-section='.debug*' "$f" "$f.nd" 2>/dev/null && mv "$f.nd" "$f"; done
 $CC -O2 -c "$HERE/test/ldhook.c" -o "$W/shlib/ldhook.o" || exit 1
 say "libraries done: $(ls "$SO" | wc -l), $(du -cb "$SO"/*.so | tail -1 | cut -f1) bytes [$(el)]"
