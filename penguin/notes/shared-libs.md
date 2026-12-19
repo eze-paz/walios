@@ -1,0 +1,112 @@
+# Shared libraries: XFCE from `.so` files instead of a static GTK per program
+
+Branch `pg-shared-libs` (cut from `penguin` e8ceb82). Not merged into `penguin`; walios `main` unchanged.
+
+## 1. Load-time linking in Penguin (done, tested)
+
+Files: `ld-parse.js` (reads a module: dylink.0, imports with signatures, exports, `walios.*` sections), `ld-link.js` (the linker),
+`ld-cache.js` (compiled modules shared by the tab), `wali-adapter.js` (calls it), `[other]` `fast.js` / `patch-fast.mjs` /
+`patch-host.mjs` (share compiled libraries with the fast workers, copy `ld-*.js` into `host/`), `[other]` `to-block.js` (keeps the
+`walios.ld|needed|fpcast|slots` custom sections).
+
+How a program finds and links its libraries:
+- Build time (`shlibs/ld-tool.mjs`) writes custom sections into each module: `walios.needed` (the `.so` names, from which library
+  defines each import), `walios.ld` (JSON: imports with signatures, exports with signatures, needed, fpcast flag; survives `to-block`,
+  which drops the name section), `walios.slots` (a library's own table slot for each exported function, so `&f` is one number
+  everywhere), `walios.fpcast` (built with binaryen `--fpcast-emu`). A main linked with `--unresolved-symbols=import-dynamic` gets
+  its dylink.0 stripped (`to-block` takes a module that starts with dylink.0 for a side module).
+- Run time (`makeLinker`, before `_start`): breadth-first over `needed` (search `LD_LIBRARY_PATH`, `/usr/lib`, `/lib`,
+  `/usr/local/lib`); each library is read through the guest file system, converted to a block module once, compiled once, cached in
+  the tab by `path:dev:ino:size:mtime` (`ld-cache.js`, posted to every fast worker). Libraries are placed in the process's own
+  block (memory base = the block's free room, table base = the table's end), instantiated dependencies first; the main's function
+  imports go through a small generated wasm trampoline table (an unresolved symbol throws `unresolved symbol X (needed by Y)` when
+  called, as with lazy binding); GOT.mem / GOT.func are filled across all modules; data relocations and TLS applied.
+- Constructors: a priority-101 constructor in the program (`shlibs/test/ldhook.c`) calls `wali.__wali_ld_ctors`, so the
+  libraries' constructors run after libc's and before the program's, dependencies first. Without the hook they run before `_start`.
+- `fork`: the child relinks at the same addresses and keeps TLS (`ld.state(fork)` / `ld.relink`); a thread gets new TLS.
+- `dlopen`/`dlsym(RTLD_DEFAULT)` fall back to symbols of the load-time libraries.
+- fpcast: all GObject programs are built with `--fpcast-emu` (uniform table type). A library and main must agree; `makeLinker`
+  refuses a mix, and generates fpcast thunks for imported functions placed in the table.
+
+Test (`shlibs/test/`, built on Actions by `.github/workflows/penguin-shlibs.yml` job `test`, `shlibs/build-test.sh`):
+liba.so, libb.so (needs liba), ldmain. 15 checks: constructor order A, B, main; data and function relocations across libraries;
+`&f` equal in all modules; library calls back into main; cast call through the table; libc `malloc` from a library; TLS; thread
+TLS; `longjmp` out of a library; errno; fork. `sh t-shlibs.sh <browser> fpcast`:
+
+| | Node | Chromium | Firefox | WebKit |
+|---|---|---|---|---|
+| fpcast build, 2 runs each | 15 ok, 15 ok | 15 ok | 15 ok | 15 ok |
+| plain build | 1 to 7 ok, then traps at 8 (cast call: needs fpcast, expected) | not run | not run | not run |
+| start to first line (uptime) | 0.01 s second run | 0.01 to 0.03 s | 0.01 to 0.03 s | 0.01 to 0.03 s |
+
+## 2. Building the desktop as side modules (Actions job `desktop`)
+
+`shlibs/build-desktop.sh` on walios's farm runner (job `desktop` of `penguin-shlibs.yml`, triggered by `shlibs/request`):
+- Package closure of `xfconf exo xfwm4 xfce4-panel xfdesktop thunar xfce4-settings mousepad ristretto xfce4-taskmanager` from
+  `build/farm/plan.js`; the PIC static archives come from the farm releases' overlays (`pick-overlays.mjs`: newest release up to
+  `farm-2026-12-05-190` that lists each package).
+- Every `lib*.a` → `lib*.so` (`-shared --experimental-pic --shared-memory --unresolved-symbols=import-dynamic --export-all`; the
+  farm compiles hidden, so `--export-all`), plus libffi.so and libc++.so. libc stays static in each program (only the part the
+  program and its libraries use, `ld-tool wants`).
+- Packages are rebuilt with `build/farm/build-one.sh` and a `wali-cc` wrapper (`wali-cc-shared.sh`) that links each program twice:
+  as the farm does, and as `<out>.shlib` against the `.so` files. The packages get the `.shlib` programs.
+- Result: GitHub release `pg-shared-libs-<run>` with `walios-shlibs.tar.gz` (the `.so` files), the package tarballs, `sizes.json`,
+  logs; `shlibs/report-desktop.md` committed back.
+
+RESULT: (filled in below)
+
+## 3. Measurements
+
+`sh t-shlibs-desktop.sh <browser> <static|shared> [png]`: the same package list as `desktop.sh`; boots Penguin, starts
+`startxfce4-walios`, waits until xfwm4, xfce4-panel, xfdesktop and thunar run and the Xvfb screen has not changed for 5 s
+(`shlibs/desktop-guest.sh`). Prints the download (package files, compressed and unpacked), the initramfs size, the times, the shared
+memory the pool touched (`[pool] touched`, 64 KiB pages; Penguin programs have no `/proc/<pid>` VmRSS, they show as `{xfwm4}`).
+
+| | static Chromium | shared Chromium | static Firefox | shared Firefox | static WebKit | shared WebKit |
+|---|---:|---:|---:|---:|---:|---:|
+| download, compressed | 166,212,025 B | | | | | |
+| download, unpacked | 448,564,517 B | | | | | |
+| initramfs | 543,382,880 B | | | | | |
+| X ready | 5.77 s | | | | | |
+| settled | 21.02 s | | | | | |
+| shared memory touched | 341,245,952 B | | | | | |
+
+## 4. What walios's kernel would need (not changed; walios `main` untouched)
+
+walios's `kernel/wali-worker.js` (kernel thread) and `kernel/wali-proc-worker.js` (one worker per process) already have a
+`dlopen` that places a side module (dylink.0 memory/table, GOT.mem/GOT.func, `dlRecs` relinked by threads). Load-time linking
+needs, before the farm could switch its default:
+1. Kernel thread, `compileGuest` / `_workerPlan` (wali-worker.js ~4120, ~9890): read `walios.needed` / `walios.ld` of a program,
+   resolve the libraries through the VFS (same search list), compile each once into `modCache` under its own key (content print,
+   as `printKey` already does), and pass the list of library modules with the plan. `names`/`sigs` (the host-call table) must not
+   include the main's `env.*` function imports, which libraries define, or the worker would turn them into host calls.
+2. Process worker, `init` (wali-proc-worker.js ~700): before instantiating the main, instantiate the libraries the way `dlopen1`
+   does, but deps-first, with the main's `env` imports bound through a trampoline table (the main is instantiated before its
+   exports exist for the libraries that call back into it). Port of `ld-link.js` `load()`: placement, `bind()` with the own-slot
+   reuse from `walios.slots`, data relocs, TLS. walios gives each process its own memory, so "memory base" is a `malloc`-free region
+   the kernel reserves (as dlopen does with `memory.grow`), not a block.
+3. fpcast thunks for imports placed in the table (`thunkModule`), and the refusal of a fpcast/plain mix.
+4. The constructor hook import `wali.__wali_ld_ctors` (or run library constructors before `_start` when a program lacks it).
+5. `fork`: walios's default fork runs the child in the parent until `exec` (no copy), so nothing to relink; the asyncified programs
+   (asyncify-fork.txt: vte3, xfce4-terminal, shells) are left static in this branch. Threads: extend `postDlState`/`dlRecs` with the
+   load-time libraries (same addresses, new TLS), as `relinkForThread` does for dlopen'd ones.
+6. Warm spares (wali-worker.js ~3350) are per module; a program with libraries needs its spare to have the libraries instantiated
+   too, or a spare start loses most of its gain.
+7. `dlopen`/`dlsym(RTLD_DEFAULT)` should see the load-time libraries (`ldLookup` here).
+8. The farm: `wali-cc-shared.sh` as an option of `toolchain.sh`, `--export-all` (or default visibility for `-fPIC` builds), and
+   a package layout for `/usr/lib/*.so` (one package per library or per source package, with `walios.needed` driving dependencies).
+
+## Full check (CLAUDE.md, `sh full.sh`, BLOCKS=4095, on 4c19ccf)
+
+| | Chromium | Firefox | WebKit |
+|---|---|---|---|
+| t-fork.sh | 18 ok | 18 ok | 18 ok |
+| mods.py (walios-extras, walios-numpy) | 15 ok | 15 ok | 15 ok |
+| stop.sh | 13 ok | 13 ok | 13 ok |
+| t-start.sh | 16 ok | 16 ok | 16 ok |
+
+No FAIL in any run.
+
+## Not done / open
+
+(filled in at the end)
