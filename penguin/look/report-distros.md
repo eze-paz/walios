@@ -1,8 +1,8 @@
-# penguin-look-distros run 50553394151 (2026-12-19)
+# penguin-look-distros run 50555177248 (2026-12-19)
 
-- release: penguin-look-distros-5
-- penguin-look-fluent.tar.gz: 5488951 bytes
-- penguin-look-orchis.tar.gz: 5735300 bytes
+- release: penguin-look-distros-6
+- penguin-look-fluent.tar.gz: 5490064 bytes
+- penguin-look-orchis.tar.gz: 5734354 bytes
 
 ## build-fluent.log
 ```
@@ -30,7 +30,7 @@ themes: Fluent-Dark Fluent-Light
   Fluent-Dark: gtk-3.0 index.theme xfwm4 
   Fluent-Light: gtk-3.0 index.theme xfwm4 
 files: 5948, links: 7987
--rw-r--r-- 1 runner runner 5488951 Dec 19 23:24 /home/runner/work/walios/walios/out/penguin-look-fluent.tar.gz
+-rw-r--r-- 1 runner runner 5490064 Dec 19 23:43 /home/runner/work/walios/walios/out/penguin-look-fluent.tar.gz
 ```
 
 ## build-orchis.log
@@ -60,7 +60,7 @@ themes: Orchis-Dark Orchis-Light
   Orchis-Dark: gtk-3.0 index.theme xfwm4 
   Orchis-Light: gtk-3.0 index.theme xfwm4 
 files: 6977, links: 10568
--rw-r--r-- 1 runner runner 5735300 Dec 19 23:24 /home/runner/work/walios/walios/out/penguin-look-orchis.tar.gz
+-rw-r--r-- 1 runner runner 5734354 Dec 19 23:43 /home/runner/work/walios/walios/out/penguin-look-orchis.tar.gz
 ```
 
 ## build-whitesur.log
@@ -78,7 +78,7 @@ No VM guests are running outdated hypervisor (qemu) binaries on this host.
 WhiteSur-gtk-theme d578265 2026-09-11
 install failed: WhiteSur-gtk-theme
 
-  Installing 'WhiteSur' themes in '/tmp/tmp.yUFp7Hn0na/x/usr/share/themes'...
+  Installing 'WhiteSur' themes in '/tmp/tmp.KxNwU74NTA/x/usr/share/themes'...
 
   --->>> GTK | GNOME Shell | Cinnamon | Metacity | XFWM | Plank <<<---
   Color variants   : Dark;Light
@@ -88,8 +88,5 @@ install failed: WhiteSur-gtk-theme
   Scheme variants  : standard
   Start icon style : apple
   Nautilus style   : stable
-  
-  Installing 'gnome-theme-switcher' app...
-
 
 ```
