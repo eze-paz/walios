@@ -1,7 +1,7 @@
 # Penguin kernel build
 
 - tombl/distro d099b98a8d430f72c4d9a1735dbfc196b66ceafd, tombl/linux "4e884b98f8c63a62a7760ee5a9a4eef2f975d39e", system x86_64-linux
-- stock kernel rebuilt here and identical to the cached build (222 s)
+- stock kernel rebuilt here and identical to the cached build (220 s)
 - penguin kernel built in 200 s
   - CONFIG_LOCALVERSION="-penguin"
   - CONFIG_INOTIFY_USER=y
@@ -41,8 +41,8 @@ FAIL semaphores: got [semget: Function not implemented] want [2,0 busy]
 FAIL messages: got [msgget: Function not implemented] want [from child 0]
 FAIL ipcs: got [0] want [1]
 __DONE__
-[pool] outs=0 ins=0 outPages=0 moves=3 peak=1385 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=84 slid=1 given=0 touched=1385
-[5134 ms, script finished]
+[pool] outs=0 ins=0 outPages=0 moves=4 peak=1232 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=79 slid=0 given=0 touched=1232
+[5430 ms, script finished]
 ```
 </details>
 - t-fork.sh: 18 ok, 0 failed
@@ -61,14 +61,14 @@ ok   semaphores
 ok   messages
 ok   ipcs
 __DONE__
-[pool] outs=0 ins=0 outPages=0 moves=7 peak=1690 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=96 slid=0 given=0 touched=1690
-[7247 ms, script finished]
+[pool] outs=0 ins=0 outPages=0 moves=6 peak=1521 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=110 slid=0 given=0 touched=1521
+[7362 ms, script finished]
 ```
 </details>
 - t-fork.sh: 18 ok, 0 failed
 - t-start.sh: 16 ok, 0 failed
 
-Boot, best of 7 alternating rounds: stock 1293 ms (uptime at init 0.52 s), penguin 1383 ms (uptime 0.54 s)
-- not published: secret DBX_CRED is not set
+Boot, best of 7 alternating rounds: stock 1334 ms (uptime at init 0.62 s), penguin 1387 ms (uptime 0.61 s)
+- packages: release penguin-kernel-11, not on Dropbox yet
 
-Run 50482521256 on 7ad56793: success
+Run 50484061583 on 4cb83765: success
