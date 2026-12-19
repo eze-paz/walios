@@ -97,7 +97,10 @@ pg-net-x11 (branch pg-net-x11, 4894bb1, notes/net-x11.md "For pg-core") is ready
 wispSab})` / `net.setWispSab`, `net.tcpOpen(dport, mp)`, `listeningPorts` from `/proc/net/tcp*`, X11 autostart (`starterFiles`,
 `STARTER_RUN` in `initLines`, `PENGUIN_AUTOSTART` env per run, `net.setAutostart`), `fbufOpen(mp, pool)`. One Linux has one network
 card, but a host sends a `wisp-sab` per conversation and terminates that conversation's network worker with it: the machine must keep a
-SAB of a live conversation and switch to another one when its owner ends (asked of pg-net-x11). Loopback ports and the X display are
+SAB of a live conversation and switch to another one when its owner ends. pg-net-x11 added that (0a8df55, 8b713ee, not merged):
+`net.addWispSab(sid, sab)` on a conversation's `wisp-sab`, `net.dropWispSab(sid)` when the conversation ends (Session.end); one SAB is
+used at a time, dropping it resets its connections, with none left new connections get ENETUNREACH at once (before the first SAB they
+wait up to 10 s); their t-net-multi 5 of 5 in Chromium, Firefox, WebKit. Not run with this core. Loopback ports and the X display are
 then shared by the tab's conversations.
 
 ## Numbers (Mac mini, `node -r ./pw-159.cjs t-core.mjs`, not alone on the Mac; range of two rounds: before and after merging `penguin` 2d2df73, both in this worktree's own Mac folder)
