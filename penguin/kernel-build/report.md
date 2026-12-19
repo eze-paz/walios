@@ -1,8 +1,8 @@
 # Penguin kernel build
 
 - tombl/distro d099b98a8d430f72c4d9a1735dbfc196b66ceafd, tombl/linux "4e884b98f8c63a62a7760ee5a9a4eef2f975d39e", system x86_64-linux
-- stock kernel rebuilt here and identical to the cached build (155 s)
-- penguin kernel built in 142 s
+- stock kernel rebuilt here and identical to the cached build (290 s)
+- penguin kernel built in 284 s
   - CONFIG_LOCALVERSION="-penguin"
   - CONFIG_INOTIFY_USER=y
   - CONFIG_DNOTIFY=y
@@ -28,14 +28,35 @@
 ## Penguin on these kernels (Node v24.22.3, GitHub runner, 4 CPUs, BLOCKS=4095)
 
 ### stock
-- t-kernel.sh: 0 ok, 0 failed
-- t-fork.sh: 0 ok, 0 failed, did not finish
+    kernel 7.1.5 (not Penguin's build)
+    FAIL inotifywait: got [Couldn't initialize inotify: Function not implemented ] want [CREATE a MOVED_TO b DELETE b ]
+    FAIL inotifywait -t: got [Couldn't initialize inotify: Function not implemented] want [MODIFY /tmp/w/../ev]
+    FAIL semaphores: got [semget: Function not implemented] want [2,0 busy]
+    FAIL messages: got [msgget: Function not implemented] want [from child 0]
+    FAIL ipcs: got [0] want [1]
+- t-kernel.sh: 0 ok, 5 failed
+```
+kernel 7.1.5 (not Penguin's build)
+sh: can't kill pid 49: No such process
+FAIL inotifywait: got [Couldn't initialize inotify: Function not implemented ] want [CREATE a MOVED_TO b DELETE b ]
+FAIL inotifywait -t: got [Couldn't initialize inotify: Function not implemented] want [MODIFY /tmp/w/../ev]
+FAIL semaphores: got [semget: Function not implemented] want [2,0 busy]
+FAIL messages: got [msgget: Function not implemented] want [from child 0]
+FAIL ipcs: got [0] want [1]
+__DONE__
+[pool] outs=0 ins=0 outPages=0 moves=4 peak=890 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=5 ticks=92 slid=0 given=0 touched=890
+[6570 ms, script finished]
+```
+- t-fork.sh: 18 ok, 0 failed
 
 ### penguin
-- t-kernel.sh: 0 ok, 0 failed
-- t-fork.sh: 0 ok, 0 failed, did not finish
+    kernel 7.1.5-penguin
+    ok   inotifywait
+    ok   inotifywait -t
+- t-kernel.sh: 2 ok, 0 failed
+- t-fork.sh: 18 ok, 0 failed
 
-Boot, best of 7 alternating rounds: stock ? ms (uptime at init ? s), penguin ? ms (uptime ? s)
+Boot, best of 7 alternating rounds: stock 1745 ms (uptime at init 0.71 s), penguin 1573 ms (uptime 0.66 s)
 - not published: secret DBX_CRED is not set
 
-Run 50477353938 on b5442189: success
+Run 50478395299 on ca3b3473: success
