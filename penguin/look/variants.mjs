@@ -33,7 +33,7 @@ function look2() { return { conf: 'COMPOSITOR=1\nUSER_SESSION=1\n', css: '#XfceP
   panels: [{ position: 'p=6;x=0;y=0', length: 100, size: 28, icon: 16, plugins: [['applicationsmenu', { 'button-title': 'Applications', 'show-button-title': 'bool:true', 'button-icon': 'view-app-grid-symbolic' }],
       ['separator', { expand: 'bool:true', style: 'uint:0' }], ['systray', { 'icon-size': 'int:16' }], ['clock', { mode: 'uint:2', 'digital-layout': 'uint:3', 'digital-time-format': '%a %b %-d  %H:%M' }]] },
     { position: 'p=10;x=0;y=0', length: 1, adjust: true, size: 64, icon: 48, plugins: [['launcher', { items: 'thunar.desktop' }], ['launcher', { items: 'xfce4-terminal.desktop' }],
-      ['launcher', { items: 'xfce-settings-manager.desktop' }], ['separator', { style: 'uint:1' }], ['tasklist', { 'show-labels': 'bool:false', 'flat-buttons': 'bool:true', 'show-handle': 'bool:false' }]] }] }; }
+      ['launcher', { items: 'xfce-settings-manager.desktop' }]] }] }; }
 
 const val = (v) => { const m = /^(bool|uint|int|double):(.*)$/.exec(v); return m ? [m[1], m[2]] : ['string', v]; };
 function panelXml(panels) {

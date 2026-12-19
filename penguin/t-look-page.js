@@ -18,7 +18,7 @@ const shot = (tag) => { const u = canvas.toDataURL('image/jpeg', 0.92).split(','
 shot('jpg1');
 const click = (x, y) => { const r = canvas.getBoundingClientRect(), e = { clientX: r.left + x * r.width / W, clientY: r.top + y * r.height / H, button: 0, bubbles: true }; canvas.dispatchEvent(new MouseEvent('mousemove', e)); canvas.dispatchEvent(new MouseEvent('mousedown', e)); canvas.dispatchEvent(new MouseEvent('mouseup', e)); };
 const mx = +(window.LOOK_MENU_X || 40) * K, my = +(window.LOOK_MENU_Y || 14) * K;
-click(mx, my); await sleep(5000); shot('jpg2'); click(mx, my); await sleep(1500);
+click(mx, my); await sleep(5000); shot('jpg2'); click(W * 0.62, H * 0.45); await sleep(1500);   // a click outside closes the menu
 // the guest opens Thunar and a terminal when port 6098 is connected
 try { (await net.connect(6098)).close(); } catch (e) { o.push('     no window trigger: ' + e.message); }
 await sleep(+(window.LOOK_WINDOWS || 26000)); shot('jpg3');
