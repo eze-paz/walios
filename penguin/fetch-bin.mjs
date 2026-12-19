@@ -15,7 +15,7 @@ export async function fetchOne(n) {
     if (pkg[2]) for (const d of p?.deps || []) if (index.packages[d]?.kind === 'mod') await fetchOne('pkg:' + d + ':deps'); }
   else if (k) { e = kernels[k[1] || 'penguin']; f = e && new URL('bin/' + e.file, import.meta.url); }
   else { e = walk(index, n); f = new URL('bin/' + path.basename(n), import.meta.url); }
-  if (!e) return console.log('not in index: ' + n); if (fs.existsSync(f)) { console.log('have ' + n); return f; }
+  if (!e) return console.log('not in index: ' + n); if (fs.existsSync(f) && (!e.sha256 || crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex') === e.sha256)) { console.log('have ' + n); return f; }   // a file of an older release is fetched again
   const b = Buffer.from(await (await fetch(e.dropbox)).arrayBuffer()), h = crypto.createHash('sha256').update(b).digest('hex');
   if (h !== e.sha256) throw new Error(n + ': sha256 differs (' + b.length + ' bytes)'); fs.mkdirSync(new URL('.', f), { recursive: true }); fs.writeFileSync(f, b); console.log(b.length, n); return f;
 }
