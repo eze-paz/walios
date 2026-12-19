@@ -1,8 +1,8 @@
 # Penguin kernel build
 
 - tombl/distro d099b98a8d430f72c4d9a1735dbfc196b66ceafd, tombl/linux "4e884b98f8c63a62a7760ee5a9a4eef2f975d39e", system x86_64-linux
-- stock kernel rebuilt here and identical to the cached build (187 s)
-- penguin kernel built in 165 s
+- stock kernel rebuilt here and identical to the cached build (159 s)
+- penguin kernel built in 139 s
   - CONFIG_LOCALVERSION="-penguin"
   - CONFIG_INOTIFY_USER=y
   - CONFIG_DNOTIFY=y
@@ -33,7 +33,7 @@
 
 ```
 kernel 7.1.5 (not Penguin's build)
-sh: can't kill pid 49: No such process
+sh: can't kill pid 50: No such process
 FAIL inotifywait: got [Couldn't initialize inotify: Function not implemented ] want [CREATE a MOVED_TO b DELETE b ]
 FAIL inotifywait -t: got [Couldn't initialize inotify: Function not implemented] want [MODIFY /tmp/w/../ev]
 ipc: cat: can't open '/proc/sysvipc/sem': No such file or directory
@@ -41,14 +41,14 @@ FAIL semaphores: got [semget: Function not implemented] want [2,0 busy]
 FAIL messages: got [msgget: Function not implemented] want [from child 0]
 FAIL ipcs: got [0] want [1]
 __DONE__
-[pool] outs=0 ins=0 outPages=0 moves=4 peak=1385 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=81 slid=0 given=0 touched=1385
+[pool] outs=0 ins=0 outPages=0 moves=4 peak=1230 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=74 slid=1 given=0 touched=1230
 [4613 ms, script finished]
 ```
 </details>
 - t-fork.sh: 18 ok, 0 failed
 
 ### penguin
-- t-kernel.sh: 3 ok, 2 failed
+- t-kernel.sh: 5 ok, 0 failed
 <details><summary>output</summary>
 
 ```
@@ -56,18 +56,17 @@ kernel 7.1.5-penguin
 ok   inotifywait
 ok   inotifywait -t
 ipc:        key      semid perms      nsems   uid   gid  cuid  cgid      otime      ctime
-Killed
-FAIL semaphores: got [] want [2,0 busy]
-FAIL messages: got [from child 16384] want [from child 0]
+ok   semaphores
+ok   messages
 ok   ipcs
 __DONE__
-[pool] outs=0 ins=0 outPages=0 moves=4 peak=1246 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=6 ticks=135 slid=0 given=0 touched=1246
-[26174 ms, script finished]
+[pool] outs=0 ins=0 outPages=0 moves=3 peak=1327 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=92 slid=0 given=0 touched=1327
+[6646 ms, script finished]
 ```
 </details>
 - t-fork.sh: 18 ok, 0 failed
 
-Boot, best of 7 alternating rounds: stock 1190 ms (uptime at init 0.46 s), penguin 1162 ms (uptime 0.44 s)
+Boot, best of 7 alternating rounds: stock 1149 ms (uptime at init 0.44 s), penguin 1163 ms (uptime 0.42 s)
 - not published: secret DBX_CRED is not set
 
-Run 50479969018 on 70aef8cf: success
+Run 50481537293 on eda471bf: success
