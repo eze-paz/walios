@@ -9,8 +9,8 @@
 # and penguin/look/wallpaper.svg rendered to a JPEG. Config files (xfconf, GTK, fontconfig) are not in here: they are text in penguin/look/config.
 set -eu
 out=${1:?out dir}; here=$(cd "$(dirname "$0")" && pwd); w=/tmp/look; r=$w/root
-SIZES=${SIZES:-16x16 22x22 24x24 32x32 48x48 64x64}
-apk add --no-cache adw-gtk3 papirus-icon-theme font-inter font-jetbrains-mono-vf rsvg-convert py3-pillow findutils >/dev/null
+SIZES=${SIZES:-16x16 24x24 32x32 48x48}
+apk add --no-cache adw-gtk3 papirus-icon-theme font-inter font-jetbrains-mono-vf rsvg-convert py3-pillow findutils tar >/dev/null
 rm -rf "$w"; mkdir -p "$r/usr/share/themes" "$r/usr/share/icons" "$r/usr/share/fonts/penguin" "$r/usr/share/backgrounds/penguin" "$out"
 
 # GTK theme
