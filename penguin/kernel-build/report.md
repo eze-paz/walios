@@ -24,6 +24,18 @@
 - penguin: Linux version 7.1.5-penguin (nixbld@localhost) (clang version 22.1.8, LLD 22.1.8) #4e884b98 SMP 2026-10-27, sha256 7b4bd0110b673e5c86db9b328c24f579416b000694df3903e5881dbab772d197
     2faa9d70f2b63105a0029e07a6203fed4e3dab4a6b82c3ce8052b08f9ff6de77  penguin-kernel-penguin.tar.gz
     e9b981266e5cbeef55016be3ecc085b59c4809b7b01b995d5f4d2f2341f00beb  penguin-kernel-stock.tar.gz
+
+## Penguin on these kernels (Node v24.22.3, GitHub runner, 4 CPUs, BLOCKS=4095)
+
+### stock
+- t-kernel.sh: 0 ok, 0 failed
+- t-fork.sh: 0 ok, 0 failed, did not finish
+
+### penguin
+- t-kernel.sh: 0 ok, 0 failed
+- t-fork.sh: 0 ok, 0 failed, did not finish
+
+Boot, best of 7 alternating rounds: stock ? ms (uptime at init ? s), penguin ? ms (uptime ? s)
 - not published: secret DBX_CRED is not set
 
-Run 50475873837 on b3559dae: success
+Run 50477353938 on b5442189: success
