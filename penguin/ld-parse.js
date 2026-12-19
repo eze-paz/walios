@@ -1,0 +1,57 @@
+// Reads what load-time linking needs from a wasm module (no dependencies: the loader ld-link.js and the build's shlibs/ld-tool.mjs use it).
+// parse(bytes) -> { dl: {mem, align, table, needed}, fpcast, funcImports: [{module, name, sig}], imports: [{module, name, kind}],
+//                   exports: Map(name -> {kind, sig?}), block }   where sig = [params, results] as wasm value type bytes.
+// A program's own bytes are gone once it is compiled, so its build stores this in the custom section walios.ld (ldInfo, below);
+// infoOf(module) reads it back. A library is read from its file, so it needs no such section.
+const dec = new TextDecoder(), enc = new TextEncoder();
+export const I32 = 0x7f, I64 = 0x7e, F32 = 0x7d, F64 = 0x7c;
+const KIND = ['function', 'table', 'memory', 'global', 'tag'];
+
+export function parse(b) {
+  let o = 8; const u = () => { let r = 0, s = 0, x; do { x = b[o++]; r += (x & 127) * 2 ** s; s += 7; } while (x & 128); return r; };
+  const name = () => { const n = u(), s = dec.decode(b.subarray(o, o + n)); o += n; return s; };
+  const limits = () => { const f = b[o++]; u(); if (f & 1) u(); };
+  const types = [], imports = [], funcs = [], exports = [], custom = {};
+  while (o < b.length) {
+    const id = b[o++], n = u(), end = o + n;
+    if (id === 0) { const k = name(); (custom[k] ||= []).push(b.subarray(o, end)); }
+    else if (id === 1) for (let c = u(); c-- > 0;) { if (b[o++] !== 0x60) throw new Error('ld: type form ' + b[o - 1]); const np = u(), p = [...b.subarray(o, o + np)]; o += np; const nr = u(), r = [...b.subarray(o, o + nr)]; o += nr; types.push([p, r]); }
+    else if (id === 2) for (let c = u(); c-- > 0;) { const e = { module: name(), name: name(), kind: b[o++] };
+      if (e.kind === 0) e.type = u(); else if (e.kind === 1) { o++; limits(); } else if (e.kind === 2) limits(); else if (e.kind === 3) o += 2; else if (e.kind === 4) { o++; e.type = u(); }
+      imports.push(e); }
+    else if (id === 3) for (let c = u(); c-- > 0;) funcs.push(u());
+    else if (id === 7) for (let c = u(); c-- > 0;) exports.push({ name: name(), kind: b[o++], index: u() });
+    o = end;
+  }
+  const fi = imports.filter((x) => x.kind === 0), fnType = (i) => (i < fi.length ? fi[i].type : funcs[i - fi.length]);
+  const dl = { mem: 0, align: 0, table: 0, needed: [] };
+  if (custom['dylink.0']) { const s = custom['dylink.0'][0]; let p = 0; const v = () => { let r = 0, h = 0, x; do { x = s[p++]; r += (x & 127) * 2 ** h; h += 7; } while (x & 128); return r; };
+    while (p < s.length) { const k = s[p++], n = v(), e = p + n; if (k === 1) { dl.mem = v(); dl.align = v(); dl.table = v(); } else if (k === 2) for (let c = v(); c-- > 0;) { const m = v(); dl.needed.push(dec.decode(s.subarray(p, p + m))); p += m; } p = e; } }
+  for (const s of custom['walios.needed'] || []) for (const x of dec.decode(s).split('\n')) if (x && !dl.needed.includes(x)) dl.needed.push(x);
+  let fpcast = custom['walios.fpcast'] ? +dec.decode(custom['walios.fpcast'][0]) || 0 : 0;
+  if (!custom['walios.fpcast']) for (const [p, r] of types) if ((p.length === 32 || p.length === 16) && p.every((x) => x === I64) && r.length === 1 && r[0] === I64) { fpcast = p.length; break; }
+  const ex = new Map(); for (const e of exports) ex.set(e.name, e.kind === 0 ? { kind: 'function', sig: types[fnType(e.index)] } : { kind: KIND[e.kind] });
+  return { dl, fpcast, funcImports: fi.map((x) => ({ module: x.module, name: x.name, sig: types[x.type] })),
+    imports: imports.map((x) => ({ module: x.module, name: x.name, kind: KIND[x.kind] })), exports: ex, block: !!custom['walios.block'] };
+}
+
+// walios.ld: what the loader needs of a program, as JSON (signatures as hex strings "7f7f>7f")
+const hx = (a) => a.map((x) => x.toString(16).padStart(2, '0')).join(''), hs = ([p, r]) => hx(p) + '>' + hx(r);
+const sh = (s) => { const [p, r] = s.split('>'), h = (x) => (x.match(/../g) || []).map((y) => parseInt(y, 16)); return [h(p), h(r)]; };
+export function ldInfo(bytes) {
+  const i = parse(bytes);
+  return JSON.stringify({ v: 1, fpcast: i.fpcast, needed: i.dl.needed, imports: i.funcImports.filter((x) => x.module === 'env').map((x) => [x.name, hs(x.sig)]),
+    exports: [...i.exports].filter(([, e]) => e.kind === 'function').map(([n, e]) => [n, hs(e.sig)]) });
+}
+const infos = new WeakMap();
+export function infoOf(module) {
+  let r = infos.get(module); if (r !== undefined) return r; r = null;
+  const s = WebAssembly.Module.customSections(module, 'walios.ld')[0];
+  const needed = WebAssembly.Module.customSections(module, 'walios.needed').flatMap((x) => dec.decode(x).split('\n')).filter(Boolean);
+  if (s) { const j = JSON.parse(dec.decode(s)), ex = new Map(); for (const e of WebAssembly.Module.exports(module)) ex.set(e.name, { kind: e.kind });
+    for (const [n, g] of j.exports) ex.set(n, { kind: 'function', sig: sh(g) });
+    r = { dl: { mem: 0, align: 0, table: 0, needed: [...new Set([...j.needed, ...needed])] }, fpcast: j.fpcast, funcImports: j.imports.map(([n, g]) => ({ module: 'env', name: n, sig: sh(g) })),
+      imports: WebAssembly.Module.imports(module).map((x) => ({ module: x.module, name: x.name, kind: x.kind })), exports: ex, block: WebAssembly.Module.customSections(module, 'walios.block').length > 0 };
+  } else if (needed.length || WebAssembly.Module.customSections(module, 'dylink.0').length) r = { error: 'it needs shared libraries but was built without the walios.ld section (penguin/shlibs/ld-tool.mjs ldinfo)' };
+  infos.set(module, r); return r;
+}
