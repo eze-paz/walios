@@ -30,36 +30,52 @@ export class WispSab {
   constructor({ wispSab = null, grace = 100, trust = 300e3, linger = 5000, perSocket = 30, openTimeout = 10000, spin = 1, fast = 0.05, hot = 50, slow = 20 } = {}) {
     Object.assign(this, { grace, trust, linger, perSocket, openTimeout, spin, fast, hot, slow }); this.tcp = 0; this.queue = [];
     this.noUdp = false; this.resolves = true; this.good = new Map(); this.socks = new Map(); this.jobs = []; this.running = false; this.looping = false; this.last = 0;
-    this.attached = []; this.ctl = null; this.wake = new Int32Array(new SharedArrayBuffer(4)); this.dnsId = 0; this.qid = 1; this.dead = false;
+    this.attached = []; this.ctl = null; this.sabs = new Map(); this.cur = null; this.gen = 0; this.none = false; this.wake = new Int32Array(new SharedArrayBuffer(4)); this.dnsId = 0; this.qid = 1; this.dead = false;
     this.count = { calls: 0, recvs: 0, looks: 0, waitMs: 0 };
     if (wispSab) this.attach(wispSab);
   }
-  attach(sab) {
+  // Several buffers, one per conversation of the tab (a walios host sends a wisp-sab per conversation and ends that worker when it drops it):
+  // one is used at a time. Dropping the one in use resets its connections (those still opening fail as unreachable) and goes on with another;
+  // with none left, new connections fail at once as unreachable (ENETUNREACH) until one comes. Before the first one, they wait for it up to 10 s.
+  attach(sab, sid = '') {
     if (!(sab instanceof SharedArrayBuffer) || sab.byteLength < 32 + 4096) throw new Error('wisp-sab: not a SharedArrayBuffer of walios\'s wisp worker');
+    this.sabs.delete(sid); this.sabs.set(sid, sab); if (!this.ctl || this.cur === sid) this.use(sid);
+  }
+  drop(sid = '') {
+    if (!this.sabs.delete(sid) || sid !== this.cur) return;
+    const c = this.ctl; this.gen++; this.ctl = null; this.cur = null; this.dnsId = 0; this.tcp = 0;
+    if (c) { Atomics.add(c, 1, 1); Atomics.notify(c, 1); }   // a request waiting for the dropped worker's answer gets ENETUNREACH (run)
+    for (const s of [...this.socks.values()]) s.gone(); this.socks.clear();
+    const next = [...this.sabs.keys()].pop(); if (next !== undefined) this.use(next); else this.none = true;
+  }
+  use(sid) {
+    const sab = this.sabs.get(sid); this.cur = sid; this.none = false;
     this.ctl = new Int32Array(sab, 0, 8);
     const big = sab.byteLength >= 32 + 65536 + RBYTES; this.data = new Uint8Array(sab, 32, big ? sab.byteLength - 32 - RBYTES : sab.byteLength - 32);
     this.rdy = big ? new Int32Array(sab, sab.byteLength - RBYTES, RBYTES / 4) : null;
     for (const f of this.attached.splice(0)) f(true);
   }
-  ready(ms = 10000) { if (this.ctl) return Promise.resolve(true); if (this.dead) return Promise.resolve(false); return new Promise((r) => { this.attached.push(r); setTimeout(() => { const i = this.attached.indexOf(r); if (i >= 0) { this.attached.splice(i, 1); r(false); } }, ms); }); }
+  ready(ms = 10000) { if (this.ctl) return Promise.resolve(true); if (this.dead || this.none) return Promise.resolve(false); return new Promise((r) => { this.attached.push(r); setTimeout(() => { const i = this.attached.indexOf(r); if (i >= 0) { this.attached.splice(i, 1); r(false); } }, ms); }); }
   // a place for one more connection on the relay's WebSocket: true, or false after openTimeout
   place() { if (this.tcp < this.perSocket) { this.tcp++; return Promise.resolve(true); } return new Promise((r) => { const e = { r, t: setTimeout(() => { this.queue.splice(this.queue.indexOf(e), 1); r(false); }, this.openTimeout) }; this.queue.push(e); }); }
-  free() { const e = this.queue.shift(); if (e) { clearTimeout(e.t); e.r(true); } else this.tcp--; }
+  free() { const e = this.queue.shift(); if (e) { clearTimeout(e.t); e.r(true); } else if (this.tcp > 0) this.tcp--; }
   works(to) { this.good.delete(to); this.good.set(to, Date.now()); if (this.good.size > 1000) this.good.delete(this.good.keys().next().value); }
   close() { this.dead = true; for (const s of [...this.socks.values()]) s.abort(); for (const f of this.attached.splice(0)) f(false); }
-  stats() { return { ...this.count, socks: this.socks.size, queued: this.jobs.length }; }
+  stats() { return { ...this.count, socks: this.socks.size, queued: this.jobs.length, sab: this.cur, sabs: this.sabs.size }; }
 
   // ---- one request at a time, in order. take: copy that many bytes of the answer (at most the result).
-  call(op, a0 = 0, a1 = 0, a2 = 0, bytes = null, take = 0) { return new Promise((res) => { this.jobs.push({ op, a0, a1, a2, bytes, take, res }); if (!this.running) this.run(); }); }
+  call(op, a0 = 0, a1 = 0, a2 = 0, bytes = null, take = 0) { return new Promise((res) => { this.jobs.push({ op, a0, a1, a2, bytes, take, res, gen: this.gen }); if (!this.running) this.run(); }); }
   async run() {
     this.running = true;
     while (this.jobs.length) {
-      const j = this.jobs.shift(), c = this.ctl, t0 = now(); this.count.calls++;
+      const j = this.jobs.shift(), c = this.ctl, t0 = now(), g = this.gen; this.count.calls++;
+      if (!c || j.gen !== g) { j.res({ res: ENETUNREACH, aux: 0, out: null }); continue; }   // asked of a buffer that was dropped since, or none
       if (j.bytes) this.data.set(j.bytes, 0);
       c[2] = j.op; c[3] = j.a0 | 0; c[4] = j.a1 | 0; c[5] = j.a2 | 0;
       const prev = Atomics.load(c, 1); Atomics.add(c, 0, 1); Atomics.notify(c, 0);
       if (this.spin > 0 && !SLOW.has(j.op)) Atomics.wait(c, 1, prev, this.spin);
       while (Atomics.load(c, 1) === prev) { const w = Atomics.waitAsync(c, 1, prev); if (w.async) await w.value; }
+      if (this.gen !== g) { j.res({ res: ENETUNREACH, aux: 0, out: null }); continue; }
       const r = c[6], aux = c[7]; this.count.waitMs += now() - t0;
       j.res({ res: r, aux, out: j.take && r > 0 ? this.data.slice(0, Math.min(r, j.take)) : null });
     }
@@ -143,6 +159,8 @@ class Tcp {
   done() { this.shut(); }
   pause() { this.paused = true; }
   resume() { if (this.paused) { this.paused = false; this.w.busy(); } }
+  // its worker was dropped: nothing more is asked of it
+  gone() { if (this.closed) return; const open = this.isOpen; this.closed = true; clearTimeout(this.timer); this.late = []; if (open) this.h.reset(); else this.h.refuse('net'); }
   lost() { if (this.closed) return; const open = this.isOpen; this.shut(); if (open) this.h.reset(); else this.h.refuse('refused'); }
   // the table says readable: data, or the far end closed
   async pull() {
@@ -170,6 +188,7 @@ class Udp {
     this.w.call(OP.SENDTO, this.id, b.length, a.length, x).then(({ res }) => { this.queued -= b.length; if (!this.closed && res < 0) { this.abort(); this.h.refuse(res === -111 ? 'blocked' : 'net'); } }); this.w.busy(); }
   async pull() { const { res, out } = await this.w.call(OP.RECVFROM, this.id, 65536, 0, null, 65536); if (!this.closed && res > 0) this.h.data(out); }
   end() {} pause() {} resume() {}
+  gone() { if (this.closed) return; this.closed = true; this.late = []; this.h.refuse('net'); }
   abort() { if (this.closed) return; this.closed = true; this.late = []; if (this.id) { this.w.socks.delete(this.id); this.w.call(OP.CLOSE, this.id); } }
   done() { this.abort(); }
 }

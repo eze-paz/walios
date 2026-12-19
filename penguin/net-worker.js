@@ -7,7 +7,8 @@ listen(me, (m) => {
   if (m.t === 'start') { cfg = m.cfg;
     const wisp = m.cfg.wisp === 'sab' ? new WispSab(m.cfg) : new Wisp(m.cfg), dns = new Dns(wisp, m.cfg), { nic, handle } = netDevice(m.cfg.mac); nic.router = router = new Router(nic, wisp, dns, m.cfg); nic.wisp = wisp;
     const close = router.close.bind(router); router.close = () => { close(); wisp.close(); }; serveDevice(m.port, handle);
-  } else if (m.t === 'wisp-sab') router?.carrier.attach?.(m.sab);   // walios's network worker's buffer, given later than 'start'
+  } else if (m.t === 'wisp-sab') router?.carrier.attach?.(m.sab, m.sid ?? '');   // walios's network worker's buffer, given later than 'start'; one per conversation
+  else if (m.t === 'wisp-drop') router?.carrier.drop?.(m.sid ?? '');
   else if (m.t === 'dial') dial(m.port, m.to, m.ips);
   else if (m.t === 'tcp-open') tcpOpen(m.mp, m.dport, m.ips || ['127.0.0.1', cfg.ip], m.auto || null);
 

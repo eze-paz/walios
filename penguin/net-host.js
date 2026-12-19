@@ -26,7 +26,12 @@ export async function createNetwork(options) {
   const net = {
     device, args: [`ip=${cfg.ip}::${cfg.gateway}:${cfg.mask}:${cfg.hostname}:eth0:off:${cfg.dns}`, 'sysctl.net.ipv4.conf.all.route_localnet=1'],
     files: [cfg.wisp === 'sab' ? { path: 'etc/resolv.conf', data: 'nameserver 1.1.1.1\n' } : { path: 'etc/resolv.conf', link: '/proc/net/pnp' }, { path: 'etc/hosts', data: '127.0.0.1\tlocalhost\n' }],
-    setWispSab(sab) { w.postMessage({ t: 'wisp-sab', sab }); },
+    setWispSab(sab) { w.postMessage({ t: 'wisp-sab', sab, sid: '' }); },
+    // One buffer per conversation (sid): the network uses one of them; dropping it (its worker ends) resets that buffer's connections and goes on
+    // with another. With none left, connections fail at once as unreachable (ENETUNREACH) until one is added. The buffer of createNetwork's
+    // wispSab, and setWispSab's, has the sid ''.
+    addWispSab(sid, sab) { w.postMessage({ t: 'wisp-sab', sab, sid: String(sid) }); },
+    dropWispSab(sid) { w.postMessage({ t: 'wisp-drop', sid: String(sid) }); },
     // walios's 'tcp-open': mp becomes a connection to 127.0.0.1:dport (then 10.0.2.15) inside Linux, with walios's messages on it ({t:'data', b} ...).
     // A port of an autostart entry is not refused at once: onAutostart(entry, dport) is called, the page hears {t:'starting'}, and it is tried again.
     tcpOpen(dport, mp) { if (over) { try { mp.postMessage({ t: 'refused', why: 'the machine has stopped' }); mp.close(); } catch {} return; }

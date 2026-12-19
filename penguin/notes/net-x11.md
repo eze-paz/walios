@@ -11,6 +11,7 @@ All page-side, in `host/dist/` after `node patch-host.mjs`.
 | walios message | Penguin |
 |---|---|
 | `{t:'wisp-sab', sab}` | `createNetwork({ wisp: 'sab', wispSab: sab, ... })`, or later `net.setWispSab(sab)` (connections wait up to 10 s for it). `net.files` then has `/etc/resolv.conf` = `nameserver 1.1.1.1`, as on walios. |
+| `wisp-sab` from several conversations | `net.addWispSab(sid, sab)` and `net.dropWispSab(sid)` (call it when the host ends that conversation's worker). One buffer is used at a time. Dropping the one in use resets its open connections, and those still opening fail as unreachable; then it goes on with another. With none left, new connections fail at once with ENETUNREACH ("Network unreachable") until one is added. Before the first buffer ever comes, a connection waits up to 10 s for it. createNetwork's `wispSab` and `setWispSab` use the sid `''`. |
 | `{t:'listening', id}` → `{id, ports, auto}` | Read `/proc/net/tcp` and `/proc/net/tcp6` in Linux (`cat`, through `machine.ctl`), then `listeningPorts(tcpText, tcp6Text)` (net-host.js) gives the ports listening on 0.0.0.0, 127.0.0.1, 10.0.2.15 or `::`. `auto` = the ports of the autostart list (`X11_AUTOSTART`: 6000). |
 | `{t:'tcp-open', dport, mp}` | `net.tcpOpen(dport, mp)`. The port gets walios's messages: `{t:'open'}`, `{t:'data', b}`, `{t:'eof'}`, `{t:'refused', why}`, `{t:'starting'}`; the page's `{t:'data', b}` and `{t:'close'}`. Data the page sends before `open` waits and goes in order. `net.onTcpClosed = (dport) => ...` hears each end (walios's `tcp-closed`). |
 | autostart (`msg.autostart`, walios-backend.js `X11_SESSION`) | Once, at boot: put `starterFiles(list)` (x11-session.js) in the initramfs and run `STARTER_RUN` in the base namespace (`plug.initLines`). Every run: env `PENGUIN_AUTOSTART=autostartEnv(list)`. Page: `net.setAutostart(list)` and `net.onAutostart = (entry, port) => machine.ctl(['sh', '-c', kickCommand(String(port))])`. `list` is walios's format `[{ports, paths, need, argv, env, wait}]`; `X11_AUTOSTART` is walios's X11 entry. |
@@ -25,6 +26,14 @@ How the pieces work:
   ask through `net.onAutostart`.
 - **Screen in place.** Xvfb maps `/tmp/Xvfb_screen0` shared. The adapter marks that map in the pool (pool.js FB, FBLEN), and the block is then
   neither moved nor swapped out.
+
+Shared by the whole tab (one Linux, no network namespaces):
+- **The network.** All conversations share one card, one address (10.0.2.15) and the loopback ports.
+- **What every conversation reaches.** `listening`, `tcp-open` and `fbuf-open` from any conversation reach the same ports and the same X display :0.
+- **The starter.** It runs in the base namespace, so the Xvfb it starts sees the base's /tmp, not a conversation's. That is enough for the X socket
+  (/tmp/.X11-unix/X0) and for Xvfb's screen file.
+- **Per-conversation networks.** These would need network namespaces: a veth pair per conversation into a bridge, or one card per conversation. Not
+  done, and the kernel config was not checked for it.
 
 ## Results (Mac mini, through queue.mjs)
 
@@ -66,6 +75,16 @@ clicks "Applications" and checks that its menu appears. Pictures: `notes/x11-des
   - my `connect()` asked the kernel for the program's arguments again (loadArgs) on a refused connect;
   - the spike's fix 0dacf88 for signal handlers of `--fpcast-emu` programs, without which the panel dies when it starts an app.
 
+
+### Several wisp-sab buffers: `t-net-multi.js` with `t-net-multi.sh`, 5 of 5 ok in Chromium, Firefox and WebKit
+The checks run in order:
+1. A second buffer is added.
+2. The buffer in use is dropped during a 1 GB download. The download is reset after 488 MB (Chromium), 272 MB (Firefox) or 692 MB (WebKit).
+3. The next page loads through the second buffer.
+4. That buffer is dropped too. A connection then fails with "Network unreachable" in 0.01 s.
+5. A third buffer is added, and pages load again.
+
+Single-buffer t-net-all.sh in Chromium after the change: 36 ok, 14 failed, the same as before.
 
 ### Network through walios's wisp-worker
 `t-net-speed.py` in Linux; milliseconds. Penguin was measured with run-chrome, once per mode and browser. "own" is Penguin's own relay client;
