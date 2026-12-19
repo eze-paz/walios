@@ -86,6 +86,11 @@ The checks run in order:
 
 Single-buffer t-net-all.sh in Chromium after the change: 36 ok, 14 failed, the same as before.
 
+**Not understood yet.** In earlier versions of this test, Linux asked for the next page while the reset download's wget was still running and making
+diagnostic requests. Then the next page failed: Linux's requests reached the router and new flows were made, but DNS got no answer for about 15 s.
+The final test waits for the reset wget to end first, and then everything passes. The cause was not found. A conversation that is dropped
+while another conversation is busy downloading may see a few seconds without DNS.
+
 ### Network through walios's wisp-worker
 `t-net-speed.py` in Linux; milliseconds. Penguin was measured with run-chrome, once per mode and browser. "own" is Penguin's own relay client;
 "sab" goes through walios's worker. walios was measured with `net-compare.mjs`, which runs walios's kernel with the same relay and servers: two rounds
