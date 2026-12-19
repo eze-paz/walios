@@ -22,13 +22,14 @@ function pic(w, h, f) { const px = new Float32Array(w * h * 4), S = 4;
 const over = (top, bot) => { const a = top[3] + bot[3] * (1 - top[3]); if (!a) return [0, 0, 0, 0]; return [0, 1, 2].map((i) => (top[i] * top[3] + bot[i] * bot[3] * (1 - top[3])) / a).concat(a); };
 const segDist = (px, py, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy))); return Math.hypot(px - ax - t * dx, py - ay - t * dy); };
 
-const C = { active: '#2e2e33', inactive: '#242428', border: '#151518', text: '#f2f2f5', textOff: '#8e8e96', btn: '#3e3e45', btnHi: '#4c4c55', btnDown: '#5a5a64', close: '#e5484d', closeDown: '#c23a3f' };
+export const DARK = { active: '#2e2e33', inactive: '#242428', topActive: '#3a3a40', topInactive: '#2e2e33', border: '#151518', text: '#f2f2f5', textOff: '#8e8e96',
+  btn: '#3e3e45', btnHi: '#4c4c55', btnDown: '#5a5a64', btnOff: '#333338', close: '#e5484d', closeDown: '#c23a3f' };
 
-export function xfwm4Theme(scale = 1) {
+export function xfwm4Theme(scale = 1, name = 'Penguin', C = DARK) {
   const s = (n) => Math.round(n * scale), H = s(36), R = s(9), B = Math.max(1, s(1)), BW = s(30), D = s(18);
-  const dir = 'usr/share/themes/' + (scale > 1 ? 'Penguin-xhdpi' : 'Penguin') + '/xfwm4/', out = [], put = (n, d) => out.push({ path: dir + n, data: d });
+  const dir = 'usr/share/themes/' + name + (scale > 1 ? '-xhdpi' : '') + '/xfwm4/', out = [], put = (n, d) => out.push({ path: dir + n, data: d });
   for (const st of ['active', 'inactive']) {
-    const bg = [...hex(C[st]), 1], bd = [...hex(C.border), 1], top = [...hex(st === 'active' ? '#3a3a40' : '#2e2e33'), 1];
+    const bg = [...hex(C[st]), 1], bd = [...hex(C.border), 1], top = [...hex(st === 'active' ? C.topActive : C.topInactive), 1];
     const title = (x, y) => (y < B ? top : bg);   // a one-pixel light line on top
     // corners: rounded (outside the arc is transparent, xfwm4 cuts it out), the border on the outer edge
     const corner = (left) => pic(R, H, (x, y) => { const cx = left ? R : 0, d = y < R ? Math.hypot((left ? R - x : x) , R - y) : (left ? R - x : x);
@@ -52,8 +53,8 @@ export function xfwm4Theme(scale = 1) {
     for (const [name, g] of Object.entries(glyphs)) for (const k of ['active', 'inactive', 'prelight', 'pressed']) {
       if (st === 'inactive' && k !== 'active') continue;   // xfwm4 uses <name>-inactive for an inactive window; prelight/pressed only when active
       const file = `${name}-${k === 'active' ? st : k}.png`, isClose = name === 'close';
-      const disc = st === 'inactive' ? '#333338' : k === 'pressed' ? (isClose ? C.closeDown : C.btnDown) : k === 'prelight' ? (isClose ? C.close : C.btnHi) : C.btn;
-      const ink = st === 'inactive' ? C.textOff : C.text, c = BW / 2, cy = H / 2;
+      const disc = st === 'inactive' ? C.btnOff : k === 'pressed' ? (isClose ? C.closeDown : C.btnDown) : k === 'prelight' ? (isClose ? C.close : C.btnHi) : isClose && C.closeIdle ? C.closeIdle : C.btn;
+      const ink = st === 'inactive' ? C.textOff : isClose && C.closeInk ? C.closeInk : C.text, c = BW / 2, cy = H / 2;
       put(file, pic(BW, H, (x, y) => { let p = title(x, y); const dd = Math.hypot(x - c, y - cy);
         if (dd < D / 2) p = over([...hex(disc), 1], p);
         const gd = g(x, y - cy + c, c); if (gd < Math.max(0.75, s(0.75))) p = over([...hex(ink), 1], p); return p; }));

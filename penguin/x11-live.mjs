@@ -39,6 +39,7 @@ const script = guest.slice(0, guest.indexOf('nc -l -p 8099')).split('\n').filter
   + '\necho "@x $(now) s: desktop started"\nwhile read -r l; do sh -c "$l" 2>&1; echo @@done; done\nwhile :; do sleep 3600; done\n';
 // Penguin's look (look/, notes/look.md): themes, icons, fonts, wallpaper and the desktop's settings; LOOK=0 leaves walios's own look.
 // LOOK_TAR=<file> takes a local look pack instead of the published one.
+// LOOK_VARIANT=mint|xubuntu|yaru (process.env.LOOK_VARIANT, read by look/look.mjs): a distribution look of the comparison, from a local pack.
 if (process.env.LOOK !== '0') { const L = await import('./look/look.mjs'); if (process.env.LOOK_TAR) console.log('look pack: ' + process.env.LOOK_TAR);
   try { await L.fetchLook(); lazyExtra.push(...L.lookEntries()); } catch (e) { console.log('look: ' + e.message + '; the desktop keeps walios\'s look'); } }
 const { rootfs } = await import('./rootfs.mjs'); console.log('building the initramfs...');

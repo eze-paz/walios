@@ -40,6 +40,9 @@ for od in out: os.makedirs(os.path.join(dst, od), exist_ok=True)
 def run(j):
     k, p, q, px = j
     if k == 'cp': subprocess.run(['cp', p, q], check=True)
+    elif p.endswith('.png'):   # a PNG in a scalable folder: resized
+        from PIL import Image
+        Image.open(p).convert('RGBA').resize((px, px), Image.LANCZOS).save(q)
     elif subprocess.run(['rsvg-convert', '-w', str(px), '-h', str(px), p, '-o', q]).returncode: print('skip ' + p, file=sys.stderr)
 with ThreadPoolExecutor(os.cpu_count() * 2) as ex: list(ex.map(run, jobs))
 for t, q in links:

@@ -1,5 +1,5 @@
-// NETPAGE file of t-look.sh: attaches to X as t-x11-desktop-page.js does, waits for the desktop and the Thunar window the guest opens, and
-// prints two full-size JPEG pictures (@jpg1: desktop with a window, @jpg2: the Applications menu open), 250 characters a line.
+// NETPAGE file of t-look.sh: attaches to X as t-x11-desktop-page.js does, waits for the desktop, and
+// prints three full-size JPEG pictures (@jpg1: the desktop, @jpg2: the Applications menu open, @jpg3: Thunar and a terminal), 250 characters a line.
 const o = { push(s) { console.log('[out] ' + s); } }, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), T0 = performance.now(), at = () => ((performance.now() - T0) / 1000).toFixed(1) + ' s';
 try {
 await new Promise((r, no) => { const s = document.createElement('script'); s.src = '/walios/kernel/walios-x11.js'; s.onload = r; s.onerror = no; document.head.append(s); });
@@ -13,11 +13,15 @@ const s = WaliosX11.attach(ch.port1, canvas, { fbufPort: fb.port1, log: (m) => o
 const g = () => canvas.getContext('2d').getImageData(0, 0, W, H).data;
 const colours = (d, y0, y1) => { const c = new Set(); for (let y = y0; y < y1; y += 2) for (let x = 0; x < W; x += 2) { const k = (y * W + x) * 4; c.add((d[k] >> 3) << 10 | (d[k + 1] >> 3) << 5 | d[k + 2] >> 3); } return c.size; };
 for (let i = 0; i < 280; i++) { const d = g(); if (colours(d, 0, H) > 300 && colours(d, 0, 34) > 12) break; await sleep(250); }
-o.push('     desktop drawn at ' + at()); await sleep(+(window.LOOK_SETTLE || 22000));
+o.push('     desktop drawn at ' + at()); await sleep(+(window.LOOK_SETTLE || 14000));
 const shot = (tag) => { const u = canvas.toDataURL('image/jpeg', 0.92).split(',')[1]; for (let i = 0; i * 250 < u.length; i++) o.push('@' + tag + ' ' + u.slice(i * 250, i * 250 + 250)); o.push('     ' + tag + ' at ' + at() + ', ' + u.length + ' chars'); };
 shot('jpg1');
 const click = (x, y) => { const r = canvas.getBoundingClientRect(), e = { clientX: r.left + x * r.width / W, clientY: r.top + y * r.height / H, button: 0, bubbles: true }; canvas.dispatchEvent(new MouseEvent('mousemove', e)); canvas.dispatchEvent(new MouseEvent('mousedown', e)); canvas.dispatchEvent(new MouseEvent('mouseup', e)); };
-click(40, 14); await sleep(5000); shot('jpg2'); click(40, 14);
+const mx = +(window.LOOK_MENU_X || 40), my = +(window.LOOK_MENU_Y || 14);
+click(mx, my); await sleep(5000); shot('jpg2'); click(mx, my); await sleep(1500);
+// the guest opens Thunar and a terminal when port 6098 is connected
+try { (await net.connect(6098)).close(); } catch (e) { o.push('     no window trigger: ' + e.message); }
+await sleep(+(window.LOOK_WINDOWS || 26000)); shot('jpg3');
 o.push('     ' + JSON.stringify(s.stats)); s.close();
 let c; for (let i = 0; i < 100 && !c; i++) try { c = await net.connect(8099); } catch { await sleep(200); } await c.writable.getWriter().close(); return 'finished';
 } catch (e) { o.push('FAIL the page stopped: ' + (e.stack || e)); throw e; }
