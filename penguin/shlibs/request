@@ -1,4 +1,4 @@
 # What penguin-shlibs.yml runs on a push that changes this file: test (the two-library test) and/or desktop (the XFCE build).
 # pkgs: <list> overrides build-desktop.sh's default program packages.
 desktop
-# run: libraries = deps.json of the packages + the packages (zlib, xfconf, exo); programs export all of libc.a
+# run: table import added by ld-tool (wasm-ld -shared refuses --import-table); report in the release

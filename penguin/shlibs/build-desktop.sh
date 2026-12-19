@@ -54,16 +54,14 @@ SIDE=($WALI_LLVM/clang $WALI_TARGET -fPIC -matomics -mbulk-memory -mexception-ha
 mkso() {  # mkso <name> <archive>...: lib<name>.so from whole archives (their __wali_needed text member taken out)
   local n=$1; shift; local t; t=$(mktemp -d); local ars=()
   for a in "$@"; do cp "$a" "$t/"; "$WALI_LLVM/llvm-ar" d "$t/$(basename "$a")" __wali_needed 2>/dev/null; ars+=("$t/$(basename "$a")"); done
-  # --import-table: Penguin's to-block.js calls a side module's tick through table 0, and a library without function pointers gets none
-  if "${SIDE[@]}" -Wl,--import-table -Wl,--whole-archive "${ars[@]}" -Wl,--no-whole-archive $WALI_SIDE_OBJ "$WALI_SYSROOT/lib/libclang_rt.builtins.a" -o "$SO/lib$n.so" > "$t/log" 2>&1 ||
-     "${SIDE[@]}" -Wl,--whole-archive "${ars[@]}" -Wl,--no-whole-archive $WALI_SIDE_OBJ "$WALI_SYSROOT/lib/libclang_rt.builtins.a" -o "$SO/lib$n.so" > "$t/log" 2>&1; then
+  if "${SIDE[@]}" -Wl,--whole-archive "${ars[@]}" -Wl,--no-whole-archive $WALI_SIDE_OBJ "$WALI_SYSROOT/lib/libclang_rt.builtins.a" -o "$SO/lib$n.so" > "$t/log" 2>&1; then
     printf '!<arch>\n' > "$EMPTY/lib$n.a"; echo "  lib$n.so $(stat -c %s "$SO/lib$n.so") bytes"
   else echo "  lib$n.so FAILED: $(grep -m3 error "$t/log" | tr '\n' ' ')"; fi
   rm -rf "$t"; }
 say "libraries [$(el)]:"
 # the packages the programs link (deps.json of PKGS, as build-one.sh links them) and PKGS themselves (libxfconf, libexo, ...)
 node -e 'const j=require(process.argv[1]),s=new Set(process.argv[2].split(" "));for(const p of process.argv[2].split(" "))for(const d of j[p]||[])s.add(d);console.log([...s].join("\n"))' "$W/aports/deps.json" "$PKGS" > "$W/libpkgs.txt"
-say "library packages: $(wc -l < "$W/libpkgs.txt")"
+say "library packages: $(wc -l < "$W/libpkgs.txt"); libz.a in: $(grep -l "/libz\.a$" "$W/overlay-idx"/*.list 2>/dev/null | xargs -r -n1 basename | tr '\n' ' ')"
 for p in $(cat "$W/libpkgs.txt"); do
   [ -f "$W/overlay-idx/$p.list" ] || continue
   for a in $(cat "$W/overlay-idx/$p.list"); do
@@ -86,6 +84,7 @@ sed -n 's/^-u //p' "$W/shlib/libc.rsp" > "$W/shlib/exported.txt"; printf '%s\n' 
 say "needed lists:"; node "$LT" deps "$W/shlib/exported.txt" "$SO" "$SO"/*.so 2>&1 | tail -80 | tee -a "$REPORT"
 say "fpcast-emu of the libraries [$(el)]"
 for f in "$SO"/*.so; do "$WOPT" --fpcast-emu --pass-arg=max-func-params@32 -O2 -g "$f" -o "$f.fpc" 2>>"$W/fpcast.log" && mv "$f.fpc" "$f" && node "$LT" fpcast "$f" 32 && node "$LT" slots "$f" || say "  fpcast FAILED: $f"; done
+node "$LT" table "$SO"/*.so | wc -l | sed "s/^/table imports added: /" | tee -a "$REPORT"   # (wasm-ld -shared refuses --import-table)
 "$WALI_LLVM/llvm-objcopy" --version >/dev/null 2>&1 && for f in "$SO"/*.so; do "$WALI_LLVM/llvm-objcopy" --wildcard --remove-section='.debug*' "$f" "$f.nd" 2>/dev/null && mv "$f.nd" "$f"; done
 $CC -O2 -c "$HERE/test/ldhook.c" -o "$W/shlib/ldhook.o" || exit 1
 say "libraries without a table import: $(node -e 'const fs=require("fs");const n=process.argv.slice(1).filter(f=>!WebAssembly.Module.imports(new WebAssembly.Module(fs.readFileSync(f))).some(i=>i.kind==="table")).map(f=>f.replace(/.*\//,""));console.log(n.length+(n.length?": "+n.join(" "):""))' "$SO"/*.so)"

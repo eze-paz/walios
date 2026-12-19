@@ -12,6 +12,8 @@
 //        written into the file as walios.needed; prints what nothing defines
 //   node ld-tool.mjs slots <lib.so>...                          adds walios.slots: each exported function's own table slot, for &f to be one
 //        number in every module (Penguin's to-block.js drops the name section the loader would find binaryen's fpcast thunks by)
+//   node ld-tool.mjs table <lib.so>...                          adds an env.__indirect_function_table import to a library without a table
+//        (Penguin's to-block.js calls a side module's tick through table 0)
 //   node ld-tool.mjs info <file.wasm>...                         imports and exports by kind, sizes, needed list
 import fs from 'node:fs'; import { ldInfo, parse } from '../ld-parse.js';
 const [cmd, ...a] = process.argv.slice(2);
@@ -49,6 +51,19 @@ if (cmd === 'wants') {
   console.log(total + ' imports defined nowhere');
 } else if (cmd === 'slots') {   // walios.slots: each exported function's own table slot (from __table_base), read while the name section is there
   for (const f of a) { const i = parse(new Uint8Array(fs.readFileSync(f))), o = {}; for (const [n, e] of i.exports) if (e.own !== undefined) o[n] = e.own; fs.appendFileSync(f, custom('walios.slots', [...Buffer.from(JSON.stringify(o))])); }
+} else if (cmd === 'table') {
+  // a library that uses no function pointer has no table import, but Penguin's to-block.js calls a side module's tick through table 0:
+  // add env.__indirect_function_table (funcref, min 0). A module without any table has no other table index to shift.
+  for (const f of a) { const b = fs.readFileSync(f), m = mod(f);
+    if (WebAssembly.Module.imports(m).some((i) => i.kind === 'table') || WebAssembly.Module.exports(m).some((e) => e.kind === 'table')) continue;
+    const out = [b.subarray(0, 8)]; let q = 8, done = false;
+    const rd = (buf, i) => { let v = 0, sh = 0, x; do { x = buf[i++]; v |= (x & 127) << sh; sh += 7; } while (x & 128); return [v >>> 0, i]; };
+    const ent = [...str('env'), ...str('__indirect_function_table'), 1, 0x70, 0, 0];
+    while (q < b.length) { const id = b[q]; const [sz, r] = rd(b, q + 1), body = b.subarray(r, r + sz);
+      if (id === 2) { const [c, i] = rd(body, 0), nb = Buffer.from([...leb(c + 1), ...body.subarray(i), ...ent]); out.push(Buffer.from([2, ...leb(nb.length)]), nb); done = true; }
+      else { if (!done && id !== 0 && id > 2) { const nb = Buffer.from([1, ...ent]); out.push(Buffer.from([2, ...leb(nb.length)]), nb); done = true; } out.push(b.subarray(q, r + sz)); }
+      q = r + sz; }
+    const nb = Buffer.concat(out); new WebAssembly.Module(nb); fs.writeFileSync(f, nb); console.log('table import added: ' + f); }
 } else if (cmd === 'info') {
   for (const f of a) { const m = mod(f), c = {}; for (const i of WebAssembly.Module.imports(m)) { const k = i.module + ':' + i.kind; c[k] = (c[k] || 0) + 1; }
     const e = {}; for (const x of WebAssembly.Module.exports(m)) e[x.kind] = (e[x.kind] || 0) + 1;

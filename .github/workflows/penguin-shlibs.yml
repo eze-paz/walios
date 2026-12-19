@@ -96,7 +96,7 @@ jobs:
           tag=pg-shared-libs-${{ github.run_number }}
           [ -f "$RUNNER_TEMP/built" ] || exit 0
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "${{ github.sha }}" --prerelease --title "$tag" --notes "Penguin shared-library XFCE desktop (branch pg-shared-libs, run ${{ github.run_id }}); see penguin/shlibs/report-desktop.md" \
-            "$RUNNER_TEMP"/out/*.tar.gz "$RUNNER_TEMP"/out/sizes.json "$RUNNER_TEMP"/out/*.log && echo "release $tag" >> penguin/shlibs/report-desktop.md
+            "$RUNNER_TEMP"/out/*.tar.gz "$RUNNER_TEMP"/out/sizes.json "$RUNNER_TEMP"/out/*.log penguin/shlibs/report-desktop.md && echo "release $tag" >> penguin/shlibs/report-desktop.md
       - if: steps.want.outputs.go && always()
         name: Commit the report to the branch
         run: |
