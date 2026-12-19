@@ -1,9 +1,9 @@
-run 50509034385 on 020402f, 2026-12-19T16:50:46Z
+run 50513873630 on 2eac9d6, 2026-12-19T17:28:55Z
 
 ## build-desktop.sh: xfconf exo xfwm4 xfce4-panel xfdesktop thunar xfce4-settings mousepad ristretto xfce4-taskmanager (base farm-2026-12-02-138 farm-2026-12-03-140 farm-2026-12-03-142 farm-2026-12-03-147 farm-2026-12-03-157 farm-2026-12-03-158 farm-2026-12-03-159 farm-2026-12-03-160 farm-2026-12-03-161 farm-2026-12-03-162 farm-2026-12-03-163 farm-2026-12-03-164 farm-2026-12-03-165 farm-2026-12-03-166 farm-2026-12-03-167 farm-2026-12-03-168 farm-2026-12-03-169 farm-2026-12-04-170)
-aports 1524aa9b 2026-12-19
+aports 49d99ebe 2026-12-19
 {"count":143,"seeds":10,"missing":1,"waves":[34,17,14,8,5,7,6,7,11,12,3,1,2,1,1,3,7,4,0,0,0,0,0,0,0,0,0,0]}
-closure: 143 packages (133 besides PKGS) [6 s]
+closure: 143 packages (133 besides PKGS) [7 s]
   base farm-2026-12-02-138: 1334 overlays so far
   base farm-2026-12-03-140: 1336 overlays so far
   base farm-2026-12-03-142: 1346 overlays so far
@@ -24,7 +24,7 @@ closure: 143 packages (133 besides PKGS) [6 s]
   base farm-2026-12-04-170: 1361 overlays so far
 closure packages without an overlay: itstool libffi libucontext musl openssl perl-yaml-syck py3-installer libbsd ruby ruby-logger asciidoctor opensp openjade gobject-introspection
 overlay: 5.2G	/home/runner/work/_temp/w/overlay
-libraries [136 s]:
+libraries [107 s]:
   libattr.so 12972 bytes
   libbz2.so 78770 bytes
   libcares.so 963257 bytes
@@ -40,7 +40,7 @@ libraries [136 s]:
   libncursesw.so 377255 bytes
   libformw.so 55830 bytes
   libpanelw_g.so 107091 bytes
-  libncurses++w.so FAILED: wasm-ld: error: /tmp/tmp.eTOTXAW5NB/libncurses++w.a(cursesf.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` wasm-ld: error: /tmp/tmp.eTOTXAW5NB/libncurses++w.a(cursesf.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` wasm-ld: error: /tmp/tmp.eTOTXAW5NB/libncurses++w.a(cursesm.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` 
+  libncurses++w.so FAILED: wasm-ld: error: /tmp/tmp.Bc61F44eZZ/libncurses++w.a(cursesf.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` wasm-ld: error: /tmp/tmp.Bc61F44eZZ/libncurses++w.a(cursesf.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` wasm-ld: error: /tmp/tmp.Bc61F44eZZ/libncurses++w.a(cursesm.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` 
   libform.so 55829 bytes
   libmenu.so 19240 bytes
   libpanel.so 6585 bytes
@@ -49,9 +49,9 @@ libraries [136 s]:
   libformw_g.so 335411 bytes
   libtinfo.so 377252 bytes
   libncursesw_g.so 1863274 bytes
-  libncurses++w_g.so FAILED: wasm-ld: error: /tmp/tmp.vAPdcoIU9O/libncurses++w_g.a(cursesf.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` wasm-ld: error: /tmp/tmp.vAPdcoIU9O/libncurses++w_g.a(cursesf.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` wasm-ld: error: /tmp/tmp.vAPdcoIU9O/libncurses++w_g.a(cursesm.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` 
+  libncurses++w_g.so FAILED: wasm-ld: error: /tmp/tmp.zuVrb1IWOl/libncurses++w_g.a(cursesf.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` wasm-ld: error: /tmp/tmp.zuVrb1IWOl/libncurses++w_g.a(cursesf.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` wasm-ld: error: /tmp/tmp.zuVrb1IWOl/libncurses++w_g.a(cursesm.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` 
   libpanelw.so 6586 bytes
-  libncurses++.so FAILED: wasm-ld: error: /tmp/tmp.pws5JbNNDt/libncurses++.a(cursesf.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` wasm-ld: error: /tmp/tmp.pws5JbNNDt/libncurses++.a(cursesf.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` wasm-ld: error: /tmp/tmp.pws5JbNNDt/libncurses++.a(cursesm.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` 
+  libncurses++.so FAILED: wasm-ld: error: /tmp/tmp.nq8aXgrCpp/libncurses++.a(cursesf.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` wasm-ld: error: /tmp/tmp.nq8aXgrCpp/libncurses++.a(cursesf.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` wasm-ld: error: /tmp/tmp.nq8aXgrCpp/libncurses++.a(cursesm.o): relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against an undefined symbol `__wasm_lpad_context` 
   libmenuw_g.so 143560 bytes
   libtic.so 377250 bytes
   libyaml.so 116621 bytes
@@ -279,132 +279,132 @@ libxslt.so: needs libxml2.so
 libyaml.so: needs nothing
 libzstd.so: needs nothing; defined nowhere (1): env.pthread_create
 432 imports defined nowhere
-fpcast-emu of the libraries [144 s]
-libraries done: 169, 55504692 bytes [206 s]
-build xfconf [206 s]
-{"pkg":"xfconf","ver":"4.20.0","status":"pass","reason":"ok","kind":"pkg","secs":42,"smoke":"xfconf-query: xfconf-query 4.20.0","abiwarn":0,"deps":[],"bins":["xfconf-query"]}
+fpcast-emu of the libraries [113 s]
+libraries done: 169, 55504692 bytes [159 s]
+build xfconf [159 s]
+{"pkg":"xfconf","ver":"4.20.0","status":"pass","reason":"ok","kind":"pkg","secs":30,"smoke":"xfconf-query: xfconf-query 4.20.0","abiwarn":0,"deps":[],"bins":["xfconf-query"]}
 
-build exo [262 s]
-{"pkg":"exo","ver":"4.20.0","status":"pass","reason":"ok","kind":"pkg","secs":98,"smoke":"exo-desktop-item-edit: ","abiwarn":0,"deps":[],"bins":["exo-desktop-item-edit","exo-open"]}
+build exo [199 s]
+{"pkg":"exo","ver":"4.20.0","status":"pass","reason":"ok","kind":"pkg","secs":69,"smoke":"exo-desktop-item-edit: ","abiwarn":0,"deps":[],"bins":["exo-desktop-item-edit","exo-open"]}
 
-build mousepad [394 s]
-{"pkg":"mousepad","ver":"0.6.5","status":"pass","reason":"ok","kind":"pkg","secs":56,"smoke":"mousepad: ","abiwarn":0,"deps":[],"bins":["mousepad"]}
+build mousepad [300 s]
+{"pkg":"mousepad","ver":"0.6.5","status":"pass","reason":"ok","kind":"pkg","secs":41,"smoke":"mousepad: ","abiwarn":0,"deps":[],"bins":["mousepad"]}
 
-build ristretto [472 s]
-{"pkg":"ristretto","ver":"0.13.4","status":"pass","reason":"ok","kind":"pkg","secs":64,"smoke":"ristretto: ","abiwarn":0,"deps":[],"bins":["ristretto"]}
+build ristretto [357 s]
+{"pkg":"ristretto","ver":"0.13.4","status":"pass","reason":"ok","kind":"pkg","secs":44,"smoke":"ristretto: ","abiwarn":0,"deps":[],"bins":["ristretto"]}
 
-build xfce4-taskmanager [555 s]
-{"pkg":"xfce4-taskmanager","ver":"1.6.0","status":"pass","reason":"ok","kind":"pkg","secs":53,"smoke":"xfce4-taskmanager: ","abiwarn":0,"deps":[],"bins":["xfce4-taskmanager"]}
+build xfce4-taskmanager [420 s]
+{"pkg":"xfce4-taskmanager","ver":"1.6.0","status":"pass","reason":"ok","kind":"pkg","secs":37,"smoke":"xfce4-taskmanager: ","abiwarn":0,"deps":[],"bins":["xfce4-taskmanager"]}
 
-build xfwm4 [626 s]
-{"pkg":"xfwm4","ver":"4.20.0","status":"pass","reason":"ok","kind":"pkg","secs":199,"smoke":"xfwm4: ","abiwarn":0,"deps":[],"bins":["xfwm4","xfwm4-settings","xfwm4-tweaks-settings","xfwm4-workspace-settings"]}
+build xfwm4 [473 s]
+{"pkg":"xfwm4","ver":"4.20.0","status":"pass","reason":"ok","kind":"pkg","secs":142,"smoke":"xfwm4: ","abiwarn":0,"deps":[],"bins":["xfwm4","xfwm4-settings","xfwm4-tweaks-settings","xfwm4-workspace-settings"]}
 
-build thunar [905 s]
-{"pkg":"thunar","ver":"4.20.8","status":"pass","reason":"ok","kind":"pkg","secs":275,"smoke":"thunar: **","abiwarn":0,"deps":[],"bins":["Thunar","thunar","thunar-settings"]}
+build thunar [694 s]
+{"pkg":"thunar","ver":"4.20.8","status":"pass","reason":"ok","kind":"pkg","secs":198,"smoke":"thunar: **","abiwarn":0,"deps":[],"bins":["Thunar","thunar","thunar-settings"]}
 
-build xfce4-panel [1219 s]
-{"pkg":"xfce4-panel","ver":"4.20.8","status":"pass","reason":"ok","kind":"pkg","secs":200,"smoke":"xfce4-panel: ","abiwarn":0,"deps":[],"bins":["startxfce4-walios","xfce4-panel","xfce4-popup-applicationsmenu","xfce4-popup-directorymenu","xfce4-popup-windowmenu"]}
+build xfce4-panel [974 s]
+{"pkg":"xfce4-panel","ver":"4.20.8","status":"pass","reason":"ok","kind":"pkg","secs":120,"smoke":"xfce4-panel: ","abiwarn":0,"deps":[],"bins":["startxfce4-walios","xfce4-panel","xfce4-popup-applicationsmenu","xfce4-popup-directorymenu","xfce4-popup-windowmenu"]}
 
-build xfce4-settings [1471 s]
-{"pkg":"xfce4-settings","ver":"4.20.5","status":"pass","reason":"ok","kind":"pkg","secs":175,"smoke":"xfce4-accessibility-settings: ","abiwarn":0,"deps":[],"bins":["xfce4-accessibility-settings","xfce4-appearance-settings","xfce4-display-settings","xfce4-find-cursor","xfce4-keyboard-settings","xfce4-mime-helper","xfce4-mime-settings","xfce4-mouse-settings","xfce4-settings-editor","xfce4-settings-manager","xfsettingsd"]}
+build xfce4-settings [1168 s]
+{"pkg":"xfce4-settings","ver":"4.20.5","status":"pass","reason":"ok","kind":"pkg","secs":122,"smoke":"xfce4-accessibility-settings: ","abiwarn":0,"deps":[],"bins":["xfce4-accessibility-settings","xfce4-appearance-settings","xfce4-display-settings","xfce4-find-cursor","xfce4-keyboard-settings","xfce4-mime-helper","xfce4-mime-settings","xfce4-mouse-settings","xfce4-settings-editor","xfce4-settings-manager","xfsettingsd"]}
 
-build xfdesktop [1810 s]
-{"pkg":"xfdesktop","ver":"4.20.2","status":"pass","reason":"ok","kind":"pkg","secs":115,"smoke":"xfdesktop: ","abiwarn":0,"deps":[],"bins":["xfdesktop","xfdesktop-settings"]}
+build xfdesktop [1444 s]
+{"pkg":"xfdesktop","ver":"4.20.2","status":"pass","reason":"ok","kind":"pkg","secs":80,"smoke":"xfdesktop: ","abiwarn":0,"deps":[],"bins":["xfdesktop","xfdesktop-settings"]}
 
 second links: 30 made, 0 failed
   xfconf ./usr/bin/xfconf-query: x.wasm: needs libglib-2.0.so libgobject-2.0.so libxfce4util.so libgio-2.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
   xfconf ./usr/bin/xfconf-query: 2526996 -> 694523 bytes
   xfconf ./usr/lib/xfce4/xfconf/xfconfd: x.wasm: needs libglib-2.0.so libgobject-2.0.so libxfce4util.so libgio-2.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
   xfconf ./usr/lib/xfce4/xfconf/xfconfd: 2573918 -> 717574 bytes
-xfconf.pkg.tar.gz: 1784416 -> 657823 bytes
-  exo ./usr/bin/exo-open: x.wasm: needs libxfce4util.so libglib-2.0.so libgtk-3.so libgio-2.0.so libgobject-2.0.so libgdk-3.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
-  exo ./usr/bin/exo-open: 17652667 -> 667458 bytes
+xfconf.pkg.tar.gz: 1784387 -> 657824 bytes
   exo ./usr/bin/exo-desktop-item-edit: x.wasm: needs libgobject-2.0.so libglib-2.0.so libgtk-3.so libgdk-3.so libxfce4util.so libgdk_pixbuf-2.0.so libcairo.so libgio-2.0.so libxfce4ui-2.so libcairo-trace.so libcairo-fdr.so libatk-1.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
   exo ./usr/bin/exo-desktop-item-edit: 17846786 -> 835767 bytes
-exo.pkg.tar.gz: 11664973 -> 688183 bytes
-  xfwm4 ./usr/bin/xfwm4-settings: x.wasm: needs libgtk-3.so libglib-2.0.so libgobject-2.0.so libxfce4util.so libgdk-3.so libxfce4ui-2.so libxfce4kbd-private-3.so libcairo-trace.so libgio-2.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
-  xfwm4 ./usr/bin/xfwm4-settings: 17822456 -> 777398 bytes
+  exo ./usr/bin/exo-open: x.wasm: needs libxfce4util.so libglib-2.0.so libgtk-3.so libgio-2.0.so libgobject-2.0.so libgdk-3.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
+  exo ./usr/bin/exo-open: 17652667 -> 667458 bytes
+exo.pkg.tar.gz: 11664756 -> 688566 bytes
   xfwm4 ./usr/bin/xfwm4: x.wasm: needs libglib-2.0.so libgobject-2.0.so libX11.so libcairo.so libgdk-3.so libXext.so libgtk-3.so libXfixes.so libXdamage.so libXrender.so libXcomposite.so libXrandr.so libXRes.so libxfce4ui-2.so libpango-1.0.so libcairo-fdr.so libcairo-trace.so libpangocairo-1.0.so libxfce4util.so libgdk_pixbuf-2.0.so libXinerama.so libxfce4kbd-private-3.so libstartup-notification-1.so libgio-2.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
   xfwm4 ./usr/bin/xfwm4: 18128955 -> 962210 bytes
-  xfwm4 ./usr/bin/xfwm4-workspace-settings: x.wasm: needs libepoxy.so libxfce4util.so libxfce4ui-2.so libwnck-3.so libexpat.so libXau.so libXdmcp.so libatk-bridge-2.0.so libXfixes.so libXcursor.so libXrandr.so libXcomposite.so libXdamage.so libXinerama.so libblkid.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
-  xfwm4 ./usr/bin/xfwm4-workspace-settings: 17900445 -> 15439883 bytes
+  xfwm4 ./usr/bin/xfwm4-workspace-settings: x.wasm: needs libgtk-3.so libglib-2.0.so libgobject-2.0.so libxfce4util.so libxfce4ui-2.so libgdk_pixbuf-2.0.so libwnck-3.so libgdk-3.so libgio-2.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
+  xfwm4 ./usr/bin/xfwm4-workspace-settings: 17900445 -> 816916 bytes
   xfwm4 ./usr/bin/xfwm4-tweaks-settings: x.wasm: needs libgtk-3.so libglib-2.0.so libgobject-2.0.so libxfce4util.so libgdk-3.so libxfce4ui-2.so libgio-2.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
   xfwm4 ./usr/bin/xfwm4-tweaks-settings: 17780342 -> 752070 bytes
+  xfwm4 ./usr/bin/xfwm4-settings: x.wasm: needs libgtk-3.so libglib-2.0.so libgobject-2.0.so libxfce4util.so libgdk-3.so libxfce4ui-2.so libxfce4kbd-private-3.so libcairo-trace.so libgio-2.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
+  xfwm4 ./usr/bin/xfwm4-settings: 17822456 -> 777398 bytes
   xfwm4 ./usr/lib/xfce4/xfwm4/helper-dialog: x.wasm: needs libxfce4util.so libgtk-3.so libglib-2.0.so libgobject-2.0.so libgdk-3.so libX11.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
   xfwm4 ./usr/lib/xfce4/xfwm4/helper-dialog: 17644523 -> 654185 bytes
-xfwm4.pkg.tar.gz: 29418149 -> 6938105 bytes
-  xfce4-panel ./usr/bin/xfce4-panel: x.wasm: needs libepoxy.so libxfce4util.so libxfce4ui-2.so libxfce4windowing-0.so libgarcon-1.so libgarcon-gtk3-1.so libwnck-3.so libxfce4windowingui-0.so libexpat.so libXau.so libXdmcp.so libatk-bridge-2.0.so libXfixes.so libXcursor.so libXrandr.so libXcomposite.so libXdamage.so libXinerama.so libblkid.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
-  xfce4-panel ./usr/bin/xfce4-panel: 22374095 -> 20286555 bytes
-  xfce4-panel ./usr/lib/xfce4/panel/wrapper-2.0: x.wasm: needs libepoxy.so libxfce4util.so libxfce4ui-2.so libexpat.so libXau.so libXdmcp.so libatk-bridge-2.0.so libXfixes.so libXcursor.so libXrandr.so libXcomposite.so libXdamage.so libXinerama.so libblkid.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
-  xfce4-panel ./usr/lib/xfce4/panel/wrapper-2.0: 17694357 -> 15327573 bytes
-xfce4-panel.pkg.tar.gz: 12717250 -> 11805393 bytes
-  xfdesktop ./usr/bin/xfdesktop: x.wasm: needs libxfce4ui-2.so libepoxy.so libxfce4util.so libxfce4windowing-0.so libgarcon-1.so libgarcon-gtk3-1.so libxfce4windowingui-0.so libyaml.so libexpat.so libXau.so libXdmcp.so libatk-bridge-2.0.so libXfixes.so libXcursor.so libXrandr.so libXcomposite.so libXdamage.so libXinerama.so libblkid.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
-  xfdesktop ./usr/bin/xfdesktop: 18734962 -> 15662291 bytes
-  xfdesktop ./usr/bin/xfdesktop-settings: x.wasm: needs libepoxy.so libxfce4util.so libxfce4ui-2.so libxfce4windowing-0.so libxfce4kbd-private-3.so libexpat.so libXau.so libXdmcp.so libatk-bridge-2.0.so libXfixes.so libXcursor.so libXrandr.so libXcomposite.so libXdamage.so libXinerama.so libblkid.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
-  xfdesktop ./usr/bin/xfdesktop-settings: 18225022 -> 15482645 bytes
-xfdesktop.pkg.tar.gz: 15954965 -> 14778581 bytes
+xfwm4.pkg.tar.gz: 29417256 -> 1861683 bytes
+  xfce4-panel ./usr/bin/xfce4-panel: x.wasm: needs libgobject-2.0.so libglib-2.0.so libgtk-3.so libgio-2.0.so libxfce4util.so libgdk-3.so libxfce4ui-2.so libxfce4windowing-0.so libX11.so libcairo-trace.so libgmodule-2.0.so libpango-1.0.so libatk-1.0.so libgarcon-1.so libgarcon-gtk3-1.so libcairo.so libgdk_pixbuf-2.0.so libwnck-3.so libxfce4windowingui-0.so libXext.so libpangocairo-1.0.so libcairo-fdr.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
+  xfce4-panel ./usr/bin/xfce4-panel: 22374095 -> 4577184 bytes
+  xfce4-panel ./usr/lib/xfce4/panel/wrapper-2.0: x.wasm: needs libgobject-2.0.so libglib-2.0.so libgio-2.0.so libxfce4util.so libgmodule-2.0.so libgtk-3.so libgdk-3.so libxfce4ui-2.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
+  xfce4-panel ./usr/lib/xfce4/panel/wrapper-2.0: 17694357 -> 699745 bytes
+xfce4-panel.pkg.tar.gz: 12715108 -> 1387385 bytes
+  xfdesktop ./usr/bin/xfdesktop-settings: x.wasm: needs libgtk-3.so libgobject-2.0.so libglib-2.0.so libxfce4util.so libxfce4ui-2.so libxfce4windowing-0.so libgdk-3.so libgio-2.0.so libX11.so libgdk_pixbuf-2.0.so libcairo.so libcairo-gobject.so libxfce4kbd-private-3.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
+  xfdesktop ./usr/bin/xfdesktop-settings: 18225022 -> 868471 bytes
+  xfdesktop ./usr/bin/xfdesktop: x.wasm: needs libglib-2.0.so libgobject-2.0.so libgtk-3.so libgio-2.0.so libxfce4ui-2.so libxfce4util.so libxfce4windowing-0.so libgarcon-1.so libgarcon-gtk3-1.so libxfce4windowingui-0.so libgdk-3.so libcairo.so libcairo-trace.so libcairo-fdr.so libgdk_pixbuf-2.0.so libX11.so libpango-1.0.so libyaml.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
+  xfdesktop ./usr/bin/xfdesktop: 18734962 -> 1075014 bytes
+xfdesktop.pkg.tar.gz: 15955560 -> 4650189 bytes
   thunar ./usr/bin/thunar: x.wasm: needs libgobject-2.0.so libgtk-3.so libgio-2.0.so libglib-2.0.so libxfce4ui-2.so libcairo.so libxfce4util.so libgdk-3.so libcairo-trace.so libgdk_pixbuf-2.0.so libcairo-fdr.so libpango-1.0.so libatk-1.0.so libICE.so libxfce4kbd-private-3.so libSM.so libgmodule-2.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
   thunar ./usr/bin/thunar: 18711225 -> 1511320 bytes
   thunar ./usr/lib/Thunar/thunar-sendto-email: x.wasm: needs libxfce4util.so libgtk-3.so libgio-2.0.so libglib-2.0.so libgobject-2.0.so libgdk-3.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
   thunar ./usr/lib/Thunar/thunar-sendto-email: 17652818 -> 665692 bytes
-thunar.pkg.tar.gz: 11988674 -> 966796 bytes
-  xfce4-settings ./usr/bin/xfce4-find-cursor: x.wasm: needs libglib-2.0.so libgobject-2.0.so libgtk-3.so libgdk-3.so libcairo-trace.so libgio-2.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
-  xfce4-settings ./usr/bin/xfce4-find-cursor: 17664909 -> 682417 bytes
+thunar.pkg.tar.gz: 11989890 -> 966444 bytes
   xfce4-settings ./usr/bin/xfce4-appearance-settings: x.wasm: needs libgtk-3.so libglib-2.0.so libgobject-2.0.so libgio-2.0.so libxfce4util.so libxfce4ui-2.so libcairo-gobject.so libgdk_pixbuf-2.0.so libgdk-3.so libcairo-trace.so libcairo.so libcairo-fdr.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
   xfce4-settings ./usr/bin/xfce4-appearance-settings: 17965555 -> 945147 bytes
-  xfce4-settings ./usr/bin/xfce4-accessibility-settings: x.wasm: needs libgtk-3.so libglib-2.0.so libgobject-2.0.so libgio-2.0.so libxfce4util.so libgdk-3.so libxfce4ui-2.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
-  xfce4-settings ./usr/bin/xfce4-accessibility-settings: 17948528 -> 918771 bytes
-  xfce4-settings ./usr/bin/xfce4-mime-settings: x.wasm: needs libgtk-3.so libgobject-2.0.so libglib-2.0.so libxfce4util.so libgdk-3.so libxfce4ui-2.so libgio-2.0.so libcairo.so libatk-1.0.so libgdk_pixbuf-2.0.so libpango-1.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
-  xfce4-settings ./usr/bin/xfce4-mime-settings: 17758685 -> 741382 bytes
-  xfce4-settings ./usr/bin/xfsettingsd: x.wasm: needs libgtk-3.so libglib-2.0.so libgobject-2.0.so libgio-2.0.so libxfce4util.so libxfce4ui-2.so libgdk-3.so libX11.so libXi.so libxfce4kbd-private-3.so libfontconfig.so libXrandr.so libXext.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
-  xfce4-settings ./usr/bin/xfsettingsd: 18105311 -> 963740 bytes
-  xfce4-settings ./usr/bin/xfce4-keyboard-settings: x.wasm: needs libgtk-3.so libglib-2.0.so libgobject-2.0.so libgio-2.0.so libxfce4util.so libgdk-3.so libxfce4ui-2.so libxfce4kbd-private-3.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
-  xfce4-settings ./usr/bin/xfce4-keyboard-settings: 17982203 -> 938535 bytes
-  xfce4-settings ./usr/bin/xfce4-mouse-settings: x.wasm: needs libgtk-3.so libglib-2.0.so libgobject-2.0.so libgio-2.0.so libxfce4util.so libgdk-3.so libXi.so libX11.so libxfce4ui-2.so libXcursor.so libcairo-gobject.so libcairo.so libcairo-trace.so libcairo-fdr.so libgdk_pixbuf-2.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
-  xfce4-settings ./usr/bin/xfce4-mouse-settings: 17970819 -> 941750 bytes
-  xfce4-settings ./usr/bin/xfce4-display-settings: x.wasm: needs libgtk-3.so libglib-2.0.so libgobject-2.0.so libgio-2.0.so libxfce4util.so libxfce4ui-2.so libgdk-3.so libcairo-trace.so libpango-1.0.so libpangocairo-1.0.so libcairo-fdr.so libcairo.so libXrandr.so libX11.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
-  xfce4-settings ./usr/bin/xfce4-display-settings: 18215716 -> 1202217 bytes
   xfce4-settings ./usr/bin/xfce4-mime-helper: x.wasm: needs libgobject-2.0.so libglib-2.0.so libgtk-3.so libcairo.so libatk-1.0.so libxfce4ui-2.so libgdk-3.so libgdk_pixbuf-2.0.so libgio-2.0.so libxfce4util.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
   xfce4-settings ./usr/bin/xfce4-mime-helper: 17698695 -> 693129 bytes
-  xfce4-settings ./usr/bin/xfce4-settings-manager: x.wasm: needs libglib-2.0.so libgobject-2.0.so libgtk-3.so libxfce4util.so libgarcon-1.so libgdk-3.so libxfce4ui-2.so libgio-2.0.so libpango-1.0.so libgdk_pixbuf-2.0.so libcairo-trace.so libcairo-fdr.so libatk-1.0.so libcairo.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
-  xfce4-settings ./usr/bin/xfce4-settings-manager: 17908650 -> 818645 bytes
+  xfce4-settings ./usr/bin/xfce4-keyboard-settings: x.wasm: needs libgtk-3.so libglib-2.0.so libgobject-2.0.so libgio-2.0.so libxfce4util.so libgdk-3.so libxfce4ui-2.so libxfce4kbd-private-3.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
+  xfce4-settings ./usr/bin/xfce4-keyboard-settings: 17982203 -> 938535 bytes
+  xfce4-settings ./usr/bin/xfce4-mime-settings: x.wasm: needs libgtk-3.so libgobject-2.0.so libglib-2.0.so libxfce4util.so libgdk-3.so libxfce4ui-2.so libgio-2.0.so libcairo.so libatk-1.0.so libgdk_pixbuf-2.0.so libpango-1.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
+  xfce4-settings ./usr/bin/xfce4-mime-settings: 17758685 -> 741382 bytes
+  xfce4-settings ./usr/bin/xfce4-mouse-settings: x.wasm: needs libgtk-3.so libglib-2.0.so libgobject-2.0.so libgio-2.0.so libxfce4util.so libgdk-3.so libXi.so libX11.so libxfce4ui-2.so libXcursor.so libcairo-gobject.so libcairo.so libcairo-trace.so libcairo-fdr.so libgdk_pixbuf-2.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
+  xfce4-settings ./usr/bin/xfce4-mouse-settings: 17970819 -> 941750 bytes
+  xfce4-settings ./usr/bin/xfsettingsd: x.wasm: needs libgtk-3.so libglib-2.0.so libgobject-2.0.so libgio-2.0.so libxfce4util.so libxfce4ui-2.so libgdk-3.so libX11.so libXi.so libxfce4kbd-private-3.so libfontconfig.so libXrandr.so libXext.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
+  xfce4-settings ./usr/bin/xfsettingsd: 18105311 -> 963740 bytes
   xfce4-settings ./usr/bin/xfce4-settings-editor: x.wasm: needs libgtk-3.so libgobject-2.0.so libglib-2.0.so libxfce4util.so libgdk-3.so libxfce4ui-2.so libgio-2.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
   xfce4-settings ./usr/bin/xfce4-settings-editor: 17751273 -> 733381 bytes
-xfce4-settings.pkg.tar.gz: 64653420 -> 4131590 bytes
+  xfce4-settings ./usr/bin/xfce4-display-settings: x.wasm: needs libgtk-3.so libglib-2.0.so libgobject-2.0.so libgio-2.0.so libxfce4util.so libxfce4ui-2.so libgdk-3.so libcairo-trace.so libpango-1.0.so libpangocairo-1.0.so libcairo-fdr.so libcairo.so libXrandr.so libX11.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
+  xfce4-settings ./usr/bin/xfce4-display-settings: 18215716 -> 1202217 bytes
+  xfce4-settings ./usr/bin/xfce4-settings-manager: x.wasm: needs libglib-2.0.so libgobject-2.0.so libgtk-3.so libxfce4util.so libgarcon-1.so libgdk-3.so libxfce4ui-2.so libgio-2.0.so libpango-1.0.so libgdk_pixbuf-2.0.so libcairo-trace.so libcairo-fdr.so libatk-1.0.so libcairo.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
+  xfce4-settings ./usr/bin/xfce4-settings-manager: 17908650 -> 818645 bytes
+  xfce4-settings ./usr/bin/xfce4-find-cursor: x.wasm: needs libglib-2.0.so libgobject-2.0.so libgtk-3.so libgdk-3.so libcairo-trace.so libgio-2.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
+  xfce4-settings ./usr/bin/xfce4-find-cursor: 17664909 -> 682417 bytes
+  xfce4-settings ./usr/bin/xfce4-accessibility-settings: x.wasm: needs libgtk-3.so libglib-2.0.so libgobject-2.0.so libgio-2.0.so libxfce4util.so libgdk-3.so libxfce4ui-2.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
+  xfce4-settings ./usr/bin/xfce4-accessibility-settings: 17948528 -> 918771 bytes
+xfce4-settings.pkg.tar.gz: 64649889 -> 4125678 bytes
   mousepad ./usr/bin/mousepad: x.wasm: needs libglib-2.0.so libgobject-2.0.so libgtk-3.so libgio-2.0.so libgtksourceview-4.so libgmodule-2.0.so libgdk-3.so libpango-1.0.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
   mousepad ./usr/bin/mousepad: 19251686 -> 988167 bytes
-mousepad.pkg.tar.gz: 7271969 -> 1379834 bytes
+mousepad.pkg.tar.gz: 7259313 -> 1367966 bytes
   ristretto ./usr/bin/ristretto: x.wasm: needs libgobject-2.0.so libgtk-3.so libglib-2.0.so libgio-2.0.so libexif.so libxfce4util.so libgdk_pixbuf-2.0.so libgdk-3.so libxfce4ui-2.so libcairo-trace.so libcairo-fdr.so libcairo.so libpango-1.0.so libpangocairo-1.0.so libX11.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
   ristretto ./usr/bin/ristretto: 18316183 -> 994710 bytes
-ristretto.pkg.tar.gz: 6292616 -> 676207 bytes
+ristretto.pkg.tar.gz: 6289966 -> 674010 bytes
   xfce4-taskmanager ./usr/bin/xfce4-taskmanager: x.wasm: needs libgtk-3.so libglib-2.0.so libgobject-2.0.so libgio-2.0.so libxfce4util.so libxfce4ui-2.so libgdk-3.so libcairo-trace.so libcairo-fdr.so libcairo.so libcairo-gobject.so libX11.so libXmu.so libwnck-3.so; defined nowhere (4): env.__wali_ffi_call env.__wali_ffi_table_alloc env.__wali_ffi_closure_free env.__wali_ffi_closure
   xfce4-taskmanager ./usr/bin/xfce4-taskmanager: 17830922 -> 817218 bytes
-xfce4-taskmanager.pkg.tar.gz: 5966914 -> 458775 bytes
-walios-shlibs.tar.gz: 17868860 bytes, 55504692 unpacked [2131 s]
-total 59764
-drwxr-xr-x 2 runner runner     4096 Dec 19 16:50 .
-drwxr-xr-x 6 runner runner     4096 Dec 19 16:50 ..
--rw-r--r-- 1 runner runner    44283 Dec 19 16:50 exo.log
--rw-r--r-- 1 runner runner   688183 Dec 19 16:47 exo.pkg.tar.gz
--rw-r--r-- 1 runner runner      602 Dec 19 16:50 link.log
--rw-r--r-- 1 runner runner    30813 Dec 19 16:50 mousepad.log
--rw-r--r-- 1 runner runner  1379834 Dec 19 16:50 mousepad.pkg.tar.gz
--rw-r--r-- 1 runner runner    37976 Dec 19 16:50 ristretto.log
--rw-r--r-- 1 runner runner   676207 Dec 19 16:50 ristretto.pkg.tar.gz
--rw-r--r-- 1 runner runner     1783 Dec 19 16:50 sizes.json
--rw-r--r-- 1 runner runner    77677 Dec 19 16:50 thunar.log
--rw-r--r-- 1 runner runner   966796 Dec 19 16:50 thunar.pkg.tar.gz
--rw-r--r-- 1 runner runner 17868860 Dec 19 16:50 walios-shlibs.tar.gz
--rw-r--r-- 1 runner runner   243373 Dec 19 16:50 xfce4-panel.log
--rw-r--r-- 1 runner runner 11805393 Dec 19 16:49 xfce4-panel.pkg.tar.gz
--rw-r--r-- 1 runner runner    89938 Dec 19 16:50 xfce4-settings.log
--rw-r--r-- 1 runner runner  4131590 Dec 19 16:50 xfce4-settings.pkg.tar.gz
--rw-r--r-- 1 runner runner    35518 Dec 19 16:50 xfce4-taskmanager.log
--rw-r--r-- 1 runner runner   458775 Dec 19 16:50 xfce4-taskmanager.pkg.tar.gz
--rw-r--r-- 1 runner runner    46236 Dec 19 16:50 xfconf.log
--rw-r--r-- 1 runner runner   657823 Dec 19 16:47 xfconf.pkg.tar.gz
--rw-r--r-- 1 runner runner   110457 Dec 19 16:50 xfdesktop.log
--rw-r--r-- 1 runner runner 14778581 Dec 19 16:50 xfdesktop.pkg.tar.gz
--rw-r--r-- 1 runner runner    71978 Dec 19 16:50 xfwm4.log
--rw-r--r-- 1 runner runner  6938105 Dec 19 16:48 xfwm4.pkg.tar.gz
-release pg-shared-libs-8
+xfce4-taskmanager.pkg.tar.gz: 5964403 -> 456532 bytes
+walios-shlibs.tar.gz: 17867178 bytes, 55504692 unpacked [1612 s]
+total 34712
+drwxr-xr-x 2 runner runner     4096 Dec 19 17:28 .
+drwxr-xr-x 6 runner runner     4096 Dec 19 17:28 ..
+-rw-r--r-- 1 runner runner    44283 Dec 19 17:28 exo.log
+-rw-r--r-- 1 runner runner   688566 Dec 19 17:28 exo.pkg.tar.gz
+-rw-r--r-- 1 runner runner      602 Dec 19 17:28 link.log
+-rw-r--r-- 1 runner runner    30813 Dec 19 17:28 mousepad.log
+-rw-r--r-- 1 runner runner  1367966 Dec 19 17:28 mousepad.pkg.tar.gz
+-rw-r--r-- 1 runner runner    37976 Dec 19 17:28 ristretto.log
+-rw-r--r-- 1 runner runner   674010 Dec 19 17:28 ristretto.pkg.tar.gz
+-rw-r--r-- 1 runner runner     1775 Dec 19 17:28 sizes.json
+-rw-r--r-- 1 runner runner    77677 Dec 19 17:28 thunar.log
+-rw-r--r-- 1 runner runner   966444 Dec 19 17:28 thunar.pkg.tar.gz
+-rw-r--r-- 1 runner runner 17867178 Dec 19 17:28 walios-shlibs.tar.gz
+-rw-r--r-- 1 runner runner   243373 Dec 19 17:28 xfce4-panel.log
+-rw-r--r-- 1 runner runner  1387385 Dec 19 17:28 xfce4-panel.pkg.tar.gz
+-rw-r--r-- 1 runner runner    89938 Dec 19 17:28 xfce4-settings.log
+-rw-r--r-- 1 runner runner  4125678 Dec 19 17:28 xfce4-settings.pkg.tar.gz
+-rw-r--r-- 1 runner runner    35518 Dec 19 17:28 xfce4-taskmanager.log
+-rw-r--r-- 1 runner runner   456532 Dec 19 17:28 xfce4-taskmanager.pkg.tar.gz
+-rw-r--r-- 1 runner runner    46236 Dec 19 17:28 xfconf.log
+-rw-r--r-- 1 runner runner   657824 Dec 19 17:28 xfconf.pkg.tar.gz
+-rw-r--r-- 1 runner runner   110457 Dec 19 17:28 xfdesktop.log
+-rw-r--r-- 1 runner runner  4650189 Dec 19 17:28 xfdesktop.pkg.tar.gz
+-rw-r--r-- 1 runner runner    71978 Dec 19 17:28 xfwm4.log
+-rw-r--r-- 1 runner runner  1861683 Dec 19 17:28 xfwm4.pkg.tar.gz
+release pg-shared-libs-9
