@@ -1,4 +1,4 @@
-run 50504531873 on 8d1e966, 2026-12-19T15:26:14Z
+run 50505912302 on 6acd08b, 2026-12-19T15:39:53Z
 
 toolchain: clang version 22.1.3 (https://github.com/llvm/llvm-project e9846648fd6183ee6d8cbdb4502213fcf902a211); binaryen wasm-opt version 132 (version_132)
 $ /home/runner/work/walios/wali-tc/bin/wali-cc -O2 -c /home/runner/work/walios/walios/penguin/shlibs/test/liba.c -o liba.o
@@ -17,7 +17,7 @@ libc closure: 1882 symbols
 $ node /home/runner/work/walios/walios/penguin/shlibs/ld-tool.mjs wants closure.txt libc.rsp liba.so libb.so
     7 libc symbols for the program to export; 1 wanted elsewhere: main_hook
     (exit 0)
-$ /home/runner/work/walios/wali-tc/bin/wali-cc -O2 main.o ldhook.o -o main.wasm -Wl,--unresolved-symbols=import-dynamic -Wl,@/tmp/tmp.RvOPAAxuBl/libc.rsp -Wl,--export=main_hook
+$ /home/runner/work/walios/wali-tc/bin/wali-cc -O2 main.o ldhook.o -o main.wasm -Wl,--unresolved-symbols=import-dynamic -Wl,@/tmp/tmp.Bik5zxDccw/libc.rsp -Wl,--export=main_hook
     wasm-ld: warning: dynamic imports are not yet stable (--unresolved-symbols=import-dynamic)
     (exit 0)
 program linked with -Wl,--unresolved-symbols=import-dynamic
@@ -28,14 +28,14 @@ $ /home/runner/work/walios/walios/../wali-tc/binaryen/bin/wasm-opt --fpcast-emu 
 $ /home/runner/work/walios/walios/../wali-tc/binaryen/bin/wasm-opt --fpcast-emu --pass-arg=max-func-params@32 -O2 -g main.wasm -o /home/runner/work/walios/walios/penguin/shlibs/out-test/fpcast/main.wasm
     (exit 0)
 $ node /home/runner/work/walios/walios/penguin/shlibs/ld-tool.mjs info /home/runner/work/walios/walios/penguin/shlibs/out-test/plain/liba.so /home/runner/work/walios/walios/penguin/shlibs/out-test/plain/libb.so /home/runner/work/walios/walios/penguin/shlibs/out-test/plain/main.wasm
-    /home/runner/work/walios/walios/penguin/shlibs/out-test/plain/liba.so 1902 bytes; imports {"env:memory":1,"env:table":1,"env:global":2,"env:function":7} exports {"function":13,"global":10} dylink 1 needed [] fpcast 
-    /home/runner/work/walios/walios/penguin/shlibs/out-test/plain/libb.so 1309 bytes; imports {"env:memory":1,"env:table":1,"env:global":2,"env:function":4,"GOT.mem:global":1,"GOT.func:global":1} exports {"function":7,"global":6} dylink 1 needed ["liba.so"] fpcast 
-    /home/runner/work/walios/walios/penguin/shlibs/out-test/plain/main.wasm 75609 bytes; imports {"env:memory":1,"env:function":13,"wali:function":34,"GOT.mem:global":4,"GOT.func:global":1} exports {"memory":1,"global":2,"function":10,"table":1} dylink 1 needed ["libb.so\nliba.so"] fpcast 
+    /home/runner/work/walios/walios/penguin/shlibs/out-test/plain/liba.so 1928 bytes; imports {"env:memory":1,"env:table":1,"env:global":2,"env:function":7} exports {"function":13,"global":10} dylink 1 needed [] fpcast 
+    /home/runner/work/walios/walios/penguin/shlibs/out-test/plain/libb.so 1326 bytes; imports {"env:memory":1,"env:table":1,"env:global":2,"env:function":4,"GOT.mem:global":1,"GOT.func:global":1} exports {"function":7,"global":6} dylink 1 needed ["liba.so"] fpcast 
+    /home/runner/work/walios/walios/penguin/shlibs/out-test/plain/main.wasm 75592 bytes; imports {"env:memory":1,"env:function":13,"wali:function":34,"GOT.mem:global":4,"GOT.func:global":1} exports {"memory":1,"global":2,"function":10,"table":1} dylink 0 needed ["libb.so\nliba.so"] fpcast 
     (exit 0)
 $ node /home/runner/work/walios/walios/penguin/shlibs/ld-tool.mjs info /home/runner/work/walios/walios/penguin/shlibs/out-test/fpcast/liba.so /home/runner/work/walios/walios/penguin/shlibs/out-test/fpcast/libb.so /home/runner/work/walios/walios/penguin/shlibs/out-test/fpcast/main.wasm
-    /home/runner/work/walios/walios/penguin/shlibs/out-test/fpcast/liba.so 1973 bytes; imports {"env:memory":1,"env:table":1,"env:global":2,"env:function":7} exports {"function":13,"global":10} dylink 1 needed [] fpcast 32
-    /home/runner/work/walios/walios/penguin/shlibs/out-test/fpcast/libb.so 1213 bytes; imports {"env:memory":1,"env:global":1,"GOT.mem:global":1,"GOT.func:global":1,"env:function":4} exports {"function":7,"global":6} dylink 1 needed ["liba.so"] fpcast 32
-    /home/runner/work/walios/walios/penguin/shlibs/out-test/fpcast/main.wasm 74440 bytes; imports {"env:memory":1,"GOT.mem:global":4,"GOT.func:global":1,"env:function":13,"wali:function":34} exports {"memory":1,"global":2,"function":10,"table":1} dylink 1 needed ["libb.so\nliba.so"] fpcast 32
+    /home/runner/work/walios/walios/penguin/shlibs/out-test/fpcast/liba.so 1999 bytes; imports {"env:memory":1,"env:table":1,"env:global":2,"env:function":7} exports {"function":13,"global":10} dylink 1 needed [] fpcast 32
+    /home/runner/work/walios/walios/penguin/shlibs/out-test/fpcast/libb.so 1230 bytes; imports {"env:memory":1,"env:global":1,"GOT.mem:global":1,"GOT.func:global":1,"env:function":4} exports {"function":7,"global":6} dylink 1 needed ["liba.so"] fpcast 32
+    /home/runner/work/walios/walios/penguin/shlibs/out-test/fpcast/main.wasm 74423 bytes; imports {"env:memory":1,"GOT.mem:global":4,"GOT.func:global":1,"env:function":13,"wali:function":34} exports {"memory":1,"global":2,"function":10,"table":1} dylink 0 needed ["libb.so\nliba.so"] fpcast 32
     (exit 0)
 --- liba.so imports (not wali.*)
     env.memory memory
