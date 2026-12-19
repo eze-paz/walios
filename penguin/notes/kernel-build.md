@@ -21,11 +21,11 @@
   4. two packages `penguin-kernel-{stock,penguin}.tar.gz` = `static/<variant>-<sha8 of vmlinux>/{vmlinux.wasm,dist,bytes}`
      (the layout of `vendor/low`), reproducible tar; sizes into `report.md`.
 - `kernel-build/penguin.config`: `LOCALVERSION=-penguin`, `INOTIFY_USER`, `DNOTIFY`, `FANOTIFY`, `SYSVIPC`, `FHANDLE`.
-- `kernel-build/publish.mjs`: walios's Dropbox client (`build/farm/cdn/dropbox.mjs`), files at
+- `kernel-build/publish.mjs` (run on the server by `publish-box.sh`): walios's Dropbox client (`build/farm/cdn/dropbox.mjs`), files at
   `/walios-pkgs/penguin-kernel/<sha8>/penguin-kernel-<variant>.tar.gz`, links and sha256 in `kernel-build/kernel.json`.
 - `.github/workflows/penguin-kernel.yml`: on pushes to `penguin` / `pg-kernel-build` that change `kernel-build/` (or by hand).
-  Runs `build.sh`, publishes when the secret `DBX_CRED` (the walios-pkgs app's `{app_key, refresh_token}` json) is set, and commits
-  `kernel-build/report.md` (+ `kernel.json`) back to the branch, so the result can be read without Actions API rights.
+  Runs `build.sh` and `test.sh` (Penguin in Node on the runner), makes a release when the packages are new, and commits
+  `kernel-build/report.md` back to the branch, so the result can be read without Actions API rights.
 - `fetch-bin.mjs kernel` / `kernel:stock`, and `setup-worktree.mjs` (`KERNEL=stock` for low.land's): the kernel package from Dropbox into `vendor/low/static/`.
 - `kernel-build/t-kernel.sh`: inotifywait (walios's `inotify-tools`), System V semaphores and message queues (walios's perl, `IPC::Semaphore`, `IPC::Msg`, with fork), `ipcs`.
 
@@ -58,15 +58,25 @@ The adapter needed one change for System V (commit `[other] wali-adapter.js`). L
 32-bit halves and `seq` as a short. walios's libc expects 64-bit times and `long`s of L bytes. Before the change, perl read `msg_qnum` from the `msg_qbytes` field (16384), and it saw `sem_nsems` = 0,
 so `SETALL` set nothing and the next `semop` blocked. `msgctl` and `semctl` now translate IPC_STAT, MSG_STAT, SEM_STAT(_ANY) and IPC_SET. Checked with ilp32 programs only (perl).
 
-Not run: the full check of `CLAUDE.md` on the Penguin kernel (`mods.py`, `stop.sh`, Chromium, Firefox, WebKit). The Mac runners can only get this kernel from
-Dropbox, and it is not published yet (below). With the adapter change on low.land's kernel, `t-fork.sh` passes 18 of 18 on the Mac (Node).
+Full check of `CLAUDE.md` on Penguin's kernel, taken from Dropbox by `setup-worktree.mjs`, on the Mac (2026-12-19, after the per-worktree Mac folders, `BLOCKS=4095`, `full.sh`):
 
-## Publishing: waiting for the Dropbox secret
-No workflow of walios uses a Dropbox credential today, and the repository has no secret `DBX_CRED`. Every run reports "not published".
-To publish, add the walios-pkgs app's credential json (`{ "app_key": …, "refresh_token": … }`, the file `DBX_CRED` names for `build/farm/cdn/publish.mjs`)
-as the Actions secret `DBX_CRED` of eze-paz/walios. Then start a run: push a change to `penguin/kernel-build/` (for example `request`) or run the workflow by hand.
-The run uploads both packages and commits `kernel-build/kernel.json`. After that, `node setup-worktree.mjs` takes the Penguin kernel (`KERNEL=stock` gives low.land's).
-Until then it falls back to the low.land copy in `$PENGUIN_ASSETS`. The packages of every run are also an Actions artifact (`penguin-kernel`, 14 days).
+| | t-fork.sh | mods.py | stop.sh | t-start.sh | kernel-build/t-kernel.sh |
+|---|---|---|---|---|---|
+| Chromium 159 | 18 ok | 15 ok | 13 ok | 16 ok | 5 ok |
+| Firefox | 18 ok | 15 ok | 13 ok | 16 ok | 5 ok |
+| WebKit | 18 ok | 15 ok | 13 ok | 16 ok | 5 ok |
+| Node | | | | | 5 ok |
+
+## Publishing (the walios way, the credential stays on the server)
+The walios-pkgs Dropbox credential exists only on the walios server (`/opt/sandpie-server/secrets/dropbox-pkgs.json`), and no GitHub secret is to be added.
+1. When a run builds packages whose sha256 is not in `kernel-build/kernel.json`, the workflow attaches them to a pre-release `penguin-kernel-<run number>`.
+2. `bash kernel-build/publish-box.sh penguin-kernel-<n>` (in `penguin/`, from the walios PC). Over `ssh sandpie`, in a temporary folder on the server, it downloads the release,
+   runs `publish.mjs` with the server checkout's Dropbox client (`/opt/walios/build/farm/cdn/dropbox.mjs`), and deletes the folder. The new `kernel.json` comes back. Commit it.
+   (There is no `dropbox-os.js` on the server or in the repo. `publish.mjs` uses the same client as `build/farm/cdn/publish.mjs`.)
+3. `node setup-worktree.mjs` then fetches and checks the package. `KERNEL=stock` gives low.land's kernel.
+
+Published 2026-12-19 from release `penguin-kernel-11`: `/walios-pkgs/penguin-kernel/2faa9d70/penguin-kernel-penguin.tar.gz` and `/walios-pkgs/penguin-kernel/e9b98126/penguin-kernel-stock.tar.gz`.
+If `kernel.json` has no kernel, `setup-worktree.mjs` falls back to the low.land copy in `$PENGUIN_ASSETS`.
 
 ## Notes
 - `.github/workflows/pkg-server.yml` runs on every push of every branch, so each push of this branch starts it too (5 min, read-only). It fails on
