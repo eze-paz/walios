@@ -1,8 +1,9 @@
 # Penguin kernel build
 
 - tombl/distro d099b98a8d430f72c4d9a1735dbfc196b66ceafd, tombl/linux "4e884b98f8c63a62a7760ee5a9a4eef2f975d39e", system x86_64-linux
-- stock kernel rebuilt here and identical to the cached build (156 s)
-- penguin kernel built in 143 s
+- stock kernel rebuilt here and identical to the cached build (149 s)
+- penguin kernel built in 134 s
+  - patch fork-with-threads.patch
   - CONFIG_LOCALVERSION="-penguin"
   - CONFIG_INOTIFY_USER=y
   - CONFIG_DNOTIFY=y
@@ -19,10 +20,10 @@
 | | vmlinux.wasm | gzip -9 | brotli -q 11 | package .tar.gz |
 |---|---:|---:|---:|---:|
 | stock | 6279105 | 2130349 | 1697319 | 2187118 |
-| penguin | 6379197 | 2168814 | 1725818 | 2225801 |
+| penguin | 6378972 | 2168687 | 1725181 | 2225702 |
 - stock: Linux version 7.1.5 (nixbld@localhost) (clang version 22.1.8, LLD 22.1.8) #4e884b98 SMP 2026-10-27, sha256 d3200c363bd89eb5fddda0ea1f104dc26257aef356497d84b527398a4351cd6d
-- penguin: Linux version 7.1.5-penguin (nixbld@localhost) (clang version 22.1.8, LLD 22.1.8) #4e884b98 SMP 2026-10-27, sha256 7b4bd0110b673e5c86db9b328c24f579416b000694df3903e5881dbab772d197
-    2faa9d70f2b63105a0029e07a6203fed4e3dab4a6b82c3ce8052b08f9ff6de77  penguin-kernel-penguin.tar.gz
+- penguin: Linux version 7.1.5-penguin (nixbld@localhost) (clang version 22.1.8, LLD 22.1.8) #4e884b98 SMP 2026-10-27, sha256 e6405ad9e1d1fbb195f42c047cc7ed39dd9d093d8cfc9b2dcd4ef9869cd685e0
+    5d14250ae10823e272ea0d79fc08c283c07c0777877e4a51449c2e84a13976f1  penguin-kernel-penguin.tar.gz
     e9b981266e5cbeef55016be3ecc085b59c4809b7b01b995d5f4d2f2341f00beb  penguin-kernel-stock.tar.gz
 
 ## Penguin on these kernels (Node v24.22.3, GitHub runner, 4 CPUs, BLOCKS=4095)
@@ -41,8 +42,8 @@ FAIL semaphores: got [semget: Function not implemented] want [2,0 busy]
 FAIL messages: got [msgget: Function not implemented] want [from child 0]
 FAIL ipcs: got [0] want [1]
 __DONE__
-[pool] outs=0 ins=0 outPages=0 moves=3 peak=1264 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=94 slid=2 given=0 touched=1264
-[4930 ms, script finished]
+[pool] outs=0 ins=0 outPages=0 moves=4 peak=1292 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=68 slid=0 given=0 touched=1292
+[4362 ms, script finished]
 ```
 </details>
 - t-fork.sh: 18 ok, 0 failed
@@ -61,14 +62,14 @@ ok   semaphores
 ok   messages
 ok   ipcs
 __DONE__
-[pool] outs=0 ins=0 outPages=0 moves=2 peak=1248 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=93 slid=0 given=0 touched=1248
-[6812 ms, script finished]
+[pool] outs=0 ins=0 outPages=0 moves=4 peak=1109 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=6 ticks=97 slid=0 given=0 touched=1109
+[6621 ms, script finished]
 ```
 </details>
 - t-fork.sh: 18 ok, 0 failed
 - t-start.sh: 16 ok, 0 failed
 
-Boot, best of 7 alternating rounds: stock 1199 ms (uptime at init 0.48 s), penguin 1198 ms (uptime 0.45 s)
-- packages: already published (kernel-build/kernel.json)
+Boot, best of 7 alternating rounds: stock 1220 ms (uptime at init 0.58 s), penguin 1171 ms (uptime 0.50 s)
+- packages: release penguin-kernel-13, not on Dropbox yet
 
-Run 50501230186 on 3870ab19: success
+Run 50503494843 on 2d1d73bf: success
