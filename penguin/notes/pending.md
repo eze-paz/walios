@@ -12,10 +12,11 @@ Collected from the six sessions' notes and reports. Details are in each `notes/<
 - **Private GitHub repo `walios-penguin`:** the owner makes it empty; then add the remote and push `main`.
 
 ## Desktop (XFCE runs, see notes/desktop.md)
-- dbus-daemon cannot start xfconfd on demand ("exited, reason unknown"); the test starts it by hand.
+- dbus-daemon cannot start xfconfd on demand ("exited, reason unknown"); the test starts it by hand. Re-check after the fpcast signal fix.
+- Why DAMAGE misses changes on Penguin (desktop-live.mjs refreshes the whole screen to hide it).
 - The rootfs has no `/etc/passwd`; package programs go to `/usr/bin` while Xvfb calls `/bin/xkbcomp`.
 - Output from the Mac stops at 2,162,675 bytes.
-- The page has no X11 canvas or input yet (walios-x11.js needs a connection to port 6000 from the kernel).
+- The image is 543 MB; a page waits for all of it before Linux starts.
 
 ## Speed
 - Shared memory is still slower than separate: bench.py on the Mac, ms: WebKit 284 (separate 157), Firefox 312 (248), Chromium 266 (208); walios 222 / 277 / 251.

@@ -544,7 +544,10 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     // The signal is the parent's: while a child branch runs here, its handler must not make its calls through the child.
     const w0 = win; if (win) { win = null; outer++; }
     const s0 = scratch, t0 = top, was = mask; let extra = 0; if (scratch) { if (top < 32768) top += 16384; else { scratch = extra = alloc(PAGE); top = 0; } }
-    try { if (f.length < 2) return f(sig); const k = S() + 12288, p = k + 128; view(); u8.fill(0, k, k + 2048); dv.setInt32(k, sig, true); if (copySiginfo) copySiginfo(k); putSiginfo(k, p); 
+    // binaryen's --fpcast-emu (walios builds every GObject program so) gives every table entry one type, 16 or 32 i64 -> i64: called with Numbers
+    // it threw "Cannot convert 17 to a BigInt" and the program died at its first SIGCHLD (xfce4-panel starting an app). Pointers are zero-extended.
+    const N = f.length === 16 || f.length === 32 ? f.length : 0; if (N) { const g = f; f = (...a) => { const b = a.map((v) => BigInt(v >>> 0)); while (b.length < N) b.push(0n); g(...b); }; }
+    try { if (f.length < 2 && !N) return f(sig); const k = S() + 12288, p = k + 128; view(); u8.fill(0, k, k + 2048); dv.setInt32(k, sig, true); if (copySiginfo) copySiginfo(k); putSiginfo(k, p); 
       // Cancelling a thread: musl's handler finds out from the interrupted address whether the thread may end there, which wasm does not have, and
       // otherwise sends the signal again. Here the next call that may be cancelled answers EINTR, and then the libc ends the thread.
       if (sig === 33) { if (cancelled) return; const m = p + 128 + (L === 4 ? 148 : 280); f(sig, p, p + 128); view(); if (dv.getUint32(m + 4, true) & 1) cancelled = 1; return; }
