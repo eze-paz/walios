@@ -73,7 +73,9 @@ for p in $(cat "$W/libpkgs.txt"); do
   [ -f "$W/overlay-idx/$p.list" ] || continue
   for a in $(cat "$W/overlay-idx/$p.list"); do
     f="$W/overlay/$a"; b=$(basename "$a" .a); [ -f "$f" ] || continue
-    case "$b" in libcairo-trace|libcairo-fdr) continue;; lib*) ;; *) continue;; esac   # cairo's LD_PRELOAD tracers define cairo and FreeType functions: never a provider
+    # cairo's LD_PRELOAD tracers wrap cairo and FreeType functions: never a provider, and never in a program (cairo's archive records them
+    # as needed, and a program's own cairo_save, the tracer's, would shadow libcairo's): an empty stand-in makes the relink drop them
+    case "$b" in libcairo-trace|libcairo-fdr) printf '!<arch>\n' > "$EMPTY/$b.a"; continue;; lib*) ;; *) continue;; esac
     [ -f "$SO/$b.so" ] && continue
     # an empty or text-only archive has no member but __wali_needed (members may be .lo: zlib's are; no grep -q: with pipefail an early exit fails a large archive)
     [ "$("$WALI_LLVM/llvm-ar" t "$f" 2>/dev/null | grep -vc '^__wali_needed$')" -gt 0 ] || { echo "  $b skipped: no object in $a"; continue; }

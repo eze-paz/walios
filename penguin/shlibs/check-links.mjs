@@ -21,6 +21,18 @@ const findLib = (n) => { for (const d of libDirs) { const f = path.join(d, n); i
 const sig = (s) => s ? s[0].join(',') + '>' + s[1].join(',') : '?';
 const problems = new Map(), weak = new Map(), add = (m, k, who) => { if (!m.has(k)) m.set(k, new Set()); m.get(k).add(who); };
 const compiled = new Map(), compiles = (f) => { if (!compiled.has(f)) { let r = null; try { new WebAssembly.Module(toBlock(fs.readFileSync(f), OPT)); } catch (e) { r = e.message.slice(0, 160); } compiled.set(f, r); } return compiled.get(f); };
+// names of the functions a module defines (not imports), from its name section
+function definedNames(f) { const b = fs.readFileSync(f); let o = 8, nimp = 0; const out = [];
+  const u = () => { let r = 0, h = 0, x; do { x = b[o++]; r += (x & 127) * 2 ** h; h += 7; } while (x & 128); return r; }, skipName = () => { const l = u(); o += l; };
+  while (o < b.length) { const id = b[o++], n = u(), end = o + n;
+    if (id === 2) { for (let c = u(); c-- > 0;) { skipName(); skipName(); const k = b[o++]; if (k === 0) { u(); nimp++; } else if (k === 1) { o++; const fl = b[o++]; u(); if (fl & 1) u(); } else if (k === 2) { const fl = b[o++]; u(); if (fl & 1) u(); } else if (k === 3) o += 2; else if (k === 4) { o++; u(); } } }
+    else if (id === 0) { const ln = u(), nm = b.toString('latin1', o, o + ln); o += ln;
+      if (nm === 'name') while (o < end) { const k = b[o++], sz = u(), e2 = o + sz; if (k === 1) for (let c = u(); c-- > 0;) { const i = u(), l2 = u(); if (i >= nimp) out.push(b.toString('utf8', o, o + l2)); o += l2; } o = e2; } }
+    o = end; }
+  return out; }
+// copies a program and a library each carry of the same internal helper, without shared state: accepted (xfconf-query and libxfconf-0 both
+// link xfconf's private common code)
+const SAME = new RegExp(process.env.SAME || '^_xfconf_(gtype_from_string|gvalue_from_string|string_from_gvalue)$');
 let progs = 0, statics = 0; const dups = new Map();
 for (const f of files) {
   if (/\.so(\.|$)/.test(f)) continue;
@@ -37,6 +49,10 @@ for (const f of files) {
   for (const [, x] of [['', p], ...libs.map(([n, , li]) => [n, li])]) for (const [name, e] of x.exports) { if (e.kind === 'function') { if (!fn.has(name)) fn.set(name, e.sig); } else if (e.kind === 'global') glob.add(name); else if (e.kind === 'tag') tags.add(name); }
   // a function two libraries define: the first in load order wins (cairo-trace's FT_New_Face won over FreeType's): by pair of libraries
   const by = new Map(); for (const [n, , li] of libs) for (const [name, e] of li.exports) if (e.kind === 'function' && !/^(__wasm_|__dso_handle$|__post_instantiate$|_initialize$|__cxx_global|__clang_|__wali_ld|__[a-z]+(ti|tf|di|si|sf|df|xf)[23]?$)/.test(name)) { if (!by.has(name)) by.set(name, []); by.get(name).push(n); }
+  // a function the program defines and a library defines too: the program's wins for every library (cairo-trace linked into the
+  // program shadowed libcairo's cairo_save). The program exports its libc for the libraries; a library defining a libc name is the same case
+  // (exported or not: a copy inside the program is what the program's own code calls; the name section has them)
+  for (const name of new Set([...[...p.exports].filter(([, e]) => e.kind === 'function').map(([n]) => n), ...definedNames(f)])) if (by.has(name) && !/^(__wasm_|_start$|__main_void$|main$|__[a-z]+(ti|tf|di|si|sf|df|xf)[23]?$)/.test(name) && !SAME.test(name)) add(problems, 'the program and ' + by.get(name).join(', ') + ' define ' + name, rel);
   for (const [name, ls] of by) if (ls.length > 1) { const k = ls.join(' before '); if (!dups.has(k)) dups.set(k, new Set()); dups.get(k).add(name); }
   for (const [who, x] of [[null, p], ...libs.map(([n, , li]) => [n, li])]) {
     const tag = (s) => (who ? s + ' (needed by ' + who + ')' : s + ' (in the program)');
