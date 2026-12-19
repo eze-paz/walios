@@ -61,7 +61,10 @@ mkso() {  # mkso <name> <archive>...: lib<name>.so from whole archives (their __
   else echo "  lib$n.so FAILED: $(grep -m3 error "$t/log" | tr '\n' ' ')"; fi
   rm -rf "$t"; }
 say "libraries [$(el)]:"
-for p in $(cat "$W/closure.txt"); do
+# the packages the programs link (deps.json of PKGS, as build-one.sh links them) and PKGS themselves (libxfconf, libexo, ...)
+node -e 'const j=require(process.argv[1]),s=new Set(process.argv[2].split(" "));for(const p of process.argv[2].split(" "))for(const d of j[p]||[])s.add(d);console.log([...s].join("\n"))' "$W/aports/deps.json" "$PKGS" > "$W/libpkgs.txt"
+say "library packages: $(wc -l < "$W/libpkgs.txt")"
+for p in $(cat "$W/libpkgs.txt"); do
   [ -f "$W/overlay-idx/$p.list" ] || continue
   for a in $(cat "$W/overlay-idx/$p.list"); do
     f="$W/overlay/$a"; b=$(basename "$a" .a); [ -f "$f" ] || continue
@@ -73,10 +76,11 @@ for p in $(cat "$W/closure.txt"); do
 done 2>&1 | tee -a "$REPORT"
 n=$(ls "$SO" | grep -c '\.so$'); [ "$n" -gt 0 ] || { say "no library made"; exit 1; }
 # the sysroot's libffi and libc++/libc++abi are not PIC (built with the toolchain): they stay in each program, as the libc does
-STATIC=(); for a in libffi.a libc++.a libc++abi.a; do [ -f "$WALI_SYSROOT/lib/$a" ] && STATIC+=("$WALI_SYSROOT/lib/$a"); done
-# what the program has to export for them: the libc (build/os/libc-closure.js) and the farm's own shims (libwali-farm.a)
-node "$ROOT/build/os/libc-closure.js" "$WALI_LLVM/llvm-nm" "$WALI_SYSROOT/lib/libc.a" > "$W/closure-libc.txt" 2>/dev/null
-"$WALI_LLVM/llvm-nm" -g --defined-only "$WALI_SYSROOT/lib/libwali-farm.a" "${STATIC[@]}" 2>/dev/null | awk 'NF>=3{print $3}' >> "$W/closure-libc.txt"
+STATIC=(); for a in libffi.a libc++.a libc++abi.a libssl.a libcrypto.a; do [ -f "$WALI_SYSROOT/lib/$a" ] && STATIC+=("$WALI_SYSROOT/lib/$a"); done
+# what the program has to export for them: anything the libc defines (a program links all of libc.a, pthread_create and dl* included;
+# libc-closure.js leaves those out for side modules, not for a program), the farm's own shims (libwali-farm.a) and STATIC
+"$WALI_LLVM/llvm-nm" -g --defined-only "$WALI_SYSROOT/lib/libc.a" "$WALI_SYSROOT/lib/libwali-farm.a" "${STATIC[@]}" 2>/dev/null | awk 'NF>=3{print $3}' > "$W/closure-libc.txt"
+sort -u -o "$W/closure-libc.txt" "$W/closure-libc.txt"
 node "$LT" wants "$W/closure-libc.txt" "$W/shlib/libc.rsp" "$SO"/*.so 2>&1 | tee -a "$REPORT"
 sed -n 's/^-u //p' "$W/shlib/libc.rsp" > "$W/shlib/exported.txt"; printf '%s\n' "${STATIC[@]}" >> "$W/shlib/libc.rsp"
 say "needed lists:"; node "$LT" deps "$W/shlib/exported.txt" "$SO" "$SO"/*.so 2>&1 | tail -80 | tee -a "$REPORT"
