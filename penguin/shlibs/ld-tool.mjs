@@ -7,6 +7,9 @@
 //        with max-func-params N): every table entry then has the type (i64 x N) -> i64, and the loader puts thunks of that type in the table
 //   node ld-tool.mjs ldinfo <main.wasm>                          adds walios.ld (ld-parse.js ldInfo): the program's import and export
 //        signatures, its needed list and fpcast, which the loader cannot read from a compiled module. Run it last, after wasm-opt.
+//   node ld-tool.mjs deps <exported.txt> <so dir> <file>...           for each file (a library or a program), the libraries in <so dir>
+//        that define what it imports and the program does not export (exported.txt: the names the program exports for them),
+//        written into the file as walios.needed; prints what nothing defines
 //   node ld-tool.mjs info <file.wasm>...                         imports and exports by kind, sizes, needed list
 import fs from 'node:fs'; import { ldInfo } from '../ld-parse.js';
 const [cmd, ...a] = process.argv.slice(2);
@@ -29,6 +32,17 @@ if (cmd === 'wants') {
   fs.appendFileSync(a[0], custom('walios.fpcast', [...Buffer.from(String(+a[1]))]));
 } else if (cmd === 'ldinfo') {
   const b = fs.readFileSync(a[0]); fs.appendFileSync(a[0], custom('walios.ld', [...Buffer.from(ldInfo(new Uint8Array(b)))]));
+} else if (cmd === 'deps') {
+  const [exported, dir, ...files] = a, have = new Set(fs.readFileSync(exported, 'utf8').split(/\s+/).filter(Boolean)), by = new Map();
+  const sos = fs.readdirSync(dir).filter((f) => /\.so$/.test(f)).sort();
+  for (const f of sos) for (const e of WebAssembly.Module.exports(mod(dir + '/' + f))) if (!/^__(wasm_|tls_|data_end|heap_|dso_handle|stack_|memory_base|table_base)/.test(e.name)) { if (!by.has(e.name)) by.set(e.name, []); by.get(e.name).push(f); }
+  const skip = /^(memory|__indirect_function_table|__stack_pointer|__memory_base|__table_base)$/; let total = 0;
+  for (const f of files) { const self = f.split('/').pop(), need = new Set(), none = [];
+    for (const i of WebAssembly.Module.imports(mod(f))) { if (!/^(env|GOT\.mem|GOT\.func)$/.test(i.module) || skip.test(i.name) || have.has(i.name)) continue;
+      const p = (by.get(i.name) || []).filter((x) => x !== self); if (p.length) need.add(p[0]); else if (!(by.get(i.name) || []).includes(self)) none.push(i.module + '.' + i.name); }
+    if (need.size) fs.appendFileSync(f, custom('walios.needed', [...Buffer.from([...need].join('\n'))])); total += none.length;
+    console.log(self + ': needs ' + ([...need].join(' ') || 'nothing') + (none.length ? '; defined nowhere (' + none.length + '): ' + [...new Set(none)].slice(0, 40).join(' ') : '')); }
+  console.log(total + ' imports defined nowhere');
 } else if (cmd === 'info') {
   for (const f of a) { const m = mod(f), c = {}; for (const i of WebAssembly.Module.imports(m)) { const k = i.module + ':' + i.kind; c[k] = (c[k] || 0) + 1; }
     const e = {}; for (const x of WebAssembly.Module.exports(m)) e[x.kind] = (e[x.kind] || 0) + 1;

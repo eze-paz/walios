@@ -42,3 +42,65 @@ jobs:
           (echo "run ${{ github.run_id }} on $(git rev-parse --short HEAD), $(date -u +%FT%TZ)"; echo; cat penguin/shlibs/report-test.md) > r && mv r penguin/shlibs/report-test.md
           git add -A penguin/shlibs/out-test penguin/shlibs/report-test.md
           git commit -qm "shlibs: test build (run ${{ github.run_id }})" && for t in 1 2 3 4 5; do git pull -q --rebase && git push -q && break; sleep 10; done
+  desktop:
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - id: want
+        run: |
+          grep -qx desktop penguin/shlibs/request && echo "go=1" >> "$GITHUB_OUTPUT" || echo "go=" >> "$GITHUB_OUTPUT"
+          echo "tc=$(sed -n 's/^  TC_KEY: *//p' .github/workflows/farm.yml | head -1)" >> "$GITHUB_OUTPUT"
+          echo "pkgs=$(sed -n 's/^pkgs: *//p' penguin/shlibs/request)" >> "$GITHUB_OUTPUT"
+      - if: steps.want.outputs.go
+        name: Room
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h / | tail -1
+      - if: steps.want.outputs.go
+        uses: actions/cache/restore@v4
+        id: tc
+        with: { path: '${{ env.TC }}', key: '${{ steps.want.outputs.tc }}' }
+      - if: steps.want.outputs.go && steps.tc.outputs.cache-hit != 'true'
+        run: sudo apt-get install -y -qq libbsd-dev >/dev/null && bash build/compiler/toolchain.sh "$TC"
+      - if: steps.want.outputs.go
+        run: bash build/compiler/libc-envpatch.sh "$TC"
+      - if: steps.want.outputs.go
+        uses: actions/setup-python@v5
+        with: { python-version: '3.14' }
+      - if: steps.want.outputs.go
+        name: Build tools (as farm-wave.yml, from the mirror)
+        run: |
+          . build/farm/apt-tools.sh
+          A="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=300"
+          for t in 1 2 3; do sudo timeout 300 apt-get $A update -qq && sudo timeout 900 apt-get $A install -y -qq $APT_TOOLS >/dev/null && break; done
+          for p in $APT_OPTIONAL; do sudo timeout 120 apt-get $A install -y -qq --no-install-recommends "$p" >/dev/null 2>&1 || echo "optional build tool not installed: $p"; done
+          sudo pip3 install -q --break-system-packages --upgrade meson
+          for f in /usr/bin/asciidoc /usr/bin/a2x; do [ -f "$f" ] && ! grep -q '/usr/bin/python3 -m' "$f" && sudo sed -i -E '1s@^#!.*python3.*$@#!/usr/bin/python3@; s@(^|[^/])python3 -m@\1/usr/bin/python3 -m@' "$f"; done; true
+          python3 -m pip install -q gpep517 installer build wheel setuptools setuptools-scm flit-core hatchling cython pyyaml
+          inc=$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["include"])'); cp "$TC/python/pyconfig.h" "$inc/pyconfig.h"
+          printf '#!/bin/sh\nWALI_HOST_ENV=1 exec timeout -k 5 120 node %s "$@"\n' "$PWD/tests/host/host.js" | sudo tee /usr/local/bin/wali-run >/dev/null
+          sudo chmod +x /usr/local/bin/wali-run
+          [ -e /proc/sys/fs/binfmt_misc/register ] || sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+          echo ':wasm:M::\x00asm::/usr/local/bin/wali-run:' | sudo tee /proc/sys/fs/binfmt_misc/register >/dev/null || true
+      - if: steps.want.outputs.go
+        name: Build the shared desktop
+        run: |
+          : > penguin/shlibs/report-desktop.md
+          [ -n "${{ steps.want.outputs.pkgs }}" ] && export PKGS="${{ steps.want.outputs.pkgs }}"
+          bash penguin/shlibs/build-desktop.sh "$TC" "$RUNNER_TEMP/w" "$RUNNER_TEMP/out" penguin/shlibs/report-desktop.md || echo "build-desktop.sh failed: $?" >> penguin/shlibs/report-desktop.md
+          ls -la "$RUNNER_TEMP/out" | tee -a penguin/shlibs/report-desktop.md
+      - if: steps.want.outputs.go
+        name: Release (branch tag pg-shared-libs-<run>)
+        run: |
+          tag=pg-shared-libs-${{ github.run_number }}
+          ls "$RUNNER_TEMP"/out/*.tar.gz >/dev/null 2>&1 || exit 0
+          gh release create "$tag" --target "${{ github.sha }}" --prerelease --title "$tag" --notes "Penguin shared-library XFCE desktop (branch pg-shared-libs, run ${{ github.run_id }}); see penguin/shlibs/report-desktop.md" \
+            "$RUNNER_TEMP"/out/*.tar.gz "$RUNNER_TEMP"/out/sizes.json "$RUNNER_TEMP"/out/*.log && echo "release $tag" >> penguin/shlibs/report-desktop.md
+      - if: steps.want.outputs.go && always()
+        name: Commit the report to the branch
+        run: |
+          git config user.name "penguin-shlibs"; git config user.email "actions@users.noreply.github.com"
+          (echo "run ${{ github.run_id }} on $(git rev-parse --short HEAD), $(date -u +%FT%TZ)"; echo; cat penguin/shlibs/report-desktop.md) > r && mv r penguin/shlibs/report-desktop.md
+          git add penguin/shlibs/report-desktop.md
+          git commit -qm "shlibs: desktop build (run ${{ github.run_id }})" && for t in 1 2 3 4 5; do git pull -q --rebase && git push -q && break; sleep 10; done
