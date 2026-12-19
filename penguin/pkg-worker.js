@@ -1,0 +1,147 @@
+// The worker of the packages device (pkg-fs.js): fetches programs and tars as walios's kernel does (package index, mirrors, Cache Storage),
+// converts their wasm for the shared memory, and talks to the guest helper that unpacks tars. pkg-host.js starts it; see notes/pkg-host.md.
+// Messages from the page side carry `pkg`: cfg, add, mount, files, reply. To it: hostcall, done, helper, log.
+import { serveDevice, serveDeviceError } from './host/dist/virtio/remote.js';
+import { pkgFs } from './pkg-fs.js';
+import { toBlock } from './host/dist/to-block.js';
+import { fewerLocals } from './fewer-locals.js';
+import { toPassive } from './to-passive.mjs';
+
+const te = new TextEncoder(), td = new TextDecoder();
+let CFG = null, BASE = self.location.href, filesP = null, filesAt = 0, convKey = null;
+const manifest = Object.create(null), lazyTars = Object.create(null), added = new Map();
+const progs = new Map();          // url -> Promise<bytes>   (converted, companions mounted)
+const companions = new Map();     // url -> Promise<bool>
+const log = (s) => postMessage({ pkg: 'log', s });
+
+// ---- fetching (wali-worker.js fetchPkg/fetchArt)
+const ASSETS = 'walios-assets-v1', MINE = 'penguin-pkg-v1';
+function pkgFiles(fresh) {
+  if (!filesP || fresh) { filesAt = Date.now(); filesP = fetch(CFG.index, { cache: fresh ? 'no-store' : 'no-cache' }).then(async (r) => { if (!r.ok) throw new Error(`package index ${CFG.index}: HTTP ${r.status}`); return (await r.json()).files || {}; }); filesP.catch(() => { filesP = null; }); }
+  return filesP;
+}
+async function fetchArt(url) {
+  if (url.startsWith('pkg:')) { const name = url.slice(4).replace(/\?.*$/, '');
+    if (!CFG) throw new Error(`${name}: no package index in the run message`);
+    let files = await pkgFiles(), f = files[name]; if (!f && Date.now() - filesAt > 10000) { files = await pkgFiles(true); f = files[name]; }
+    if (!f) throw new Error(`${name}: not in the package index`); let last = null;
+    for (const m of CFG.mirrors) { if (!f[m]) continue; try { const r = await fetchArt(f[m]); if (r.ok) return r; last = new Error('HTTP ' + r.status); } catch (e) { last = e; } log(`[pkg] ${name}: the ${m} mirror failed (${last.message}), trying the next one\n`); }
+    throw last || new Error(`${name}: on no mirror in ${CFG.mirrors.join(', ')}`); }
+  const abs = new URL(url, BASE).href; let c = null;
+  if (typeof caches !== 'undefined' && /[?&]v=/.test(abs)) try { c = await caches.open(ASSETS); const hit = await c.match(abs); if (hit) return hit; } catch { c = null; }
+  const r = await fetch(abs); if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  if (c) try { await c.put(abs, r.clone()); } catch {} return r;
+}
+const bytesOf = async (url) => new Uint8Array(await (await fetchArt(url)).arrayBuffer());
+
+// ---- converting (rootfs.mjs convert): every wasm program and .so, except object files and libraries for a memory of their own
+const isWasm = (d) => d.length > 8 && d[0] === 0 && d[1] === 0x61 && d[2] === 0x73 && d[3] === 0x6d;
+const isData = (d) => { let p = 8; const u = () => { let r = 0, s = 0, b; do { b = d[p++]; r += (b & 127) * 2 ** s; s += 7; } while (b & 128); return r; }, skip = () => { const n = u(); p += n; }, limits = () => { const f = d[p++]; u(); if (f & 1) u(); return f; };
+  while (p < d.length) { const id = d[p++], n = u(), e = p + n; if (id === 0 && d[p] === 7 && td.decode(d.subarray(p + 1, p + 8)) === 'linking') return true;
+    if (id === 2) for (let i = u(); i > 0; i--) { skip(); skip(); const k = d[p++]; if (k === 0) u(); else if (k === 1) { p++; limits(); } else if (k === 2) { if (!(limits() & 2)) return true; } else if (k === 3) p += 2; else { p++; u(); } } p = e; } return false; };
+// already converted: has the custom section walios.block
+const hasBlock = (d) => { let p = 8; const u = () => { let r = 0, s = 0, b; do { b = d[p++]; r += (b & 127) * 2 ** s; s += 7; } while (b & 128); return r; };
+  while (p < d.length) { const id = d[p++], n = u(), e = p + n; if (id === 0) { const l = u(); if (td.decode(d.subarray(p, p + l)) === 'walios.block') return true; } p = e; } return false; };
+export function convert(d) { if (!isWasm(d) || isData(d) || hasBlock(d)) return d; const t = performance.now(); const r = toBlock(toPassive(fewerLocals(d)), {}); stats.convMs += performance.now() - t; stats.converted++; return r; }
+async function key() { if (!convKey) { const h = new Uint8Array(await crypto.subtle.digest('SHA-1', te.encode(toBlock.toString() + fewerLocals.toString() + toPassive.toString()))); convKey = [...h.slice(0, 8)].map((x) => x.toString(16).padStart(2, '0')).join(''); } return convKey; }
+// converted results kept in Cache Storage, by url and converter
+async function cached(kind, url, make) {
+  const k = `https://penguin.invalid/${kind}/${await key()}/${encodeURIComponent(new URL(url, BASE).href)}`; let c = null;
+  if (/[?&]v=|^pkg:/.test(url) && typeof caches !== 'undefined') try { c = await caches.open(MINE); const hit = await c.match(k); if (hit) { stats.cacheHits++; return new Uint8Array(await hit.arrayBuffer()); } } catch { c = null; }
+  const b = await make(); if (c) try { await c.put(k, new Response(b)); } catch {} return b;
+}
+
+// ---- tars: gunzip, convert the wasm in it, give the helper a plain tar
+async function plainTar(url) {
+  return cached('tar', url, async () => { let b = await bytesOf(url);
+    if (b[0] === 0x1f && b[1] === 0x8b) b = new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+    return convertTar(b); });
+}
+function convertTar(b) {
+  const parts = []; let o = 0, last = 0;
+  const str = (a, n) => { let e = a; while (e < a + n && b[e]) e++; return td.decode(b.subarray(a, e)); };
+  while (o + 512 <= b.length && b[o]) { const t = String.fromCharCode(b[o + 156] || 48), size = b[o + 124] & 128 ? 0 : parseInt(str(o + 124, 12), 8) || 0, data = o + 512, next = data + Math.ceil(size / 512) * 512;
+    if ((t === '0' || t === '7') && size > 8 && b[data] === 0 && b[data + 1] === 0x61) { const d = b.subarray(data, data + size), c = convert(d);
+      if (c !== d) { parts.push(b.subarray(last, o)); const h = b.slice(o, o + 512); h.set(te.encode(c.length.toString(8).padStart(11, '0') + '\0'), 124); h.fill(32, 148, 156);
+        let s = 0; for (const x of h) s += x; h.set(te.encode(s.toString(8).padStart(6, '0') + '\0 '), 148); parts.push(h, c, new Uint8Array(-c.length & 511)); last = next; } }
+    o = next; }
+  if (!parts.length) return b; parts.push(b.subarray(last)); const r = new Uint8Array(parts.reduce((n, x) => n + x.length, 0)); let q = 0; for (const x of parts) { r.set(x, q); q += x.length; } return r;
+}
+
+// ---- the helper: a busybox shell in Linux that unpacks tars and runs small scripts for us
+const tarFiles = new Map(); let tarSeq = 0, helper = null; const waiting = new Map(), queued = [];
+function helperDo(cmd, bytes, dest) { const n = String(++tarSeq); tarFiles.set(n, bytes); if (DEBUG) log(`[pkg] helper ${cmd} ${n} ${dest || '/'} (${helper ? 'sent' : 'queued'})\n`);
+  const t0 = performance.now(); return new Promise((ok, no) => { waiting.set(n, { ok, no, t0, size: bytes.length }); const line = `${cmd} ${n} ${dest || '/'}\n`; if (helper) helper.deliver(line); else queued.push(line); })
+    .finally(() => tarFiles.delete(n)); }
+const ctl = {
+  opened(ch) { helper = ch; for (const l of queued.splice(0)) ch.deliver(l); },
+  closed(ch) { if (helper === ch) { helper = null; log('[pkg] the helper closed its channel\n'); } },
+  line(s) { const w = s.trim().split(' '); if (DEBUG) log('[pkg] from the helper: ' + s + '\n');
+    if (w[0] === 'hello') { postMessage({ pkg: 'helper', pid: +w[1] }); return; }
+    if (w[0] === 'done') { const p = waiting.get(w[1]); if (p) { waiting.delete(w[1]); if (DEBUG) log(`[pkg] helper ${w[1]}: ${p.size} bytes in ${Math.round(performance.now() - p.t0)} ms\n`); +w[2] ? p.no(new Error(`unpacking failed (${w[2]})`)) : p.ok(); } } },
+};
+const sq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+const root = (r, prefix) => ((r || '') + '/' + (prefix || '/')).replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
+const mounted = new Map();   // root+prefix+url -> promise: a tar is unpacked once
+function loadTar(url, prefix, r) { const k = root(r, prefix) + '\0' + url; let p = mounted.get(k);
+  if (!p) { const t = performance.now(); p = plainTar(url).then((b) => helperDo('x', b, root(r, prefix))).then(() => { stats.tars++; stats.tarMs += performance.now() - t; }); mounted.set(k, p); p.catch(() => mounted.delete(k)); }
+  return p; }
+// files as one tar: path -> bytes; mode for all
+function filesTar(files, mode) { const parts = [];
+  for (const [p, v] of Object.entries(files)) { const d = typeof v === 'string' ? te.encode(v) : new Uint8Array(v.buffer ? v.buffer : v, v.byteOffset || 0, v.byteLength); let name = p.replace(/^\/+/, ''); const h = new Uint8Array(512);
+    if (te.encode(name).length > 99) { const nb = te.encode(name + '\0'), lh = new Uint8Array(512); lh.set(te.encode('././@LongLink')); hdr(lh, nb.length, 'L', 0o644); parts.push(lh, nb, new Uint8Array(-nb.length & 511)); name = name.slice(0, 99); }
+    h.set(te.encode(name)); hdr(h, d.length, '0', mode ?? 0o644); parts.push(h, d, new Uint8Array(-d.length & 511)); }
+  parts.push(new Uint8Array(1024)); const r = new Uint8Array(parts.reduce((n, x) => n + x.length, 0)); let q = 0; for (const x of parts) { r.set(x, q); q += x.length; } return r; }
+function hdr(h, size, type, mode) { const put = (o, s) => h.set(te.encode(s), o); put(100, mode.toString(8).padStart(7, '0') + '\0'); put(108, '0000000\0'); put(116, '0000000\0');
+  put(124, size.toString(8).padStart(11, '0') + '\0'); put(136, Math.floor(Date.now() / 1000).toString(8).padStart(11, '0') + '\0'); h[156] = type.charCodeAt(0); put(257, 'ustar\x0000');
+  h.fill(32, 148, 156); let s = 0; for (const x of h) s += x; put(148, s.toString(8).padStart(6, '0') + '\0 '); }
+// /bin/<name> stubs for manifest names that have no file there; `force`: also over a busybox applet link (an added package named like an applet)
+function stubs(names, force, r) { if (!names.length) return Promise.resolve();
+  const s = 'cd ' + root(r, '/bin') + ' || exit 1\nfor n in ' + names.map(sq).join(' ') + '; do\n' + (force ? '  [ -L "$n" ] && [ "$(readlink "$n")" = /bin/busybox ] && rm -f "$n"\n' : '') +
+    '  [ -e "$n" ] || [ -L "$n" ] || { printf \'#!wali-manifest\\n\' > "$n" && chmod 755 "$n"; }\ndone\n';
+  return helperDo('s', te.encode(s)); }
+
+// ---- programs
+function program(name) {
+  const url = manifest[name]; if (!url) return null;
+  let p = progs.get(url);
+  if (!p) { const t = performance.now(); p = cached('prog', url, async () => convert(await bytesOf(url))).then((b) => { stats.progs++; stats.progMs += performance.now() - t; log(`[pkg] loaded ${url} (${Math.round(performance.now() - t)} ms)\n`); return b; });
+    progs.set(url, p); p.catch((e) => { progs.delete(url); log(`[pkg] failed to load ${url}: ${e.message || e}\n`); }); }
+  return p.then(async (b) => { await companion(url); return b; }, () => null);
+}
+// a program's companion tars (python's stdlib, perl's library): unpacked before its first run; a failed one is tried again at the next run
+function companion(url) { const l = lazyTars[url]; if (!l || !l.length) return true; let p = companions.get(url);
+  if (!p) { p = (async () => { let ok = true; for (const [u, prefix] of l) try { await loadTar(u, prefix); } catch (e) { ok = false; log(`[pkg] companion ${u} failed: ${e.message || e}\n`); } if (!ok) companions.delete(url); return ok; })(); companions.set(url, p); }
+  return p; }
+
+// ---- host calls
+let callSeq = 0; const calls = new Map();
+function hostcall(f, reply, sid) {
+  const a = f.args || {};
+  if (f.op === 'mount') { if (!a.url) return reply({ ok_call: false, error: 'mount without url' }); loadTar(a.url, a.prefix, sidRoot(sid)).then(() => reply({ ok_call: true }), (e) => reply({ ok_call: false, error: String(e.message || e) })); return; }
+  const id = ++callSeq; calls.set(id, reply); postMessage({ pkg: 'hostcall', id, frame: f, sid });
+}
+
+// a conversation's root as the helper (base namespace) sees it: cfg.sidRoot '/run/pg/s/{sid}/m'; '-' or no template = '/'
+let SIDROOT = '';
+// a host call's reply waits for the add-pkg messages that came before it: walios's hostChannel answers `apk add` right after posting them,
+// and the command must find its /bin stub (e2fsprogs: /bin/chattr was still busybox's link)
+let adds = Promise.resolve();
+const sidRoot = (sid) => (SIDROOT && sid && sid !== '-' ? SIDROOT.replace('{sid}', sid) : '');
+const stats = { progs: 0, progMs: 0, tars: 0, tarMs: 0, converted: 0, convMs: 0, cacheHits: 0 };
+const DEBUG = /[?&]debug/.test(self.location.search);
+addEventListener('message', async (e) => { const m = e.data; if (!m?.pkg) return; let r = null; if (DEBUG) log('[pkg] message ' + m.pkg + '\n');
+  try {
+    if (m.pkg === 'cfg') { if (m.base) BASE = m.base; if (m.sidRoot !== undefined) SIDROOT = m.sidRoot; if (m.packages?.index) CFG = { index: new URL(m.packages.index, BASE).href, mirrors: m.packages.mirrors || ['dropbox', 'cloudflare'] };
+      const fresh = Object.keys(m.manifest || {}).filter((n) => manifest[n] !== m.manifest[n]); Object.assign(manifest, m.manifest || {}); Object.assign(lazyTars, m.lazyTars || {}); await stubs(fresh, false); }
+    if (m.pkg === 'add') { manifest[m.name] = m.url; added.set(m.name, { name: m.name, url: m.url, tars: m.tars, lazyTars: m.lazyTars });
+      if (Array.isArray(m.tars) && m.tars.length) lazyTars[m.url] = m.tars; if (m.lazyTars) Object.assign(lazyTars, m.lazyTars); const p = stubs([m.name], true, m.root); adds = adds.then(() => p).catch(() => {}); await p; }
+    if (m.pkg === 'mount') await loadTar(m.url, m.prefix, m.root);
+    if (m.pkg === 'files') await helperDo('x', filesTar(m.files, m.mode), m.root || '/');
+    if (m.pkg === 'reply') { const f = calls.get(m.id); if (f) { calls.delete(m.id); adds.then(() => f(m.reply || { ok_call: false, error: 'empty reply' })); } return; }
+    if (m.pkg === 'stats') r = { ...stats, added: [...added.values()] };
+  } catch (x) { r = { error: String(x.message || x) }; }
+  if (m.id !== undefined) postMessage({ pkg: 'done', id: m.id, r });
+});
+try { serveDevice(self, pkgFs({ program, tar: (n) => tarFiles.get(n), names: () => Object.keys(manifest), hostcall, ctl, trace: /[?&]trace/.test(self.location.search) ? (s) => log('[fuse] ' + Math.round(performance.now()) + ' ' + s + '\n') : null }).device); }
+catch (err) { console.error('[pkg]', err); serveDeviceError(self, err); }

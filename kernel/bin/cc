@@ -179,6 +179,7 @@ while [ -z "$ran" ]; do
     while [ "${line# }" != "$line" ]; do line=${line# }; done      # strip leading spaces
     case "$line" in '"'*) ;; *) continue ;; esac                   # only quoted command lines
     line=${line#'"" '}                                             # drop the empty InstalledDir
+    case "$line" in '"/'*'" "clang-22" '*) line=${line#*'" '} ;; esac   # or the driver's own path, where it knows it (Linux: /bin/clang-22)
     out=; rest=$line                                               # absolutise every RELATIVE -o
     while :; do
       case "$rest" in *'"-o" "'*) ;; *) out=$out$rest; break ;; esac
