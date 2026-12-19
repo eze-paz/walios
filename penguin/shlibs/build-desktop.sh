@@ -66,7 +66,7 @@ for p in $(cat "$W/libpkgs.txt"); do
   [ -f "$W/overlay-idx/$p.list" ] || continue
   for a in $(cat "$W/overlay-idx/$p.list"); do
     f="$W/overlay/$a"; b=$(basename "$a" .a); [ -f "$f" ] || continue
-    case "$b" in lib*) ;; *) continue;; esac
+    case "$b" in libcairo-trace|libcairo-fdr) continue;; lib*) ;; *) continue;; esac   # cairo's LD_PRELOAD tracers define cairo and FreeType functions: never a provider
     [ -f "$SO/$b.so" ] && continue
     [ "$("$WALI_LLVM/llvm-ar" t "$f" 2>/dev/null | grep -c '\.o$')" -gt 0 ] || continue   # an empty or text-only archive (no grep -q: with pipefail an early exit fails a large archive)
     mkso "${b#lib}" "$f"
