@@ -6,7 +6,7 @@ set -uo pipefail
 out=$(cd "$1" && pwd); rep=$out/report.md; ROUNDS=${ROUNDS:-7}
 say() { echo "$*" | tee -a "$rep"; }
 src=$(cd "$(dirname "$0")/.." && pwd); export WALIOS=$(cd "$src/.." && pwd)
-work=$(mktemp -d)
+work=$WALIOS/.kernel-test; rm -rf "$work"; mkdir -p "$work"   # inside the checkout: queue.mjs asks git where its queue is
 ( cd "$src" && npm ci --prefix tools --silent && node fetch-bin.mjs busybox.wasm pkg:inotify-tools perl.wasm perllib.tar.gz ) >/dev/null || { say "- test: setup failed"; exit 1; }
 for v in stock penguin; do
   cp -r "$src" "$work/$v"; cd "$work/$v"
@@ -22,6 +22,7 @@ for v in stock penguin; do
   o=$(run $v env APPS=inotify-tools FILES=bin/perl.wasm=usr/bin/perl,bin/perllib.tar.gz=usr/lib/perl5 node run-node.mjs "$(cat "$src/kernel-build/t-kernel.sh")" 2 90)
   echo "$o" | grep -E '^(ok|FAIL|kernel) ' | sed 's/^/    /' >> "$rep"
   say "- t-kernel.sh: $(echo "$o" | grep -c '^ok ') ok, $(echo "$o" | grep -c '^FAIL ') failed"
+  echo "$o" | grep -q '^ok ' || { echo '```'; echo "$o" | tail -n 30 | cut -c1-300; echo '```'; } >> "$rep"
   o=$(run $v node run-node.mjs "$(cat "$src/t-fork.sh")" 4 100)
   say "- t-fork.sh: $(echo "$o" | grep -c '^ok ') ok, $(echo "$o" | grep -c '^FAIL ') failed$(echo "$o" | grep -q 'script finished' || echo ', did not finish')"
   echo "$o" | grep '^FAIL' | sed 's/^/    /' >> "$rep"
