@@ -1,8 +1,8 @@
 # Penguin kernel build
 
 - tombl/distro d099b98a8d430f72c4d9a1735dbfc196b66ceafd, tombl/linux "4e884b98f8c63a62a7760ee5a9a4eef2f975d39e", system x86_64-linux
-- stock kernel rebuilt here and identical to the cached build (159 s)
-- penguin kernel built in 139 s
+- stock kernel rebuilt here and identical to the cached build (222 s)
+- penguin kernel built in 200 s
   - CONFIG_LOCALVERSION="-penguin"
   - CONFIG_INOTIFY_USER=y
   - CONFIG_DNOTIFY=y
@@ -33,7 +33,7 @@
 
 ```
 kernel 7.1.5 (not Penguin's build)
-sh: can't kill pid 50: No such process
+sh: can't kill pid 48: No such process
 FAIL inotifywait: got [Couldn't initialize inotify: Function not implemented ] want [CREATE a MOVED_TO b DELETE b ]
 FAIL inotifywait -t: got [Couldn't initialize inotify: Function not implemented] want [MODIFY /tmp/w/../ev]
 ipc: cat: can't open '/proc/sysvipc/sem': No such file or directory
@@ -41,11 +41,12 @@ FAIL semaphores: got [semget: Function not implemented] want [2,0 busy]
 FAIL messages: got [msgget: Function not implemented] want [from child 0]
 FAIL ipcs: got [0] want [1]
 __DONE__
-[pool] outs=0 ins=0 outPages=0 moves=4 peak=1230 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=74 slid=1 given=0 touched=1230
-[4613 ms, script finished]
+[pool] outs=0 ins=0 outPages=0 moves=3 peak=1385 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=84 slid=1 given=0 touched=1385
+[5134 ms, script finished]
 ```
 </details>
 - t-fork.sh: 18 ok, 0 failed
+- t-start.sh: 16 ok, 0 failed
 
 ### penguin
 - t-kernel.sh: 5 ok, 0 failed
@@ -60,13 +61,14 @@ ok   semaphores
 ok   messages
 ok   ipcs
 __DONE__
-[pool] outs=0 ins=0 outPages=0 moves=3 peak=1327 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=92 slid=0 given=0 touched=1327
-[6646 ms, script finished]
+[pool] outs=0 ins=0 outPages=0 moves=7 peak=1690 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=96 slid=0 given=0 touched=1690
+[7247 ms, script finished]
 ```
 </details>
 - t-fork.sh: 18 ok, 0 failed
+- t-start.sh: 16 ok, 0 failed
 
-Boot, best of 7 alternating rounds: stock 1149 ms (uptime at init 0.44 s), penguin 1163 ms (uptime 0.42 s)
+Boot, best of 7 alternating rounds: stock 1293 ms (uptime at init 0.52 s), penguin 1383 ms (uptime 0.54 s)
 - not published: secret DBX_CRED is not set
 
-Run 50481537293 on eda471bf: success
+Run 50482521256 on 7ad56793: success
