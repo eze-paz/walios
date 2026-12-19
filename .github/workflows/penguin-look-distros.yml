@@ -1,0 +1,39 @@
+# Look packs in the looks of popular distributions (penguin/look/build-distro.sh), for the owner to compare. Each is attached to a pre-release
+# penguin-look-distros-<run>; the last job commits penguin/look/report-distros.md to the branch it ran on.
+name: penguin-look-distros
+on:
+  push:
+    branches: [pg-look]
+    paths: ['penguin/look/build-distro.sh', 'penguin/look/icons.py', 'penguin/look/neutral.svg', '.github/workflows/penguin-look-distros.yml']
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: 'penguin-look-distros-${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { variant: [mint, xubuntu, yaru] } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: mkdir -p out; set -o pipefail; bash penguin/look/build-distro.sh ${{ matrix.variant }} out 2>&1 | grep -v '^skip ' | tee out/build-${{ matrix.variant }}.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'look-${{ matrix.variant }}', path: out/, if-no-files-found: ignore }
+  release:
+    needs: build
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: art, merge-multiple: true }
+      - name: Release and report
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          tag=penguin-look-distros-${{ github.run_number }}; ls -l art
+          ls art/*.tar.gz >/dev/null 2>&1 && gh release create "$tag" art/*.tar.gz --prerelease --target "$GITHUB_SHA" --title "$tag" --notes "Distribution looks for Penguin, run ${{ github.run_id }}: for comparison, not published."
+          { echo "# penguin-look-distros run ${{ github.run_id }} ($(date -u +%F))"; echo; echo "- release: $tag"; for f in art/*.tar.gz; do [ -f "$f" ] && echo "- $(basename "$f"): $(stat -c %s "$f") bytes"; done
+            for l in art/build-*.log; do echo; echo "## $(basename "$l")"; echo '```'; tail -40 "$l"; echo '```'; done; } > penguin/look/report-distros.md
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git add penguin/look/report-distros.md; git commit -m "penguin-look-distros: report of run ${{ github.run_id }}" && git pull --rebase origin ${{ github.ref_name }} && git push origin HEAD:${{ github.ref_name }}
