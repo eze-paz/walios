@@ -1,8 +1,8 @@
 # Penguin's kernel (penguin/kernel-build/): Linux for WebAssembly built the way tombl/distro builds
-# low.land's, once as published and once with penguin.config, then put on Dropbox (walios-pkgs app,
-# /walios-pkgs/penguin-kernel/) with its sha256 in penguin/kernel-build/kernel.json. The run commits
-# report.md (and kernel.json when it published) back to the branch it ran on, so its result can be
-# read without Actions API rights. Pushes made with the job's token start no other workflow.
+# low.land's, once as published and once with penguin.config, booted in Penguin, and kept as a release
+# asset when it is new (Dropbox publishing happens on the walios server, kernel-build/publish.mjs). The run
+# commits report.md back to the branch it ran on, so its result can be read without Actions API rights.
+# Pushes made with the job's token start no other workflow.
 name: penguin-kernel
 on:
   push:
@@ -50,13 +50,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: penguin-kernel, path: "${{ runner.temp }}/k/out/*.tar.gz", if-no-files-found: ignore, retention-days: 14 }
-      - name: Publish to Dropbox
-        env: { DBX_CRED_JSON: '${{ secrets.DBX_CRED }}' }
+      # The Dropbox credential lives only on the walios server: a new kernel is kept as a release asset here, and published to
+      # Dropbox from the server with kernel-build/publish.mjs (see notes/kernel-build.md), which fills kernel.json.
+      - name: Release
+        env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          if [ -z "$DBX_CRED_JSON" ]; then echo "- not published: secret DBX_CRED is not set" >> "$RUNNER_TEMP/k/out/report.md"; exit 0; fi
-          printf '%s' "$DBX_CRED_JSON" > "$RUNNER_TEMP/cred.json"
-          DBX_CRED="$RUNNER_TEMP/cred.json" node penguin/kernel-build/publish.mjs "$RUNNER_TEMP/k/out" | tee -a "$RUNNER_TEMP/k/out/report.md"
-          rm -f "$RUNNER_TEMP/cred.json"
+          o="$RUNNER_TEMP/k/out"; new=$(cd "$o" && sha256sum penguin-kernel-*.tar.gz | cut -c1-64 | sort | tr '\n' ' ')
+          old=$(node -e 'try { const k = require("./penguin/kernel-build/kernel.json"); console.log(Object.values(k).map((e) => e.sha256).sort().join(" ") + " ") } catch { console.log("") }')
+          if [ "$new" = "$old" ]; then echo "- packages: already published (kernel-build/kernel.json)" >> "$o/report.md"; exit 0; fi
+          tag=penguin-kernel-${{ github.run_number }}
+          gh release create "$tag" "$o"/penguin-kernel-*.tar.gz --prerelease --target "$GITHUB_SHA" --title "$tag" --notes "Penguin's kernel packages, run ${{ github.run_id }}: to be published to Dropbox from the server (penguin/notes/kernel-build.md)."
+          echo "- packages: release $tag, not on Dropbox yet" >> "$o/report.md"
       - name: Report back to the branch
         if: always()
         run: |
@@ -65,6 +69,6 @@ jobs:
             if [ "${{ job.status }}" != success ]; then echo; echo '```'; tail -n 120 "$RUNNER_TEMP/build.log" 2>/dev/null | cut -c1-300; echo '```'; fi; } > "$f"
           cat "$f" >> "$GITHUB_STEP_SUMMARY"
           git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
-          git add "$f" penguin/kernel-build/kernel.json 2>/dev/null || git add "$f"
+          git add "$f"
           git commit -qm "penguin-kernel: report of run ${{ github.run_id }}" || exit 0
           for i in 1 2 3; do git pull -q --rebase origin "${GITHUB_REF_NAME}" && git push -q origin "HEAD:${GITHUB_REF_NAME}" && break; sleep 5; done
