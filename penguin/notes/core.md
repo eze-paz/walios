@@ -113,8 +113,8 @@ over `createNetwork({wisp:'sab'})` (net-host.js, x11-session.js, x11-fbuf.js). T
 - Network: one card for the tab; each conversation's `wisp-sab` is `net.addWispSab(sid)`, dropped when it ends. `listening` reads
   `/proc/net/tcp*`; `tcp-open`, `fbuf-open` and X11 autostart (the default `X11_AUTOSTART`; a run message's own `autostart` list is not used yet).
 - `t-core.mjs` now drives walios's real `opfs-worker.js` (a channel and scope per conversation) and `wisp-worker.js` per conversation with
-  the test relay, as sandpie does: 27 of 27 in Chromium, Firefox and WebKit on low.land's kernel; Chromium also on Penguin's kernel
-  (7.1.5-penguin from Dropbox, `kernel-build/t-kernel.sh` 5 of 5). Full check (fork 18, mods 15, stop 12, start 16) passes in all three.
+  the test relay, as sandpie does: 27 of 27 in Chromium, Firefox and WebKit, on low.land's kernel and on Penguin's kernel
+  (7.1.5-penguin from Dropbox, `kernel-build/t-kernel.sh` 5 of 5 and t-fork 18 in all three). Full check (fork 18, mods 15, stop 12, start 16) passes in all three.
 - Not tested through the core: X11 (`tcp-open` to :0, `fbuf-open`), `add-pkg`/`mount-tar`/`apk add`, the disk image (`fsop`), `vm-snapshot` with packages.
 
 ## Numbers (Mac mini, `node -r ./pw-159.cjs t-core.mjs`, not alone on the Mac; range of two rounds: before and after merging `penguin` 2d2df73, both in this worktree's own Mac folder)
