@@ -21,7 +21,7 @@ fonts() { local n=0 f; while read -r f; do cp "$f" "$r/usr/share/fonts/penguin/"
   [ $n -gt 0 ] || { echo "no fonts match $1; there are:" >&2; find "$x/usr/share/fonts" -type f | head -40 >&2; exit 1; }; }
 sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq librsvg2-bin python3-pil fontconfig sassc libglib2.0-dev-bin libxml2-utils >/dev/null
 # vinceliuice's themes and icons (GPL-3.0), installed by their own install.sh into a folder; GTK themes kept by name (regex), all of them listed
-vl() { local repo=$1 dir; dir=$w/src/$repo; shift; git clone -q --depth 1 https://github.com/vinceliuice/$repo "$dir"; ( cd "$dir" && git log -1 --format="$repo %h %cs" >&2; ./install.sh -d "$x/usr/share/$( [[ $repo == *icon* ]] && echo icons || echo themes)" "$@" >"$w/$repo.log" 2>&1 ) || { echo "install failed: $repo" >&2; tail -60 "$w/$repo.log" | sed 's/\x1b\[[0-9;]*m//g' >&2; exit 1; }
+vl() { local repo=$1 dir; dir=$w/src/$repo; shift; mkdir -p "$x/usr/share/themes" "$x/usr/share/icons"; git clone -q --depth 1 https://github.com/vinceliuice/$repo "$dir"; ( cd "$dir" && git log -1 --format="$repo %h %cs" >&2; ./install.sh -d "$x/usr/share/$( [[ $repo == *icon* ]] && echo icons || echo themes)" "$@" >"$w/$repo.log" 2>&1 ) || { echo "install failed: $repo" >&2; tail -60 "$w/$repo.log" | sed 's/\x1b\[[0-9;]*m//g' >&2; exit 1; }
   cp "$dir/COPYING" "$r/usr/share/licenses/penguin-look/$repo.COPYING" 2>/dev/null || cp "$dir/LICENSE" "$r/usr/share/licenses/penguin-look/$repo.LICENSE" 2>/dev/null || true; }
 gtkre() { echo "themes there: $(ls "$x/usr/share/themes" | tr '\n' ' ')" >&2; gtk $(ls "$x/usr/share/themes" | grep -E "^($1)$"); }
 # the wallpaper of the second round: a landscape photo (Unsplash License), cropped to 16:10
