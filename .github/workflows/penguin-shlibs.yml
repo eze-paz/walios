@@ -1,0 +1,44 @@
+# Penguin shared libraries (branch pg-shared-libs, penguin/shlibs/): builds the load-time linking test and the XFCE desktop as
+# wasm shared libraries plus programs linking them, with the farm's toolchain (its cache key: farm.yml's TC_KEY). penguin/shlibs/request
+# says which jobs run. Results are committed back to the branch (penguin/shlibs/out*, report-*.md), so they can be read without
+# Actions API rights; the desktop's packages go to a release, from which kernel-build-style publishing puts them on Dropbox.
+# Pushes made with the job's token start no other workflow.
+name: penguin-shlibs
+on:
+  push:
+    branches: [pg-shared-libs]
+    paths: ['penguin/shlibs/request', '.github/workflows/penguin-shlibs.yml']
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: 'penguin-shlibs-${{ github.ref }}', cancel-in-progress: true }
+env:
+  TC: ${{ github.workspace }}/../wali-tc
+jobs:
+  test:
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - id: want
+        run: |
+          grep -qx test penguin/shlibs/request && echo "go=1" >> "$GITHUB_OUTPUT" || echo "go=" >> "$GITHUB_OUTPUT"
+          echo "tc=$(sed -n 's/^  TC_KEY: *//p' .github/workflows/farm.yml | head -1)" >> "$GITHUB_OUTPUT"
+      - if: steps.want.outputs.go
+        uses: actions/cache/restore@v4
+        id: tc
+        with: { path: '${{ env.TC }}', key: '${{ steps.want.outputs.tc }}' }
+      - if: steps.want.outputs.go && steps.tc.outputs.cache-hit != 'true'
+        run: sudo apt-get install -y -qq libbsd-dev >/dev/null && bash build/compiler/toolchain.sh "$TC"
+      - if: steps.want.outputs.go
+        name: Build the test
+        run: |
+          rm -rf penguin/shlibs/out-test; : > penguin/shlibs/report-test.md
+          bash penguin/shlibs/build-test.sh "$TC" penguin/shlibs/out-test penguin/shlibs/report-test.md || echo "build-test.sh failed: $?" >> penguin/shlibs/report-test.md
+      - if: steps.want.outputs.go
+        name: Commit the result to the branch
+        run: |
+          git config user.name "penguin-shlibs"; git config user.email "actions@users.noreply.github.com"
+          (echo "run ${{ github.run_id }} on $(git rev-parse --short HEAD), $(date -u +%FT%TZ)"; echo; cat penguin/shlibs/report-test.md) > r && mv r penguin/shlibs/report-test.md
+          git add -A penguin/shlibs/out-test penguin/shlibs/report-test.md
+          git commit -qm "shlibs: test build (run ${{ github.run_id }})" && for t in 1 2 3 4 5; do git pull -q --rebase && git push -q && break; sleep 10; done
