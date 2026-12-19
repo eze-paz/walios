@@ -1,8 +1,8 @@
 # Penguin kernel build
 
 - tombl/distro d099b98a8d430f72c4d9a1735dbfc196b66ceafd, tombl/linux "4e884b98f8c63a62a7760ee5a9a4eef2f975d39e", system x86_64-linux
-- stock kernel rebuilt here and identical to the cached build (220 s)
-- penguin kernel built in 200 s
+- stock kernel rebuilt here and identical to the cached build (156 s)
+- penguin kernel built in 143 s
   - CONFIG_LOCALVERSION="-penguin"
   - CONFIG_INOTIFY_USER=y
   - CONFIG_DNOTIFY=y
@@ -33,7 +33,7 @@
 
 ```
 kernel 7.1.5 (not Penguin's build)
-sh: can't kill pid 48: No such process
+sh: can't kill pid 50: No such process
 FAIL inotifywait: got [Couldn't initialize inotify: Function not implemented ] want [CREATE a MOVED_TO b DELETE b ]
 FAIL inotifywait -t: got [Couldn't initialize inotify: Function not implemented] want [MODIFY /tmp/w/../ev]
 ipc: cat: can't open '/proc/sysvipc/sem': No such file or directory
@@ -41,8 +41,8 @@ FAIL semaphores: got [semget: Function not implemented] want [2,0 busy]
 FAIL messages: got [msgget: Function not implemented] want [from child 0]
 FAIL ipcs: got [0] want [1]
 __DONE__
-[pool] outs=0 ins=0 outPages=0 moves=4 peak=1232 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=79 slid=0 given=0 touched=1232
-[5430 ms, script finished]
+[pool] outs=0 ins=0 outPages=0 moves=3 peak=1264 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=94 slid=2 given=0 touched=1264
+[4930 ms, script finished]
 ```
 </details>
 - t-fork.sh: 18 ok, 0 failed
@@ -61,14 +61,14 @@ ok   semaphores
 ok   messages
 ok   ipcs
 __DONE__
-[pool] outs=0 ins=0 outPages=0 moves=6 peak=1521 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=110 slid=0 given=0 touched=1521
-[7362 ms, script finished]
+[pool] outs=0 ins=0 outPages=0 moves=2 peak=1248 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=93 slid=0 given=0 touched=1248
+[6812 ms, script finished]
 ```
 </details>
 - t-fork.sh: 18 ok, 0 failed
 - t-start.sh: 16 ok, 0 failed
 
-Boot, best of 7 alternating rounds: stock 1334 ms (uptime at init 0.62 s), penguin 1387 ms (uptime 0.61 s)
-- packages: release penguin-kernel-11, not on Dropbox yet
+Boot, best of 7 alternating rounds: stock 1199 ms (uptime at init 0.48 s), penguin 1198 ms (uptime 0.45 s)
+- packages: already published (kernel-build/kernel.json)
 
-Run 50484061583 on 4cb83765: success
+Run 50501230186 on 3870ab19: success
