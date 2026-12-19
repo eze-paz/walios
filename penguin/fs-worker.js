@@ -5,10 +5,16 @@ const KINDS = {
   opfs: async (o) => (await import('./fs-opfs.js')).opfsBackend(o),
   packages: async (o) => (await import('./fs-packages.js')).packagesBackend(o),
   remote: async (o) => { const { remoteBackend } = await import('./fs-remote.js'), m = await import(o.module); return remoteBackend(await m.default(o.options || {}), o); },
+  'walios-bridge': async (o) => (await import('./fs-walios-bridge.js')).waliosBridgeBackend(o),
+  'walios-image': async (o) => (await import('./fs-walios-image.js')).waliosImageBackend(o),
+  // one device for all of a tab's conversations, a folder each (fs-walios-multi.js)
+  'walios-bridges': async (o) => { const [{ multiBackend }, { waliosBridgeBackend }] = await Promise.all([import('./fs-walios-multi.js'), import('./fs-walios-bridge.js')]); return multiBackend((so) => waliosBridgeBackend(so), o); },
+  'walios-images': async (o) => { const [{ multiBackend }, { waliosImageBackend }] = await Promise.all([import('./fs-walios-multi.js'), import('./fs-walios-image.js')]); return multiBackend((so) => waliosImageBackend(so), o); },
 };
+// Messages a backend has for the host (walios's 'bridge-dead', 'disk-changed', its notes...): { fs: 'event', m }
 // Messages from the page that are not for the device protocol have `fs` in them: { fs: 'changed', path }, { fs: 'stats', id }
 addEventListener('message', async function first(e) {
-  removeEventListener('message', first); const o = e.data;
+  removeEventListener('message', first); const o = e.data; o.emit = (m) => postMessage({ fs: 'event', m });
   try {
     if (o.before) await import(o.before);   // for tests
     let dev; const times = new Map();
