@@ -125,7 +125,7 @@ export async function startMachine(o = {}) {
   const procs = async (pid) => (await ask('Q', u32(pid))).split('\n').filter(Boolean).map((l) => { const [p, st, t, rss, ...c] = l.split(' '); return { pid: +p, state: st, ticks: +t, rss: +rss, comm: c.join(' ') }; });
   const signalAll = (pid, sig, withPid = false) => ask('A', u32(sig, pid, withPid ? 1 : 0));
 
-  const M = { bootMs, plugs, spawn, ctl, procs, signalAll, log, sessions: new Map(), hostCfg: null, get dead() { return dead; }, cpus,
+  const M = { bootMs, plugs, pool, spawn, ctl, procs, signalAll, log, sessions: new Map(), hostCfg: null, get dead() { return dead; }, cpus,
     stop: () => { machine.close?.(); sw?.terminate(); },
     // pages of the shared memory in use (4 KB each)
     memory: () => { if (!pool) return null; const c = new Int32Array(pool.ctl); return Object.fromEntries(Object.entries(P.STATS).map(([k, i]) => [k, c[i]])); },

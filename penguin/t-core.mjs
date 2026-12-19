@@ -7,7 +7,10 @@ import './queue.mjs';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { createRequire } from 'node:module'; import { WALIOS } from './walios-dir.mjs';
 const TMO = +(process.env.TMO || 100) * 1000, WAL = path.resolve(WALIOS), HERE = path.resolve('.');
 setTimeout(() => { console.log('[stuck: stopped a minute after the time limit]'); process.exit(2); }, TMO + 60000).unref();
-await import('./kernel/build.mjs');   // kernel/dist/init.cpio (programs converted for the shared memory)
+await import('./kernel/build.mjs');
+// walios's own file worker and network worker serve the conversations (as sandpie starts them); the network's relay and test servers run here
+const { startServers } = await import('./net-testservers.mjs'), { startRelay } = await import('./net-relay.mjs');
+const SRV = await startServers(), RELAY = await startRelay({ ...SRV, streams: 32 });   // kernel/dist/init.cpio (programs converted for the shared memory)
 
 // the package index with this folder's bin/ as the first mirror: no download for what is here
 const idx = JSON.parse(fs.readFileSync(WAL + '/package-index.json', 'utf8'));
@@ -23,11 +26,14 @@ const ONLY = new RegExp(${JSON.stringify(process.env.ONLY || '.')});
 const log = (s) => postMessage({ t: 'log', s }); let fails = 0, oks = 0;
 const ok = (c, what, extra) => { if (c) oks++; else fails++; log((c ? 'ok   ' : 'FAIL ') + what + (extra !== undefined ? '   ' + JSON.stringify(extra).slice(0, 400) : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => performance.now();
-function ensure() {   // what a host does for a conversation's kernel
+const OW = new Worker(BASE + 'opfs-worker.js'); OW.postMessage(CFG); let owN = 0;   // walios's file worker, one channel per conversation
+function ensure() {   // what a host does for a conversation's kernel (sandpie-worker.js _waliosEnsure)
   const w = new Worker(BASE + 'wali-worker.js?v=' + (WB.WORKER_V || 'x')); w.postMessage(CFG);
-  try { w.postMessage({ t: 'opfs-sab', sab: new SharedArrayBuffer(32 + (1 << 20)), scope: '' }); } catch (_) {}
-  try { w.postMessage({ t: 'wisp-sab', sab: new SharedArrayBuffer(32 + 65536 + 4104) }); } catch (_) {}
-  return { w };
+  const ch = owN++, scope = 'conv' + ch, sab = new SharedArrayBuffer(32 + (1 << 20));
+  OW.postMessage(ch ? { t: 'sab', ch, sab, scope } : { t: 'sab', sab, scope }); w.postMessage({ t: 'opfs-sab', sab, scope });
+  const ww = new Worker(BASE + 'wisp-worker.js'), wsab = new SharedArrayBuffer(32 + 65536 + 4104); ww.postMessage({ t: 'sab', sab: wsab, url: ${JSON.stringify(RELAY.url)} }); w.postMessage({ t: 'wisp-sab', sab: wsab });
+  const t = w.terminate.bind(w); w.terminate = () => { t(); ww.terminate(); };
+  return { w, scope };
 }
 const want = (k, t) => new Promise((r) => { const f = (ev) => { if (ev.data && ev.data.t === t) { k.w.removeEventListener('message', f); r(ev.data); } }; k.w.addEventListener('message', f); });
 async function run(k, script, o = {}) {
@@ -63,6 +69,14 @@ async function main() {
   r = await run(A, 'echo $HOME $LC_ALL; pwd'); ok(r.out === '/root C.UTF-8\n/root\n', 'env and cwd from the run message', r.out);
   r = await run(A, 'pwd', { cwd: '/tmp' }); ok(r.out === '/tmp\n', 'cwd /tmp', r.out);
   r = await run(A, 'ls /files/ >/dev/null && readlink /files && test -f /etc/ssl/certs/ca-certificates.crt -o -f /etc/ssl/cert.pem -o -n "$SSL_CERT_FILE" && echo seeded', {}); ok(/\/root/.test(r.out) && /seeded/.test(r.out), 'run links and blobs are in place', r.out + r.err);
+  // walios's parts through the core: files (opfs-worker.js), network (wisp-worker.js), host calls
+  r = await run(A, 'grep -E " /root " /proc/mounts | cut -d" " -f3 | head -1; echo bridged > /root/bridged; cat /root/bridged');
+  ok(/virtiofs|fuse/.test(r.out) && /bridged\n$/.test(r.out), 'files: /root is walios\'s file worker', r.out + r.err);
+  r = await run(A, 'wget -T 20 -qO- "http://192.0.2.10/?n=5"');
+  ok(r.code === 0 && r.out === 'hello /?n=5\n', 'network: through walios\'s network worker', { code: r.code, out: r.out, err: r.err.slice(-300) });
+  { const hc = []; const f = (ev) => { if (ev.data && ev.data.t === 'hostcall') { hc.push(ev.data); A.w.postMessage({ t: 'hostcall-reply', id: ev.data.id, reply: { ok_call: true, value: 42 } }); } }; A.w.addEventListener('message', f);
+    r = await run(A, 'exec 3<>/dev/hostcall; echo \'{"t":"call","id":"h1","op":"ping","plain":1,"args":{}}\' >&3; for i in 1 2 3 4 5; do read -r l <&3 && { echo "$l"; break; }; done');
+    A.w.removeEventListener('message', f); ok(hc.length === 1 && /42/.test(r.out), 'host call: /dev/hostcall to the host and back', { calls: hc.length, out: r.out, err: r.err.slice(-300) }); }
   await memory('1 conversation', A);
   // 2. a second conversation on the same Linux: its own /root and /tmp
   const B = ensure(); r = await run(B, 'true'); log('[time] first command of a new conversation (Linux already up) ' + Math.round(r.total) + ' ms (boot ' + Math.round(r.bootMs) + ')');
@@ -150,4 +164,4 @@ try { await pg.goto(O + '/'); const end = Date.now() + TMO;
   while (Date.now() < end) { const o = await pg.evaluate(() => window.__out); if (o.length > last.length) { process.stdout.write(o.slice(last.length)); last = o; } if (await pg.evaluate(() => window.__done)) break; await new Promise((r) => setTimeout(r, 300)); }
   if (!(await pg.evaluate(() => window.__done))) console.log('FAIL: not done in ' + TMO / 1000 + ' s');
 } catch (e) { console.log('FAIL ' + e.message.split('\n')[0]); }
-console.log('[' + (process.env.BROWSER || 'chromium') + ', ' + Math.round((Date.now() - t0) / 1000) + ' s]'); await b.close(); srv.close(); process.exit(0);
+console.log('[' + (process.env.BROWSER || 'chromium') + ', ' + Math.round((Date.now() - t0) / 1000) + ' s]'); await b.close(); srv.close(); SRV.close(); RELAY.close?.(); process.exit(0);

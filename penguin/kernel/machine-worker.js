@@ -4,12 +4,13 @@
 // {t:'ctl', id, argv, stdin} -> {t:'ctl', id, code, out, err}: a command in Linux's base namespace (tests, diagnosis).
 // Out: {t:'machine-up', ms}, {t:'machine-dead', why}.
 import { startMachine } from './machine.js';
+import { wiredPlugs } from './walios-plugs.js';
 let mach = null, booting = null;
 const convs = new Map();   // sid -> { s, port, ended }
 const log = (s) => { if (self.PENGUIN_DEBUG) console.log(s); };
 function get() {
   if (mach && !mach.dead) return Promise.resolve(mach);
-  return (booting ??= startMachine({ post: (m) => self.postMessage(m), log }).then((m) => {
+  return (booting ??= wiredPlugs().then((plugs) => startMachine({ post: (m) => self.postMessage(m), log, plugs })).then((m) => {
     mach = m; booting = null; self.postMessage({ t: 'machine-up', ms: m.bootMs });
     m.onDead = (e) => { self.postMessage({ t: 'machine-dead', why: String((e && e.message) || e) }); for (const [sid, c] of convs) if (c.s && c.s.mach === m) { try { c.port.postMessage({ t: '__error', message: 'the Linux machine stopped' }); } catch (_) {} } };
     return m;
