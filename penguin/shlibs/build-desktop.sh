@@ -61,6 +61,13 @@ mkso() {  # mkso <name> <archive>...: lib<name>.so from whole archives (their __
 say "libraries [$(el)]:"
 # the packages the programs link (deps.json of PKGS, as build-one.sh links them, and their deps in turn: freetype needs zlib) and PKGS themselves (libxfconf, libexo, ...)
 node -e 'const j=require(process.argv[1]),s=new Set(),add=(p)=>{if(s.has(p))return;s.add(p);for(const d of j[p]||[])add(d);};process.argv[2].split(" ").forEach(add);console.log([...s].join("\n"))' "$W/aports/deps.json" "$PKGS" > "$W/libpkgs.txt"
+# and the packages whose archives the chosen archives record in __wali_needed (-lz in libfreetype.a: zlib is in no deps.json list)
+for round in 1 2 3 4 5; do
+  for p in $(cat "$W/libpkgs.txt"); do [ -f "$W/overlay-idx/$p.list" ] && for a in $(cat "$W/overlay-idx/$p.list"); do "$WALI_LLVM/llvm-ar" p "$W/overlay/$a" __wali_needed 2>/dev/null; echo; done; done |
+    tr ' ' '\n' | sed -n 's|^-l\(.*\)$|/lib\1.a|p; s|^.*\(/lib[^/]*\.a\)$|\1|p' | sort -u > "$W/needed-ars.txt"
+  grep -lF -f "$W/needed-ars.txt" "$W/overlay-idx"/*.list 2>/dev/null | xargs -r -n1 basename | sed 's/\.list$//' | cat "$W/libpkgs.txt" - | awk '!s[$0]++' > "$W/libpkgs.new"
+  cmp -s "$W/libpkgs.new" "$W/libpkgs.txt" && break; mv "$W/libpkgs.new" "$W/libpkgs.txt"
+done
 say "library packages: $(wc -l < "$W/libpkgs.txt"); libz.a in: $(grep -l "/libz\.a$" "$W/overlay-idx"/*.list 2>/dev/null | xargs -r -n1 basename | tr '\n' ' ')"
 for p in $(cat "$W/libpkgs.txt"); do
   [ -f "$W/overlay-idx/$p.list" ] || continue
