@@ -10,6 +10,9 @@
 const PAGE = 65536, LOCK = 0, REQ = 2, OP = 3, RID = 4, RBASE = 5, RSIZE = 6, TOTAL = 7, GEN = 15, TOKEN = 18, NOW = 19, HIGH = 20, QUIET = 21, BELL = 22, WAITERS = 23, B0 = 64, STRIDE = 16, MAXB = 1000;
 // per block. KEPT: pages of it stored by the swap worker (it may have grown while out). SEQ: counts releases. IN: when it came in (ms). WAIT: since when it waits for room (0: it does not)
 const USED = 0, STATE = 1, BASE = 2, SIZE = 3, LAST = 4, REFS = 5, GATE = 6, KEPT = 7, SEQ = 8, IN = 9, WAIT = 10;
+// FB, FBLEN: where in the block a display's framebuffer lies (Xvfb's -fbdir mmap; the adapter marks it), for the page to read in place
+// (x11-fbuf.js). A marked block is never moved or sent out for others, so the address the page was given stays right.
+export const FB = 11, FBLEN = 12;
 const BUSY = -1, OUT = -2;                         // STATE: n >= 0 = in memory with n holders
 const STAY = 100;                                  // ms a running program keeps its place at least
 // The shared memory grows by at least this many pages, so that grows are rare. Only WebKit's Windows build needs it (40 ms per grow); on the Mac a grow takes under 1 ms (penguin-webkit).
@@ -65,7 +68,7 @@ export class Pool {
     this.claim(to, n, 0, n); new Uint8Array(this.bytes((Math.max(from, to) + n) * PAGE)).copyWithin(to * PAGE, from * PAGE, (from + n) * PAGE); this.header(to, n); c[o + BASE] = to; c[STATS.slid]++; Atomics.store(c, o + STATE, 0); Atomics.notify(c, o + STATE); return true; }
   // Finds room for n pages with a header and a spare page, or for `fixed`: exactly there. Returns the first page, -1 when nothing fits now.
   // can(id): whether a block may make way. Cheapest first: a free place, waiting blocks moved together, waiting blocks moved out.
-  place(n, seen, { self = -1, fixed = 0, can = (id) => this.idle(id, seen), slide = true } = {}) { const c = this.c, need = n + 2;
+  place(n, seen, { self = -1, fixed = 0, can = (id) => this.idle(id, seen), slide = true } = {}) { const c = this.c, need = n + 2, may = can; can = (id) => !c[this.f(id, FB)] && may(id);
     for (;;) { const total = c[TOTAL]; if (need > total) return -1;
       const R = this.resident().filter((r) => !fixed || r[2] !== self), N = R.length, start = (i) => (i ? R[i - 1][1] : 0), stop = (i) => (i < N ? R[i][0] : total), top = c[STATS.peak]; let hit = 0;
       if (fixed) { const near = R.filter((r) => r[1] > fixed - 1 && r[0] < fixed + n + 1); if (fixed + n + 1 > total || !near.every((r) => can(r[2])) || !near.every((r) => this.evict(r[2]))) return -1; hit = fixed; }
@@ -138,7 +141,7 @@ export class Pool {
   oldest(id) { const c = this.c, w = c[this.f(id, WAIT)]; for (let i = 0; i < c[HIGH]; i++) { const o = this.f(i, 0); if (i !== id && c[o + USED] && c[o + WAIT] && (c[o + WAIT] - w < 0 || (c[o + WAIT] === w && i < id))) return false; } return true; }
   // Running programs make way, those that had their turn. Only one waiting program at a time does this (TOKEN).
   squeeze(n, settle) { const c = this.c, ids = []; const t = ms();
-    const turn = (id) => { const o = this.f(id, 0), s = Atomics.load(c, o + STATE); return s >= 0 && t - c[o + IN] >= STAY && (!Atomics.load(c, o + GATE) || ids.includes(id)); };
+    const turn = (id) => { const o = this.f(id, 0), s = Atomics.load(c, o + STATE); return s >= 0 && !c[o + FB] && t - c[o + IN] >= STAY && (!Atomics.load(c, o + GATE) || ids.includes(id)); };
     if (!this.locked(() => { const w = this.window(n, turn); if (!w) return false; for (const id of w) if (this.close(id)) ids.push(id); if (ids.length === w.length) return true; ids.splice(0).forEach((id) => this.open(id)); return false; })) return false;
     try { if (!this.want(ids, performance.now() + 2000)) return false;
       return this.locked(() => { const b = this.place(n, null, { can: (id) => Atomics.load(c, this.f(id, STATE)) === 0, slide: true }); return b > 0 && settle(b); }); }
@@ -163,7 +166,7 @@ export class Pool {
   // Waiting blocks in the way of block `self` growing in place to n pages go elsewhere, if that is less to copy than the growing block.
   // 1: done, 0: no, -1: not now, one of them runs at this moment.
   aside(self, n) { const c = this.c, b = c[this.f(self, BASE)], from = b - 1, to = b + n + 1; if (to > c[TOTAL]) return 0; const R = this.resident(), near = R.filter((r) => r[2] !== self && r[1] > from && r[0] < to);
-    if (near.reduce((s, r) => s + r[1] - r[0], 0) > c[this.f(self, SIZE)]) return 0; if (!near.every((r) => Atomics.load(c, this.f(r[2], STATE)) === 0)) return -1;
+    if (near.reduce((s, r) => s + r[1] - r[0], 0) > c[this.f(self, SIZE)] || near.some((r) => c[this.f(r[2], FB)])) return 0; if (!near.every((r) => Atomics.load(c, this.f(r[2], STATE)) === 0)) return -1;
     for (const r of near) { const need = r[1] - r[0], at = [...this.resident().filter((x) => x[2] !== r[2]), [from, to]].sort((x, y) => x[0] - y[0]); let p = 0; for (const x of [...at, [c[TOTAL]]]) { if (x[0] - p >= need) break; if (x[1] > p) p = x[1]; }
       if (p + need > c[TOTAL] || !this.reach(p + need) || !this.slide(r[2], p + 1)) return 0; } return 1; }
   // 1: done, 0: not now, -1: cannot. With the lock; nobody else uses the block. last: rather move it out than wait longer (stay: but not while this worker holds another block).
@@ -175,6 +178,8 @@ export class Pool {
     h = this.place(n, seen, { self: id, fixed: b }); if (h > 0) return wide();
     if (!last) return 0; if (stay || n + 2 > c[TOTAL] || !this.sendOut(id, b, old)) return -1; c[o + SIZE] = n; return 1; }
 
+  // The display's framebuffer, if a block in memory has one: { base, len } in bytes of the shared memory, or null.
+  display() { const c = this.c; for (let i = 0; i < c[HIGH]; i++) { const o = this.f(i, 0); if (c[o + USED] && c[o + FB] && c[o + BASE] > 0 && Atomics.load(c, o + STATE) !== OUT) return { base: c[o + BASE] * PAGE + c[o + FB], len: c[o + FBLEN], id: i }; } return null; }
   ref(id) { Atomics.add(this.c, this.f(id, REFS), 1); }
   drop(id) { const c = this.c, o = this.f(id, 0); if (Atomics.sub(c, o + REFS, 1) !== 1) return; this.locked(() => { if (c[o + KEPT]) this.ask(3, id, 0, 0); c[o + KEPT] = c[o + BASE] = 0; c[STATS.blocks]--; Atomics.store(c, o + USED, 0); while (c[HIGH] > 0 && !c[this.f(c[HIGH] - 1, USED)]) c[HIGH]--; }); this.stir(); }
 }

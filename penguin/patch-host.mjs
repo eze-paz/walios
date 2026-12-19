@@ -4,7 +4,7 @@ import fs from 'node:fs'; import { WALIOS } from './walios-dir.mjs';
 const src = 'vendor/low/static/' + fs.readdirSync('vendor/low/static')[0];
 fs.rmSync('host', { recursive: true, force: true }); fs.cpSync(src, 'host', { recursive: true });
 fs.writeFileSync('host/package.json', '{"type":"module"}'); fs.copyFileSync('wali-adapter.js', 'host/dist/wali-adapter.js'); fs.copyFileSync('wasi.js', 'host/dist/wasi.js');
-for (const f of fs.readdirSync('.')) if (/^net-.*\.js$/.test(f)) fs.copyFileSync(f, 'host/dist/' + f);
+for (const f of fs.readdirSync('.')) if (/^(net|x11)-.*\.js$/.test(f)) fs.copyFileSync(f, 'host/dist/' + f);
 for (const f of fs.readdirSync('host', { recursive: true })) if (/\.js$/.test(f)) { const p = 'host/' + f, s = fs.readFileSync(p, 'utf8'); if (s.includes('"@lowland/bytes"')) fs.writeFileSync(p, s.replaceAll('"@lowland/bytes"', JSON.stringify(f.split(/[\\/]/).slice(1).map(() => '..').join('/') + '/bytes/index.js'))); }
 let s = fs.readFileSync('host/dist/worker.js', 'utf8');
 const sub = (a, b) => { if (s.split(a).length !== 2) throw new Error('anchor (' + (s.split(a).length - 1) + '): ' + a); s = s.replace(a, () => b); };

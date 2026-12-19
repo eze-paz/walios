@@ -5,26 +5,60 @@
 //   const r = await net.fetch(8000, '/index.html');
 // Linux sees an ordinary network card, eth0, with the addresses QEMU's user network has: itself 10.0.2.15, gateway 10.0.2.2, names 10.0.2.3.
 // Linux sets the card up itself while starting (ip=), keeps the name server in /proc/net/pnp, and takes page connections to 127.0.0.1.
+// Through walios's own network worker (kernel/wisp-worker.js, unchanged) instead of a WebSocket of Penguin's: { wisp: 'sab', wispSab: <its buffer> },
+// or the buffer later with net.setWispSab(sab) (connections wait for it up to 10 s). Names then go to 1.1.1.1, which that worker answers, as on walios.
+// For tests, { wisp: 'sab', wispWorker: <url of wisp-worker.js>, relay } starts that worker here.
 import { workerDevice } from './virtio/remote.js';
 const node = globalThis.process?.getBuiltinModule;
 const DEFAULTS = { ip: '10.0.2.15', gateway: '10.0.2.2', dns: '10.0.2.3', mask: '255.255.255.0', hostname: 'penguin', mac: [0x52, 0x54, 0, 0x12, 0x34, 0x56], routerMac: [0x52, 0x55, 10, 0, 2, 2] };
 
 export async function createNetwork(options) {
-  const cfg = { ...DEFAULTS, ...options }, W = node ? process.getBuiltinModule('node:worker_threads').Worker : Worker, w = new W(new URL('./net-worker.js', import.meta.url), { type: 'module' });
+  const cfg = { ...DEFAULTS, ...options }; if (cfg.wispWorker && !cfg.wispSab) cfg.wispSab = await startWispWorker(cfg.wispWorker, cfg.relay); delete cfg.wispWorker;
+  const W = node ? process.getBuiltinModule('node:worker_threads').Worker : Worker, w = new W(new URL('./net-worker.js', import.meta.url), { type: 'module' });
   const dev = new MessageChannel(), asked = new Map(), gone = new Set(); let n = 0, over = false;
-  const got = (m) => { if (m.t === 'stats') { asked.get(m.id)?.(m.stats); asked.delete(m.id); } };
+  let auto = [];   // servers started on their first client, walios's format: [{ ports, paths, need, argv, env, wait }]
+  const got = (m) => { if (m.t === 'stats') { asked.get(m.id)?.(m.stats); asked.delete(m.id); } else if (m.t === 'tcp-closed') (net.onTcpClosed || options.onTcpClosed)?.(m.dport);
+    else if (m.t === 'kick') { const A = auto.find((a) => (a.ports || []).includes(m.dport)); if (A) (net.onAutostart || options.onAutostart)?.(A, m.dport); } };
   if (node) w.on('message', got); else w.onmessage = (e) => got(e.data);
   w.postMessage({ t: 'start', cfg, port: dev.port2 }, [dev.port2]);
   const failed = new Promise((_, no) => { if (node) w.on('error', no); else w.onerror = (e) => no(new Error('network worker: ' + (e.message || 'failed to load'))); }); failed.catch((e) => console.error('[network] ' + (e.stack || e)));
   const device = await Promise.race([workerDevice(dev.port1), failed]); device.closed.catch(() => {}).then(() => { over = true; dev.port1.close(); w.terminate(); for (const f of [...gone]) f(); for (const f of asked.values()) f(null); asked.clear(); });
   const net = {
     device, args: [`ip=${cfg.ip}::${cfg.gateway}:${cfg.mask}:${cfg.hostname}:eth0:off:${cfg.dns}`, 'sysctl.net.ipv4.conf.all.route_localnet=1'],
-    files: [{ path: 'etc/resolv.conf', link: '/proc/net/pnp' }, { path: 'etc/hosts', data: '127.0.0.1\tlocalhost\n' }],
+    files: [cfg.wisp === 'sab' ? { path: 'etc/resolv.conf', data: 'nameserver 1.1.1.1\n' } : { path: 'etc/resolv.conf', link: '/proc/net/pnp' }, { path: 'etc/hosts', data: '127.0.0.1\tlocalhost\n' }],
+    setWispSab(sab) { w.postMessage({ t: 'wisp-sab', sab, sid: '' }); },
+    // One buffer per conversation (sid): the network uses one of them; dropping it (its worker ends) resets that buffer's connections and goes on
+    // with another. With none left, connections fail at once as unreachable (ENETUNREACH) until one is added. The buffer of createNetwork's
+    // wispSab, and setWispSab's, has the sid ''.
+    addWispSab(sid, sab) { w.postMessage({ t: 'wisp-sab', sab, sid: String(sid) }); },
+    dropWispSab(sid) { w.postMessage({ t: 'wisp-drop', sid: String(sid) }); },
+    // walios's 'tcp-open': mp becomes a connection to 127.0.0.1:dport (then 10.0.2.15) inside Linux, with walios's messages on it ({t:'data', b} ...).
+    // A port of an autostart entry is not refused at once: onAutostart(entry, dport) is called, the page hears {t:'starting'}, and it is tried again.
+    tcpOpen(dport, mp) { if (over) { try { mp.postMessage({ t: 'refused', why: 'the machine has stopped' }); mp.close(); } catch {} return; }
+      const A = auto.find((a) => (a.ports || []).includes(dport | 0)); w.postMessage({ t: 'tcp-open', dport: dport | 0, mp, auto: A ? { wait: A.wait || 30000 } : null }, [mp]); },
+    setAutostart(list) { auto = Array.isArray(list) ? list : []; },
     stats: () => new Promise((r) => { if (over) return r(null); asked.set(++n, r); w.postMessage({ t: 'stats', id: n }); }),
     connect(port, { ip } = {}) { if (over) return Promise.reject(new Error('the machine has stopped')); const c = new MessageChannel(); w.postMessage({ t: 'dial', to: port, ips: ip ? [ip] : ['127.0.0.1', cfg.ip], port: c.port2 }, [c.port2]); return connection(c.port1, port, gone); },
     fetch: (port, path = '/', init = {}) => httpFetch(net, port, path, init),
   };
   return net;
+}
+
+// walios's network worker as walios's page starts it: its buffer is 32 bytes of control, 64 KB of data and the readiness table (8 + 512 * 8).
+export async function startWispWorker(url, relay) {
+  const sab = new SharedArrayBuffer(32 + 65536 + 8 + 512 * 8), w = new Worker(url);
+  await new Promise((ok, no) => { w.onmessage = (e) => { if (e.data?.ready) ok(); }; w.onerror = (e) => no(new Error('wisp worker: ' + (e.message || 'failed to load'))); w.postMessage({ t: 'sab', sab, url: relay }); });
+  return sab;
+}
+
+// walios's 'listening' answer from Linux's own tables: the text of /proc/net/tcp (and tcp6) -> the ports something listens on,
+// on 127.0.0.1, 10.0.2.15 or any address (the page reaches those). Linux keeps no such list where JavaScript could read it, so the caller reads the file.
+export function listeningPorts(...texts) {
+  const ports = new Set();
+  for (const t of texts) for (const l of String(t || '').split('\n').slice(1)) { const f = l.trim().split(/\s+/); if (f.length < 4 || f[3] !== '0A') continue;
+    const [a, p] = f[1].split(':'), port = parseInt(p, 16), ip = a.length === 8 ? a : a.slice(-8);
+    if (['00000000', '0100007F', '0F02000A'].includes(ip.toUpperCase()) || /^0+$/.test(a)) ports.add(port); }
+  return [...ports].sort((x, y) => x - y);
 }
 
 const WINDOW = 1 << 20;        // bytes written by the page that Linux has not taken yet
