@@ -11,7 +11,7 @@ const isData = (d) => { let p = 8; const u = () => { let r = 0, s = 0, b; do { b
   while (p < d.length) { const id = d[p++], n = u(), e = p + n; if (id === 0 && d[p] === 7 && String.fromCharCode(...d.subarray(p + 1, p + 8)) === 'linking') return true;
     if (id === 2) for (let i = u(); i > 0; i--) { skip(); skip(); const k = d[p++]; if (k === 0) u(); else if (k === 1) { p++; limits(); } else if (k === 2) { if (!(limits() & 2)) return true; } else if (k === 3) p += 2; else { p++; u(); } } p = e; } return false; };
 export function convert(d) { if (!process.env.BLOCKS || !isWasm(d) || isData(d)) return d;
-  const f = new URL('bin/blk/' + crypto.createHash('sha1').update(d).update(toBlock.toString()).digest('hex'), root);
+  const f = new URL('bin/blk/' + crypto.createHash('sha1').update(d).update(toBlock.toString()).update(JSON.stringify(OPT)).digest('hex'), root);
   if (!fs.existsSync(f)) { fs.mkdirSync(new URL('.', f), { recursive: true }); fs.writeFileSync(f, toBlock(toPassive(d), OPT)); } return fs.readFileSync(f); }
 // a package's tar: with links and modes, which tar.mjs leaves out (hard links become copies)
 export function untarAll(file, prefix = '') { const b = zlib.gunzipSync(fs.readFileSync(file)), out = []; let o = 0, long = null, llong = null; const by = new Map();

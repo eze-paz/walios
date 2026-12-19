@@ -23,7 +23,7 @@ export const ctlBytes = (B0 + STRIDE * MAXB) * 4 + 65536;
 // limit: tests use it to make the browser's memory end before `pages`
 export function createPool(pages, limit = 65536) {
   const memory = new WebAssembly.Memory({ initial: 1, maximum: limit, shared: true }), ctl = new SharedArrayBuffer(ctlBytes);
-  new Int32Array(ctl)[TOTAL] = pages; return { memory, ctl };
+  new Int32Array(ctl)[TOTAL] = Math.min(pages, 65535); return { memory, ctl };   // never all 4 GB: to-block.js's 'pick' sends a bad address to the last byte, which must not exist
 }
 // (address, length) -> the pages read as zero and cost no real memory any more; null in a browser without memory.discard
 export function freer(memory) { const b = Uint8Array.from([0, 97, 115, 109, 1, 0, 0, 0, 1, 6, 1, 96, 2, 127, 127, 0, 2, 11, 1, 1, 101, 1, 109, 2, 3, 1, 128, 128, 4, 3, 2, 1, 0, 7, 5, 1, 1, 100, 0, 0, 10, 11, 1, 9, 0, 32, 0, 32, 1, 252, 18, 0, 11]);
