@@ -17,10 +17,11 @@ gtk() { for t; do [ -d "$x/usr/share/themes/$t" ] || { echo "no theme $t; there 
   for s in gtk-3.0 xfwm4; do [ -d "$x/usr/share/themes/$t/$s" ] && cp -a "$x/usr/share/themes/$t/$s" "$r/usr/share/themes/$t/"; done; done; }
 icons() { for t; do [ -d "$x/usr/share/icons/$t" ] || { echo "no icons $t; there are: $(ls "$x/usr/share/icons" | tr '\n' ' ')" >&2; exit 1; }
   python3 "$here/icons.py" "$x/usr/share/icons/$t" "$r/usr/share/icons/$t" "$APPS"; done; }
-fonts() { find "$x/usr/share/fonts" -type f \( -name '*.ttf' -o -name '*.otf' \) | grep -E "$1" | while read -r f; do cp "$f" "$r/usr/share/fonts/penguin/"; done; }
+fonts() { local n=0 f; while read -r f; do cp "$f" "$r/usr/share/fonts/penguin/"; n=$((n+1)); done < <(find "$x/usr/share/fonts" -type f \( -name '*.ttf' -o -name '*.otf' \) | grep -E "$1" || true)
+  [ $n -gt 0 ] || { echo "no fonts match $1; there are:" >&2; find "$x/usr/share/fonts" -type f | head -40 >&2; exit 1; }; }
 sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq librsvg2-bin python3-pil fontconfig sassc libglib2.0-dev-bin libxml2-utils >/dev/null
 # vinceliuice's themes and icons (GPL-3.0), installed by their own install.sh into a folder; GTK themes kept by name (regex), all of them listed
-vl() { local repo=$1 dir; dir=$w/src/$repo; shift; git clone -q --depth 1 https://github.com/vinceliuice/$repo "$dir"; ( cd "$dir" && git log -1 --format="$repo %h %cs" >&2; ./install.sh -d "$x/usr/share/$( [[ $repo == *icon* ]] && echo icons || echo themes)" "$@" >/dev/null 2>&1 ) || { echo "install failed: $repo" >&2; exit 1; }
+vl() { local repo=$1 dir; dir=$w/src/$repo; shift; git clone -q --depth 1 https://github.com/vinceliuice/$repo "$dir"; ( cd "$dir" && git log -1 --format="$repo %h %cs" >&2; ./install.sh -d "$x/usr/share/$( [[ $repo == *icon* ]] && echo icons || echo themes)" "$@" >"$w/$repo.log" 2>&1 ) || { echo "install failed: $repo" >&2; tail -60 "$w/$repo.log" | sed 's/\x1b\[[0-9;]*m//g' >&2; exit 1; }
   cp "$dir/COPYING" "$r/usr/share/licenses/penguin-look/$repo.COPYING" 2>/dev/null || cp "$dir/LICENSE" "$r/usr/share/licenses/penguin-look/$repo.LICENSE" 2>/dev/null || true; }
 gtkre() { echo "themes there: $(ls "$x/usr/share/themes" | tr '\n' ' ')" >&2; gtk $(ls "$x/usr/share/themes" | grep -E "^($1)$"); }
 # the wallpaper of the second round: a landscape photo (Unsplash License), cropped to 16:10
@@ -38,9 +39,9 @@ case $v in
   xubuntu) get greybird-gtk-theme; get elementary-xfce-icon-theme; get fonts-noto-core; gtk Greybird; icons elementary-xfce elementary-xfce-dark
            fonts '/NotoSans-(Regular|Bold|Italic|Medium)\.ttf$' ;;
   yaru)    get yaru-theme-gtk; get yaru-theme-icon; get fonts-ubuntu; gtk Yaru; icons Yaru; fonts '/Ubuntu[^/]*$' ;;
-  whitesur) vl WhiteSur-gtk-theme -c light -c dark; vl WhiteSur-icon-theme; get fonts-inter; gtkre 'WhiteSur-(Light|Dark)'; icons WhiteSur WhiteSur-light WhiteSur-dark; fonts '/Inter[^/]*\.(ttf|otf)$' ;;
-  orchis)  vl Orchis-theme -c light -c dark; vl Tela-icon-theme; get fonts-roboto-unhinted; gtkre 'Orchis(-Light|-Dark)?'; icons Tela Tela-dark; fonts '/Roboto-(Regular|Medium|Bold|Italic)\.ttf$' ;;
-  fluent)  vl Fluent-gtk-theme -c light -c dark; vl Fluent-icon-theme; get fonts-noto-core; gtkre 'Fluent(-Light|-Dark)?'; icons Fluent Fluent-light Fluent-dark; fonts '/NotoSans-(Regular|Bold|Italic|Medium|SemiBold)\.ttf$' ;;
+  whitesur) vl WhiteSur-gtk-theme -c light -c dark; vl WhiteSur-icon-theme; get fonts-inter; gtkre 'WhiteSur-(Light|Dark)'; icons WhiteSur; fonts '/Inter[^/]*\.(ttf|otf)$' ;;
+  orchis)  vl Orchis-theme -c light -c dark; vl Tela-icon-theme; get fonts-roboto-unhinted; gtkre 'Orchis(-Light|-Dark)?'; icons Tela-dark; fonts '/Roboto-(Regular|Medium|Bold|Italic)\.ttf$' ;;
+  fluent)  vl Fluent-gtk-theme -c light -c dark; vl Fluent-icon-theme; get fonts-noto-core; gtkre 'Fluent(-Light|-Dark)?'; icons Fluent; fonts '/NotoSans-(Regular|Bold|Italic|Medium|SemiBold)\.ttf$' ;;
   *) echo "variant: mint, xubuntu, yaru, whitesur, orchis or fluent" >&2; exit 2 ;;
 esac
 find "$r/usr/share/icons" -xtype l -delete

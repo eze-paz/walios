@@ -23,7 +23,17 @@ export const VARIANTS = {
       ['separator', { expand: 'bool:true', style: 'uint:0' }], ['systray', {}]] },
     { position: 'p=7;x=0;y=0', length: 1, adjust: true, size: 56, icon: 40, mode: 1, rgba: [0.13, 0.13, 0.13, 1], plugins: [['launcher', { items: 'thunar.desktop' }], ['launcher', { items: 'xfce4-terminal.desktop' }],
       ['launcher', { items: 'xfce-settings-manager.desktop' }]] }] },
+  // the second round (look2): vinceliuice's themes with their own xfwm4 themes and icons, a photo wallpaper, the compositor on, a slim top bar
+  // and a dock at the bottom centre, the session as user "penguin"
+  whitesur: { ...look2(), gtk: 'WhiteSur-Light', icons: 'WhiteSur', wm: 'WhiteSur-Light', font: 'Inter', size: 10, mono: 'DejaVu Sans Mono', monoSize: 10 },
+  orchis: { ...look2(), gtk: 'Orchis-Dark', icons: 'Tela-dark', wm: 'Orchis-Dark', font: 'Roboto', size: 10, mono: 'DejaVu Sans Mono', monoSize: 10 },
+  fluent: { ...look2(), gtk: 'Fluent-Light', icons: 'Fluent', wm: 'Fluent-Light', font: 'Noto Sans', size: 10, mono: 'DejaVu Sans Mono', monoSize: 10 },
 };
+function look2() { return { conf: 'COMPOSITOR=1\nUSER_SESSION=1\n', css: '#XfcePanelWindow, .xfce4-panel.background { border-radius: 0; }\n',
+  panels: [{ position: 'p=6;x=0;y=0', length: 100, size: 28, icon: 16, plugins: [['applicationsmenu', { 'button-title': 'Applications', 'show-button-title': 'bool:true', 'button-icon': 'view-app-grid-symbolic' }],
+      ['separator', { expand: 'bool:true', style: 'uint:0' }], ['systray', { 'icon-size': 'int:16' }], ['clock', { mode: 'uint:2', 'digital-layout': 'uint:3', 'digital-time-format': '%a %b %-d  %H:%M' }]] },
+    { position: 'p=10;x=0;y=0', length: 1, adjust: true, size: 64, icon: 48, plugins: [['launcher', { items: 'thunar.desktop' }], ['launcher', { items: 'xfce4-terminal.desktop' }],
+      ['launcher', { items: 'xfce-settings-manager.desktop' }], ['separator', { style: 'uint:1' }], ['tasklist', { 'show-labels': 'bool:false', 'flat-buttons': 'bool:true', 'show-handle': 'bool:false' }]] }] }; }
 
 const val = (v) => { const m = /^(bool|uint|int|double):(.*)$/.exec(v); return m ? [m[1], m[2]] : ['string', v]; };
 function panelXml(panels) {
@@ -47,5 +57,5 @@ export function variantConfig(name) {
   const fam = (f) => `<family>${f}</family>`, al = (n, f) => `<alias binding="same"><family>${n}</family><prefer>${fam(f)}${fam(/Mono/.test(f) ? 'DejaVu Sans Mono' : 'DejaVu Sans')}</prefer></alias>`;
   const fc = `<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n<fontconfig><dir>/usr/share/fonts</dir><cachedir>/tmp/fontconfig</cachedir>${['Sans', 'sans', 'sans-serif', 'system-ui'].map((n) => al(n, v.font)).join('')}${['Monospace', 'monospace', 'mono'].map((n) => al(n, v.mono)).join('')}`
     + `<alias binding="same"><family>serif</family><prefer>${fam('DejaVu Serif')}</prefer></alias><match target="font"><edit name="antialias" mode="assign"><bool>true</bool></edit><edit name="hinting" mode="assign"><bool>true</bool></edit><edit name="hintstyle" mode="assign"><const>hintslight</const></edit><edit name="rgba" mode="assign"><const>none</const></edit></match></fontconfig>\n`;
-  return [[X + 'xsettings.xml', xs], [X + 'xfwm4.xml', wm], [X + 'xfce4-desktop.xml', desk], [X + 'xfce4-panel.xml', panelXml(v.panels)], ['etc/fonts/penguin.conf', fc], ...(v.css ? [['root/.config/gtk-3.0/gtk.css', v.css]] : [])].map(([path, data]) => ({ path, data }));
+  return [[X + 'xsettings.xml', xs], [X + 'xfwm4.xml', wm], [X + 'xfce4-desktop.xml', desk], [X + 'xfce4-panel.xml', panelXml(v.panels)], ['etc/fonts/penguin.conf', fc], ...(v.css ? [['root/.config/gtk-3.0/gtk.css', v.css]] : []), ...(v.conf ? [['etc/penguin-look.conf', v.conf]] : [])].map(([path, data]) => ({ path, data }));
 }
