@@ -59,8 +59,8 @@ mkso() {  # mkso <name> <archive>...: lib<name>.so from whole archives (their __
   else echo "  lib$n.so FAILED: $(grep -m3 error "$t/log" | tr '\n' ' ')"; fi
   rm -rf "$t"; }
 say "libraries [$(el)]:"
-# the packages the programs link (deps.json of PKGS, as build-one.sh links them) and PKGS themselves (libxfconf, libexo, ...)
-node -e 'const j=require(process.argv[1]),s=new Set(process.argv[2].split(" "));for(const p of process.argv[2].split(" "))for(const d of j[p]||[])s.add(d);console.log([...s].join("\n"))' "$W/aports/deps.json" "$PKGS" > "$W/libpkgs.txt"
+# the packages the programs link (deps.json of PKGS, as build-one.sh links them, and their deps in turn: freetype needs zlib) and PKGS themselves (libxfconf, libexo, ...)
+node -e 'const j=require(process.argv[1]),s=new Set(),add=(p)=>{if(s.has(p))return;s.add(p);for(const d of j[p]||[])add(d);};process.argv[2].split(" ").forEach(add);console.log([...s].join("\n"))' "$W/aports/deps.json" "$PKGS" > "$W/libpkgs.txt"
 say "library packages: $(wc -l < "$W/libpkgs.txt"); libz.a in: $(grep -l "/libz\.a$" "$W/overlay-idx"/*.list 2>/dev/null | xargs -r -n1 basename | tr '\n' ' ')"
 for p in $(cat "$W/libpkgs.txt"); do
   [ -f "$W/overlay-idx/$p.list" ] || continue

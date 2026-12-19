@@ -422,7 +422,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   };
   sys.vfork = sys.fork;
   // A loop check found its word set: any system call lets Linux deliver signals, run timers and switch to another program.
-  let ready = false, nTick = 0, dbgTick; const tick = () => { if (dbgTick === undefined) dbgTick = !!ldIo?.debug?.(); if (dbgTick && (++nTick <= 30 || nTick % 200 === 0)) console.error('[ld] tick ' + nTick + ' ' + (new Error().stack || '').split('\n').slice(2, 9).map((s) => s.trim().replace(/^at /, '').slice(0, 90)).join(' < ')); blk.ticked(); if (ready && state === 'none' && !win) K1(NR.getpid, 0, 0, 0, 0, 0, 0); return 0; };
+  let ready = false; const tick = () => { blk.ticked(); if (ready && state === 'none' && !win) K1(NR.getpid, 0, 0, 0, 0, 0, 0); return 0; };
 
   // ---- fork for programs without Asyncify (Python). Their libc runs the child branch in the parent
   // and expects CHILD_DONE once it execs or exits. Here a real Linux child is made that shares this
