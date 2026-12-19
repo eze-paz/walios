@@ -272,6 +272,14 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     if (cmd !== 2) return cmd === 11 || cmd === 12 ? 0 : cmd === 3 || cmd === 14 ? 0 : EINVAL;
     return shmOpen(id, (fd, n) => { const w = (o, v) => dv.setUint32(p + o, v, true), [seg, at, cp, na, full] = L === 4 ? [36, 40, 64, 72, 88] : [48, 56, 80, 88, 112]; u8.fill(0, p, p + full);
       w(0, u32[n + 1]); w(4, u32[n + 9]); w(8, u32[n + 10]); w(12, u32[n + 9]); w(16, u32[n + 10]); w(20, u32[n + 8]); w(seg, u32[n]); w(at, u32[n + 5]); w(at + 8, u32[n + 6]); w(at + 16, u32[n + 7]); w(cp, u32[n + 3]); w(cp + 4, u32[n + 4]); w(na, u32[n + 2]); return 0; }); }
+  // msgctl / semctl: Linux (32-bit) fills ipc64 structs with each time in two halves and a short seq; walios's libc has 64-bit times and longs of L bytes.
+  function ipcctl(nr, sem, id, num, cmd, p) { const c = cmd & ~0x100, set = c === 1, stat = c === 2 || (sem ? c === 18 || c === 20 : c === 11 || c === 13); p = lo(p);
+    if (!p || !(set || stat)) return sem ? K(nr, id, num, cmd, p, 0, 0) : K(nr, id, cmd, p, 0, 0, 0);
+    const t = S(), T = L === 4 ? 40 : 48, k = (a) => dv.getUint32(t + a, true), ut = (a, l, h) => dv.setBigInt64(p + a, BigInt(l) + (BigInt(h | 0) << 32n), true), ul = (a, v) => (L === 4 ? dv.setUint32(p + a, v, true) : dv.setBigUint64(p + a, BigInt(v), true));
+    view(); u8.fill(0, t, t + 96); if (set) { u8.copyWithin(t, p, p + 24); if (!sem) dv.setUint32(t + 68, L === 4 ? dv.getUint32(p + T + 32, true) : dv.getUint32(p + T + 40, true), true); }
+    const r = sem ? K(nr, id, num, cmd, t, 0, 0) : K(nr, id, cmd, t, 0, 0, 0); if (r < 0 || set) return r; view(); u8.copyWithin(p, t, t + 24); dv.setInt32(p + 24, dv.getUint16(t + 24, true), true);
+    ut(T, k(36), k(40)); ut(T + 8, k(44), k(48)); if (sem) { dv.setUint16(p + T + 16, k(52), true); return r; }
+    ut(T + 16, k(52), k(56)); ul(T + 24, k(60)); ul(T + 24 + L, k(64)); ul(T + 24 + 2 * L, k(68)); dv.setInt32(p + T + 24 + 3 * L, k(72), true); dv.setInt32(p + T + 28 + 3 * L, k(76), true); return r; }
   // walios's libc calls SIG_IGN -2, because a function pointer is a number in a table and 1 is a real one. For Linux SIG_IGN is 1, so function 1 gets
   // another number there; the call of a handler turns it back (handlerOf, used by patch-host.mjs).
   const FIRST = 0x7fffff01, toLinux = (h) => (h === 0xfffffffe ? 1 : h === 1 ? FIRST : h), fromLinux = (h) => (h === 1 ? 0xfffffffe : h === FIRST ? 1 : h), handlerOf = (h) => (h >>> 0 === FIRST ? 1 : h >>> 0);
@@ -358,6 +366,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     adjtimex: (p) => adjtime(0, p), clock_adjtime: adjtime,
     mq_open: (n, f, m, a) => { const t = a ? S() : 0; if (a) narrow(a >>> 0, t, 4); return K(NR.mq_open, n, f, m, t, 0, 0); }, mq_getsetattr: (q, n, o) => { const t = S(); if (n) narrow(n >>> 0, t, 4); const r = K(NR.mq_getsetattr, q, n ? t : 0, o ? t + 64 : 0, 0, 0, 0); if (r >= 0 && o) widen(t + 64, o >>> 0, 4); return r; },
     mq_timedsend: (q, p, n, i, t) => K(NR.mq_timedsend64, q, p, n, i, t, 0), mq_timedreceive: (q, p, n, i, t) => K(NR.mq_timedreceive64, q, p, n, i, t, 0),
+    msgctl: (id, c, p) => ipcctl(NR.msgctl, 0, id, 0, c, p), semctl: (id, n, c, p) => ipcctl(NR.semctl, 1, id, n, c, p),
     shmget, shmat, shmdt, shmctl, semtimedop: (s, o, n, t) => K(NR.semtimedop64, s, o, n, t, 0, 0),
     sync_file_range: (fd, o, n, f) => K(NR.sync_file_range, fd, lo(o), hi(o), lo(n), hi(n), f), readahead: (fd, o, n) => K(NR.readahead, fd, lo(o), hi(o), n, 0, 0), fadvise: (fd, o, n, a) => { const r = K(NR.fadvise64, fd, lo(o), hi(o), lo(n), hi(n), a); return r === ENOSYS ? 0 : r; },
     vmsplice: (fd, v, n) => { const r = K(NR.writev, fd, v, n, 0, 0, 0); return r === EBADF ? K(NR.readv, fd, v, n, 0, 0, 0) : r; },   // Linux cannot borrow a wasm program's pages: copied
