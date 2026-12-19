@@ -1,0 +1,74 @@
+# Penguin's kernel (penguin/kernel-build/): Linux for WebAssembly built the way tombl/distro builds
+# low.land's, once as published and once with penguin.config, booted in Penguin, and kept as a release
+# asset when it is new (Dropbox publishing happens on the walios server, kernel-build/publish.mjs). The run
+# commits report.md back to the branch it ran on, so its result can be read without Actions API rights.
+# Pushes made with the job's token start no other workflow.
+name: penguin-kernel
+on:
+  push:
+    branches: [penguin, pg-kernel-build]
+    paths: ['penguin/kernel-build/pin.env', 'penguin/kernel-build/penguin.config', 'penguin/kernel-build/build.sh',
+            'penguin/kernel-build/publish.mjs', 'penguin/kernel-build/test.sh', 'penguin/kernel-build/t-kernel.sh', 'penguin/kernel-build/request', '.github/workflows/penguin-kernel.yml']
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: 'penguin-kernel-${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - name: Room for the clang build
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            extra-substituters = https://linuxwasm.cachix.org
+            extra-trusted-public-keys = linuxwasm.cachix.org-1:+z2SehaESo/3sYp7afTgyXBHUkSj/Y+BokzAkWZEmeM=
+            accept-flake-config = true
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}   # fetchFromGitHub got 429 without it
+      # tombl's clang is not on linuxwasm.cachix.org for this pin: built once (about 2 h), then kept in the Actions cache.
+      - id: nixcache
+        uses: nix-community/cache-nix-action/restore@v7
+        with: { primary-key: 'penguin-kernel-${{ runner.os }}-${{ hashFiles(''penguin/kernel-build/pin.env'') }}' }
+      - name: Toolchain
+        shell: bash
+        run: bash penguin/kernel-build/build.sh "$RUNNER_TEMP/k" toolchain 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - if: steps.nixcache.outputs.hit-primary-key != 'true'
+        continue-on-error: true
+        uses: nix-community/cache-nix-action/save@v7
+        with: { primary-key: '${{ steps.nixcache.outputs.primary-key }}' }
+      - name: Build
+        shell: bash   # -eo pipefail: the tee must not hide a failed build
+        run: bash penguin/kernel-build/build.sh "$RUNNER_TEMP/k" 2>&1 | tee -a "$RUNNER_TEMP/build.log"
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Test in Penguin
+        continue-on-error: true
+        timeout-minutes: 40
+        run: bash penguin/kernel-build/test.sh "$RUNNER_TEMP/k/out"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: penguin-kernel, path: "${{ runner.temp }}/k/out/*.tar.gz", if-no-files-found: ignore, retention-days: 14 }
+      # The Dropbox credential lives only on the walios server: a new kernel is kept as a release asset here, and published to
+      # Dropbox from the server with kernel-build/publish.mjs (see notes/kernel-build.md), which fills kernel.json.
+      - name: Release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          o="$RUNNER_TEMP/k/out"; new=$(cd "$o" && sha256sum penguin-kernel-*.tar.gz | cut -c1-64 | sort | tr '\n' ' ')
+          old=$(node -e 'try { const k = require("./penguin/kernel-build/kernel.json"); console.log(Object.values(k).map((e) => e.sha256).sort().join(" ") + " ") } catch { console.log("") }')
+          if [ "$new" = "$old" ]; then echo "- packages: already published (kernel-build/kernel.json)" >> "$o/report.md"; exit 0; fi
+          tag=penguin-kernel-${{ github.run_number }}
+          gh release create "$tag" "$o"/penguin-kernel-*.tar.gz --prerelease --target "$GITHUB_SHA" --title "$tag" --notes "Penguin's kernel packages, run ${{ github.run_id }}: to be published to Dropbox from the server (penguin/notes/kernel-build.md)."
+          echo "- packages: release $tag, not on Dropbox yet" >> "$o/report.md"
+      - name: Report back to the branch
+        if: always()
+        run: |
+          f=penguin/kernel-build/report.md
+          { cat "$RUNNER_TEMP/k/out/report.md" 2>/dev/null || echo "# Penguin kernel build"; echo; echo "Run ${{ github.run_id }} on ${GITHUB_SHA:0:8}: ${{ job.status }}"
+            if [ "${{ job.status }}" != success ]; then echo; echo '```'; tail -n 120 "$RUNNER_TEMP/build.log" 2>/dev/null | cut -c1-300; echo '```'; fi; } > "$f"
+          cat "$f" >> "$GITHUB_STEP_SUMMARY"
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git add "$f"
+          git commit -qm "penguin-kernel: report of run ${{ github.run_id }}" || exit 0
+          for i in 1 2 3; do git pull -q --rebase origin "${GITHUB_REF_NAME}" && git push -q origin "HEAD:${GITHUB_REF_NAME}" && break; sleep 5; done

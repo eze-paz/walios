@@ -1,0 +1,18 @@
+{
+  "penguin": {
+    "file": "penguin-kernel-penguin.tar.gz",
+    "sha256": "2faa9d70f2b63105a0029e07a6203fed4e3dab4a6b82c3ce8052b08f9ff6de77",
+    "size": 2225801,
+    "dropbox": "https://dl.dropboxusercontent.com/scl/fi/b28oquumm2wlzesiceyyc/penguin-kernel-penguin.tar.gz?rlkey=pjjornpr2jo0m9bmva01t7ea6&v=2faa9d70",
+    "vmlinux_sha256": "7b4bd0110b673e5c86db9b328c24f579416b000694df3903e5881dbab772d197",
+    "built": "2026-12-19"
+  },
+  "stock": {
+    "file": "penguin-kernel-stock.tar.gz",
+    "sha256": "e9b981266e5cbeef55016be3ecc085b59c4809b7b01b995d5f4d2f2341f00beb",
+    "size": 2187118,
+    "dropbox": "https://dl.dropboxusercontent.com/scl/fi/eicy35yotji5hw78hr7z5/penguin-kernel-stock.tar.gz?rlkey=qllfv60q9o90jg90dtfxg4mi9&v=e9b98126",
+    "vmlinux_sha256": "d3200c363bd89eb5fddda0ea1f104dc26257aef356497d84b527398a4351cd6d",
+    "built": "2026-12-19"
+  }
+}
