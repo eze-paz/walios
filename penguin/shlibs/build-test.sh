@@ -6,7 +6,7 @@
 # Each in two forms: plain (out/plain/) and through wasm-opt --fpcast-emu max-func-params 32 as every GObject program (out/fpcast/).
 # Writes what it did to $REPORT. Usage: bash build-test.sh <toolchain dir> <out dir> <report>
 set -uo pipefail
-TC=$1; OUT=$2; REPORT=$3; HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
+TC=$1; mkdir -p "$2"; OUT=$(cd "$2" && pwd); touch "$3"; REPORT=$(cd "$(dirname "$3")" && pwd)/$(basename "$3"); HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
 source "$TC/env.sh"
 mkdir -p "$OUT/plain" "$OUT/fpcast"; W=$(mktemp -d); cd "$W"
 say() { echo "$*" | tee -a "$REPORT"; }
