@@ -13,7 +13,7 @@ say() { echo "$*" | tee -a "$REPORT"; }
 run() { say "\$ ${*}"; "$@" > log 2>&1; local r=$?; sed 's/^/    /' log | head -40 | tee -a "$REPORT"; say "    (exit $r)"; return $r; }
 say "toolchain: $($WALI_LLVM/clang --version | head -1); binaryen $($TC/binaryen/bin/wasm-opt --version)"
 for f in liba libb main ldhook; do run $CC -O2 -c "$HERE/test/$f.c" -o $f.o || exit 1; done
-SIDE=($WALI_LLVM/clang $WALI_TARGET -nostdlib -shared -Wl,--experimental-pic,--shared-memory,--unresolved-symbols=import-dynamic,--export-if-defined=__wasm_call_ctors,--export-if-defined=__wasm_init_tls,--export-if-defined=__tls_size,--export-if-defined=__tls_align,--export-if-defined=__wasm_apply_data_relocs $WALI_SIDE_OBJ $WALI_SYSROOT/lib/libclang_rt.builtins.a)
+SIDE=($WALI_LLVM/clang $WALI_TARGET -fPIC -matomics -mbulk-memory -mexception-handling -fwasm-exceptions -pthread -nostdlib -shared -Wl,--no-entry,--experimental-pic,--shared-memory,--unresolved-symbols=import-dynamic,--export-if-defined=__wasm_call_ctors,--export-if-defined=__wasm_init_tls,--export-if-defined=__tls_size,--export-if-defined=__tls_align,--export-if-defined=__wasm_apply_data_relocs $WALI_SIDE_OBJ $WALI_SYSROOT/lib/libclang_rt.builtins.a)
 run "${SIDE[@]}" liba.o -o liba.so || exit 1
 # libb against liba.so as an input (wasm-ld then writes dylink.0's needed list), else without it (walios.needed is added below anyway)
 run "${SIDE[@]}" libb.o liba.so -o libb.so || run "${SIDE[@]}" libb.o -o libb.so || exit 1
@@ -28,7 +28,7 @@ done
 say "program linked with -Wl,$ok"
 for f in liba.so libb.so main.wasm; do cp $f "$OUT/plain/$f"; run $TC/binaryen/bin/wasm-opt --fpcast-emu --pass-arg=max-func-params@32 -O2 -g $f -o "$OUT/fpcast/$f" && node "$HERE/ld-tool.mjs" fpcast "$OUT/fpcast/$f" 32; done
 for d in plain fpcast; do
-  node "$HERE/ld-tool.mjs" needed "$OUT/$d/libb.so" liba.so; node "$HERE/ld-tool.mjs" needed "$OUT/$d/main.wasm" libb.so liba.so
+  node "$HERE/ld-tool.mjs" needed "$OUT/$d/libb.so" liba.so; node "$HERE/ld-tool.mjs" needed "$OUT/$d/main.wasm" libb.so liba.so; node "$HERE/ld-tool.mjs" ldinfo "$OUT/$d/main.wasm"
   run node "$HERE/ld-tool.mjs" info "$OUT/$d/liba.so" "$OUT/$d/libb.so" "$OUT/$d/main.wasm"
 done
 # what the modules import and export, for the loader's author
