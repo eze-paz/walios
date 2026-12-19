@@ -150,19 +150,24 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   // one, what this process changed (compared with a second copy, the twin) is written to the file; after it, what others changed is read.
   // That is enough for programs that guard shared data with locks, pipes or signals, and for one process using its own file. It is not
   // enough for two processes that meet only through atomic instructions (a spinlock or a mutex in shared memory).
-  // Map: [0] start, [1] length, [2] file, [3..4] offset, [5] 1 = writable, [6] twin, [7] System V id + 1, [8..9] the file's change time last seen
+  // Map: [0] start, [1] length, [2] file, [3..4] offset, [5] 1 = writable, [6] twin, [7] System V id + 1, [8..9] the file's change time last seen,
+  // [10] 1 = Xvfb's screen, synced less often (see display())
   const MMAX = 56, ment = (m) => (ctl >> 2) + 16 + 16 * m, nshared = () => { if (!ctl) return 0; view(); return u32[(ctl >> 2) + 3]; };
   const mapAt = (p) => { view(); for (let m = 0; m < MMAX; m++) { const e = ment(m); if (u32[e + 1] && p >= u32[e] && p < u32[e] + u32[e + 1]) return m; } return -1; };
   const STRONG = new Set(['fcntl', 'flock', 'kill', 'tgkill', 'wait4', 'waitid', 'semop', 'semtimedop', 'msgsnd', 'msgrcv', 'execve', 'execveat', 'fsync', 'fdatasync'].map((n) => 'SYS_' + n));
   const WEAK = new Set(['read', 'write', 'readv', 'writev', 'pread64', 'pwrite64', 'preadv', 'pwritev', 'sendmsg', 'recvmsg', 'sendto', 'recvfrom', 'poll', 'ppoll', 'select', 'pselect6', 'epoll_wait', 'epoll_pwait', 'nanosleep', 'clock_nanosleep',
     'sched_yield', 'sendfile', 'copy_file_range', 'ftruncate', 'rt_sigsuspend', 'rt_sigtimedwait', 'pause', 'accept', 'accept4', 'connect'].map((n) => 'SYS_' + n));
+  // the timeout argument of the calls Xvfb waits in (ospoll: epoll, else poll), cut short while a sync of its screen is due (FBMS)
+  const WAITARG = { SYS_epoll_wait: 3, SYS_epoll_pwait: 3, SYS_poll: 2 };
   let syncing = false;
   function withMaps(wait, f) { if (syncing) return; view(); const at = () => (ctl >> 2) + 4; while (Atomics.compareExchange(i32, at(), 0, 1) !== 0) { if (!wait) return; K1(NR.sched_yield, 0, 0, 0, 0, 0, 0); view(); } syncing = true; try { return f(); } finally { syncing = false; view(); Atomics.store(i32, at(), 0); } }
   const changed = (fd) => { const t = S() + 4096; view(); u8[t + 512] = 0; if (K1(NR.statx, fd, t + 512, 0x1000, 0x7ff, t, 0) < 0 || K1(NR.clock_gettime64, 0, t + 256, 0, 0, 0, 0) < 0) return null; view();
     const s = u32[(t + 96) >> 2], ns = u32[(t + 104) >> 2], fresh = (u32[(t + 256) >> 2] - s) * 1e9 + u32[(t + 264) >> 2] - ns < 5e7;   // the clock of files has steps of some milliseconds: a second change could have the same time
     return { size: u32[(t + 40) >> 2] + u32[(t + 44) >> 2] * 4294967296, s, ns, fresh }; };
-  function syncOne(m) {
-    view(); let e = ment(m); const at = u32[e], len = u32[e + 1], fd = i32[e + 2], off = u32[e + 3] + u32[e + 4] * 4294967296, writable = u32[e + 5] & 1, twin = u32[e + 6]; if (!len || fd < 0) return; let st = changed(fd); if (!st) return; view();
+  // Xvfb's screen (display()): synced at most every FBMS ms; fbDue: a sync was skipped since the last one, so a wait is cut short to make it
+  const FBMS = 33; let fbAt = 0, fbDue = false, fbLen = 0;
+  function syncOne(m, force = true) {
+    view(); let e = ment(m); const at = u32[e], len = u32[e + 1], fd = i32[e + 2], off = u32[e + 3] + u32[e + 4] * 4294967296, writable = u32[e + 5] & 1, twin = u32[e + 6]; if (!len || fd < 0) return; if (u32[e + 10]) { const t = performance.now(); if (!force && t - fbAt < FBMS) { fbDue = true; return; } fbAt = t; fbDue = false; } let st = changed(fd); if (!st) return; view();
     const n = Math.min(len, st.size - off), wr = (from, to) => { const o = off + from; K1(NR.pwrite64, fd, twin + from, to - from, o >>> 0, Math.floor(o / 4294967296), 0); view(); }; let wrote = false;
     if (writable && n > 0) for (let q = 0; q < n; q += PG) { const a = (at + q) >> 2, b = (twin + q) >> 2, w = PG >> 2; let i = 0; while (i < w && u32[a + i] === u32[b + i]) i++; if (i === w) continue;
       while (i < w) { if (u32[a + i] === u32[b + i]) { i++; continue; } let j = i; while (j < w && u32[a + j] !== u32[b + j]) j++;   // words [i, j) changed; only the bytes that did are written
@@ -175,17 +180,20 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     view(); e = ment(m); u32[e + 8] = st.fresh ? 0 : st.s; u32[e + 9] = st.ns;
   }
   // Large maps (over 4 MB in all) meet only at the calls in STRONG, msync and munmap: comparing them takes too long for every read and write.
-  function sync(strong) { if (syncing || win) return; view(); if (!strong && u32[(ctl >> 2) + 5] > 4194304) return; withMaps(strong, () => { for (let m = 0; m < MMAX; m++) syncOne(m); }); }
+  // Xvfb's screen does not count (fbLen): it has its own limit (FBMS), and with it any other map (a client's MIT-SHM segment) made all maps large.
+  function sync(strong) { if (syncing || win) return; view(); const big = !strong && u32[(ctl >> 2) + 5] - fbLen > 4194304; if (big && !fbLen) return;
+    let ran = false; withMaps(strong, () => { ran = true; for (let m = 0; m < MMAX; m++) { if (big) { view(); if (!u32[ment(m) + 10]) continue; } syncOne(m, strong); } });
+    if (!ran && fbLen) fbDue = true; }   // another thread had the maps: the screen's sync is still due, so the next wait is cut short
   const high = (fd) => { const r = K1(NR.fcntl, fd, 1030 /* F_DUPFD_CLOEXEC */, 800, 0, 0, 0); return r < 0 ? K1(NR.fcntl, fd, 1030, 100, 0, 0, 0) : r; };
   function track(p, len, fd, off, writable, shmid) { // fd < 0: anonymous, needs no file until this process forks
     let h = -1, t = 0; if (fd >= 0) { h = high(fd); if (h < 0) return h; if (writable) { t = alloc(len); if (t < 0) { K1(NR.close, h, 0, 0, 0, 0, 0); return t; } } } view(); if (t) u8.copyWithin(t, p, p + len);
-    const c = lock(); for (let m = 0; m < MMAX; m++) { const e = ment(m); if (u32[e + 1]) continue; u32.set([p, up(len), h, off >>> 0, Math.floor(off / 4294967296), writable, t, shmid ? shmid + 1 : 0, 0, 0], e); Atomics.add(u32, c + 3, 1); if (writable) u32[c + 5] += len; unlock(); return 0; }
+    const c = lock(); for (let m = 0; m < MMAX; m++) { const e = ment(m); if (u32[e + 1]) continue; u32.set([p, up(len), h, off >>> 0, Math.floor(off / 4294967296), writable, t, shmid ? shmid + 1 : 0, 0, 0, 0], e); Atomics.add(u32, c + 3, 1); if (writable) u32[c + 5] += len; unlock(); return 0; }
     unlock(); if (h >= 0) K1(NR.close, h, 0, 0, 0, 0, 0); if (t) release(t, len); return ENOMEM;
   }
   function dropShared(p, len) { if (!nshared()) return; sync(true); for (let m = 0; m < MMAX; m++) { view(); const e = ment(m), a = u32[e], n = u32[e + 1], end = a + n; if (!n || a >= p + len || end <= p) continue; const fd = i32[e + 2], t = u32[e + 6], w = u32[e + 5] & 1;
     if (p > a || p + len < end) { // only a part goes: keep the longer rest mapped
       const front = p - a, back = end - (p + len); if (front >= back) { u32[e + 1] = front; if (t) release(t + front, n - front); } else { const k = n - back, o = u32[e + 3] + u32[e + 4] * 4294967296 + k; u32[e] = a + k; u32[e + 1] = back; u32[e + 3] = o >>> 0; u32[e + 4] = Math.floor(o / 4294967296); if (t) { u32[e + 6] = t + k; release(t, k); } } continue; }
-    u32[e + 1] = 0; Atomics.sub(u32, (ctl >> 2) + 3, 1); if (w) u32[(ctl >> 2) + 5] -= n; if (fd >= 0) K1(NR.close, fd, 0, 0, 0, 0, 0); if (t) release(t, n); } }
+    if (u32[e + 10]) fbLen = 0; u32[e + 1] = 0; Atomics.sub(u32, (ctl >> 2) + 3, 1); if (w) u32[(ctl >> 2) + 5] -= n; if (fd >= 0) K1(NR.close, fd, 0, 0, 0, 0, 0); if (t) release(t, n); } }
   function backAnon() { for (let m = 0; m < MMAX; m++) { view(); let e = ment(m); const p = u32[e], n = u32[e + 1]; if (!n || i32[e + 2] >= 0) continue; const fd = unnamed(0x80000); if (fd < 0) continue; K1(NR.ftruncate, fd, n, 0, 0, 0, 0); let o = 0, r; while (o < n && (r = K1(NR.pwrite64, fd, p + o, n - o, o, 0, 0)) > 0) o += r;
     const h = high(fd), t = alloc(n); K1(NR.close, fd, 0, 0, 0, 0, 0); view(); e = ment(m); if (t > 0) u8.copyWithin(t, p, p + n); i32[e + 2] = h; u32[e + 5] = 1; u32[e + 6] = t; u32[e + 8] = 0; } }
   // Linux cannot see that two addresses in two processes mean the same word, so a wait looks at the word again every few milliseconds.
@@ -308,7 +316,11 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   // (Bytes are copied with slice() before decoding: TextDecoder takes no view of shared memory.)
   // Xvfb's framebuffer (-fbdir /tmp): its shared mapping of /tmp/Xvfb_screen0 is marked in the pool, so the page reads the pixels where Xvfb draws them.
   function display(fd, p, len) { const t = S() + 1024, q = enc.encode('/proc/self/fd/' + fd + '\0'); view(); u8.set(q, t); const n = K1(NR.readlinkat, AT_FDCWD, t, t + 64, 200, 0, 0); if (n <= 0) return; view();
-    if (!/^\/tmp\/Xvfb_screen\d+$/.test(dec.decode(u8.slice(t + 64, t + 64 + n)))) return; const c = blk.pool.c, o = blk.pool.f(blk.id, 11); c[o + 1] = len; Atomics.store(c, o, p); }
+    if (!/^\/tmp\/Xvfb_screen\d+$/.test(dec.decode(u8.slice(t + 64, t + 64 + n)))) return; const c = blk.pool.c, o = blk.pool.f(blk.id, 11); c[o + 1] = len; Atomics.store(c, o, p);
+    // Its 4 MB is under the 4 MB of 'large' maps, so it was synced (4 MB compared, the file statted and read back) at every read, write and poll of
+    // Xvfb: 7 s of Xvfb's time while XFCE started (notes/launch.md). The page's picture needs those syncs (it is right only with them), so this map
+    // is synced at most every FBMS (33) ms, and a wait of Xvfb's is cut short so that the last change is synced too (WAITARG).
+    const m = mapAt(p); if (m >= 0) { view(); u32[ment(m) + 10] = 1; fbLen = len; } }
   // A server started on its first client, as walios's kernel does it ("autostart"). $PENGUIN_AUTOSTART lists the addresses: "need=addr,addr;..." with addr a port
   // on 127.0.0.1 or a Unix socket's path ('@' for an abstract one). A connect() to one of them that finds nobody while `need` is installed asks the starter in
   // Linux (it reads the fifo /run/autostart) and tries again every 100 ms for up to 30 s. Anything else, or no starter: the error at once.
@@ -592,7 +604,9 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
       else stats.unknown.add(i.module + '.' + i.name), f = () => { const k = i.module + '.' + i.name; if (!stats.missing.has(k)) console.error('[adapter] no import: ' + k); stats.missing.set(k, 1); return -1; };
       if (threads && CANCEL.has(i.name)) { const g = f, wait = i.name === 'SYS_futex', stop = (op) => { if (wait && (Number(op) & 127) % 9) return false; if (!wait) cancelled = 2; return true; };
         f = (a, b, c, d, e, h) => { if (cancelled === 1 && stop(b)) return EINTR; const r = g(a, b, c, d, e, h); return cancelled === 1 && stop(b) ? EINTR : r; }; }
-      if (i.module === 'wali' && (STRONG.has(i.name) || WEAK.has(i.name))) { const g = f, strong = STRONG.has(i.name); f = (a, b, c, d, e, h) => { if (!nshared()) return g(a, b, c, d, e, h); sync(strong); const r = g(a, b, c, d, e, h); sync(strong); return r; }; }
+      if (i.module === 'wali' && (STRONG.has(i.name) || WEAK.has(i.name))) { const g = f, strong = STRONG.has(i.name), w = WAITARG[i.name]; f = (a, b, c, d, e, h) => { if (!nshared()) return g(a, b, c, d, e, h); sync(strong);
+        if (w !== undefined && fbDue) { const x = [a, b, c, d, e, h], left = Math.max(1, Math.ceil(FBMS - (performance.now() - fbAt))); const v = Number(x[w]) | 0; if (v < 0 || v > left) { x[w] = typeof x[w] === 'bigint' ? BigInt(left) : left; [a, b, c, d, e, h] = x; } }
+        const r = g(a, b, c, d, e, h); sync(strong); return r; }; }
       bag[i.name] = big ? (...a) => BigInt(f(...a)) : f;
     }
     waliBag = out.wali; out.env = { ...(out.env || {}), memory };
