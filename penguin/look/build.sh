@@ -23,6 +23,10 @@ APPS=${APPS:-org\.xfce\.|xfce|thunar|Thunar|utilities-|terminal|xterm|system-|pr
 render() { # theme size: renders /usr/share/icons/$1/$2/<ctx>/*.svg into $r
   for c in /usr/share/icons/$1/$2/*/; do c=${c%/}; [ -L "$c" ] && continue; n=${c##*/}; d=$r/usr/share/icons/$1/$2/$n; mkdir -p "$d"; px=${2%%x*}
     keep=.; [ "$n" = apps ] && keep="/($APPS)[^/]*\.svg$"
+    # folders in blue only (the other 24 colours are 90 icons each); Papirus's own small actions and panel icons are drawn for light
+    # backgrounds, and Papirus-Dark has its own (or does without: Adwaita's)
+    [ "$n" = places ] && keep="/([^f]|f[^o]|folder-blue|folder\.|fo[^l]|folder$)[^/]*\.svg$|/(folder|folder-[a-z]+)\.svg$"
+    case "$1/$2/$n" in Papirus/16x16/actions|Papirus/24x24/actions|*/panel) continue;; esac
     find "$c" -maxdepth 1 -type l -name '*.svg' | grep -E "$keep" | while read -r f; do t=$(readlink "$f"); ln -sf "${t%.svg}.png" "$d/$(basename "${f%.svg}").png"; done
     find "$c" -maxdepth 1 -type f -name '*.svg' | grep -E "$keep" | tr '\n' '\0' | xargs -0 -r -P "$(nproc)" -n 64 sh -c 'd=$0 px=$1; shift; for f; do b=${f##*/}; rsvg-convert -w $px -h $px "$f" -o "$d/${b%.svg}.png" || echo "skip $f" >&2; done' "$d" "$px"
   done; }
