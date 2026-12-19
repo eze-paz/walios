@@ -39,6 +39,18 @@ TLS; `longjmp` out of a library; errno; fork. `sh t-shlibs.sh <browser> fpcast`:
 | plain build | 1 to 7 ok, then traps at 8 (cast call: needs fpcast, expected) | not run | not run | not run |
 | start to first line (uptime) | 0.01 s second run | 0.01 to 0.03 s | 0.01 to 0.03 s | 0.01 to 0.03 s |
 
+Bugs the desktop found that the test did not:
+- A thread of a program with libraries froze the whole Linux (every CPU, `sleep` never returned, RCU stall). The thread's relink
+  (in the worker's attach, before it holds its block) allocated TLS and logged unresolved symbols: both are system calls, made
+  without the block. Now relink makes no system call: TLS for a thread is set up in `threadChild` after `blk.acquire()`
+  (`ld.threadTls()`), and relink's `bind` is quiet. Anything else that reads the environment there (`wasm_get_args`) fails in a
+  thread with -22, which ended a debugging trace's programs with SIGSEGV.
+- Library memory handed out by `room()` is zeroed (the block's free room can hold an earlier program's bytes; `.bss` must be 0).
+- `LD_DEBUG=1` prints to the host console what the loader did (libraries, addresses, table, constructors) and the first 600 system
+  calls after it.
+- Libraries with no indirect call had no table, and `to-block`'s loop tick (`call_indirect` on table 0) failed to compile: the build
+  adds a table import (`ld-tool table`).
+
 ## 2. Building the desktop as side modules (Actions job `desktop`)
 
 `shlibs/build-desktop.sh` on walios's farm runner (job `desktop` of `penguin-shlibs.yml`, triggered by `shlibs/request`):

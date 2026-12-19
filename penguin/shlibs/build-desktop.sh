@@ -142,3 +142,7 @@ echo '}' >> "$OUT/sizes.json"
 mkdir -p "$W/libstage/usr/lib"; cp "$SO"/*.so "$W/libstage/usr/lib/"; tar czf "$OUT/walios-shlibs.tar.gz" -C "$W/libstage" --owner=0 --group=0 usr
 say "walios-shlibs.tar.gz: $(stat -c %s "$OUT/walios-shlibs.tar.gz") bytes, $(du -cb "$SO"/*.so | tail -1 | cut -f1) unpacked [$(el)]"
 cp "$SHLIB_DIR/link.log" "$OUT/link.log"; for p in $PKGS; do [ -f "$W/res/$p.log" ] && cp "$W/res/$p.log" "$OUT/$p.log"; done
+# every program resolved against the libraries, offline, as Penguin's loader would (missing library or symbol, a library to-block
+# breaks): all problems of the build at once, in the report
+mkdir -p "$W/check"; for t in "$OUT"/*.tar.gz; do tar xzf "$t" -C "$W/check"; done
+say "link check:"; node "$HERE/check-links.mjs" "$W/check" 2>&1 | grep -v "MODULE_TYPELESS\|Reparsing\|eliminate this\|trace-warnings" | head -150 | tee -a "$REPORT"; rm -rf "$W/check"
