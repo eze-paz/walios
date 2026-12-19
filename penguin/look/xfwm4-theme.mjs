@@ -62,7 +62,7 @@ export function xfwm4Theme(scale = 1) {
   put('themerc', [
     '# Penguin (penguin/look/xfwm4-theme.mjs)', 'full_width_title=true', 'title_vertical_offset_active=0', 'title_vertical_offset_inactive=0',
     `button_offset=${s(6)}`, `button_spacing=${s(2)}`, 'title_shadow_active=false', 'title_shadow_inactive=false', 'active_text_color=' + C.text,
-    'inactive_text_color=' + C.textOff, 'title_horizontal_offset=0', 'show_app_icon=false', `maximized_offset=0`, 'shadow_delta_height=2', 'shadow_delta_width=0',
-    'shadow_delta_x=0', 'shadow_delta_y=-4', 'shadow_opacity=55', ''].join('\n'));
+    'inactive_text_color=' + C.textOff, 'title_horizontal_offset=0', 'show_app_icon=false', `maximized_offset=0`, `shadow_delta_height=${s(10)}`, `shadow_delta_width=${s(10)}`,
+    `shadow_delta_x=${-s(5)}`, `shadow_delta_y=${-s(1)}`, 'shadow_opacity=80', ''].join('\n'));
   return out;
 }

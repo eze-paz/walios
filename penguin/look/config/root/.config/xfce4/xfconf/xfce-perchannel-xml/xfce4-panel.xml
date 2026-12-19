@@ -44,8 +44,6 @@
         <value type="int" value="13"/>
         <value type="int" value="14"/>
         <value type="int" value="16"/>
-        <value type="int" value="17"/>
-        <value type="int" value="18"/>
       </property>
     </property>
   </property>
@@ -53,7 +51,7 @@
     <property name="plugin-1" type="string" value="applicationsmenu">
       <property name="button-title" type="string" value="Penguin"/>
       <property name="show-button-title" type="bool" value="true"/>
-      <property name="button-icon" type="string" value="start-here"/>
+      <property name="button-icon" type="string" value="tux"/>
       <property name="small" type="bool" value="true"/>
     </property>
     <property name="plugin-3" type="string" value="separator">
@@ -80,19 +78,13 @@
       <property name="digital-time-font" type="string" value="Inter Variable Semi-Bold 10"/>
     </property>
     <property name="plugin-13" type="string" value="launcher">
-      <property name="items" type="array"><value type="string" value="xfce4-terminal-emulator.desktop"/></property>
+      <property name="items" type="array"><value type="string" value="xfce4-terminal.desktop"/></property>
     </property>
     <property name="plugin-14" type="string" value="launcher">
-      <property name="items" type="array"><value type="string" value="xfce4-file-manager.desktop"/></property>
+      <property name="items" type="array"><value type="string" value="thunar.desktop"/></property>
     </property>
     <property name="plugin-16" type="string" value="launcher">
       <property name="items" type="array"><value type="string" value="xfce-settings-manager.desktop"/></property>
-    </property>
-    <property name="plugin-17" type="string" value="separator">
-      <property name="style" type="uint" value="0"/>
-    </property>
-    <property name="plugin-18" type="string" value="directorymenu">
-      <property name="icon-name" type="string" value="user-home"/>
     </property>
   </property>
 </channel>
