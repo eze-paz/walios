@@ -102,13 +102,17 @@ window.__xstage = 'probing'; let probes = 0;
 for (;;) { probes++; try { (await net.connect(6000)).close(); break; } catch { await new Promise((r) => setTimeout(r, 300)); } }
 window.__xstage = 'probed after ' + probes + ' tries at ' + sec();
 const canvas = document.getElementById('c'); canvas.width = SW; canvas.height = SH;
-const ch = new MessageChannel(), fb = new MessageChannel(); net.tcpOpen(6000, ch.port2); fbufOpen(fb.port2, pool);
-const s = WaliosX11.attach(ch.port1, canvas, { fbufPort: fb.port1, log: (t) => console.log('[x11] ' + t) });
-s.onclose = (e) => say('X connection closed: ' + (e?.message || ''));
+// attach(): tcp-open for the X connection, fbuf-open for the screen. walios-x11.js reads the screen's place once; when Xvfb's block moves in the
+// shared memory (it grows and there is no room next to it: seen at 1.9 s, 1 launch in ~20), the page attaches again, so the picture follows.
+const attach = () => { const ch = new MessageChannel(), fb = new MessageChannel(); net.tcpOpen(6000, ch.port2); fbufOpen(fb.port2, pool);
+  const x = WaliosX11.attach(ch.port1, canvas, { fbufPort: fb.port1, log: (t) => console.log('[x11] ' + t) }); x.onclose = (e) => { if (x === s) say('X connection closed: ' + (e?.message || '')); }; return x; };
+let s = attach();
 window.__xstage += ', attaching'; const info = await s.ready; window.__xstage += ', ready'; say('connected to ' + info.vendor + ' ' + info.width + 'x' + info.height + (s.stats.fbuf ? ', screen read in place' : '') + ' (' + sec() + '); the desktop draws in about 10 s more. Click the screen to type into it.');
 canvas.focus(); setTimeout(() => { st.style.display = 'none'; }, 30000);
 window.__x11 = s; window.__net = net; window.__pool = pool;
-{ const pp = new P.Pool(pool); let b0 = pp.display()?.base; setInterval(() => { const d = pp.display(); if (d && d.base !== b0) { (window.__moves ||= []).push(b0 + '->' + d.base + '@' + sec()); b0 = d.base; } }, 100); }
+window.__reattach = () => { const old = s; s = attach(); window.__x11 = s; try { old.close(); } catch {} };   // also from the console, to test it
+{ const pp = new P.Pool(pool); let b0 = pp.display()?.base; setInterval(() => { const d = pp.display(); if (!d || d.base === b0) return; (window.__moves ||= []).push(b0 + '->' + d.base + '@' + sec()); b0 = d.base;
+  if (s.stats.fbuf) window.__reattach(); }, 100); }
 </script>`;
 const pageBytes = Buffer.from(page);
 const srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.split('?')[0]);
