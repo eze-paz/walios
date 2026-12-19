@@ -91,7 +91,9 @@ export function makeLinker(main, io) {
   function thunks(list) { if (!list.length) return []; const i = new WebAssembly.Instance(thunkModule(fp, list.map((x) => x.sig)), { f: Object.fromEntries(list.map((x, k) => [String(k), x.f])) }); return list.map((_, k) => i.exports['t' + k]); }
   function slotsFor(syms) {   // makes the slots of these symbols (those not made yet), in one batch
     const todo = [...new Set(syms)].filter((s) => !slots.has(s)), fns = [];
-    for (const s of todo) { const x = fnOf(s); if (x) fns.push({ s, ...x }); else missing.add(s); }
+    for (const s of todo) { const m = def(s, 'function'), own = m && !m.main ? m.info.exports.get(s).own : undefined;
+      if (own !== undefined) { slots.set(s, m.tableBase + own); slotList.push([m.tableBase + own, s, 1]); continue; }   // the library's own slot: &f is the same everywhere
+      const x = fnOf(s); if (x) fns.push({ s, ...x }); else missing.add(s); }
     const fs = fp ? thunks(fns) : fns.map((x) => x.f);
     if (fns.length) { const at = table.length; table.grow(fns.length); fns.forEach((x, k) => { table.set(at + k, fs[k]); slots.set(x.s, at + k); slotList.push([at + k, x.s]); }); }
   }
@@ -161,7 +163,7 @@ export function makeLinker(main, io) {
       for (const l of order()) instantiate(l);
       if (table.length < st.len) table.grow(st.len - table.length);
       // the slots again, at the same numbers
-      const fns = []; for (const [at, s] of st.slots) { const x = fnOf(s); if (x) fns.push({ at, s, ...x }); }
+      const fns = []; for (const [at, s, own] of st.slots) { if (own) { slots.set(s, at); slotList.push([at, s, 1]); continue; } const x = fnOf(s); if (x) fns.push({ at, s, ...x }); }
       const fs = fp ? thunks(fns) : fns.map((x) => x.f); fns.forEach((x, k) => { table.set(x.at, fs[k]); slots.set(x.s, x.at); slotList.push([x.at, x.s]); });
       bind();
       for (const l of order()) { const x = l.inst.exports; if (l.tls >= 0 && x.__wasm_init_tls) { if (st.fork) io.keepTls(x, l.tls); else { l.tls = io.tlsRoom(x); x.__wasm_init_tls(l.tls); } } }

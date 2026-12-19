@@ -11,7 +11,7 @@ export function parse(b) {
   let o = 8; const u = () => { let r = 0, s = 0, x; do { x = b[o++]; r += (x & 127) * 2 ** s; s += 7; } while (x & 128); return r; };
   const name = () => { const n = u(), s = dec.decode(b.subarray(o, o + n)); o += n; return s; };
   const limits = () => { const f = b[o++]; u(); if (f & 1) u(); };
-  const types = [], imports = [], funcs = [], exports = [], custom = {};
+  const types = [], imports = [], funcs = [], exports = [], custom = {}, elem = [];   // elem: [function index, position from __table_base]
   while (o < b.length) {
     const id = b[o++], n = u(), end = o + n;
     if (id === 0) { const k = name(); (custom[k] ||= []).push(b.subarray(o, end)); }
@@ -21,6 +21,10 @@ export function parse(b) {
       imports.push(e); }
     else if (id === 3) for (let c = u(); c-- > 0;) funcs.push(u());
     else if (id === 7) for (let c = u(); c-- > 0;) exports.push({ name: name(), kind: b[o++], index: u() });
+    else if (id === 9) for (let c = u(); c-- > 0;) {   // active segments placed at global.get g (+ i32.const k): a side module's, from __table_base
+      const f = u(); if (f !== 0 && f !== 2) break; if (f === 2) u();
+      let base = null, k = 0; for (;;) { const op = b[o++]; if (op === 0x0b) break; if (op === 0x23) { u(); base = 0; } else if (op === 0x41) { let r = 0, sh = 0, x; do { x = b[o++]; r |= (x & 127) << sh; sh += 7; } while (x & 128); if (sh < 32 && (x & 64)) r |= -1 << sh; k = r; } else if (op !== 0x6a) { base = null; break; } }
+      if (f === 2) o++; const n2 = u(); for (let i = 0; i < n2; i++) { const fi = u(); if (base !== null) elem.push([fi, k + i]); } }
     o = end;
   }
   const fi = imports.filter((x) => x.kind === 0), fnType = (i) => (i < fi.length ? fi[i].type : funcs[i - fi.length]);
@@ -30,7 +34,14 @@ export function parse(b) {
   for (const s of custom['walios.needed'] || []) for (const x of dec.decode(s).split('\n')) if (x && !dl.needed.includes(x)) dl.needed.push(x);
   let fpcast = custom['walios.fpcast'] ? +dec.decode(custom['walios.fpcast'][0]) || 0 : 0;
   if (!custom['walios.fpcast']) for (const [p, r] of types) if ((p.length === 32 || p.length === 16) && p.every((x) => x === I64) && r.length === 1 && r[0] === I64) { fpcast = p.length; break; }
-  const ex = new Map(); for (const e of exports) ex.set(e.name, e.kind === 0 ? { kind: 'function', sig: types[fnType(e.index)] } : { kind: KIND[e.kind] });
+  // a library's own table slot of an exported function (its code takes &f there, hidden visibility binding locally): the function itself
+  // in the element segment, or after --fpcast-emu its thunk, which binaryen names byn$fpcast-emu$<name> (the name section, wasm-opt -g)
+  const fname = new Map(); if (custom.name) { const s = custom.name[0]; let p = 0; const v = () => { let r = 0, h = 0, x; do { x = s[p++]; r += (x & 127) * 2 ** h; h += 7; } while (x & 128); return r; };
+    while (p < s.length) { const k = s[p++], n = v(), e = p + n; if (k === 1) for (let c = v(); c-- > 0;) { const i = v(), m = v(); fname.set(i, dec.decode(s.subarray(p, p + m))); p += m; } p = e; } }
+  const posOf = new Map(), posByName = new Map(); for (const [fi, at] of elem) { if (!posOf.has(fi)) posOf.set(fi, at); const n = fname.get(fi); if (n !== undefined && !posByName.has(n)) posByName.set(n, at); }
+  const ex = new Map(); for (const e of exports) { if (e.kind !== 0) { ex.set(e.name, { kind: KIND[e.kind] }); continue; }
+    const n = fname.get(e.index), own = (n !== undefined ? posByName.get('byn$fpcast-emu$' + n) : undefined) ?? posOf.get(e.index);
+    ex.set(e.name, { kind: 'function', sig: types[fnType(e.index)], ...(own !== undefined ? { own } : {}) }); }
   return { dl, fpcast, funcImports: fi.map((x) => ({ module: x.module, name: x.name, sig: types[x.type] })),
     imports: imports.map((x) => ({ module: x.module, name: x.name, kind: KIND[x.kind] })), exports: ex, block: !!custom['walios.block'] };
 }

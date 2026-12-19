@@ -3,6 +3,7 @@
 #   liba.so, libb.so (needs liba.so): wasm side modules (dylink.0), linked as the farm links Python/Lua/Perl C modules but with
 #   undefined symbols left for the loader (--unresolved-symbols=import-dynamic) instead of a runtime's export list;
 #   main.wasm: a farm program (wali-cc) whose undefined symbols become imports, which exports the libc symbols the libraries use.
+# The farm compiles with hidden visibility (only WALI_SIDE builds get default), so a library is linked with --export-all.
 # Each in two forms: plain (out/plain/) and through wasm-opt --fpcast-emu max-func-params 32 as every GObject program (out/fpcast/).
 # Writes what it did to $REPORT. Usage: bash build-test.sh <toolchain dir> <out dir> <report>
 set -uo pipefail
@@ -13,7 +14,7 @@ say() { echo "$*" | tee -a "$REPORT"; }
 run() { say "\$ ${*}"; "$@" > log 2>&1; local r=$?; sed 's/^/    /' log | head -40 | tee -a "$REPORT"; say "    (exit $r)"; return $r; }
 say "toolchain: $($WALI_LLVM/clang --version | head -1); binaryen $($TC/binaryen/bin/wasm-opt --version)"
 for f in liba libb main ldhook; do run $CC -O2 -c "$HERE/test/$f.c" -o $f.o || exit 1; done
-SIDE=($WALI_LLVM/clang $WALI_TARGET -fPIC -matomics -mbulk-memory -mexception-handling -fwasm-exceptions -pthread -nostdlib -shared -Wl,--no-entry,--experimental-pic,--shared-memory,--unresolved-symbols=import-dynamic,--export-if-defined=__wasm_call_ctors,--export-if-defined=__wasm_init_tls,--export-if-defined=__tls_size,--export-if-defined=__tls_align,--export-if-defined=__wasm_apply_data_relocs $WALI_SIDE_OBJ $WALI_SYSROOT/lib/libclang_rt.builtins.a)
+SIDE=($WALI_LLVM/clang $WALI_TARGET -fPIC -matomics -mbulk-memory -mexception-handling -fwasm-exceptions -pthread -nostdlib -shared -Wl,--no-entry,--experimental-pic,--shared-memory,--unresolved-symbols=import-dynamic,--export-all,--export-if-defined=__wasm_call_ctors,--export-if-defined=__wasm_init_tls,--export-if-defined=__tls_size,--export-if-defined=__tls_align,--export-if-defined=__wasm_apply_data_relocs $WALI_SIDE_OBJ $WALI_SYSROOT/lib/libclang_rt.builtins.a)
 run "${SIDE[@]}" liba.o -o liba.so || exit 1
 # libb against liba.so as an input (wasm-ld then writes dylink.0's needed list), else without it (walios.needed is added below anyway)
 run "${SIDE[@]}" libb.o liba.so -o libb.so || run "${SIDE[@]}" libb.o -o libb.so || exit 1
@@ -21,7 +22,7 @@ node "$ROOT/build/os/libc-closure.js" "$WALI_LLVM/llvm-nm" "$WALI_SYSROOT/lib/li
 run node "$HERE/ld-tool.mjs" wants closure.txt libc.rsp liba.so libb.so
 # the program: undefined symbols become imports; three ways tried, the first that links is kept
 ok=
-for mode in "--unresolved-symbols=import-dynamic" "--experimental-pic,--unresolved-symbols=import-dynamic" "--allow-undefined"; do
+for mode in "--unresolved-symbols=import-dynamic" "--allow-undefined"; do
   run $CC -O2 main.o ldhook.o -o main.wasm -Wl,$mode -Wl,@$W/libc.rsp -Wl,--export=main_hook && { ok=$mode; break; }
 done
 [ -n "$ok" ] || { say "no link mode worked for the program"; exit 1; }
