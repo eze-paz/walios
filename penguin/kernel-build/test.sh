@@ -20,9 +20,8 @@ for v in stock penguin; do
   say ""
   say "### $v"
   o=$(run $v env APPS=inotify-tools FILES=bin/perl.wasm=usr/bin/perl,bin/perllib.tar.gz=usr/lib/perl5 node run-node.mjs "$(cat "$src/kernel-build/t-kernel.sh")" 2 90)
-  echo "$o" | grep -E '^(ok|FAIL|kernel) ' | sed 's/^/    /' >> "$rep"
   say "- t-kernel.sh: $(echo "$o" | grep -c '^ok ') ok, $(echo "$o" | grep -c '^FAIL ') failed"
-  echo "$o" | grep -q '^ok ' || { echo '```'; echo "$o" | tail -n 30 | cut -c1-300; echo '```'; } >> "$rep"
+  { echo '<details><summary>output</summary>'; echo; echo '```'; echo "$o" | tail -n 40 | cut -c1-300; echo '```'; echo '</details>'; } >> "$rep"
   o=$(run $v node run-node.mjs "$(cat "$src/t-fork.sh")" 4 100)
   say "- t-fork.sh: $(echo "$o" | grep -c '^ok ') ok, $(echo "$o" | grep -c '^FAIL ') failed$(echo "$o" | grep -q 'script finished' || echo ', did not finish')"
   echo "$o" | grep '^FAIL' | sed 's/^/    /' >> "$rep"
