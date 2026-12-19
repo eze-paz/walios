@@ -12,7 +12,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    strategy: { fail-fast: false, matrix: { variant: [mint, xubuntu, yaru] } }
+    strategy: { fail-fast: false, matrix: { variant: [whitesur, orchis, fluent] } }
     steps:
       - uses: actions/checkout@v4
       - name: Build
