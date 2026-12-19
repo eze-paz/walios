@@ -2,9 +2,9 @@
 # The XFCE desktop as wasm shared libraries plus programs that link them at load time (Penguin ld-link.js), on Actions
 # (penguin-shlibs.yml, job desktop). Usage: bash build-desktop.sh <toolchain dir> <work dir> <out dir> <report>
 #   PKGS    the programs' packages, rebuilt with build/farm/build-one.sh (default below)
-#   CUTOFF  the newest farm release whose overlays count (default: the static desktop's newest, farm-2026-12-05-190)
+#   BASE    the farm releases whose overlays the packages build on, in order (default: the static desktop's own base chain)
 # 1. Alpine recipes and the farm's plan for PKGS give the dependency closure.
-# 2. Each closure package's overlay comes from the newest farm release up to CUTOFF that built it (pick-overlays.mjs), so the
+# 2. The overlays of the base chain the static desktop's packages were built on (BASE, later releases win, as farm-wave.yml), so the
 #    libraries are the very archives the static desktop was linked from. They are PIC already (the farm compiles everything -fPIC).
 # 3. Each library archive becomes lib<name>.so: wasm-ld -shared --whole-archive --export-all (the farm compiles with hidden
 #    visibility), undefined symbols left for the loader. The sysroot's libffi and libc++/libc++abi are not PIC: they are linked
@@ -17,12 +17,12 @@ set -uo pipefail
 TC=$1; mkdir -p "$2" "$3"; W=$(cd "$2" && pwd); OUT=$(cd "$3" && pwd); touch "$4"; REPORT=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
 PKGS=${PKGS:-xfconf exo xfwm4 xfce4-panel xfdesktop thunar xfce4-settings mousepad ristretto xfce4-taskmanager}
-CUTOFF=${CUTOFF:-farm-2026-12-05-190}
+BASE=${BASE:-farm-2026-12-02-138 farm-2026-12-03-140 farm-2026-12-03-142 farm-2026-12-03-147 farm-2026-12-03-157 farm-2026-12-03-158 farm-2026-12-03-159 farm-2026-12-03-160 farm-2026-12-03-161 farm-2026-12-03-162 farm-2026-12-03-163 farm-2026-12-03-164 farm-2026-12-03-165 farm-2026-12-03-166 farm-2026-12-03-167 farm-2026-12-03-168 farm-2026-12-03-169 farm-2026-12-04-170}
 say() { echo "$*" | tee -a "$REPORT"; }
 T0=$(date +%s); el() { echo "$(( $(date +%s) - T0 )) s"; }
 source "$TC/env.sh"
 WOPT="$TC/binaryen/bin/wasm-opt"; LT="$HERE/ld-tool.mjs"
-say "## build-desktop.sh: $PKGS (overlays up to $CUTOFF)"
+say "## build-desktop.sh: $PKGS (base $BASE)"
 
 # ---- 1. recipes and plan
 rm -rf "$W/aports"; git clone -q --depth 1 https://github.com/alpinelinux/aports.git "$W/aports" || exit 1
@@ -33,19 +33,18 @@ node -e 'const p=require(process.argv[1]); const all=p.waves.flat(2).flatMap((c)
 grep -vxF -f <(echo "$PKGS" | tr ' ' '\n') "$W/closure-all.txt" > "$W/closure.txt"
 say "closure: $(wc -l < "$W/closure-all.txt") packages ($(wc -l < "$W/closure.txt") besides PKGS) [$(el)]"
 
-# ---- 2. overlays of the static desktop's own releases
-node "$HERE/pick-overlays.mjs" "$W/closure.txt" "$CUTOFF" "$W/picks.json" 2>&1 | tee -a "$REPORT"
+# ---- 2. overlays: the base chain the static desktop's packages were built on (walios farm/ci/request.json, 2026-12-04), fetched
+# as farm-wave.yml's base step does: every overlays*.tar.gz of each release in order, later releases win
 mkdir -p "$W/ov" "$W/overlay" "$W/overlay-idx"
-for row in $(node -e 'for (const r of require(process.argv[1])) console.log(r.tag + "|" + r.parts.join(",") + "|" + r.pkgs.join(","))' "$W/picks.json"); do
-  tag=${row%%|*}; rest=${row#*|}; parts=${rest%%|*}; pk=${rest#*|}; mem=(); for p in ${pk//,/ }; do mem+=("$p.overlay.tar.gz"); done
-  mkdir -p "$W/ov/$tag"
-  for part in ${parts//,/ }; do curl -fsSL --retry 5 --retry-delay 10 "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$part" | tar xzf - -C "$W/ov/$tag" "${mem[@]}" 2>/dev/null; done
-  say "  $tag: $(ls "$W/ov/$tag" | wc -l) of ${#mem[@]} overlays"
+for b in $BASE; do
+  for n in "" -2 -3 -4 -5 -6 -7 -8; do
+    curl -fsSL --retry 5 --retry-delay 10 -o "$W/o.tgz" "https://github.com/$GITHUB_REPOSITORY/releases/download/$b/overlays$n.tar.gz" || break
+    tar xzf "$W/o.tgz" -C "$W/ov"; rm -f "$W/o.tgz"
+  done
+  say "  base $b: $(ls "$W/ov" | wc -l) overlays so far"
 done
-# unpacked oldest release first (later wins), each package's archive list kept for build-one.sh (WALI_OVERLAY_IDX)
-for row in $(node -e 'for (const r of require(process.argv[1])) console.log(r.tag)' "$W/picks.json"); do
-  for t in "$W/ov/$row"/*.overlay.tar.gz; do [ -f "$t" ] || continue; tar xzf "$t" -C "$W/overlay"; tar tzf "$t" | grep '\.a$' > "$W/overlay-idx/$(basename "$t" .overlay.tar.gz).list" || true; done
-done
+for t in "$W/ov"/*.overlay.tar.gz; do [ -f "$t" ] || continue; tar xzf "$t" -C "$W/overlay"; tar tzf "$t" | grep '\.a$' > "$W/overlay-idx/$(basename "$t" .overlay.tar.gz).list" || true; done
+for p in $(cat "$W/closure-all.txt"); do [ -f "$W/overlay-idx/$p.list" ] || miss="${miss:-} $p"; done; say "closure packages without an overlay:${miss:- none}"
 du -sh "$W/overlay" | sed 's/^/overlay: /' | tee -a "$REPORT"
 
 # ---- 3. the libraries
@@ -66,7 +65,7 @@ for p in $(cat "$W/closure.txt"); do
     f="$W/overlay/$a"; b=$(basename "$a" .a); [ -f "$f" ] || continue
     case "$b" in lib*) ;; *) continue;; esac
     [ -f "$SO/$b.so" ] && continue
-    "$WALI_LLVM/llvm-ar" t "$f" 2>/dev/null | grep -q '\.o$' || continue   # an empty or text-only archive
+    [ "$("$WALI_LLVM/llvm-ar" t "$f" 2>/dev/null | grep -c '\.o$')" -gt 0 ] || continue   # an empty or text-only archive (no grep -q: with pipefail an early exit fails a large archive)
     mkso "${b#lib}" "$f"
   done
 done 2>&1 | tee -a "$REPORT"
