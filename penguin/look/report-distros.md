@@ -1,55 +1,10 @@
-# penguin-look-distros run 50547960308 (2026-12-19)
+# penguin-look-distros run 50552701606 (2026-12-19)
 
-- release: penguin-look-distros-2
-- penguin-look-mint.tar.gz: 7405826 bytes
-- penguin-look-xubuntu.tar.gz: 5408475 bytes
-- penguin-look-yaru.tar.gz: 3766323 bytes
+- release: penguin-look-distros-3
+- penguin-look-fluent.tar.gz: 12061623 bytes
+- penguin-look-orchis.tar.gz: 9341831 bytes
 
-## build-mint.log
-```
-  /usr/share/fonts/penguin/UbuntuSansMono[wght].ttf: Ubuntu Sans Mono / ExtraLight
-  /usr/share/fonts/penguin/UbuntuSansMono[wght].ttf: Ubuntu Sans Mono / Light
-  /usr/share/fonts/penguin/UbuntuSansMono[wght].ttf: Ubuntu Sans Mono / Medium
-  /usr/share/fonts/penguin/UbuntuSansMono[wght].ttf: Ubuntu Sans Mono / SemiBold
-  /usr/share/fonts/penguin/UbuntuSansMono[wght].ttf: Ubuntu Sans Mono / Bold
-  /usr/share/fonts/penguin/UbuntuSansMono[wght].ttf: Ubuntu Sans Mono / 
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Regular
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Thin
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / ExtraLight
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Light
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Medium
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / SemiBold
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Bold
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / ExtraBold
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Condensed Thin
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Condensed ExtraLight
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Condensed Light
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Condensed Regular
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Condensed Medium
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Condensed SemiBold
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Condensed Bold
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Condensed ExtraBold
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / 
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Regular
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Thin
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Light
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Medium
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Bold
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Extra Bold
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Condensed Thin
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Condensed Light
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Condensed
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Condensed Medium
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Condensed Bold
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Condensed Extra Bold
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / 
-themes: Mint-Y 
-  Mint-Y: gtk-3.0 index.theme xfwm4 
-files: 5070, links: 6019
--rw-r--r-- 1 runner runner 7405826 Dec 19 22:29 /home/runner/work/walios/walios/out/penguin-look-mint.tar.gz
-```
-
-## build-xubuntu.log
+## build-fluent.log
 ```
 
 Running kernel seems to be up-to-date.
@@ -61,61 +16,68 @@ No containers need to be restarted.
 No user sessions are running outdated binaries.
 
 No VM guests are running outdated hypervisor (qemu) binaries on this host.
-greybird-gtk-theme_3.23.3-1_all.deb
-elementary-xfce-icon-theme_0.19-1_all.deb
+Fluent-gtk-theme 7a49a46 2026-08-18
+Fluent-icon-theme c8a244f 2026-08-31
 fonts-noto-core_20201225-2_all.deb
-elementary-xfce: 3090 files, 2504 links, 59 folders
-elementary-xfce-dark: 90 files, 237 links, 4 folders
+themes there: Fluent-Dark Fluent-Dark-compact Fluent-Light Fluent-Light-compact 
+Fluent: 5547 files, 8995 links, 24 folders
+Fluent-light: 5547 files, 8995 links, 24 folders
+Fluent-dark: 5547 files, 8995 links, 24 folders
+photo 3840 2560
 fonts:
   /usr/share/fonts/penguin/NotoSans-Bold.ttf: Noto Sans / Bold
   /usr/share/fonts/penguin/NotoSans-Italic.ttf: Noto Sans / Italic
   /usr/share/fonts/penguin/NotoSans-Regular.ttf: Noto Sans / Regular
-themes: Greybird 
-  Greybird: gtk-3.0 index.theme xfwm4 
-files: 3373, links: 2507
--rw-r--r-- 1 runner runner 5408475 Dec 19 22:29 /home/runner/work/walios/walios/out/penguin-look-xubuntu.tar.gz
+themes: Fluent-Dark Fluent-Light 
+  Fluent-Dark: gtk-3.0 index.theme xfwm4 
+  Fluent-Light: gtk-3.0 index.theme xfwm4 
+files: 17044, links: 23961
+-rw-r--r-- 1 runner runner 12061623 Dec 19 23:17 /home/runner/work/walios/walios/out/penguin-look-fluent.tar.gz
 ```
 
-## build-yaru.log
+## build-orchis.log
 ```
-  /usr/share/fonts/penguin/UbuntuSansMono[wght].ttf: Ubuntu Sans Mono / ExtraLight
-  /usr/share/fonts/penguin/UbuntuSansMono[wght].ttf: Ubuntu Sans Mono / Light
-  /usr/share/fonts/penguin/UbuntuSansMono[wght].ttf: Ubuntu Sans Mono / Medium
-  /usr/share/fonts/penguin/UbuntuSansMono[wght].ttf: Ubuntu Sans Mono / SemiBold
-  /usr/share/fonts/penguin/UbuntuSansMono[wght].ttf: Ubuntu Sans Mono / Bold
-  /usr/share/fonts/penguin/UbuntuSansMono[wght].ttf: Ubuntu Sans Mono / 
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Regular
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Thin
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / ExtraLight
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Light
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Medium
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / SemiBold
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Bold
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / ExtraBold
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Condensed Thin
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Condensed ExtraLight
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Condensed Light
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Condensed Regular
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Condensed Medium
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Condensed SemiBold
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Condensed Bold
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / Condensed ExtraBold
-  /usr/share/fonts/penguin/UbuntuSans[wdth,wght].ttf: Ubuntu Sans / 
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Regular
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Thin
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Light
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Medium
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Bold
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Extra Bold
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Condensed Thin
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Condensed Light
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Condensed
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Condensed Medium
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Condensed Bold
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / Condensed Extra Bold
-  /usr/share/fonts/penguin/Ubuntu[wdth,wght].ttf: Ubuntu / 
-themes: Yaru 
-  Yaru: gtk-3.0 index.theme xfwm4 
-files: 1837, links: 1680
--rw-r--r-- 1 runner runner 3766323 Dec 19 22:29 /home/runner/work/walios/walios/out/penguin-look-yaru.tar.gz
+
+Running kernel seems to be up-to-date.
+
+No services need to be restarted.
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+Orchis-theme a4c48a4 2026-09-14
+Tela-icon-theme a1fffc5 2026-08-10
+fonts-roboto-unhinted_2%3a0~20170802-3_all.deb
+themes there: Orchis-Dark Orchis-Dark-Compact Orchis-Dark-Compact-hdpi Orchis-Dark-Compact-xhdpi Orchis-Dark-hdpi Orchis-Dark-xhdpi Orchis-Light Orchis-Light-Compact Orchis-Light-Compact-hdpi Orchis-Light-Compact-xhdpi Orchis-Light-hdpi Orchis-Light-xhdpi 
+Tela: 6663 files, 11519 links, 25 folders
+Tela-dark: 6663 files, 11519 links, 25 folders
+photo 3840 2560
+fonts:
+  /usr/share/fonts/penguin/Roboto-Bold.ttf: Roboto / Bold
+  /usr/share/fonts/penguin/Roboto-Italic.ttf: Roboto / Italic
+  /usr/share/fonts/penguin/Roboto-Medium.ttf: Roboto,Roboto Medium / Medium,Regular
+  /usr/share/fonts/penguin/Roboto-Regular.ttf: Roboto / Regular
+themes: Orchis-Dark Orchis-Light 
+  Orchis-Dark: gtk-3.0 index.theme xfwm4 
+  Orchis-Light: gtk-3.0 index.theme xfwm4 
+files: 13641, links: 21016
+-rw-r--r-- 1 runner runner 9341831 Dec 19 23:17 /home/runner/work/walios/walios/out/penguin-look-orchis.tar.gz
+```
+
+## build-whitesur.log
+```
+
+Running kernel seems to be up-to-date.
+
+No services need to be restarted.
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+WhiteSur-gtk-theme d578265 2026-09-11
+install failed: WhiteSur-gtk-theme
 ```
