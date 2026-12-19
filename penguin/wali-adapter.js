@@ -45,7 +45,8 @@ const dec = new TextDecoder(), enc = new TextEncoder();
 
 export function makeWali(module, memory, K0, blk, dlFrom) {
   // With a block, the program counts as waiting during every system call, so its block may be moved.
-  const K1 = !blk ? K0 : (n, a, b, c, d, e, f) => { blk.release(); let r; try { r = K0(n, a, b, c, d, e, f); } catch (x) { if (x instanceof WebAssembly.Exception) blk.acquire(); throw x; } blk.acquire(); return r; };
+  let sysDbg = 0;   // LD_DEBUG=1: the first system calls after the libraries load go to the host console
+  const K1 = !blk ? K0 : (n, a, b, c, d, e, f) => { if (sysDbg && ++sysDbg < 600) console.error('[ld] sys ' + n + ' ' + [a, b, c, d].join(' ')); blk.release(); let r; try { r = K0(n, a, b, c, d, e, f); } catch (x) { if (x instanceof WebAssembly.Exception) blk.acquire(); throw x; } blk.acquire(); return r; };
   let win = null; // while a vfork child branch runs here, its system calls go to the real child (see vfork below)
   const K = (n, a, b, c, d, e, f) => (win ? win(n, a, b, c, d, e, f) : K1(n, a, b, c, d, e, f));
   const size = () => (blk ? blk.size : memory.buffer.byteLength); let vb = -1;
@@ -421,7 +422,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   };
   sys.vfork = sys.fork;
   // A loop check found its word set: any system call lets Linux deliver signals, run timers and switch to another program.
-  let ready = false; const tick = () => { blk.ticked(); if (ready && state === 'none' && !win) K1(NR.getpid, 0, 0, 0, 0, 0, 0); return 0; };
+  let ready = false, nTick = 0, dbgTick; const tick = () => { if (dbgTick === undefined) dbgTick = !!ldIo?.debug?.(); if (dbgTick && (++nTick <= 30 || nTick % 200 === 0)) console.error('[ld] tick ' + nTick + ' ' + (new Error().stack || '').split('\n').slice(2, 9).map((s) => s.trim().replace(/^at /, '').slice(0, 90)).join(' < ')); blk.ticked(); if (ready && state === 'none' && !win) K1(NR.getpid, 0, 0, 0, 0, 0, 0); return 0; };
 
   // ---- fork for programs without Asyncify (Python). Their libc runs the child branch in the parent
   // and expects CHILD_DONE once it execs or exits. Here a real Linux child is made that shares this
@@ -506,7 +507,8 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     while (p < b.length) { const id = b[p++], n = u(), e = p + n; if (id === 1) { r.mem = u(); r.align = u(); r.table = u(); } p = e; } return r; };
   const recs = [], slots = new Map();   // what a later thread or fork needs to link the same modules at the same places
   const addFn = (f, h, name) => { if (typeof f !== 'function') return 0; const t = inst.exports.__indirect_function_table, i = t.length; t.grow(1); t.set(i, f); slots.set(i, [h, name]); return i; };
-  const room = (n, align) => { const raw = growBy(Math.ceil((n + align) / PAGE) || 1); if (raw < 0) throw new Error('out of memory'); return (raw + align - 1) & ~(align - 1); };
+  // zeroed: a reused memory keeps old bytes there, and a library's bss (its __wasm_init_memory flag among them: a stale 1 waits forever) must start at 0
+  const room = (n, align) => { const k = Math.ceil((n + align) / PAGE) || 1, raw = growBy(k); if (raw < 0) throw new Error('out of memory'); view(); u8.fill(0, raw, raw + k * PAGE); return (raw + align - 1) & ~(align - 1); };
   const tlsSize = (x) => (x.__tls_size ? x.__tls_size.value : 0), tlsRoom = (x) => room(tlsSize(x), Math.max(x.__tls_align ? x.__tls_align.value : 16, 16));
   function relink({ recs: rs, slots: sl, len, fork }) {
     const exp = inst.exports, table = exp.__indirect_function_table; if (table.length < len) table.grow(len - table.length);
@@ -528,13 +530,15 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   const ldIo = { memory, blk, room, tlsRoom, wali: () => waliBag,
     keepTls: (x, at) => { view(); const n = tlsSize(x), keep = u8.slice(at, at + n); x.__wasm_init_tls(at); view(); u8.set(keep, at); },
     envPaths: () => { loadArgs(); const e = dec.decode(envBytes).split('\0').find((x) => x.startsWith('LD_LIBRARY_PATH=')); return e ? e.slice(16).split(':').filter(Boolean) : []; },
+    peek32: (at) => { view(); return u32[at >>> 2]; },
+    debug: () => { loadArgs(); return dec.decode(envBytes).split('\0').includes('LD_DEBUG=1'); },
     readLib: null, log: (m) => { console.error('[ld] ' + m); withStr(m + '\n', (p) => K(NR.write, 2, p, enc.encode(m + '\n').length, 0, 0, 0)); } };
   ldIo.readLib = libReader({ blk, readAll: (path) => withStr(path, (p) => readFile(p)),
     stat: (path) => withStr(path, (p) => { const t = alloc(256); if (t < 0) return null; try { if (K(NR.statx, AT_FDCWD, p, 0, 0x7ff, t, 0) < 0) return null; view(); const d = new DataView(u8.buffer, u8.byteOffset + t, 256), q = (o) => d.getUint32(o, true) + d.getUint32(o + 4, true) * 2 ** 32;
       return [d.getUint32(136, true), d.getUint32(140, true), q(32), q(40), q(112), d.getUint32(120, true), d.getUint16(28, true) & 0o170000].join(':'); } finally { release(t, 256); } }) });
   const ldLookup = (n) => (ld ? ld.lookup(n) : undefined);
   function ldLoad() {
-    try { ld.load(inst); }
+    try { ld.load(inst); if (ldIo.debug()) sysDbg = 1; }
     catch (e) { const m = 'error while loading shared libraries: ' + (e && e.message || e); ldIo.log(m); sys.exit_group(127); throw e; }
   }
   const dlState = (fork) => { const l = ld ? ld.state(fork) : null; return recs.length || l ? { recs, slots: [...slots], len: inst.exports.__indirect_function_table.length, fork, ld: l } : null; };
@@ -633,7 +637,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     if (e.__stack_pointer) e.__stack_pointer.value = u32[h]; if (e.__tls_base) e.__tls_base.value = u32[h + 1];
     forkRet = 0; state = 'rewinding'; e.asyncify_start_rewind(abuf + 16); loop();
   }
-  function threadChild(arg) { stackTop = 0; if (blk) blk.acquire(); ready = true; view(); ctl = (arg & ~(PAGE - 1)) + CTL; const a = Atomics.exchange(i32, arg >> 2, 0); inst.exports.__wasm_thread_start_libc(K(NR.gettid, 0, 0, 0, 0, 0, 0), a); sys.exit(0); }
+  function threadChild(arg) { stackTop = 0; if (blk) blk.acquire(); ready = true; if (ld) ld.threadTls(); view(); ctl = (arg & ~(PAGE - 1)) + CTL; const a = Atomics.exchange(i32, arg >> 2, 0); inst.exports.__wasm_thread_start_libc(K(NR.gettid, 0, 0, 0, 0, 0, 0), a); sys.exit(0); }
   // A handler with three arguments (SA_SIGINFO) gets the siginfo in its program's layout, and an empty ucontext.
   function callHandler(f, sig, copySiginfo) { if (!blk) return handler(f, sig, copySiginfo); blk.acquire(); try { return handler(f, sig, copySiginfo); } finally { blk.release(); } }
   let cancelled = 0; const EINTR = -4; const CANCEL = new Set('read write readv writev pread64 pwrite64 preadv pwritev open openat recvfrom sendto recvmsg sendmsg accept accept4 connect poll ppoll select pselect6 epoll_wait epoll_pwait nanosleep clock_nanosleep wait4 waitid fsync fdatasync pause rt_sigsuspend rt_sigtimedwait futex'.split(' ').map((n) => 'SYS_' + n));

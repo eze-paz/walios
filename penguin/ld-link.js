@@ -58,7 +58,7 @@ export function thunkModule(N, sigs) {
 
 // ---- the linker of one process (one per instance of the program: a thread or a fork has its own, made from state())
 // io: { module, memory, blk, readLib(path) -> {module, info} | null, envPaths() -> [dirs], room(size, align) -> address,
-//       tlsRoom(exports) -> address, keepTls(exports, at) (fork: keeps the TLS data the parent had there), log(msg) }
+//       tlsRoom(exports) -> address, keepTls(exports, at) (fork: keeps the TLS data the parent had there), log(msg), debug() -> LD_DEBUG=1, peek32(address) }
 export function makeLinker(main, io) {
   const info = infoOf(main);
   if (!info) return null; if (info.error) throw new Error('ld: ' + info.error);
@@ -130,7 +130,7 @@ export function makeLinker(main, io) {
     if (io.blk) io.blk.adopt(l.inst);
   }
   // after every module exists: GOT entries, trampolines, function slots
-  function bind() {
+  function bind(quiet) {   // quiet: relink (fork, thread) runs before the worker holds its block, so no system call (the log writes fd 2)
     missing = new Set();
     const gotFns = []; for (const l of libs) gotFns.push(...Object.keys(l.got.func)); gotFns.push(...Object.keys(mainGot['GOT.func']));
     slotsFor(gotFns);
@@ -139,7 +139,7 @@ export function makeLinker(main, io) {
     fill(mainGot['GOT.mem'], null, 'the program'); for (const n in mainGot['GOT.func']) if (slots.has(n)) mainGot['GOT.func'][n].value = slots.get(n);
     const fillT = (tr) => { if (!tr) return; tr.syms.forEach((n, k) => { const f = fnOf(n); if (f) tr.t.set(k, f.f); else missing.add(n); }); };
     fillT(mainTramp); for (const l of libs) fillT(l.tramp);
-    if (missing.size) io.log('ld: ' + missing.size + ' unresolved functions (they trap when called): ' + [...missing].slice(0, 20).join(' ') + (missing.size > 20 ? ' ...' : ''));
+    if (missing.size && !quiet) io.log('ld: ' + missing.size + ' unresolved functions (they trap when called): ' + [...missing].slice(0, 20).join(' ') + (missing.size > 20 ? ' ...' : ''));
   }
   const hasHook = info.funcImports.some((x) => x.module === 'wali' && x.name === '__wali_ld_ctors');
   return {
@@ -147,27 +147,36 @@ export function makeLinker(main, io) {
     // a new process: find, place, instantiate, bind, relocate, TLS; constructors now if the program has no hook for them
     load(i) {
       inst = i; table = i.exports.__indirect_function_table; if (!table) throw new Error('ld: the program exports no table');
-      gather();
-      for (const l of order()) { const d = l.info.dl; l.memBase = d.mem ? io.room(d.mem, 2 ** d.align) : 0; l.tableBase = table.length; if (d.table) table.grow(d.table); instantiate(l); }
-      bind();
+      const dbg = io.debug?.() ? (m) => io.log('ld: ' + (performance.now() / 1000).toFixed(3) + ' ' + m) : null;
+      gather(); dbg?.(libs.length + ' libraries: ' + order().map((l) => l.name).join(' '));
+      for (const l of order()) { const d = l.info.dl; l.memBase = d.mem ? io.room(d.mem, 2 ** d.align) : 0; l.tableBase = table.length; if (d.table) table.grow(d.table); instantiate(l); dbg?.(l.name + ' at ' + l.memBase + ' (' + d.mem + ' bytes), table ' + l.tableBase + ' (+' + d.table + ')'); }
+      bind(); dbg?.('bound; table ' + table.length);
+      this.dbg = dbg;
       for (const l of order()) { const x = l.inst.exports; if (x.__wasm_apply_data_relocs) x.__wasm_apply_data_relocs(); l.tls = x.__wasm_init_tls ? io.tlsRoom(x) : -1; if (l.tls >= 0) x.__wasm_init_tls(l.tls); }
       loaded = true; if (!hasHook) this.ctors();
     },
-    ctors() { if (ctorsDone || !loaded) return; ctorsDone = true; for (const l of order()) { const c = l.inst.exports.__wasm_call_ctors; if (c) c(); } },
+    ctors() { if (ctorsDone || !loaded) return; ctorsDone = true; for (const l of order()) { const c = l.inst.exports.__wasm_call_ctors; this.dbg?.('ctors ' + l.name); if (c) c(); } this.dbg?.('ctors done'); },
     // what a fork or a thread needs to link the same modules at the same places
-    state(fork) { return loaded ? { libs: libs.map((l) => ({ name: l.name, path: l.path, module: l.module, info: l.info, memBase: l.memBase, tableBase: l.tableBase, tls: l.tls })), slots: slotList.slice(), len: table.length, fork } : null; },
+    state(fork) { return loaded ? { libs: libs.map((l) => ({ name: l.name, path: l.path, module: l.module, info: l.info, memBase: l.memBase, tableBase: l.tableBase, tls: l.tls, flag: l.inst.exports.__wasm_init_memory_flag ? l.memBase + l.inst.exports.__wasm_init_memory_flag.value : -1 })), slots: slotList.slice(), len: table.length, fork } : null; },
     // the same, in a new instance of the program (fork: memory copied, so data, relocations and constructors are done; thread: new TLS)
     relink(i, st) {
       inst = i; table = i.exports.__indirect_function_table; libs.length = 0; for (const l of st.libs) libs.push({ ...l });
       const want = Math.max(...st.libs.map((l) => l.tableBase + l.info.dl.table), 0); if (table.length < want) table.grow(want - table.length);
+      // a library's start code (__wasm_init_memory) waits until its flag in the process's memory says 2 (done). A thread that starts while
+      // its process exits finds that memory given back (0, or another process's bytes) and would wait forever, holding a CPU: give up instead
+      for (const l of libs) if (l.flag >= 0 && io.peek32 && io.peek32(l.flag) !== 2) throw new Error('ld: ' + l.name + ' is not set up in this process any more (it is exiting)');
       for (const l of order()) instantiate(l);
       if (table.length < st.len) table.grow(st.len - table.length);
       // the slots again, at the same numbers
       const fns = []; for (const [at, s, own] of st.slots) { if (own) { slots.set(s, at); slotList.push([at, s, 1]); continue; } const x = fnOf(s); if (x) fns.push({ at, s, ...x }); }
       const fs = fp ? thunks(fns) : fns.map((x) => x.f); fns.forEach((x, k) => { table.set(x.at, fs[k]); slots.set(x.s, x.at); slotList.push([x.at, x.s]); });
-      bind();
-      for (const l of order()) { const x = l.inst.exports; if (l.tls >= 0 && x.__wasm_init_tls) { if (st.fork) io.keepTls(x, l.tls); else { l.tls = io.tlsRoom(x); x.__wasm_init_tls(l.tls); } } }
+      bind(true);
+      // a fork keeps the TLS it had (memory copied); a thread gets new TLS in threadTls(), once it holds its block: allocating makes a
+      // system call, and attach() (where relink runs) comes before the thread worker acquires the block
+      for (const l of order()) { const x = l.inst.exports; if (l.tls >= 0 && x.__wasm_init_tls) { if (st.fork) io.keepTls(x, l.tls); else l.tlsDue = true; } }
       loaded = true; ctorsDone = true;
+    },
+    threadTls() { for (const l of order()) if (l.tlsDue) { const x = l.inst.exports; l.tls = io.tlsRoom(x); x.__wasm_init_tls(l.tls); l.tlsDue = false; }
     },
     // dlopen()/dlsym() of the process see the loaded libraries too
     lookup(name) { const x = fnOf(name); return x ? x.f : undefined; },
