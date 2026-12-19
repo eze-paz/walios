@@ -14,11 +14,11 @@ export const createShared = () => ({ table: new SharedArrayBuffer((ST + MAXID) *
 
 // --- the page: makes workers, passes ports on, gives every worker each compiled program
 export function createFleet(spawn, base, want) {
-  const shared = createShared(), t = new Int32Array(shared.table), all = new Map(), modules = []; let closed = false, later = false;
+  const shared = createShared(), t = new Int32Array(shared.table), all = new Map(), modules = [], libs = []; let closed = false, later = false;
   // How many idle workers may hold a memory. WebKit crashes the page when many memories of 2 GB are reserved at once.
   // In the one shared memory: one for every 64 MB of it.
   t[HOLD] = base.pool ? Math.min(KEEP, new Int32Array(base.pool.ctl)[7] >> 10) : globalThis.SPARE_MEMORIES ?? (/AppleWebKit/.test(globalThis.navigator?.userAgent || '') && !/Chrom/.test(navigator.userAgent) ? 2 : KEEP);
-  const add = (id, idle) => { Atomics.store(t, ST + id, BUSY); const w = spawn((m) => on(id, m)); if (!w) return { post() {} }; all.set(id, w); w.post({ type: 'setup', id, idle, shared, modules, ...base }); return w; };   // an idle one says READY itself
+  const add = (id, idle) => { Atomics.store(t, ST + id, BUSY); const w = spawn((m) => on(id, m)); if (!w) return { post() {} }; all.set(id, w); w.post({ type: 'setup', id, idle, shared, modules, libs, ...base }); return w; };   // an idle one says READY itself
   const refill = () => { if (later || closed) return; later = true; setTimeout(() => { later = false; if (closed) return; for (let n = want - Atomics.load(t, IDLE) - pending; n > 0; n--) { pending++; add(Atomics.add(t, NEXT, 1), true); } }, 0); };
   let pending = 0;
   function on(id, m) { switch (m.type) {
@@ -26,6 +26,7 @@ export function createFleet(spawn, base, want) {
     case 'fast_ready': pending--; return true;
     case 'fast_refill': refill(); return true;
     case 'fast_module': modules.push([m.i, m.module]); for (const [k, w] of all) if (k !== id) w.post({ type: 'module', i: m.i, module: m.module }); return true;
+    case 'fast_lib': libs.push([m.k, m.v]); for (const [k, w] of all) if (k !== id) w.post({ type: 'lib', k: m.k, v: m.v }); return true;   // a shared library compiled (ld-cache.js)
     case 'fast_gone': all.delete(id); refill(); return true; } return false; }
   return { open: refill, start(init) { for (const [id, w] of all) if (Atomics.compareExchange(t, ST + id, READY, BUSY) === READY || Atomics.compareExchange(t, ST + id, FULL, BUSY) === FULL) { Atomics.sub(t, IDLE, 1); w.post(init); refill(); return; } add(Atomics.add(t, NEXT, 1), false).post(init); refill(); },
     close: () => { closed = true; } };

@@ -59,7 +59,7 @@ if (process.env.FAST !== '0') {
                 let exec = null;
                 if (user_memory === UserMemory.Exec) {`);
   sub('                const c = user.context; if (!c) return c; const dl = user.dlState(false);\n', '                const c = user.context; if (!c) return c; const dl = user.dlState(false);\n                if (fast) return c;\n');
-  sub('        const message = raw;\n', '        const message = raw;\n        if (message.type === "setup") { setup_fast(message); return; }\n        if (message.type === "link") { fast.crew.link(message.port, start_fast); return; }\n        if (message.type === "module") { fast.images.add(message.i, message.module); return; }\n');
+  sub('        const message = raw;\n', '        const message = raw;\n        if (message.type === "setup") { setup_fast(message); return; }\n        if (message.type === "link") { fast.crew.link(message.port, start_fast); return; }\n        if (message.type === "module") { fast.images.add(message.i, message.module); return; }\n        if (message.type === "lib") { (globalThis.__penguinLd ||= new Map()).set(message.k, message.v); return; }\n');
   sub('function worker_imports({ vmlinux, memory }, user) {', `/** One less worker that uses the memory of the program that lent it. */
 function release_share(c) { if (c && c.borrowed) { c.borrowed = false; if (c.blk) c.blk.drop(); else Atomics.sub(c.shares, 0, 1); } }
 // A program's memory: its own, or its block of the shared one (which its worker must hold meanwhile).
@@ -71,6 +71,7 @@ function setup_fast(m) {
     m.memory.grow(0); if (m.pool) { poolRaw = m.pool; pool = new Pool(poolRaw); }
     fast = { m, crew: new Crew(m, postMessage, listen_endpoint), images: new Images(m.shared, postMessage), ended: false, worn: false, spare: null, next: null, user: null };
     for (const [i, module] of m.modules) fast.images.add(i, module);
+    for (const [k, v] of m.libs || []) (globalThis.__penguinLd ||= new Map()).set(k, v); globalThis.__penguinLdShare = (k, v) => postMessage({ type: 'fast_lib', k, v });
     const { crew, images } = fast;
     fast.drop = (c) => { if (c.own) { if (c.blk) c.blk.drop(); else fast.worn = true; } release_share(c); };
     // The spare memory, if it can hold a program of this kind. A block that was moved out meanwhile is not worth bringing back.
