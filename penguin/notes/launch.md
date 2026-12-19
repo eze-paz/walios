@@ -70,15 +70,26 @@ Chromium, warm, desktop drawn: 12.5 s before (the old x11-live.mjs and adapter, 
 Checked and not done:
 - fontconfig without a cache scans 334 bitmap fonts in each GTK program: giving it DejaVu only changed nothing measurable.
 - More kernel CPUs (8): no faster; 2: slower.
-- A memory snapshot of a booted kernel or a started desktop: not done. Penguin's state is the kernel's memory plus the stacks of many workers
-  (each kernel thread and program in its own worker), which a page cannot save; unkernel does not ship one either (their Suspend/Resume
-  is the user's own, ~30 MB in IndexedDB). With the desktop at 3.4 s warm, of which boot to X is 1.2 s, the gain would be ~2 s.
-- Compiled wasm kept between visits: Chromium keeps the kernel's compiled code itself (compileStreaming from the HTTP cache); programs are
-  compiled in the kernel's workers from bytes (`new WebAssembly.Module`), which browsers do not cache. Not done.
+- A memory snapshot of a booted kernel or a started desktop: not possible here. Penguin's state is the kernel's memory plus the native
+  stacks of many workers (each kernel thread and program runs in its own worker), and a page cannot save or restore a worker's stack;
+  unkernel does not ship one either (their Suspend/Resume is the user's own, ~30 MB in IndexedDB). The kernel's boot is ~0.3 s anyway; the
+  desktop's 3.4 s is XFCE's programs starting.
+- Compiled wasm kept between visits (the nearest thing to a snapshot): Chromium trace of the desktop's first 5 s (v8.wasm events, 2026-12-20):
+  on the programs' own threads, baseline compile 424 ms and lazy compile 547 ms (41,000 functions), validation 348 ms, summed over ~20
+  programs running in parallel; optimizing compile 1,820 ms runs on background threads. So a code cache could save at most ~1 s of CPU spread
+  over the programs, less in wall time. Programs are compiled in the kernel's workers from bytes (`new WebAssembly.Module`, vendor host
+  code), which browsers do not cache; compileStreaming from Cache Storage would be needed. Not done.
+
+## Full check of CLAUDE.md with the adapter change (pg-launch, 2026-12-20, `sh full.sh`, BLOCKS=4095, on the Mac)
+
+| | t-fork.sh | mods.py | stop.sh | t-start.sh |
+|---|---|---|---|---|
+| Chromium 159 | 18 ok | 15 ok | 13 ok | 16 ok |
+| Firefox | 18 ok | 15 ok | 13 ok | 16 ok |
+| WebKit | 18 ok | 15 ok | 13 ok | 16 ok |
 
 ## Files (pg-launch)
 - `x11-live.mjs`: launch path only (FAST, PRECONV, LEAN, PRELOAD, serving, Cache Storage, re-attach); the theme and the guest scripts untouched.
 - `launch-session.sh`, `launch-serve.mjs`, `launch-shell.mjs` (new); `wali-adapter.js` ([other] commit).
 - `t-launch.mjs`: the measurement (also `CLICK=1`, `REATTACH=1`, `DUMP=`, `RATE=` through the server); `t-launch-prof.mjs`: a CPU profile
   of all threads of the desktop's start (Chromium).
-- Not run: the full check of CLAUDE.md (t-fork.sh, mods.py, stop.sh, t-start.sh) with the adapter change.
