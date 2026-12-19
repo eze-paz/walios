@@ -7,7 +7,7 @@ name: penguin-kernel
 on:
   push:
     branches: [penguin, pg-kernel-build]
-    paths: ['penguin/kernel-build/pin.env', 'penguin/kernel-build/penguin.config', 'penguin/kernel-build/build.sh',
+    paths: ['penguin/kernel-build/pin.env', 'penguin/kernel-build/penguin.config', 'penguin/kernel-build/patches/**', 'penguin/kernel-build/build.sh',
             'penguin/kernel-build/publish.mjs', 'penguin/kernel-build/test.sh', 'penguin/kernel-build/t-kernel.sh', 'penguin/kernel-build/request', '.github/workflows/penguin-kernel.yml']
   workflow_dispatch:
 permissions: { contents: write }

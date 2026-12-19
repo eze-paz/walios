@@ -37,17 +37,20 @@ else
 fi
 nix build -L ".#kernel" ".#bytes" -o "$work/js"
 
-# 2. With penguin.config appended to the defconfig.
+# 2. With penguin.config appended to the defconfig, and Penguin's patches (patches/*.patch, in name order) applied to the source.
 cfg=$here/penguin.config
+pat=""; for f in "$here"/patches/*.patch; do if [ -e "$f" ]; then pat="$pat
+    patch -p1 --forward < \${$f}"; fi; done
 s0=$(date +%s)
 nix build -L --impure -o "$work/linux-penguin" --expr "
   let f = builtins.getFlake \"path:$work/distro\"; l = f.packages.$sys.linux; in
   l.overrideAttrs (o: { pname = \"linux-penguin\"; postPatch = (o.postPatch or \"\") + ''
-    cat \${$cfg} >> arch/wasm/configs/defconfig
+    cat \${$cfg} >> arch/wasm/configs/defconfig$pat
   ''; postBuild = (o.postBuild or \"\") + ''
     cp .config \$out/config
   ''; })"
 say "- penguin kernel built in $(( $(date +%s) - s0 )) s"
+for f in "$here"/patches/*.patch; do if [ -e "$f" ]; then say "  - patch $(basename "$f")"; fi; done
 for o in $(grep -o '^CONFIG_[A-Z0-9_]*' "$cfg"); do
   say "  - $(grep -E "^$o=|^# $o is not set" "$work/linux-penguin/config" || echo "$o missing")"
 done

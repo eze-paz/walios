@@ -415,6 +415,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
       // header for the child, whose adapter starts empty: stack pointer, tls base, scratch page
       view(); const h = abuf >> 2, e = inst.exports;
       u32[h] = e.__stack_pointer ? e.__stack_pointer.value : 0; u32[h + 1] = e.__tls_base ? e.__tls_base.value : 0; u32[h + 2] = scratch; u32[h + 3] = ctl;
+      u32[h + 6] = thr ? 1 : 0; u32[h + 7] = thr ? thr.tid : 0; u32[h + 8] = thr ? thr.a : 0;   // forked from a thread: the child replays that thread's entry
       u32[h + 4] = abuf + 64; u32[h + 5] = abuf + ASYNC_PAGES * PAGE;
       e.asyncify_start_unwind(abuf + 16); state = 'unwinding'; return 0;
     },
@@ -600,10 +601,15 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
 
   // Runs the program; a fork() comes back here with its stack saved in memory, Linux copies the
   // process, and both copies replay their stack from that memory.
+  // A thread forks too (vte, xfce4-terminal's library, spawns the shell from a GLib worker thread; git starts its helpers from a pthread):
+  // its entry runs in the same loop, and the child, like on Linux a copy of just that thread, replays the thread's entry instead of _start.
+  let thr = null;
   function run() { if (blk) blk.acquire(); if (LP && !full) setAside(); ready = true; loop(); }
+  function entry() { if (thr) inst.exports.__wasm_thread_start_libc(thr.tid, thr.a); else inst.exports._start(); }
   function loop() {
     for (;;) {
-      inst.exports._start();
+      entry();
+      if (thr && state !== 'unwinding') { sys.exit(0); return; }
       if (state !== 'unwinding') { sys.exit_group(0); return; }
       inst.exports.asyncify_stop_unwind();
       forkRet = K(NR.clone, FORK_ENTRY, abuf, 17 /* SIGCHLD */, 0, 0, 0);
@@ -614,9 +620,10 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     if (blk) blk.acquire(); ready = true;
     abuf = at >>> 0; view(); const h = abuf >> 2, e = inst.exports; scratch = u32[h + 2]; ctl = u32[h + 3]; top = 0; i32[ctl >> 2] = i32[(ctl >> 2) + 4] = 0; if (spare) { const r = spare; spare = null; release(r[0], r[1]); }
     if (e.__stack_pointer) e.__stack_pointer.value = u32[h]; if (e.__tls_base) e.__tls_base.value = u32[h + 1];
+    thr = u32[h + 6] ? { tid: u32[h + 7], a: u32[h + 8] } : null;
     forkRet = 0; state = 'rewinding'; e.asyncify_start_rewind(abuf + 16); loop();
   }
-  function threadChild(arg) { stackTop = 0; if (blk) blk.acquire(); ready = true; view(); ctl = (arg & ~(PAGE - 1)) + CTL; const a = Atomics.exchange(i32, arg >> 2, 0); inst.exports.__wasm_thread_start_libc(K(NR.gettid, 0, 0, 0, 0, 0, 0), a); sys.exit(0); }
+  function threadChild(arg) { stackTop = 0; if (blk) blk.acquire(); ready = true; view(); ctl = (arg & ~(PAGE - 1)) + CTL; const a = Atomics.exchange(i32, arg >> 2, 0); thr = { tid: K(NR.gettid, 0, 0, 0, 0, 0, 0), a }; loop(); }
   // A handler with three arguments (SA_SIGINFO) gets the siginfo in its program's layout, and an empty ucontext.
   function callHandler(f, sig, copySiginfo) { if (!blk) return handler(f, sig, copySiginfo); blk.acquire(); try { return handler(f, sig, copySiginfo); } finally { blk.release(); } }
   let cancelled = 0; const EINTR = -4; const CANCEL = new Set('read write readv writev pread64 pwrite64 preadv pwritev open openat recvfrom sendto recvmsg sendmsg accept accept4 connect poll ppoll select pselect6 epoll_wait epoll_pwait nanosleep clock_nanosleep wait4 waitid fsync fdatasync pause rt_sigsuspend rt_sigtimedwait futex'.split(' ').map((n) => 'SYS_' + n));
