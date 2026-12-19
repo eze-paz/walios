@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Boots both kernel packages build.sh made in Penguin, in Node, and runs checks on them (Actions, Linux; on the walios PC use the
 # Mac runners instead):   bash penguin/kernel-build/test.sh <build.sh's out dir>     (in the walios checkout)
-# Appends to <out>/report.md: t-kernel.sh and t-fork.sh on each kernel, and boot times, alternating, best of ROUNDS.
+# Appends to <out>/report.md: t-kernel.sh, t-fork.sh and t-start.sh on each kernel, and boot times, alternating, best of ROUNDS.
 set -uo pipefail
 out=$(cd "$1" && pwd); rep=$out/report.md; ROUNDS=${ROUNDS:-7}
 say() { echo "$*" | tee -a "$rep"; }
@@ -24,6 +24,9 @@ for v in stock penguin; do
   { echo '<details><summary>output</summary>'; echo; echo '```'; echo "$o" | tail -n 40 | cut -c1-300; echo '```'; echo '</details>'; } >> "$rep"
   o=$(run $v node run-node.mjs "$(cat "$src/t-fork.sh")" 4 100)
   say "- t-fork.sh: $(echo "$o" | grep -c '^ok ') ok, $(echo "$o" | grep -c '^FAIL ') failed$(echo "$o" | grep -q 'script finished' || echo ', did not finish')"
+  echo "$o" | grep '^FAIL' | sed 's/^/    /' >> "$rep"
+  o=$(run $v node run-node.mjs "$(cat "$src/t-start.sh")" 4 110)
+  say "- t-start.sh: $(echo "$o" | grep -c '^ok ') ok, $(echo "$o" | grep -c '^FAIL ') failed$(echo "$o" | grep -q 'script finished' || echo ', did not finish')"
   echo "$o" | grep '^FAIL' | sed 's/^/    /' >> "$rep"
 done
 # Boot: run-node with an empty script (kernel compile + boot + init + power off), and the kernel's own uptime when init starts.
