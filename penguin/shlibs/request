@@ -1,4 +1,4 @@
 # What penguin-shlibs.yml runs on a push that changes this file: test (the two-library test) and/or desktop (the XFCE build).
 # pkgs: <list> overrides build-desktop.sh's default program packages.
 desktop
-# run: 14 (zlib: packages named by the archives' __wali_needed lists)
+# run: 15 (libz.a members are .lo; check-links on run 14 found only zlib: 39 problems)
