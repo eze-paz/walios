@@ -1,4 +1,4 @@
 # What penguin-shlibs.yml runs on a push that changes this file: test (the two-library test) and/or desktop (the XFCE build).
 # pkgs: <list> overrides build-desktop.sh's default program packages.
 desktop
-# run: base chain of the static desktop (ed8862b)
+# run: second link drops archives with an empty stand-in after the recorded needs (gtk stays out)

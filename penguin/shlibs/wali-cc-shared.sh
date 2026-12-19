@@ -25,7 +25,7 @@ for a in "$@"; do
 done
 ov=; for a in ${WALI_OVERLAY_LIBS:-}; do shared "$a" || ov="$ov $a"; done
 echo "== $out" >> "$SHLIB_DIR/link.log"
-if WALI_OVERLAY_LIBS="$ov" WALI_EXTRA_LDFLAGS="-L$SHLIB_DIR/empty ${WALI_EXTRA_LDFLAGS:-}" "$REAL" -L"$SHLIB_DIR/empty" "${A[@]}" "$SHLIB_DIR/ldhook.o" \
+if WALI_SHLIB_EMPTY="$SHLIB_DIR/empty" WALI_OVERLAY_LIBS="$ov" WALI_EXTRA_LDFLAGS="-L$SHLIB_DIR/empty ${WALI_EXTRA_LDFLAGS:-}" "$REAL" -L"$SHLIB_DIR/empty" "${A[@]}" "$SHLIB_DIR/ldhook.o" \
      -Wl,--unresolved-symbols=import-dynamic -Wl,@"$SHLIB_DIR/libc.rsp" >> "$SHLIB_DIR/link.log" 2>&1; then
   # build-one.sh removes its build tree: the program is kept under $SHLIB_DIR/progs (one copy per link, the last one wins in map)
   mkdir -p "$SHLIB_DIR/progs"; k="$SHLIB_DIR/progs/$(basename "$out").$$"; cp "$out.shlib" "$k"

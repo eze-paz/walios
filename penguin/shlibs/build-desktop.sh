@@ -86,6 +86,11 @@ say "libraries done: $(ls "$SO" | wc -l), $(du -cb "$SO"/*.so | tail -1 | cut -f
 
 # ---- 4. the programs
 [ -f "$TC/bin/wali-cc.real" ] || mv "$TC/bin/wali-cc" "$TC/bin/wali-cc.real"; install -m 755 "$HERE/wali-cc-shared.sh" "$TC/bin/wali-cc"
+# this runner's copy of wali-cc (not walios's toolchain.sh): with WALI_SHLIB_EMPTY set (the second link only), an archive that has an
+# empty stand-in there is dropped after the archives' recorded needs are added -- a package's own archive records -lgtk-3 or the
+# overlay path of libgtk-3.a, which would put the static GTK back into the program
+grep -q WALI_SHLIB_EMPTY "$TC/bin/wali-cc.real" || sed -i 's|^  A+=("${NEEDED\[@\]}")$|&\n  [ -n "${WALI_SHLIB_EMPTY:-}" ] \&\& { K=(); for a in "${A[@]}"; do case "$a" in *.a) [ -f "$WALI_SHLIB_EMPTY/${a##*/}" ] \&\& continue;; -l*) [ -f "$WALI_SHLIB_EMPTY/lib${a#-l}.a" ] \&\& continue;; esac; K+=("$a"); done; A=("${K[@]}"); }|' "$TC/bin/wali-cc.real"
+grep -q WALI_SHLIB_EMPTY "$TC/bin/wali-cc.real" || { say "could not patch wali-cc (needs line not found)"; exit 1; }
 export SHLIB_DIR="$W/shlib" APORTS_DIR="$W/aports" WALI_OVERLAY_IDX="$W/overlay-idx"; : > "$SHLIB_DIR/map"; : > "$SHLIB_DIR/link.log"
 mkdir -p "$W/res"
 order=$(node -e 'const p=require(process.argv[1]), want=new Set(process.argv[2].split(" ")); const all=p.waves.flat(2).flatMap((c)=>String(c).split(/\s+/)); console.log([...new Set(all)].filter((x)=>want.has(x)).join(" "))' "$W/plan.json" "$PKGS")
