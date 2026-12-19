@@ -16,6 +16,7 @@ export DBUS_SESSION_BUS_ADDRESS=$(head -1 /run/user/0/dbus-addr)
 /usr/lib/xfce4/xfconf/xfconfd >/tmp/xfconfd.log 2>&1 &     # dbus-activated, it exits at once on Penguin (spike notes/desktop.md)
 sleep 2
 echo "@x $(now) s: starting XFCE"
+[ -f /etc/penguin-look.sh ] && . /etc/penguin-look.sh   # Penguin's look (look/), when the image has it
 startxfce4-walios >/tmp/session.log 2>&1 &
 nc -l -p 8099 </dev/null >/dev/null; echo "@x $(now) s: page is done"
 ps | grep -v -E ' (ps|grep|sh|sleep|nc|sed)( |$)' | sed 's/^/@x ps /' | tail -20

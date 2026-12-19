@@ -37,6 +37,9 @@ const script = guest.slice(0, guest.indexOf('nc -l -p 8099')).split('\n').filter
   .replace('1280x720x24', '$S').replace('-nolock -fbdir', '-nolock -noreset -fbdir')
   .replace('ln -sf', 'S=$(sed -n "s/.*penguin.screen=\\([0-9x]*\\).*/\\1x24/p" /proc/cmdline); S=${S:-1280x800x24}\nln -sf')
   + '\necho "@x $(now) s: desktop started"\nwhile read -r l; do sh -c "$l" 2>&1; echo @@done; done\nwhile :; do sleep 3600; done\n';
+// Penguin's look (look/, notes/look.md): themes, icons, fonts, wallpaper and the desktop's settings; LOOK=0 leaves walios's own look.
+// LOOK_TAR=<file> takes a local look pack instead of the published one.
+if (process.env.LOOK !== '0') { const L = await import('./look/look.mjs'); if (process.env.LOOK_TAR) console.log('look pack: ' + process.env.LOOK_TAR); await L.fetchLook(); lazyExtra.push(...L.lookEntries()); }
 const { rootfs } = await import('./rootfs.mjs'); console.log('building the initramfs...');
 // with LAZY the packages device comes first (/.walios, its helper); the desktop starts once the page has given it the program list
 const pkgLines = LAZY ? (await import('./pkg-host.js')).initLines + 'mkdir -p /run; while [ ! -e /run/pkg-ready ]; do sleep 0.1; done\n' : '';
@@ -48,7 +51,10 @@ const page = `<!doctype html><meta charset=utf-8><title>Penguin desktop</title>
 <script src=/walios/kernel/walios-x11.js></script>
 <script type=module>
 // the screen is the window's size, as walios's demos/desktop.html picks it
-const SW = Math.max(800, Math.min(1920, Math.floor(innerWidth / 8) * 8)), SH = Math.max(600, Math.min(1200, Math.floor(innerHeight / 2) * 2));
+// ?scale=2 (or ?scale=auto: the screen's devicePixelRatio): X is that many times larger and GTK draws at that scale, so text is sharp on HiDPI
+// screens (4 times the pixels for Xvfb to draw); ?compositor=1: xfwm4's compositor, shadows under windows and menus (look/guest.sh)
+const Q = new URLSearchParams(location.search), K = Q.get('scale') === 'auto' ? Math.max(1, Math.min(2, Math.round(devicePixelRatio))) : Math.max(1, Math.min(2, +Q.get('scale') || 1));
+const CW = Math.max(800, Math.min(1920, Math.floor(innerWidth / 8) * 8)), CH = Math.max(600, Math.min(1200, Math.floor(innerHeight / 2) * 2)), SW = CW * K, SH = CH * K;
 const st = document.getElementById('s'), say = (t) => { st.textContent = t; console.log(t); }, t0 = performance.now(), sec = () => ((performance.now() - t0) / 1000).toFixed(1) + ' s';
 const { bootMachine, consoleDevice, entropyDevice } = await import('/host/dist/index.js');
 globalThis.WORKER_POOL = 8; await (await import('/host/dist/platform.js')).preparePool();
@@ -68,12 +74,12 @@ let pkg = null; if (LAZY) { const { startPkg } = await import('/pkg-host.js');
   pkg = await startPkg({ post: (m) => { if (m.t === 'hostcall') pkg.hostcallReply({ id: m.id, reply: { ok_call: false, error: 'no host here' } }); }, base: location.href, remote: await import('/host/dist/virtio/remote.js'), log: (t) => console.log(t.trimEnd()) }); window.__pkg = pkg; }
 const init = new Uint8Array(await (await fetch('/init.cpio')).arrayBuffer());
 say('starting Linux...');
-const m = await bootMachine({ pool, cpus: 4, args: [...net.args, 'rdinit=/init', 'quiet', 'penguin.screen=' + SW + 'x' + SH], initcpio: init, plugins: [consoleDevice(cin, con), entropyDevice(), net.device, ...(pkg ? [pkg.device] : [])] });
+const m = await bootMachine({ pool, cpus: 4, args: [...net.args, 'rdinit=/init', 'quiet', 'penguin.screen=' + SW + 'x' + SH, 'penguin.scale=' + K, ...(Q.get('compositor') === '1' ? ['penguin.compositor=1'] : [])], initcpio: init, plugins: [consoleDevice(cin, con), entropyDevice(), net.device, ...(pkg ? [pkg.device] : [])] });
 if (pkg) pkg.run({ manifest: MANIFEST }).then(() => pkg.writeFiles({ '/run/pkg-ready': '1' })).then(() => say('Linux up; programs load the first time they run (' + sec() + ')'), (e) => say('packages: ' + e.message));
 m.closed.then(() => say('Linux stopped (' + sec() + ')'), (e) => say('Linux stopped: ' + e.message));
 // wait for X (a connection that opens), then attach as walios's page does: tcp-open for the X connection, fbuf-open for the screen
 for (;;) { try { (await net.connect(6000)).close(); break; } catch { await new Promise((r) => setTimeout(r, 300)); } }
-const canvas = document.getElementById('c'); canvas.width = SW; canvas.height = SH;
+const canvas = document.getElementById('c'); canvas.width = SW; canvas.height = SH; if (K > 1) { canvas.style.width = CW + 'px'; canvas.style.height = CH + 'px'; }
 const ch = new MessageChannel(), fb = new MessageChannel(); net.tcpOpen(6000, ch.port2); fbufOpen(fb.port2, pool);
 const s = WaliosX11.attach(ch.port1, canvas, { fbufPort: fb.port1, log: (t) => console.log('[x11] ' + t) });
 s.onclose = (e) => say('X connection closed: ' + (e?.message || ''));
