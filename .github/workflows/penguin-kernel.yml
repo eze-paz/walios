@@ -8,7 +8,7 @@ on:
   push:
     branches: [penguin, pg-kernel-build]
     paths: ['penguin/kernel-build/pin.env', 'penguin/kernel-build/penguin.config', 'penguin/kernel-build/build.sh',
-            'penguin/kernel-build/publish.mjs', 'penguin/kernel-build/request', '.github/workflows/penguin-kernel.yml']
+            'penguin/kernel-build/publish.mjs', 'penguin/kernel-build/test.sh', 'penguin/kernel-build/t-kernel.sh', 'penguin/kernel-build/request', '.github/workflows/penguin-kernel.yml']
   workflow_dispatch:
 permissions: { contents: write }
 concurrency: { group: 'penguin-kernel-${{ github.ref }}', cancel-in-progress: true }
@@ -41,6 +41,12 @@ jobs:
       - name: Build
         shell: bash   # -eo pipefail: the tee must not hide a failed build
         run: bash penguin/kernel-build/build.sh "$RUNNER_TEMP/k" 2>&1 | tee -a "$RUNNER_TEMP/build.log"
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Test in Penguin
+        continue-on-error: true
+        timeout-minutes: 40
+        run: bash penguin/kernel-build/test.sh "$RUNNER_TEMP/k/out"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: penguin-kernel, path: "${{ runner.temp }}/k/out/*.tar.gz", if-no-files-found: ignore, retention-days: 14 }
