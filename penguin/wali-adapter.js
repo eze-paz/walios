@@ -575,6 +575,27 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
       return dl.push(side) - 1;
     } catch (e) { if (!/^halt/.test(e?.message || '')) console.error('[adapter] dlopen ' + path + ': ' + (e.message || e)); else throw e; return -1; }
   }
+  // ---- blink.wasm's translator (x86-64 code to wasm modules at run time), as walios's kernel does it (wali-proc-worker.js walijitImports):
+  // reserve(n) grows this instance's table, compile(p, len, n, base) puts the module Blink built at p into slots base..base+n-1. In a block
+  // the module is converted first, like a .so (an empty global section and the dylink.0 mark make it one for toBlock), and its loop check
+  // sets Blink's m->attention instead of calling through a table (Blink's modules have none), so Blink's own converted loop makes the call.
+  const JUMP = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 0x0a, 2, 0x60, 1, 0x7f, 0, 0x60, 2, 0x7f, 0x7f, 0, 2, 9, 1, 1, 0x65, 1, 0x74, 1, 0x70, 0, 0,
+    3, 2, 1, 1, 7, 5, 1, 1, 0x6a, 0, 0, 10, 11, 1, 9, 0, 0x20, 0, 0x20, 1, 0x13, 0, 0, 0x0b]);   // e.j(m, slot): return_call_indirect through the table
+  let jitImp = null;
+  const asSide = (b) => { const out = [b.subarray(0, 8), Uint8Array.from([0, 15, 8, ...new TextEncoder().encode('dylink.0'), 1, 4, 0, 0, 0, 0])]; let p = 8, glob = false;
+    while (p < b.length) { const a = p, id = b[p++]; let n = 0, s = 0, x; do { x = b[p++]; n += (x & 127) * 2 ** s; s += 7; } while (x & 128); p += n;
+      if (id === 6) glob = true; if (!glob && id > 6 && id !== 0) { out.push(Uint8Array.from([6, 1, 0])); glob = true; } out.push(b.subarray(a, p)); }
+    const r = new Uint8Array(out.reduce((t, x) => t + x.length, 0)); let q = 0; for (const x of out) { r.set(x, q); q += x.length; } return r; };
+  const jit = () => jitImp || (jitImp = (() => { let jj = null, jjT = null, errs = 0, attn = -1;
+    const fail = (w, e) => { if (++errs <= 3) console.error('[adapter] walijit ' + w + ': ' + (e && e.message || e)); return -1; };
+    const jump = (t) => { if (jjT !== t) { jj = new WebAssembly.Instance(new WebAssembly.Module(JUMP), { e: { t } }).exports.j; jjT = t; } return jj; };
+    return {
+      reserve: (n) => { try { return inst.exports.__indirect_function_table.grow(n >>> 0); } catch (e) { return fail('reserve', e); } },
+      compile: (p, len, n, base) => { try { const X = inst.exports, t = X.__indirect_function_table; view(); let b = u8.slice(p >>> 0, (p >>> 0) + (len >>> 0));
+        if (blk) { if (attn < 0) attn = X.walijit_attn ? X.walijit_attn() : -2; if (attn < 0) return -1; b = toBlock(asSide(b), { attn }); }
+        const x = new WebAssembly.Instance(new WebAssembly.Module(b), { env: { memory }, e: { m: memory, o: X.walijit_op, l: X.walijit_load, s: X.walijit_store, c: X.walijit_stash, f: X.walijit_touch, j: jump(t) } });
+        if (blk) blk.adopt(x); for (let i = 0; i < n; i++) t.set(base + i, x.exports[i]); return 0; } catch (e) { return fail('compile', e); } },
+      stat: () => {} }; })());
   const dlCache = new Map();
   function dlsym(h, p) { const n = cstr(p), key = h + ':' + n; if (dlCache.has(key)) return dlCache.get(key);
     const at = h === -1 || h === LIBC_SELF ? [inst, ...dl].findIndex((x) => typeof x.exports[n] === 'function') - 1 : h, f = (at < 0 ? (h < 0 || h === LIBC_SELF ? inst : null) : dl[at])?.exports[n];
@@ -618,6 +639,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
         f = NONE.has(n) ? () => ENOSYS : sys[n] || (nr !== undefined ? (a, b, c, d, e, g) => K(nr, Number(a) | 0, Number(b) | 0, Number(c) | 0, Number(d) | 0, Number(e) | 0, Number(g) | 0)
           : (stats.unknown.add('wali.SYS_' + n), () => { const k = 'SYS_' + n; if (!stats.missing.has(k)) console.error('[adapter] not translated: ' + k); stats.missing.set(k, 1); return ENOSYS; })); 
         const ps = PATHS[n]; if (ps) { const g = f; f = (...a) => { for (const k of ps) if ((Number(a[k]) | 0) === 0) return EFAULT; return g(...a); }; } }
+      else if (i.module === 'walijit') f = jit()[i.name] || (() => -1);
       else stats.unknown.add(i.module + '.' + i.name), f = () => { const k = i.module + '.' + i.name; if (!stats.missing.has(k)) console.error('[adapter] no import: ' + k); stats.missing.set(k, 1); return -1; };
       if (threads && CANCEL.has(i.name)) { const g = f, wait = i.name === 'SYS_futex', stop = (op) => { if (wait && (Number(op) & 127) % 9) return false; if (!wait) cancelled = 2; return true; };
         f = (a, b, c, d, e, h) => { if (cancelled === 1 && stop(b)) return EINTR; const r = g(a, b, c, d, e, h); return cancelled === 1 && stop(b) ? EINTR : r; }; }
