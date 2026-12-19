@@ -1,4 +1,4 @@
-run 50504082167 on 038d941, 2026-12-19T15:22:13Z
+run 50504531873 on 8d1e966, 2026-12-19T15:26:14Z
 
 toolchain: clang version 22.1.3 (https://github.com/llvm/llvm-project e9846648fd6183ee6d8cbdb4502213fcf902a211); binaryen wasm-opt version 132 (version_132)
 $ /home/runner/work/walios/wali-tc/bin/wali-cc -O2 -c /home/runner/work/walios/walios/penguin/shlibs/test/liba.c -o liba.o
@@ -17,7 +17,7 @@ libc closure: 1882 symbols
 $ node /home/runner/work/walios/walios/penguin/shlibs/ld-tool.mjs wants closure.txt libc.rsp liba.so libb.so
     7 libc symbols for the program to export; 1 wanted elsewhere: main_hook
     (exit 0)
-$ /home/runner/work/walios/wali-tc/bin/wali-cc -O2 main.o ldhook.o -o main.wasm -Wl,--unresolved-symbols=import-dynamic -Wl,@/tmp/tmp.cdkaoBI5rw/libc.rsp -Wl,--export=main_hook
+$ /home/runner/work/walios/wali-tc/bin/wali-cc -O2 main.o ldhook.o -o main.wasm -Wl,--unresolved-symbols=import-dynamic -Wl,@/tmp/tmp.RvOPAAxuBl/libc.rsp -Wl,--export=main_hook
     wasm-ld: warning: dynamic imports are not yet stable (--unresolved-symbols=import-dynamic)
     (exit 0)
 program linked with -Wl,--unresolved-symbols=import-dynamic
