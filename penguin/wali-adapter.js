@@ -124,14 +124,17 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     if (!p && !must) return 0; if (p % PG) return must ? EINVAL : 0; const e = p + n, miss = e - size(); if (miss > 0 && (must || miss <= 1 << 25)) { const g = Math.ceil(miss / PAGE), r = growBy(g); if (r < 0) return ENOMEM; release(r, g * PAGE); }
     const c = lock(), ok = p >= PG && e <= size() && claim(c, p, e, true); unlock(); if (ok) u8.fill(0, p, e); return ok ? p : must ? -17 : 0; }
   function mmap(addr, len, prot, flags, fd, off) {
-    addr >>>= 0; len >>>= 0; off = Number(off); if (!len || off % PG || len > 0x7ff00000) return len > 0x7ff00000 ? ENOMEM : EINVAL; const anon = flags & 0x20, shared = flags & 1; let p;
-    if (!anon) { const fl = K(NR.fcntl, fd, 3, 0, 0, 0, 0); if (fl < 0) return EBADF; if ((fl & 3) === 1 || (shared && prot & 2 && (fl & 3) !== 2)) return EACCES; }
+    addr >>>= 0; len >>>= 0; off = Number(off); if (!len || off % PG || len > 0x7ff00000) return len > 0x7ff00000 ? ENOMEM : EINVAL; const anon = flags & 0x20, shared = flags & 1; let p, copy = 0;
+    if (!anon) { const fl = K(NR.fcntl, fd, 3, 0, 0, 0, 0); if (fl < 0) return EBADF; if ((fl & 3) === 1 || (shared && prot & 2 && (fl & 3) !== 2)) return EACCES;
+      // a shared map of a file opened read-only, without PROT_WRITE, is never written through: a plain copy, not one of the MMAX kept up to date
+      // (Blink maps a guest's shared file 4 KB at a time: Chromium's .pak files filled the table). Later writes by others to the file are not seen.
+      if (shared && !(prot & 2) && (fl & 3) === 0) copy = 1; }
     if (flags & 0x10) { p = addr; if (p % PG) return EINVAL; const e = p + up(len), miss = e - size(); if (miss > 0 && growBy(Math.ceil(miss / PAGE)) < 0) return ENOMEM; if (nshared()) dropShared(p, up(len)); const c = lock(); claim(c, p, e); unlock(); u8.fill(0, p, e); }
     else if (!(p = place(addr, up(len), flags & 0x100000))) { p = alloc(len); if (p < 0) return p; } else if (p < 0) return p;
     if (!anon) { let at = off, got = 0;
       while (got < len) { const r = K(NR.pread64, fd, p + got, len - got, at >>> 0, Math.floor(at / 4294967296), 0);
         if (r < 0) { release(p, len); return r === -29 ? -19 : r; } if (!r) break; got += r; at += r; } }
-    if (shared) { const r = track(p, len, anon ? -1 : fd, off, prot & 2 ? 1 : 0); if (r < 0) { release(p, len); return r; } }
+    if (shared && !copy) { const r = track(p, len, anon ? -1 : fd, off, prot & 2 ? 1 : 0); if (r < 0) { release(p, len); return r; } }
     if (shared && !anon && blk?.pool) display(fd, p, len);
     return p;
   }
