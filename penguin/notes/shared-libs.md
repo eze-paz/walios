@@ -43,15 +43,23 @@ TLS; `longjmp` out of a library; errno; fork. `sh t-shlibs.sh <browser> fpcast`:
 
 `shlibs/build-desktop.sh` on walios's farm runner (job `desktop` of `penguin-shlibs.yml`, triggered by `shlibs/request`):
 - Package closure of `xfconf exo xfwm4 xfce4-panel xfdesktop thunar xfce4-settings mousepad ristretto xfce4-taskmanager` from
-  `build/farm/plan.js`; the PIC static archives come from the farm releases' overlays (`pick-overlays.mjs`: newest release up to
-  `farm-2026-12-05-190` that lists each package).
-- Every `lib*.a` → `lib*.so` (`-shared --experimental-pic --shared-memory --unresolved-symbols=import-dynamic --export-all`; the
-  farm compiles hidden, so `--export-all`), plus libffi.so and libc++.so. libc stays static in each program (only the part the
-  program and its libraries use, `ld-tool wants`).
+  `build/farm/plan.js`. The PIC static archives come from the overlays of the release chain the static desktop was built on
+  (`farm-2026-12-02-138` ... `farm-2026-12-04-170`, later wins, as farm-wave.yml's base step), so both sides use the same code.
+- Library packages: the program packages and their deps.json dependencies, transitively (run 12 took only the direct ones and had
+  no libz.so). Every `lib*.a` there → `lib*.so` (`-shared --experimental-pic --shared-memory --unresolved-symbols=import-dynamic
+  --export-all`; the farm compiles hidden). cairo's LD_PRELOAD tracers (libcairo-trace, libcairo-fdr) are left out: they define
+  cairo and FreeType functions and won the lookup (xfwm4 aborted in cairo-trace's `FT_New_Face`). Each library then gets binaryen
+  `--fpcast-emu` (32 params), the `walios.fpcast` / `walios.slots` / `walios.needed` sections, and a table import added by
+  `ld-tool table` (wasm-ld `-shared` drops `--import-table`; a library with no indirect call had no table, and to-block's tick
+  needs table 0).
+- libc (all of libc.a, so pthread_create, dlopen, daemon resolve), libwali-farm.a and the sysroot's non-PIC libffi, libc++,
+  libc++abi, libssl, libcrypto stay static in each program, and the program exports them for the libraries.
 - Packages are rebuilt with `build/farm/build-one.sh` and a `wali-cc` wrapper (`wali-cc-shared.sh`) that links each program twice:
-  as the farm does, and as `<out>.shlib` against the `.so` files. The packages get the `.shlib` programs.
+  as the farm does, and as `<out>.shlib` against the `.so` files. On the runner only, `wali-cc.real` drops an archive that has a
+  library standing in for it after the archives' recorded `__wali_needed` lists are added (those lists put the static GTK back:
+  xfce4-panel was 22,374,095 B, 4,577,184 B after).
 - Result: GitHub release `pg-shared-libs-<run>` with `walios-shlibs.tar.gz` (the `.so` files), the package tarballs, `sizes.json`,
-  logs; `shlibs/report-desktop.md` committed back.
+  `report-desktop.md`; the report is also committed back.
 
 RESULT: (filled in below)
 
@@ -96,7 +104,7 @@ needs, before the farm could switch its default:
 8. The farm: `wali-cc-shared.sh` as an option of `toolchain.sh`, `--export-all` (or default visibility for `-fPIC` builds), and
    a package layout for `/usr/lib/*.so` (one package per library or per source package, with `walios.needed` driving dependencies).
 
-## Full check (CLAUDE.md, `sh full.sh`, BLOCKS=4095, on 4c19ccf)
+## Full check (CLAUDE.md, `sh full.sh`, BLOCKS=4095, on 703ace0, after the loader fixes below)
 
 | | Chromium | Firefox | WebKit |
 |---|---|---|---|
@@ -105,7 +113,8 @@ needs, before the farm could switch its default:
 | stop.sh | 13 ok | 13 ok | 13 ok |
 | t-start.sh | 16 ok | 16 ok | 16 ok |
 
-No FAIL in any run.
+No FAIL in any run. Earlier on 4c19ccf: the same counts. The two-library test (`t-shlibs.sh <browser> fpcast`) on 703ace0: 15 ok in
+node, Chromium, Firefox and WebKit.
 
 ## Not done / open
 
