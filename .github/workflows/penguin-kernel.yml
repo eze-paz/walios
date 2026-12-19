@@ -35,8 +35,9 @@ jobs:
         shell: bash
         run: bash penguin/kernel-build/build.sh "$RUNNER_TEMP/k" toolchain 2>&1 | tee "$RUNNER_TEMP/build.log"
       - if: steps.nixcache.outputs.hit-primary-key != 'true'
+        continue-on-error: true
         uses: nix-community/cache-nix-action/save@v7
-        with: { primary-key: '${{ steps.nixcache.outputs.cache-primary-key }}' }
+        with: { primary-key: '${{ steps.nixcache.outputs.primary-key }}' }
       - name: Build
         shell: bash   # -eo pipefail: the tee must not hide a failed build
         run: bash penguin/kernel-build/build.sh "$RUNNER_TEMP/k" 2>&1 | tee -a "$RUNNER_TEMP/build.log"
