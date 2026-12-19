@@ -1,8 +1,8 @@
-# penguin-look-distros run 50552701606 (2026-12-19)
+# penguin-look-distros run 50553212355 (2026-12-19)
 
-- release: penguin-look-distros-3
-- penguin-look-fluent.tar.gz: 12061623 bytes
-- penguin-look-orchis.tar.gz: 9341831 bytes
+- release: penguin-look-distros-4
+- penguin-look-fluent.tar.gz: 5489860 bytes
+- penguin-look-orchis.tar.gz: 5734889 bytes
 
 ## build-fluent.log
 ```
@@ -21,8 +21,6 @@ Fluent-icon-theme c8a244f 2026-08-31
 fonts-noto-core_20201225-2_all.deb
 themes there: Fluent-Dark Fluent-Dark-compact Fluent-Light Fluent-Light-compact 
 Fluent: 5547 files, 8995 links, 24 folders
-Fluent-light: 5547 files, 8995 links, 24 folders
-Fluent-dark: 5547 files, 8995 links, 24 folders
 photo 3840 2560
 fonts:
   /usr/share/fonts/penguin/NotoSans-Bold.ttf: Noto Sans / Bold
@@ -31,8 +29,8 @@ fonts:
 themes: Fluent-Dark Fluent-Light 
   Fluent-Dark: gtk-3.0 index.theme xfwm4 
   Fluent-Light: gtk-3.0 index.theme xfwm4 
-files: 17044, links: 23961
--rw-r--r-- 1 runner runner 12061623 Dec 19 23:17 /home/runner/work/walios/walios/out/penguin-look-fluent.tar.gz
+files: 5948, links: 7987
+-rw-r--r-- 1 runner runner 5489860 Dec 19 23:22 /home/runner/work/walios/walios/out/penguin-look-fluent.tar.gz
 ```
 
 ## build-orchis.log
@@ -51,7 +49,6 @@ Orchis-theme a4c48a4 2026-09-14
 Tela-icon-theme a1fffc5 2026-08-10
 fonts-roboto-unhinted_2%3a0~20170802-3_all.deb
 themes there: Orchis-Dark Orchis-Dark-Compact Orchis-Dark-Compact-hdpi Orchis-Dark-Compact-xhdpi Orchis-Dark-hdpi Orchis-Dark-xhdpi Orchis-Light Orchis-Light-Compact Orchis-Light-Compact-hdpi Orchis-Light-Compact-xhdpi Orchis-Light-hdpi Orchis-Light-xhdpi 
-Tela: 6663 files, 11519 links, 25 folders
 Tela-dark: 6663 files, 11519 links, 25 folders
 photo 3840 2560
 fonts:
@@ -62,8 +59,8 @@ fonts:
 themes: Orchis-Dark Orchis-Light 
   Orchis-Dark: gtk-3.0 index.theme xfwm4 
   Orchis-Light: gtk-3.0 index.theme xfwm4 
-files: 13641, links: 21016
--rw-r--r-- 1 runner runner 9341831 Dec 19 23:17 /home/runner/work/walios/walios/out/penguin-look-orchis.tar.gz
+files: 6977, links: 10568
+-rw-r--r-- 1 runner runner 5734889 Dec 19 23:22 /home/runner/work/walios/walios/out/penguin-look-orchis.tar.gz
 ```
 
 ## build-whitesur.log
@@ -80,4 +77,9 @@ No user sessions are running outdated binaries.
 No VM guests are running outdated hypervisor (qemu) binaries on this host.
 WhiteSur-gtk-theme d578265 2026-09-11
 install failed: WhiteSur-gtk-theme
+
+  '-d' ERROR: You have no permission to access that directory.
+
+  Try './install.sh --help' for more information.
+
 ```
