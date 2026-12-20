@@ -21,8 +21,8 @@ Farm e2e, every package of the farm release (1,670 in the catalog, 1,364 built a
 | run 3 (50572385864: all fixes, kernel `penguin-kernel-15`; `suites/results/` at 159523f) | **1279 / 1670** | **1298 / 1670** |
 
 Run 3, pass in walios and not in Penguin (8): `iptables`, `iputils`, `ipvsadm`, `libnl3`, `pinentry`, `smartmontools` (Penguin acts as
-Linux, below); `perl-encode-hanextra` (fixed after run 3: toBlock table, run 4 checks it); `xmltoman` (`Couldn't open --version`: fails on
-walios too on the Mac; the farm case passes in CI on walios only). Pass in Penguin and not in walios (27): 25 of them walios's
+Linux, below); `perl-encode-hanextra` (fixed after run 3: toBlock table; run 4 re-ran it: pass on both); `xmltoman` (`Couldn't open --version`;
+run 4 re-ran it: fails on both engines, as it does on the Mac). Pass in Penguin and not in walios (27): 25 of them walios's
 `hush: fork: Resource temporarily unavailable` (walios's kernel under CI load; walios's own list changes run to run: 1284, 1282, 1279),
 `py3-html5lib` (walios: trap, function signature mismatch), `x265`. Fail in both: 58.
 
@@ -38,6 +38,9 @@ Penguin-only pjdfstest failures after run 3, and what became of them (Mac, Chrom
 #43: fixed (a folder's atime and ctime; utimensat 122/122, chown/00 1253/1253, open/00 47/47). Left: /root `rename/24` #4, #9 (a folder's
 link count is always 2 on /root: counting subfolders would need a folder listing per stat); `truncate/00` #15 on /tmp (ctime, seen in CI
 only); FUSE `link/03` (12 not ok, walios 11: name length through the passthrough).
+
+Full check before finishing (BLOCKS=4095; Chromium, Firefox, WebKit): `t-fork.sh` 18 ok, `mods.py` 15 ok, `stop.sh` 12 ok,
+`t-start.sh` 16 ok in each.
 
 ## Fixes (all on `pg-suites`)
 
