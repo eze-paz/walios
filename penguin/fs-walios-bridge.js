@@ -119,6 +119,8 @@ export function waliosBridgeBackend(o = {}) {
     if (n === root || n.virt) return;
     const p = parentOf(n.rel); if (!p) return;
     const e = listing(p).get(n.rel.slice(n.rel.lastIndexOf('/') + 1));
+    // an open file another program (another conversation, the host) changed: a listing newer than the open has its size, unless this kernel wrote to it
+    if (e && n.id && !n.wrote && !e.d && p.list && p.list.at > n.openAt) n.size = +e.s || 0;
     if (e) { if (!!e.d === n.dir) { const s = n.id && n.size !== undefined ? n.size : null; n.e = e; if (s !== null && !e.d) n.e = { ...e, s: Math.max(s, +e.s || 0) }; } }
     else if (!n.id) n.gone = true;
   }
@@ -146,7 +148,7 @@ export function waliosBridgeBackend(o = {}) {
       if (r.res === -ERR.EDQUOT) { if (Date.now() - quotaWarned > 10000) out('walios: stopped downloading Dropbox files for this command (it opened too many cloud-only files: grep -r / find over Dropbox downloads every file it reads). Use dbxsearch WORDS [FOLDER] to search names and contents without downloading, then open just the files you need.\n'); quotaWarned = Date.now(); }
       throw fail(r.res || -ERR.EIO);
     }
-    n.id = r.res; n.size = big(r); opened.add(n); return n.id;
+    n.id = r.res; n.size = big(r); n.openAt = performance.now(); opened.add(n); return n.id;
   }
   let quotaWarned = 0; const opened = new Set();
   function close(n) {
