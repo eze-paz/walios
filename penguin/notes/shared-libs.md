@@ -73,7 +73,17 @@ Bugs the desktop found that the test did not:
 - Result: GitHub release `pg-shared-libs-<run>` with `walios-shlibs.tar.gz` (the `.so` files), the package tarballs, `sizes.json`,
   `report-desktop.md`; the report is also committed back.
 
-RESULT: (filled in below)
+RESULT (run 16, release `pg-shared-libs-16`, commit 1d9e908; published to Dropbox under
+`/walios-pkgs/pg-shared-libs/pg-shared-libs-16/<sha8>/`, `shlibs/published.json`):
+- 198 libraries, 65,740,473 bytes (`walios-shlibs.tar.gz` 20,291,088 bytes). 29 programs relinked against them, 0 failed:
+  495,638,702 → 97,768,037 bytes together (xfwm4 18,128,955 → 3,382,913; xfce4-panel 22,374,095 → 6,555,192; xfdesktop
+  18,734,962 → 3,483,708; thunar 18,711,225 → 3,800,838). Each program still carries its libc, libc++, libffi, OpenSSL (about 2.8 MB).
+- `shlibs/check-links.mjs` (offline, also run by the build into the report): 0 problems over the 29 programs.
+- Runs 6 to 16 each found the next problem one at a time (owner unhappy about the count); from run 14 on, check-links found every
+  remaining problem of a build at once without booting: run 13/14 39 (all zlib), run 15 59 (cairo-trace in 13 programs, -lz in 2,
+  3 accepted xfconf helpers), run 16 0. Fixed on the way: plan.js output, non-PIC libffi/libc++, partial overlays (now the static
+  desktop's release chain), `__wali_needed` putting the static GTK back, libraries without a table, libc symbols, transitive and
+  `__wali_needed` library packages, `.lo` archive members, cairo's tracers.
 
 ## 3. Measurements
 
@@ -82,14 +92,28 @@ RESULT: (filled in below)
 (`shlibs/desktop-guest.sh`). Prints the download (package files, compressed and unpacked), the initramfs size, the times, the shared
 memory the pool touched (`[pool] touched`, 64 KiB pages; Penguin programs have no `/proc/<pid>` VmRSS, they show as `{xfwm4}`).
 
+Release 16; static and shared taking turns, two rounds per browser (plus the earlier static runs), best of each. Mac mini,
+4 CPUs, BLOCKS=4095.
+
 | | static Chromium | shared Chromium | static Firefox | shared Firefox | static WebKit | shared WebKit |
 |---|---:|---:|---:|---:|---:|---:|
-| download, compressed | 166,212,025 B | | 166,212,025 B | | 166,212,025 B | |
-| download, unpacked | 448,564,517 B | | 448,564,517 B | | 448,564,517 B | |
-| initramfs | 543,382,880 B | | 543,382,656 B | | 539,600,164 B | |
-| X ready | 5.77 s | | 5.85 s | | 5.91 s | |
-| settled | 21.02 s | | 21.12 s | | 18.86 s | |
-| shared memory touched | 341,245,952 B | | 304,283,648 B | | 310,181,888 B | |
+| download, compressed | 166,212,025 B | 84,349,559 B | 166,212,025 B | 84,349,559 B | 166,212,025 B | 84,349,559 B |
+| download, unpacked | 448,564,517 B | 220,478,757 B | 448,564,517 B | 220,478,757 B | 448,564,517 B | 220,478,757 B |
+| initramfs | 543,382,656 B | 241,174,176 B | 543,382,656 B | 241,174,176 B | 539,600,164 B | 239,816,412 B |
+| X ready | 5.77 s | 5.77 s | 5.83 s | 5.82 s | 5.91 s | 5.82 s |
+| settled (4 programs, screen still 5 s) | 20.99 s | 21.37 s | 21.12 s | 22.13 s | 18.86 s | 20.05 s (2 of 9 runs) |
+| shared memory touched | 323,289,088 B | 458,227,712 B | 304,283,648 B | 487,194,624 B | 310,116,352 B | 458,096,640 B |
+| runs that settled | 3 of 3 | 3 of 3 | 3 of 3 | 2 of 2 | 3 of 3 | 2 of 9 |
+
+The screen is the same (`shlibs-desktop-<browser>-<static|shared>.png`). Download and image are about half; start and settle times
+are within a second; memory touched is 135 to 183 MB more with shared libraries. Library data and bss are about 5.3 MB per process
+(60 to 67 libraries each), so that is not most of it; not explained yet (candidates: one 64 KiB page at least per library per
+process, `room()` zeroing pages a static program's bss would leave untouched, TLS per library per thread, malloc patterns).
+
+WebKit, shared: xfwm4 ends with `RangeError: Maximum call stack size exceeded` in 7 of 9 runs (static: never). The stack (host
+patched for the trace, not committed): a deep repeating 8-function cycle in a library, likely GTK/GObject signal nesting, with the
+kernel's `writev` to the X socket on top; WebKit cuts the trace at 100 frames. Shared calls add frames (the program's imports go
+through trampolines, cast calls through fpcast thunks), which WebKit's smaller worker stack does not survive.
 
 ## 4. What walios's kernel would need (not changed; walios `main` untouched)
 
@@ -130,4 +154,14 @@ node, Chromium, Firefox and WebKit.
 
 ## Not done / open
 
-(filled in at the end)
+- WebKit: the shared desktop's xfwm4 overflows the stack in 7 of 9 runs (above). Next: bind the program's imports straight to
+  library functions instead of trampolines (instantiate libraries first, the program's libc through late binding), and count
+  frames per call level on WebKit.
+- Memory touched: 135 to 183 MB more than static, not explained (above).
+- libc, libc++, libffi, OpenSSL stay static in every program (about 2.8 MB each): their archives are not PIC.
+- libncurses++ libraries fail to link (`__wasm_lpad_context` TLS relocation); no desktop program needs them.
+- Asyncified programs (vte3, xfce4-terminal, shells) are left static.
+- `GModule-CRITICAL g_module_symbol: assertion 'module != NULL'` in every program, static ones too.
+- The static link step runs only on Actions (about 35 min a run); the Mac mini is not set up for it (no wasm toolchain installed by us), and the owner has not
+  decided whether to put one there.
+- walios's kernel: not changed (section 4 lists what it would need).
