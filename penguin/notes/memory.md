@@ -1,3 +1,74 @@
+# /tmp on disk and a fixed RAM size for Linux (pg-mem-caps, 2026-12-20)
+
+Answer: each conversation's `/tmp` is now a folder of browser storage, and Linux has 2,048 MB of RAM instead of 4 GB (`kernelMB`). A file
+written in `/tmp` no longer stays in Linux's RAM after it is deleted, and Linux's memory can no longer grow past 2,048 MB: under pressure
+Linux reclaims its cache. Measured with 2,500 MB written in `/tmp`, then a git clone and Python with 300 MB: every program ran, and the
+kernel stopped at 2,048 MB. The programs' pool has no ceiling (owner's review: a number tuned to some workloads would give ENOMEM where
+walios succeeds). The full check and `t-idlemem.mjs` pass in Chromium, Firefox and WebKit. Idle, best of the turns, before / after:
+Chromium 765 / 748 MB, Firefox 1,107 / 1,053, WebKit 842 / 797. WebKit after is not settled: three of its five runs were 1,008 to 1,040 (below).
+
+## What changed
+- **`/tmp`** (`fs-walios.js`, `fs-worker.js`, `kernel/machine-worker.js`): the images device (the one that serves `/root`'s disk image) also
+  serves a scratch folder for the machine, `.tmp` at `/run/pg/wf/i/.tmp`, through `fs-opfs.js` (OPFS folder `.penguin-tmp/<time>-<random>`).
+  Each conversation gets `.tmp/<sid>` bound on its `/tmp` (mode 1777); it is deleted when the conversation ends. Folders left behind by closed
+  tabs are deleted when a tab starts: nobody holds their lock, and they are older than 2 minutes. `/tmp/.X11-unix` stays the base's, in
+  RAM: the X server runs in the base. The base's own `/tmp` stays in RAM because the page reads Xvfb's framebuffer, `/tmp/Xvfb_screen0`,
+  in place from kernel memory. `{ tmp: false }` (`PenguinTab.options` / `self.PENGUIN_MACHINE`): `/tmp` in RAM as before.
+- **Linux's RAM** (`patch-caps.mjs`, called by `patch-host.mjs` [other]; `kernel/machine.js`): `{ kernelMB }`, default 2,048; `0` gives 4 GB
+  as before. This kernel ignores `mem=` (MemTotal stayed 4 GB with it), so the size is the device tree's memory node. The wasm memory keeps its
+  4 GB maximum: Linux never touches pages past its RAM. Test pages: `globalThis.PENGUIN_KERNEL_MB` (`t-caps-hook.mjs` for run-chrome).
+  With a smaller RAM size the kernel's memory at idle is 84 MB instead of 132 to 206.
+- Why 2,048: XFCE's unpacked packages are about 914 MB of RAM that Linux cannot reclaim (buff/cache 911 to 914 in all three browsers). The
+  desktop ran with 1,536 MB and 2,048 MB, but not with 1,280 MB; in that test the packages also sit in the initramfs, so boot needs them twice.
+
+## Measurements (Mac mini; `t-tmpmem.mjs` and `t-idlemem.mjs`, before = `{"tmp":false,"kernelMB":0}`, before and after taking turns)
+
+200 MB written in `/tmp`, then deleted (`t-tmpmem.mjs`, `IDLE=5`). Whole browser, MB, two turns each; kernel memory, MB:
+
+| | idle | written | deleted | kernel: idle / written / deleted |
+|---|---:|---:|---:|---|
+| Chromium before | 925, 970 | 1,115, 1,227 | 1,154, 1,218 | 132 / 321-385 / 385 |
+| Chromium after | 884, 888 | 1,335, 1,335 | 1,113, 1,132 | 84 / 321 / 321 |
+| Firefox before | 1,201, 1,206 | 1,383, 1,459 | 1,375, 1,408 | 132-165 / 385 / 385 |
+| Firefox after | 1,115, 1,124 | 1,354, 1,362 | 1,345, 1,356 | 84 / 321 / 321 |
+| WebKit before | 1,014, 1,055 | 1,226, 1,176 | 1,226, 1,160 | 132 / 321 / 321 |
+| WebKit after | 1,181, 1,295 | 1,357, 1,481 | 1,343, 1,403 | 84 / 321 / 321 |
+
+A 200 MB file still raises the kernel's memory by about 240 MB, because Linux keeps what it wrote in its page cache while it has room. The
+device answers no opens (`NO_OPEN_SUPPORT` in `fs-fuse.js`), so there is no per-file direct I/O without a redesign of the device. The
+difference from before: that cache can be reclaimed, and the 2,048 MB size bounds it. In RAM `/tmp`, the file's pages could never be reclaimed.
+While the file is written, Chromium's browser total is about 200 MB higher than before (the file passing through the device worker and OPFS);
+after the delete, that is gone.
+- Reclaim (`kernelMB` 256, Chromium): 200 MB written, deleted, then Python with 300 MB: 13 of 13 ok; kernel 84 -> 256 and stays there, MemTotal 260 MB.
+- Pressure, default 2,048 MB, Firefox and WebKit: 2,500 MB written in `/tmp` and deleted, Python with 300 MB, a clone of a 153 MB git bundle
+  (5,812 commits, 540 files; 22 s): 14 of 14 ok. Kernel stops at 2,048; MemFree after it all 1,920 MB (only cache was taken back).
+  Chromium with `kernelMB` 512 and 1,000 MB: 14 of 14 ok, kernel stops at 512. Chromium with 2,500 MB: `No space left on device` from
+  browser storage. Playwright's Chromium profile keeps OPFS in memory with a small quota; a normal profile has a share of the disk.
+  **`/tmp` now counts against the browser's storage quota.**
+- XFCE desktop (`t-x11-desktop.sh`, `HOOK=./t-caps-hook.mjs KERNELMB=2048`): 4 of 4 ok in all three browsers.
+- pjdfstest on the scratch folder (`t-tmp-pjd.sh`, through the images device as Linux mounts it): 8,750 of 8,798 checks passed in Chromium
+  and Firefox, 8,692 in WebKit, the same as on browser storage before (8,750 / 8,750 / 8,691). The `/root` disk image passes 8,748.
+- Fifos and unix sockets in `/tmp` work (`t-tmpmem.mjs`: mkfifo, Python's AF_UNIX bind/connect, `S_ISSOCK`). Small files in `/tmp` are slower:
+  50 files and a tar take 73 to 77 ms instead of 9 to 12.
+
+`t-idlemem.mjs` (`TIMING=1 IDLE=30`), idle after the commands, MB, two turns each; 11 of 11 ok in every run:
+
+| | before | after |
+|---|---:|---:|
+| Chromium | 813, 765 | 751, 748 |
+| Firefox | 1,107, 1,130 | 1,053, 1,088 |
+| WebKit | 865, 846; later 894, 842, 851 | 1,028, 1,040; later 1,008, 797, 1,040 |
+
+WebKit is not settled. In most runs after the change it is 150 to 200 MB higher at idle, but one run was 797; in another window, one run each
+of 4 GB, 4,090 MB and 2,048 MB measured 1,049, 1,014 and 1,026. The higher runs come with any RAM size below 4 GB (3,072 measured the same
+as 2,048), not with `/tmp` on disk (`/tmp` alone: 821, 818). The wasm memory's maximum is not the cause: it is 4 GB again and nothing changed.
+Not explained.
+
+Full check on the final code (`sh full.sh`): t-fork 18, mods 15, stop 13, t-start 16 ok, 0 FAIL, in Chromium, Firefox and WebKit.
+
+Seen in passing, not changed: after a clone into `/root` (the walios bridge), `git status` lists `*.sh` files as changed, because the bridge
+marks `*.sh` as 0755 as walios does.
+
 # Where an idle tab's memory goes (pg-mem-attr, 2026-12-20)
 
 Answer: an idle Penguin tab now costs 792 / 1,099 / 804 MB (Chromium / Firefox / WebKit, `t-idlemem.mjs`, `IDLE=30`), walios 225 / 568 / 310 in the same window
