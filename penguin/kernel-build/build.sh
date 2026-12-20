@@ -54,6 +54,7 @@ for f in "$here"/patches/*.patch; do if [ -e "$f" ]; then say "  - patch $(basen
 for o in $(grep -o '^CONFIG_[A-Z0-9_]*' "$cfg"); do
   say "  - $(grep -E "^$o=|^# $o is not set" "$work/linux-penguin/config" || echo "$o missing")"
 done
+{ echo "<details><summary>penguin .config (set options)</summary>"; echo; echo '```'; grep -v '^#\|^$' "$work/linux-penguin/config"; echo '```'; echo "</details>"; } >> "$rep"
 
 # 3. Packages: the layout of low.land's static/<id>/ folder.
 pack() { # variant vmlinux

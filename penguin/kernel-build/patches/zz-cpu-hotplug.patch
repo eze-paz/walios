@@ -1,0 +1,62 @@
+Penguin (pg-mem-opt2): CPU hotplug for the wasm arch. Every possible CPU is present, so "maxcpus=1" boots one CPU and
+the others can be brought online later through /sys/devices/system/cpu/cpuN/online. A CPU that goes offline ends its
+worker (halt_worker) after reporting itself dead; bringing it online again spawns a new worker for its idle task.
+--- a/arch/wasm/Kconfig
++++ b/arch/wasm/Kconfig
+@@ -41,6 +41,11 @@
+ config SMP
+ 	def_bool y
+ 
++config HOTPLUG_CPU
++	bool "Support for hot-pluggable CPUs"
++	depends on SMP
++	default y
++
+ config NR_CPUS
+ 	int
+ 	default 1 if !SMP
+--- a/arch/wasm/kernel/smp.c
++++ b/arch/wasm/kernel/smp.c
+@@ -136,9 +136,9 @@
+ void __init smp_prepare_cpus(unsigned int max_cpus)
+ {
+ 	unsigned int i;
++	/* all present: maxcpus= limits only how many start at boot */
+ 	for_each_possible_cpu(i)
+-		if (i < max_cpus)
+-			set_cpu_present(i, true);
++		set_cpu_present(i, true);
+ }
+ 
+ void __init smp_init_cpus(unsigned int ncpus)
+@@ -221,3 +221,30 @@
+ 	if (err)
+ 		panic("Failed to request irq %u (ipi): %d\n", irq, err);
+ }
++
++#ifdef CONFIG_HOTPLUG_CPU
++#include <linux/irq.h>
++
++int __cpu_disable(void)
++{
++	unsigned int cpu = smp_processor_id();
++
++	if (cpu == 0)
++		return -EBUSY;
++	set_cpu_online(cpu, false);
++	irq_migrate_all_off_this_cpu();
++	return 0;
++}
++
++/* the dead CPU reports itself (HOTPLUG_CORE_SYNC_DEAD): nothing to wait for here */
++void __cpu_die(unsigned int cpu)
++{
++}
++
++void __noreturn arch_cpu_idle_dead(void)
++{
++	cpuhp_ap_report_dead();
++	wasm_kernel_halt_worker();
++	BUG();
++}
++#endif
