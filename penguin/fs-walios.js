@@ -111,11 +111,13 @@ export async function waliosTab({ post = () => {}, bridgeTag = 'wbridge', imageT
   const ch = new MessageChannel();
   const opts = (kind, tag, port) => ({ kind, tag, writeback: false, peer: port, transfer: [port], onEvent: (e) => { if (e && e.sid !== undefined) post(e.sid, e.m); }, ...(base || {}) });
   const [bridge, image] = await Promise.all([storage(opts('walios-bridges', bridgeTag, ch.port1)), storage(opts('walios-images', imageTag, ch.port2))]);
+  // the machine's scratch folder (o.tmp !== false), inside walios's own folder of browser storage (the disk image's store): the root of
+  // browser storage is the workspace (its files are the user's: listed, moved into the image), walios's folder is not
   // the machine's scratch folder (o.tmp !== false): a folder of browser storage served by the same device as the disk image, at WF/i/.tmp;
   // each conversation's /tmp is its own folder there (waliosPlug sessionLines), so what programs write in /tmp is not kept in the kernel's RAM,
   // which grows and never shrinks. Gone with the tab (fs-worker.js tmpBackend deletes leftovers of closed tabs).
   let tmpOk = false;
-  if (tmp !== false) try { tmpOk = !!(await image.call('add', { sid: '.tmp', tmpFolder: '.penguin-tmp/' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8) })); } catch (_) { tmpOk = false; }
+  if (tmp !== false) try { tmpOk = !!(await image.call('add', { sid: '.tmp', tmpFolder: ((base && base.diskStore) || '.walios-image') + '/penguin-tmp/' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8) })); } catch (_) { tmpOk = false; }
   const conv = new Map();
   const st = (sid) => { sid = String(sid); let s = conv.get(sid); if (!s) conv.set(sid, (s = { sid, cfg: null, sab: null, bridgeOn: false, imageOn: false, mounted: { image: null, bridge: null }, binds: new Set(), links: new Set() })); return s; };
   const addImage = async (s) => { if (s.imageOn) return; await image.call('add', { sid: s.sid }); s.imageOn = true; if (s.cfg) await image.call('hostCfg', { sid: s.sid, m: s.cfg }); };

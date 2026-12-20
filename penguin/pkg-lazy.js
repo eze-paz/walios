@@ -39,7 +39,9 @@ export function indexTar(b) {
 // where a tar's bytes are kept: a file of OPFS (name: a hash of the tar's url and converter) when it can, else the bytes in memory
 async function keep(name, b) {
   try {
-    const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('penguin-lazy', { create: true }), fh = await d.getFileHandle(name, { create: true });
+    // in walios's own folder of browser storage: the root of it is the workspace, whose files are the user's (listed, shown as /root)
+    let d = await navigator.storage.getDirectory(); for (const p of ['.walios-image', 'penguin-lazy']) d = await d.getDirectoryHandle(p, { create: true });
+    const fh = await d.getFileHandle(name, { create: true });
     let f = await fh.getFile();
     if (f.size !== b.length) { const h = await fh.createSyncAccessHandle(); try { h.truncate(0); let at = 0; while (at < b.length) at += h.write(b.subarray(at), { at }); h.flush(); } finally { h.close(); } f = await fh.getFile(); }
     if (f.size === b.length) return { where: 'opfs', read: async (o, n) => { try { return new Uint8Array(await f.slice(o, o + n).arrayBuffer()); } catch { f = await fh.getFile(); return new Uint8Array(await f.slice(o, o + n).arrayBuffer()); } } };
