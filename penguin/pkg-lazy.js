@@ -111,8 +111,13 @@ free() { if on "$1" pglz; then while on "$1" pglz; do umount -l "$1" || return 1
   mkdir -p "$1"; }
 one() { R=$1; P=$2; S=$(st "$R"); b=$(get $L/base/list "$P"); t=$(get $S/list "$P"); [ -n "$t" ] || t=$b; [ -n "$t" ] || return 0
   lo=$t; [ -n "$R" ] && [ -n "$b" ] && lo=$L/base/$(k "$P")/u:$t
-  free "$R$P" || return $?
-  u=$S/$(k "$P"); mkdir -p $u/u $u/w && touch $u/u && mount -t overlay pglz -o "lowerdir=$lo,upperdir=$u/u,workdir=$u/w" "$R$P"; }
+  u=$S/$(k "$P"); mkdir -p $u/u $u/w && touch $u/u
+  free "$R$P"; e=$?
+  # a conversation's own files already in the folder (the host's /sysroot/include/sys/cdefs.h, written before cc's sysroot came) stay
+  # there, above the package's files: the folder itself is the overlay's top lower layer. Not when something is mounted inside it
+  if [ $e = 3 ] && [ -n "$R" ] && [ -d "$R$P" ] && [ ! -L "$R$P" ] && ! awk -v d="$R$P/" 'index($2, d) == 1 { y=1 } END { exit !y }' /proc/mounts; then lo="$R$P:$lo"
+  elif [ $e != 0 ]; then return $e; fi
+  mount -t overlay pglz -o "lowerdir=$lo,upperdir=$u/u,workdir=$u/w" "$R$P"; }
 mkdir -p $L && { on $L || mount -t tmpfs pglz $L; }   # tmpfs: an overlay's upper folder needs one (the base may be ramfs)
 case $1 in
 add) R=$2; P=$3; [ "$P" = / ] && exit 3; S=$(st "$R"); mkdir -p $S
