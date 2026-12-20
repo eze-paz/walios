@@ -33,7 +33,7 @@ coi kbd pass
 coi libarchive pass 
 coi libde265 differs hush: fork: Resource temporarily unavailable  [node host: libde265: unrecognized option: version]
 coi libfastjson pass 
-coi libjpeg-turbo differs hush: fork: Resource temporarily unavailable  [node host: usage: libjpeg-turbo [switches] [inputfile]]
+coi libjpeg-turbo pass 
 coi libnet pass 
 coi libotr pass 
 coi libsm pass 
@@ -112,9 +112,9 @@ coi unionfs-fuse pass
 coi vanessa_logger pass 
 coi x265 pass 
 coi xtables-addons pass 
-coi zlib-ng pass 
-coi: 114 cases in 36s, 0 retried after an address-space failure
-works in coi: 107/114 {"coi:trap":1,"coi:pass":107,"coi:fail":2,"coi:differs":4} shadowed by a busybox applet: 1
+coi zlib-ng fail rc=0 __rc=0 hush: fork: Resource temporarily unavailable
+coi: 114 cases in 32s, 0 retried after an address-space failure
+works in coi: 107/114 {"coi:trap":1,"coi:pass":107,"coi:fail":3,"coi:differs":3} shadowed by a busybox applet: 1
 coi perl-posix-strftime-compiler pass 
 coi perl-snmp-session pass 
 coi perl-sub-install pass 
@@ -152,6 +152,6 @@ coi unionfs-fuse pass
 coi vanessa_logger pass 
 coi x265 pass 
 coi xtables-addons pass 
-coi zlib-ng pass 
-coi: 114 cases in 36s, 0 retried after an address-space failure
-works in coi: 107/114 {"coi:trap":1,"coi:pass":107,"coi:fail":2,"coi:differs":4} shadowed by a busybox applet: 1
+coi zlib-ng fail rc=0 __rc=0 hush: fork: Resource temporarily unavailable
+coi: 114 cases in 32s, 0 retried after an address-space failure
+works in coi: 107/114 {"coi:trap":1,"coi:pass":107,"coi:fail":3,"coi:differs":3} shadowed by a busybox applet: 1

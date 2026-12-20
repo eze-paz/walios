@@ -1,82 +1,5 @@
-fetched 221/221 files for 114 packages
-coi acf-alpine-conf pass 
-coi acf-freeradius3 pass 
-coi acf-mdadm pass 
-coi acf-provisioning pass 
-coi acpi pass 
-coi altermime pass 
-coi apr pass 
-coi aspell-uk pass 
-coi base64 differs /bin/base64: unrecognized option: version BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: base64 [-d] [-w COL] [FILE] Base64 encode or decode FILE to standard output -d Decode data  [node host: base64: unknown option '']
-coi bdftopcf pass 
-coi brotli fail Python path configuration:
-coi check pass 
-coi conntrack-tools differs mnl_socket_open: Protocol not supported conntrack v1.4.9 (conntrack-tools): Can't open handler  [node host: mnl_socket_open: Function not implemented]
-coi cyrus-sasl pass 
-coi debian-devscripts pass 
-coi dnsfunnel pass 
-coi dropbear pass 
-coi etckeeper pass 
-coi ferm pass 
-coi font-arabic-misc pass 
-coi font-freefont pass 
-coi font-schumacher-misc pass 
-coi fortify-headers pass 
-coi freeswitch-sounds-pt-br-karina-8000 pass 
-coi geoip pass 
-coi gptfdisk differs ncurses: cannot initialize terminal type ($TERM="dumb"); exiting  [node host: ncurses: cannot initialize terminal type ($TERM=unknown); exiting]
-coi heimdal pass 
-coi icecast pass 
-coi installkernel pass 
-coi iso-codes pass 
-coi kmod pass 
-coi libassuan pass 
-coi libdnet pass 
-coi libfontenc pass 
-coi libksba pass 
-coi libnetfilter_conntrack pass 
-coi libpcap pass 
-coi libsodium pass 
-coi libuv pass 
-coi libxdamage pass 
-coi libxrender pass 
-coi linux-pam pass 
-coi lua-asn1 pass 
-coi lua-feedparser pass 
-coi lua-lustache pass 
-coi lua-posixtz pass 
-coi lua-stdlib-debug pass 
-coi lua5.2 pass 
-coi mailcap pass 
-coi merge-usr pass 
-coi mtx pass 
-coi ndisc6 pass 
-coi npth pass 
-coi open-lldp pass 
-coi p11-kit pass 
-coi perl-apache-logformat-compiler fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-canary-stability pass 
-coi perl-class-data-inheritable pass 
-coi perl-config-autoconf pass 
-coi perl-cps fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-cryptx fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-datetime-locale fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-devel-stacktrace-ashtml pass 
-coi perl-encode-locale pass 
-coi perl-fcgi-procmanager pass 
-coi perl-file-which pass 
-coi perl-html-formattext-withlinks-andtables fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-http-date pass 
-coi perl-io-stringy pass 
-coi perl-list-allutils fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-lwp-useragent-determined fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-mime-lite pass 
-coi perl-module-scandeps pass 
-coi perl-net-dns-resolver-programmable fail Can't locate warnings.pm in @INC (you may need to install the warnings module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl
-coi perl-net-telnet pass 
-coi perl-parse-yapp pass 
-coi perl-proc-wait3 fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-socket-getaddrinfo fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-proc-wait3 pass 
+coi perl-socket-getaddrinfo pass 
 coi perl-sub-quote pass 
 coi perl-test-exception pass 
 coi perl-test-mockobject pass 
@@ -84,18 +7,18 @@ coi perl-test-requiresinternet pass
 coi perl-text-csv pass 
 coi perl-type-tiny pass 
 coi perl-xml-sax pass 
-coi pjproject fail Python path configuration:
+coi pjproject fail IMPORT-FAIL pjsua2 ModuleNotFoundError No module named '_pjsua2'
 coi protobuf pass 
-coi py3-calver fail Python path configuration:
-coi py3-dotenv fail Python path configuration:
-coi py3-freezegun fail Python path configuration:
-coi py3-lark-parser fail Python path configuration:
-coi py3-myst-parser fail Python path configuration:
-coi py3-ply fail Python path configuration:
-coi py3-pytest-cov fail Python path configuration:
-coi py3-semantic-version fail Python path configuration:
+coi py3-calver pass 
+coi py3-dotenv pass 
+coi py3-freezegun pass 
+coi py3-lark-parser pass 
+coi py3-myst-parser pass 
+coi py3-ply pass 
+coi py3-pytest-cov pass 
+coi py3-semantic-version pass 
 coi py3-sphinxcontrib-devhelp pass 
-coi py3-trove-classifiers fail Python path configuration:
+coi py3-trove-classifiers pass 
 coi radvd pass 
 coi rp-pppoe pass 
 coi ruby-bundler pass 
@@ -105,53 +28,13 @@ coi scdoc pass
 coi shorewall-core pass 
 coi sngtc_client pass 
 coi spice-protocol pass 
-coi subunit fail Python path configuration:
+coi subunit fail IMPORT-FAIL subunit ModuleNotFoundError No module named 'iso8601'
 coi texinfo pass 
 coi tpaste pass 
 coi unzip pass 
 coi vlan pass 
-coi xcb-proto fail Python path configuration:
+coi xcb-proto pass 
 coi xxhash pass 
 coi zonenotify pass 
-coi: 114 cases in 294s, 0 retried after an address-space failure
-works in coi: 88/114 {"coi:pass":88,"coi:differs":3,"coi:fail":23} shadowed by a busybox applet: 2
-coi ruby-power_assert pass 
-coi ruby-test-unit-rr pass 
-coi scdoc pass 
-coi shorewall-core pass 
-coi sngtc_client pass 
-coi spice-protocol pass 
-coi subunit fail Python path configuration:
-  PYTHONHOME = '/py'
-  PYTHONPATH = '/py/Lib:/ext:/site-packages'
-  program name = 'python3'
-  isolated = 0
-  environment = 1
-  user site = 1
-  safe_path = 0
-  import site = 1
-  is in build tree = 0
-  stdlib dir = '/py/lib/python3.14'
-  sys.path[0] = (not set)
-  sys._base_
-coi texinfo pass 
-coi tpaste pass 
-coi unzip pass 
-coi vlan pass 
-coi xcb-proto fail Python path configuration:
-  PYTHONHOME = '/py'
-  PYTHONPATH = '/py/Lib:/ext:/site-packages'
-  program name = 'python3'
-  isolated = 0
-  environment = 1
-  user site = 1
-  safe_path = 0
-  import site = 1
-  is in build tree = 0
-  stdlib dir = '/py/lib/python3.14'
-  sys.path[0] = (not set)
-  sys._base_
-coi xxhash pass 
-coi zonenotify pass 
-coi: 114 cases in 294s, 0 retried after an address-space failure
-works in coi: 88/114 {"coi:pass":88,"coi:differs":3,"coi:fail":23} shadowed by a busybox applet: 2
+coi: 114 cases in 351s, 0 retried after an address-space failure
+works in coi: 109/114 {"coi:pass":109,"coi:differs":3,"coi:fail":2} shadowed by a busybox applet: 2

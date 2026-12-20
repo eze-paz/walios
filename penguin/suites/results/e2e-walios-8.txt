@@ -109,10 +109,10 @@ coi swish-e pass
 coi tig pass 
 coi tzdata pass 
 coi util-linux pass 
-coi vulkan-loader pass 
+coi vulkan-loader fail rc=0 __rc=0 hush: fork: Resource temporarily unavailable
 coi xkeyboard-config pass 
-coi yaml fail rc=0 __rc=0 hush: fork: Resource temporarily unavailable
-coi: 113 cases in 41s, 0 retried after an address-space failure
+coi yaml pass 
+coi: 113 cases in 31s, 0 retried after an address-space failure
 works in coi: 105/113 {"coi:pass":105,"coi:differs":2,"coi:fail":6} shadowed by a busybox applet: 3
 coi perl-pathtools pass 
 coi perl-regexp-ipv6 pass 
@@ -149,8 +149,8 @@ coi swish-e pass
 coi tig pass 
 coi tzdata pass 
 coi util-linux pass 
-coi vulkan-loader pass 
+coi vulkan-loader fail rc=0 __rc=0 hush: fork: Resource temporarily unavailable
 coi xkeyboard-config pass 
-coi yaml fail rc=0 __rc=0 hush: fork: Resource temporarily unavailable
-coi: 113 cases in 41s, 0 retried after an address-space failure
+coi yaml pass 
+coi: 113 cases in 31s, 0 retried after an address-space failure
 works in coi: 105/113 {"coi:pass":105,"coi:differs":2,"coi:fail":6} shadowed by a busybox applet: 3

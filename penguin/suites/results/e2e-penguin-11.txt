@@ -53,17 +53,17 @@ coi nghttp2 pass
 coi ocaml5 pass 
 coi openresolv pass 
 coi pax-utils pass 
-coi perl-b-cow fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-cgi-fast fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-b-cow pass 
+coi perl-cgi-fast pass 
 coi perl-class-singleton pass 
-coi perl-convert-color fail Can't locate warnings.pm in @INC (you may need to install the warnings module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl
-coi perl-crypt-openssl-rsa fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-data-page fail Can't locate Carp.pm in @INC (you may need to install the Carp module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.44.0
-coi perl-dbix-searchbuilder fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-convert-color pass 
+coi perl-crypt-openssl-rsa pass 
+coi perl-data-page pass 
+coi perl-dbix-searchbuilder pass 
 coi perl-dist-checkconflicts pass 
 coi perl-extutils-config pass 
 coi perl-file-sharedir-install pass 
-coi perl-gdtextutil fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-gdtextutil pass 
 coi perl-html-tagset pass 
 coi perl-inline-c pass 
 coi perl-javascript-minifier pass 
@@ -75,32 +75,32 @@ coi perl-net-server pass
 coi perl-parallel-forkmanager pass 
 coi perl-pod-coverage pass 
 coi perl-scope-guard pass 
-coi perl-sub-exporter fail Can't locate warnings.pm in @INC (you may need to install the warnings module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl
+coi perl-sub-exporter pass 
 coi perl-sys-hostname-long pass 
-coi perl-test-identity fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-test-identity pass 
 coi perl-test-number-delta pass 
 coi perl-test-warn pass 
 coi perl-text-wrapper pass 
-coi perl-want fail Can't locate Carp.pm in @INC (you may need to install the Carp module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.44.0
-coi perl-yaml-libyaml fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-want pass 
+coi perl-yaml-libyaml pass 
 coi portaudio pass 
-coi py3-alabaster fail Python path configuration:
-coi py3-cparser fail Python path configuration:
-coi py3-extras fail Python path configuration:
-coi py3-hypothesis fail Python path configuration:
-coi py3-mdit-py-plugins fail Python path configuration:
-coi py3-pbr fail Python path configuration:
-coi py3-pygal fail Python path configuration:
-coi py3-pytest-timeout fail Python path configuration:
-coi py3-snowballstemmer fail Python path configuration:
-coi py3-tappy fail Python path configuration:
-coi py3-werkzeug fail Python path configuration:
+coi py3-alabaster pass 
+coi py3-cparser pass 
+coi py3-extras pass 
+coi py3-hypothesis pass 
+coi py3-mdit-py-plugins pass 
+coi py3-pbr pass 
+coi py3-pygal pass 
+coi py3-pytest-timeout pass 
+coi py3-snowballstemmer pass 
+coi py3-tappy pass 
+coi py3-werkzeug pass 
 coi readline pass 
 coi rsync pass 
 coi ruby-mutex_m pass 
 coi ruby-resolv-replace pass 
 coi s6-linux-utils pass 
-coi sendpage fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi sendpage pass 
 coi sircbot pass 
 coi softhsm pass 
 coi sshpass pass 
@@ -111,36 +111,36 @@ coi uvncrepeater pass
 coi which pass 
 coi xmlrpc-c pass 
 coi zd1211-firmware pass 
-coi: 113 cases in 271s, 0 retried after an address-space failure
-works in coi: 84/113 {"coi:fail":26,"coi:pass":84,"coi:differs":3} shadowed by a busybox applet: 2
-  isolated = 0
-  environment = 1
-  user site = 1
-  safe_path = 0
-  import site = 1
-  is in build tree = 0
-  stdlib dir = '/py/lib/python3.14'
-  sys.path[0] = (not set)
-  sys._base_
-coi py3-werkzeug fail Python path configuration:
-  PYTHONHOME = '/py'
-  PYTHONPATH = '/py/Lib:/ext:/site-packages'
-  program name = 'python3'
-  isolated = 0
-  environment = 1
-  user site = 1
-  safe_path = 0
-  import site = 1
-  is in build tree = 0
-  stdlib dir = '/py/lib/python3.14'
-  sys.path[0] = (not set)
-  sys._base_
+coi: 113 cases in 399s, 0 retried after an address-space failure
+works in coi: 107/113 {"coi:fail":3,"coi:pass":107,"coi:differs":3} shadowed by a busybox applet: 2
+coi perl-pod-coverage pass 
+coi perl-scope-guard pass 
+coi perl-sub-exporter pass 
+coi perl-sys-hostname-long pass 
+coi perl-test-identity pass 
+coi perl-test-number-delta pass 
+coi perl-test-warn pass 
+coi perl-text-wrapper pass 
+coi perl-want pass 
+coi perl-yaml-libyaml pass 
+coi portaudio pass 
+coi py3-alabaster pass 
+coi py3-cparser pass 
+coi py3-extras pass 
+coi py3-hypothesis pass 
+coi py3-mdit-py-plugins pass 
+coi py3-pbr pass 
+coi py3-pygal pass 
+coi py3-pytest-timeout pass 
+coi py3-snowballstemmer pass 
+coi py3-tappy pass 
+coi py3-werkzeug pass 
 coi readline pass 
 coi rsync pass 
 coi ruby-mutex_m pass 
 coi ruby-resolv-replace pass 
 coi s6-linux-utils pass 
-coi sendpage fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi sendpage pass 
 coi sircbot pass 
 coi softhsm pass 
 coi sshpass pass 
@@ -151,5 +151,5 @@ coi uvncrepeater pass
 coi which pass 
 coi xmlrpc-c pass 
 coi zd1211-firmware pass 
-coi: 113 cases in 271s, 0 retried after an address-space failure
-works in coi: 84/113 {"coi:fail":26,"coi:pass":84,"coi:differs":3} shadowed by a busybox applet: 2
+coi: 113 cases in 399s, 0 retried after an address-space failure
+works in coi: 107/113 {"coi:fail":3,"coi:pass":107,"coi:differs":3} shadowed by a busybox applet: 2

@@ -30,7 +30,7 @@ coi imake pass
 coi iptables pass 
 coi joe differs Joe's Own Editor v4.8  [node host: Couldn't load termcap/terminfo entry]
 coi lddtree pass 
-coi libcbor pass 
+coi libcbor fail rc=0 __rc=0 hush: fork: Resource temporarily unavailable
 coi libidn2 pass 
 coi libmemcached pass 
 coi libnftnl pass 
@@ -111,8 +111,8 @@ coi uvncrepeater pass
 coi which pass 
 coi xmlrpc-c pass 
 coi zd1211-firmware pass 
-coi: 113 cases in 38s, 0 retried after an address-space failure
-works in coi: 107/113 {"coi:fail":4,"coi:pass":107,"coi:differs":2} shadowed by a busybox applet: 2
+coi: 113 cases in 37s, 0 retried after an address-space failure
+works in coi: 106/113 {"coi:fail":5,"coi:pass":106,"coi:differs":2} shadowed by a busybox applet: 2
 coi perl-pod-coverage pass 
 coi perl-scope-guard pass 
 coi perl-sub-exporter pass 
@@ -151,5 +151,5 @@ coi uvncrepeater pass
 coi which pass 
 coi xmlrpc-c pass 
 coi zd1211-firmware pass 
-coi: 113 cases in 38s, 0 retried after an address-space failure
-works in coi: 107/113 {"coi:fail":4,"coi:pass":107,"coi:differs":2} shadowed by a busybox applet: 2
+coi: 113 cases in 37s, 0 retried after an address-space failure
+works in coi: 106/113 {"coi:fail":5,"coi:pass":106,"coi:differs":2} shadowed by a busybox applet: 2

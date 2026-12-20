@@ -3,7 +3,7 @@
   "chflags/00.t": {
    "ok": 1,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..1",
    "fails": [],
@@ -30,7 +30,7 @@
   "chflags/03.t": {
    "ok": 1,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..1",
    "fails": [],
@@ -57,7 +57,7 @@
   "chflags/06.t": {
    "ok": 1,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..1",
    "fails": [],
@@ -93,7 +93,7 @@
   "chflags/10.t": {
    "ok": 1,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..1",
    "fails": [],
@@ -118,15 +118,12 @@
    "todo": 0
   },
   "chown/10.t": {
-   "ok": 2,
-   "nok": 2,
-   "secs": 1,
+   "ok": 4,
+   "nok": 0,
+   "secs": 0,
    "rc": 0,
    "plan": "1..4",
-   "fails": [
-    "not ok 1 - tried 'chown NULL 65534 65534', expected EFAULT, got ENOENT",
-    "not ok 3 - tried 'lchown NULL 65534 65534', expected EFAULT, got ENOENT"
-   ],
+   "fails": [],
    "todo": 0
   },
   "ftruncate/00.t": {
@@ -141,7 +138,7 @@
   "ftruncate/01.t": {
    "ok": 5,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..5",
    "fails": [],
@@ -150,7 +147,7 @@
   "ftruncate/02.t": {
    "ok": 5,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..5",
    "fails": [],
@@ -159,7 +156,7 @@
   "ftruncate/03.t": {
    "ok": 5,
    "nok": 0,
-   "secs": 4,
+   "secs": 3,
    "rc": 0,
    "plan": "1..5",
    "fails": [],
@@ -186,7 +183,7 @@
   "ftruncate/06.t": {
    "ok": 8,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..8",
    "fails": [],
@@ -195,7 +192,7 @@
   "ftruncate/07.t": {
    "ok": 6,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..6",
    "fails": [],
@@ -222,7 +219,7 @@
   "ftruncate/10.t": {
    "ok": 1,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..1",
    "fails": [],
@@ -240,7 +237,7 @@
   "ftruncate/12.t": {
    "ok": 3,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..3",
    "fails": [],
@@ -249,21 +246,19 @@
   "ftruncate/13.t": {
    "ok": 4,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..4",
    "fails": [],
    "todo": 0
   },
   "ftruncate/14.t": {
-   "ok": 1,
-   "nok": 1,
+   "ok": 2,
+   "nok": 0,
    "secs": 0,
    "rc": 0,
    "plan": "1..2",
-   "fails": [
-    "not ok 1 - tried 'truncate NULL 123', expected EFAULT, got ENOENT"
-   ],
+   "fails": [],
    "todo": 0
   },
   "granular/00.t": {
@@ -332,7 +327,7 @@
   "chflags/12.t": {
    "ok": 1,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..1",
    "fails": [],
@@ -377,7 +372,7 @@
   "chmod/03.t": {
    "ok": 5,
    "nok": 0,
-   "secs": 6,
+   "secs": 5,
    "rc": 0,
    "plan": "1..5",
    "fails": [],
@@ -413,7 +408,7 @@
   "chmod/07.t": {
    "ok": 25,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..25",
    "fails": [],
@@ -483,16 +478,12 @@
    "todo": 0
   },
   "link/17.t": {
-   "ok": 5,
-   "nok": 3,
+   "ok": 8,
+   "nok": 0,
    "secs": 1,
    "rc": 0,
    "plan": "1..8",
-   "fails": [
-    "not ok 2 - tried 'link N NULL', expected EFAULT, got ENOENT",
-    "not ok 5 - tried 'link NULL N', expected EFAULT, got ENOENT",
-    "not ok 7 - tried 'link NULL DEADCODE', expected EFAULT, got ENOENT"
-   ],
+   "fails": [],
    "todo": 0
   },
   "mkdir/00.t": {
@@ -525,7 +516,7 @@
   "mkdir/03.t": {
    "ok": 3,
    "nok": 0,
-   "secs": 3,
+   "secs": 2,
    "rc": 0,
    "plan": "1..3",
    "fails": [],
@@ -534,7 +525,7 @@
   "mkdir/04.t": {
    "ok": 3,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..3",
    "fails": [],
@@ -543,126 +534,16 @@
   "mkdir/05.t": {
    "ok": 12,
    "nok": 0,
-   "secs": 1,
-   "rc": 0,
-   "plan": "1..12",
-   "fails": [],
-   "todo": 0
-  },
-  "mkdir/06.t": {
-   "ok": 12,
-   "nok": 0,
    "secs": 0,
    "rc": 0,
    "plan": "1..12",
-   "fails": [],
-   "todo": 0
-  },
-  "mkdir/07.t": {
-   "ok": 6,
-   "nok": 0,
-   "secs": 0,
-   "rc": 0,
-   "plan": "1..6",
-   "fails": [],
-   "todo": 0
-  },
-  "mkdir/08.t": {
-   "ok": 1,
-   "nok": 0,
-   "secs": 0,
-   "rc": 0,
-   "plan": "1..1",
-   "fails": [],
-   "todo": 0
-  },
-  "mkdir/09.t": {
-   "ok": 1,
-   "nok": 0,
-   "secs": 0,
-   "rc": 0,
-   "plan": "1..1",
-   "fails": [],
-   "todo": 0
-  },
-  "mkdir/10.t": {
-   "ok": 21,
-   "nok": 0,
-   "secs": 0,
-   "rc": 0,
-   "plan": "1..21",
-   "fails": [],
-   "todo": 0
-  },
-  "mkdir/11.t": {
-   "ok": 1,
-   "nok": 0,
-   "secs": 0,
-   "rc": 0,
-   "plan": "1..1",
-   "fails": [],
-   "todo": 0
-  },
-  "mkdir/12.t": {
-   "ok": 1,
-   "nok": 1,
-   "secs": 1,
-   "rc": 0,
-   "plan": "1..2",
-   "fails": [
-    "not ok 1 - tried 'mkdir NULL 0755', expected EFAULT, got ENOENT"
-   ],
-   "todo": 0
-  },
-  "mkfifo/00.t": {
-   "ok": 36,
-   "nok": 0,
-   "secs": 2,
-   "rc": 0,
-   "plan": "1..36",
-   "fails": [],
-   "todo": 0
-  },
-  "mkfifo/01.t": {
-   "ok": 17,
-   "nok": 0,
-   "secs": 0,
-   "rc": 0,
-   "plan": "1..17",
-   "fails": [],
-   "todo": 0
-  },
-  "mkfifo/02.t": {
-   "ok": 4,
-   "nok": 0,
-   "secs": 1,
-   "rc": 0,
-   "plan": "1..4",
-   "fails": [],
-   "todo": 0
-  },
-  "mkfifo/03.t": {
-   "ok": 4,
-   "nok": 0,
-   "secs": 4,
-   "rc": 0,
-   "plan": "1..4",
-   "fails": [],
-   "todo": 0
-  },
-  "mkfifo/04.t": {
-   "ok": 3,
-   "nok": 0,
-   "secs": 0,
-   "rc": 0,
-   "plan": "1..3",
    "fails": [],
    "todo": 0
   },
   "link/00.t": {
    "ok": 105,
    "nok": 97,
-   "secs": 18,
+   "secs": 17,
    "rc": 0,
    "plan": "1..202",
    "fails": [
@@ -787,7 +668,7 @@
   "link/03.t": {
    "ok": 11,
    "nok": 2,
-   "secs": 4,
+   "secs": 3,
    "rc": 0,
    "plan": "1..13",
    "fails": [
@@ -799,7 +680,7 @@
   "link/04.t": {
    "ok": 6,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..6",
    "fails": [],
@@ -817,7 +698,7 @@
   "link/06.t": {
    "ok": 18,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..18",
    "fails": [],
@@ -853,7 +734,7 @@
   "link/10.t": {
    "ok": 23,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..23",
    "fails": [],
@@ -862,9 +743,117 @@
   "link/11.t": {
    "ok": 9,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..9",
+   "fails": [],
+   "todo": 0
+  },
+  "mkdir/06.t": {
+   "ok": 12,
+   "nok": 0,
+   "secs": 0,
+   "rc": 0,
+   "plan": "1..12",
+   "fails": [],
+   "todo": 0
+  },
+  "mkdir/07.t": {
+   "ok": 6,
+   "nok": 0,
+   "secs": 1,
+   "rc": 0,
+   "plan": "1..6",
+   "fails": [],
+   "todo": 0
+  },
+  "mkdir/08.t": {
+   "ok": 1,
+   "nok": 0,
+   "secs": 0,
+   "rc": 0,
+   "plan": "1..1",
+   "fails": [],
+   "todo": 0
+  },
+  "mkdir/09.t": {
+   "ok": 1,
+   "nok": 0,
+   "secs": 0,
+   "rc": 0,
+   "plan": "1..1",
+   "fails": [],
+   "todo": 0
+  },
+  "mkdir/10.t": {
+   "ok": 21,
+   "nok": 0,
+   "secs": 0,
+   "rc": 0,
+   "plan": "1..21",
+   "fails": [],
+   "todo": 0
+  },
+  "mkdir/11.t": {
+   "ok": 1,
+   "nok": 0,
+   "secs": 0,
+   "rc": 0,
+   "plan": "1..1",
+   "fails": [],
+   "todo": 0
+  },
+  "mkdir/12.t": {
+   "ok": 2,
+   "nok": 0,
+   "secs": 1,
+   "rc": 0,
+   "plan": "1..2",
+   "fails": [],
+   "todo": 0
+  },
+  "mkfifo/00.t": {
+   "ok": 36,
+   "nok": 0,
+   "secs": 2,
+   "rc": 0,
+   "plan": "1..36",
+   "fails": [],
+   "todo": 0
+  },
+  "mkfifo/01.t": {
+   "ok": 17,
+   "nok": 0,
+   "secs": 0,
+   "rc": 0,
+   "plan": "1..17",
+   "fails": [],
+   "todo": 0
+  },
+  "mkfifo/02.t": {
+   "ok": 4,
+   "nok": 0,
+   "secs": 0,
+   "rc": 0,
+   "plan": "1..4",
+   "fails": [],
+   "todo": 0
+  },
+  "mkfifo/03.t": {
+   "ok": 4,
+   "nok": 0,
+   "secs": 4,
+   "rc": 0,
+   "plan": "1..4",
+   "fails": [],
+   "todo": 0
+  },
+  "mkfifo/04.t": {
+   "ok": 3,
+   "nok": 0,
+   "secs": 0,
+   "rc": 0,
+   "plan": "1..3",
    "fails": [],
    "todo": 0
   },
@@ -907,7 +896,7 @@
   "mkfifo/09.t": {
    "ok": 21,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..21",
    "fails": [],
@@ -932,20 +921,18 @@
    "todo": 0
   },
   "mkfifo/12.t": {
-   "ok": 1,
-   "nok": 1,
+   "ok": 2,
+   "nok": 0,
    "secs": 0,
    "rc": 0,
    "plan": "1..2",
-   "fails": [
-    "not ok 1 - tried 'mkfifo NULL 0644', expected EFAULT, got ENOENT"
-   ],
+   "fails": [],
    "todo": 0
   },
   "mknod/00.t": {
    "ok": 36,
    "nok": 0,
-   "secs": 2,
+   "secs": 1,
    "rc": 0,
    "plan": "1..36",
    "fails": [],
@@ -1008,7 +995,7 @@
   "mknod/07.t": {
    "ok": 6,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..6",
    "fails": [],
@@ -1017,7 +1004,7 @@
   "mknod/08.t": {
    "ok": 35,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..35",
    "fails": [],
@@ -1033,20 +1020,18 @@
    "todo": 0
   },
   "mknod/10.t": {
-   "ok": 1,
-   "nok": 1,
+   "ok": 2,
+   "nok": 0,
    "secs": 0,
    "rc": 0,
    "plan": "1..2",
-   "fails": [
-    "not ok 1 - tried 'mknod NULL f 0644 0 0', expected EFAULT, got ENOENT"
-   ],
+   "fails": [],
    "todo": 0
   },
   "mknod/11.t": {
    "ok": 28,
    "nok": 0,
-   "secs": 2,
+   "secs": 3,
    "rc": 0,
    "plan": "1..28",
    "fails": [],
@@ -1055,7 +1040,7 @@
   "open/00.t": {
    "ok": 46,
    "nok": 1,
-   "secs": 5,
+   "secs": 4,
    "rc": 0,
    "plan": "1..47",
    "fails": [
@@ -1201,7 +1186,7 @@
   "open/16.t": {
    "ok": 6,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..6",
    "fails": [],
@@ -1244,14 +1229,12 @@
    "todo": 0
   },
   "open/21.t": {
-   "ok": 1,
-   "nok": 1,
-   "secs": 1,
+   "ok": 2,
+   "nok": 0,
+   "secs": 0,
    "rc": 0,
    "plan": "1..2",
-   "fails": [
-    "not ok 1 - tried 'open NULL O_RDONLY', expected EFAULT, got ENOENT"
-   ],
+   "fails": [],
    "todo": 0
   },
   "open/22.t": {
@@ -1297,7 +1280,7 @@
   "open/26.t": {
    "ok": 9,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..9",
    "fails": [],
@@ -1315,7 +1298,7 @@
   "rename/12.t": {
    "ok": 32,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..32",
    "fails": [],
@@ -1324,7 +1307,7 @@
   "rename/13.t": {
    "ok": 32,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..32",
    "fails": [],
@@ -1333,7 +1316,7 @@
   "rename/14.t": {
    "ok": 32,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..32",
    "fails": [],
@@ -1358,22 +1341,18 @@
    "todo": 0
   },
   "rename/17.t": {
-   "ok": 5,
-   "nok": 3,
+   "ok": 8,
+   "nok": 0,
    "secs": 0,
    "rc": 0,
    "plan": "1..8",
-   "fails": [
-    "not ok 2 - tried 'rename N NULL', expected EFAULT, got ENOENT",
-    "not ok 5 - tried 'rename NULL N', expected EFAULT, got ENOENT",
-    "not ok 7 - tried 'rename NULL DEADCODE', expected EFAULT, got ENOENT"
-   ],
+   "fails": [],
    "todo": 0
   },
   "rename/18.t": {
    "ok": 6,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..6",
    "fails": [],
@@ -1457,7 +1436,7 @@
   "rmdir/00.t": {
    "ok": 10,
    "nok": 0,
-   "secs": 2,
+   "secs": 1,
    "rc": 0,
    "plan": "1..10",
    "fails": [],
@@ -1466,7 +1445,7 @@
   "rmdir/01.t": {
    "ok": 14,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..14",
    "fails": [],
@@ -1475,7 +1454,7 @@
   "rmdir/02.t": {
    "ok": 4,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..4",
    "fails": [],
@@ -1556,7 +1535,7 @@
   "rmdir/11.t": {
    "ok": 47,
    "nok": 0,
-   "secs": 2,
+   "secs": 1,
    "rc": 0,
    "plan": "1..47",
    "fails": [],
@@ -1583,27 +1562,25 @@
   "rmdir/14.t": {
    "ok": 1,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..1",
    "fails": [],
    "todo": 0
   },
   "rmdir/15.t": {
-   "ok": 1,
-   "nok": 1,
+   "ok": 2,
+   "nok": 0,
    "secs": 0,
    "rc": 0,
    "plan": "1..2",
-   "fails": [
-    "not ok 1 - tried 'rmdir NULL', expected EFAULT, got ENOENT"
-   ],
+   "fails": [],
    "todo": 0
   },
   "symlink/00.t": {
    "ok": 14,
    "nok": 0,
-   "secs": 1,
+   "secs": 2,
    "rc": 0,
    "plan": "1..14",
    "fails": [],
@@ -1648,7 +1625,7 @@
   "symlink/05.t": {
    "ok": 12,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..12",
    "fails": [],
@@ -1666,7 +1643,7 @@
   "symlink/07.t": {
    "ok": 6,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..6",
    "fails": [],
@@ -1675,7 +1652,7 @@
   "symlink/08.t": {
    "ok": 21,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..21",
    "fails": [],
@@ -1693,7 +1670,7 @@
   "symlink/10.t": {
    "ok": 1,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..1",
    "fails": [],
@@ -1709,16 +1686,12 @@
    "todo": 0
   },
   "symlink/12.t": {
-   "ok": 3,
-   "nok": 3,
-   "secs": 1,
+   "ok": 6,
+   "nok": 0,
+   "secs": 0,
    "rc": 0,
    "plan": "1..6",
-   "fails": [
-    "not ok 1 - tried 'symlink NULL N', expected EFAULT, got ENOENT",
-    "not ok 3 - tried 'symlink test NULL', expected EFAULT, got ENOENT",
-    "not ok 5 - tried 'symlink NULL DEADCODE', expected EFAULT, got ENOENT"
-   ],
+   "fails": [],
    "todo": 0
   },
   "truncate/00.t": {
@@ -1751,7 +1724,7 @@
   "truncate/03.t": {
    "ok": 5,
    "nok": 0,
-   "secs": 5,
+   "secs": 4,
    "rc": 0,
    "plan": "1..5",
    "fails": [],
@@ -1776,14 +1749,12 @@
    "todo": 0
   },
   "chmod/10.t": {
-   "ok": 1,
-   "nok": 1,
-   "secs": 1,
+   "ok": 2,
+   "nok": 0,
+   "secs": 0,
    "rc": 0,
    "plan": "1..2",
-   "fails": [
-    "not ok 1 - tried 'chmod NULL 0644', expected EFAULT, got ENOENT"
-   ],
+   "fails": [],
    "todo": 0
   },
   "chmod/11.t": {
@@ -1807,7 +1778,7 @@
   "chown/00.t": {
    "ok": 1250,
    "nok": 6,
-   "secs": 119,
+   "secs": 110,
    "rc": 0,
    "plan": "1..1280",
    "fails": [
@@ -1823,7 +1794,7 @@
   "chown/01.t": {
    "ok": 22,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..22",
    "fails": [],
@@ -1832,7 +1803,7 @@
   "chown/02.t": {
    "ok": 10,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..10",
    "fails": [],
@@ -1841,7 +1812,7 @@
   "chown/03.t": {
    "ok": 10,
    "nok": 0,
-   "secs": 7,
+   "secs": 4,
    "rc": 0,
    "plan": "1..10",
    "fails": [],
@@ -1850,7 +1821,7 @@
   "chown/04.t": {
    "ok": 9,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..9",
    "fails": [],
@@ -1892,122 +1863,10 @@
    "fails": [],
    "todo": 0
   },
-  "unlink/03.t": {
-   "ok": 4,
-   "nok": 0,
-   "secs": 4,
-   "rc": 0,
-   "plan": "1..4",
-   "fails": [],
-   "todo": 0
-  },
-  "unlink/04.t": {
-   "ok": 4,
-   "nok": 0,
-   "secs": 1,
-   "rc": 0,
-   "plan": "1..4",
-   "fails": [],
-   "todo": 0
-  },
-  "unlink/05.t": {
-   "ok": 10,
-   "nok": 0,
-   "secs": 0,
-   "rc": 0,
-   "plan": "1..10",
-   "fails": [],
-   "todo": 0
-  },
-  "unlink/06.t": {
-   "ok": 10,
-   "nok": 0,
-   "secs": 1,
-   "rc": 0,
-   "plan": "1..10",
-   "fails": [],
-   "todo": 0
-  },
-  "unlink/07.t": {
-   "ok": 6,
-   "nok": 0,
-   "secs": 0,
-   "rc": 0,
-   "plan": "1..6",
-   "fails": [],
-   "todo": 0
-  },
-  "unlink/08.t": {
-   "ok": 2,
-   "nok": 0,
-   "secs": 0,
-   "rc": 0,
-   "plan": "1..3",
-   "fails": [],
-   "todo": 1
-  },
-  "unlink/09.t": {
-   "ok": 1,
-   "nok": 0,
-   "secs": 0,
-   "rc": 0,
-   "plan": "1..1",
-   "fails": [],
-   "todo": 0
-  },
-  "unlink/10.t": {
-   "ok": 1,
-   "nok": 0,
-   "secs": 0,
-   "rc": 0,
-   "plan": "1..1",
-   "fails": [],
-   "todo": 0
-  },
-  "unlink/11.t": {
-   "ok": 270,
-   "nok": 0,
-   "secs": 7,
-   "rc": 0,
-   "plan": "1..270",
-   "fails": [],
-   "todo": 0
-  },
-  "unlink/12.t": {
-   "ok": 1,
-   "nok": 0,
-   "secs": 0,
-   "rc": 0,
-   "plan": "1..1",
-   "fails": [],
-   "todo": 0
-  },
-  "unlink/13.t": {
-   "ok": 1,
-   "nok": 1,
-   "secs": 1,
-   "rc": 0,
-   "plan": "1..2",
-   "fails": [
-    "not ok 1 - tried 'unlink NULL', expected EFAULT, got ENOENT"
-   ],
-   "todo": 0
-  },
-  "unlink/14.t": {
-   "ok": 6,
-   "nok": 1,
-   "secs": 0,
-   "rc": 0,
-   "plan": "1..7",
-   "fails": [
-    "not ok 6 - tried 'open N O_RDWR : write 0 Hello,_World! : unlink N : pread 0 13 0', expected Hello,_World!, got EIO"
-   ],
-   "todo": 0
-  },
   "truncate/06.t": {
    "ok": 8,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..8",
    "fails": [],
@@ -2061,7 +1920,7 @@
   "truncate/12.t": {
    "ok": 3,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..3",
    "fails": [],
@@ -2077,20 +1936,18 @@
    "todo": 0
   },
   "truncate/14.t": {
-   "ok": 1,
-   "nok": 1,
+   "ok": 2,
+   "nok": 0,
    "secs": 0,
    "rc": 0,
    "plan": "1..2",
-   "fails": [
-    "not ok 1 - tried 'truncate NULL 123', expected EFAULT, got ENOENT"
-   ],
+   "fails": [],
    "todo": 0
   },
   "unlink/00.t": {
    "ok": 98,
    "nok": 14,
-   "secs": 22,
+   "secs": 21,
    "rc": 0,
    "plan": "1..112",
    "fails": [
@@ -2123,10 +1980,120 @@
   "unlink/02.t": {
    "ok": 4,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..4",
    "fails": [],
+   "todo": 0
+  },
+  "unlink/03.t": {
+   "ok": 4,
+   "nok": 0,
+   "secs": 4,
+   "rc": 0,
+   "plan": "1..4",
+   "fails": [],
+   "todo": 0
+  },
+  "unlink/04.t": {
+   "ok": 4,
+   "nok": 0,
+   "secs": 0,
+   "rc": 0,
+   "plan": "1..4",
+   "fails": [],
+   "todo": 0
+  },
+  "unlink/05.t": {
+   "ok": 10,
+   "nok": 0,
+   "secs": 1,
+   "rc": 0,
+   "plan": "1..10",
+   "fails": [],
+   "todo": 0
+  },
+  "unlink/06.t": {
+   "ok": 10,
+   "nok": 0,
+   "secs": 0,
+   "rc": 0,
+   "plan": "1..10",
+   "fails": [],
+   "todo": 0
+  },
+  "unlink/07.t": {
+   "ok": 6,
+   "nok": 0,
+   "secs": 0,
+   "rc": 0,
+   "plan": "1..6",
+   "fails": [],
+   "todo": 0
+  },
+  "unlink/08.t": {
+   "ok": 2,
+   "nok": 0,
+   "secs": 0,
+   "rc": 0,
+   "plan": "1..3",
+   "fails": [],
+   "todo": 1
+  },
+  "unlink/09.t": {
+   "ok": 1,
+   "nok": 0,
+   "secs": 0,
+   "rc": 0,
+   "plan": "1..1",
+   "fails": [],
+   "todo": 0
+  },
+  "unlink/10.t": {
+   "ok": 1,
+   "nok": 0,
+   "secs": 0,
+   "rc": 0,
+   "plan": "1..1",
+   "fails": [],
+   "todo": 0
+  },
+  "unlink/11.t": {
+   "ok": 270,
+   "nok": 0,
+   "secs": 6,
+   "rc": 0,
+   "plan": "1..270",
+   "fails": [],
+   "todo": 0
+  },
+  "unlink/12.t": {
+   "ok": 1,
+   "nok": 0,
+   "secs": 0,
+   "rc": 0,
+   "plan": "1..1",
+   "fails": [],
+   "todo": 0
+  },
+  "unlink/13.t": {
+   "ok": 2,
+   "nok": 0,
+   "secs": 0,
+   "rc": 0,
+   "plan": "1..2",
+   "fails": [],
+   "todo": 0
+  },
+  "unlink/14.t": {
+   "ok": 6,
+   "nok": 1,
+   "secs": 1,
+   "rc": 0,
+   "plan": "1..7",
+   "fails": [
+    "not ok 6 - tried 'open N O_RDWR : write 0 Hello,_World! : unlink N : pread 0 13 0', expected Hello,_World!, got EIO"
+   ],
    "todo": 0
   },
   "utimensat/00.t": {
@@ -2143,7 +2110,7 @@
   "utimensat/01.t": {
    "ok": 7,
    "nok": 0,
-   "secs": 2,
+   "secs": 1,
    "rc": 0,
    "plan": "1..7",
    "fails": [],
@@ -2152,7 +2119,7 @@
   "utimensat/02.t": {
    "ok": 10,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..10",
    "fails": [],
@@ -2170,7 +2137,7 @@
   "utimensat/04.t": {
    "ok": 10,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..10",
    "fails": [],
@@ -2179,7 +2146,7 @@
   "utimensat/05.t": {
    "ok": 16,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..16",
    "fails": [],
@@ -2188,7 +2155,7 @@
   "utimensat/06.t": {
    "ok": 13,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..13",
    "fails": [],
@@ -2224,34 +2191,34 @@
   "rename/00.t": {
    "ok": 97,
    "nok": 25,
-   "secs": 11,
+   "secs": 10,
    "rc": 0,
    "plan": "1..122",
    "fails": [
-    "not ok 10 - tried 'lstat N type,inode,mode,nlink', expected regular,1638565987460,0644,2, got regular,1638565987460,0644,1",
+    "not ok 10 - tried 'lstat N type,inode,mode,nlink', expected regular,17495465941963,0644,2, got regular,17495465941963,0644,1",
     "not ok 23 - tried 'link N N', expected 0, got EPERM",
-    "not ok 24 - tried 'lstat N type,inode,mode,nlink', expected fifo,1638565987460,0644,2, got ENOENT",
-    "not ok 25 - tried 'lstat N type,inode,mode,nlink', expected fifo,1638565987460,0644,2, got fifo,1638565987460,0644,1",
-    "not ok 27 - tried 'lstat N type,inode,mode,nlink', expected fifo,1638565987460,0644,2, got ENOENT",
-    "not ok 29 - tried 'lstat N type,inode,mode,nlink', expected fifo,1638565987460,0644,2, got fifo,1638565987460,0644,1",
+    "not ok 24 - tried 'lstat N type,inode,mode,nlink', expected fifo,17495465941963,0644,2, got ENOENT",
+    "not ok 25 - tried 'lstat N type,inode,mode,nlink', expected fifo,17495465941963,0644,2, got fifo,17495465941963,0644,1",
+    "not ok 27 - tried 'lstat N type,inode,mode,nlink', expected fifo,17495465941963,0644,2, got ENOENT",
+    "not ok 29 - tried 'lstat N type,inode,mode,nlink', expected fifo,17495465941963,0644,2, got fifo,17495465941963,0644,1",
     "not ok 30 - tried 'unlink N', expected 0, got ENOENT",
     "not ok 38 - tried 'link N N', expected 0, got EPERM",
-    "not ok 39 - tried 'lstat N type,inode,mode,nlink', expected block,1638565987460,0644,2, got ENOENT",
-    "not ok 40 - tried 'lstat N type,inode,mode,nlink', expected block,1638565987460,0644,2, got block,1638565987460,0644,1",
-    "not ok 42 - tried 'lstat N type,inode,mode,nlink', expected block,1638565987460,0644,2, got ENOENT",
-    "not ok 44 - tried 'lstat N type,inode,mode,nlink', expected block,1638565987460,0644,2, got block,1638565987460,0644,1",
+    "not ok 39 - tried 'lstat N type,inode,mode,nlink', expected block,17495465941963,0644,2, got ENOENT",
+    "not ok 40 - tried 'lstat N type,inode,mode,nlink', expected block,17495465941963,0644,2, got block,17495465941963,0644,1",
+    "not ok 42 - tried 'lstat N type,inode,mode,nlink', expected block,17495465941963,0644,2, got ENOENT",
+    "not ok 44 - tried 'lstat N type,inode,mode,nlink', expected block,17495465941963,0644,2, got block,17495465941963,0644,1",
     "not ok 45 - tried 'unlink N', expected 0, got ENOENT",
     "not ok 53 - tried 'link N N', expected 0, got EPERM",
-    "not ok 54 - tried 'lstat N type,inode,mode,nlink', expected char,1638565987460,0644,2, got ENOENT",
-    "not ok 55 - tried 'lstat N type,inode,mode,nlink', expected char,1638565987460,0644,2, got char,1638565987460,0644,1",
-    "not ok 57 - tried 'lstat N type,inode,mode,nlink', expected char,1638565987460,0644,2, got ENOENT",
-    "not ok 59 - tried 'lstat N type,inode,mode,nlink', expected char,1638565987460,0644,2, got char,1638565987460,0644,1",
+    "not ok 54 - tried 'lstat N type,inode,mode,nlink', expected char,17495465941963,0644,2, got ENOENT",
+    "not ok 55 - tried 'lstat N type,inode,mode,nlink', expected char,17495465941963,0644,2, got char,17495465941963,0644,1",
+    "not ok 57 - tried 'lstat N type,inode,mode,nlink', expected char,17495465941963,0644,2, got ENOENT",
+    "not ok 59 - tried 'lstat N type,inode,mode,nlink', expected char,17495465941963,0644,2, got char,17495465941963,0644,1",
     "not ok 60 - tried 'unlink N', expected 0, got ENOENT",
     "not ok 68 - tried 'link N N', expected 0, got EPERM",
-    "not ok 69 - tried 'lstat N type,inode,mode,nlink', expected socket,1638565987460,0644,2, got ENOENT",
-    "not ok 70 - tried 'lstat N type,inode,mode,nlink', expected socket,1638565987460,0644,2, got socket,1638565987460,0644,1",
-    "not ok 72 - tried 'lstat N type,inode,mode,nlink', expected socket,1638565987460,0644,2, got ENOENT",
-    "not ok 74 - tried 'lstat N type,inode,mode,nlink', expected socket,1638565987460,0644,2, got socket,1638565987460,0644,1",
+    "not ok 69 - tried 'lstat N type,inode,mode,nlink', expected socket,17495465941963,0644,2, got ENOENT",
+    "not ok 70 - tried 'lstat N type,inode,mode,nlink', expected socket,17495465941963,0644,2, got socket,17495465941963,0644,1",
+    "not ok 72 - tried 'lstat N type,inode,mode,nlink', expected socket,17495465941963,0644,2, got ENOENT",
+    "not ok 74 - tried 'lstat N type,inode,mode,nlink', expected socket,17495465941963,0644,2, got socket,17495465941963,0644,1",
     "not ok 75 - tried 'unlink N', expected 0, got ENOENT"
    ],
    "todo": 0
@@ -2277,7 +2244,7 @@
   "rename/03.t": {
    "ok": 6,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..6",
    "fails": [],
@@ -2286,7 +2253,7 @@
   "rename/04.t": {
    "ok": 18,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..18",
    "fails": [],
@@ -2295,7 +2262,7 @@
   "rename/05.t": {
    "ok": 17,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..17",
    "fails": [],
@@ -2313,7 +2280,7 @@
   "rename/07.t": {
    "ok": 1,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..1",
    "fails": [],
@@ -2331,7 +2298,7 @@
   "rename/09.t": {
    "ok": 2353,
    "nok": 0,
-   "secs": 68,
+   "secs": 58,
    "rc": 0,
    "plan": "1..2353",
    "fails": [],
@@ -2340,7 +2307,7 @@
   "rename/10.t": {
    "ok": 2099,
    "nok": 0,
-   "secs": 34,
+   "secs": 32,
    "rc": 0,
    "plan": "1..2099",
    "fails": [],

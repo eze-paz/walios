@@ -1,149 +1,5 @@
 {
  "coi/fuse": {
-  "chmod/10.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "chmod/11.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "chmod/12.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "chown/00.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "chown/01.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "chown/02.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "chown/03.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "chown/04.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "chown/05.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "chown/06.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "chown/07.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "chown/08.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
   "chflags/00.t": {
    "ok": 0,
    "nok": -1,
@@ -200,7 +56,18 @@
    "plan": "",
    "fails": [
     "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "chflags/05.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -272,18 +139,7 @@
    "rc": 1,
    "plan": "",
    "fails": [
-    "cannot cd to /mnt/p/tmp/pjw"
-   ],
-   "todo": 0
-  },
-  "chflags/05.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 0 early: F chflags/10.t 0 -1 0 1\nN chflags/10.t cannot cd to /mnt/p/tmp/pjw\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nD chflags/11.t\nF chflags/11.t 0 -1 0 1\nN chflags/11.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\n",
+    "cannot cd to /mnt/p/tmp/pjw",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -380,18 +236,7 @@
    "plan": "",
    "fails": [
     "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "chmod/06.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -424,15 +269,26 @@
    "ok": 0,
    "nok": -1,
    "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw"
+   ],
+   "todo": 0
+  },
+  "chmod/06.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
    "rc": -1,
    "plan": "",
    "fails": [
-    "the kernel exited 0 early: hmod/08.t\nF chmod/08.t 0 -1 0 1\nN chmod/08.t cannot cd to /mnt/p/tmp/pjw\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nD chmod/09.t\nsh: F chmod/09.t 0 -1 0 1\nN chmod/09.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\ncd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\n",
+    "the kernel exited 0 early: hmod/08.t\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nF chmod/08.t 0 -1 0 1\nN chmod/08.t cannot cd to /mnt/p/tmp/pjw\nD chmod/09.t\nF chmod/09.t 0 -1 0 1\nN chmod/09.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\n",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
   },
-  "chown/09.t": {
+  "chmod/10.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,
@@ -444,7 +300,7 @@
    ],
    "todo": 0
   },
-  "chown/10.t": {
+  "chmod/11.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,
@@ -456,7 +312,7 @@
    ],
    "todo": 0
   },
-  "ftruncate/00.t": {
+  "chmod/12.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,
@@ -468,7 +324,7 @@
    ],
    "todo": 0
   },
-  "ftruncate/01.t": {
+  "chown/00.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,
@@ -480,7 +336,7 @@
    ],
    "todo": 0
   },
-  "ftruncate/02.t": {
+  "chown/01.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,
@@ -492,7 +348,7 @@
    ],
    "todo": 0
   },
-  "ftruncate/03.t": {
+  "chown/02.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,
@@ -504,7 +360,20 @@
    ],
    "todo": 0
   },
-  "ftruncate/04.t": {
+  "chown/03.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "chown/05.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,
@@ -516,7 +385,7 @@
    ],
    "todo": 0
   },
-  "ftruncate/05.t": {
+  "chown/06.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,
@@ -528,7 +397,7 @@
    ],
    "todo": 0
   },
-  "ftruncate/06.t": {
+  "chown/07.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,
@@ -540,38 +409,25 @@
    ],
    "todo": 0
   },
-  "ftruncate/07.t": {
+  "chown/08.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,
    "rc": 1,
    "plan": "",
    "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
+    "cannot cd to /mnt/p/tmp/pjw"
    ],
    "todo": 0
   },
-  "ftruncate/08.t": {
+  "chown/04.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,
-   "rc": 1,
+   "rc": -1,
    "plan": "",
    "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "ftruncate/09.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
+    "the kernel exited 0 early: hown/07.t\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nF chown/07.t 0 -1 0 1\nN chown/07.t cannot cd to /mnt/p/tmp/pjw\nD chown/08.t\nF chown/08.t 0 -1 0 1\nN chown/08.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\n",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -716,8 +572,30 @@
    "plan": "",
    "fails": [
     "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file",
-    "the FUSE daemon died during this file",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "link/00.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "link/01.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -837,23 +715,144 @@
    "rc": 1,
    "plan": "",
    "fails": [
-    "cannot cd to /mnt/p/tmp/pjw"
-   ],
-   "todo": 0
-  },
-  "link/00.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 0 early: jw\nD link/10.t\nF link/10.t 0 -1 0 1\nN link/10.t cannot cd to /mnt/p/tmp/pjw\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nD link/11.t\nF link/11.t 0 -1 0 1\nN link/11.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\n",
+    "cannot cd to /mnt/p/tmp/pjw",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
   },
-  "link/01.t": {
+  "chown/09.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "chown/10.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "ftruncate/00.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "ftruncate/01.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "ftruncate/02.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "ftruncate/03.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "ftruncate/04.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "ftruncate/05.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "ftruncate/06.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "ftruncate/07.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "ftruncate/08.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "ftruncate/09.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,
@@ -1009,150 +1008,6 @@
    ],
    "todo": 0
   },
-  "mkdir/06.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "mkdir/07.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "mkdir/08.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "mkdir/09.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "mkdir/10.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "mkdir/11.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "mkdir/12.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "mkfifo/00.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "mkfifo/01.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "mkfifo/02.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "mkfifo/03.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "mkfifo/04.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
   "mkfifo/05.t": {
    "ok": 0,
    "nok": -1,
@@ -1297,6 +1152,150 @@
    ],
    "todo": 0
   },
+  "mkdir/06.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "mkdir/07.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "mkdir/08.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "mkdir/09.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "mkdir/10.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "mkdir/11.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "mkdir/12.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "mkfifo/00.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "mkfifo/01.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "mkfifo/02.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "mkfifo/03.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "mkfifo/04.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
   "mknod/04.t": {
    "ok": 0,
    "nok": -1,
@@ -1413,7 +1412,18 @@
    "plan": "",
    "fails": [
     "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "open/02.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -1425,162 +1435,7 @@
    "rc": 1,
    "plan": "",
    "fails": [
-    "cannot cd to /mnt/p/tmp/pjw"
-   ],
-   "todo": 0
-  },
-  "open/02.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 0 early: jw\nD open/02.t\nsh: F open/02.t 0 -1 0 1\nN open/02.t cannot cd to /mnt/p/tmp/pjw\ncd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nD open/03.t\nF open/03.t 0 -1 0 1\nN open/03.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\n",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "open/04.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
     "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "open/05.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "open/06.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "open/07.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "open/09.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "open/10.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "open/11.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "open/12.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "open/13.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "open/14.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "open/15.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw"
-   ],
-   "todo": 0
-  },
-  "open/08.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 0 early: jw\nD open/14.t\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nF open/14.t 0 -1 0 1\nN open/14.t cannot cd to /mnt/p/tmp/pjw\nD open/15.t\nF open/15.t 0 -1 0 1\nN open/15.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\n",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -1721,6 +1576,150 @@
    "ok": 0,
    "nok": -1,
    "secs": 0,
+   "rc": -1,
+   "plan": "",
+   "fails": [
+    "the kernel exited 0 early: an't cd to /mnt/p/tmp/pjw: No such file or directory\nF open/26.t 0 -1 0 1\nN open/26.t cannot cd to /mnt/p/tmp/pjw\nD posix_fallocate/00.t\nsh: cd: F posix_fallocate/00.t 0 -1 0 1\nN posix_fallocate/00.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\nline 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\n",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "open/04.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "open/05.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "open/06.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "open/07.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "open/08.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "open/09.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "open/10.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "open/11.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "open/12.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "open/13.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "open/14.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "open/15.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
    "rc": 1,
    "plan": "",
    "fails": [
@@ -1797,18 +1796,7 @@
    "plan": "",
    "fails": [
     "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "rename/06.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -1845,7 +1833,18 @@
    "plan": "",
    "fails": [
     "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "rename/10.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -1861,14 +1860,14 @@
    ],
    "todo": 0
   },
-  "rename/10.t": {
+  "rename/06.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,
    "rc": -1,
    "plan": "",
    "fails": [
-    "the kernel exited 0 early: 10.t\nsh: cd: F rename/10.t 0 -1 0 1\nN rename/10.t cannot cd to /mnt/p/tmp/pjw\nline 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nD rename/11.t\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nF rename/11.t 0 -1 0 1\nN rename/11.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\n",
+    "the kernel exited 0 early: 10.t\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nF rename/10.t 0 -1 0 1\nN rename/10.t cannot cd to /mnt/p/tmp/pjw\nD rename/11.t\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nF rename/11.t 0 -1 0 1\nN rename/11.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\n",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -2009,22 +2008,11 @@
    "ok": 0,
    "nok": -1,
    "secs": 0,
-   "rc": 1,
+   "rc": -1,
    "plan": "",
    "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "rename/24.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
+    "the kernel exited 0 early: 22.t\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nF rename/22.t 0 -1 0 1\nN rename/22.t cannot cd to /mnt/p/tmp/pjw\nD rename/23.t\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directoryF rename/23.t 0 -1 0 1\nN rename/23.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\n\n",
+    "the FUSE daemon died during this file",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -2156,19 +2144,19 @@
    "rc": 1,
    "plan": "",
    "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
+    "cannot cd to /mnt/p/tmp/pjw"
    ],
    "todo": 0
   },
-  "rmdir/11.t": {
+  "rename/24.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,
-   "rc": 1,
+   "rc": -1,
    "plan": "",
    "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
+    "the kernel exited 0 early: mdir/09.t\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nF rmdir/09.t 0 -1 0 1\nN rmdir/09.t cannot cd to /mnt/p/tmp/pjw\nD rmdir/10.t\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nF rmdir/10.t 0 -1 0 1\nN rmdir/10.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\n",
+    "the FUSE daemon died during this file",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -2253,7 +2241,18 @@
    "plan": "",
    "fails": [
     "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "symlink/03.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -2293,14 +2292,14 @@
    ],
    "todo": 0
   },
-  "symlink/03.t": {
+  "rmdir/11.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,
    "rc": -1,
    "plan": "",
    "fails": [
-    "the kernel exited 0 early: sh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nF symlink/05.t 0 -1 0 1\nN symlink/05.t cannot cd to /mnt/p/tmp/pjw\nD symlink/06.t\nF symlink/06.t 0 -1 0 1\nN symlink/06.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\n",
+    "the kernel exited 0 early: sh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nF symlink/05.t 0 -1 0 1\nN symlink/05.t cannot cd to /mnt/p/tmp/pjw\nD symlink/06.t\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nF symlink/06.t 0 -1 0 1\nN symlink/06.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\n",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -2385,7 +2384,18 @@
    "plan": "",
    "fails": [
     "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "truncate/01.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -2433,19 +2443,19 @@
    "rc": 1,
    "plan": "",
    "fails": [
-    "cannot cd to /mnt/p/tmp/pjw"
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
    ],
    "todo": 0
   },
-  "truncate/01.t": {
+  "truncate/06.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,
-   "rc": -1,
+   "rc": 1,
    "plan": "",
    "fails": [
-    "the kernel exited 0 early: ncate/04.t 0 -1 0 1\nN truncate/04.t cannot cd to /mnt/p/tmp/pjw\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nD truncate/05.t\nF truncate/05.t 0 -1 0 1\nN truncate/05.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\n",
-    "the FUSE daemon died during this file",
+    "cannot cd to /mnt/p/tmp/pjw",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -2470,7 +2480,18 @@
    "plan": "",
    "fails": [
     "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "truncate/09.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -2566,174 +2587,7 @@
    "rc": 1,
    "plan": "",
    "fails": [
-    "cannot cd to /mnt/p/tmp/pjw"
-   ],
-   "todo": 0
-  },
-  "truncate/06.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 0 early: 01.t\nF unlink/01.t 0 -1 0 1\nN unlink/01.t cannot cd to /mnt/p/tmp/pjw\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nD unlink/02.t\nF unlink/02.t 0 -1 0 1\nN unlink/02.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\n",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "truncate/09.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
     "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "unlink/03.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "unlink/04.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "unlink/05.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "unlink/07.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "unlink/08.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "unlink/09.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "unlink/10.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "unlink/11.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "unlink/12.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "unlink/13.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw",
-    "the FUSE daemon died during this file"
-   ],
-   "todo": 0
-  },
-  "unlink/14.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": 1,
-   "plan": "",
-   "fails": [
-    "cannot cd to /mnt/p/tmp/pjw"
-   ],
-   "todo": 0
-  },
-  "unlink/06.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 0 early: 13.t\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nF unlink/13.t 0 -1 0 1\nN unlink/13.t cannot cd to /mnt/p/tmp/pjw\nD unlink/14.t\nsh: cd: line 13: can't cd to /mnt/p/tmp/pjw: No such file or directory\nF unlink/14.t 0 -1 0 1\nN unlink/14.t cannot cd to /mnt/p/tmp/pjw\nCHUNKEND\n",
     "the FUSE daemon died during this file"
    ],
    "todo": 0
@@ -2847,6 +2701,150 @@
    "todo": 0
   },
   "utimensat/09.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "unlink/03.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "unlink/04.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "unlink/05.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "unlink/06.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "unlink/07.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "unlink/08.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "unlink/09.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "unlink/10.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "unlink/11.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "unlink/12.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "unlink/13.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": 1,
+   "plan": "",
+   "fails": [
+    "cannot cd to /mnt/p/tmp/pjw",
+    "the FUSE daemon died during this file"
+   ],
+   "todo": 0
+  },
+  "unlink/14.t": {
    "ok": 0,
    "nok": -1,
    "secs": 0,

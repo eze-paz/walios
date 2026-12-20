@@ -36,7 +36,7 @@ coi libgcrypt pass
 coi liblockfile pass 
 coi libnetfilter_cthelper pass 
 coi libpciaccess pass 
-coi libspf2 differs hush: fork: Resource temporarily unavailable  [node host: libspf2: unrecognized option: -]
+coi libspf2 pass 
 coi libvdpau pass 
 coi libxdmcp pass 
 coi libxshmfence pass 
@@ -113,8 +113,8 @@ coi volk pass
 coi xcb-util pass 
 coi xz pass 
 coi zsh pass 
-coi: 114 cases in 43s, 0 retried after an address-space failure
-works in coi: 110/114 {"coi:pass":110,"coi:fail":1,"coi:differs":3} shadowed by a busybox applet: 1
+coi: 114 cases in 42s, 0 retried after an address-space failure
+works in coi: 111/114 {"coi:pass":111,"coi:fail":1,"coi:differs":2} shadowed by a busybox applet: 1
 coi perl-protocol-websocket pass 
 coi perl-socket6 pass 
 coi perl-sub-uplevel pass 
@@ -153,5 +153,5 @@ coi volk pass
 coi xcb-util pass 
 coi xz pass 
 coi zsh pass 
-coi: 114 cases in 43s, 0 retried after an address-space failure
-works in coi: 110/114 {"coi:pass":110,"coi:fail":1,"coi:differs":3} shadowed by a busybox applet: 1
+coi: 114 cases in 42s, 0 retried after an address-space failure
+works in coi: 111/114 {"coi:pass":111,"coi:fail":1,"coi:differs":2} shadowed by a busybox applet: 1
