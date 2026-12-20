@@ -11,6 +11,8 @@ const { WALIOS } = await import('./walios-dir.mjs'), WAL = path.resolve(WALIOS);
 const SKIP = /^(atril|ristretto|xfce4-taskmanager|netsurf|mousepad)$/, idx = JSON.parse(fs.readFileSync(WAL + '/package-index.json', 'utf8'));
 const tars = idx.desktop.tars.filter((x) => !SKIP.test(x.name)).map((x) => x.file), demo = Object.keys(idx.files).filter((k) => k.endsWith('desktop-demo.tar.gz'));
 const F = [...tars, ...demo].map((f) => 'bin/' + f.split('/').pop() + '=.').concat(Object.values(idx.desktop.programs).map((f) => { const b = 'bin/' + f.split('/').pop(); let n = b.split('/').pop().replace(/\.wasm$/, ''); if (n === 'xorg-server') n = 'Xvfb'; return b + '=usr/bin/' + n; }));
+// PY=1: also python3, its library in /py and bench.py in /root (PYTHONHOME=/py PYTHONPATH=/py/Lib python3 bench.py), for asyncify-xfce.mjs's runs
+if (process.env.PY) F.push('bin/python_cxx.wasm=usr/bin/python3', 'bin/pylib.tar.gz=py');
 const miss = F.map((s) => s.slice(0, s.lastIndexOf('='))).filter((f) => !fs.existsSync(f)); if (miss.length) { console.log('missing (run sh t-x11-desktop.sh chromium once): ' + miss.join(' ')); process.exit(1); }
 // LAZY (default; LAZY=0 for the old way): the image holds only stubs (#!wali-manifest) for the programs; each is fetched and converted in the
 // browser the first time it runs (pkg-host.js, walios's way), and kept in Cache Storage after that. Everything else (data, icons, themes) is in the image.
@@ -33,9 +35,11 @@ if (LAZY) {
   for (const f of F) { const i = f.lastIndexOf('='), h = f.slice(0, i), g = f.slice(i + 1);
     const ents = /\.tar\.gz$/.test(h) ? untarAll(h, g) : [{ path: g.replace(/^\//, ''), data: fs.readFileSync(h), mode: 0o755 }];
     for (const e of ents) { const name = e.path.split('/').pop();
+      if (process.env.ASYNC && isWasm(e.data) && fs.existsSync(process.env.ASYNC + '/' + e.path)) e.data = fs.readFileSync(process.env.ASYNC + '/' + e.path);   // ASYNC=<dir>: asyncify-xfce.mjs's set instead
       if (LEAN && LEANOUT.test(e.path)) continue;
       if (isWasm(e.data) && !isSide(e.data) && !manifest[name] && (LEAN || /(^|\/)(s?bin|libexec)\//.test(e.path))) lazyExtra.push(stub(e, name, e.data));
       else lazyExtra.push(e.data && typeof e.data !== 'string' ? { ...e, data: convert(e.data) } : e); } }
+  if (process.env.PY) lazyExtra.push({ path: 'root/bench.py', data: fs.readFileSync(WAL + '/tests/bench/python/bench.py') });
   if (PRECONV) console.log('programs converted in ' + ((Date.now() - t) / 1000).toFixed(1) + ' s');
   console.log('lazy: ' + Object.keys(manifest).length + ' programs fetched on first run, ' + Math.round([...progs.values()].reduce((n, d) => n + d.length, 0) / 1e6) + ' MB of them');
 } else process.env.FILES = F.join(',');
