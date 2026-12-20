@@ -1,0 +1,93 @@
+  fuse chflags/05.t: DID NOT FINISH (the kernel exited 0 early)
+  fuse chmod/09.t: DID NOT FINISH (the kernel exited 0 early)
+  fuse link/00.t: DID NOT FINISH (the kernel exited 0 early)
+  fuse open/02.t: DID NOT FINISH (the kernel exited 0 early)
+  fuse open/08.t: DID NOT FINISH (the kernel exited 0 early)
+  fuse rename/10.t: DID NOT FINISH (the kernel exited 0 early)
+  fuse symlink/03.t: DID NOT FINISH (the kernel exited 0 early)
+  fuse truncate/01.t: DID NOT FINISH (the kernel exited 0 early)
+  fuse truncate/06.t: DID NOT FINISH (the kernel exited 0 early)
+  fuse unlink/06.t: DID NOT FINISH (the kernel exited 0 early)
+== coi/fuse: 0 ok, 0 not ok, 238 files, 238 did not finish (925 s)
+coi/fuse: chmod 0/0, chown 0/0, chflags 0/0, ftruncate 0/0, granular 0/0, link 0/0, mkdir 0/0, mkfifo 0/0, mknod 0/0, open 0/0, posix_fallocate 0/0, rename 0/0, rmdir 0/0, symlink 0/0, truncate 0/0, unlink 0/0, utimensat 0/0
+coi/fuse: 238 failures Linux does not have
+  chmod/10.t: did not finish
+  chmod/11.t: did not finish
+  chmod/12.t: did not finish
+  chown/00.t: did not finish
+  chown/01.t: did not finish
+  chown/02.t: did not finish
+  chown/03.t: did not finish
+  chown/04.t: did not finish
+  chown/05.t: did not finish
+  chown/06.t: did not finish
+  chown/07.t: did not finish
+  chown/08.t: did not finish
+  chflags/00.t: did not finish
+  chflags/01.t: did not finish
+  chflags/02.t: did not finish
+  chflags/03.t: did not finish
+  chflags/04.t: did not finish
+  chflags/06.t: did not finish
+  chflags/07.t: did not finish
+  chflags/08.t: did not finish
+  chflags/09.t: did not finish
+  chflags/10.t: did not finish
+  chflags/11.t: did not finish
+  chflags/05.t: did not finish
+  chflags/12.t: did not finish
+  chflags/13.t: did not finish
+  chmod/00.t: did not finish
+  chmod/01.t: did not finish
+  chmod/02.t: did not finish
+  chmod/03.t: did not finish
+  chmod/04.t: did not finish
+  chmod/05.t: did not finish
+  chmod/06.t: did not finish
+  chmod/07.t: did not finish
+  chmod/08.t: did not finish
+  chmod/09.t: did not finish
+  chown/09.t: did not finish
+  chown/10.t: did not finish
+  ftruncate/00.t: did not finish
+  ftruncate/01.t: did not finish
+  ftruncate/02.t: did not finish
+  ftruncate/03.t: did not finish
+  ftruncate/04.t: did not finish
+  ftruncate/05.t: did not finish
+  ftruncate/06.t: did not finish
+  ftruncate/07.t: did not finish
+  ftruncate/08.t: did not finish
+  ftruncate/09.t: did not finish
+  ftruncate/10.t: did not finish
+  ftruncate/11.t: did not finish
+  ftruncate/12.t: did not finish
+  ftruncate/13.t: did not finish
+  ftruncate/14.t: did not finish
+  granular/00.t: did not finish
+  granular/01.t: did not finish
+  granular/02.t: did not finish
+  granular/03.t: did not finish
+  granular/04.t: did not finish
+  granular/05.t: did not finish
+  granular/06.t: did not finish
+  link/02.t: did not finish
+  link/03.t: did not finish
+  link/04.t: did not finish
+  link/05.t: did not finish
+  link/06.t: did not finish
+  link/07.t: did not finish
+  link/08.t: did not finish
+  link/09.t: did not finish
+  link/10.t: did not finish
+  link/11.t: did not finish
+  link/00.t: did not finish
+  link/01.t: did not finish
+  link/12.t: did not finish
+  link/13.t: did not finish
+  link/14.t: did not finish
+  link/15.t: did not finish
+  link/16.t: did not finish
+  link/17.t: did not finish
+  mkdir/00.t: did not finish
+  mkdir/01.t: did not finish

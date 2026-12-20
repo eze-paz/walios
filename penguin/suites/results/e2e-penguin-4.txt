@@ -1,0 +1,155 @@
+fetched 190/190 files for 114 packages
+coi acf-alpine-baselayout pass 
+coi acf-dovecot pass 
+coi acf-mariadb pass 
+coi acf-ppp pass 
+coi aconf pass 
+coi alsa-utils differs   [node host: alsa-utils: unrecognized option: version]
+coi aspell-ru pass 
+coi b43-fwcutter pass 
+coi bctoolbox pass 
+coi bridge-utils pass 
+coi cciss_vol_status pass 
+coi confuse pass 
+coi cxxopts pass 
+coi ddate pass 
+coi dns-root-hints pass 
+coi doxygen pass 
+coi esh pass 
+coi fcgiwrap pass 
+coi font-alias pass 
+coi font-droid pass 
+coi font-mutt-misc pass 
+coi fontconfig pass 
+coi freeswitch-sounds-music-8000 pass 
+coi gensio pass 
+coi gpsd pass 
+coi hdparm pass 
+coi hwloc pass 
+coi inotify-tools pass 
+coi isl26 pass 
+coi kernel-hooks pass 
+coi libart-lgpl pass 
+coi libdisplay-info pass 
+coi libfido2 pass 
+coi libkcapi pass 
+coi libnetfilter_acct pass 
+coi libpaper pass 
+coi libsndfile pass 
+coi libusb-compat pass 
+coi libxcursor pass 
+coi libxrandr pass 
+coi linux-firmware timeout 
+coi lua-aports pass 
+coi lua-expat pass 
+coi lua-lub pass 
+coi lua-posix pass 
+coi lua-stdlib pass 
+coi lua5.1 pass 
+coi macifrename pass 
+coi memcached pass 
+coi mtools pass 
+coi ncurses pass 
+coi nmap pass 
+coi open-isns pass 
+coi opusfile pass 
+coi perdition pass 
+coi perl-cache-simple-timedexpiry pass 
+coi perl-class-container fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-compress-raw-zlib fail Can't locate Carp.pm in @INC (you may need to install the Carp module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.44.0
+coi perl-cpanel-json-xs fail Can't locate Exporter.pm in @INC (you may need to install the Exporter module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl
+coi perl-crypt-x509 pass 
+coi perl-datetime-format-w3cdtf fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-devel-stacktrace pass 
+coi perl-encode-hanextra fail Can't locate Encode.pm in @INC (you may need to install the Encode module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-fcgi fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-file-temp pass 
+coi perl-html-formattext-withlinks fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-http-daemon fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-io-socket-ssl fail Can't locate IO/Socket.pm in @INC (you may need to install the IO::Socket module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/p
+coi perl-libwww fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-lwp-protocol-https fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-mime-base64 fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-module-runtime pass 
+coi perl-net-dns-resolver-mock fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-net-ssleay fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-parse-syslog pass 
+coi perl-probe-perl pass 
+coi perl-socket fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-sub-name fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-test-eol pass 
+coi perl-test-mockmodule fail Can't locate warnings.pm in @INC (you may need to install the warnings module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl
+coi perl-test-requires pass 
+coi perl-text-autoformat pass 
+coi perl-try-tiny pass 
+coi perl-xml-rss fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi pixman pass 
+coi procps-ng pass 
+coi py3-docutils fail Python path configuration:
+coi py3-flit-core fail Python path configuration:
+coi py3-jinja2 fail Python path configuration:
+coi py3-more-itertools fail Python path configuration:
+coi py3-pluggy fail Python path configuration:
+coi py3-pytest-benchmark fail Python path configuration:
+coi py3-scripttest fail Python path configuration:
+coi py3-sphinxcontrib-applehelp pass 
+coi py3-tomli-w fail Python path configuration:
+coi rabbitmq-c pass 
+coi rng-tools pass 
+coi ruby-base64 pass 
+coi ruby-observer pass 
+coi ruby-test-unit pass 
+coi sanlock pass 
+coi shorewall pass 
+coi snappy pass 
+coi speexdsp pass 
+coi su-exec pass 
+coi testdisk pass 
+coi tolua++ pass 
+coi unixodbc pass 
+coi vanessa_socket pass 
+coi xapian-core pass 
+coi xtrans pass 
+coi zmap differs Dec 20 01:42:22.205 [INFO] zmap: By default, ZMap will output the unique IP addresses of hosts that respond successfully (e.g., SYN-ACK packet). This is equivalent to running ZMap with the following f  [node host: [32mNov 27 00:07:12.145 [INFO] zmap: By default, ZMap will output the uniq]
+coi: 114 cases in 426s, 0 retried after an address-space failure
+works in coi: 83/114 {"coi:pass":83,"coi:differs":2,"coi:fail":28,"coi:timeout":1} shadowed by a busybox applet: 2
+  user site = 1
+  safe_path = 0
+  import site = 1
+  is in build tree = 0
+  stdlib dir = '/py/lib/python3.14'
+  sys.path[0] = (not set)
+  sys._base_
+coi py3-sphinxcontrib-applehelp pass 
+coi py3-tomli-w fail Python path configuration:
+  PYTHONHOME = '/py'
+  PYTHONPATH = '/py/Lib:/ext:/site-packages'
+  program name = 'python3'
+  isolated = 0
+  environment = 1
+  user site = 1
+  safe_path = 0
+  import site = 1
+  is in build tree = 0
+  stdlib dir = '/py/lib/python3.14'
+  sys.path[0] = (not set)
+  sys._base_
+coi rabbitmq-c pass 
+coi rng-tools pass 
+coi ruby-base64 pass 
+coi ruby-observer pass 
+coi ruby-test-unit pass 
+coi sanlock pass 
+coi shorewall pass 
+coi snappy pass 
+coi speexdsp pass 
+coi su-exec pass 
+coi testdisk pass 
+coi tolua++ pass 
+coi unixodbc pass 
+coi vanessa_socket pass 
+coi xapian-core pass 
+coi xtrans pass 
+coi zmap differs Dec 20 01:42:22.205 [INFO] zmap: By default, ZMap will output the unique IP addresses of hosts that respond successfully (e.g., SYN-ACK packet). This is equivalent to running ZMap with the following f  [node host: [32mNov 27 00:07:12.145 [INFO] zmap: By default, ZMap will output the uniq]
+coi: 114 cases in 426s, 0 retried after an address-space failure
+works in coi: 83/114 {"coi:pass":83,"coi:differs":2,"coi:fail":28,"coi:timeout":1} shadowed by a busybox applet: 2

@@ -1,0 +1,157 @@
+fetched 178/178 files for 114 packages
+coi acf-apk-tools pass 
+coi acf-freeswitch-vmail pass 
+coi acf-openldap pass 
+coi acf-samba pass 
+coi acpid pass 
+coi aom pass 
+coi argon2 pass 
+coi atop pass 
+coi bash-completion pass 
+coi beep pass 
+coi bubblewrap pass 
+coi chrpath pass 
+coi cpio differs /bin/cpio: unrecognized option: version BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: cpio [-dmvu] [-F FILE] [-R USER[:GRP]] [-H newc] [-tio] [-p DIR] [EXTR_FILE]... Extract (-i)  [node host: cpio (GNU cpio) 2.15]
+coi czmq differs I: 26-12-20 01:34:58 Creating new CURVE certificate in --version Enter your full name:  [node host: Function not implemented (/tmp/tmp.PBvC8sxPAH/zeromq-4.3.5/src/ip.cpp]
+coi dejagnu pass 
+coi dnssec-root pass 
+coi dtc pass 
+coi eudev pass 
+coi file pass 
+coi font-bh-75dpi pass 
+coi font-isas-misc pass 
+coi font-sony-misc pass 
+coi fprobe pass 
+coi fribidi pass 
+coi gettext-tiny pass 
+coi graphite2 pass 
+coi hicolor-icon-theme pass 
+coi icu pass 
+coi iperf3 pass 
+coi iw pass 
+coi krb5 pass 
+coi libbpf pass 
+coi libdwarf pass 
+coi libgpg-error pass 
+coi liblogging pass 
+coi libnetfilter_cttimeout pass 
+coi libpng pass 
+coi libsrtp pass 
+coi libverto pass 
+coi libxext pass 
+coi libxslt pass 
+coi lksctp-tools pass 
+coi lua-bit32 pass 
+coi lua-filesystem pass 
+coi lua-lzlib pass 
+coi lua-resty-core fail lua: /usr/share/lua/common/resty/core/base.lua:4: module 'ffi' not found: no field package.preload['ffi'] no file '/usr/share/lua/5.4/ffi.lua' no file '/usr/share/lua/5.4/ffi/init.lua' no file '/usr/share/lua/common/ffi.lua' no file '/usr/share/lua/common/ffi/init.lua' no file '/usr/share/lua/5.4/ff
+coi lua-stringy pass 
+coi lua5.4 pass 
+coi makedepend pass 
+coi mini_httpd pass 
+coi muon differs warn build machine has unknown cpu family 'wasm' error unknown option: -  [node host: [31merror [0munknown option: -]
+coi net-tools differs /bin/hostname: unrecognized option: version BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: hostname [-sidf] [HOSTNAME | -F FILE] Show or set hostname or DNS domain name -s Short -  [node host: net-tools 2.10]
+coi nsd pass 
+coi openldap pass 
+coi parallel pass 
+coi perl-archive-zip pass 
+coi perl-carp pass 
+coi perl-class-load fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-config-inifiles fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-crypt-eksblowfish fail Can't locate warnings.pm in @INC (you may need to install the warnings module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl
+coi perl-css-squish fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-dbd-mysql fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-device-serialport fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-eval-closure pass 
+coi perl-file-listing pass 
+coi perl-font-afm pass 
+coi perl-html-parser fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-http-negotiate fail Can't locate Exporter.pm in @INC (you may need to install the Exporter module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl
+coi perl-ipc-run fail Can't locate bytes.pm in @INC (you may need to install the bytes module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.44
+coi perl-list-moreutils-xs fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-mail-dkim fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-mime-types pass 
+coi perl-module-versions-report pass 
+coi perl-net-ip pass 
+coi perl-package-anon fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-path-tiny pass 
+coi perl-regexp-common pass 
+coi perl-specio fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-super fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-test-fatal pass 
+coi perl-test-mocktime pass 
+coi perl-test-sharedfork pass 
+coi perl-text-reform pass 
+coi perl-universal-isa pass 
+coi perl-xml-simple fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi pkgconf pass 
+coi psmisc pass 
+coi py3-chardet fail Python path configuration:
+coi py3-elasticsearch fail Python path configuration:
+coi py3-gpep517 fail Python path configuration:
+coi py3-mako fail Python path configuration:
+coi py3-ordered-set fail Python path configuration:
+coi py3-psutil fail Python path configuration:
+coi py3-pytest-forked fail Python path configuration:
+coi py3-setuptools fail Python path configuration:
+coi py3-sphinxcontrib-jsmath pass 
+coi py3-tz fail Python path configuration:
+coi razor pass 
+coi rpcsvc-proto pass 
+coi ruby-drb pass 
+coi ruby-racc fail rc=127 env: can't execute 'ruby': No such file or directory
+coi run-parts differs /bin/run-parts: unrecognized option: version BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: run-parts [-a ARG]... [-u UMASK] [--reverse] [--test] [--exit-on-error] [--list] DIRECT  [node host: Debian run-parts program, version 5.23.1]
+coi screen pass 
+coi simdjson pass 
+coi snowball pass 
+coi sqlite pass 
+coi swig pass 
+coi tiff pass 
+coi tunnel pass 
+coi usbutils pass 
+coi vulkan-headers pass 
+coi xkbcomp pass 
+coi yajl pass 
+coi zstd pass 
+coi: 114 cases in 254s, 0 retried after an address-space failure
+works in coi: 83/114 {"coi:pass":83,"coi:differs":5,"coi:fail":26} shadowed by a busybox applet: 7
+  user site = 1
+  safe_path = 0
+  import site = 1
+  is in build tree = 0
+  stdlib dir = '/py/lib/python3.14'
+  sys.path[0] = (not set)
+  sys._base_
+coi py3-sphinxcontrib-jsmath pass 
+coi py3-tz fail Python path configuration:
+  PYTHONHOME = '/py'
+  PYTHONPATH = '/py/Lib:/ext:/site-packages'
+  program name = 'python3'
+  isolated = 0
+  environment = 1
+  user site = 1
+  safe_path = 0
+  import site = 1
+  is in build tree = 0
+  stdlib dir = '/py/lib/python3.14'
+  sys.path[0] = (not set)
+  sys._base_
+coi razor pass 
+coi rpcsvc-proto pass 
+coi ruby-drb pass 
+coi ruby-racc fail rc=127 env: can't execute 'ruby': No such file or directory
+coi run-parts differs /bin/run-parts: unrecognized option: version BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: run-parts [-a ARG]... [-u UMASK] [--reverse] [--test] [--exit-on-error] [--list] DIRECT  [node host: Debian run-parts program, version 5.23.1]
+coi screen pass 
+coi simdjson pass 
+coi snowball pass 
+coi sqlite pass 
+coi swig pass 
+coi tiff pass 
+coi tunnel pass 
+coi usbutils pass 
+coi vulkan-headers pass 
+coi xkbcomp pass 
+coi yajl pass 
+coi zstd pass 
+coi: 114 cases in 254s, 0 retried after an address-space failure
+works in coi: 83/114 {"coi:pass":83,"coi:differs":5,"coi:fail":26} shadowed by a busybox applet: 7

@@ -1,0 +1,156 @@
+fetched 183/183 files for 113 packages
+coi acf-chrony pass 
+coi acf-iproute2-qos pass 
+coi acf-openssh pass 
+coi acf-squid pass 
+coi alpine-conf pass 
+coi apache2 pass 
+coi arpon differs ArpON "ARP handler inspection" 3.0-ng (http://arpon.sourceforge.net)  [node host: ArpON ARP handler inspection 3.0-ng (http://arpon.sourceforge.net)]
+coi aumix pass 
+coi bats-core fail rc=0 /usr/libexec/bats-core/bats: line 120: bats_readlinkf: command not found Bats 1.14.0
+coi bluez-firmware pass 
+coi byobu pass 
+coi cksfv pass 
+coi cramfs pass 
+coi darkhttpd timeout [host] loaded /f/..__farm-2026-11-27-91__darkhttpd.wasm (7ms)
+coi dialog pass 
+coi doas-sudo-shim pass 
+coi efi-mkkeys pass 
+coi expat pass 
+coi fmt pass 
+coi font-bitstream-type1 pass 
+coi font-liberation-sans-narrow pass 
+coi font-tlwg pass 
+coi freeswitch-sounds-en-us-callie-32000 pass 
+coi fuse3 pass 
+coi gitolite pass 
+coi gsm pass 
+coi htop pass 
+coi igmpproxy pass 
+coi ipset pass 
+coi jitterentropy-library pass 
+coi lcms2 pass 
+coi libcap-ng pass 
+coi libedit pass 
+coi libidn pass 
+coi libmd pass 
+coi libnfnetlink pass 
+coi libresample pass 
+coi libtheora pass 
+coi libwebsockets differs [2026/12/20 01:35:35:5455] N: libwebsockets test client - license MIT [2026/12/20 01:35:35:5479] N: (C) Copyright 2010-2018 Andy Green <andy@warmcat.com> /bin/libwebsockets-test-client: option require  [node host: [35;1m[2026/11/30 10:09:42:4370] N: libwebsockets tes]
+coi libxi pass 
+coi libxv pass 
+coi log4cplus pass 
+coi lua-cliargs pass 
+coi lua-iconv pass 
+coi lua-mediator pass 
+coi lua-say pass 
+coi lua-system pass 
+coi lxc-templates-legacy pass 
+coi mariadb-connector-c pass 
+coi mksh pass 
+coi musl-locales differs hush: fork: Resource temporarily unavailable  [node host: musl-locales: unrecognized option: version]
+coi nftables pass 
+coi nvme-cli pass 
+coi openrc pass 
+coi patchutils pass 
+coi perl-authen-sasl pass 
+coi perl-cgi-emulate-psgi pass 
+coi perl-class-returnvalue pass 
+coi perl-convert-binhex pass 
+coi perl-crypt-openssl-random pass 
+coi perl-data-optlist pass 
+coi perl-dbix-dbschema pass 
+coi perl-digest-sha1 pass 
+coi perl-extutils-cchecker pass 
+coi perl-file-sharedir pass 
+coi perl-gdgraph pass 
+coi perl-html-scrubber pass 
+coi perl-inline pass 
+coi perl-ipc-system-simple pass 
+coi perl-list-utilsby pass 
+coi perl-mail-spf pass 
+coi perl-module-build-tiny pass 
+coi perl-mro-compat pass 
+coi perl-net-rblclient fail Can't locate Net/DNS/Packet.pm in @INC (you may need to install the Net::DNS::Packet module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux
+coi perl-package-stash-xs pass 
+coi perl-php-serialization pass 
+coi perl-role-tiny pass 
+coi perl-struct-dumb pass 
+coi perl-syntax-keyword-try pass 
+coi perl-test-harness pass 
+coi perl-test-nowarnings pass 
+coi perl-test-tcp pass 
+coi perl-text-wikiformat pass 
+coi perl-variable-magic pass 
+coi perl-yaml pass 
+coi popt pass 
+coi pwgen pass 
+coi py3-coverage pass 
+coi py3-execnet pass 
+coi py3-html5lib trap [host] trap in pid 101: RuntimeError: function signature mismatch
+coi py3-markupsafe pass 
+coi py3-pathspec pass 
+coi py3-py-cpuinfo fail IMPORT-FAIL cpuinfo Exception py-cpuinfo currently only works on X86 and some ARM/PPC/S390X/MIPS/RISCV/LoongArch CPUs.
+coi py3-pytest-rerunfailures pass 
+coi py3-six pass 
+coi py3-sphinxcontrib-websupport pass 
+coi py3-webencodings pass 
+coi re2c pass 
+coi rsnapshot pass 
+coi ruby-minitest pass 
+coi ruby-repl_type_completor pass 
+coi s6-linux-init pass 
+coi sed pass 
+coi sipsak pass 
+coi sofia-sip pass 
+coi ssh-getkey-ldap pass 
+coi sysklogd pass 
+coi tiny-cloud pass 
+coi udev-init-scripts pass 
+coi utmps pass 
+coi wget pass 
+coi xmlindent pass 
+coi yx pass 
+coi: 113 cases in 86s, 0 retried after an address-space failure
+works in coi: 105/113 {"coi:pass":105,"coi:differs":3,"coi:fail":3,"coi:timeout":1,"coi:trap":1} shadowed by a busybox applet: 3
+coi perl-php-serialization pass 
+coi perl-role-tiny pass 
+coi perl-struct-dumb pass 
+coi perl-syntax-keyword-try pass 
+coi perl-test-harness pass 
+coi perl-test-nowarnings pass 
+coi perl-test-tcp pass 
+coi perl-text-wikiformat pass 
+coi perl-variable-magic pass 
+coi perl-yaml pass 
+coi popt pass 
+coi pwgen pass 
+coi py3-coverage pass 
+coi py3-execnet pass 
+coi py3-html5lib trap [host] trap in pid 101: RuntimeError: function signature mismatch
+coi py3-markupsafe pass 
+coi py3-pathspec pass 
+coi py3-py-cpuinfo fail IMPORT-FAIL cpuinfo Exception py-cpuinfo currently only works on X86 and some ARM/PPC/S390X/MIPS/RISCV/LoongArch CPUs.
+coi py3-pytest-rerunfailures pass 
+coi py3-six pass 
+coi py3-sphinxcontrib-websupport pass 
+coi py3-webencodings pass 
+coi re2c pass 
+coi rsnapshot pass 
+coi ruby-minitest pass 
+coi ruby-repl_type_completor pass 
+coi s6-linux-init pass 
+coi sed pass 
+coi sipsak pass 
+coi sofia-sip pass 
+coi ssh-getkey-ldap pass 
+coi sysklogd pass 
+coi tiny-cloud pass 
+coi udev-init-scripts pass 
+coi utmps pass 
+coi wget pass 
+coi xmlindent pass 
+coi yx pass 
+coi: 113 cases in 86s, 0 retried after an address-space failure
+works in coi: 105/113 {"coi:pass":105,"coi:differs":3,"coi:fail":3,"coi:timeout":1,"coi:trap":1} shadowed by a busybox applet: 3

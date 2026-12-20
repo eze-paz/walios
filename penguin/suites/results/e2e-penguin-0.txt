@@ -1,19 +1,13 @@
-fetched 7/7 files for 7 packages
-coi bash pass 
-coi jq pass 
-coi lua-cjson pass 
-coi mt-st pass 
-coi py3-six fail Python path configuration:
-coi tree pass 
-coi yash pass 
-coi: 7 cases in 16s, 0 retried after an address-space failure
-works in coi: 6/7 {"coi:pass":6,"coi:fail":1} shadowed by a busybox applet: 1
-fetched 7/7 files for 7 packages
-coi bash pass 
-coi jq pass 
-coi lua-cjson pass 
-coi mt-st pass 
-coi py3-six fail Python path configuration:
+  isolated = 0
+  environment = 1
+  user site = 1
+  safe_path = 0
+  import site = 1
+  is in build tree = 0
+  stdlib dir = '/py/lib/python3.14'
+  sys.path[0] = (not set)
+  sys._base_
+coi py3-wheel fail Python path configuration:
   PYTHONHOME = '/py'
   PYTHONPATH = '/py/Lib:/ext:/site-packages'
   program name = 'python3'
@@ -26,7 +20,21 @@ coi py3-six fail Python path configuration:
   stdlib dir = '/py/lib/python3.14'
   sys.path[0] = (not set)
   sys._base_
-coi tree pass 
-coi yash pass 
-coi: 7 cases in 16s, 0 retried after an address-space failure
-works in coi: 6/7 {"coi:pass":6,"coi:fail":1} shadowed by a busybox applet: 1
+coi rgb pass 
+coi rtmpdump pass 
+coi ruby-net-ftp pass 
+coi ruby-rexml pass 
+coi s6-networking pass 
+coi ser2net pass 
+coi skalibs pass 
+coi spamassassin pass 
+coi ssmtp pass 
+coi tcl pass 
+coi tinyxml2 pass 
+coi ulogd pass 
+coi uwsgi pass 
+coi wipe pass 
+coi xmlto pass 
+coi zeromq pass 
+coi: 114 cases in 435s, 0 retried after an address-space failure
+works in coi: 78/114 {"coi:pass":78,"coi:differs":4,"coi:fail":31,"coi:timeout":1} shadowed by a busybox applet: 1

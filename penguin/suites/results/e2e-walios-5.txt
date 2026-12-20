@@ -1,0 +1,40 @@
+coi perl-proc-wait3 pass 
+coi perl-socket-getaddrinfo pass 
+coi perl-sub-quote pass 
+coi perl-test-exception pass 
+coi perl-test-mockobject pass 
+coi perl-test-requiresinternet pass 
+coi perl-text-csv pass 
+coi perl-type-tiny pass 
+coi perl-xml-sax pass 
+coi pjproject fail IMPORT-FAIL pjsua2 ModuleNotFoundError No module named '_pjsua2'
+coi protobuf pass 
+coi py3-calver pass 
+coi py3-dotenv pass 
+coi py3-freezegun pass 
+coi py3-lark-parser pass 
+coi py3-myst-parser pass 
+coi py3-ply pass 
+coi py3-pytest-cov pass 
+coi py3-semantic-version pass 
+coi py3-sphinxcontrib-devhelp pass 
+coi py3-trove-classifiers pass 
+coi radvd pass 
+coi rp-pppoe pass 
+coi ruby-bundler pass 
+coi ruby-power_assert pass 
+coi ruby-test-unit-rr pass 
+coi scdoc pass 
+coi shorewall-core pass 
+coi sngtc_client pass 
+coi spice-protocol pass 
+coi subunit fail IMPORT-FAIL subunit ModuleNotFoundError No module named 'iso8601'
+coi texinfo pass 
+coi tpaste pass 
+coi unzip pass 
+coi vlan pass 
+coi xcb-proto pass 
+coi xxhash pass 
+coi zonenotify pass 
+coi: 114 cases in 37s, 0 retried after an address-space failure
+works in coi: 108/114 {"coi:pass":108,"coi:differs":4,"coi:fail":2} shadowed by a busybox applet: 2
