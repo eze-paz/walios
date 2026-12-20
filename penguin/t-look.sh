@@ -23,7 +23,7 @@ G=$(printf '%s\n' "$G" | sed 's|/tmp/xfconfd.log; do|/tmp/xfconfd.log /tmp/xfwm4
 [ -n "$COMPOSITOR" ] && G=$(printf '%s\n' "$G" | sed "s|^\[ -f /etc/penguin-look.sh \]|export PENGUIN_LOOK_COMPOSITOR=$COMPOSITOR; [ -f /etc/penguin-look.sh ]|")
 [ "$K" = 2 ] && G=$(printf '%s\n' "$G" | sed 's|^\[ -f /etc/penguin-look.sh \]|export PENGUIN_LOOK_SCALE=2; [ -f /etc/penguin-look.sh ]|')
 DIAG='{ id penguin; cat /etc/penguin-look.conf; grep -h -o "xfwm4 --compositor=[a-z]*" /usr/bin/startxfce4-walios*; grep -o "use_compositing[^/]*" /home/penguin/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml; t=$(sed -n "s/.*\"theme\" type=\"string\" value=\"\([^\"]*\)\".*/\1/p" /home/penguin/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml); echo "theme $t"; grep -A5 penguin-shadow /usr/share/themes/$t/xfwm4/themerc | tr "\n" " "; echo; grep -i -h -E "composit|shadow" /tmp/xfwm4.log | head -3; ps | grep -E "xfwm4|thunar|terminal" | grep -v grep; } 2>&1 | sed "s/^/@x diag /"'
-G=$(printf '%s\n' "$G" | awk -v d="$DIAG" '/^free -m/ { print d } { print }')
+G=$(printf '%s\n' "$G" | D="$DIAG" awk '/^free -m/ { print ENVIRON["D"] } { print }')   # ENVIRON: awk -v would eat the backslashes
 page=look-page.tmp.js; M=${MENU:-40,14}
 { echo "window.LOOK_W = $XW; window.LOOK_H = $XH; window.LOOK_K = $K; window.LOOK_MENU_X = ${M%,*}; window.LOOK_MENU_Y = ${M#*,}; window.LOOK_DRAG = ${DRAG:-0}; window.LOOK_TX = $((LW * 7 / 16)); window.LOOK_TY = $((LH * 5 / 16));"; cat t-look-page.js; } >$page
 log=look-$name-$b.log

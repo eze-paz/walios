@@ -49,7 +49,7 @@ case $v in
   xubuntu) get greybird-gtk-theme; get elementary-xfce-icon-theme; get fonts-noto-core; gtk Greybird; icons elementary-xfce elementary-xfce-dark
            fonts '/NotoSans-(Regular|Bold|Italic|Medium)\.ttf$' ;;
   yaru)    get yaru-theme-gtk; get yaru-theme-icon; get fonts-ubuntu; gtk Yaru; icons Yaru; fonts '/Ubuntu[^/]*$' ;;
-  whitesur) wsrel; vl WhiteSur-icon-theme; get fonts-inter; gtkre 'WhiteSur-(Light|Dark)'; icons WhiteSur; fonts '/Inter[^/]*\.(ttf|otf)$' ;;
+  whitesur) wsrel; vl WhiteSur-icon-theme; get fonts-inter; gtkre 'WhiteSur-(Light|Dark)'; icons WhiteSur; fonts '/Inter-(Regular|Medium|SemiBold|Bold|Italic)\.otf$' ;;
   orchis)  vl Orchis-theme -c light -c dark; vl Tela-icon-theme; get fonts-roboto-unhinted; gtkre 'Orchis(-Light|-Dark)?'; icons Tela-dark; fonts '/Roboto-(Regular|Medium|Bold|Italic)\.ttf$' ;;
   fluent)  vl Fluent-gtk-theme -c light -c dark; vl Fluent-icon-theme; get fonts-noto-core; gtkre 'Fluent(-Light|-Dark)?'; icons Fluent; fonts '/NotoSans-(Regular|Bold|Italic|Medium|SemiBold)\.ttf$' ;;
   *) echo "variant: mint, xubuntu, yaru, whitesur, orchis or fluent" >&2; exit 2 ;;

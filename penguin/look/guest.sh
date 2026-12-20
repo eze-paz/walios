@@ -21,7 +21,7 @@ if [ "${SCALE:-1}" -gt 1 ]; then
 fi
 if [ "$COMPOSITOR" = 1 ]; then
   sed -i 's/xfwm4 --compositor=off/xfwm4 --compositor=on/' /usr/bin/startxfce4-walios
-  grep -q use_compositing $x/xfwm4.xml || sed -i 's|<property name="general" type="empty">|<property name="general" type="empty"><property name="use_compositing" type="bool" value="true"/><property name="show_frame_shadow" type="bool" value="true"/><property name="show_popup_shadow" type="bool" value="true"/>|' $x/xfwm4.xml
+  grep -q use_compositing $x/xfwm4.xml || sed -i 's|<property name="general" type="empty">|<property name="general" type="empty"><property name="use_compositing" type="bool" value="true"/><property name="show_frame_shadow" type="bool" value="true"/><property name="show_popup_shadow" type="bool" value="true"/><property name="shadow_opacity" type="int" value="60"/><property name="shadow_delta_height" type="int" value="'$((10 * ${SCALE:-1}))'"/><property name="shadow_delta_width" type="int" value="'$((10 * ${SCALE:-1}))'"/><property name="shadow_delta_x" type="int" value="-'$((5 * ${SCALE:-1}))'"/><property name="shadow_delta_y" type="int" value="-'$((1 * ${SCALE:-1}))'"/>|' $x/xfwm4.xml
   # soft shadows whatever the theme says (themes often have none or 1 px; xfwm4 takes the last value in themerc)
   t=$(sed -n 's/.*"theme" type="string" value="\([^"]*\)".*/\1/p' $x/xfwm4.xml); f=/usr/share/themes/$t/xfwm4/themerc
   [ -f "$f" ] && ! grep -q penguin-shadow "$f" && printf '# penguin-shadow\nshadow_delta_height=%s\nshadow_delta_width=%s\nshadow_delta_x=-%s\nshadow_delta_y=-%s\nshadow_opacity=60\n' $((10 * ${SCALE:-1})) $((10 * ${SCALE:-1})) $((5 * ${SCALE:-1})) $((1 * ${SCALE:-1})) >>"$f"
