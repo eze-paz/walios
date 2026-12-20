@@ -1,7 +1,7 @@
 {
-  "note": "run 5: farm e2e, node test/parallel and pjdfstest /root on both engines after node worker_threads, folder link count and kernel 15 on Dropbox",
+  "note": "run 6: node test/parallel on both engines after the node-start fix (farm and pjdfstest as in run 5)",
   "engines": ["walios", "penguin"],
-  "shards": 12,
-  "pjd": ["opfs"],
+  "farm": false,
+  "pjd": [],
   "node": 40
 }
