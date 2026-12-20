@@ -152,12 +152,63 @@ shared copy reaches them. Not yet split further: `performance.memory` is not ava
 Checks on these fixes (BLOCKS=4095): `sh full.sh` gave fork 18, mods 15, stop 13, start 16 ok and 0 FAIL in Chromium,
 Firefox and WebKit; `t-shlibs.sh <b> fpcast` gave 15 ok in node, Chromium, Firefox and WebKit.
 
+### Where it was: every worker's copy of the library info (fixed)
+
+Attribution (Chromium, release 16, on 0139801). Tools that work with Penguin's workers, which sit in wasm or `Atomics.wait` and never return to
+their event loop:
+- **V8's own trace** `--js-flags='--trace-gc --trace-gc-verbose'` (`MEM=1 GCTRACE=1`): every isolate prints its spaces at each garbage
+  collection; mem-hook.mjs reads it off Playwright's `pw:browser` log and keeps each isolate's last one. These are the numbers below.
+- Not usable here, shown with shlibs/mem-probe.mjs (a page with idle workers, where they all work):
+  - the memory-infra dump (CDP `Tracing.requestMemoryDump`, deterministic, detailed) returns `success: false` for the desktop, because every
+    worker isolate must answer it on its own thread;
+  - `Target.getTargets` and auto-attach list only 1 worker, since Penguin's workers are nested, and heap snapshots of the one reachable time out;
+  - `performance.measureUserAgentSpecificMemory()` exists but throws "not available" in headless Chromium, even cross-origin isolated.
+
+V8 heaps, summed over isolates (each at its last garbage collection):
+
+| | static | shared, before | shared, after the fix |
+|---|---|---|---|
+| isolates (page and workers) | 107 | 108 | 109 |
+| all spaces committed | 379,240,448 B | 1,948,778,496 B | 1,199,931,392 B |
+| old space committed | 151,257,088 B | 849,608,704 B | 549,453,824 B |
+| new space committed | 107,741,184 B | 855,375,872 B | 409,993,216 B |
+| biggest isolate | 15,859,712 B | 68,501,504 B | 42,926,080 B |
+
+About 47 shared workers held 20 to 68 MB each against at most 16 MB static. What they held: the parsed info of every library they had
+received (ld-parse.js `parse`: a Map of every export with an object per entry, the import list), 24,215,134 B of heap per copy for all 198
+libraries. Every worker got its own copy of each library through ld-cache.js (structured clone), and again in each thread's link state.
+
+Fix (ld-parse.js `pack`/`unpack`, ld-link.js): the info of a library is packed once into one flat buffer on a SharedArrayBuffer (6,790,853 B
+for all 198), which posting shares instead of copying; the loader reads it in place (exports through a hash table in the buffer, the
+last name's hash kept, so lookups take the same time as the Map: 146 to 168 ms against 126 to 159 ms for 32,090 lookups across 198
+libraries). Round trip checked against `parse` for all 198 libraries (scratch pack-check.mjs): 0 mismatches.
+
+Whole-browser footprint after the fix (one run each, all 4 programs settled):
+
+| | static | shared, before (71b8ce5) | shared, after |
+|---|---|---|---|
+| Chromium | 3,492,806,656 B | 5,240,782,848 to 5,347,737,600 B | 3,508,535,296 B |
+| Firefox | 3,946,840,064 B | 6,230,638,592 B | 3,091,202,048 B |
+| WebKit | 3,932,570,624 B | 6,337,053,696 B | 5,532,320,768 B |
+
+The V8 numbers after the fix are still above static (each isolate's last garbage collection may be well before the sample), but the
+footprint, which counts what the process really holds, is within 15,728,640 B of static in Chromium.
+
+WebKit is still 1,599,750,144 B above static. `footprint` of its web content process puts it in "WebKit Malloc" (shared 4,661 MB, static
+2,967 MB); compiled code ("JS JIT Generated Code") is 66 MB against 50 MB, and the programs' memories ("WebAssembly Memory") 470 MB
+against 649 MB. Not split further: JavaScriptCore has no per-worker trace like V8's. A likely part: JavaScriptCore does not share two
+compiles of the same bytes as V8 does, and the libraries are compiled 175 times for 70 (owner's item 1, compiling once per tab).
+
+Checks on the fix (BLOCKS=4095): `sh full.sh` gave fork 18, mods 15, stop 13, start 16 ok and 0 FAIL in Chromium, Firefox and WebKit;
+`t-shlibs.sh <b> fpcast` gave 15/15 ok (both starts) in Node, Chromium, Firefox and WebKit.
+
 ### Where the rest of the browser's memory is not (Chromium, release 16, after 71b8ce5)
 
 Static 3.48 GB against shared 5.21 to 5.39 GB whole-browser footprint, run to run. Tried, each measured on the desktop (4 of 4 programs settled each time), none kept:
 
 - **Garbage**: a forced GC in every worker after loading (`--expose-gc`): shared 5,408,555,008 B, no change.
-- **Compiled code**: V8's lazy wasm compilation (`--wasm-lazy-compilation`): 5,281,677,312 B, no change. Libraries are compiled 175 times for 70
+- **Compiled code**: V8's lazy wasm compilation (`--wasm-lazy-compilation`): 5,281,677,312 B, no change. (Later found: remote.mjs passed
+  only variables named in the top-level files, so `JSFLAGS` never reached the Mac and this run had no such flag; t-shlibs-desktop.sh now names it.) Libraries are compiled 175 times for 70
   (workers compile before the tab's copy reaches them), but in Node compiling the same bytes again in one process costs about 65 MB of RSS
   for 60 libraries against 170 MB the first time, so V8 shares most of it. Compiling once per tab would need a worker to wait for another's
   module, and a worker running a program cannot receive messages; not done.
@@ -170,7 +221,8 @@ Static 3.48 GB against shared 5.21 to 5.39 GB whole-browser footprint, run to ru
   (one per table slot, 32 parameters each under fpcast) costs about 89 MB per compile and 7 MB per thread, and the instances it avoids cost
   Chromium only about 60 KB each (Node: about 500 KB, a copy of the dispatch table per instance; Chromium's newer V8 evidently shares it). Not kept.
 - **Loaded info per worker**: every worker and the page hold the parsed info of every library (about 17.8 MB for all 198, 8 MB for 70); the page's
-  JS heap is 48.8 MB shared against 8.2 MB static. A few hundred MB at most over the desktop; not changed yet.
+  JS heap is 48.8 MB shared against 8.2 MB static. A few hundred MB at most over the desktop; not changed yet. (Wrong: this was most of
+  it, see the section before; fixed.)
 - Same number of tasks in both (93 static, 94 shared). Chromium's own memory dump (memory-infra) fails for the renderer (`success: false`), and
   workers have no `performance.memory`, so the remaining 1.7 GB is not attributed yet: macOS puts it in the renderer's PartitionAlloc
   ("Tag 14": 505 MB static, 1,450 to 1,700 MB shared) and V8 ("Tag 16": 2,738 MB static, 3,300 to 3,600 MB shared) regions.

@@ -21,6 +21,7 @@ F=; for f in $L; do b=bin/${f##*/}; case $b in
 [ "$V" = shared ] && F="$F,bin/shlibs/walios-shlibs.tar.gz=."
 F=${F#,}
 node -e "const fs=require('fs'),z=require('zlib');let c=0,u=0;for(const s of process.argv[1].split(',')){const f=s.slice(0,s.lastIndexOf('='));const b=fs.readFileSync(f);c+=b.length;u+=/\.gz$/.test(f)?z.gunzipSync(b).length:b.length}console.log('@d download '+c+' bytes compressed, '+u+' bytes unpacked (tar)')" "$F" | tee "$LOG.d"
+# shlibs/mem-hook.mjs also reads process.env.GCTRACE, process.env.SNAP and process.env.JSFLAGS (named here so that remote.mjs passes them to the Mac)
 HK=size; [ -n "${MEM:-}" ] && HK=mem && export MIRROR=1   # MEM=1: also the whole browser's memory once settled (shlibs/mem-hook.mjs, macOS)
 FILES=$F TIMING=1 TMO=110 OUT=9000000 BROWSER=$B HOOK=./shlibs/$HK-hook.mjs node -r ./pw-159.cjs run-chrome.mjs linux "$(cat ${GUEST:-shlibs/desktop-guest.sh})" >"$LOG" 2>&1
 cat "$LOG.d" >> "$LOG"; awk '/^\[pool\]/{for(i=2;i<=NF;i++){split($i,a,"=");v[a[1]]=a[2]} print "@p shared memory touched " v["touched"]*65536 " bytes, peak " v["peak"]*65536 " bytes"}' "$LOG" >> "$LOG"; grep -a "^@[dtimfp] \|FAIL\|error while loading\|\[ld\]" "$LOG" | head -40; python -I xwd2png.py "$LOG" "$OUT"

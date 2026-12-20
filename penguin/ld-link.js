@@ -16,7 +16,7 @@
 import { toBlock } from './to-block.js';
 import { ldCache } from './ld-cache.js';
 
-import { parse, infoOf, I32, I64, F32, F64 } from './ld-parse.js';
+import { parse, pack, unpack, infoOf, I32, I64, F32, F64 } from './ld-parse.js';
 const enc = new TextEncoder();
 
 // ---- writing small modules
@@ -67,14 +67,14 @@ function thunkModule1(N, sigs) { let m;
 }
 
 // ---- the linker of one process (one per instance of the program: a thread or a fork has its own, made from state())
-// io: { module, memory, blk, readLib(path) -> {module, info} | null, envPaths() -> [dirs], room(size, align) -> address,
+// io: { module, memory, blk, readLib(path) -> {module, ld} | null (ld: the packed info, ld-parse.js pack), envPaths() -> [dirs], room(size, align) -> address,
 //       tlsRoom(exports) -> address, keepTls(exports, at) (fork: keeps the TLS data the parent had there), log(msg), debug() -> LD_DEBUG=1, peek32(address) }
 export function makeLinker(main, io) {
   const info = infoOf(main);
   if (!info) return null; if (info.error) throw new Error('ld: ' + info.error);
   if (!info.dl.needed.length) return null;
   let inst = null, table = null, loaded = false, ctorsDone = false;
-  const libs = [];        // { name, path, module, info, memBase, tableBase, tls, inst, got: {mem, func} }
+  const libs = [];        // { name, path, module, ld, info (unpack(ld)), memBase, tableBase, tls, inst, got: {mem, func} }
   const slots = new Map(), slotList = []; // symbol -> table index; [index, symbol] in the order made
   const mainGot = { 'GOT.mem': {}, 'GOT.func': {} }, Gm = (v) => new WebAssembly.Global({ value: 'i32', mutable: true }, v | 0), Gi = (v) => new WebAssembly.Global({ value: 'i32', mutable: false }, v | 0);
   let missing = new Set();
@@ -110,7 +110,7 @@ export function makeLinker(main, io) {
   // ---- finding and reading the libraries (breadth first, each once)
   function find(name) {
     const dirs = name.includes('/') ? [''] : [...io.envPaths(), '/usr/lib', '/lib', '/usr/local/lib'];
-    for (const d of dirs) { const p = d ? d.replace(/\/$/, '') + '/' + name : name, r = io.readLib(p); if (r) return { path: p, ...r }; }
+    for (const d of dirs) { const p = d ? d.replace(/\/$/, '') + '/' + name : name, r = io.readLib(p); if (r) return { path: p, module: r.module, ld: r.ld, info: unpack(r.ld) }; }
     return null;
   }
   function gather() {
@@ -128,13 +128,13 @@ export function makeLinker(main, io) {
   function instantiate(l) {
     const env = { memory: io.memory, __indirect_function_table: table, __stack_pointer: inst.exports.__stack_pointer, __memory_base: Gi(l.memBase), __table_base: Gi(l.tableBase) };
     const late = [], gm = {}, gf = {};
-    for (const x of l.info.imports) {
+    const imps = l.info.imports; for (const x of imps) {
       if (x.module === 'env') { if (x.name in env) continue;
         if (x.kind === 'function') { const f = fnOf(x.name); if (f) env[x.name] = f.f; else late.push(x.name); }
         else if (x.kind === 'tag' || x.kind === 'global') { const m = def(x.name, x.kind); if (!m || !m.inst) throw new Error('ld: ' + l.name + ' wants ' + x.kind + ' ' + x.name + ', which nothing loaded before it defines'); env[x.name] = m.inst.exports[x.name]; }
         else throw new Error('ld: ' + l.name + ' imports env.' + x.name + ' (' + x.kind + ')'); }
       else if (x.module === 'GOT.mem') gm[x.name] = Gm(0); else if (x.module === 'GOT.func') gf[x.name] = Gm(0); }
-    if (late.length) { const sigs = late.map((n) => l.info.funcImports.find((y) => y.module === 'env' && y.name === n).sig); l.tramp = tramps(sigs, late, l.name); late.forEach((n, k) => { env[n] = l.tramp.fn(k); }); }
+    if (late.length) { const g = new Map(imps.filter((y) => y.module === 'env' && y.kind === 'function').map((y) => [y.name, y.g])), sigs = late.map((n) => l.info.sig(g.get(n))); l.tramp = tramps(sigs, late, l.name); late.forEach((n, k) => { env[n] = l.tramp.fn(k); }); }
     const exp = inst.exports, wali = new Proxy({}, { get: (_, n) => io.wali()[n] || exp[n] || (() => { throw new Error(l.name + ' wants wali.' + String(n)); }) });
     l.inst = new WebAssembly.Instance(l.module, { env, wali, 'GOT.mem': gm, 'GOT.func': gf }); l.got = { mem: gm, func: gf };
     if (io.blk) io.blk.adopt(l.inst);
@@ -167,11 +167,11 @@ export function makeLinker(main, io) {
     },
     ctors() { if (ctorsDone || !loaded) return; ctorsDone = true; for (const l of order()) { const c = l.inst.exports.__wasm_call_ctors; this.dbg?.('ctors ' + l.name); if (c) c(); } this.dbg?.('ctors done'); },
     // what a fork or a thread needs to link the same modules at the same places
-    state(fork) { return loaded ? { libs: libs.map((l) => ({ name: l.name, path: l.path, module: l.module, info: l.info, memBase: l.memBase, tableBase: l.tableBase, tls: l.tls, flag: l.inst.exports.__wasm_init_memory_flag ? l.memBase + l.inst.exports.__wasm_init_memory_flag.value : -1 })), slots: slotList.slice(), len: table.length, fork } : null; },
+    state(fork) { return loaded ? { libs: libs.map((l) => ({ name: l.name, path: l.path, module: l.module, ld: l.ld, memBase: l.memBase, tableBase: l.tableBase, tls: l.tls, flag: l.inst.exports.__wasm_init_memory_flag ? l.memBase + l.inst.exports.__wasm_init_memory_flag.value : -1 })), slots: slotList.slice(), len: table.length, fork } : null; },
     // the same, in a new instance of the program (fork: memory copied, so data, relocations and constructors are done; thread: new TLS)
     relink(i, st) {
-      inst = i; table = i.exports.__indirect_function_table; libs.length = 0; for (const l of st.libs) libs.push({ ...l });
-      const want = Math.max(...st.libs.map((l) => l.tableBase + l.info.dl.table), 0); if (table.length < want) table.grow(want - table.length);
+      inst = i; table = i.exports.__indirect_function_table; libs.length = 0; for (const l of st.libs) libs.push({ ...l, info: unpack(l.ld) });
+      const want = Math.max(...libs.map((l) => l.tableBase + l.info.dl.table), 0); if (table.length < want) table.grow(want - table.length);
       // a library's start code (__wasm_init_memory) waits until its flag in the process's memory says 2 (done). A thread that starts while
       // its process exits finds that memory given back (0, or another process's bytes) and would wait forever, holding a CPU: give up instead
       for (const l of libs) if (l.flag >= 0 && io.peek32 && io.peek32(l.flag) !== 2) throw new Error('ld: ' + l.name + ' is not set up in this process any more (it is exiting)');
@@ -199,5 +199,5 @@ export function libReader({ K, NR, stat, readAll, blk }) {
     const hit = ldCache.get(k); if (hit) return hit;
     let bytes = readAll(path); if (!bytes) return null; const info = parse(bytes);
     if (blk && !info.block) bytes = toBlock(bytes);
-    const r = { module: new WebAssembly.Module(bytes), info }; ldCache.put(k, r); return r; };
+    const r = { module: new WebAssembly.Module(bytes), ld: pack(info) }; ldCache.put(k, r); return r; };
 }
