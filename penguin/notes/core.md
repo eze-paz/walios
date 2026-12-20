@@ -111,11 +111,105 @@ over `createNetwork({wisp:'sab'})` (net-host.js, x11-session.js, x11-fbuf.js). T
 - Host calls: `/dev/hostcall` -> `/run/hostcall`, which each conversation has as its own (its `/run` is in its overlay), a link to
   `/.walios/hostcall/<sid>`; the base's points at `-`. Calls come back to the conversation that made them.
 - Network: one card for the tab; each conversation's `wisp-sab` is `net.addWispSab(sid)`, dropped when it ends. `listening` reads
-  `/proc/net/tcp*`; `tcp-open`, `fbuf-open` and X11 autostart (the default `X11_AUTOSTART`; a run message's own `autostart` list is not used yet).
+  `/proc/net/tcp*`; `tcp-open`, `fbuf-open` and X11 autostart (the default `X11_AUTOSTART`, plus a run's `autostart` and the `autostart` message since 2026-12-20).
 - `t-core.mjs` now drives walios's real `opfs-worker.js` (a channel and scope per conversation) and `wisp-worker.js` per conversation with
   the test relay, as sandpie does: 27 of 27 in Chromium, Firefox and WebKit, on low.land's kernel and on Penguin's kernel
   (7.1.5-penguin from Dropbox, `kernel-build/t-kernel.sh` 5 of 5 and t-fork 18 in all three). Full check (fork 18, mods 15, stop 12, start 16) passes in all three.
-- Not tested through the core: X11 (`tcp-open` to :0, `fbuf-open`), `add-pkg`/`mount-tar`/`apk add`, the disk image (`fsop`), `vm-snapshot` with packages.
+- Not tested through the core then: X11, packages, the disk image, `vm-snapshot`: done since, see the next section.
+
+## Every message of walios's kernel worker, through the core (pg-core-test, 2026-12-20)
+
+**Of the 26 messages walios's `kernel/wali-worker.js` takes, 24 are tested through the core and pass, 0 are broken, 2 are unsupported
+(`host-read`, `host-read-r`: no host of ours sends them). 10 of the 24 did not work fully before this round and were fixed: `run` (a `blob:` snapshot tar), `killall`, `stopall`, `listening`,
+`autostart`, `tcp-open`, `fbuf-open`, `vm-snapshot`, `dumpfile`, `readfile`.** Of the 25 messages it sends
+back, 18 are sent and tested, 5 come from the files plug and are tested only in pg-files' own tests, 2 are not sent. Test: `t-core-walios.mjs` (`PART=x11|xauto|pkg|disk|snap|msgs`, `core-page.mjs`), driven as a walios host
+drives it: walios's `walios-backend.js` (`runMessage`, `hostChannel` for `apk`), `tab.js`'s `patch()`, walios's own `opfs-worker.js` and
+`wisp-worker.js`, the page drawing X with walios's unchanged `walios-x11.js`. Results per browser: see "Runs" below.
+
+Senders: B = walios-backend.js, S = sandpie (`modules/sandpie-worker.js`, read only), D = walios's demos (desktop.html, terminal.html), T = walios's tests.
+
+| in | from | Penguin | test |
+|---|---|---|---|
+| `host-cfg` | B S | kept (files plug, session) | t-core |
+| `opfs-sab` | S D | files plug: walios's bridge at the run's `opfs` | t-core |
+| `wisp-sab` | S D | network plug: one card, a conversation's SAB until it ends | t-core |
+| `run` | S D | machine.js; `tars`, `blobs`, `links`, `manifest`, `lazyTars`, `packages`, `disk*`, `opfs*`, `autostart` | t-core, all parts |
+| `stdin`, `stdin-eof` | B S D | yes | t-core |
+| `killall` | S | conversation's processes; autostarted servers spared (fixed) | t-core, xauto, msgs |
+| `stopall`, `contall` | S | SIGSTOP/SIGCONT; autostarted servers spared (fixed) | t-core, msgs |
+| `winsize` | D | pty size | msgs |
+| `sigint` | D T | `\x03` on a pty, SIGINT to the run otherwise | msgs |
+| `kstats` | T | as `stats` | msgs |
+| `listening` | S | `/proc/net/tcp*`; `auto` only for entries whose program the conversation has (fixed: was every entry) | xauto, msgs |
+| `autostart` | T | merged into the tab's list as walios merges; the starter is rewritten (fixed: was kept, unused) | msgs |
+| `tcp-open` | B S D | net plug; a server not running is started in the asking conversation (fixed) | x11, xauto |
+| `fbuf-open` | S D | Xvfb's framebuffer in the shared memory; it now stays in place when Xvfb grows (fixed) | x11, xauto |
+| `add-pkg` | B S D | packages plug, into the conversation | pkg, snap |
+| `mount-tar` | B | packages plug, into the conversation | pkg |
+| `hostcall-reply` | B | packages plug | pkg (apk), t-core |
+| `vm-snapshot` | S | files plug: tar of `/tmp`, `/usr/local`, `/opt` + every added package (fixed: was the last one only) | snap |
+| `fsop` | S | files plug, walios's image code (state, read, write, list, stat, mv tested) | disk |
+| `disk-sync` | S | files plug | disk |
+| `dumpfile`, `readfile` | T | from the conversation's files (fixed: answered "not found") | msgs |
+| `host-read`, `host-read-r` | none of ours | **unsupported**: walios's shortcut for a host that already holds a FUSE mount's files (rclone); without it reads go the normal way | |
+
+| out | Penguin | test |
+|---|---|---|
+| `boot`, `out`, `exit`, `stats`, `killed-all`, `stopped-all`, `contd-all`, `kstats`, `listening` | yes | t-core, msgs |
+| `tcp-closed` | when a page connection ends | x11 |
+| `hostcall` | packages plug | pkg (apk), t-core |
+| `tar-mounted` | packages plug | pkg |
+| `vm-snapshot` | files plug | snap |
+| `vm-snap-bad` | an unreadable `blob:` tar (a host's saved snapshot): the run starts cold (fixed: the run failed with 127, walios's iPhone loop) | snap |
+| `fsop-r`, `disk-synced` | files plug | disk |
+| `dumpfile`, `readfile` | yes | msgs |
+| `disk-gone`, `disk-changed`, `disk-migrate-progress`, `disk-migrated`, `bridge-dead` | files plug | pg-files' tests only (another tab, a migration, a dead bridge) |
+| `autostart-exit` | not sent; nothing of ours listens | |
+| `host-read-q` | not sent (`host-read` unsupported) | |
+
+### What was broken, and the fixes
+- **X started by a program in Linux** (sandpie's way: `apk add xeyes`, `DISPLAY=:0`): the starter ran Xvfb in the base, where the
+  conversation's packages are not, and the starter's fifo was not visible in conversations (`/run` is a mount of its own in the base). Now the
+  adapter's request carries its pid (`wali-adapter.js`, one line) and the page's `tcp-open` the conversation's holder; the starter
+  (`x11-session.js`) runs the server in a copy of that conversation's mount namespace; the fifo is bound into every conversation.
+- **killall and stopall stopped the display**; walios spares autostarted servers (daemons). The copy of the namespace keeps it out of the
+  conversation's processes; `terminate()` still ends it (`/run/autostart.started` names its namespace; the network plug's `end`).
+- **A second X session over a running one**: walios's desktop sends its run with `autostart: false` and starts Xvfb itself; Penguin's list was the
+  tab's for every run, so the run's own first `xsetroot` (before Xvfb listened) started Penguin's X session too, whose `xsetroot` repainted the
+  screen. Now an entry works only for the conversations whose run or `autostart` message asked for it (walios: a list per kernel): others get no
+  `PENGUIN_AUTOSTART`, and the page's connections through them start nothing. The starter also skips an entry whose port already listens.
+- **The screen went black in Chromium** (4 of 9 runs) when a second conversation drew: Xvfb grew (a new client), the pool moved its block,
+  and walios-x11.js reads the framebuffer's place once (`x11-fbuf.js` named this case "not seen"). `pool.js` (three lines): a block holding the
+  framebuffer moves its neighbours aside, whatever their size, or waits up to 3 s for them, before it moves itself. 5 of 5 runs passed after; the
+  x11 part now checks the place is unchanged.
+- **A killed server never started again**: the starter never waits for its children, so a dead one stayed a zombie that `kill -0` counted as
+  running. Now a zombie counts as gone.
+- **DISPLAY=:0 from another conversation**: the display is the tab's (port 6000 is shared), so its socket folder `/tmp/.X11-unix` is now too
+  (a bind of `/run/pg/x11`); before, only TCP (`127.0.0.1:0`) reached it.
+- `listening`'s `auto`, the `autostart` message, `dumpfile`/`readfile`, `vm-snap-bad`, every package in `vm-snapshot`: see the tables.
+
+### Same as walios (not bugs)
+- Xvfb without `-noreset` resets when its only client (`xsetroot`) leaves before the page connects; desktop.html has this race on walios too
+  (its XFCE session redraws). The test starts Xvfb with `-noreset`, as Penguin's own X session does.
+- `apk add <unknown>` tries Alpine's x86-64 build and fails (exit 1), as on walios.
+- `fsop state` says `image: false` until a migration wrote `migrated.json`, as walios.
+- Packages added in a conversation are that conversation's (walios: one kernel per conversation); X is the tab's (one network per tab).
+
+### Runs (Mac mini through queue.mjs, BLOCKS=4095, 2026-12-20, final code)
+| | x11 | xauto | pkg | disk | snap | msgs | t-core.mjs | t-fork | mods | stop | t-start |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Chromium | 9 | 9 | 9 | 10 | 7 | 11 | 28 | 18 | 15 | 13 | 16 |
+| Firefox | 9 | 9 | 9 | 10 | 7 | 11 | 28 | 18 | 15 | 13 | 16 |
+| WebKit | 9 | 9 | 9 | 10 | 7 | 11 | 28 | 18 | 15 | 13 | 16 |
+
+ok counts, 0 FAIL in every run (`stop.sh` has 13 checks now, CLAUDE.md says 12). x11 in Chromium: 5 more runs before the place check was added, all passed.
+
+### Not checked
+- Input into X is sent (XTEST counters move) but not read back: no farm program here prints the pointer or keys.
+- sandpie's own suite was not run; the harness copies its message sequence (`_waliosEnsure`, `_waliosVmSave`/`_waliosVmRestore`, `_imgFsop`,
+  the X pane's `tcp-open`/`fbuf-open`).
+- The disk image's migration (`diskMigrate`) and another tab's changes (`disk-changed`) through the core.
+
 
 ## Numbers (Mac mini, `node -r ./pw-159.cjs t-core.mjs`, not alone on the Mac; range of two rounds: before and after merging `penguin` 2d2df73, both in this worktree's own Mac folder)
 
