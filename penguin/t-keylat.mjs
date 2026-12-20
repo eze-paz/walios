@@ -1,7 +1,7 @@
 // ENGINE=penguin|walios BROWSER=chromium|firefox|webkit node -r ./pw-159.cjs t-keylat.mjs: how long a key typed into xfce4-terminal takes to
 // show on the screen, in Penguin's XFCE page (x11-live.mjs) and in walios's own demos/desktop.html (its kernel, wali-worker.js), at 1280x800.
 // Keys go in as the page sends them (walios-x11.js XTEST, session.fake); a worker reads Xvfb's framebuffer in place (fbuf-open) and notes
-// when the terminal's area first changes (keylat-probe.js). N=30 single keys (300 ms of quiet and GAP=100 ms between them; IDLE=ms: the desktop rests that long before the first), a 200-key paste, `seq 1 2000`.
+// when the terminal's area first changes (keylat-probe.js). THROTTLE=4: a 4 times slower CPU (Chromium). N=30 single keys (300 ms of quiet and GAP=100 ms between them; IDLE=ms: the desktop rests that long before the first), a 200-key paste, `seq 1 2000`.
 // Both start the same terminal: xfce4-terminal --disable-server, 80x24 at +200+150, busybox sh, no cursor blink.
 import './queue.mjs';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { spawn } from 'node:child_process'; import { createRequire } from 'node:module'; import { WALIOS } from './walios-dir.mjs';
@@ -51,10 +51,16 @@ const pw = createRequire(import.meta.url)('playwright'), kind = pw[B], mac = pro
 const prof = B === 'webkit' && mac && fs.mkdtempSync('/tmp/penguin-webkit-'), ctxo = { headless: true, viewport: { width: 1280, height: 800 } };
 const b = prof ? await kind.launchPersistentContext(prof, ctxo) : await kind.launch({ headless: true }), pg = prof ? await b.newPage() : await (await b.newContext({ viewport: ctxo.viewport })).newPage();
 if (prof) process.on('exit', () => fs.rmSync(prof, { recursive: true, force: true }));
+// THROTTLE=n (Chromium): the page's CPU n times slower (CDP Emulation.setCPUThrottlingRate), as on a slower computer
+if (+process.env.THROTTLE && B === 'chromium') await (await pg.context().newCDPSession(pg)).send('Emulation.setCPUThrottlingRate', { rate: +process.env.THROTTLE });
+// HOSTLOAD=n: n workers in the page that only spin, as a computer with n fewer free cores (the Mac has 12)
+if (+process.env.HOSTLOAD) await pg.addInitScript((n) => { if (location.pathname.endsWith('.js')) return; const u = URL.createObjectURL(new Blob(['for (;;) {}'], { type: 'text/javascript' })); for (let i = 0; i < n; i++) new Worker(u); }, +process.env.HOSTLOAD);
+// what the page fetches once the terminal is up: typing should fetch nothing (a program's first run fetches it: pkg-host.js lazy)
+let typing = false; const fetched = []; pg.on('request', (q) => { if (typing) fetched.push(q.url().replace(/^https?:\/\/[^/]+/, '')); });
 if (process.env.NOBELL) await pg.addInitScript(() => { globalThis.PENGUIN_NOBELL = true; });   // Penguin without the interrupt bell (irq-bell.js)
 pg.on('crash', () => console.log('[page crashed]')); pg.on('pageerror', (e) => console.log('[page error] ' + e.message));
 pg.on('console', (m) => { const t = m.text(); if (process.env.VERBOSE || /^\[keylat\]/.test(t)) console.log('[console] ' + t.slice(0, 300));
-  if (/idle for/.test(t)) idle0 = [Date.now(), cpu()]; if (/idle done/.test(t) && idle0) { const s = (Date.now() - idle0[0]) / 1000; idleCpu = 'CPU seconds of the browser while the desktop rested ' + s.toFixed(1) + ' s: ' + (cpu() - idle0[1]).toFixed(2); } });
+  if (/terminal up/.test(t)) typing = true; if (/idle for/.test(t)) idle0 = [Date.now(), cpu()]; if (/idle done/.test(t) && idle0) { const s = (Date.now() - idle0[0]) / 1000; idleCpu = 'CPU seconds of the browser while the desktop rested ' + s.toFixed(1) + ' s: ' + (cpu() - idle0[1]).toFixed(2); } });
 let code = 1;
 try {
   await pg.goto(url);
@@ -78,6 +84,7 @@ try {
   console.log('RESULT ' + ENGINE + ' ' + B + ' paste 200: first ' + res.paste.first + ', last ' + res.paste.last + ', canvas ' + res.paste.paint + ' ms');
   console.log('RESULT ' + ENGINE + ' ' + B + ' seq 1 2000: first ' + res.seq.first + ', last ' + res.seq.last + ' ms');
   if (res.rtt) console.log('RESULT ' + ENGINE + ' ' + B + ' page<->Xvfb round trip, ms: back to back ' + stats(res.rtt.hot) + (res.rtt.spaced.length ? '; spaced ' + stats(res.rtt.spaced) : '') + ' [replies ' + res.rtt.lens.join(' ') + ']');
+  console.log('RESULT ' + ENGINE + ' ' + B + ' fetched while typing: ' + (fetched.length ? fetched.length + ': ' + fetched.slice(0, 8).join(' ') : 'nothing'));
   if (idleCpu) console.log('RESULT ' + ENGINE + ' ' + B + ' ' + idleCpu);
   code = 0;
 } catch (e) { console.log('FAIL ' + (e.stack || e.message).split('\n').slice(0, 3).join(' | ')); try { if (ENGINE === 'penguin') console.log(await pg.evaluate(() => window.__sh('ps; tail -5 /tmp/term.log'))); } catch {} }

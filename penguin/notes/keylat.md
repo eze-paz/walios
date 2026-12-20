@@ -63,6 +63,24 @@ CPU time of the browser while the desktop rests for 20 s (Chromium): Penguin 10.
 LOAD=4, paste 200 (last change): Chromium 163.6 before, 109.5 with the bell. `seq 1 2000`: Chromium 245.8 before, 120.0 with the bell; Firefox 166.4 before, 119.0 with it; WebKit 146.1 before, 90.5 with it.
 The WebKit maximum of 579.1 ms with the bell was one key; the next was 31.4 ms (p90).
 
+### A slower or busier computer, and the network (Chromium, idle Linux, with the bell)
+
+The owner typed on a Windows PC, through an SSH tunnel to the Mac's server. So two more conditions were run: a slower page (`THROTTLE=4`: CDP `Emulation.setCPUThrottlingRate` 4, which slows the page's main thread), and fewer free cores (`HOSTLOAD=n`: n workers in the page that only spin; the Mac has 12 cores).
+
+| | Penguin: fb / canvas / round trip | walios: fb / canvas |
+|---|---|---|
+| THROTTLE=4 | 3.3 / 15.9 / 0.7 | 4.8 / 16.3 |
+| HOSTLOAD=8 | 8.0 / 16.6 / 1.2 | 12.8 / 21.3 |
+| HOSTLOAD=10, THROTTLE=4 | 24.6 (7.5 to 60.0) / 42.8 / 7.2 | 82.5 (4.9 to 98.3) / 96.1 |
+
+Paste 200 (last change): Penguin 71.6 / 74.9 / 151.7 ms; walios 140.3 / 653.2 / 498.3 ms. `seq 1 2000`: Penguin 40.7 / 124 / 167 ms; walios 39 / 68.4 / 46 ms.
+In the last row the page's repaint takes 7.7 ms (median) instead of 0.9 in both engines.
+
+**Typing fetches nothing.** The test lists every request the page makes once the terminal is up. Keys alone fetch nothing in either engine.
+When a command starts new processes, both fetch a worker script: Penguin `/host/dist/worker-user.bundle.js` once (and local blob: workers), walios `/kernel/wali-proc-worker.js` five times.
+Over a slow tunnel the cost is a program's first run: Penguin fetches each program the first time it runs (pkg-host.js lazy; xfce4-terminal itself when the terminal is first opened).
+busybox, the shell and its applets, is in the image. That is a start-up wait, not a per-key one.
+
 ## Where Penguin's time goes, hop by hop
 
 | hop | idle CPUs | 4 CPUs busy, before | how it was found |
