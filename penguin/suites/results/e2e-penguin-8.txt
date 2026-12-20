@@ -15,7 +15,7 @@ coi cppunit pass
 coi dansguardian pass 
 coi dev86 pass 
 coi dnstop pass 
-coi e2fsprogs pass 
+coi e2fsprogs differs BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: chattr [-R] [-v VERSION] [-p PROJID] [-+=AacDdijsStTu] FILE... Change ext2 file attributes -R Recurse -v NUM Set version/generation   [node host: Usage: e2fsprogs [-RVf] [-+=aAcCdDeijPsStTuFx] [-p project] [-v version]]
 coi eventlog pass 
 coi flac pass 
 coi font-bitstream-100dpi pass 
@@ -54,48 +54,48 @@ coi nettle pass
 coi ntfs-3g pass 
 coi openntpd pass 
 coi patch pass 
-coi perl-astro-suntime pass 
+coi perl-astro-suntime fail Can't locate vars.pm in @INC (you may need to install the vars module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.44.0
 coi perl-carp-clan pass 
 coi perl-class-method-modifiers pass 
 coi perl-control-x10 pass 
-coi perl-crypt-openssl-bignum pass 
-coi perl-data-guid pass 
-coi perl-dbd-sqlite pass 
-coi perl-digest-hmac pass 
+coi perl-crypt-openssl-bignum fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-data-guid fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-dbd-sqlite fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-digest-hmac fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
 coi perl-exception-class pass 
 coi perl-file-next pass 
 coi perl-future pass 
-coi perl-html-quoted pass 
+coi perl-html-quoted fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
 coi perl-importer pass 
 coi perl-ipc-run3 pass 
 coi perl-list-someutils pass 
 coi perl-mail-domainkeys pass 
-coi perl-mixin-linewise fail not meant to be loaded at /usr/share/perl5/Mixin/Linewise.pm line 8. require Mixin/Linewise.pm called at -e line 1 Compilation failed in require at -e line 1.
+coi perl-mixin-linewise fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
 coi perl-moo pass 
-coi perl-net-libidn pass 
-coi perl-package-deprecationmanager pass 
-coi perl-pathtools pass 
+coi perl-net-libidn fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-package-deprecationmanager fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-pathtools fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
 coi perl-regexp-ipv6 pass 
 coi perl-stream-buffered pass 
 coi perl-switch pass 
 coi perl-test-file-sharedir pass 
 coi perl-test-needs pass 
 coi perl-test-simple pass 
-coi perl-text-soundex pass 
-coi perl-unix-syslog pass 
-coi perl-xml-xpath pass 
-coi po4a pass 
-coi pssh pass 
-coi py3-charset-normalizer pass 
-coi py3-elementpath pass 
-coi py3-hatch-vcs pass 
-coi py3-markdown pass 
-coi py3-packaging pass 
-coi py3-ptyprocess pass 
-coi py3-pytest-freezegun fail IMPORT-FAIL pytest_freezegun ModuleNotFoundError No module named 'distutils'
-coi py3-setuptools-rust pass 
+coi perl-text-soundex fail Can't locate Exporter.pm in @INC (you may need to install the Exporter module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl
+coi perl-unix-syslog fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-xml-xpath fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi po4a fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi pssh fail Python path configuration:
+coi py3-charset-normalizer fail Python path configuration:
+coi py3-elementpath fail Python path configuration:
+coi py3-hatch-vcs fail Python path configuration:
+coi py3-markdown fail Python path configuration:
+coi py3-packaging fail Python path configuration:
+coi py3-ptyprocess fail Python path configuration:
+coi py3-pytest-freezegun fail Python path configuration:
+coi py3-setuptools-rust fail Python path configuration:
 coi py3-sphinxcontrib-qthelp pass 
-coi py3-urllib3 pass 
+coi py3-urllib3 fail Python path configuration:
 coi rdfind pass 
 coi rrdcollect pass 
 coi ruby-getoptlong pass 
@@ -108,34 +108,34 @@ coi sqlite-tools pass
 coi swish-e pass 
 coi tig pass 
 coi tzdata pass 
-coi util-linux pass 
+coi util-linux differs /bin/dmesg: unrecognized option: version BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: dmesg [-cr] [-n LEVEL] [-s SIZE] Print or control the kernel ring buffer -c Clear ring buff  [node host: (null) from util-linux 2.42.4]
 coi vulkan-loader pass 
 coi xkeyboard-config pass 
 coi yaml pass 
-coi: 113 cases in 295s, 0 retried after an address-space failure
-works in coi: 108/113 {"coi:pass":108,"coi:differs":1,"coi:fail":4} shadowed by a busybox applet: 3
-coi perl-pathtools pass 
-coi perl-regexp-ipv6 pass 
-coi perl-stream-buffered pass 
-coi perl-switch pass 
-coi perl-test-file-sharedir pass 
-coi perl-test-needs pass 
-coi perl-test-simple pass 
-coi perl-text-soundex pass 
-coi perl-unix-syslog pass 
-coi perl-xml-xpath pass 
-coi po4a pass 
-coi pssh pass 
-coi py3-charset-normalizer pass 
-coi py3-elementpath pass 
-coi py3-hatch-vcs pass 
-coi py3-markdown pass 
-coi py3-packaging pass 
-coi py3-ptyprocess pass 
-coi py3-pytest-freezegun fail IMPORT-FAIL pytest_freezegun ModuleNotFoundError No module named 'distutils'
-coi py3-setuptools-rust pass 
+coi: 113 cases in 209s, 0 retried after an address-space failure
+works in coi: 84/113 {"coi:pass":84,"coi:differs":3,"coi:fail":26} shadowed by a busybox applet: 3
+  environment = 1
+  user site = 1
+  safe_path = 0
+  import site = 1
+  is in build tree = 0
+  stdlib dir = '/py/lib/python3.14'
+  sys.path[0] = (not set)
+  sys._base_
 coi py3-sphinxcontrib-qthelp pass 
-coi py3-urllib3 pass 
+coi py3-urllib3 fail Python path configuration:
+  PYTHONHOME = '/py'
+  PYTHONPATH = '/py/Lib:/ext:/site-packages'
+  program name = 'python3'
+  isolated = 0
+  environment = 1
+  user site = 1
+  safe_path = 0
+  import site = 1
+  is in build tree = 0
+  stdlib dir = '/py/lib/python3.14'
+  sys.path[0] = (not set)
+  sys._base_
 coi rdfind pass 
 coi rrdcollect pass 
 coi ruby-getoptlong pass 
@@ -148,9 +148,9 @@ coi sqlite-tools pass
 coi swish-e pass 
 coi tig pass 
 coi tzdata pass 
-coi util-linux pass 
+coi util-linux differs /bin/dmesg: unrecognized option: version BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: dmesg [-cr] [-n LEVEL] [-s SIZE] Print or control the kernel ring buffer -c Clear ring buff  [node host: (null) from util-linux 2.42.4]
 coi vulkan-loader pass 
 coi xkeyboard-config pass 
 coi yaml pass 
-coi: 113 cases in 295s, 0 retried after an address-space failure
-works in coi: 108/113 {"coi:pass":108,"coi:differs":1,"coi:fail":4} shadowed by a busybox applet: 3
+coi: 113 cases in 209s, 0 retried after an address-space failure
+works in coi: 84/113 {"coi:pass":84,"coi:differs":3,"coi:fail":26} shadowed by a busybox applet: 3

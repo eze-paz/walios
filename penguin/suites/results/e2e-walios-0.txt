@@ -36,5 +36,5 @@ coi uwsgi pass
 coi wipe differs hush: fork: Resource temporarily unavailable  [node host: error: bad option: -]
 coi xmlto pass 
 coi zeromq pass 
-coi: 114 cases in 98s, 0 retried after an address-space failure
+coi: 114 cases in 89s, 0 retried after an address-space failure
 works in coi: 104/114 {"coi:pass":104,"coi:differs":3,"coi:fail":5,"coi:trap":1,"coi:timeout":1} shadowed by a busybox applet: 1

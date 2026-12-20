@@ -25,7 +25,7 @@ coi font-winitzki-cyrillic pass
 coi freeswitch-sounds-fr-fr-sibylle-8000 pass 
 coi gdbm pass 
 coi goaccess pass 
-coi gzip pass 
+coi gzip differs /bin/gzip: unrecognized option: version BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: gzip [-cfkdt] [FILE]... Compress FILEs (or stdin) -d Decompress -c Write to stdout -f Force   [node host: gzip 1.15]
 coi hvtools pass 
 coi inih pass 
 coi irqbalance pass 
@@ -49,7 +49,7 @@ coi lua-sql pass
 coi lua-xctrl pass 
 coi lzo pass 
 coi mdev-conf pass 
-coi mrtg differs 2026-12-20 05:06:28, /bin/rateup for MRTG 2.17.10 Usage: /bin/rateup -f <parameter file> /bin/rateup directory basename [sampletime] [t sampletime] [-(t)ransparent] [-(b)order][u|a|g|h|m in out abs_ma  [node host: 2026-11-27 02:05:42, mrtg for MRTG 2.17.10]
+coi mrtg differs 2026-12-20 14:21:31, /bin/rateup for MRTG 2.17.10 Usage: /bin/rateup -f <parameter file> /bin/rateup directory basename [sampletime] [t sampletime] [-(t)ransparent] [-(b)order][u|a|g|h|m in out abs_ma  [node host: 2026-11-27 02:05:42, mrtg for MRTG 2.17.10]
 coi nasm pass 
 coi ngtcp2 pass 
 coi oniguruma pass 
@@ -60,7 +60,7 @@ coi perl-class-accessor pass
 coi perl-common-sense pass 
 coi perl-cpan-meta-check pass 
 coi perl-crypt-sysrandom pass 
-coi perl-datetime pass 
+coi perl-datetime fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
 coi perl-devel-globaldestruction pass 
 coi perl-email-date-format pass 
 coi perl-extutils-installpaths pass 
@@ -69,12 +69,12 @@ coi perl-heap pass
 coi perl-http-cookiejar pass 
 coi perl-io-multiplex pass 
 coi perl-json-maybexs pass 
-coi perl-log-dispatch pass 
-coi perl-metrics-any pass 
+coi perl-log-dispatch fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-metrics-any fail Can't locate warnings.pm in @INC (you may need to install the warnings module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl
 coi perl-module-pluggable pass 
 coi perl-net-cidr-lite pass 
 coi perl-net-snmp pass 
-coi perl-params-validationcompiler pass 
+coi perl-params-validationcompiler fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
 coi perl-pod-parser pass 
 coi perl-set-intspan pass 
 coi perl-sub-info pass 
@@ -86,17 +86,17 @@ coi perl-timedate pass
 coi perl-xml-namespacesupport pass 
 coi pinentry differs pinentry-curses (pinentry) 1.3.2 Copyright (C) 2016 g10 Code GmbH License GPLv2+: GNU GPL version 2 or later <https://www.gnu.org/licenses/> This is free software: you are free to change and redistrib  [node host: can't lock memory: Function not implemented]
 coi powerpc-utils pass 
-coi py3-babel pass 
-coi py3-distlib pass 
-coi py3-fixtures pass 
-coi py3-iniconfig pass 
-coi py3-mimeparse pass 
-coi py3-pip pass 
-coi py3-pyproject-hooks pass 
-coi py3-requests pass 
-coi py3-sphinx-copybutton pass 
-coi py3-time-machine pass 
-coi py3-yaml pass 
+coi py3-babel fail Python path configuration:
+coi py3-distlib fail Python path configuration:
+coi py3-fixtures fail Python path configuration:
+coi py3-iniconfig fail Python path configuration:
+coi py3-mimeparse fail Python path configuration:
+coi py3-pip fail Python path configuration:
+coi py3-pyproject-hooks fail Python path configuration:
+coi py3-requests fail Python path configuration:
+coi py3-sphinx-copybutton fail Python path configuration:
+coi py3-time-machine fail Python path configuration:
+coi py3-yaml fail Python path configuration:
 coi rkbin pass 
 coi rtpproxy pass 
 coi ruby-net-pop pass 
@@ -113,30 +113,30 @@ coi vanessa_adt pass
 coi wireless-tools pass 
 coi xorgproto pass 
 coi zlib pass 
-coi: 114 cases in 283s, 0 retried after an address-space failure
-works in coi: 108/114 {"coi:pass":108,"coi:differs":5,"coi:fail":1} shadowed by a busybox applet: 3
-coi perl-pod-parser pass 
-coi perl-set-intspan pass 
-coi perl-sub-info pass 
-coi perl-test-cpan-meta pass 
-coi perl-test-manifest pass 
-coi perl-test-pod-coverage pass 
-coi perl-test-without-module pass 
-coi perl-timedate pass 
-coi perl-xml-namespacesupport pass 
-coi pinentry differs pinentry-curses (pinentry) 1.3.2 Copyright (C) 2016 g10 Code GmbH License GPLv2+: GNU GPL version 2 or later <https://www.gnu.org/licenses/> This is free software: you are free to change and redistrib  [node host: can't lock memory: Function not implemented]
-coi powerpc-utils pass 
-coi py3-babel pass 
-coi py3-distlib pass 
-coi py3-fixtures pass 
-coi py3-iniconfig pass 
-coi py3-mimeparse pass 
-coi py3-pip pass 
-coi py3-pyproject-hooks pass 
-coi py3-requests pass 
-coi py3-sphinx-copybutton pass 
-coi py3-time-machine pass 
-coi py3-yaml pass 
+coi: 114 cases in 212s, 0 retried after an address-space failure
+works in coi: 92/114 {"coi:pass":92,"coi:differs":6,"coi:fail":16} shadowed by a busybox applet: 3
+  isolated = 0
+  environment = 1
+  user site = 1
+  safe_path = 0
+  import site = 1
+  is in build tree = 0
+  stdlib dir = '/py/lib/python3.14'
+  sys.path[0] = (not set)
+  sys._base_
+coi py3-yaml fail Python path configuration:
+  PYTHONHOME = '/py'
+  PYTHONPATH = '/py/Lib:/ext:/site-packages'
+  program name = 'python3'
+  isolated = 0
+  environment = 1
+  user site = 1
+  safe_path = 0
+  import site = 1
+  is in build tree = 0
+  stdlib dir = '/py/lib/python3.14'
+  sys.path[0] = (not set)
+  sys._base_
 coi rkbin pass 
 coi rtpproxy pass 
 coi ruby-net-pop pass 
@@ -153,5 +153,5 @@ coi vanessa_adt pass
 coi wireless-tools pass 
 coi xorgproto pass 
 coi zlib pass 
-coi: 114 cases in 283s, 0 retried after an address-space failure
-works in coi: 108/114 {"coi:pass":108,"coi:differs":5,"coi:fail":1} shadowed by a busybox applet: 3
+coi: 114 cases in 212s, 0 retried after an address-space failure
+works in coi: 92/114 {"coi:pass":92,"coi:differs":6,"coi:fail":16} shadowed by a busybox applet: 3

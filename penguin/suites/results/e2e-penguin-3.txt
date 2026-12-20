@@ -29,7 +29,7 @@ coi harfbuzz pass
 coi hwdata pass 
 coi iniparser pass 
 coi iscsi-scst pass 
-coi kbd pass 
+coi kbd differs /bin/kbd_mode: unrecognized option: version BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: kbd_mode [-a|k|s|u] [-C TTY] Report or set VT console keyboard mode -a Default (ASCII) -  [node host: (null) from kbd 2.10.0]
 coi libarchive pass 
 coi libde265 pass 
 coi libfastjson pass 
@@ -55,47 +55,47 @@ coi nload differs ncurses: cannot initialize terminal type ($TERM="dumb"); exiti
 coi open-iscsi pass 
 coi opus pass 
 coi pcre2 pass 
-coi perl-cache-cache pass 
-coi perl-class-accessor-chained pass 
-coi perl-compress-raw-bzip2 pass 
+coi perl-cache-cache fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-class-accessor-chained fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-compress-raw-bzip2 fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
 coi perl-cpan-requirements-dynamic pass 
-coi perl-crypt-urandom pass 
-coi perl-datetime-format-mail pass 
+coi perl-crypt-urandom fail Can't locate warnings.pm in @INC (you may need to install the warnings module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl
+coi perl-datetime-format-mail fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
 coi perl-devel-overloadinfo pass 
-coi perl-encode pass 
+coi perl-encode fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
 coi perl-extutils-pkgconfig pass 
 coi perl-file-tail pass 
-coi perl-html-formatter pass 
-coi perl-http-cookies pass 
-coi perl-io-socket-inet6 pass 
-coi perl-ldap pass 
+coi perl-html-formatter fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-http-cookies fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-io-socket-inet6 fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
+coi perl-ldap fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
 coi perl-lwp-mediatypes pass 
 coi perl-mime-base32 pass 
 coi perl-module-refresh pass 
-coi perl-net-dns pass 
+coi perl-net-dns fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
 coi perl-net-snpp pass 
 coi perl-parse-recdescent pass 
-coi perl-posix-strftime-compiler pass 
+coi perl-posix-strftime-compiler fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
 coi perl-snmp-session pass 
 coi perl-sub-install pass 
 coi perl-test-deep pass 
-coi perl-test-metrics-any pass 
-coi perl-test-refcount pass 
+coi perl-test-metrics-any fail Can't locate warnings.pm in @INC (you may need to install the warnings module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl
+coi perl-test-refcount fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
 coi perl-test2-plugin-nowarnings pass 
 coi perl-tree-dag_node pass 
-coi perl-xml-parser pass 
+coi perl-xml-parser fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
 coi pingu pass 
 coi ppp pass 
-coi py3-build pass 
-coi py3-dnspython pass 
-coi py3-flaky pass 
-coi py3-iso8601 pass 
-coi py3-mock pass 
-coi py3-platformdirs pass 
-coi py3-pytest pass 
-coi py3-roman-numerals pass 
-coi py3-sphinx-issues pass 
-coi py3-tomli pass 
+coi py3-build fail Python path configuration:
+coi py3-dnspython fail Python path configuration:
+coi py3-flaky fail Python path configuration:
+coi py3-iso8601 fail Python path configuration:
+coi py3-mock fail Python path configuration:
+coi py3-platformdirs fail Python path configuration:
+coi py3-pytest fail Python path configuration:
+coi py3-roman-numerals fail Python path configuration:
+coi py3-sphinx-issues fail Python path configuration:
+coi py3-tomli fail Python path configuration:
 coi quickjs-ng pass 
 coi rlog pass 
 coi ruby-abbrev pass 
@@ -105,7 +105,7 @@ coi samurai pass
 coi sharutils pass 
 coi smokeping pass 
 coi speex pass 
-coi strongswan pass 
+coi strongswan fail Python path configuration:
 coi termrec pass 
 coi tmux pass 
 coi unionfs-fuse pass 
@@ -113,29 +113,17 @@ coi vanessa_logger pass
 coi x265 pass 
 coi xtables-addons pass 
 coi zlib-ng pass 
-coi: 114 cases in 295s, 0 retried after an address-space failure
-works in coi: 110/114 {"coi:differs":2,"coi:pass":110,"coi:fail":2} shadowed by a busybox applet: 1
-coi perl-posix-strftime-compiler pass 
-coi perl-snmp-session pass 
-coi perl-sub-install pass 
-coi perl-test-deep pass 
-coi perl-test-metrics-any pass 
-coi perl-test-refcount pass 
-coi perl-test2-plugin-nowarnings pass 
-coi perl-tree-dag_node pass 
-coi perl-xml-parser pass 
-coi pingu pass 
-coi ppp pass 
-coi py3-build pass 
-coi py3-dnspython pass 
-coi py3-flaky pass 
-coi py3-iso8601 pass 
-coi py3-mock pass 
-coi py3-platformdirs pass 
-coi py3-pytest pass 
-coi py3-roman-numerals pass 
-coi py3-sphinx-issues pass 
-coi py3-tomli pass 
+coi: 114 cases in 251s, 0 retried after an address-space failure
+works in coi: 83/114 {"coi:differs":3,"coi:pass":83,"coi:fail":28} shadowed by a busybox applet: 1
+  isolated = 0
+  environment = 1
+  user site = 1
+  safe_path = 0
+  import site = 1
+  is in build tree = 0
+  stdlib dir = '/py/lib/python3.14'
+  sys.path[0] = (not set)
+  sys._base_
 coi quickjs-ng pass 
 coi rlog pass 
 coi ruby-abbrev pass 
@@ -145,7 +133,19 @@ coi samurai pass
 coi sharutils pass 
 coi smokeping pass 
 coi speex pass 
-coi strongswan pass 
+coi strongswan fail Python path configuration:
+  PYTHONHOME = '/py'
+  PYTHONPATH = '/py/Lib:/ext:/site-packages'
+  program name = 'python3'
+  isolated = 0
+  environment = 1
+  user site = 1
+  safe_path = 0
+  import site = 1
+  is in build tree = 0
+  stdlib dir = '/py/lib/python3.14'
+  sys.path[0] = (not set)
+  sys._base_
 coi termrec pass 
 coi tmux pass 
 coi unionfs-fuse pass 
@@ -153,5 +153,5 @@ coi vanessa_logger pass
 coi x265 pass 
 coi xtables-addons pass 
 coi zlib-ng pass 
-coi: 114 cases in 295s, 0 retried after an address-space failure
-works in coi: 110/114 {"coi:differs":2,"coi:pass":110,"coi:fail":2} shadowed by a busybox applet: 1
+coi: 114 cases in 251s, 0 retried after an address-space failure
+works in coi: 83/114 {"coi:differs":3,"coi:pass":83,"coi:fail":28} shadowed by a busybox applet: 1

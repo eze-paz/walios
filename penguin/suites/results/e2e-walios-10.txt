@@ -12,7 +12,7 @@ coi bluez-firmware pass
 coi byobu pass 
 coi cksfv pass 
 coi cramfs pass 
-coi darkhttpd timeout [host] loaded /f/..__farm-2026-11-27-91__darkhttpd.wasm (6ms)
+coi darkhttpd timeout [host] loaded /f/..__farm-2026-11-27-91__darkhttpd.wasm (7ms)
 coi dialog pass 
 coi doas-sudo-shim pass 
 coi efi-mkkeys pass 
@@ -37,7 +37,7 @@ coi libmd pass
 coi libnfnetlink pass 
 coi libresample pass 
 coi libtheora pass 
-coi libwebsockets differs [2026/12/20 05:06:06:0991] N: libwebsockets test client - license MIT [2026/12/20 05:06:06:1110] N: (C) Copyright 2010-2018 Andy Green <andy@warmcat.com> /bin/libwebsockets-test-client: option require  [node host: [35;1m[2026/11/30 10:09:42:4370] N: libwebsockets tes]
+coi libwebsockets differs [2026/12/20 14:19:21:9389] N: libwebsockets test client - license MIT [2026/12/20 14:19:21:9408] N: (C) Copyright 2010-2018 Andy Green <andy@warmcat.com> /bin/libwebsockets-test-client: option require  [node host: [35;1m[2026/11/30 10:09:42:4370] N: libwebsockets tes]
 coi libxi pass 
 coi libxv pass 
 coi log4cplus pass 
@@ -112,7 +112,7 @@ coi utmps pass
 coi wget pass 
 coi xmlindent pass 
 coi yx pass 
-coi: 113 cases in 82s, 0 retried after an address-space failure
+coi: 113 cases in 84s, 0 retried after an address-space failure
 works in coi: 105/113 {"coi:pass":105,"coi:differs":3,"coi:fail":3,"coi:timeout":1,"coi:trap":1} shadowed by a busybox applet: 3
 coi perl-php-serialization pass 
 coi perl-role-tiny pass 
@@ -152,5 +152,5 @@ coi utmps pass
 coi wget pass 
 coi xmlindent pass 
 coi yx pass 
-coi: 113 cases in 82s, 0 retried after an address-space failure
+coi: 113 cases in 84s, 0 retried after an address-space failure
 works in coi: 105/113 {"coi:pass":105,"coi:differs":3,"coi:fail":3,"coi:timeout":1,"coi:trap":1} shadowed by a busybox applet: 3

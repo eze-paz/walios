@@ -12,7 +12,7 @@ coi beep pass
 coi bubblewrap pass 
 coi chrpath pass 
 coi cpio differs hush: fork: Resource temporarily unavailable  [node host: cpio (GNU cpio) 2.15]
-coi czmq differs I: 26-12-20 05:05:58 Creating new CURVE certificate in --version Enter your full name:  [node host: Function not implemented (/tmp/tmp.PBvC8sxPAH/zeromq-4.3.5/src/ip.cpp]
+coi czmq differs I: 26-12-20 14:19:56 Creating new CURVE certificate in --version Enter your full name:  [node host: Function not implemented (/tmp/tmp.PBvC8sxPAH/zeromq-4.3.5/src/ip.cpp]
 coi dejagnu pass 
 coi dnssec-root pass 
 coi dtc pass 
@@ -113,7 +113,7 @@ coi vulkan-headers pass
 coi xkbcomp pass 
 coi yajl pass 
 coi zstd pass 
-coi: 114 cases in 32s, 0 retried after an address-space failure
+coi: 114 cases in 40s, 0 retried after an address-space failure
 works in coi: 107/114 {"coi:pass":107,"coi:differs":4,"coi:fail":3} shadowed by a busybox applet: 7
 coi perl-regexp-common pass 
 coi perl-specio pass 
@@ -153,5 +153,5 @@ coi vulkan-headers pass
 coi xkbcomp pass 
 coi yajl pass 
 coi zstd pass 
-coi: 114 cases in 32s, 0 retried after an address-space failure
+coi: 114 cases in 40s, 0 retried after an address-space failure
 works in coi: 107/114 {"coi:pass":107,"coi:differs":4,"coi:fail":3} shadowed by a busybox applet: 7
