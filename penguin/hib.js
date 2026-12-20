@@ -8,7 +8,9 @@
 //      globals are saved, and its worker takes other work or ends, as an idle one does.
 //   3. The page watches the task's state word (Atomics.waitAsync, or a 10 ms poll where there is none). When the scheduler gives the task
 //      a CPU (or asks it for a remote access), an idle worker takes it: same entry, globals restored, Asyncify rewinds to this import.
-// stacks: true records the stack of every task blocked longer than ms (step 1 of the design), in the memory report (hib.stacks).
+// keep: true never hibernates (with stacks: only records them).
+// stacks: true records the stack of every task blocked longer than ms (step 1 of the design), in the memory report (hib.stacks); 'log': also
+// on the console of the page that booted the machine.
 const STEP = 1000, RUNNING = 1, UNWINDING = 1, REWINDING = 2;
 // the kernel functions on the stacks of idle kernel threads (notes/hibernate.md, step 1); hib/funcs.txt is the same list for the build
 export const HIB_FUNCS = ['__switch_to', '__schedule', 'schedule', 'worker_thread', 'kthread_worker_fn', 'smpboot_thread_fn', 'devtmpfs_work_loop', 'devtmpfsd',
@@ -61,19 +63,25 @@ const td = new TextDecoder();
 export const comm = (memory, task) => td.decode(new Uint8Array(memory.buffer, task + 1124, 16).slice()).replace(/\0.*$/s, '');
 export function stackNow() { const l = Error.stackTraceLimit; Error.stackTraceLimit = 1000; const s = new Error().stack; Error.stackTraceLimit = l; return s; }
 
+// a stack in short: kernel functions by name, other wasm functions as #index, JavaScript as js:name
+export const frames = (stack) => stack.split('\n').map((l) => l.trim()).filter((l) => l && l !== 'Error' && !/stackNow/.test(l)).map((l) => { let m = l.match(/vmlinux\.o\.([\w.$]+?)[\s@(]/) || l.match(/^([\w.$]+)@vmlinux\.o:wasm-function\[/); if (m) return m[1];
+  if ((m = l.match(/wasm-function\[(\d+)\]/))) return '#' + m[1]; m = l.match(/^(?:at )?([^\s@(]*)/); return 'js:' + (m[1] || '?'); });
+
 // --- the page (index.js's fleet): what the workers report; sleeping tasks are watched and handed to a worker when they wake
 export function hibPage(base, start) {
   const stacks = new Map(), sleeping = new Map(), memory = base.memory; let slept = 0, woken = 0, poll = null;
-  const wake = (rec) => { if (!sleeping.delete(rec.addr)) return; woken++; start({ type: 'init', fleet: true, fn: rec.fn, arg: rec.arg, user: null, copy: false, vfork: false, spawn_wait: null, hib: rec }); };
+  const wake = (rec) => { if (!sleeping.delete(rec.addr)) return; woken++; rec.tWake = performance.now() + performance.timeOrigin; start({ type: 'init', fleet: true, fn: rec.fn, arg: rec.arg, user: null, copy: false, vfork: false, spawn_wait: null, hib: rec }); };
   const view = () => { memory.grow(0); return new Int32Array(memory.buffer); };   // another worker may have enlarged it
   const watch = (rec) => {
     sleeping.set(rec.addr, rec); const i32 = view();
     if (typeof Atomics.waitAsync === 'function') { const w = Atomics.waitAsync(i32, rec.addr >>> 2, -1); if (!w.async) wake(rec); else w.value.then(() => wake(rec)); return; }
     poll ??= setInterval(() => { const v = view(); for (const r of [...sleeping.values()]) if (Atomics.load(v, r.addr >>> 2) !== -1) wake(r); if (!sleeping.size) { clearInterval(poll); poll = null; } }, 10);
   };
-  globalThis.__penguinHib = () => ({ sleeping: sleeping.size, slept, woken, names: [...sleeping.values()].map((r) => r.comm).join(' '), stacks: [...stacks.entries()].map(([k, n]) => n + 'x ' + k) });
+  globalThis.__penguinHib = () => ({ sleeping: sleeping.size, slept, woken, wakeMs: lat.length ? { n: lat.length, median: +[...lat].sort((a, b) => a - b)[lat.length >> 1].toFixed(2), max: +Math.max(...lat).toFixed(2) } : null, names: [...sleeping.values()].map((r) => r.comm).join(' '), stacks: [...stacks.entries()].map(([k, n]) => n + 'x ' + k) });
+  const lat = [];   // ms from the page seeing the task's state change to the task running again in __switch_to
   return (m) => {
-    if (m.what === 'stack') { const k = m.comm + '\n' + m.stack; stacks.set(k, (stacks.get(k) || 0) + 1); }
+    if (m.what === 'woke') { lat.push(m.ms); if (lat.length > 1000) lat.shift(); return; }
+    if (m.what === 'stack') { const k = m.comm + '\n' + m.stack; if (base.hib?.stacks === 'log' && !stacks.has(k)) { const s = m.comm + ': ' + frames(m.stack).join(' < '); for (let i = 0; i < s.length; i += 240) console.log('[hib] ' + (i ? '+ ' : '') + s.slice(i, i + 240)); } stacks.set(k, (stacks.get(k) || 0) + 1); }
     else if (m.what === 'sleep') { slept++; watch(m.rec); }
   };
 }
