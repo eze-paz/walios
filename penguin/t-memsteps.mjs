@@ -70,9 +70,16 @@ async function shell(k) {
 }
 async function type(k, line, n, ms = 60000) { const t0 = now(), from = k.out.length; k.w.postMessage({ t: 'stdin', data: line + '; echo __C$((' + n + '))__\n' });
   while (now() - t0 < ms && !k.out.slice(from).includes('__C' + n + '__')) await sleep(25); return { done: k.out.slice(from).includes('__C' + n + '__'), out: k.out.slice(from), ms: Math.round(now() - t0) }; }
+const WLIST = ${!!process.env.WLIST}; let WL = null;
 let acked = null; self.onmessage = (e) => { if (e.data && e.data.t === 'ack' && acked) { const a = acked; acked = null; a(); } };
 async function mark(label) {
   let parts = '';
+  if (WLIST && PENGUIN && (label === 'python' || label === 'idle')) {   // every worker and every Linux task, at the start and the end of the idle period
+    const m = await PenguinTab.mem(true), t = await PenguinTab.ctl(['/bin/sh', '-c', 'for d in /proc/[0-9]*; do echo "$(basename $d) $(cat $d/comm 2>/dev/null)|$(awk \"/ctxt_switches/ {s += \\$2} END {print s}\" $d/status 2>/dev/null)|$(head -c1 $d/cmdline 2>/dev/null | wc -c)"; done']);
+    const tasks = Object.fromEntries(t.out.trim().split('\n').map((l) => { const [a, v, u] = l.split('|'); return [a, [+v || 0, +u]]; }));
+    if (label === 'python') WL = { w: m.extra.workers, tasks };
+    else { const w0 = WL.w; log('[workers] ' + m.extra.workers.length + ' made by the Linux worker: name, messages out/in during the idle period, ended\n' + m.extra.workers.map((r, i) => '  ' + r[0] + ' ' + (r[1] - (w0[i]?.[1] ?? 0)) + '/' + (r[2] - (w0[i]?.[2] ?? 0)) + (r[3] ? ' ended' : '')).join('\n'));
+      log('[tasks] pid comm: context switches during the idle period (k: kernel thread)\n' + Object.entries(tasks).map(([k, [v, u]]) => '  ' + k + (u ? '' : ' k') + ': ' + (v - (WL.tasks[k]?.[0] ?? 0)) + (WL.tasks[k] ? '' : ' (new)')).join('\n')); } }
   if (PENGUIN && label !== 'host') { const m = await PenguinTab.mem(), p = m.pool || {}; parts = 'pool touched=' + Math.round((p.touched || 0) * 64 / 1024) + 'MB ' + JSON.stringify(p) + ' | ' + JSON.stringify(m.extra || {});
     if (MODE !== 'bare') { const r = await PenguinTab.ctl(['/bin/sh', '-c', 'grep -E "^(MemTotal|MemFree|Cached|Shmem|Slab|KernelStack|PageTables):" /proc/meminfo | tr -s " " | tr "\\n" " "; echo; n=0; k=0; for d in /proc/[0-9]*; do n=$((n+1)); [ -n "$(head -c1 $d/cmdline 2>/dev/null)" ] || k=$((k+1)); done; echo "tasks=$n kthreads=$k"']);
       parts += ' | ' + r.out.replace(/\s+$/, '').replace(/\n/g, ' | '); } }

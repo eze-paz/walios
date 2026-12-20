@@ -10,6 +10,53 @@ processes and split by footprint category, Penguin's own counters, `vmmap` of th
 (`GCTRACE=1`, Chromium). `MODE=bare`: the kernel alone (init is `sleep`, no pengd, no devices; `DEVS=files,pkg,net` adds the devices).
 Default `restMs` 3000 there, so every mark is after the rest.
 
+## Every worker of an idle tab (1 CPU, Chromium, `WLIST=1 PENGUIN_OPTS='{"restMs":20000}' t-memsteps.mjs`)
+
+About 41 isolates in V8's trace. Activity: messages the Linux worker exchanged with it in the 30 s idle period, or context switches of the
+Linux task. The probes themselves (two `ctl` runs) account for the activity of pengd, khvcd and kworker/u4:0 (hvc).
+
+| worker | idle activity | could start on first use? |
+|---|---|---|
+| the page | | no |
+| host worker (sandpie's, here the test's) with walios-backend.js | | no |
+| walios's opfs-worker (host side) | | not Penguin's |
+| machine-worker.js (the tab's Linux) | | no |
+| swap-worker.js | 0 messages | no: it also runs the tick (timers, preemption) whenever a program runs |
+| pkg (packages device, pkg-worker.js) | 22 / 22 messages | no: in use (hostcalls, Python's files) |
+| net-worker.js (network device) | 0 messages | not safely: it is the virtio-net device itself (queues live there), probed at boot |
+| fs-wbridge, fs-wimage (walios's /root bridge and disk image, fs-worker.js) | 0 messages | not safely: each is a virtio-fs device, mounted at boot; and /root is used by most runs |
+| all four device workers together | | they cost 14 / 22 / 16 MB (Chromium / Firefox / WebKit; kernel alone with and without them) |
+| fleet: 2 idle workers (restKeep 2) | | could be 0 (9 MB in Chromium), at the cost of the next start making a worker |
+| fleet: pengd | 189 switches (the probes) | no |
+| fleet: busybox sh (the terminal) | 0 | no |
+| fleet: sleep (the conversation's namespace holder) | 0 | no |
+| fleet: sh, the packages helper | 22 | no |
+| fleet: sh /sbin/penguin-autostart (X11 starter, reads the fifo /run/autostart) | 0 | yes in principle, but the adapter writes the fifo with O_NONBLOCK and fails at once when nobody reads: starting it on demand needs a change in wali-adapter.js or pengd (one worker, about 5 to 7 MB, and its program block) |
+| 16 kernel threads (below) | | |
+
+Kernel threads at idle, 1 CPU (context switches in 30 s), and what could remove them:
+
+| thread | switches | removable by |
+|---|---:|---|
+| kthreadd | 0 | nothing |
+| pool_workqueue_release | 0 | nothing (workqueue core) |
+| rcu_sched | 17 | config: TINY_RCU (needs CONFIG_SMP=n, no preemption) |
+| migration/0 | 0 | config: CONFIG_SMP=n |
+| cpuhp/0 | 0 | config: CONFIG_SMP=n |
+| ksoftirqd/0 | 10 | nothing |
+| kworker/0:0, kworker/0:1, kworker/0:0H | 0, 38, 0 | nothing: each per-CPU pool keeps idle workers |
+| kworker/u4:0, u4:1, u4:2, u5:0 (unbound pools) | 29, 0, 0, 0 | nothing; idle ones beyond 2 per pool end by themselves after 5 minutes (IDLE_WORKER_TIMEOUT) |
+| kswapd0 | 0 | nothing (reclaim) |
+| khvcd | 108 | nothing (hvc consoles) |
+| kdevtmpfs | 0 | config: CONFIG_DEVTMPFS=n, with a static /dev in the initramfs (mknod for hvc1, virtio devices) |
+
+No command-line option removes any of them. CONFIG_SMP=n with TINY_RCU and no DEVTMPFS would remove 4 threads (about 22 MB in Chromium,
+32 in Firefox): a kernel build, and whether tombl's arch builds without SMP is not known. Not built.
+
+No worker was made lazy: none of the idle ones could be without moving a virtio device off its worker or changing the adapter. Checks on
+this code (worker list in the Linux worker, `mem(list)` in tab.js): `sh full.sh` 18 / 15 / 13 / 16 ok, 0 FAIL, in all three browsers;
+`t-idlemem.mjs` 11 of 11, idle 782 / 1,095 / 819 MB.
+
 ## Steps, MB (whole browser, before the cuts, 2 CPUs; one run each, Mac mini)
 
 | step | Chromium | Firefox | WebKit |

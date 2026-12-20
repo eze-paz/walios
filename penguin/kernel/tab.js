@@ -39,7 +39,7 @@
   }
   P.kernel = () => new Kernel();
   P.boot = () => machineWorker().postMessage({ t: 'boot' });
-  P.mem = () => new Promise((r) => { const id = ++n; asks.set(id, r); machineWorker().postMessage({ t: 'mem', id }); });
+  P.mem = (list) => new Promise((r) => { const id = ++n; asks.set(id, r); machineWorker().postMessage({ t: 'mem', id, list: !!list }); });
   P.ctl = (argv, stdin) => new Promise((r) => { const id = ++n; asks.set(id, r); machineWorker().postMessage({ t: 'ctl', id, argv, stdin }); });   // tests, diagnosis
   P.patch = (o) => {
     const match = (o && o.match) || /\/wali-worker\.js(?:[?#]|$)/;
