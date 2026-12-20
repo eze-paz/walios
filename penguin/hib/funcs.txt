@@ -1,0 +1,15 @@
+__switch_to
+__schedule
+schedule
+worker_thread
+kthread_worker_fn
+smpboot_thread_fn
+devtmpfs_work_loop
+devtmpfsd
+kswapd
+khvcd
+rcu_gp_kthread
+kthreadd
+kthread
+task_entry_inner
+task_entry
