@@ -1,0 +1,33 @@
+# Penguin browser build: blink.wasm (eze-paz/blink 067fc33235c758d6dcedf339060a14da863d2c50 + 27 patches)
+- patch 0001-unix-sockets.patch
+- patch 0002-shared-map-whole-range.patch
+- patch 0003-more-virtual.patch
+- patch 0004-exit-diagnostics.patch
+- patch 0005-syscall-writes-need-writable-pages.patch
+- patch 0006-mprotect-any-size.patch
+- patch 0007-one-host-map-per-shared-file-range.patch
+- patch 0009-assert-says-where-first.patch
+- patch 0010-translator-in-penguin.patch
+- patch 0011-translator-bisect.patch
+- patch 0012-madvise-dontneed-zeroes.patch
+- patch 0013-translator-dump-and-nopc.patch
+- patch 0014-translator-keeps-live-regions.patch
+- patch 0015-translator-notlb.patch
+- patch 0016-exec-again-drops-code-caches.patch
+- patch 0017-translator-trace-and-check.patch
+- patch 0018-translator-ops-knob.patch
+- patch 0019-translator-nolink-mainonly.patch
+- patch 0020-translator-norun-nocompile-step.patch
+- patch 0021-translator-region-checks.patch
+- patch 0022-check-no-pte-into-unmapped-host-memory.patch
+- patch 0023-quarantine-unmapped-host-memory.patch
+- patch 0024-region-guards-and-entry-shadow.patch
+- patch 0025-translator-hot-threshold.patch
+- patch 0026-translator-stale-code-check.patch
+- patch 0027-translator-hot-1000-nofree.patch
+- patch 0028-translator-drop-on-code-write.patch
+- config.h: // #define DISABLE_THREADS #define HAVE_FORK #define HAVE_SCM_CREDENTIALS 
+- blink.wasm: 696598 bytes, 570 s
+- release penguin-blink-39: blink.wasm.gz, sha256 of blink.wasm 2bc1eaed921deafe76cda8e4b78d0927a0f6949d46e2d9d1a556b7ae18877db5
+
+Run 50686776766 on 77e58e0f: success
