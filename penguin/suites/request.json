@@ -1,6 +1,7 @@
 {
-  "note": "full run 2 (manifest over applets, base tars seen, NULL path EFAULT): every package of the farm release, all of pjdfstest, both engines",
+  "note": "full run 3: all fixes so far, Penguin on kernel penguin-kernel-15 (fuse-bounce.patch)",
   "engines": ["walios", "penguin"],
   "shards": 12,
-  "pjd": ["ram", "opfs", "fuse"]
+  "pjd": ["ram", "opfs", "fuse"],
+  "kernelUrl": "https://github.com/eze-paz/walios/releases/download/penguin-kernel-15/penguin-kernel-penguin.tar.gz"
 }
