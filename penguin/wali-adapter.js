@@ -610,7 +610,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   // process, and both copies replay their stack from that memory.
   // A thread forks too (vte, xfce4-terminal's library, spawns the shell from a GLib worker thread; git starts its helpers from a pthread):
   // its entry runs in the same loop, and the child, like on Linux a copy of just that thread, replays the thread's entry instead of _start.
-  let thr = null;
+  let thr = null, nodeSpawn = null;
   function run() { if (blk) blk.acquire(); if (LP && !full) setAside(); ready = true; loop(); }
   function entry() { if (thr) inst.exports.__wasm_thread_start_libc(thr.tid, thr.a); else if (nodeUrl) serveNode(); else inst.exports._start(); }
   function loop() {
@@ -630,7 +630,9 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     thr = u32[h + 6] ? { tid: u32[h + 7], a: u32[h + 8] } : null;
     forkRet = 0; state = 'rewinding'; e.asyncify_start_rewind(abuf + 16); loop();
   }
-  function threadChild(arg) { stackTop = 0; if (blk) blk.acquire(); ready = true; view(); ctl = (arg & ~(PAGE - 1)) + CTL; const a = Atomics.exchange(i32, arg >> 2, 0); thr = { tid: K(NR.gettid, 0, 0, 0, 0, 0, 0), a }; loop(); }
+  function threadChild(arg) { stackTop = 0; if (blk) blk.acquire(); ready = true; view(); ctl = (arg & ~(PAGE - 1)) + CTL; const a = Atomics.exchange(i32, arg >> 2, 0); thr = { tid: K(NR.gettid, 0, 0, 0, 0, 0, 0), a };
+    const pn = nodeUrl && globalThis.__penguinNodeThread; if (pn) { globalThis.__penguinNodeThread = null; serveNode(pn); sys.exit(0); return; }   // a node thread (serveNode)
+    loop(); }
   // A handler with three arguments (SA_SIGINFO) gets the siginfo in its program's layout, and an empty ucontext.
   function callHandler(f, sig, copySiginfo) { if (!blk) return handler(f, sig, copySiginfo); blk.acquire(); try { return handler(f, sig, copySiginfo); } finally { blk.release(); } }
   let cancelled = 0; const EINTR = -4; const CANCEL = new Set('read write readv writev pread64 pwrite64 preadv pwritev open openat recvfrom sendto recvmsg sendmsg accept accept4 connect poll ppoll select pselect6 epoll_wait epoll_pwait nanosleep clock_nanosleep wait4 waitid fsync fdatasync pause rt_sigsuspend rt_sigtimedwait futex'.split(' ').map((n) => 'SYS_' + n));
@@ -670,15 +672,28 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     rt_sigaction: [[1, 'i', 32], [2, 'o', 32]], __cl_copy_argv: [[0, 'o', 'argv']], __get_init_envfile: [[0, 'o', 'a1']] };
   const NODE_IOCTL = { 0x5413: ['o', 8], 0x5401: ['o', 60], 0x5402: ['i', 60], 0x5403: ['i', 60], 0x5404: ['i', 60], 0x541b: ['o', 4], 0x5421: ['i', 4], 0x540f: ['o', 4], 0x5410: ['i', 4] };
   const NODE_I64 = { lseek: 1, pread64: 3, pwrite64: 3, ftruncate: 1, truncate: 1 }, NODE_BUF = 8 << 20;
-  function serveNode() {
+  function serveNode(pn) {
     const say = (s) => { const b = enc.encode(s), t = alloc(b.length + 1); if (t < 0) return; view(); u8.set(b, t); K(NR.write, 2, t, b.length, 0, 0, 0); release(t, b.length + 1); };
     const names = listImports(module).filter((i) => i.kind === 'function').map((i) => i.module + '.' + i.name);
-    const cs = new SharedArrayBuffer(256), c32 = new Int32Array(cs), c64 = new BigInt64Array(cs), bb = alloc(NODE_BUF); let nm;
-    if (bb < 0) { say('node: out of memory\n'); sys.exit_group(127); return; }
+    const cs = pn ? pn.ctl : new SharedArrayBuffer(256), c32 = new Int32Array(cs), c64 = new BigInt64Array(cs), bb = alloc(NODE_BUF); let nm = pn ? pn.memory : null;
+    if (bb < 0) { say('node: out of memory\n'); if (pn) { Atomics.store(c32, 3, 1); Atomics.store(c32, 0, 3); Atomics.notify(c32, 0); return; } sys.exit_group(127); return; }
+    // worker_threads: a node thread is a node worker on node's memory whose calls a Linux thread of this process serves (its own control
+    // block). The creating thread hands that block and node's memory to the new thread's worker in its start message (host/dist/worker.js
+    // pnode), then asks the machine's thread for the node worker (node-host.js), which also carries messages between node's workers.
+    const proc = pn ? pn.proc : Math.random().toString(36).slice(2);
+    const spawnThread = (entry, startArg) => {
+      const tc = new SharedArrayBuffer(256);
+      globalThis.__penguinNodeNext = { ctl: tc, memory: nm, proc };
+      let r; try { r = Number(local.__wasm_thread_spawn(0, 0)); } finally { globalThis.__penguinNodeNext = null; }
+      if (r < 0) return r;
+      post({ type: 'penguin_node', url: nodeUrl, ctl: tc, names, memory: nm, proc, thread: { entry: Number(entry), tid: r, startArg: Number(startArg) } });
+      return r;
+    };
+    nodeSpawn = spawnThread;
     // node's worker is made by the machine's thread (machine-worker.js penguinNode): one made here would not start while this one waits.
     // It ends when node is done, or when this program stops beating (word 12) outside a call (word 13).
     const post = globalThis.__penguinPost;
-    try { nm = new WebAssembly.Memory({ initial: 160, maximum: 16384, shared: true }); if (!post) throw new Error('no channel to the machine'); post({ type: 'penguin_node', url: nodeUrl, ctl: cs, names, memory: nm }); }
+    if (!pn) try { nm = new WebAssembly.Memory({ initial: 160, maximum: 16384, shared: true }); if (!post) throw new Error('no channel to the machine'); post({ type: 'penguin_node', url: nodeUrl, ctl: cs, names, memory: nm, proc, pid: K(NR.getpid, 0, 0, 0, 0, 0, 0) }); }
     catch (e) { say('node: its worker did not start (' + nodeUrl + '): ' + ((e && e.message) || e) + '\n'); sys.exit_group(127); return; }
     for (;;) {
       const st = Atomics.load(c32, 0);
@@ -686,14 +701,15 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
         const a = []; for (let k = 0, n = c32[2]; k < n; k++) a.push(c64[8 + k]);
         let r; Atomics.store(c32, 13, 1); try { r = nodeCall(names[c32[1]] || '', a, nm, bb); } catch (e) { if (e instanceof RangeError) r = EINVAL; else throw e; } finally { Atomics.store(c32, 13, 0); }
         c64[24] = BigInt(r); Atomics.store(c32, 0, 2); Atomics.notify(c32, 0); continue; }
-      if (st === 3 || st === 4) { const code = Atomics.load(c32, 3) & 0xff; Atomics.store(c32, 14, 1); sys.exit_group(code); return; }   // node is done (word 14: the machine ends its worker)
+      if (st === 3 || st === 4) { const code = Atomics.load(c32, 3) & 0xff; Atomics.store(c32, 14, 1); if (pn) return; sys.exit_group(code); return; }   // a node thread: only this Linux thread ends   // node is done (word 14: the machine ends its worker)
       Atomics.add(c32, 12, 1);
       if (Atomics.wait(c32, 0, st, 100) === 'timed-out') K(NR.getppid, 0, 0, 0, 0, 0, 0);   // a call now and then: Linux delivers a signal (kill, ^C) on its way back
     }
   }
   function nodeCall(full, a, nm, bb) {
     const wali = full.slice(5), name = wali.startsWith('SYS_') ? wali.slice(4) : wali, f = waliBag[wali];
-    if (!f || name === '__wasm_thread_spawn') return ENOSYS;   // worker_threads: not here
+    if (name === '__wasm_thread_spawn') return BigInt(nodeSpawn ? nodeSpawn(a[0], a[1]) : ENOSYS);   // worker_threads (serveNode)
+    if (!f) return ENOSYS;
     const nu8 = new Uint8Array(nm.buffer), ndv = new DataView(nm.buffer), args = a.map((v, k) => (NODE_I64[name] === k ? v : Number(BigInt.asIntN(32, v)))), orig = args.slice(), outs = [];
     let top = 0; const room = (n) => { const p = bb + top; top = (top + n + 8) & ~7; if (top > NODE_BUF) throw new RangeError('node: call too big'); return p; };
     const cin = (p) => { let e = p; while (nu8[e]) e++; const q = room(e - p + 1); view(); u8.set(nu8.subarray(p, e + 1), q); return q; };
