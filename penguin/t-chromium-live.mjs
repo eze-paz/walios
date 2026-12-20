@@ -3,7 +3,7 @@
 // page: click (a click on Chromium's launcher in the panel; it opens the simple page), simple, heavy (started as the launcher does, with that
 // page), blank (about:blank). Times are from the page's clock: the click (or the command), to the first screen that shows the page:
 // for simple and heavy their band (rgb(222, 0, 111), drawn when the page's script has finished), for about:blank a white page area.
-// shot.png: the page's screen when the page is shown (PULL=shot.png brings it back). LOG=1 prints Chromium's log at the end.
+// BLINKENV='NAME=value ...': Blink settings for this start (e.g. BLINK_WASMJIT_HOT=500). shot.png: the page's screen when the page is shown (PULL=shot.png brings it back). LOG=1 prints Chromium's log at the end.
 import './queue.mjs';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawn, spawnSync } from 'node:child_process'; import { createRequire } from 'node:module';
 const [which = 'simple', shot] = process.argv.slice(2), B = process.env.BROWSER || 'chromium', TMO = +(process.env.TMO || 110) * 1000, t00 = Date.now();
@@ -38,7 +38,7 @@ try {
   let t0;
   if (which === 'click') { const [x, y] = (process.env.AT || '').split(',').map(Number); if (!(x >= 0)) throw new Error('AT=x,y: where the launcher is');
     t0 = await now(); await pg.mouse.click(x, y); }
-  else { t0 = await now(); pg.evaluate((u) => window.__sh('chromium ' + u + ' </dev/null >/dev/null 2>&1 &'), page).catch(() => {}); }
+  else { t0 = await now(); pg.evaluate((u) => window.__sh(u + ' </dev/null >/dev/null 2>&1 &'), (process.env.BLINKENV ? 'env ' + process.env.BLINKENV + ' ' : '') + 'chromium ' + page).catch(() => {}); }
   const got = await until(shown, kind, Math.max(1000, TMO - 8000 - (Date.now() - t00)));
   const t1 = await now(); res.push((got ? 'first page ' : 'no page by ') + ((t1 - t0) / 1000).toFixed(1) + ' s after the ' + (which === 'click' ? 'click' : 'command')); ok = got;
 } catch (e) { ok = false; res.push('ERROR ' + (e.message || e).split('\n')[0]); }
@@ -47,5 +47,5 @@ const log = await pg.evaluate(() => (window.__log ? window.__log() : '')).catch(
 console.log('[chromium-live] ' + B + ' ' + which + ': ' + res.join('; '));
 for (const l of log.split('\n').filter((l) => /^@x .*(chromium|desktop started)/.test(l))) console.log('  ' + l.trim());
 for (const l of said) console.log('  ' + l);
-if (process.env.LOG) { const t = await Promise.race([pg.evaluate(() => window.__sh('tail -c 3000 /tmp/chromium.log; free -m')), new Promise((r) => setTimeout(() => r('(no answer)'), 8000))]).catch((e) => String(e)); console.log(t); }
+if (process.env.LOG) { const t = await Promise.race([pg.evaluate(() => window.__sh('ps -o pid,stat,time,args | tail -25; grep -av \"^[0-9a-f]\\{12\\}-\" /tmp/chromium.log | grep -av \"dbus\" | cut -c1-200 | tail -40; free -m')), new Promise((r) => setTimeout(() => r('(no answer)'), 8000))]).catch((e) => String(e)); console.log(t); }
 await ctx.close().catch(() => {}); stop(); process.exit(ok ? 0 : 1);

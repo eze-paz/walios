@@ -58,11 +58,11 @@ const FAST = process.env.FAST !== '0'; if (FAST) { if (!/xfconfd[^\n]*\nsleep 2\
   if (process.env.NOFB) script = script.replace(' -fbdir /tmp', '');
   script = script.replace(/(xfconfd[^\n]*\n)sleep 2\n/, '$1').replace('startxfce4-walios', 'startxfce4-penguin'); }
 const fastFiles = FAST ? [{ path: 'usr/bin/startxfce4-penguin', data: process.env.EXP ? fs.readFileSync('launch-session.sh', 'utf8').split('\n').filter((l) => !/^(xfsettingsd|xfwm4|thunar|xfce4-panel|xfdesktop|until_owned org.xfce.FileManager)/.test(l) || new RegExp(process.env.EXP).test(l)).join('\n').replace('until_owned org.xfce.FileManager', 'say "start"') : fs.readFileSync('launch-session.sh'), mode: 0o755 }] : [];
-// the menu entry (chromium.desktop), the launcher, the pages, and the panel: walios's default with Chromium's launcher where NetSurf's was
-// (launch-session.sh, which writes the panel's file when there is none, leaves NetSurf's out: plugin 15)
+// the menu entry (chromium.desktop), the launcher, the pages, and the panel: walios's default with Chromium's launcher in the top panel, next to
+// the applications menu (the bottom panel hides itself), and NetSurf's left out as launch-session.sh does (plugin 15)
 let chromiumFiles = [];
 if (CHROMIUM) { const { untarAll } = await import('./rootfs.mjs'), pan = untarAll(F.find((f) => /xfce4-panel\.pkg/.test(f)).split('=')[0]).find((e) => e.path === 'etc/xdg/xfce4/panel/default.xml');
-  const xml = pan.data.toString().replace('<value type="int" value="15"/>', '<value type="int" value="19"/>')
+  const xml = pan.data.toString().replace('<value type="int" value="15"/>\n', '').replace(/(<property name="plugin-ids" type="array">\s*<value type="int" value="1"\/>\n)/, '$1        <value type="int" value="19"/>\n')
     .replace('<property name="plugin-16"', '<property name="plugin-19" type="string" value="launcher">\n      <property name="items" type="array">\n        <value type="string" value="chromium.desktop"/>\n      </property>\n    </property>\n    <property name="plugin-16"');
   if (!/plugin-19/.test(xml) || !/value="19"/.test(xml)) throw new Error('xfce4-panel default.xml changed: CHROMIUM cannot add its launcher');
   chromiumFiles = [{ path: 'usr/bin/chromium', data: fs.readFileSync('browser/chromium.sh'), mode: 0o755 }, { path: 'usr/share/applications/chromium.desktop', data: fs.readFileSync('browser/chromium.desktop') },
@@ -117,7 +117,7 @@ if (pkg) pkg.run({ manifest: MANIFEST }).then(() => pkg.writeFiles({ '/run/pkg-r
 const CROOT = ${JSON.stringify(CHROMIUM ? '/x86/chromium.tar.gz?v=' + CROOTV : '')};
 let xReady; const xUp = new Promise((r) => { xReady = r; });   // the desktop's own programs come first
 if (pkg && CROOT) window.__chromium = xUp.then(() => { const t = performance.now(); return pkg.loadTar(CROOT, '/opt/x86_64')
-  .then(() => pkg.writeFiles({ '/run/chromium-ready': '1' })).then(() => { window.__chromiumMs = performance.now() - t; console.log('Chromium\'s files ready in ' + (window.__chromiumMs / 1000).toFixed(1) + ' s (' + sec() + ')'); }, (e) => console.log('Chromium\'s files: ' + (e.message || e))); });
+  .then(() => pkg.writeFiles({ '/run/chromium-ready': '1' })).then(() => { window.__chromiumMs = performance.now() - t; console.log("Chromium's files ready in " + (window.__chromiumMs / 1000).toFixed(1) + ' s (' + sec() + ')'); }, (e) => console.log("Chromium's files: " + (e.message || e))); });
 m.closed.then(() => say('Linux stopped (' + sec() + ')'), (e) => say('Linux stopped: ' + e.message));
 // wait for X (a connection that opens), then attach as walios's page does: tcp-open for the X connection, fbuf-open for the screen
 window.__xstage = 'probing'; let probes = 0;
