@@ -9,6 +9,10 @@
 // Opening a file for writing takes Chromium 25 ms on disk, so a new small file (up to 256 KB) goes into memory and, at once, into one data log,
 // .penguin/data; its own OPFS file is written in the background. fsync and sync make journal and log durable. Journal lines may be up to 50 ms
 // old when the tab dies.
+// Small writes (a line at a time, as awk and shells write) are gathered in memory and reach OPFS with the journal, at most 50 ms later, or
+// before anything else uses that file (read, truncate, fsync, close, move): each call of OPFS's write() costs Chromium 0.08 ms, Firefox 0.03 ms,
+// so one per write() made /tmp four times slower than the disk image, which keeps its files in memory. A write that fails then is the file's
+// error, given to its next write or fsync, as Linux does with written-back pages.
 //
 // Safari's OPFS takes 'a' and 'A' for one file, and lists accented letters in another form. There the first such name in a folder is stored as it is,
 // and another one that would meet it gets a stored name of its own (README~1k3f9a.md), kept in the journal.
@@ -81,6 +85,7 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
 
   // ---- journal ----
   const te = new TextEncoder(), dirty = new Set(), intents = new Map(); let gen = 0, log = null, spare = null, logPos = 0, buf = [], timer = null, live = 0, nextIntent = 1;
+  const gathered = new Set(); let pend = new Uint8Array(1 << 16), pendN = 0;   // open files with small writes not in OPFS yet (f.wb); data log bytes not written yet (they end at dataPos)
   const irec = (f) => { const r = ['i', f.ino, f.mode, f.uid, f.gid, f.at, f.mt, f.ct, f.size, f.wall];
     if (f.target !== null || f.rdev || f.x?.size) r.push({ t: f.target ?? undefined, r: f.rdev || undefined, x: f.x?.size ? [...f.x].map(([k, v]) => [k, b64(v)]) : undefined }); return r; };
   const later = () => { timer ??= setTimeout(() => { try { commit(); } catch (e) { stats.errors++; console.error('[opfs] journal: ' + e.message); } }, 50); };
@@ -88,7 +93,7 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   const persist = (f) => { if (f.j) return; f.j = true; dirty.add(f); for (const [d, n] of [[f.par, f.name], ...(f.more || [])]) { persist(d); buf.push(['e', d.ino, n, f.ino, 1]); } };   // only what Linux changed is in the journal
   const touch = (f) => { if (f.gone) return; persist(f); dirty.add(f); later(); };
   function commit() {
-    if (timer) { clearTimeout(timer); timer = null; } if (!buf.length && !dirty.size) return;
+    if (timer) { clearTimeout(timer); timer = null; } for (const f of gathered) wbFlush(f); logFlush(); if (!buf.length && !dirty.size) return;
     const w = Date.now(); let s = ''; for (const f of dirty) if (!f.gone) { f.wall = w; s += JSON.stringify(irec(f)) + '\n'; }
     for (const r of buf) s += JSON.stringify(r) + '\n';
     const b = te.encode(s); if (log.write(b, { at: logPos }) !== b.length) throw fsError('ENOSPC'); dirty.clear(); buf = []; logPos += b.length; stats.journalBytes = logPos;
@@ -189,7 +194,7 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   // A moved folder: the handles of everything in it are wrong, also of what left it while it was moving (so: collected before and after).
   const within = (f, s = new Set()) => { s.add(f); if (f.ents) for (const g of [...[...f.ents.values()].filter((e) => e.f.par === f).map((e) => e.f), ...(f.ghosts?.values() || [])]) within(g, s); return s; };
   const forget = (...sets) => { for (const s of sets) for (const f of s) f.h = null; };
-  const close = (f) => { if (f.sah) { f.sah.close(); f.sah = null; f.closed = Date.now(); if (f.own && !f.gone) { f.wall = f.closed; add(['l', f.ino, f.wall]); note(f.par, f.name); } } opened.delete(f); };
+  const close = (f) => { if (f.sah) { wbFlush(f); f.wb = null; f.sah.close(); f.sah = null; f.closed = Date.now(); if (f.own && !f.gone) { f.wall = f.closed; add(['l', f.ino, f.wall]); note(f.par, f.name); } } opened.delete(f); };
   const shut = async (f) => { if (f.opening) await f.opening.catch(() => {}); close(f); };
   /** Before a folder moves: deleted files that are still open leave it (their place is in the journal as a path), and all that is in it is returned. */
   const clear = (f) => { const w = within(f); for (const d of w) for (const n of [...(d.ghosts?.keys() || [])]) ghostAway(d, n); return w; };
@@ -227,7 +232,14 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
   const inMem = (f, end) => !f.gone && end <= SMALL && (f.mem || (f.known && f.size === 0 && !f.sah && !f.opening));
   const memStart = (f) => { if (!f.mem) { f.mem = new Uint8Array(0); unsaved.add(f); saveLater(100); } };
   function memWrite(f, off, segs, len) { memStart(f); const old = f.size; memSize(f, Math.max(old, off + len)); let o = off; for (const p of segs) { f.mem.set(p, o); o += p.length; }
-    if (data.write(f.mem.subarray(off, off + len), { at: dataPos }) !== len) { memSize(f, old); throw fsError('ENOSPC'); } buf.push(['w', f.ino, off, len, dataPos]); dataPos += len; memBytes += len; later(); return len; }
+    if (pendN + len > 1 << 20) try { logFlush(); } catch (e) { memSize(f, old); throw e; }
+    if (pendN + len > pend.length) { const b = new Uint8Array(Math.max(pendN + len, pend.length * 2)); b.set(pend.subarray(0, pendN)); pend = b; }
+    pend.set(f.mem.subarray(off, off + len), pendN); pendN += len; buf.push(['w', f.ino, off, len, dataPos]); dataPos += len; memBytes += len; later(); return len; }
+  /** The data log's gathered bytes into OPFS (before the journal lines that point at them). */
+  function logFlush() { if (!pendN) return; if (data.write(pend.subarray(0, pendN), { at: dataPos - pendN }) !== pendN) throw fsError('ENOSPC'); pendN = 0; if (pend.length > 1 << 20) pend = new Uint8Array(1 << 16); }
+  /** An open file's gathered small writes into OPFS. */
+  function wbFlush(f) { const w = f.wb; gathered.delete(f); if (!w || !w.n) return; const n = w.n; w.n = 0; if (!f.sah) { f.err = fsError('EIO'); return; }
+    try { if (move(f.sah, w.b.subarray(0, n), w.at, true) !== n) f.err = fsError('ENOSPC'); } catch (e) { f.err = e; } }
   function memDone(f) { f.mem = null; unsaved.delete(f); if (!unsaved.size && dataPos) { commit(); dataPos = 0; memBytes = 0; } else if (memBytes > 0) memBytes = Math.max(0, memBytes - f.size); for (const w of waiters.splice(0)) w(); }
   function saveLater(ms) { saver ??= setTimeout(() => { saver = null; for (const f of unsaved) { if (saving >= 4) break; if (f.saving) continue; f.saving = true; saving++; using(f, () => 0).catch((e) => { if (!f.gone) oops(f)(e); }).finally(() => { f.saving = false; saving--; if (unsaved.size) saveLater(f.mem ? 1000 : 0); }); } }, ms); }
 
@@ -243,7 +255,8 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
     }
   }
   /** Runs fn(handle) at once when the file is open, else as soon as it is; nothing can close it in between. */
-  const using = (f, fn) => { f.used = performance.now(); f.F = null; /* a snapshot taken before a write through the handle is out of date */ if (!f.sah || f.busy) return open(f).then(() => using(f, fn));
+  const using = (f, fn, gather) => { f.used = performance.now(); f.F = null; /* a snapshot taken before a write through the handle is out of date */ if (!f.sah || f.busy) return open(f).then(() => using(f, fn, gather));
+    if (!gather) wbFlush(f);   // whatever uses the file sees its gathered writes
     if (f.mem) { const s = f.sah, b = f.mem.subarray(0, f.size); s.truncate(0); if (s.write(b, { at: 0 }) !== b.length) throw fsError('ENOSPC'); f.own = f.unsynced = true; f.wall = Date.now(); buf.push(['v', f.ino, f.wall]); later(); memDone(f); } return fn(f.sah); };
   /** A small file that is not open: the browser's snapshot, several times cheaper than opening it. */
   async function snapshot(f, off, segs) { for (let i = 0; ; i++) { while (wall || f.busy) await (wall || f.busy); if (f.mem || f.sah) return read(f, off, segs);
@@ -338,13 +351,18 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
         if (c.size !== undefined) f.mt = t; if (c.atime) f.at = c.atime === 'now' ? t : c.atime; if (c.mtime) f.mt = c.mtime === 'now' ? t : c.mtime; f.ct = c.ctime || t; touch(f); };
       if (c.size === undefined) return go(); if (f.ents) throw fsError('EISDIR'); if (inMem(f, c.size) || (c.size === 0 && !f.sah && !f.opening && !f.gone)) { if (!f.mem) f.size = 0; memStart(f); f.known = true; memSize(f, c.size); buf.push(['t', f.ino, c.size]); return go(); } return using(f, (s) => { f.unsynced = true; s.truncate(c.size); f.size = c.size; f.own = true; go(); }); },
     read: ({ f }, off, segs) => read(f, off, segs),
-    write: ({ f }, off, segs, kill) => { const len = segs.reduce((n, p) => n + p.length, 0); if (inMem(f, off + len)) { memWrite(f, off, segs, len); f.mt = f.ct = now(); if (kill) strip(f); touch(f); return memBytes > 64 << 20 ? new Promise((r) => waiters.push(() => r(len))) : len; } return using(f, (s) => { f.unsynced = true; let n = 0; for (const p of segs) { let k; try { k = move(s, p, off + n, true); } catch (e) { if (n) break; throw e; } n += k; if (k < p.length) { if (!n) throw fsError('ENOSPC'); break; } } f.size = Math.max(f.size, off + n); f.own = true; f.mt = f.ct = now(); if (kill) strip(f); touch(f); return n; }); },
+    write: ({ f }, off, segs, kill) => { const len = segs.reduce((n, p) => n + p.length, 0); if (inMem(f, off + len)) { memWrite(f, off, segs, len); f.mt = f.ct = now(); if (kill) strip(f); touch(f); return memBytes > 64 << 20 ? new Promise((r) => waiters.push(() => r(len))) : len; }
+      const small = len <= 16384, failed = () => { if (f.err) { const e = f.err; f.err = null; throw e; } };
+      return using(f, (s) => { failed(); f.unsynced = true; let n = 0;
+        if (small) { let w = f.wb; if (w?.n && (w.at + w.n !== off || w.n + len > w.b.length)) { wbFlush(f); failed(); } if (!w) w = f.wb = { b: new Uint8Array(65536), at: 0, n: 0 };   // gathered (see the top)
+          if (!w.n) w.at = off; for (const p of segs) { w.b.set(p, w.n); w.n += p.length; } n = len; gathered.add(f); later(); }
+        else for (const p of segs) { let k; try { k = move(s, p, off + n, true); } catch (e) { if (n) break; throw e; } n += k; if (k < p.length) { if (!n) throw fsError('ENOSPC'); break; } } f.size = Math.max(f.size, off + n); f.own = true; f.mt = f.ct = now(); if (kill) strip(f); touch(f); return n; }, small); },
     fallocate: ({ f }, mode, off, len) => { if (mode & ~3) throw fsError('EOPNOTSUPP'); return using(f, (s) => { const end = off + len; if (mode & 2) { const z = new Uint8Array(1 << 20); for (let p = off; p < Math.min(end, f.size);) p += s.write(z.subarray(0, Math.min(z.length, Math.min(end, f.size) - p)), { at: p }); } else if (!(mode & 1) && end > f.size) { s.truncate(end); f.size = end; } f.own = true; f.mt = f.ct = now(); touch(f); }); },
-    fsync: async ({ f }) => { if (f.unsynced && !f.mem) { while (f.busy || wall) await (f.busy || wall); await using(f, (s) => s.flush()); f.unsynced = false; } data.flush(); commit(); log.flush(); if (f.err) { const e = f.err; f.err = null; throw e; } },
-    syncfs: async () => { for (const f of opened) if (f.sah && f.unsynced) { f.sah.flush(); f.unsynced = false; } data.flush(); commit(); log.flush(); },
+    fsync: async ({ f }) => { if (f.unsynced && !f.mem) { while (f.busy || wall) await (f.busy || wall); await using(f, (s) => s.flush()); f.unsynced = false; } logFlush(); data.flush(); commit(); log.flush(); if (f.err) { const e = f.err; f.err = null; throw e; } },
+    syncfs: async () => { for (const f of opened) if (f.sah && f.unsynced) { wbFlush(f); f.sah.flush(); f.unsynced = false; } logFlush(); data.flush(); commit(); log.flush(); },
     getxattr: ({ f }, n) => f.x?.get(n) || null, listxattr: ({ f }) => [...(f.x?.keys() || [])],
     setxattr: ({ f }, n, v, flags) => { if (flags & 1 && f.x?.has(n)) throw fsError('EEXIST'); if (flags & 2 && !f.x?.has(n)) throw fsError('ENODATA'); (f.x ??= new Map()).set(n, v); f.ct = now(); touch(f); },
     removexattr: ({ f }, n) => { if (!f.x?.delete(n)) throw fsError('ENODATA'); f.ct = now(); touch(f); },
     statfs: () => after(est.t && performance.now() - est.t < 5000 ? null : navigator.storage.estimate().then((e) => { est = { t: performance.now(), total: e.quota, free: Math.max(0, e.quota - e.usage) }; }), () => ({ ...est, files: inodes.size })),
-    destroy: async () => { for (const f of [...opened]) { f.sah?.flush(); close(f); } data.flush(); commit(); log.flush(); } };
+    destroy: async () => { for (const f of [...opened]) { if (f.sah) { wbFlush(f); f.sah.flush(); } close(f); } logFlush(); data.flush(); commit(); log.flush(); } };
 }

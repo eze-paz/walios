@@ -1,7 +1,7 @@
 // node -r ./pw-159.cjs t-shrun.mjs '<shell>' ['<shell>' ...] (pg-two-bugs): shell commands through the same host as t-tmpmem.mjs
 // (walios-backend.js, PenguinTab.patch(), a 'tool' run each, so cc, strip and the packages are there), one after the other in one tab,
 // REPEAT=n times over (default 1). Prints each run's exit code, time and output. A run that exits with a code other than 0 counts as a
-// failure; STOP=1 ends at the first. BROWSER=chromium|firefox|webkit. ENGINE=walios: walios's own kernel instead of Penguin.
+// failure; STOP=1 ends at the first. KIND=terminal: a terminal's run (its /root is the disk image, as in a host's terminal), not a tool's. BROWSER=chromium|firefox|webkit. ENGINE=walios: walios's own kernel instead of Penguin.
 // Files the runs need: put them in bin/ (served as /pbin/<name>, used before Dropbox for the package index's files of that name).
 import './queue.mjs';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { createRequire } from 'node:module'; import { WALIOS } from './walios-dir.mjs';
@@ -25,7 +25,7 @@ const pkgs = WB.pkgIndex(BASE);
 const w = new Worker(BASE + 'wali-worker.js?v=' + (WB.WORKER_V || 'x')); w.postMessage(CFG);
 { const sab = new SharedArrayBuffer(32 + (1 << 20)); OW.postMessage({ t: 'sab', sab, scope: 'conv0' }); w.postMessage({ t: 'opfs-sab', sab, scope: 'conv0' }); }
 async function run(script) {
-  const runMsg = await WB.runMessage({ kind: 'tool', base: BASE, busybox: WB.BUSYBOX, pkgs, manifest: {}, blobs: {}, argv: ['busybox', 'sh', '-c', script], pty: false, cols: 120, rows: 40 });
+  const runMsg = await WB.runMessage({ kind: ${JSON.stringify(process.env.KIND || 'tool')}, base: BASE, busybox: WB.BUSYBOX, pkgs, manifest: {}, blobs: {}, argv: ['busybox', 'sh', '-c', script], pty: false, cols: 120, rows: 40 });
   return new Promise((resolve) => { const t0 = now(); let out = '', err = '';
     w.onmessage = (ev) => { const m = ev.data;
       if (m.t === 'out') { if (m.fd === 1) out += m.s; else err += m.s; }
@@ -35,6 +35,8 @@ async function run(script) {
     w.postMessage(runMsg); });
 }
 (async () => { let oks = 0, fails = 0;
+  // a terminal's /root is the disk image once walios moved its files there (walios-backend.js rootImage)
+  if (${JSON.stringify(process.env.KIND || '')} === 'terminal') await (await (await navigator.storage.getDirectory()).getDirectoryHandle('.walios-image', { create: true })).getFileHandle('migrated.json', { create: true });
   for (let k = 1; k <= REPEAT; k++) for (let i = 0; i < CMDS.length; i++) {
     const r = await run(CMDS[i]); if (r.code === 0) oks++; else fails++;
     log((r.code === 0 ? 'ok   ' : 'FAIL ') + '#' + k + '.' + (i + 1) + ' code ' + r.code + ' ' + r.ms + ' ms' + (r.out.trim() ? '\n  out: ' + r.out.trim().slice(-600).replace(/\n/g, '\n       ') : '') + (r.err.trim() && (r.code !== 0 || ${!!process.env.ERR}) ? '\n  err: ' + r.err.trim().slice(-1500).replace(/\n/g, '\n       ') : ''));
