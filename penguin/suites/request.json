@@ -1,7 +1,9 @@
 {
-  "note": "full run 3: all fixes so far, Penguin on kernel penguin-kernel-15 (fuse-bounce.patch)",
+  "note": "run 4: node's test/parallel on both engines (Penguin with pg-fix's node); farm only re-checks perl-encode-hanextra (toBlock table) and xmltoman",
   "engines": ["walios", "penguin"],
-  "shards": 12,
-  "pjd": ["ram", "opfs", "fuse"],
+  "shards": 1,
+  "only": "perl-encode-hanextra,xmltoman",
+  "pjd": [],
+  "node": 40,
   "kernelUrl": "https://github.com/eze-paz/walios/releases/download/penguin-kernel-15/penguin-kernel-penguin.tar.gz"
 }
