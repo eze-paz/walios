@@ -25,4 +25,10 @@ for (const f of fs.readdirSync('.')) if (/\.(m?js)$/.test(f) && !/^t-/.test(f)) 
 for (const f of fs.readdirSync('kernel')) if (/\.js$/.test(f)) fs.copyFileSync('kernel/' + f, path.join(OUT, f));
 fs.cpSync('kernel/dist', path.join(OUT, 'dist'), { recursive: true }); fs.cpSync('host', path.join(OUT, 'host'), { recursive: true });
 for (const f of ['opfs-worker.js', 'wisp-worker.js']) fs.copyFileSync('../kernel/' + f, path.join(OUT, f));
+// a page module named .mjs: walios's test servers (and many others) know only .js as JavaScript, and a module worker refuses any other
+// type, so the copy is X.js and the imports name it so (pkg-worker.js imports to-passive.mjs)
+for (const f of fs.readdirSync(OUT)) if (/\.m?js$/.test(f)) { const p = path.join(OUT, f), s = fs.readFileSync(p, 'utf8');
+  const t = s.replace(/(['"]\.\/[\w.-]+)\.mjs(['"])/g, (m, a, b) => fs.existsSync(path.join(OUT, a.slice(3) + '.mjs')) ? a + '.js' + b : m);
+  if (t !== s) fs.writeFileSync(p, t); }
+for (const f of fs.readdirSync(OUT)) if (/\.mjs$/.test(f) && !fs.existsSync(path.join(OUT, f.replace(/\.mjs$/, '.js')))) fs.copyFileSync(path.join(OUT, f), path.join(OUT, f.replace(/\.mjs$/, '.js')));
 console.log('Penguin kernel folder: ' + OUT + ' (' + fs.readdirSync(OUT).length + ' entries, kernel ' + fs.readdirSync('vendor/low/static')[0] + ')');
