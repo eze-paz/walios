@@ -199,6 +199,22 @@ WebKit is still 1,599,750,144 B above static. `footprint` of its web content pro
 against 649 MB. Not split further: JavaScriptCore has no per-worker trace like V8's. A likely part: JavaScriptCore does not share two
 compiles of the same bytes as V8 does, and the libraries are compiled 175 times for 70 (owner's item 1, compiling once per tab).
 
+**Compiling once per tab: tried, works, does not help WebKit, not kept** (scratch `tried/compile-once/`: ld-preload.js and the diff). The page
+found the shared libraries in the initramfs (newc cpio, wasm files whose first section is dylink.0), and a worker of its own converted
+and compiled them while the kernel booted: 198 of 198 in 248 to 285 ms. The fleet handed them to every worker (fast.js `lib`, and the
+setup message for later workers). A worker that missed by path and statx read the file and looked it up by content (size and two 32-bit
+hashes) before compiling. Counted on the page: 0 compiles in workers, in WebKit and in Chromium, against 175 before. Whole-browser footprint, shared:
+
+| | before (58f8f49) | compiled once |
+|---|---|---|
+| WebKit | 5,532,320,768 B (4 of 4 programs) | 5,827,249,152 / 5,716,362,240 / 5,896,684,544 B (3 of 4: xfwm4 overflowed each time) |
+| Chromium | 3,508,535,296 B | 3,490,709,504 / 3,528,458,240 / 3,523,215,360 B |
+
+So repeated compiles are not WebKit's extra 1.6 GB. Compiling every library of the initramfs also compiles the 128 that no desktop program
+loads. Left to try for WebKit, each tried only in Chromium so far: fewer instances per thread (owner's item 2, scratch `ld-link.lazy.js`) and fewer
+exported functions (scratch `ld-slim.js`). JavaScriptCore makes a function object per export per instance, and about 50 workers
+instantiate 59 to 67 libraries each.
+
 Checks on the fix (BLOCKS=4095): `sh full.sh` gave fork 18, mods 15, stop 13, start 16 ok and 0 FAIL in Chromium, Firefox and WebKit;
 `t-shlibs.sh <b> fpcast` gave 15/15 ok (both starts) in Node, Chromium, Firefox and WebKit.
 
@@ -276,12 +292,12 @@ node, Chromium, Firefox and WebKit.
 
 ## Not done / open
 
-- WebKit: the shared desktop's xfwm4 overflows the stack in 7 of 9 runs (above). Next: bind the program's imports straight to
+- WebKit: the shared desktop's xfwm4 overflows the stack in 7 of 9 runs (above), and in 3 of 4 runs of this round (not worked on). Next: bind the program's imports straight to
   library functions instead of trampolines (instantiate libraries first, the program's libc through late binding), and count
   frames per call level on WebKit.
-- Memory: pool fixed to within about 34 MB of static (Chromium); the browser as a whole still uses about 1.76 GB (Chromium) to 2.4 GB (WebKit) more, outside the pool (above).
-  Exports slimming, lazy instantiation in threads, forced GC and lazy compilation were tried and do not lower it (above); not kept.
-  Libraries compiled more than once per tab (175 compiles for 70): not fixed (V8 shares most of the cost).
+- Memory: fixed in Chromium (shared 3,508,535,296 B, static 3,492,806,656 B) and Firefox (shared 3,091,202,048 B, static 3,946,840,064 B) by
+  sharing the library info (58f8f49). WebKit is still 1,599,750,144 B above static, all in "WebKit Malloc". Compiling once per tab removes the
+  175 worker compiles but not that memory (above); not kept. Next for WebKit: fewer instances per thread, fewer exported functions.
 - libc, libc++, libffi, OpenSSL stay static in every program (about 2.8 MB each): their archives are not PIC.
 - libncurses++ libraries fail to link (`__wasm_lpad_context` TLS relocation); no desktop program needs them.
 - Asyncified programs (vte3, xfce4-terminal, shells) are left static.
