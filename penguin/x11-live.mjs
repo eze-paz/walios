@@ -11,9 +11,15 @@ const { WALIOS } = await import('./walios-dir.mjs'), WAL = path.resolve(WALIOS);
 const SKIP = /^(atril|ristretto|xfce4-taskmanager|netsurf|mousepad)$/, idx = JSON.parse(fs.readFileSync(WAL + '/package-index.json', 'utf8'));
 const tars = idx.desktop.tars.filter((x) => !SKIP.test(x.name)).map((x) => x.file), demo = Object.keys(idx.files).filter((k) => k.endsWith('desktop-demo.tar.gz'));
 const F = [...tars, ...demo].map((f) => 'bin/' + f.split('/').pop() + '=.').concat(Object.values(idx.desktop.programs).map((f) => { const b = 'bin/' + f.split('/').pop(); let n = b.split('/').pop().replace(/\.wasm$/, ''); if (n === 'xorg-server') n = 'Xvfb'; return b + '=usr/bin/' + n; }));
+// CHROMIUM=1: Alpine's x86-64 Chromium in XFCE's menu and panel, run by walios's x86-64 emulator Blink (browser/, notes/chromium-xfce.md;
+// `node browser/fetch.mjs` once fetches both from walios's Dropbox). Blink is one more program, fetched on its first run; Chromium's root is loaded by the
+// page once the desktop is up, as read-only files of the packages device at /opt/x86_64 (pkg-lazy.js: out of Linux's RAM), and /usr/bin/chromium waits for it.
+const CHROMIUM = process.env.CHROMIUM === '1', CROOT = 'bin/x86/chromium.tar.gz';
+if (CHROMIUM) { F.push('bin/browser/blink.wasm=usr/bin/blink', CROOT + '=opt/x86_64'); }
 const miss = F.map((s) => s.slice(0, s.lastIndexOf('='))).filter((f) => !fs.existsSync(f)); if (miss.length) { console.log('missing (run sh t-x11-desktop.sh chromium once): ' + miss.join(' ')); process.exit(1); }
 // LAZY (default; LAZY=0 for the old way): the image holds only stubs (#!wali-manifest) for the programs; each is fetched and converted in the
 // browser the first time it runs (pkg-host.js, walios's way), and kept in Cache Storage after that. Everything else (data, icons, themes) is in the image.
+if (CHROMIUM) F.pop();   // the root was only checked for here; the page loads it
 const LAZY = process.env.LAZY !== '0', manifest = {}, progs = new Map();
 // LEAN (default; LEAN=0 for the old way): every program is fetched on first run wherever it lies (the panel's plugin wrapper and helpers in
 // usr/lib are 50 MB), and what nothing here reads stays out: translations (no LANG is set), manuals, headers, static and build files
@@ -52,10 +58,21 @@ const FAST = process.env.FAST !== '0'; if (FAST) { if (!/xfconfd[^\n]*\nsleep 2\
   if (process.env.NOFB) script = script.replace(' -fbdir /tmp', '');
   script = script.replace(/(xfconfd[^\n]*\n)sleep 2\n/, '$1').replace('startxfce4-walios', 'startxfce4-penguin'); }
 const fastFiles = FAST ? [{ path: 'usr/bin/startxfce4-penguin', data: process.env.EXP ? fs.readFileSync('launch-session.sh', 'utf8').split('\n').filter((l) => !/^(xfsettingsd|xfwm4|thunar|xfce4-panel|xfdesktop|until_owned org.xfce.FileManager)/.test(l) || new RegExp(process.env.EXP).test(l)).join('\n').replace('until_owned org.xfce.FileManager', 'say "start"') : fs.readFileSync('launch-session.sh'), mode: 0o755 }] : [];
+// the menu entry (chromium.desktop), the launcher, the pages, and the panel: walios's default with Chromium's launcher where NetSurf's was
+// (launch-session.sh, which writes the panel's file when there is none, leaves NetSurf's out: plugin 15)
+let chromiumFiles = [];
+if (CHROMIUM) { const { untarAll } = await import('./rootfs.mjs'), pan = untarAll(F.find((f) => /xfce4-panel\.pkg/.test(f)).split('=')[0]).find((e) => e.path === 'etc/xdg/xfce4/panel/default.xml');
+  const xml = pan.data.toString().replace('<value type="int" value="15"/>', '<value type="int" value="19"/>')
+    .replace('<property name="plugin-16"', '<property name="plugin-19" type="string" value="launcher">\n      <property name="items" type="array">\n        <value type="string" value="chromium.desktop"/>\n      </property>\n    </property>\n    <property name="plugin-16"');
+  if (!/plugin-19/.test(xml) || !/value="19"/.test(xml)) throw new Error('xfce4-panel default.xml changed: CHROMIUM cannot add its launcher');
+  chromiumFiles = [{ path: 'usr/bin/chromium', data: fs.readFileSync('browser/chromium.sh'), mode: 0o755 }, { path: 'usr/share/applications/chromium.desktop', data: fs.readFileSync('browser/chromium.desktop') },
+    ...['simple', 'heavy'].map((n) => ({ path: 'usr/share/walios/chromium/' + n + '.html', data: fs.readFileSync('browser/pages/' + n + '.html') })),
+    { path: 'root/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml', data: xml }]; }
+let crootBytes = null; const CROOTV = CHROMIUM ? require('node:crypto').createHash('sha256').update(fs.readFileSync(CROOT)).digest('hex').slice(0, 8) : '';
 const { rootfs } = await import('./rootfs.mjs'); console.log('building the initramfs...');
 // with LAZY the packages device comes first (/.walios, its helper); the desktop starts once the page has given it the program list
 const pkgLines = LAZY ? (await import('./pkg-host.js')).initLines + 'mkdir -p /run; while [ ! -e /run/pkg-ready ]; do sleep 0.1; done\n' : '';
-const init = rootfs(pkgLines + 'cd /root\n' + script, [{ path: 'etc/hosts', data: '127.0.0.1\tlocalhost\n' }, ...lazyExtra, ...fastFiles]); console.log('initramfs ' + Math.round(init.length / 1e6) + ' MB');
+const init = rootfs(pkgLines + 'cd /root\n' + script, [{ path: 'etc/hosts', data: '127.0.0.1\tlocalhost\n' }, ...lazyExtra, ...fastFiles, ...chromiumFiles]); console.log('initramfs ' + Math.round(init.length / 1e6) + ' MB');
 // served by launch-serve.mjs: gzip, the image and programs immutable by version, the rest with an ETag
 const { sent, sendBytes, sendFile, typeOf, version, gz } = await import('./launch-serve.mjs'), INITV = version(init);
 if (process.env.GZ !== '0') { const t = Date.now(); gz(init, INITV); for (const [u, d] of progs) gz(d); console.log('gzip: image ' + Math.round(gz(init, INITV).length / 1e6) + ' MB, ready in ' + ((Date.now() - t) / 1000).toFixed(1) + ' s'); }
@@ -96,6 +113,11 @@ say('starting Linux...');
 (async () => { const q = PRELOAD.filter((n) => MANIFEST[n]).map((n) => MANIFEST[n]); const one = async () => { for (let u; (u = q.shift());) try { await (await kept('walios-assets-v1', u)).arrayBuffer(); } catch {} }; await Promise.all([one(), one()]); })();
 const m = await bootMachine({ pool, cpus: ${+(process.env.CPUS || 4)}, args: [...net.args, 'rdinit=/init', 'quiet', 'penguin.screen=' + SW + 'x' + SH], initcpio: init, plugins: [consoleDevice(cin, con), entropyDevice(), net.device, ...(pkg ? [pkg.device] : [])] });
 if (pkg) pkg.run({ manifest: MANIFEST }).then(() => pkg.writeFiles({ '/run/pkg-ready': '1' })).then(() => say('Linux up; programs load the first time they run (' + sec() + ')'), (e) => say('packages: ' + e.message));
+// CHROMIUM: its root, once X is up and the desktop's programs are on their way (the launcher waits for /run/chromium-ready); kept in the browser's caches after the first time
+const CROOT = ${JSON.stringify(CHROMIUM ? '/x86/chromium.tar.gz?v=' + CROOTV : '')};
+let xReady; const xUp = new Promise((r) => { xReady = r; });   // the desktop's own programs come first
+if (pkg && CROOT) window.__chromium = xUp.then(() => { const t = performance.now(); return pkg.loadTar(CROOT, '/opt/x86_64')
+  .then(() => pkg.writeFiles({ '/run/chromium-ready': '1' })).then(() => { window.__chromiumMs = performance.now() - t; console.log('Chromium\'s files ready in ' + (window.__chromiumMs / 1000).toFixed(1) + ' s (' + sec() + ')'); }, (e) => console.log('Chromium\'s files: ' + (e.message || e))); });
 m.closed.then(() => say('Linux stopped (' + sec() + ')'), (e) => say('Linux stopped: ' + e.message));
 // wait for X (a connection that opens), then attach as walios's page does: tcp-open for the X connection, fbuf-open for the screen
 window.__xstage = 'probing'; let probes = 0;
@@ -107,7 +129,7 @@ const canvas = document.getElementById('c'); canvas.width = SW; canvas.height = 
 const attach = () => { const ch = new MessageChannel(), fb = new MessageChannel(); net.tcpOpen(6000, ch.port2); fbufOpen(fb.port2, pool);
   const x = WaliosX11.attach(ch.port1, canvas, { fbufPort: fb.port1, log: (t) => console.log('[x11] ' + t) }); x.onclose = (e) => { if (x === s) say('X connection closed: ' + (e?.message || '')); }; return x; };
 let s = attach();
-window.__xstage += ', attaching'; const info = await s.ready; window.__xstage += ', ready'; say('connected to ' + info.vendor + ' ' + info.width + 'x' + info.height + (s.stats.fbuf ? ', screen read in place' : '') + ' (' + sec() + '); the desktop draws in about 10 s more. Click the screen to type into it.');
+window.__xstage += ', attaching'; const info = await s.ready; window.__xstage += ', ready'; xReady(); say('connected to ' + info.vendor + ' ' + info.width + 'x' + info.height + (s.stats.fbuf ? ', screen read in place' : '') + ' (' + sec() + '); the desktop draws in about 10 s more. Click the screen to type into it.');
 canvas.focus(); setTimeout(() => { st.style.display = 'none'; }, 30000);
 window.__x11 = s; window.__net = net; window.__pool = pool;
 window.__reattach = () => { const old = s; s = attach(); window.__x11 = s; try { old.close(); } catch {} };   // also from the console, to test it
@@ -120,6 +142,7 @@ const srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.spl
   if (p === '/') return sendBytes(q, r, pageBytes, HD, { type: 'text/html', immutable: false });
   if (p === '/init.cpio') return sendBytes(q, r, init, HD);
   if (progs.has(p)) return sendBytes(q, r, progs.get(p), HD, { type: 'application/wasm' });
+  if (CHROMIUM && p === '/x86/chromium.tar.gz') return sendBytes(q, r, crootBytes ||= fs.readFileSync(CROOT), HD, { type: 'application/gzip' });
   if (/^\/[\w.-]+\.m?js$/.test(p) && fs.existsSync('.' + p)) return sendFile(q, r, '.' + p, HD, 'text/javascript');   // pkg-host.js and the modules of its worker
   const f = p.startsWith('/host/') ? path.resolve('host' + p.slice(5)) : p.startsWith('/walios/') ? path.join(WAL, p.slice(8)) : '';
   if (!f || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
