@@ -36,7 +36,7 @@ jobs:
 
   libtests:
     needs: plan
-    if: needs.plan.outputs.farm == 'true' && !fromJSON(needs.plan.outputs.req).only
+    if: ${{ needs.plan.outputs.farm == 'true' && !fromJSON(needs.plan.outputs.req).only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -45,7 +45,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: key
-        run: echo "tc=$(sed -n 's/^  TC_KEY: *//p' .github/workflows/farm.yml | head -1)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "tc=$(sed -n 's/^  TC_KEY: *//p' .github/workflows/farm.yml | head -1)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         id: tc
         with: { path: '${{ env.TC }}', key: '${{ steps.key.outputs.tc }}' }
@@ -105,7 +106,9 @@ jobs:
           curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node build/farm/cdn/package-index.mjs --url rootfs.tar.gz)"
           curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/pylib.tar.gz "$(node build/farm/cdn/package-index.mjs --url pylib.tar.gz)"
       - name: Kernel (${{ matrix.engine }})
+        shell: bash
         run: |
+          exec > >(tee -a e2e-${{ matrix.engine }}-${{ matrix.shard }}.log) 2>&1
           if [ "${{ matrix.engine }}" = penguin ]; then
             cd penguin && npm ci --prefix tools --silent && node suites/setup.mjs ../dl/kernel
           else
@@ -121,10 +124,10 @@ jobs:
           ONLY=$(node -e "console.log(JSON.parse(process.env.REQ).only || '')")
           E2E_VERBOSE=1 node tests/farm/run.mjs --farm dl/farm --rt dl/rt --kernel dl/kernel --catalog package-index.json ${ONLY:+--only "$ONLY"} \
             --shard ${{ matrix.shard }}/$N --out e2e-${{ matrix.engine }}-${{ matrix.shard }}.json \
-            --fetch "https://github.com/${{ github.repository }}/releases/download/$(node -e "console.log(JSON.parse(process.env.REQ).tag)")" 2>&1 | tail -n 400
+            --fetch "https://github.com/${{ github.repository }}/releases/download/$(node -e "console.log(JSON.parse(process.env.REQ).tag)")" 2>&1 | tee e2e-${{ matrix.engine }}-${{ matrix.shard }}.log | tail -n 400
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'e2e-${{ matrix.engine }}-${{ matrix.shard }}', path: 'e2e-*.json', if-no-files-found: ignore, retention-days: 7 }
+        with: { name: 'e2e-${{ matrix.engine }}-${{ matrix.shard }}', path: 'e2e-*', if-no-files-found: ignore, retention-days: 7 }
 
   pjd:
     needs: plan
@@ -192,6 +195,7 @@ jobs:
             if ls res-$e/*.json >/dev/null 2>&1; then node tests/farm/merge.mjs res-$e index.json package-index.json $O/farm-$e.json > $O/farm-$e.txt; fi
           done
           cp pjd/*.json $O/ 2>/dev/null || true
+          for f in res/e2e-*.log; do [ -f "$f" ] && { grep -E '^(coi|works|fetched|Penguin kernel|Error|error|  at )' "$f"; tail -n 40 "$f"; } | cut -c1-400 > $O/$(basename "$f" .log).txt; done
           for f in pjd/*.log; do [ -f "$f" ] && grep -E '^(== |coi/)|DID NOT FINISH|^  ' "$f" | head -150 > $O/$(basename "$f" .log).txt; done
           node penguin/suites/compare.mjs $O "run ${{ github.run_id }} on ${GITHUB_SHA:0:8}" > $O/report.md
           cat $O/report.md >> "$GITHUB_STEP_SUMMARY"

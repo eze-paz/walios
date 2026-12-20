@@ -1,5 +1,5 @@
 {
-  "note": "smoke: a few packages and one pjdfstest suite, both engines",
+  "note": "smoke 2: a few packages and one pjdfstest suite, both engines",
   "engines": ["walios", "penguin"],
   "shards": 2,
   "only": "tree,jq,py3-six,perl-json,bash,lua-posix,e2fsprogs,yash,libidn,mt-st,xz,zstd,py3-yaml,lua-cjson",
