@@ -104,7 +104,8 @@ st() { if [ -n "$1" ]; then echo "$1.lz"; else echo $L/base; fi; }
 get() { [ -f "$1" ] && awk -v p="$2" '$1==p { t=$2 } END { if (t) print t }' "$1"; }
 put() { touch "$1"; awk -v p="$2" '$1!=p' "$1" > "$1.n"; echo "$2 $3" >> "$1.n"; mv "$1.n" "$1"; }
 on() { awk -v d="$1" -v f="$2" '$2==d && (f=="" || $1==f) { y=1 } END { exit !y }' /proc/mounts; }
-free() { if on "$1" pglz; then while on "$1" pglz; do umount -l "$1" || return 1; done; return 0; fi
+# a remount: the package overlay comes off, then the folder under it is judged as the first time (a conversation's own files there stay a layer)
+free() { while on "$1" pglz; do umount -l "$1" || return 1; done
   if [ -L "$1" ]; then case "$(readlink "$1")" in /.walios/lib/*) rm -f "$1";; *) return 3;; esac
   elif [ -d "$1" ]; then [ -z "$(ls -A "$1")" ] || return 3; return 0
   elif [ -e "$1" ]; then return 3; fi

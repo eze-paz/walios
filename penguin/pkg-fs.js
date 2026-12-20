@@ -104,6 +104,9 @@ export function pkgFs(api) {
         o.u32(write(h.n, off, data)).u32(0); return; }
       case 18: { const h = handles.get(u64(0)); if (h) { handles.delete(h.id); const c = h.n.ch; if (c && !--c.opened) { if (c.ctl && !c.sink) api.ctl.closed(c); for (const w of c.waits.splice(0)) w(); } } return; }
       case 5: { const n = nodeOf(id); if (n.link === undefined) throw fail(EINVAL); o.bytes(te.encode(n.link)); return; }   // READLINK
+      // OPENDIR: a folder of lib/ gains names when a tar is added to its view (Python's second bundle in /site-packages), so Linux keeps no listing of it;
+      // every other folder is kept as before (CACHE_DIR | KEEP_CACHE, what Linux does by itself when OPENDIR is not answered, which it then asks no more)
+      case 27: { const n = nodeOf(id); o.u64(0).u32(n.lib || n.libTop ? 0 : 10).u32(0); return; }
       case 25: case 29: case 20: case 38: return;
       case 17: o.u64(0).u64(0).u64(0).u64(0).u64(0).u32(4096).u32(255).u32(4096).u32(0).zero(24); return;
       case 28: { const n = nodeOf(id); if (!(n.mode & DIR)) throw fail(ENOTDIR); const from = u64(8), max = 16 + u32(16), l = [['.', n], ['..', root], ...listing(n)];
