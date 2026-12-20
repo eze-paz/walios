@@ -36,5 +36,5 @@ coi uwsgi pass
 coi wipe pass 
 coi xmlto pass 
 coi zeromq pass 
-coi: 114 cases in 459s, 0 retried after an address-space failure
+coi: 114 cases in 455s, 0 retried after an address-space failure
 works in coi: 104/114 {"coi:pass":104,"coi:differs":4,"coi:fail":5,"coi:timeout":1} shadowed by a busybox applet: 1

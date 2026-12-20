@@ -11,7 +11,7 @@ coi batctl pass
 coi binutils pass 
 coi bwm-ng pass 
 coi cjson pass 
-coi cppunit pass 
+coi cppunit differs hush: fork: Resource temporarily unavailable  [node host: Error while parsing command line: while parsing option --versio]
 coi dansguardian pass 
 coi dev86 pass 
 coi dnstop pass 
@@ -112,8 +112,8 @@ coi util-linux pass
 coi vulkan-loader fail rc=0 __rc=0 hush: fork: Resource temporarily unavailable
 coi xkeyboard-config pass 
 coi yaml pass 
-coi: 113 cases in 31s, 0 retried after an address-space failure
-works in coi: 105/113 {"coi:pass":105,"coi:differs":2,"coi:fail":6} shadowed by a busybox applet: 3
+coi: 113 cases in 30s, 0 retried after an address-space failure
+works in coi: 104/113 {"coi:pass":104,"coi:differs":3,"coi:fail":6} shadowed by a busybox applet: 3
 coi perl-pathtools pass 
 coi perl-regexp-ipv6 pass 
 coi perl-stream-buffered pass 
@@ -152,5 +152,5 @@ coi util-linux pass
 coi vulkan-loader fail rc=0 __rc=0 hush: fork: Resource temporarily unavailable
 coi xkeyboard-config pass 
 coi yaml pass 
-coi: 113 cases in 31s, 0 retried after an address-space failure
-works in coi: 105/113 {"coi:pass":105,"coi:differs":2,"coi:fail":6} shadowed by a busybox applet: 3
+coi: 113 cases in 30s, 0 retried after an address-space failure
+works in coi: 104/113 {"coi:pass":104,"coi:differs":3,"coi:fail":6} shadowed by a busybox applet: 3

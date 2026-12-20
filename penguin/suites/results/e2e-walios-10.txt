@@ -10,9 +10,9 @@ coi aumix pass
 coi bats-core fail rc=0 /usr/libexec/bats-core/bats: line 120: bats_readlinkf: command not found Bats 1.14.0
 coi bluez-firmware pass 
 coi byobu pass 
-coi cksfv pass 
+coi cksfv differs hush: fork: Resource temporarily unavailable  [node host: cksfv: unrecognized option: -]
 coi cramfs pass 
-coi darkhttpd timeout [host] loaded /f/..__farm-2026-11-27-91__darkhttpd.wasm (18ms)
+coi darkhttpd timeout [host] loaded /f/..__farm-2026-11-27-91__darkhttpd.wasm (7ms)
 coi dialog pass 
 coi doas-sudo-shim pass 
 coi efi-mkkeys pass 
@@ -31,13 +31,13 @@ coi ipset pass
 coi jitterentropy-library pass 
 coi lcms2 pass 
 coi libcap-ng pass 
-coi libedit fail rc=0 __rc=0 hush: fork: Resource temporarily unavailable
+coi libedit pass 
 coi libidn pass 
 coi libmd pass 
 coi libnfnetlink pass 
 coi libresample pass 
 coi libtheora pass 
-coi libwebsockets differs [2026/12/20 02:32:17:6506] N: libwebsockets test client - license MIT [2026/12/20 02:32:17:6570] N: (C) Copyright 2010-2018 Andy Green <andy@warmcat.com> /bin/libwebsockets-test-client: option require  [node host: [35;1m[2026/11/30 10:09:42:4370] N: libwebsockets tes]
+coi libwebsockets differs [2026/12/20 03:17:11:6208] N: libwebsockets test client - license MIT [2026/12/20 03:17:11:6224] N: (C) Copyright 2010-2018 Andy Green <andy@warmcat.com> /bin/libwebsockets-test-client: option require  [node host: [35;1m[2026/11/30 10:09:42:4370] N: libwebsockets tes]
 coi libxi pass 
 coi libxv pass 
 coi log4cplus pass 
@@ -112,8 +112,8 @@ coi utmps pass
 coi wget pass 
 coi xmlindent pass 
 coi yx pass 
-coi: 113 cases in 93s, 0 retried after an address-space failure
-works in coi: 104/113 {"coi:pass":104,"coi:differs":3,"coi:fail":4,"coi:timeout":1,"coi:trap":1} shadowed by a busybox applet: 3
+coi: 113 cases in 80s, 0 retried after an address-space failure
+works in coi: 104/113 {"coi:pass":104,"coi:differs":4,"coi:fail":3,"coi:timeout":1,"coi:trap":1} shadowed by a busybox applet: 3
 coi perl-php-serialization pass 
 coi perl-role-tiny pass 
 coi perl-struct-dumb pass 
@@ -152,5 +152,5 @@ coi utmps pass
 coi wget pass 
 coi xmlindent pass 
 coi yx pass 
-coi: 113 cases in 93s, 0 retried after an address-space failure
-works in coi: 104/113 {"coi:pass":104,"coi:differs":3,"coi:fail":4,"coi:timeout":1,"coi:trap":1} shadowed by a busybox applet: 3
+coi: 113 cases in 80s, 0 retried after an address-space failure
+works in coi: 104/113 {"coi:pass":104,"coi:differs":4,"coi:fail":3,"coi:timeout":1,"coi:trap":1} shadowed by a busybox applet: 3
