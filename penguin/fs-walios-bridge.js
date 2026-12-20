@@ -107,6 +107,7 @@ export function waliosBridgeBackend(o = {}) {
     return ents;
   }
   const stale = (d) => { if (d) d.list = null; };
+  const keep = (n) => { const p = parentOf(n.rel); if (p && p.list) p.list.ents.set(n.rel.slice(n.rel.lastIndexOf('/') + 1), n.e); else stale(p); };   // an entry this kernel changed goes into the kept listing: not a new listing per chmod/chown/utime (tar did 3 per file)
   const changed = (d) => { if (d) d.mt = d.ct = Date.now(); };   // a name made or gone: the folder's mtime and ctime (the bridge keeps no folder times, walios neither)
   function find(d, name, fresh) { const e = listing(d, fresh).get(name); if (!e) return null; const rel = join(d.rel, name); return virt.get(rel) || nodeFor(rel, e); }
   const parentOf = (rel) => nodes.get(rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
@@ -167,7 +168,7 @@ export function waliosBridgeBackend(o = {}) {
   function dropPriv(n) {   // a write by someone else drops setuid/setgid (Linux asks with the write)
     const p = n.e.p; if (p === undefined || (p & S_IFMT) === S_IFLNK) return; let m = p & 0o7777; const o = m;
     if (m & 0o4000) m &= ~0o4000; if ((m & 0o2010) === 0o2010) m &= ~0o2000; if (m === o) return;
-    pathCall(OFS.SETMODE, n.rel, m); n.e = { ...n.e, p: m }; stale(parentOf(n.rel));
+    pathCall(OFS.SETMODE, n.rel, m); n.e = { ...n.e, p: m }; keep(n);
   }
   function write(n, off, segs, kill) {
     if (kill) dropPriv(n);
@@ -188,7 +189,7 @@ export function waliosBridgeBackend(o = {}) {
     const b = te.encode(rel), r = call(OFS.OPEN, b.length, 3, 0, b);   // create, exclusive: the bridge answers EEXIST (atomic there, as walios relies on)
     if (r.res <= 0) throw fail(r.res || -ERR.EIO);
     const n = nodeFor(rel, { n: name, s: 0, m: Date.now() }); n.id = r.res; n.size = 0; opened.add(n);
-    if ((mode & 0o7777) !== 0o644) { pathCall(OFS.SETMODE, rel, mode & 0o7777); n.e = { ...n.e, p: mode & 0o7777 }; }   // walios: only a mode other than OPFS's default 0644 is kept; the rest is guessed (privateDirs 0600, *.sh 0755)
+    if ((mode & 0o7777) !== (guessMode(rel) === 0o100755 ? 0o755 : 0o644)) { pathCall(OFS.SETMODE, rel, mode & 0o7777); n.e = { ...n.e, p: mode & 0o7777 }; }   // kept: a mode other than 0644 (walios), and a 0644 *.sh (git checkout), which would read back as the guessed 0755; privateDirs and .ssh stay 0600
     if (ctx && (ctx.uid || ctx.gid)) { pathCall(OFS.SETOWNER, rel, ctx.uid, ctx.gid); n.e = { ...n.e, o: [ctx.uid, ctx.gid] }; }
     changed(d); if (d.list) d.list.ents.set(name, n.e); else stale(d);   // the new name goes into the kept listing: no new listing per file made
     return n;
@@ -214,6 +215,11 @@ export function waliosBridgeBackend(o = {}) {
         if (src.id) close(src);
         if (dst && dst.id) close(dst);
         pathCall(src.dir ? OFS.RENAMEDIR : OFS.RENAME, a + '\0' + b);
+        if (src.e.p === undefined) {   // the mode goes with the file: not the new name's guess (x.tmp -> x.sh stays 0644), and not the mode record of what
+          // was at the new name (walios's opfs-worker.js keeps the replaced entry's record when the moved one has none: a file read back as a symlink)
+          const m = src.dir ? 0o755 : guessMode(a) & 0o7777;
+          if ((dst && dst.e.p !== undefined) || (!src.dir && guessMode(a) !== guessMode(b) && guessMode(b) !== 0o100600)) { pathCall(OFS.SETMODE, b, m); src.e = { ...src.e, p: m }; }
+        }
         const moved = []; for (const [k, v] of nodes) if (k === a || k.startsWith(a + '/')) moved.push([k, v]);
         if (dst) { dst.gone = true; nodes.delete(b); }
         for (const [k] of moved) nodes.delete(k);
@@ -244,14 +250,14 @@ export function waliosBridgeBackend(o = {}) {
       fence(n.rel);
       if (n.virt) { const v = n.virt, ms = (t) => (t === 'now' ? Date.now() : t[0] * 1000 + t[1] / 1e6); if (c.mode !== undefined) v.mode = (v.mode & S_IFMT) | (c.mode & 0o7777); if (c.killPriv) { if (v.mode & 0o4000) v.mode &= ~0o4000; if ((v.mode & 0o2010) === 0o2010) v.mode &= ~0o2000; } if (c.uid !== undefined) v.uid = c.uid; if (c.gid !== undefined) v.gid = c.gid;
         if (c.mtime) v.mtime = t2(ms(c.mtime)); if (c.atime) v.atime = t2(ms(c.atime)); v.ctime = t2(Date.now()); return; }
-      if (c.size !== undefined) { if (n.dir) throw fsError('EISDIR'); const id = open(n), r = call(OFS.TRUNC, id, c.size, 0, null); if (r.res < 0) throw fail(r.res); n.size = c.size; n.mt = undefined; n.wrote = true; }
+      if (c.size !== undefined) { if (n.dir) throw fsError('EISDIR'); const id = open(n), r = call(OFS.TRUNC, id, c.size, 0, null); if (r.res < 0) throw fail(r.res); n.size = c.size; n.e = { ...n.e, s: c.size, m: Date.now() }; n.mt = undefined; n.wrote = true; }
       if (c.mode !== undefined || c.killPriv) {
         const a = attr(n); let m = c.mode !== undefined ? c.mode & 0o7777 : a.mode & 0o7777;
         if (c.killPriv) { if (m & 0o4000) m &= ~0o4000; if ((m & 0o2010) === 0o2010) m &= ~0o2000; }
         if ((a.mode & S_IFMT) === S_IFLNK) m = 0o120777;
-        pathCall(OFS.SETMODE, n.rel, m); n.e = { ...n.e, p: m };
+        if (m !== (a.mode & 0o7777)) { pathCall(OFS.SETMODE, n.rel, m); n.e = { ...n.e, p: m }; }   // the same mode again (tar's chmod after each file): nothing to tell the bridge
       }
-      if (c.uid !== undefined || c.gid !== undefined) { const ow = n.e.o || [0, 0], u = c.uid ?? ow[0], g = c.gid ?? ow[1]; pathCall(OFS.SETOWNER, n.rel, u, g); n.e = { ...n.e, o: [u, g] }; }
+      if (c.uid !== undefined || c.gid !== undefined) { const ow = n.e.o || [0, 0], u = c.uid ?? ow[0], g = c.gid ?? ow[1]; if (u !== ow[0] || g !== ow[1]) { pathCall(OFS.SETOWNER, n.rel, u, g); n.e = { ...n.e, o: [u, g] }; } }
       const ms = (t) => (t === 'now' ? Date.now() : t[0] * 1000 + t[1] / 1e6);
       if (c.mtime) {
         const t = ms(c.mtime);
@@ -259,7 +265,7 @@ export function waliosBridgeBackend(o = {}) {
         else { if (n.id) close(n); const r = pathCall(OFS.SETMTIME, n.rel, Math.floor(t / 1000) >>> 0, Math.round(t % 1000)); n.mt = t; n.e = { ...n.e, m: t }; void r; }
       }
       if (c.atime) n.at = ms(c.atime);
-      n.ct = Date.now(); stale(parentOf(n.rel));
+      n.ct = Date.now(); keep(n);
     },
     mknod: (d, name, mode, rdev, ctx) => {
       const type = mode & S_IFMT;
@@ -277,7 +283,7 @@ export function waliosBridgeBackend(o = {}) {
       const e = { n: name, d: 1 };
       if ((mode & 0o7777) !== 0o755) { pathCall(OFS.SETMODE, rel, mode & 0o7777); e.p = mode & 0o7777; }
       if (ctx && (ctx.uid || ctx.gid)) { pathCall(OFS.SETOWNER, rel, ctx.uid, ctx.gid); e.o = [ctx.uid, ctx.gid]; }
-      stale(d); changed(d); const n = nodeFor(rel, e); n.mt = Date.now(); return n;
+      if (d.list) d.list.ents.set(name, e); else stale(d); changed(d); const n = nodeFor(rel, e); n.mt = Date.now(); n.list = { at: performance.now(), ents: new Map() }; return n;   // both listings kept: no new listing per folder made
     },
     symlink: (d, name, target, ctx) => {
       const rel = join(d.rel, name); fence(rel);
@@ -302,7 +308,7 @@ export function waliosBridgeBackend(o = {}) {
       const n = nodes.get(rel); if (n && n.id) close(n);
       pathCall(OFS.UNLINK, rel);
       if (n) { n.gone = true; nodes.delete(rel); }
-      stale(d); changed(d);
+      if (d.list && !(d.list.ents.get(name) || {}).hn) d.list.ents.delete(name); else stale(d); changed(d);   // the name leaves the kept listing: no new listing per file deleted (a hard link's peers re-listed)
     },
     rmdir: async (d, name) => {
       const rel = join(d.rel, name); fence(rel);
@@ -310,7 +316,7 @@ export function waliosBridgeBackend(o = {}) {
       if (listing(n, true).size) throw fsError('ENOTEMPTY');
       await protectedDelete(rel);
       pathCall(OFS.RMDIR, rel);
-      n.gone = true; nodes.delete(rel); stale(d); changed(d);
+      n.gone = true; nodes.delete(rel); if (d.list) d.list.ents.delete(name); else stale(d); changed(d);
     },
     rename,
     flush: (n) => { if (n.id) close(n); },

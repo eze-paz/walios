@@ -36,7 +36,13 @@ function typesOf(module) {
     waliSigs.set(module, t); return t;
 }
 `;
+// node (wali-adapter.js serveNode): a worker made in a program's worker, which never returns to its event loop, never starts. So the
+// machine's thread makes node's worker: the program asks with {type: 'penguin_node'} on its own channel to the machine (machine-worker.js).
+sub('const postMessage = (message, transfer) => post_endpoint(endpoint, message, transfer);', 'const postMessage = (message, transfer) => post_endpoint(endpoint, message, transfer);\nglobalThis.__penguinPost = postMessage;');
 fs.writeFileSync('host/dist/worker.js', s); console.log('host/ ready');
+{ let x = fs.readFileSync('host/dist/index.js', 'utf8'); const a = '                        case "worker_exit": {';
+  if (x.split(a).length !== 2) throw new Error('anchor (index.js): ' + a);
+  x = x.replace(a, () => '                        case "penguin_node":\n                            globalThis.penguinNode?.(message);\n                            break;\n' + a); fs.writeFileSync('host/dist/index.js', x); }
 
 { // ctypes (libffi): walios's own host functions, taken from its source as they are
   const w = fs.readFileSync(WALIOS + '/kernel/wali-proc-worker.js', 'utf8'), i = w.indexOf('function waliFfiImports('), j = w.indexOf('\n}', i);
