@@ -152,7 +152,33 @@ shared copy reaches them. Not yet split further: `performance.memory` is not ava
 Checks on these fixes (BLOCKS=4095): `sh full.sh` gave fork 18, mods 15, stop 13, start 16 ok and 0 FAIL in Chromium,
 Firefox and WebKit; `t-shlibs.sh <b> fpcast` gave 15 ok in node, Chromium, Firefox and WebKit.
 
-Owner's fixes 1 and 2 (load a library only when first used; drop libraries a program never touches): not done yet.
+### Where the rest of the browser's memory is not (Chromium, release 16, after 71b8ce5)
+
+Static 3.48 GB against shared 5.21 to 5.39 GB whole-browser footprint, run to run. Tried, each measured on the desktop (4 of 4 programs settled each time), none kept:
+
+- **Garbage**: a forced GC in every worker after loading (`--expose-gc`): shared 5,408,555,008 B, no change.
+- **Compiled code**: V8's lazy wasm compilation (`--wasm-lazy-compilation`): 5,281,677,312 B, no change. Libraries are compiled 175 times for 70
+  (workers compile before the tab's copy reaches them), but in Node compiling the same bytes again in one process costs about 65 MB of RSS
+  for 60 libraries against 170 MB the first time, so V8 shares most of it. Compiling once per tab would need a worker to wait for another's
+  module, and a worker running a program cannot receive messages; not done.
+- **Exported functions** (scratch `ld-slim.js`): V8 makes a JS function per exported function per instance (365 bytes each in Node; 27,903 exports in
+  xfwm4's 60 libraries). Moving them into a table of their own, fetched only when bound: Node 42.7 → 34.8 MB per worker's library set; desktop
+  5,240,782,848 → 5,208,276,992 B, within run-to-run noise. Not kept.
+- **Library instances per thread** (owner's fix 2; scratch `ld-link.lazy.js`): threads instantiate only libraries with thread-local data (5) and the rest on
+  first use, through trampolines and table stand-ins. It works: 31 threads instantiated 81 libraries on demand (glib 31, gobject 15, gio 13,
+  fontconfig, expat, pangoft2 5 each) instead of 59 to 67 each, and the desktop settles (21.82 s). But memory went up (5,949,620,224 B): the stand-in module
+  (one per table slot, 32 parameters each under fpcast) costs about 89 MB per compile and 7 MB per thread, and the instances it avoids cost
+  Chromium only about 60 KB each (Node: about 500 KB, a copy of the dispatch table per instance; Chromium's newer V8 evidently shares it). Not kept.
+- **Loaded info per worker**: every worker and the page hold the parsed info of every library (about 17.8 MB for all 198, 8 MB for 70); the page's
+  JS heap is 48.8 MB shared against 8.2 MB static. A few hundred MB at most over the desktop; not changed yet.
+- Same number of tasks in both (93 static, 94 shared). Chromium's own memory dump (memory-infra) fails for the renderer (`success: false`), and
+  workers have no `performance.memory`, so the remaining 1.7 GB is not attributed yet: macOS puts it in the renderer's PartitionAlloc
+  ("Tag 14": 505 MB static, 1,450 to 1,700 MB shared) and V8 ("Tag 16": 2,738 MB static, 3,300 to 3,600 MB shared) regions.
+
+Tools: `MEM=1` (shlibs/mem-hook.mjs: whole browser, footprint categories, `JSFLAGS=` for Chromium), shlibs/v8-inst.mjs (one worker's library set in
+Node on the Mac: compile, instantiate, heap snapshot by object type).
+
+WebKit's xfwm4 stack overflow (the owner's third item): not worked on in this round.
 
 WebKit, shared: xfwm4 ends with `RangeError: Maximum call stack size exceeded` in 7 of 9 runs (static: never). The stack (host
 patched for the trace, not committed): a deep repeating 8-function cycle in a library, likely GTK/GObject signal nesting, with the
@@ -202,7 +228,8 @@ node, Chromium, Firefox and WebKit.
   library functions instead of trampolines (instantiate libraries first, the program's libc through late binding), and count
   frames per call level on WebKit.
 - Memory: pool fixed to within about 34 MB of static (Chromium); the browser as a whole still uses about 1.76 GB (Chromium) to 2.4 GB (WebKit) more, outside the pool (above).
-  Lazy loading and dropping unused libraries: not done. Libraries compiled more than once per tab (175 compiles for 70): not fixed.
+  Exports slimming, lazy instantiation in threads, forced GC and lazy compilation were tried and do not lower it (above); not kept.
+  Libraries compiled more than once per tab (175 compiles for 70): not fixed (V8 shares most of the cost).
 - libc, libc++, libffi, OpenSSL stay static in every program (about 2.8 MB each): their archives are not PIC.
 - libncurses++ libraries fail to link (`__wasm_lpad_context` TLS relocation); no desktop program needs them.
 - Asyncified programs (vte3, xfce4-terminal, shells) are left static.
