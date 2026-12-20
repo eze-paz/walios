@@ -1,155 +1,143 @@
-fetched 167/167 files for 113 packages
-coi acf-awall pass 
-coi acf-heimdal pass 
-coi acf-openntpd pass 
-coi acf-snort pass 
-coi alpine-baselayout pass 
-coi apache-mod-auth-radius pass 
-coi argtable2 pass 
-coi audit pass 
-coi bats-assert pass 
-coi bison pass 
-coi byacc pass 
-coi ckbcomp pass 
-coi cracklib pass 
-coi daq pass 
-coi devicemaster-linux pass 
-coi doas pass 
-coi ed differs /bin/ed: unrecognized option: version BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: ed [-p PROMPT] [-s] [FILE]  [node host: GNU ed 1.22.6]
-coi execline pass 
-coi flex pass 
+fetched 184/184 files for 100 packages
+coi acf-chrony pass 
+coi acf-iproute2-qos pass 
+coi acf-openssh pass 
+coi acf-squid pass 
+coi alpine-conf pass 
+coi apk-cron pass 
+coi atop pass 
+coi bash-completion pass 
+coi binutils pass 
+coi bwm-ng pass 
+coi cmph pass 
+coi cvechecker pass 
+coi debian-devscripts pass 
+coi dnsfunnel pass 
+coi dropbear pass 
+coi eudev pass 
+coi flac pass 
 coi font-bitstream-75dpi pass 
 coi font-liberation pass 
 coi font-terminus pass 
 coi freeradius-client pass 
 coi fstrm pass 
-coi git pass 
-coi gross pass 
-coi hostapd pass 
-coi ifupdown-ng pass 
-coi iproute2-qos fail rc=2 /usr/sbin/setup-qos: .: line 4: can't open '/usr/lib/libalpine.sh': No such file or directory
+coi gitolite pass 
+coi gzip differs /bin/gzip: unrecognized option: version BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: gzip [-cfkdt] [FILE]... Compress FILEs (or stdin) -d Decompress -c Write to stdout -f Force   [node host: gzip 1.15]
+coi hwloc pass 
+coi intel-ucode pass 
 coi jbig2dec pass 
-coi lame pass 
-coi libcap pass 
-coi libeconf pass 
-coi libid3tag pass 
-coi libmaxminddb pass 
-coi libnetfilter_queue pass 
-coi librelp pass 
-coi libtasn1 pass 
-coi libwebp pass 
-coi libxft pass 
-coi libxtst pass 
+coi ldoc pass 
+coi libgcrypt pass 
+coi libnl3 differs libnl tools version 3.12.0 Copyright (C) 2003-2010 Thomas Graf <tgraf@redhat.com> This program comes with ABSOLUTELY NO WARRANTY. This is free software, and you are welcome to redistribute it under ce  [node host: Error: Unable to connect netlink socket: Unspecific failure]
+coi libwebsockets differs [2026/12/20 15:56:16:6584] N: libwebsockets test client - license MIT [2026/12/20 15:56:16:6595] N: (C) Copyright 2010-2018 Andy Green <andy@warmcat.com> /bin/libwebsockets-test-client: option require  [node host: [35;1m[2026/11/30 10:09:42:4370] N: libwebsockets tes]
 coi lmdb pass 
-coi lua-cjson pass 
-coi lua-hashids pass 
-coi lua-md5 pass 
-coi lua-rex pass 
-coi lua-subprocess pass 
-coi lutok pass 
-coi mandoc pass 
-coi mkfontscale pass 
-coi musl-legacy-error pass 
-coi newt pass 
-coi numactl pass 
-coi openobex pass 
-coi patchelf pass 
-coi perl-async-mergepoint fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-cgi fail Can't locate Carp.pm in @INC (you may need to install the Carp module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.44.0
-coi perl-class-mix fail Can't locate warnings.pm in @INC (you may need to install the warnings module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl
-coi perl-convert-asn1 pass 
-coi perl-crypt-openssl-guess pass 
-coi perl-data-hexdump pass 
-coi perl-dbi fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-digest-md5 fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-exporter-tiny pass 
-coi perl-file-remove fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-gd fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-html-rewriteattributes fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-inc-latest pass 
-coi perl-ipc-sharelite fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-list-someutils-xs fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-mail-imapclient pass 
-coi perl-module-build fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-mozilla-ca pass 
-coi perl-net-openssh pass 
-coi perl-package-stash pass 
-coi perl-perlio-utf8_strict fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-role-basic fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-string-shellquote pass 
-coi perl-symbol-global-name pass 
-coi perl-test-fork fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-test-notabs pass 
-coi perl-test-taint fail Can't locate vars.pm in @INC (you may need to install the vars module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.44.0
-coi perl-text-vfile-asdata fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-uri fail Can't locate strict.pm in @INC (you may need to install the strict module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5/5.
-coi perl-xs-parse-keyword fail Can't locate warnings.pm in @INC (you may need to install the warnings module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl
-coi pstree pass 
-coi py3-click fail Python path configuration:
-coi py3-elftools fail Python path configuration:
-coi py3-hatchling fail Python path configuration:
-coi py3-markdown-it-py fail Python path configuration:
-coi py3-parsing fail Python path configuration:
-coi py3-py fail Python path configuration:
-coi py3-pytest-mock fail Python path configuration:
-coi py3-setuptools_scm fail Python path configuration:
-coi py3-sphinxcontrib-serializinghtml pass 
-coi py3-virtualenv fail Python path configuration:
-coi rdiff-backup fail Python path configuration:
-coi rrdtool pass 
-coi ruby-matrix pass 
-coi ruby-rake-compiler pass 
-coi s6-dns pass 
-coi secureboot-hook pass 
-coi sipcalc pass 
-coi socat differs 2026/12/20 14:24:15 socat[78] E unknown option "--version"; use option "-h" for help  [node host: 2026/11/26 23:54:15 socat[100] E unknown option --version; use option -h]
-coi squashfs-tools pass 
-coi sysfsutils pass 
-coi tinc pass 
-coi ucarp pass 
-coi util-macros pass 
-coi wasi-sdk pass 
-coi xl2tpd pass 
-coi yash pass 
-coi: 113 cases in 205s, 0 retried after an address-space failure
-works in coi: 81/113 {"coi:pass":81,"coi:differs":2,"coi:fail":30} shadowed by a busybox applet: 1
-  program name = 'python3'
-  isolated = 0
-  environment = 1
-  user site = 1
-  safe_path = 0
-  import site = 1
-  is in build tree = 0
-  stdlib dir = '/py/lib/python3.14'
-  sys.path[0] = (not set)
-  sys._base_
-coi rdiff-backup fail Python path configuration:
-  PYTHONHOME = '/py'
-  PYTHONPATH = '/py/Lib:/ext:/site-packages'
-  program name = 'python3'
-  isolated = 0
-  environment = 1
-  user site = 1
-  safe_path = 0
-  import site = 1
-  is in build tree = 0
-  stdlib dir = '/py/lib/python3.14'
-  sys.path[0] = (not set)
-  sys._base_
-coi rrdtool pass 
-coi ruby-matrix pass 
-coi ruby-rake-compiler pass 
-coi s6-dns pass 
-coi secureboot-hook pass 
-coi sipcalc pass 
-coi socat differs 2026/12/20 14:24:15 socat[78] E unknown option "--version"; use option "-h" for help  [node host: 2026/11/26 23:54:15 socat[100] E unknown option --version; use option -h]
-coi squashfs-tools pass 
-coi sysfsutils pass 
-coi tinc pass 
-coi ucarp pass 
-coi util-macros pass 
-coi wasi-sdk pass 
-coi xl2tpd pass 
-coi yash pass 
-coi: 113 cases in 205s, 0 retried after an address-space failure
-works in coi: 81/113 {"coi:pass":81,"coi:differs":2,"coi:fail":30} shadowed by a busybox applet: 1
+coi lua-cliargs pass 
+coi lua-iconv pass 
+coi lua-mediator pass 
+coi lua-say pass 
+coi lua-system pass 
+coi lynx pass 
+coi mbedtls pass 
+coi mt-st pass 
+coi net-tools differs /bin/hostname: unrecognized option: version BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: hostname [-sidf] [HOSTNAME | -F FILE] Show or set hostname or DNS domain name -s Short -  [node host: net-tools 2.10]
+coi nvme-cli pass 
+coi openresolv pass 
+coi pcmciautils pass 
+coi perl-boolean pass 
+coi perl-cgi-session pass 
+coi perl-clone pass 
+coi perl-convert-uulib pass 
+coi perl-crypt-ssleay pass 
+coi perl-data-uuid pass 
+coi perl-devel-checklib fail Couldn't find your C compiler. Compilation failed in require at -e line 1.
+coi perl-email-address-list pass 
+coi perl-extutils-helpers pass 
+coi perl-file-slurp-tiny pass 
+coi perl-hash-multivalue pass 
+coi perl-http-body pass 
+coi perl-io-html pass 
+coi perl-json pass 
+coi perl-log-any pass 
+coi perl-meta pass 
+coi perl-module-metadata pass 
+coi perl-net-cidr pass 
+coi perl-net-smtp-tls-butmaintained pass 
+coi perl-params-validate pass 
+coi perl-pod-eventual pass 
+coi perl-server-starter pass 
+coi perl-sub-identify pass 
+coi perl-term-table pass 
+coi perl-test-longstring pass 
+coi perl-test-pod pass 
+coi perl-test-without pass 
+coi perl-time-parsedate pass 
+coi perl-x10 pass 
+coi pigz pass 
+coi proxychains-ng pass 
+coi py3-chardet pass 
+coi py3-elementpath pass 
+coi py3-hatch-vcs pass 
+coi py3-markdown pass 
+coi py3-packaging pass 
+coi py3-ptyprocess pass 
+coi py3-pytest-freezegun fail IMPORT-FAIL pytest_freezegun ModuleNotFoundError No module named 'distutils'
+coi py3-setuptools-rust pass 
+coi py3-sphinxcontrib-qthelp pass 
+coi py3-urllib3 pass 
+coi rdiff-backup pass 
+coi rsync pass 
+coi ruby-mutex_m pass 
+coi ruby-resolv-replace pass 
+coi s6-linux-utils pass 
+coi sendpage pass 
+coi smartmontools differs smartctl 7.5 2025-04-30 r5714 [wasm-linux-7.1.5-penguin] (local build) Copyright (C) 2002-25, Bruce Allen, Christian Franke, www.smartmontools.org smartctl comes with ABSOLUTELY NO WARRANTY. This is f  [node host: smartctl 7.5 2025-04-30 r5714 [wasm32-linux-6.1.0-wali] (local build)]
+coi spirv-headers pass 
+coi supervisor pass 
+coi tiff pass 
+coi tzdata pass 
+coi util-linux differs /bin/dmesg: unrecognized option: version BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: dmesg [-cr] [-n LEVEL] [-s SIZE] Print or control the kernel ring buffer -c Clear ring buff  [node host: (null) from util-linux 2.42.4]
+coi which pass 
+coi xmltoman fail rc=2 Couldn't open --version: No such file or directory at /usr/bin/xmltoman line 220.
+coi zmap differs Dec 20 15:59:14.546 [INFO] zmap: By default, ZMap will output the unique IP addresses of hosts that respond successfully (e.g., SYN-ACK packet). This is equivalent to running ZMap with the following f  [node host: [32mNov 27 00:07:12.145 [INFO] zmap: By default, ZMap will output the uniq]
+coi: 100 cases in 213s, 0 retried after an address-space failure
+works in coi: 90/100 {"coi:pass":90,"coi:differs":7,"coi:fail":3} shadowed by a busybox applet: 4
+coi perl-net-smtp-tls-butmaintained pass 
+coi perl-params-validate pass 
+coi perl-pod-eventual pass 
+coi perl-server-starter pass 
+coi perl-sub-identify pass 
+coi perl-term-table pass 
+coi perl-test-longstring pass 
+coi perl-test-pod pass 
+coi perl-test-without pass 
+coi perl-time-parsedate pass 
+coi perl-x10 pass 
+coi pigz pass 
+coi proxychains-ng pass 
+coi py3-chardet pass 
+coi py3-elementpath pass 
+coi py3-hatch-vcs pass 
+coi py3-markdown pass 
+coi py3-packaging pass 
+coi py3-ptyprocess pass 
+coi py3-pytest-freezegun fail IMPORT-FAIL pytest_freezegun ModuleNotFoundError No module named 'distutils'
+coi py3-setuptools-rust pass 
+coi py3-sphinxcontrib-qthelp pass 
+coi py3-urllib3 pass 
+coi rdiff-backup pass 
+coi rsync pass 
+coi ruby-mutex_m pass 
+coi ruby-resolv-replace pass 
+coi s6-linux-utils pass 
+coi sendpage pass 
+coi smartmontools differs smartctl 7.5 2025-04-30 r5714 [wasm-linux-7.1.5-penguin] (local build) Copyright (C) 2002-25, Bruce Allen, Christian Franke, www.smartmontools.org smartctl comes with ABSOLUTELY NO WARRANTY. This is f  [node host: smartctl 7.5 2025-04-30 r5714 [wasm32-linux-6.1.0-wali] (local build)]
+coi spirv-headers pass 
+coi supervisor pass 
+coi tiff pass 
+coi tzdata pass 
+coi util-linux differs /bin/dmesg: unrecognized option: version BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: dmesg [-cr] [-n LEVEL] [-s SIZE] Print or control the kernel ring buffer -c Clear ring buff  [node host: (null) from util-linux 2.42.4]
+coi which pass 
+coi xmltoman fail rc=2 Couldn't open --version: No such file or directory at /usr/bin/xmltoman line 220.
+coi zmap differs Dec 20 15:59:14.546 [INFO] zmap: By default, ZMap will output the unique IP addresses of hosts that respond successfully (e.g., SYN-ACK packet). This is equivalent to running ZMap with the following f  [node host: [32mNov 27 00:07:12.145 [INFO] zmap: By default, ZMap will output the uniq]
+coi: 100 cases in 213s, 0 retried after an address-space failure
+works in coi: 90/100 {"coi:pass":90,"coi:differs":7,"coi:fail":3} shadowed by a busybox applet: 4

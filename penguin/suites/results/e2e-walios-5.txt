@@ -1,40 +1,143 @@
-coi perl-proc-wait3 pass 
-coi perl-socket-getaddrinfo pass 
-coi perl-sub-quote pass 
-coi perl-test-exception pass 
-coi perl-test-mockobject pass 
-coi perl-test-requiresinternet pass 
-coi perl-text-csv pass 
-coi perl-type-tiny pass 
-coi perl-xml-sax pass 
-coi pjproject fail IMPORT-FAIL pjsua2 ModuleNotFoundError No module named '_pjsua2'
-coi protobuf pass 
-coi py3-calver pass 
-coi py3-dotenv pass 
-coi py3-freezegun pass 
-coi py3-lark-parser pass 
-coi py3-myst-parser pass 
-coi py3-ply pass 
-coi py3-pytest-cov pass 
-coi py3-semantic-version pass 
-coi py3-sphinxcontrib-devhelp pass 
-coi py3-trove-classifiers pass 
-coi radvd pass 
-coi rp-pppoe pass 
-coi ruby-bundler pass 
-coi ruby-power_assert pass 
-coi ruby-test-unit-rr pass 
-coi scdoc pass 
-coi shorewall-core pass 
-coi sngtc_client pass 
-coi spice-protocol pass 
-coi subunit fail IMPORT-FAIL subunit ModuleNotFoundError No module named 'iso8601'
-coi texinfo pass 
-coi tpaste pass 
-coi unzip pass 
+fetched 182/182 files for 100 packages
+coi acf-amavisd-new pass 
+coi acf-freeswitch pass 
+coi acf-nsd pass 
+coi acf-quagga pass 
+coi acpica pass 
+coi aom pass 
+coi aspell-de pass 
+coi axel pass 
+coi bcnm pass 
+coi bridge-utils pass 
+coi chrony pass 
+coi cramfs pass 
+coi dav1d differs hush: fork: Resource temporarily unavailable  [node host: 1.5.5]
+coi dkimproxy pass 
+coi docbook2x pass 
+coi encodings pass 
+coi fcgiwrap pass 
+coi font-arabic-misc pass 
+coi font-freefont pass 
+coi font-schumacher-misc pass 
+coi fortify-headers pass 
+coi freeswitch-sounds-pt-br-karina-8000 pass 
+coi gettext pass 
+coi gross pass 
+coi hunspell-en pass 
+coi in-sync timeout [host] loaded /f/..__farm-2026-11-27-91__inotify-tools.wasm (37ms)
+coi irqbalance pass 
+coi krb5-conf pass 
+coi libdrm differs drmGetDevices2() returned an error -2 Cannot open AMDGPU device: No such file or directory  [node host: Cannot open AMDGPU device: No error information]
+coi liblogging pass 
+coi libsndfile pass 
+coi linux-pam pass 
+coi lua-b64 pass 
+coi lua-file-magic pass 
+coi lua-lyaml pass 
+coi lua-pty pass 
+coi lua-stdlib-normalize pass 
+coi lua5.3 pass 
+coi man-pages-posix pass 
+coi minicom pass 
+coi nasm pass 
+coi nrpe pass 
+coi openldap pass 
+coi patchelf pass 
+coi perl-async-mergepoint pass 
+coi perl-cgi pass 
+coi perl-class-mix fail Can't locate Params/Classify.pm in @INC (you may need to install the Params::Classify module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linu
+coi perl-convert-asn1 pass 
+coi perl-crypt-openssl-guess pass 
+coi perl-data-hexdump pass 
+coi perl-dbi pass 
+coi perl-digest-md5 pass 
+coi perl-exporter-tiny pass 
+coi perl-file-remove pass 
+coi perl-gd pass 
+coi perl-html-rewriteattributes pass 
+coi perl-inc-latest pass 
+coi perl-ipc-sharelite pass 
+coi perl-list-someutils-xs fail Can't locate List/SomeUtils/PP.pm in @INC (you may need to install the List::SomeUtils::PP module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32
+coi perl-mail-imapclient pass 
+coi perl-module-build pass 
+coi perl-mozilla-ca pass 
+coi perl-net-openssh pass 
+coi perl-package-stash pass 
+coi perl-perlio-utf8_strict pass 
+coi perl-role-basic pass 
+coi perl-string-shellquote pass 
+coi perl-symbol-global-name pass 
+coi perl-test-fork pass 
+coi perl-test-notabs pass 
+coi perl-test-taint pass 
+coi perl-text-vfile-asdata pass 
+coi perl-uri pass 
+coi perl-xs-parse-keyword pass 
+coi postgresql-common pass 
+coi py3-babel pass 
+coi py3-docutils pass 
+coi py3-flit-core pass 
+coi py3-jinja2 pass 
+coi py3-more-itertools pass 
+coi py3-pluggy pass 
+coi py3-pytest-benchmark pass 
+coi py3-scripttest pass 
+coi py3-sphinxcontrib-applehelp pass 
+coi py3-tomli-w pass 
+coi rabbitmq-c pass 
+coi rpcsvc-proto pass 
+coi ruby-drb pass 
+coi ruby-racc fail rc=127 env: can't execute 'ruby': No such file or directory
+coi run-parts pass 
+coi screen pass 
+coi simdutf pass 
+coi spamassassin pass 
+coi statserial differs hush: fork: Resource temporarily unavailable  [node host: statserial: unrecognized option: -]
+coi termrec pass 
+coi tolua++ pass 
+coi unixodbc pass 
 coi vlan pass 
-coi xcb-proto pass 
-coi xxhash pass 
-coi zonenotify pass 
-coi: 114 cases in 32s, 0 retried after an address-space failure
-works in coi: 108/114 {"coi:pass":108,"coi:differs":4,"coi:fail":2} shadowed by a busybox applet: 2
+coi xkeyboard-config pass 
+coi yx pass 
+coi: 100 cases in 78s, 0 retried after an address-space failure
+works in coi: 93/100 {"coi:pass":93,"coi:differs":3,"coi:timeout":1,"coi:fail":3} shadowed by a busybox applet: 2
+coi perl-net-openssh pass 
+coi perl-package-stash pass 
+coi perl-perlio-utf8_strict pass 
+coi perl-role-basic pass 
+coi perl-string-shellquote pass 
+coi perl-symbol-global-name pass 
+coi perl-test-fork pass 
+coi perl-test-notabs pass 
+coi perl-test-taint pass 
+coi perl-text-vfile-asdata pass 
+coi perl-uri pass 
+coi perl-xs-parse-keyword pass 
+coi postgresql-common pass 
+coi py3-babel pass 
+coi py3-docutils pass 
+coi py3-flit-core pass 
+coi py3-jinja2 pass 
+coi py3-more-itertools pass 
+coi py3-pluggy pass 
+coi py3-pytest-benchmark pass 
+coi py3-scripttest pass 
+coi py3-sphinxcontrib-applehelp pass 
+coi py3-tomli-w pass 
+coi rabbitmq-c pass 
+coi rpcsvc-proto pass 
+coi ruby-drb pass 
+coi ruby-racc fail rc=127 env: can't execute 'ruby': No such file or directory
+coi run-parts pass 
+coi screen pass 
+coi simdutf pass 
+coi spamassassin pass 
+coi statserial differs hush: fork: Resource temporarily unavailable  [node host: statserial: unrecognized option: -]
+coi termrec pass 
+coi tolua++ pass 
+coi unixodbc pass 
+coi vlan pass 
+coi xkeyboard-config pass 
+coi yx pass 
+coi: 100 cases in 78s, 0 retried after an address-space failure
+works in coi: 93/100 {"coi:pass":93,"coi:differs":3,"coi:timeout":1,"coi:fail":3} shadowed by a busybox applet: 2
