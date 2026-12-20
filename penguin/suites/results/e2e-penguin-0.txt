@@ -1,144 +1,40 @@
-fetched 193/193 files for 101 packages
-coi aaudit pass 
-coi acf-db pass 
-coi acf-kamailio pass 
-coi acf-pingu pass 
-coi acf-weblog fail rc=127 Checking column 'shortreason' in table 'weblog' ... /usr/sbin/acf-weblog-update-schema: line 11: psql: not found sh: 1: unknown operand /usr/sbin/acf-weblog-update-schema: line 11: psql: not found Checking column 'shortreason' in table 'pubweblog' ..
-coi alpine-make-rootfs pass 
-coi argon2 pass 
-coi aumix pass 
-coi bats-core fail rc=0 /usr/libexec/bats-core/bats: line 120: bats_readlinkf: command not found Bats 1.14.0
-coi bluez-headers pass 
-coi bzip2 pass 
-coi conntrack-tools differs mnl_socket_open: Protocol not supported conntrack v1.4.9 (conntrack-tools): Can't open handler  [node host: mnl_socket_open: Function not implemented]
-coi cython pass 
-coi dev86 pass 
-coi dnstop pass 
-coi e2fsprogs differs BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: chattr [-R] [-v VERSION] [-p PROJID] [-+=AacDdijsStTu] FILE... Change ext2 file attributes -R Recurse -v NUM Set version/generation   [node host: Usage: e2fsprogs [-RVf] [-+=aAcCdDeijPsStTuFx] [-p project] [-v version]]
-coi ez-ipupdate pass 
-coi font-adobe-75dpi pass 
-coi font-cronyx-cyrillic pass 
-coi font-micro-misc pass 
-coi font-util pass 
-coi freeswitch-sounds-es-mx-maria-44100 pass 
-coi gd pass 
-coi goaccess pass 
-coi help2man fail rc=2 Can't locate Locale/gettext.pm in @INC (you may need to install the Locale::gettext module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/si
-coi icu pass 
-coi iproute2-qos fail rc=2 /usr/sbin/setup-qos: .: line 4: can't open '/usr/lib/libalpine.sh': No such file or directory
-coi kbd differs /bin/kbd_mode: unrecognized option: version BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: kbd_mode [-a|k|s|u] [-C TTY] Report or set VT console keyboard mode -a Default (ASCII) -  [node host: (null) from kbd 2.10.0]
-coi libburn pass 
-coi libidn2 pass 
-coi libpng pass 
-coi libxslt pass 
-coi logtail pass 
-coi lua-dbi pass 
-coi lua-ldap pass 
-coi lua-ossl pass 
-coi lua-socket pass 
-coi lua-uuid pass 
-coi m4 pass 
-coi mdevd pass 
-coi muon differs warn build machine has unknown cpu family 'wasm' error unknown option: -  [node host: [31merror [0munknown option: -]
-coi nftables pass 
-coi one-context pass 
-coi openvpn-ad-check pass 
-coi perdition pass 
-coi perl-cache-simple-timedexpiry pass 
-coi perl-class-container pass 
-coi perl-compress-raw-zlib pass 
-coi perl-cpanel-json-xs pass 
-coi perl-crypt-x509 pass 
-coi perl-datetime-format-w3cdtf pass 
-coi perl-devel-stacktrace pass 
-coi perl-encode-hanextra pass 
-coi perl-fcgi pass 
-coi perl-file-temp pass 
-coi perl-html-formattext-withlinks pass 
-coi perl-http-daemon pass 
-coi perl-io-socket-ssl pass 
-coi perl-libwww pass 
-coi perl-lwp-protocol-https pass 
-coi perl-mime-base64 pass 
-coi perl-module-runtime pass 
-coi perl-net-dns-resolver-mock pass 
-coi perl-net-ssleay pass 
-coi perl-parse-syslog pass 
-coi perl-probe-perl pass 
-coi perl-socket pass 
-coi perl-sub-name pass 
-coi perl-test-eol pass 
-coi perl-test-mockmodule pass 
-coi perl-test-requires pass 
-coi perl-text-autoformat pass 
-coi perl-try-tiny pass 
-coi perl-xml-rss pass 
-coi pjproject fail IMPORT-FAIL pjsua2 ModuleNotFoundError No module named '_pjsua2'
-coi pstree pass 
-coi py3-coverage pass 
-coi py3-extras pass 
-coi py3-hypothesis pass 
-coi py3-mdit-py-plugins pass 
-coi py3-pbr pass 
-coi py3-pygal pass 
-coi py3-pytest-timeout pass 
-coi py3-snowballstemmer pass 
-coi py3-tappy pass 
-coi py3-werkzeug pass 
-coi rhash pass 
-coi rtpproxy pass 
-coi ruby-net-pop pass 
-coi ruby-rr pass 
-coi s6-rc pass 
-coi shared-mime-info pass 
-coi snowball pass 
-coi squashfs-tools pass 
-coi sysfsutils pass 
-coi tiny-cloud pass 
-coi udns pass 
-coi uvncrepeater pass 
-coi wireless-tools pass 
-coi xtrans pass 
-coi zstd pass 
-coi: 101 cases in 261s, 0 retried after an address-space failure
-works in coi: 92/101 {"coi:pass":92,"coi:fail":5,"coi:differs":4} shadowed by a busybox applet: 4
-coi perl-net-ssleay pass 
-coi perl-parse-syslog pass 
-coi perl-probe-perl pass 
-coi perl-socket pass 
-coi perl-sub-name pass 
-coi perl-test-eol pass 
-coi perl-test-mockmodule pass 
-coi perl-test-requires pass 
-coi perl-text-autoformat pass 
-coi perl-try-tiny pass 
-coi perl-xml-rss pass 
-coi pjproject fail IMPORT-FAIL pjsua2 ModuleNotFoundError No module named '_pjsua2'
-coi pstree pass 
-coi py3-coverage pass 
-coi py3-extras pass 
-coi py3-hypothesis pass 
-coi py3-mdit-py-plugins pass 
-coi py3-pbr pass 
-coi py3-pygal pass 
-coi py3-pytest-timeout pass 
-coi py3-snowballstemmer pass 
-coi py3-tappy pass 
-coi py3-werkzeug pass 
-coi rhash pass 
-coi rtpproxy pass 
-coi ruby-net-pop pass 
-coi ruby-rr pass 
-coi s6-rc pass 
-coi shared-mime-info pass 
-coi snowball pass 
-coi squashfs-tools pass 
-coi sysfsutils pass 
-coi tiny-cloud pass 
-coi udns pass 
-coi uvncrepeater pass 
-coi wireless-tools pass 
-coi xtrans pass 
-coi zstd pass 
-coi: 101 cases in 261s, 0 retried after an address-space failure
-works in coi: 92/101 {"coi:pass":92,"coi:fail":5,"coi:differs":4} shadowed by a busybox applet: 4
+coi perl-pod-coverage-trustpod pass 
+coi perl-scope-upper pass 
+coi perl-sub-exporter-progressive pass 
+coi perl-sys-mmap pass 
+coi perl-test-leaktrace pass 
+coi perl-test-output pass 
+coi perl-test-warnings pass 
+coi perl-time-hires pass 
+coi perl-www-robotrules pass 
+coi perl-yaml-tiny pass 
+coi postfix-policyd-spf-perl fail rc=0 su: can't execute '/sbin/nologin': No such file or directory
+coi py3-appdirs pass 
+coi py3-dateutil pass 
+coi py3-fastjsonschema pass 
+coi py3-idna pass 
+coi py3-mdurl pass 
+coi py3-pefile pass 
+coi py3-pygaljs pass 
+coi py3-pytest-xdist pass 
+coi py3-sortedcontainers pass 
+coi py3-testpath pass 
+coi py3-wheel pass 
+coi rgb pass 
+coi rtmpdump pass 
+coi ruby-net-ftp pass 
+coi ruby-rexml pass 
+coi s6-networking pass 
+coi ser2net pass 
+coi skalibs pass 
+coi spamassassin pass 
+coi ssmtp pass 
+coi tcl pass 
+coi tinyxml2 pass 
+coi ulogd pass 
+coi uwsgi pass 
+coi wipe pass 
+coi xmlto pass 
+coi zeromq pass 
+coi: 114 cases in 314s, 0 retried after an address-space failure
+works in coi: 104/114 {"coi:pass":104,"coi:differs":4,"coi:fail":5,"coi:timeout":1} shadowed by a busybox applet: 1
