@@ -243,7 +243,7 @@ export async function opfsBackend({ folder = '', recheck = 2000, idleClose = 200
     }
   }
   /** Runs fn(handle) at once when the file is open, else as soon as it is; nothing can close it in between. */
-  const using = (f, fn) => { f.used = performance.now(); if (!f.sah || f.busy) return open(f).then(() => using(f, fn));
+  const using = (f, fn) => { f.used = performance.now(); f.F = null; /* a snapshot taken before a write through the handle is out of date */ if (!f.sah || f.busy) return open(f).then(() => using(f, fn));
     if (f.mem) { const s = f.sah, b = f.mem.subarray(0, f.size); s.truncate(0); if (s.write(b, { at: 0 }) !== b.length) throw fsError('ENOSPC'); f.own = f.unsynced = true; f.wall = Date.now(); buf.push(['v', f.ino, f.wall]); later(); memDone(f); } return fn(f.sah); };
   /** A small file that is not open: the browser's snapshot, several times cheaper than opening it. */
   async function snapshot(f, off, segs) { for (let i = 0; ; i++) { while (wall || f.busy) await (wall || f.busy); if (f.mem || f.sah) return read(f, off, segs);
