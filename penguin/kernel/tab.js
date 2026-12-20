@@ -2,7 +2,7 @@
 //   importScripts('.../penguin/kernel/tab.js');
 //   PenguinTab.kernel()   -> a Worker-like object (postMessage, onmessage, addEventListener, terminate) for one conversation;
 //                            every one shares the tab's single Linux (machine-worker.js), each in its own namespace.
-//   PenguinTab.patch()    -> from now on, `new Worker(url)` for a url ending in wali-worker.js gives PenguinTab.kernel() instead,
+//   PenguinTab.patch()    -> starts Linux now (patch({ boot: false }): with the first conversation) and from now on, `new Worker(url)` for a url ending in wali-worker.js gives PenguinTab.kernel() instead,
 //                            so a host that creates walios kernel workers by url needs no change at all (see notes/core.md for the risks).
 //   PenguinTab.boot()     -> start Linux now (else it starts with the first conversation).
 // PenguinTab.base: the url of this folder (default: next to walios's kernel folder, /walios/penguin/kernel/).
@@ -20,14 +20,14 @@
     return mw;
   }
   class Kernel extends EventTarget {
-    constructor() {
+    constructor(url) {
       super(); this.sid = 'k' + (++n); this.onmessage = null; this.onerror = null; this.onmessageerror = null; this._over = false;
       const ch = new MessageChannel(); this._port = ch.port1;
       this._port.onmessage = (e) => {
         const d = e.data; if (d && d.t === '__error') return this._fail(d.message);
         const ev = new MessageEvent('message', { data: d }); this.dispatchEvent(ev); if (typeof this.onmessage === 'function') this.onmessage.call(this, ev);
       };
-      live.add(this); machineWorker().postMessage({ t: 'open', sid: this.sid, port: ch.port2 }, [ch.port2]);
+      live.add(this); machineWorker().postMessage({ t: 'open', sid: this.sid, port: ch.port2, url: url || walios() }, [ch.port2]);
     }
     postMessage(m, transfer) { if (!this._over) this._port.postMessage(m, transfer || []); }
     terminate() { if (this._over) return; this._over = true; live.delete(this); try { this._port.close(); } catch (_) {} try { mw && mw.postMessage({ t: 'end', sid: this.sid }); } catch (_) {} }
@@ -36,14 +36,17 @@
       const ev = new ErrorEvent('error', { message: String(why || 'the Linux machine stopped') }); this.dispatchEvent(ev); if (typeof this.onerror === 'function') this.onerror.call(this, ev);
     }
   }
-  P.kernel = () => new Kernel();
-  P.boot = () => machineWorker().postMessage({ t: 'boot' });
+  // walios's kernel worker url: the one the host asked for, else next to this folder (/walios/penguin/kernel/ -> /walios/kernel/wali-worker.js)
+  const walios = () => new URL('../../kernel/wali-worker.js', P.base || new URL('/walios/penguin/kernel/', g.location.href).href).href;
+  P.kernel = (url) => new Kernel(url);
+  P.boot = () => machineWorker().postMessage({ t: 'boot', url: walios() });
   P.mem = () => new Promise((r) => { const id = ++n; asks.set(id, r); machineWorker().postMessage({ t: 'mem', id }); });
   P.ctl = (argv, stdin) => new Promise((r) => { const id = ++n; asks.set(id, r); machineWorker().postMessage({ t: 'ctl', id, argv, stdin }); });   // tests, diagnosis
   P.patch = (o) => {
     const match = (o && o.match) || /\/wali-worker\.js(?:[?#]|$)/;
     if (g.Worker && g.Worker.__penguin) return;
-    const W = function Worker(url, opts) { if (match.test(String(url))) return P.kernel(); return new RealWorker(url, opts); };
+    const W = function Worker(url, opts) { if (match.test(String(url))) return P.kernel(new URL(String(url), g.location.href).href); return new RealWorker(url, opts); };
     W.prototype = RealWorker.prototype; W.__penguin = true; g.Worker = W;
+    if (!o || o.boot !== false) P.boot();   // Linux boots now, not at the first command (~0.6 s); patch({ boot: false }): at the first command
   };
 })(self);

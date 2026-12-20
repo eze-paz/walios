@@ -39,33 +39,57 @@ const isWasm = (d) => d.length > 8 && d[0] === 0 && d[1] === 0x61 && d[2] === 0x
 const isData = (d) => { let p = 8; const u = () => { let r = 0, s = 0, b; do { b = d[p++]; r += (b & 127) * 2 ** s; s += 7; } while (b & 128); return r; }, skip = () => { const n = u(); p += n; }, limits = () => { const f = d[p++]; u(); if (f & 1) u(); return f; };
   while (p < d.length) { const id = d[p++], n = u(), e = p + n; if (id === 0 && d[p] === 7 && td.decode(d.subarray(p + 1, p + 8)) === 'linking') return true;
     if (id === 2) for (let i = u(); i > 0; i--) { skip(); skip(); const k = d[p++]; if (k === 0) u(); else if (k === 1) { p++; limits(); } else if (k === 2) { if (!(limits() & 2)) return true; } else if (k === 3) p += 2; else { p++; u(); } } p = e; } return false; };
-// already converted: has the custom section walios.block
-const hasBlock = (d) => { let p = 8; const u = () => { let r = 0, s = 0, b; do { b = d[p++]; r += (b & 127) * 2 ** s; s += 7; } while (b & 128); return r; };
-  while (p < d.length) { const id = d[p++], n = u(), e = p + n; if (id === 0) { const l = u(); if (td.decode(d.subarray(p, p + l)) === 'walios.block') return true; } p = e; } return false; };
+// a custom section by name: walios.block = already converted; dylink.0 = a library (.so), not a program
+const hasSection = (d, name) => { let p = 8; const u = () => { let r = 0, s = 0, b; do { b = d[p++]; r += (b & 127) * 2 ** s; s += 7; } while (b & 128); return r; };
+  while (p < d.length) { const id = d[p++], n = u(), e = p + n; if (id === 0) { const l = u(); if (td.decode(d.subarray(p, p + l)) === name) return true; } p = e; } return false; };
+const hasBlock = (d) => hasSection(d, 'walios.block');
+const isProgram = (d) => isWasm(d) && !isData(d) && !hasBlock(d) && !hasSection(d, 'dylink.0');
 export function convert(d) { if (!isWasm(d) || isData(d) || hasBlock(d)) return d; const t = performance.now(); const r = toBlock(toPassive(fewerLocals(d)), {}); stats.convMs += performance.now() - t; stats.converted++; return r; }
 async function key() { if (!convKey) { const h = new Uint8Array(await crypto.subtle.digest('SHA-1', te.encode(toBlock.toString() + fewerLocals.toString() + toPassive.toString()))); convKey = [...h.slice(0, 8)].map((x) => x.toString(16).padStart(2, '0')).join(''); } return convKey; }
 // converted results kept in Cache Storage, by url and converter
 async function cached(kind, url, make) {
   const k = `https://penguin.invalid/${kind}/${await key()}/${encodeURIComponent(new URL(url, BASE).href)}`; let c = null;
-  if (/[?&]v=|^pkg:/.test(url) && typeof caches !== 'undefined') try { c = await caches.open(MINE); const hit = await c.match(k); if (hit) { stats.cacheHits++; return new Uint8Array(await hit.arrayBuffer()); } } catch { c = null; }
+  if (/[?&]v=|^(tarprog:)?pkg:/.test(url) && typeof caches !== 'undefined') try { c = await caches.open(MINE); const hit = await c.match(k); if (hit) { stats.cacheHits++; return new Uint8Array(await hit.arrayBuffer()); } } catch { c = null; }
   const b = await make(); if (c) try { await c.put(k, new Response(b)); } catch {} return b;
 }
 
-// ---- tars: gunzip, convert the wasm in it, give the helper a plain tar
+// ---- tars: gunzip, give the helper a plain tar. Its libraries (.so) are converted; its programs are not: each becomes a 16-byte stub
+// '#!wali-manifest' (the adapter execs a stub as /.walios/run/<its name>) and is taken from the tar and converted on its first run, as a
+// package's own program is. git's tar holds 10 programs (53 MB: git-http-push, git-remote-http, ...) that took 4-10 s to convert before
+// git's first run, used or not.
+const STUB = te.encode('#!wali-manifest\n');
+const tarProgs = new Map();   // program name -> { url: the tar, path: in the tar }
+const gunzip = async (b) => (b[0] === 0x1f && b[1] === 0x8b ? new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) : b);
 async function plainTar(url) {
-  return cached('tar', url, async () => { let b = await bytesOf(url);
-    if (b[0] === 0x1f && b[1] === 0x8b) b = new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
-    return convertTar(b); });
+  const b = await cached('tarl', url, async () => convertTar(await gunzip(await bytesOf(url))));
+  eachEntry(b, (e) => { if (e.type === '1' ? isStubPath.has(url + '\0' + e.link) : e.size === STUB.length && same(b.subarray(e.data, e.data + e.size), STUB)) {
+    const path = e.type === '1' ? e.link : e.name; if (e.type !== '1') isStubPath.add(url + '\0' + path); tarProgs.set(baseName(e.name), { url, path }); } });
+  return b;
+}
+const isStubPath = new Set(), baseName = (p) => p.replace(/\/+$/, '').slice(p.replace(/\/+$/, '').lastIndexOf('/') + 1), same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+// every entry of a tar: { name (GNU long names and ustar prefixes joined), type, link, size, head (offset of its header), data, next }
+function eachEntry(b, f) {
+  const str = (a, n) => { let e = a; while (e < a + n && b[e]) e++; return td.decode(b.subarray(a, e)); };
+  let o = 0, long = null, longLink = null;
+  while (o + 512 <= b.length && b[o]) { const type = String.fromCharCode(b[o + 156] || 48), size = b[o + 124] & 128 ? 0 : parseInt(str(o + 124, 12), 8) || 0, data = o + 512, next = data + Math.ceil(size / 512) * 512;
+    if (type === 'L') { long = str(data, size); o = next; continue; } if (type === 'K') { longLink = str(data, size); o = next; continue; }
+    const pre = str(o + 345, 155), name = long || (pre && str(o + 257, 6).startsWith('ustar') ? pre + '/' : '') + str(o, 100), link = longLink || str(o + 157, 100);
+    long = longLink = null; f({ name: name.replace(/^\.\//, ''), type, link: link.replace(/^\.\//, ''), size, head: o, data, next }); o = next; }
 }
 function convertTar(b) {
-  const parts = []; let o = 0, last = 0;
-  const str = (a, n) => { let e = a; while (e < a + n && b[e]) e++; return td.decode(b.subarray(a, e)); };
-  while (o + 512 <= b.length && b[o]) { const t = String.fromCharCode(b[o + 156] || 48), size = b[o + 124] & 128 ? 0 : parseInt(str(o + 124, 12), 8) || 0, data = o + 512, next = data + Math.ceil(size / 512) * 512;
-    if ((t === '0' || t === '7') && size > 8 && b[data] === 0 && b[data + 1] === 0x61) { const d = b.subarray(data, data + size), c = convert(d);
-      if (c !== d) { parts.push(b.subarray(last, o)); const h = b.slice(o, o + 512); h.set(te.encode(c.length.toString(8).padStart(11, '0') + '\0'), 124); h.fill(32, 148, 156);
-        let s = 0; for (const x of h) s += x; h.set(te.encode(s.toString(8).padStart(6, '0') + '\0 '), 148); parts.push(h, c, new Uint8Array(-c.length & 511)); last = next; } }
-    o = next; }
+  const parts = []; let last = 0;
+  eachEntry(b, ({ type, size, head, data, next }) => {
+    if ((type === '0' || type === '7') && size > 8 && b[data] === 0 && b[data + 1] === 0x61) { const d = b.subarray(data, data + size), c = isProgram(d) ? STUB : convert(d);
+      if (c !== d) { parts.push(b.subarray(last, head)); const h = b.slice(head, head + 512); h.set(te.encode(c.length.toString(8).padStart(11, '0') + '\0'), 124); h.fill(32, 148, 156);
+        let s = 0; for (const x of h) s += x; h.set(te.encode(s.toString(8).padStart(6, '0') + '\0 '), 148); parts.push(h, c, new Uint8Array(-c.length & 511)); last = next; } } });
   if (!parts.length) return b; parts.push(b.subarray(last)); const r = new Uint8Array(parts.reduce((n, x) => n + x.length, 0)); let q = 0; for (const x of parts) { r.set(x, q); q += x.length; } return r;
+}
+// a program a tar left as a stub: its bytes from the tar (the tar's download is in the browser's caches; the unpacked tar kept 30 s for the next one)
+const tarsOpen = new Map();
+async function tarEntry({ url, path }) {
+  let p = tarsOpen.get(url); if (!p) { p = bytesOf(url).then(gunzip); tarsOpen.set(url, p); p.catch(() => tarsOpen.delete(url)); setTimeout(() => tarsOpen.delete(url), 30000); }
+  const b = await p; let r = null; eachEntry(b, (e) => { if (!r && e.name === path && (e.type === '0' || e.type === '7')) r = b.slice(e.data, e.data + e.size); });
+  if (!r) throw new Error(`${path}: not in ${url}`); return r;
 }
 
 // ---- the helper: a busybox shell in Linux that unpacks tars and runs small scripts for us
@@ -108,12 +132,33 @@ function stubs(names, force, r) { if (!names.length) return Promise.resolve();
 
 // ---- programs
 function program(name) {
-  const url = manifest[name]; if (!url) return null;
+  let url = manifest[name]; const tp = !url && tarProgs.get(name); if (!url && !tp) return null; if (tp) url = 'tarprog:' + tp.url + '#' + tp.path;
   let p = progs.get(url);
-  if (!p) { const t = performance.now(); p = cached('prog', url, async () => convert(await bytesOf(url))).then((b) => { stats.progs++; stats.progMs += performance.now() - t; log(`[pkg] loaded ${url} (${Math.round(performance.now() - t)} ms)\n`); return b; });
+  if (!p) { const t = performance.now(); p = cached('prog', url, async () => { const isNode = /(^|\/)node-stub\.wasm([?#]|$)/.test(url), d = tp ? await tarEntry(tp) : await bytesOf(url); return isNode ? nodeMark(url, convert(nodeStub(d))) : convert(d); }).then((b) => { stats.progs++; stats.progMs += performance.now() - t; log(`[pkg] loaded ${url} (${Math.round(performance.now() - t)} ms)\n`); return b; });
     progs.set(url, p); p.catch((e) => { progs.delete(url); log(`[pkg] failed to load ${url}: ${e.message || e}\n`); }); }
   return p.then(async (b) => { await companion(url); return b; }, () => null);
 }
+// walios's node is node-stub.wasm, whose process runs node's JavaScript in kernel/node/node-proc-worker.js next to it: the adapter finds that
+// worker's url in the custom section penguin.node (wali-adapter.js serveNode)
+// node-stub.wasm made again for the shared memory: its imports in their order (node calls them by name), plus SYS_brk, which the conversion
+// needs; an empty _start and a table. Its code never runs.
+function nodeStub(b) {
+  let o = 8; const leb = () => { let r = 0, s = 0, x; do { x = b[o++]; r += (x & 127) * 2 ** s; s += 7; } while (x & 128); return r; }, un = (n) => { const r = []; do { let x = n & 127; n = Math.floor(n / 128); if (n) x |= 128; r.push(x); } while (n); return r; };
+  let types = null, imps = null; while (o < b.length) { const id = b[o++], n = leb(), e = o + n; if (id === 1) types = [o, e]; if (id === 2) imps = [o, e]; o = e; }
+  if (!types || !imps) return b;
+  o = types[0]; const nt = leb(), tRest = b.subarray(o, types[1]); o = imps[0]; const ni = leb(), iRest = b.subarray(o, imps[1]);
+  const str = (s) => { const x = te.encode(s); return [...un(x.length), ...x]; }, sec = (id, body) => [id, ...un(body.length), ...body];
+  const typeSec = sec(1, [...un(nt + 2), ...tRest, 0x60, 1, 0x7f, 1, 0x7e, 0x60, 0, 0]);   // nt: (i32) -> i64 for brk, nt + 1: () -> ()
+  const impSec = sec(2, [...un(ni + 1), ...iRest, ...str('wali'), ...str('SYS_brk'), 0, ...un(nt)]);
+  let nf = 0; o = imps[0]; leb(); for (let i = 0; i < ni; i++) { o += leb(); o += leb(); const k = b[o++]; if (k === 0) { leb(); nf++; } else if (k === 1) { o++; const f = b[o++]; leb(); if (f & 1) leb(); } else if (k === 2) { const f = b[o++]; leb(); if (f & 1) leb(); } else if (k === 3) o += 2; else { o++; leb(); } }
+  const out = [...b.subarray(0, 8), ...typeSec, ...impSec, ...sec(3, [1, ...un(nt + 1)]), ...sec(4, [1, 0x70, 0, 1]), ...sec(6, [0]),
+    ...sec(7, [2, ...str('_start'), 0, ...un(nf + 1), ...str('__indirect_function_table'), 1, 0]), ...sec(10, [1, 2, 0, 0x0b])];
+  return new Uint8Array(out);
+}
+function nodeMark(url, b) {
+  const leb = (n) => { const r = []; do { let x = n & 127; n >>>= 7; if (n) x |= 128; r.push(x); } while (n); return r; };
+  const name = te.encode('penguin.node'), v = te.encode(new URL('node-proc-worker.js?v=nl3', new URL(url, BASE)).href), body = [...leb(name.length), ...name, ...v];
+  const r = new Uint8Array(b.length + 1 + leb(body.length).length + body.length); r.set(b); r.set([0, ...leb(body.length), ...body], b.length); return r; }
 // a program's companion tars (python's stdlib, perl's library): unpacked before its first run; a failed one is tried again at the next run
 function companion(url) { const l = lazyTars[url]; if (!l || !l.length) return true; let p = companions.get(url);
   if (!p) { p = (async () => { let ok = true; for (const [u, prefix] of l) try { await loadTar(u, prefix); } catch (e) { ok = false; log(`[pkg] companion ${u} failed: ${e.message || e}\n`); } if (!ok) companions.delete(url); return ok; })(); companions.set(url, p); }
