@@ -25,7 +25,8 @@ export function pkgPlug(o = {}) {
           else if (m.t === 'tar-mounted') { const s = tarBy.get(m.url); tarBy.delete(m.url); s ? s.send(m) : post?.(m); }
           else post?.(m);
         },
-        base: o.base || self.location.href, remote: await import('../host/dist/virtio/remote.js'), sidRoot: '/run/pg/s/{sid}/m', log: log || (() => {}), debug: o.debug || '' });
+        base: o.base || (() => self.PENGUIN_WALIOS_BASE || self.location.href),   // walios's kernel url (tab.js): what walios's relative manifest entries (./node/node-stub.wasm) are relative to
+        remote: await import('../host/dist/virtio/remote.js'), sidRoot: '/run/pg/s/{sid}/m', log: log || (() => {}), debug: o.debug || '' });
       return { devices: [pkg.device] };
     },
     // /dev is shared by every conversation, so /dev/hostcall points at /run/hostcall, which is each conversation's own (its /run is in its

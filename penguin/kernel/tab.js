@@ -20,14 +20,14 @@
     return mw;
   }
   class Kernel extends EventTarget {
-    constructor() {
+    constructor(url) {
       super(); this.sid = 'k' + (++n); this.onmessage = null; this.onerror = null; this.onmessageerror = null; this._over = false;
       const ch = new MessageChannel(); this._port = ch.port1;
       this._port.onmessage = (e) => {
         const d = e.data; if (d && d.t === '__error') return this._fail(d.message);
         const ev = new MessageEvent('message', { data: d }); this.dispatchEvent(ev); if (typeof this.onmessage === 'function') this.onmessage.call(this, ev);
       };
-      live.add(this); machineWorker().postMessage({ t: 'open', sid: this.sid, port: ch.port2 }, [ch.port2]);
+      live.add(this); machineWorker().postMessage({ t: 'open', sid: this.sid, port: ch.port2, url: url || walios() }, [ch.port2]);
     }
     postMessage(m, transfer) { if (!this._over) this._port.postMessage(m, transfer || []); }
     terminate() { if (this._over) return; this._over = true; live.delete(this); try { this._port.close(); } catch (_) {} try { mw && mw.postMessage({ t: 'end', sid: this.sid }); } catch (_) {} }
@@ -36,14 +36,16 @@
       const ev = new ErrorEvent('error', { message: String(why || 'the Linux machine stopped') }); this.dispatchEvent(ev); if (typeof this.onerror === 'function') this.onerror.call(this, ev);
     }
   }
-  P.kernel = () => new Kernel();
-  P.boot = () => machineWorker().postMessage({ t: 'boot' });
+  // walios's kernel worker url: the one the host asked for, else next to this folder (/walios/penguin/kernel/ -> /walios/kernel/wali-worker.js)
+  const walios = () => new URL('../../kernel/wali-worker.js', P.base || new URL('/walios/penguin/kernel/', g.location.href).href).href;
+  P.kernel = (url) => new Kernel(url);
+  P.boot = () => machineWorker().postMessage({ t: 'boot', url: walios() });
   P.mem = () => new Promise((r) => { const id = ++n; asks.set(id, r); machineWorker().postMessage({ t: 'mem', id }); });
   P.ctl = (argv, stdin) => new Promise((r) => { const id = ++n; asks.set(id, r); machineWorker().postMessage({ t: 'ctl', id, argv, stdin }); });   // tests, diagnosis
   P.patch = (o) => {
     const match = (o && o.match) || /\/wali-worker\.js(?:[?#]|$)/;
     if (g.Worker && g.Worker.__penguin) return;
-    const W = function Worker(url, opts) { if (match.test(String(url))) return P.kernel(); return new RealWorker(url, opts); };
+    const W = function Worker(url, opts) { if (match.test(String(url))) return P.kernel(new URL(String(url), g.location.href).href); return new RealWorker(url, opts); };
     W.prototype = RealWorker.prototype; W.__penguin = true; g.Worker = W;
   };
 })(self);

@@ -605,7 +605,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   // its entry runs in the same loop, and the child, like on Linux a copy of just that thread, replays the thread's entry instead of _start.
   let thr = null;
   function run() { if (blk) blk.acquire(); if (LP && !full) setAside(); ready = true; loop(); }
-  function entry() { if (thr) inst.exports.__wasm_thread_start_libc(thr.tid, thr.a); else inst.exports._start(); }
+  function entry() { if (thr) inst.exports.__wasm_thread_start_libc(thr.tid, thr.a); else if (nodeUrl) serveNode(); else inst.exports._start(); }
   function loop() {
     for (;;) {
       entry();
@@ -643,6 +643,71 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
       if (x instanceof WebAssembly.Exception && !win) { const q = S() + 600; view(); const m = was || [sig < 33 ? 2 ** (sig - 1) : 0, sig < 33 ? 0 : 2 ** (sig - 33)]; dv.setUint32(q, m[0], true); dv.setUint32(q + 4, m[1], true); K1(NR.rt_sigprocmask, was ? 2 : 1, q, 0, 8, 0, 0); mask = was; } throw x; }
     finally { if (w0) { win = w0; outer--; } if (extra) release(extra, PAGE); scratch = s0 || scratch; top = t0; }
   }
+  // ---- node: walios runs node's JavaScript on the page's V8 (kernel/node/node-proc-worker.js) as a process whose program is node-stub.wasm,
+  // a WALI module that only declares node's system calls. The packages worker marks the stub with the worker's url (section penguin.node).
+  // Here the stub's process starts that worker, unchanged, and serves its calls as walios's kernel does (a control block: state, call
+  // number, arguments, result), each through this adapter into Linux. node's buffers live in a memory of its own, so every pointer an
+  // argument holds is copied into this program's memory before the call and back after it (NODE_ARGS says which, and how many bytes).
+  const nodeUrl = (() => { const s = WebAssembly.Module.customSections(module, 'penguin.node')[0]; return s ? dec.decode(s) : null; })();
+  // per call: [argument, kind, size]: c = C string in, i = bytes in, o = bytes out, b = both, v = a null-ended list of C strings (4-byte pointers),
+  // V = an iovec list (8 bytes each), size = a number, 'aK' = argument K, 'nK' = argument K pollfds (8 bytes), 'mK' = posix_spawn's fd pairs, '*K' = the length argument K points at
+  const NODE_ARGS = { open: [[0, 'c']], openat: [[1, 'c']], read: [[1, 'o', 'a2']], write: [[1, 'i', 'a2']], fstat: [[1, 'o', 144]], stat: [[0, 'c'], [1, 'o', 144]],
+    lstat: [[0, 'c'], [1, 'o', 144]], newfstatat: [[1, 'c'], [2, 'o', 144]], mkdir: [[0, 'c']], rmdir: [[0, 'c']], unlink: [[0, 'c']], getdents64: [[1, 'o', 'a2']],
+    access: [[0, 'c']], rename: [[0, 'c'], [1, 'c']], readlink: [[0, 'c'], [1, 'o', 'a2']], chdir: [[0, 'c']], getcwd: [[0, 'o', 'a1']],
+    connect: [[1, 'i', 'a2']], bind: [[1, 'i', 'a2']], accept4: [[1, 'o', '*2'], [2, 'b', 4]], sendto: [[1, 'i', 'a2'], [4, 'i', 'a5']],
+    recvfrom: [[1, 'o', 'a2'], [4, 'o', '*5'], [5, 'b', 4]], setsockopt: [[3, 'i', 'a4']], getsockopt: [[3, 'o', '*4'], [4, 'b', 4]],
+    posix_spawn: [[0, 'c'], [1, 'v'], [2, 'v'], [3, 'i', 'm4']], wait4: [[1, 'o', 4], [3, 'o', 144]], pipe2: [[0, 'o', 8]], poll: [[0, 'b', 'n1']],
+    socketpair: [[3, 'o', 8]], getsockname: [[1, 'o', '*2'], [2, 'b', 4]], getpeername: [[1, 'o', '*2'], [2, 'b', 4]], symlink: [[0, 'c'], [1, 'c']],
+    link: [[0, 'c'], [1, 'c']], chmod: [[0, 'c']], chown: [[0, 'c']], lchown: [[0, 'c']], utimensat: [[1, 'c'], [2, 'i', 32]], truncate: [[0, 'c']],
+    pread64: [[1, 'o', 'a2']], pwrite64: [[1, 'i', 'a2']], readv: [[1, 'V']], statfs: [[0, 'c'], [1, 'o', 120]], getrandom: [[0, 'o', 'a1']],
+    rt_sigaction: [[1, 'i', 32], [2, 'o', 32]], __cl_copy_argv: [[0, 'o', 'argv']], __get_init_envfile: [[0, 'o', 'a1']] };
+  const NODE_IOCTL = { 0x5413: ['o', 8], 0x5401: ['o', 60], 0x5402: ['i', 60], 0x5403: ['i', 60], 0x5404: ['i', 60], 0x541b: ['o', 4], 0x5421: ['i', 4], 0x540f: ['o', 4], 0x5410: ['i', 4] };
+  const NODE_I64 = { lseek: 1, pread64: 3, pwrite64: 3, ftruncate: 1, truncate: 1 }, NODE_BUF = 8 << 20;
+  function serveNode() {
+    const say = (s) => { const b = enc.encode(s), t = alloc(b.length + 1); if (t < 0) return; view(); u8.set(b, t); K(NR.write, 2, t, b.length, 0, 0, 0); release(t, b.length + 1); };
+    const names = listImports(module).filter((i) => i.kind === 'function').map((i) => i.module + '.' + i.name);
+    const cs = new SharedArrayBuffer(256), c32 = new Int32Array(cs), c64 = new BigInt64Array(cs), bb = alloc(NODE_BUF); let nm;
+    if (bb < 0) { say('node: out of memory\n'); sys.exit_group(127); return; }
+    // node's worker is made by the machine's thread (machine-worker.js penguinNode): one made here would not start while this one waits.
+    // It ends when node is done, or when this program stops beating (word 12) outside a call (word 13).
+    const post = globalThis.__penguinPost;
+    try { nm = new WebAssembly.Memory({ initial: 160, maximum: 16384, shared: true }); if (!post) throw new Error('no channel to the machine'); post({ type: 'penguin_node', url: nodeUrl, ctl: cs, names, memory: nm }); }
+    catch (e) { say('node: its worker did not start (' + nodeUrl + '): ' + ((e && e.message) || e) + '\n'); sys.exit_group(127); return; }
+    for (;;) {
+      const st = Atomics.load(c32, 0);
+      if (st === 1) {   // a call
+        const a = []; for (let k = 0, n = c32[2]; k < n; k++) a.push(c64[8 + k]);
+        let r; Atomics.store(c32, 13, 1); try { r = nodeCall(names[c32[1]] || '', a, nm, bb); } catch (e) { if (e instanceof RangeError) r = EINVAL; else throw e; } finally { Atomics.store(c32, 13, 0); }
+        c64[24] = BigInt(r); Atomics.store(c32, 0, 2); Atomics.notify(c32, 0); continue; }
+      if (st === 3 || st === 4) { const code = Atomics.load(c32, 3) & 0xff; Atomics.store(c32, 14, 1); sys.exit_group(code); return; }   // node is done (word 14: the machine ends its worker)
+      Atomics.add(c32, 12, 1);
+      if (Atomics.wait(c32, 0, st, 100) === 'timed-out') K(NR.getppid, 0, 0, 0, 0, 0, 0);   // a call now and then: Linux delivers a signal (kill, ^C) on its way back
+    }
+  }
+  function nodeCall(full, a, nm, bb) {
+    const wali = full.slice(5), name = wali.startsWith('SYS_') ? wali.slice(4) : wali, f = waliBag[wali];
+    if (!f || name === '__wasm_thread_spawn') return ENOSYS;   // worker_threads: not here
+    const nu8 = new Uint8Array(nm.buffer), ndv = new DataView(nm.buffer), args = a.map((v, k) => (NODE_I64[name] === k ? v : Number(BigInt.asIntN(32, v)))), orig = args.slice(), outs = [];
+    let top = 0; const room = (n) => { const p = bb + top; top = (top + n + 8) & ~7; if (top > NODE_BUF) throw new RangeError('node: call too big'); return p; };
+    const cin = (p) => { let e = p; while (nu8[e]) e++; const q = room(e - p + 1); view(); u8.set(nu8.subarray(p, e + 1), q); return q; };
+    let spec = NODE_ARGS[name] || [];
+    if (name === 'ioctl') { const io = NODE_IOCTL[args[1] >>> 0]; spec = io ? [[2, io[0], io[1]]] : []; }
+    if (name === 'rt_sigaction' && args[1] && ![0, 1, -2].includes(ndv.getInt32(args[1] >>> 0, true))) return 0;   // a handler of node's own: not delivered here (the default action stays)
+    for (const [k, kind, sz] of spec) {
+      const p = orig[k] >>> 0; if (!p) continue;
+      if (kind === 'c') { args[k] = cin(p); continue; }
+      if (kind === 'v') { const l = []; for (let i = 0; ; i++) { const s = ndv.getUint32(p + 4 * i, true); if (!s) break; l.push(cin(s)); } const q = room(4 * l.length + 4); view(); l.forEach((s, i) => dv.setUint32(q + 4 * i, s, true)); dv.setUint32(q + 4 * l.length, 0, true); args[k] = q; continue; }
+      if (kind === 'V') { const n = orig[2] >>> 0, q = room(8 * n); for (let i = 0; i < n; i++) { const b = ndv.getUint32(p + 8 * i, true), len = Math.min(ndv.getUint32(p + 8 * i + 4, true), NODE_BUF >> 2), d = room(len); view(); dv.setUint32(q + 8 * i, d, true); dv.setUint32(q + 8 * i + 4, len, true); outs.push([b, d, len]); } args[k] = q; continue; }
+      let n = typeof sz === 'number' ? sz : sz === 'argv' ? Number(waliBag.__cl_get_argv_len(args[1])) + 1 : sz[0] === 'a' ? orig[+sz[1]] >>> 0 : sz[0] === 'n' ? (orig[+sz[1]] >>> 0) * 8
+        : sz[0] === 'm' ? (orig[+sz[1]] & 0xffff) * 8 : sz[0] === '*' ? (orig[+sz[1]] ? Math.min(ndv.getUint32(orig[+sz[1]] >>> 0, true), 4096) : 0) : 0;
+      if (sz[0] === 'a' && n > NODE_BUF >> 1) { n = NODE_BUF >> 1; args[+sz[1]] = n; }   // a short read or write, as Linux may make
+      const q = room(n); view(); if (kind !== 'o') u8.set(nu8.subarray(p, p + n), q); else u8.fill(0, q, q + n); args[k] = q; if (kind !== 'i') outs.push([p, q, n]);
+    }
+    const r = f(...args); view();
+    for (const [p, q, n] of outs) nu8.set(u8.subarray(q, q + n), p);
+    return typeof r === 'bigint' ? r : BigInt(r | 0);
+  }
+
   return { imports, addRoom: (p, n) => { spare = n ? [p, n] : null; }, attach: (i) => { inst = i; stackTop = i.exports.__stack_pointer?.value >>> 0; if (blk) { const t = i.exports.__indirect_function_table; if (t) { const n = t.length; try { t.grow(1); t.set(n, i.exports.__blk_tick); blk.slot = n; } catch { /* a fixed table: this program cannot load modules */ } } blk.inst = i; blk.sync(); } if (dlFrom) relink(dlFrom); }, dlState, run, forkChild, vforkChild, threadChild, callHandler, handlerOf };
 }
 

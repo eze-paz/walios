@@ -129,10 +129,31 @@ function stubs(names, force, r) { if (!names.length) return Promise.resolve();
 function program(name) {
   let url = manifest[name]; const tp = !url && tarProgs.get(name); if (!url && !tp) return null; if (tp) url = 'tarprog:' + tp.url + '#' + tp.path;
   let p = progs.get(url);
-  if (!p) { const t = performance.now(); p = cached('prog', url, async () => convert(tp ? await tarEntry(tp) : await bytesOf(url))).then((b) => { stats.progs++; stats.progMs += performance.now() - t; log(`[pkg] loaded ${url} (${Math.round(performance.now() - t)} ms)\n`); return b; });
+  if (!p) { const t = performance.now(); p = cached('prog', url, async () => { const isNode = /(^|\/)node-stub\.wasm([?#]|$)/.test(url), d = tp ? await tarEntry(tp) : await bytesOf(url); return isNode ? nodeMark(url, convert(nodeStub(d))) : convert(d); }).then((b) => { stats.progs++; stats.progMs += performance.now() - t; log(`[pkg] loaded ${url} (${Math.round(performance.now() - t)} ms)\n`); return b; });
     progs.set(url, p); p.catch((e) => { progs.delete(url); log(`[pkg] failed to load ${url}: ${e.message || e}\n`); }); }
   return p.then(async (b) => { await companion(url); return b; }, () => null);
 }
+// walios's node is node-stub.wasm, whose process runs node's JavaScript in kernel/node/node-proc-worker.js next to it: the adapter finds that
+// worker's url in the custom section penguin.node (wali-adapter.js serveNode)
+// node-stub.wasm made again for the shared memory: its imports in their order (node calls them by name), plus SYS_brk, which the conversion
+// needs; an empty _start and a table. Its code never runs.
+function nodeStub(b) {
+  let o = 8; const leb = () => { let r = 0, s = 0, x; do { x = b[o++]; r += (x & 127) * 2 ** s; s += 7; } while (x & 128); return r; }, un = (n) => { const r = []; do { let x = n & 127; n = Math.floor(n / 128); if (n) x |= 128; r.push(x); } while (n); return r; };
+  let types = null, imps = null; while (o < b.length) { const id = b[o++], n = leb(), e = o + n; if (id === 1) types = [o, e]; if (id === 2) imps = [o, e]; o = e; }
+  if (!types || !imps) return b;
+  o = types[0]; const nt = leb(), tRest = b.subarray(o, types[1]); o = imps[0]; const ni = leb(), iRest = b.subarray(o, imps[1]);
+  const str = (s) => { const x = te.encode(s); return [...un(x.length), ...x]; }, sec = (id, body) => [id, ...un(body.length), ...body];
+  const typeSec = sec(1, [...un(nt + 2), ...tRest, 0x60, 1, 0x7f, 1, 0x7e, 0x60, 0, 0]);   // nt: (i32) -> i64 for brk, nt + 1: () -> ()
+  const impSec = sec(2, [...un(ni + 1), ...iRest, ...str('wali'), ...str('SYS_brk'), 0, ...un(nt)]);
+  let nf = 0; o = imps[0]; leb(); for (let i = 0; i < ni; i++) { o += leb(); o += leb(); const k = b[o++]; if (k === 0) { leb(); nf++; } else if (k === 1) { o++; const f = b[o++]; leb(); if (f & 1) leb(); } else if (k === 2) { const f = b[o++]; leb(); if (f & 1) leb(); } else if (k === 3) o += 2; else { o++; leb(); } }
+  const out = [...b.subarray(0, 8), ...typeSec, ...impSec, ...sec(3, [1, ...un(nt + 1)]), ...sec(4, [1, 0x70, 0, 1]), ...sec(6, [0]),
+    ...sec(7, [2, ...str('_start'), 0, ...un(nf + 1), ...str('__indirect_function_table'), 1, 0]), ...sec(10, [1, 2, 0, 0x0b])];
+  return new Uint8Array(out);
+}
+function nodeMark(url, b) {
+  const leb = (n) => { const r = []; do { let x = n & 127; n >>>= 7; if (n) x |= 128; r.push(x); } while (n); return r; };
+  const name = te.encode('penguin.node'), v = te.encode(new URL('node-proc-worker.js?v=nl3', new URL(url, BASE)).href), body = [...leb(name.length), ...name, ...v];
+  const r = new Uint8Array(b.length + 1 + leb(body.length).length + body.length); r.set(b); r.set([0, ...leb(body.length), ...body], b.length); return r; }
 // a program's companion tars (python's stdlib, perl's library): unpacked before its first run; a failed one is tried again at the next run
 function companion(url) { const l = lazyTars[url]; if (!l || !l.length) return true; let p = companions.get(url);
   if (!p) { p = (async () => { let ok = true; for (const [u, prefix] of l) try { await loadTar(u, prefix); } catch (e) { ok = false; log(`[pkg] companion ${u} failed: ${e.message || e}\n`); } if (!ok) companions.delete(url); return ok; })(); companions.set(url, p); }
