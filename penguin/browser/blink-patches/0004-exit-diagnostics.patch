@@ -1,0 +1,55 @@
+diff --git a/blink/blink.c b/blink/blink.c
+index fe19fa2..cff724c 100644
+--- a/blink/blink.c
++++ b/blink/blink.c
+@@ -150,6 +150,8 @@ void TerminateSignal(struct Machine *m, int sig, int code) {
+   int syssig;
+   struct sigaction sa;
+   unassert(!IsSignalIgnoredByDefault(sig));
++  LOGF("tid %d terminating on %s (rip=%#" PRIx64 " code=%d faultaddr=%#" PRIx64 ")",
++       m->tid, DescribeSignal(sig), m->ip, code, m->faultaddr);
+   KillOtherThreads(m->system);
+ #ifdef HAVE_JIT
+   DisableJit(&m->system->jit);  // unmapping exec pages is slow
+diff --git a/blink/memorymalloc.c b/blink/memorymalloc.c
+index 845a619..5058faa 100644
+--- a/blink/memorymalloc.c
++++ b/blink/memorymalloc.c
+@@ -371,7 +371,6 @@ void KillOtherThreads(struct System *s) {
+     FreeMachine(g_machine);
+     pthread_exit(EXIT_SUCCESS);
+   }
+-StartOver:
+   unassert(s == g_machine->system);
+   unassert(!dll_is_empty(s->machines));
+   for (t = 0; !IsOrphan(g_machine); ++t) {
+@@ -385,11 +384,13 @@ StartOver:
+         if (t < 10) {
+           pthread_kill(m->thread, SIGSYS);
+         } else {
+-          LOGF("kill9'd thread after 10 tries");
+-          pthread_kill(m->thread, SIGKILL);
+-          dll_remove(&s->machines, e);
++          // A thread blocked in the host (e.g. a futex wait the host's
++          // signal can't interrupt) is left alone: exiting the process
++          // ends it anyway, while SIGKILL here would end the process
++          // before the exit status or the fatal signal is reported.
++          LOGF("tid %d didn't stop after 10 tries; leaving it", m->tid);
+           UNLOCK(&s->machines_lock);
+-          goto StartOver;
++          return;
+         }
+       }
+     }
+diff --git a/blink/syscall.c b/blink/syscall.c
+index cc04971..e3644d6 100644
+--- a/blink/syscall.c
++++ b/blink/syscall.c
+@@ -377,6 +377,7 @@ static void ClearChildTid(struct Machine *m) {
+ 
+ _Noreturn void SysExitGroup(struct Machine *m, int rc) {
+   THR_LOGF("pid=%d tid=%d SysExitGroup", m->system->pid, m->tid);
++  LOGF("tid %d exit_group(%d)", m->tid, rc);
+   ClearChildTid(m);
+   if (m->system->isfork) {
+ #ifndef NDEBUG

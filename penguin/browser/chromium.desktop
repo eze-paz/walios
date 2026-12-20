@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Chromium
+GenericName=Web Browser
+Comment=Alpine's x86-64 Chromium, run by walios's x86-64 emulator
+Exec=chromium %U
+Icon=web-browser
+Categories=Network;WebBrowser;
+StartupNotify=false
