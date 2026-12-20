@@ -51,6 +51,7 @@ fs.writeFileSync('host/dist/worker.js', s); console.log('host/ ready');
 await import('./patch-blocks.mjs');
 await import('./patch-fast.mjs');
 await import('./patch-trace.mjs');
+await import('./patch-caps.mjs');   // bootMachine({ kernelMB }): a ceiling for Linux's memory (patch-caps.mjs)
 
 { // node's worker_threads (wali-adapter.js serveNode): the start message of a new Linux thread carries what the creating thread set in
   // globalThis.__penguinNodeNext (node's memory, the node thread's control block); the new worker finds it in __penguinNodeThread.

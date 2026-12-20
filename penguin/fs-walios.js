@@ -107,15 +107,24 @@ export function keepTar(raw, max) {
 // The devices are mounted once in the base namespace at WF/b and WF/i; a conversation's folder there (WF/b/<sid>, WF/i/<sid>) is bound
 // into its namespace ($M = its root) for each run. Calls take the conversation's sid first; post(sid, msg) gets what goes to it.
 export const WF = '/run/pg/wf';
-export async function waliosTab({ post = () => {}, bridgeTag = 'wbridge', imageTag = 'wimage', base } = {}) {
+export async function waliosTab({ post = () => {}, bridgeTag = 'wbridge', imageTag = 'wimage', base, tmp } = {}) {
   const ch = new MessageChannel();
   const opts = (kind, tag, port) => ({ kind, tag, writeback: false, peer: port, transfer: [port], onEvent: (e) => { if (e && e.sid !== undefined) post(e.sid, e.m); }, ...(base || {}) });
   const [bridge, image] = await Promise.all([storage(opts('walios-bridges', bridgeTag, ch.port1)), storage(opts('walios-images', imageTag, ch.port2))]);
+  // the machine's scratch folder (o.tmp !== false): a folder of browser storage served by the same device as the disk image, at WF/i/.tmp;
+  // each conversation's /tmp is its own folder there (waliosPlug sessionLines), so what programs write in /tmp is not kept in the kernel's RAM,
+  // which grows and never shrinks. Gone with the tab (fs-worker.js tmpBackend deletes leftovers of closed tabs).
+  let tmpOk = false;
+  if (tmp !== false) try { tmpOk = !!(await image.call('add', { sid: '.tmp', tmpFolder: '.penguin-tmp/' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8) })); } catch (_) { tmpOk = false; }
   const conv = new Map();
   const st = (sid) => { sid = String(sid); let s = conv.get(sid); if (!s) conv.set(sid, (s = { sid, cfg: null, sab: null, bridgeOn: false, imageOn: false, mounted: { image: null, bridge: null }, binds: new Set(), links: new Set() })); return s; };
   const addImage = async (s) => { if (s.imageOn) return; await image.call('add', { sid: s.sid }); s.imageOn = true; if (s.cfg) await image.call('hostCfg', { sid: s.sid, m: s.cfg }); };
   const t = {
-    devices: [bridge.device, image.device], bridge, image,
+    devices: [bridge.device, image.device], bridge, image, get tmp() { return tmpOk; },
+    // shell lines for a conversation's namespace ($M its root): its /tmp on the scratch folder. X11's sockets (/tmp/.X11-unix) stay the
+    // base's, in RAM, as before: the X server runs in the base, and a client looks for its socket there. If the folder cannot be made, /tmp stays in RAM.
+    tmpLines: (sid) => (tmpOk ? `T=${WF}/i/.tmp/${sid}; if mkdir -p $T && chmod 1777 $T && mount --bind $T "$M/tmp"; then mkdir -p /tmp/.X11-unix "$M/tmp/.X11-unix" && chmod 1777 /tmp/.X11-unix && mount --bind /tmp/.X11-unix "$M/tmp/.X11-unix"; fi` : ''),
+    tmpEnd: (sid) => (tmpOk ? `rm -rf ${WF}/i/.tmp/${sid}` : ''),
     initLines: () => `mkdir -p ${WF}/b ${WF}/i && mount -t virtiofs ${bridgeTag} ${WF}/b && mount -t virtiofs ${imageTag} ${WF}/i`,
     async hostCfg(sid, m) { const s = st(sid); s.cfg = m; if (s.bridgeOn) await bridge.call('hostCfg', { sid: s.sid, m }); if (s.imageOn) await image.call('hostCfg', { sid: s.sid, m }); },
     async opfsSab(sid, m) {
@@ -179,6 +188,7 @@ export function waliosPlug(o = {}) {
       return { devices: tab.devices };
     },
     initLines(m) { machine = m; return tab.initLines(); },
+    sessionLines: (session) => tab.tmpLines(session.sid),
     async beforeRun(session, msg) {
       known(session); await session.ensure?.();
       const sh = await tab.beforeRun(session.sid, msg); if (!sh) return;
@@ -199,7 +209,7 @@ export function waliosPlug(o = {}) {
           r = await inside(s, `(${script}) | base64`, true); if (r.code) throw new Error((r.err || 'tar failed').trim()); return b64(r.out); };
         tab.vmSnapshot(s.sid, m, { exec, pkgs: s.plug.added ? [...s.plug.added.values()] : s.plug['add-pkg'] ? [s.plug['add-pkg']] : [] }); return true; },   // every add-pkg of the conversation (pg-core's packages plug keeps them in plug.added)
     },
-    async end(session) { sessions.delete(session.sid); await tab.end(session.sid); },
+    async end(session) { sessions.delete(session.sid); const rm = tab.tmpEnd(session.sid); if (rm && machine) machine.ctl(['/bin/sh', '-c', rm]).catch(() => {}); await tab.end(session.sid); },
     tab: () => tab,
   };
 }

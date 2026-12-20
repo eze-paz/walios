@@ -58,8 +58,15 @@ export async function fetchArt(url, packages) {
   throw last || new Error(name + ': on no mirror');
 }
 
+// Linux's RAM (notes/memory.md, pg-mem-caps): fixed, as on a real machine, instead of 4 GB. Browsers never give a wasm memory's pages back, so
+// without it one heavy moment (a big file read or written) would fill Linux's cache and be paid for until the tab closes; with it Linux reclaims
+// its cache. Generous: XFCE's unpacked packages alone are about 1 GB that Linux cannot reclaim (it ran with 1,536 MB, not with 1,280).
+// The programs' memory (the pool) has no such ceiling: a number tuned to some workloads would give a user ENOMEM where walios succeeds.
+export const DEFAULT_KERNEL_MB = 2048;
 export async function startMachine(o = {}) {
   const plugs = [...(o.plugs || []), stubs], log = o.log || (() => {});
+  // kernelMB: Linux's RAM in MB (DEFAULT_KERNEL_MB); 0: 4 GB as before
+  const KERNEL_MB = o.kernelMB ?? DEFAULT_KERNEL_MB;
   const T0 = performance.now(), BLOCKS = o.blocks ?? 4095, cpus = o.cpus || 1;   // each virtual CPU brings 6 kernel threads, each a worker of 5 to 8 MB, and about 20 MB of kernel memory (notes/memory.md); more with { cpus }
   // the shared memory every program lives in, and the worker that moves waiting programs out when it is full
   let pool, sw, P;
@@ -95,7 +102,7 @@ export async function startMachine(o = {}) {
 
   // workqueue.default_affinity_scope=system: one pool of unbound kernel workers for all CPUs instead of one per CPU (5 tasks, so 5 workers, fewer)
   const con0 = []; let con0n = 0;
-  const machine = await bootMachine({ pool, cpus, args: ['rdinit=/init', 'quiet', 'workqueue.default_affinity_scope=system', ...extra.args, ...(o.args || [])], initcpio,
+  const machine = await bootMachine({ pool, cpus, kernelMB: KERNEL_MB, args: ['rdinit=/init', 'quiet', 'workqueue.default_affinity_scope=system', ...extra.args, ...(o.args || [])], initcpio,
     plugins: [consoleDevice(null, new WritableStream({ write(b) { const s = td.decode(b); con0.push(s); con0n += s.length; while (con0n > 65536) con0n -= con0.shift().length; log('[hvc0] ' + s); } })),
       consoleDevice(input, output), entropyDevice(), ...extra.devices] });
   let dead = null;
@@ -133,7 +140,7 @@ export async function startMachine(o = {}) {
     // the kernel's memory: MB reserved so far (it grows by doubling) and MB of non-zero 4 KB pages; the CPUs
     memoryParts: () => { const w = new Int32Array(machine.memory.buffer); let used = 0;   // non-zero 4 KB pages: a floor for what the kernel touched
       for (let p = 0; p < w.length; p += 1024) for (let i = p, e = p + 1024; i < e; i += 4) if (w[i] | w[i + 1] | w[i + 2] | w[i + 3]) { used++; break; }
-      return { kernelMB: Math.round(machine.memory.buffer.byteLength / 1048576), kernelNonzeroMB: Math.round(used / 256), cpus }; },
+      return { kernelCapMB: KERNEL_MB, kernelMB: Math.round(machine.memory.buffer.byteLength / 1048576), kernelNonzeroMB: Math.round(used / 256), cpus }; },
     // pages of the shared memory in use (4 KB each)
     memory: () => { if (!pool) return null; const c = new Int32Array(pool.ctl); return Object.fromEntries(Object.entries(P.STATS).map(([k, i]) => [k, c[i]])); },
     session(sid, post) { sid = String(sid); if (!/^[\w.-]{1,64}$/.test(sid) || M.sessions.has(sid)) sid = 'c' + (M._n = (M._n || 0) + 1) + '-' + sid.replace(/[^\w.-]/g, '').slice(0, 40);
