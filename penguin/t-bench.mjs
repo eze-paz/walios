@@ -45,7 +45,7 @@ if (PART === 'cmds') {
     if (/\.(mjs|js|cjs|sh|py|md|c|json|txt)$/.test(e.name) && !/^\.|\.mac-/.test(e.name) && fs.statSync(f).size < 300000) src.push(f); } };
   walk('');
   for (const c of ['a', 'b', 'c']) for (const f of src) { const t = path.join(d, 'src', c, f); fs.mkdirSync(path.dirname(t), { recursive: true }); fs.copyFileSync(f, t); }
-  const g = (...a) => execFileSync('git', ['-c', 'user.name=bench', '-c', 'user.email=bench@example.invalid', '-c', 'init.defaultBranch=main', ...a], { cwd: d, stdio: 'pipe' });
+  const g = (...a) => execFileSync('git', ['-c', 'user.name=bench', '-c', 'user.email=bench@example.invalid', '-c', 'init.defaultBranch=main', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...a], { cwd: d, stdio: 'pipe' });
   g('init', '-q'); g('add', '-A'); g('commit', '-qm', 'first'); fs.appendFileSync(path.join(d, 'src/b/README.md'), '\nA second line.\n'); g('commit', '-qam', 'second');
   projTar = execFileSync('tar', ['--format', 'ustar', '-cf', '-', '-C', d, '.'], { env: { ...process.env, COPYFILE_DISABLE: '1' }, maxBuffer: 1 << 30 });
   fs.rmSync(d, { recursive: true, force: true });
