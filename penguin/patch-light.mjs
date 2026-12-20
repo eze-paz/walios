@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { buildSync } from './tools/node_modules/esbuild/lib/main.js';
 if (process.env.LIGHT !== '0') {
-  const A = await import('./host/dist/wali-adapter.js'), names = ['importMemory', 'isWali', 'makeWali'];
+  const A = await import('./host/dist/wali-adapter.js'), names = ['importMemory', 'exportTable', 'isWali', 'makeWali'];
   fs.writeFileSync('host/dist/.user-entry.js', `export { ${names.join(', ')} } from './wali-adapter.js';\n`);
   buildSync({ entryPoints: ['host/dist/.user-entry.js'], bundle: true, format: 'iife', globalName: '__penguinUser', outfile: 'host/dist/worker-user.bundle.js', logLevel: 'error' });
   fs.rmSync('host/dist/.user-entry.js');

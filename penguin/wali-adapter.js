@@ -754,6 +754,22 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   return { imports, addRoom: (p, n) => { spare = n && !wasiProg ? [p, n] : null; }, attach: (i) => { inst = i; stackTop = i.exports.__stack_pointer?.value >>> 0; if (blk) { const t = i.exports.__indirect_function_table; if (t) { const n = t.length; try { t.grow(1); t.set(n, i.exports.__blk_tick); blk.slot = n; } catch { /* a fixed table: this program cannot load modules */ } } blk.inst = i; blk.g = blk.l = -1; blk.sync();   /* a new instance (an exec into the same block) has not been told its place and limit yet */ } if (dlFrom) relink(dlFrom); }, dlState, run, forkChild, vforkChild, threadChild, callHandler, handlerOf };
 }
 
+// A program linked without --export-table -> the same program exporting its table, as walios does at load: a signal handler is a table
+// index, and the adapter calls it through the export (sandpie's e2e-signals T7). Only a table the program defines, and only if none is exported.
+export function exportTable(b) {
+  let o = 8; const leb = () => { let r = 0, s = 0, x; do { x = b[o++]; r |= (x & 127) << s; s += 7; } while (x & 128); return r >>> 0; };
+  const un = (v) => { const r = []; do { let x = v & 127; v >>>= 7; if (v) x |= 128; r.push(x); } while (v); return r; };
+  const secs = []; while (o < b.length) { const at = o, id = b[o++], n = leb(); secs.push({ id, at, body: o, end: o + n }); o += n; }
+  const tab = secs.find((s) => s.id === 4), imp = secs.find((s) => s.id === 2), exp = secs.find((s) => s.id === 7); if (!tab) return b;
+  if (imp) { o = imp.body; for (let n = leb(); n > 0; n--) { for (let j = 0; j < 2; j++) { const l = leb(); o += l; } const k = b[o++]; if (k === 1) return b; if (k === 0) leb(); else if (k === 2) { const f = b[o++]; leb(); if (f & 1) leb(); } else if (k === 3) o += 2; else if (k === 4) { o++; leb(); } else return b; } }
+  let count = 0, rest = new Uint8Array(0);
+  if (exp) { o = exp.body; count = leb(); const from = o; for (let n = 0; n < count; n++) { const l = leb(); if (l === 25 && dec.decode(b.subarray(o, o + l)) === '__indirect_function_table') return b; o += l + 1; leb(); } rest = b.subarray(from, exp.end); }
+  const body = [...un(count + 1), ...rest, 25, ...enc.encode('__indirect_function_table'), 1, 0], out = [b.subarray(0, 8)]; let put = false;
+  for (const s of secs) { if (!put && (s === exp || (!exp && s.id >= 8 && s.id <= 12))) { out.push(Uint8Array.from([7, ...un(body.length), ...body])); put = true; if (s === exp) continue; } out.push(b.subarray(s.at, s.end)); }
+  if (!put) out.push(Uint8Array.from([7, ...un(body.length), ...body]));
+  const r = new Uint8Array(out.reduce((n, x) => n + x.length, 0)); let p = 0; for (const x of out) { r.set(x, p); p += x.length; } return r;
+}
+
 // A program that defines its memory (python.wasm) -> the same program importing it as env.memory,
 // so the kernel can size it, copy it for a fork and share it with threads. Indexes do not move: there is one memory.
 export function importMemory(b) {

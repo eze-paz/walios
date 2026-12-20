@@ -52,8 +52,12 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = 
   // a program calls its own SYS_brk import with -1; a side module reaches that function through the table
   const tick = side ? [0x23, ...U(TK), 0x11, ...U(types.length + 1), 0] : [0x10, ...U(XL + 1)];
   // ...so a .so without a table of its own (no function pointers: perl's Encode::HanExtra) imports the program's
-  if (sec(4)) { p = sec(4).s; ntab += u(); }
+  const nit = ntab; if (sec(4)) { p = sec(4).s; ntab += u(); }
   const addTab = side && !ntab ? 1 : 0;
+  // as walios does at load: a program's own table is exported, also when it was linked without --export-table, since a signal handler is a table index
+  let expTab = !side && !nit && ntab ? 1 : 0;
+  if (expTab) { const [n, b] = body(7); let q = 0; const v = () => { let r = 0, k = 0, c; do { c = b[q++]; r |= (c & 127) << k; k += 7; } while (c & 128); return r >>> 0; };
+    for (let i = 0; i < n; i++) { const l = v(), nm = dec.decode(b.subarray(q, q + l)); q += l; q++; v(); if (nm === '__indirect_function_table') expTab = 0; } }
 
   const twice = (a) => { const b = new a.constructor(a.length * 2); b.set(a); return b; };
   // Functions that something outside the code itself may call (exports, tables, ref.func, start): their parameters are never known.
@@ -290,7 +294,7 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = 
     else if (s.id === 2) add(2, [U(imps.length + 1 + addTab), ...imps, ...(addTab ? [[...str('env'), ...str('__indirect_function_table'), 1, 0x70, 0, 0]] : []), [...str('env'), ...str('memory'), 2, 3, 1, ...U(65536)]]);
     else if (s.id === 3) { p = s.s; u(); add(3, [U(nf + more), src.subarray(p, s.e), U(types.length), side ? [] : U(types.length + 1), own ? U(types.length + 2) : []]); }
     else if (s.id === 6) add(6, [U(ng + 3 + (trap === 'mask1' || trap === 'mask')), globs, [0x7f, 1, 0x41, 0, 0x0b, 0x7f, 1, 0x41, 0, 0x0b, 0x7f, 1, 0x41, 0, 0x0b, ...(trap === 'mask1' ? [0x7f, 1, 0x41, 0x7f, 0x0b] : trap === 'mask' ? [0x7f, 1, 0x41, 0, 0x0b] : [])]]);
-    else if (s.id === 7) { const ex = [...(own ? [[...str('__blk_set'), 0, ...U(XL + more - 1)]] : [[...str('__blk_G'), 3, ...U(G)], [...str('__blk_L'), 3, ...U(L)]]), [...str('__blk_T'), 3, ...U(TK)]]; if (!side) ex.push([...str('__blk_tick'), 0, ...U(XL + 1)]); if (sec(8)) { p = sec(8).s; ex.push([...str('__blk_start'), 0, ...U(u())]); } add(7, [U(ne + ex.length), exps, ...ex]); }
+    else if (s.id === 7) { const ex = [...(own ? [[...str('__blk_set'), 0, ...U(XL + more - 1)]] : [[...str('__blk_G'), 3, ...U(G)], [...str('__blk_L'), 3, ...U(L)]]), [...str('__blk_T'), 3, ...U(TK)]]; if (!side) ex.push([...str('__blk_tick'), 0, ...U(XL + 1)]); if (expTab) ex.push([...str('__indirect_function_table'), 1, 0]); if (sec(8)) { p = sec(8).s; ex.push([...str('__blk_start'), 0, ...U(u())]); } add(7, [U(ne + ex.length), exps, ...ex]); }
     else if (s.id === 10) { if (nh) add(0, [str('metadata.code.branch_hint'), U(nh), hintsOut]); add(10, [U(nf + more), code || B.subarray(0, w), extra]); }
     else add(s.id, [raw]); }
   add(0, [str('walios.block'), [...new Uint8Array(new Uint32Array([min, max]).buffer)]]);

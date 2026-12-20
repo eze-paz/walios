@@ -8,9 +8,9 @@ for (const f of fs.readdirSync('.')) if (/^(net|x11)-.*\.js$/.test(f)) fs.copyFi
 for (const f of fs.readdirSync('host', { recursive: true })) if (/\.js$/.test(f)) { const p = 'host/' + f, s = fs.readFileSync(p, 'utf8'); if (s.includes('"@lowland/bytes"')) fs.writeFileSync(p, s.replaceAll('"@lowland/bytes"', JSON.stringify(f.split(/[\\/]/).slice(1).map(() => '..').join('/') + '/bytes/index.js'))); }
 let s = fs.readFileSync('host/dist/worker.js', 'utf8');
 const sub = (a, b) => { if (s.split(a).length !== 2) throw new Error('anchor (' + (s.split(a).length - 1) + '): ' + a); s = s.replace(a, () => b); };
-sub('import { read_wasm_memories } from "./wasm_binary.js";', 'import { read_wasm_memories } from "./wasm_binary.js";\nimport { FORK_ENTRY, THREAD_ENTRY, VFORK_ENTRY, importMemory, isWali, makeWali } from "./wali-adapter.js";\nconst waliSigs = new WeakMap(), waliOf = new WeakMap();');
+sub('import { read_wasm_memories } from "./wasm_binary.js";', 'import { read_wasm_memories } from "./wasm_binary.js";\nimport { FORK_ENTRY, THREAD_ENTRY, VFORK_ENTRY, importMemory, exportTable, isWali, makeWali } from "./wali-adapter.js";\nconst waliSigs = new WeakMap(), waliOf = new WeakMap();');
 sub('const bytes = pending_module_bytes;', 'let bytes = pending_module_bytes;');
-sub('const memories = read_wasm_memories(bytes);', 'let memories = read_wasm_memories(bytes);\n                if (memories.definitions.length === 1 && memories.imports.length === 0) { bytes = importMemory(bytes); memories = read_wasm_memories(bytes); }');
+sub('const memories = read_wasm_memories(bytes);', 'let memories = read_wasm_memories(bytes);\n                if (memories.definitions.length === 1 && memories.imports.length === 0) { bytes = importMemory(bytes); memories = read_wasm_memories(bytes); }\n                bytes = exportTable(bytes);');
 sub('if (!user_module_imports_supported(module, bytes, memory_import.type.address)) {', 'if (!isWali(module) && !user_module_imports_supported(module, bytes, memory_import.type.address)) {');
 sub('created = new WebAssembly.Instance(context.module, {', `if (isWali(context.module)) {
             const w = makeWali(context.module, context.memory, kernel_instance.exports.syscall);
