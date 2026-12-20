@@ -9,8 +9,11 @@ import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node
 import { fetchOne } from '../fetch-bin.mjs'; import { untar } from '../tar.mjs';
 const OUT = path.resolve(process.argv[2] || 'bin/t/pkernel'), run = (...a) => execFileSync(process.execPath, a, { stdio: 'inherit' });
 const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
-if (!fs.existsSync('host/dist/index.js') || process.env.FRESH) {
-  const k = await fetchOne('kernel' + (process.env.KERNEL ? ':' + process.env.KERNEL : '')); if (!k) throw new Error('kernel-build/kernel.json has no kernel');
+// KERNEL_URL=<a penguin-kernel-penguin.tar.gz, e.g. a penguin-kernel release asset>: that kernel instead of kernel.json's (a kernel not on Dropbox yet)
+const KURL = process.env.KERNEL_URL || undefined, KTAR = 'bin/kernel-url.tar.gz';
+if (KURL) { const r = await fetch(KURL); if (!r.ok) throw new Error(KURL + ': HTTP ' + r.status); fs.mkdirSync('bin', { recursive: true }); fs.writeFileSync(KTAR, Buffer.from(await r.arrayBuffer())); }
+if (!fs.existsSync('host/dist/index.js') || process.env.FRESH || KURL) {
+  const k = KURL ? new URL(KTAR, 'file:///' + process.cwd().replace(/\\/g, '/') + '/') : await fetchOne('kernel' + (process.env.KERNEL ? ':' + process.env.KERNEL : '')); if (!k) throw new Error('kernel-build/kernel.json has no kernel');
   fs.rmSync('vendor/low/static', { recursive: true, force: true });
   for (const e of untar(fileURLToPath(k), 'vendor/low/')) if (e.dir) fs.mkdirSync(e.path, { recursive: true }); else { fs.mkdirSync(path.dirname(e.path), { recursive: true }); fs.writeFileSync(e.path, e.data); }
   await fetchOne('busybox.wasm'); run('to-block.mjs', 'bin/busybox.wasm', 'bin/busybox.blk.wasm'); run('patch-host.mjs');

@@ -110,7 +110,7 @@ jobs:
         run: |
           exec > >(tee -a e2e-${{ matrix.engine }}-${{ matrix.shard }}.log) 2>&1
           if [ "${{ matrix.engine }}" = penguin ]; then
-            cd penguin && npm ci --prefix tools --silent && node suites/setup.mjs ../dl/kernel
+            cd penguin && npm ci --prefix tools --silent && KERNEL_URL=$(node -e "console.log(JSON.parse(process.env.REQ).kernelUrl || '')") node suites/setup.mjs ../dl/kernel
           else
             cp kernel/wali-worker.js kernel/wali-proc-worker.js kernel/opfs-worker.js kernel/wisp-worker.js dl/kernel/
           fi
@@ -160,7 +160,7 @@ jobs:
           curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node build/farm/cdn/package-index.mjs --url rootfs.tar.gz)"
           get "$FUSE_RELEASE" dl/f pjdfstest.wasm fuse-passthrough.wasm pjdfstest-tests.tar.gz
           get "$LINUX_RELEASE" dl/linux linux-ram.txt linux-fuse.txt summary.txt
-          if [ "${{ matrix.engine }}" = penguin ]; then (cd penguin && npm ci --prefix tools --silent && node suites/setup.mjs ../dl/kernel)
+          if [ "${{ matrix.engine }}" = penguin ]; then (cd penguin && npm ci --prefix tools --silent && KERNEL_URL=$(node -e "console.log(JSON.parse(process.env.REQ).kernelUrl || '')") node suites/setup.mjs ../dl/kernel)
           else cp kernel/wali-worker.js kernel/wali-proc-worker.js kernel/opfs-worker.js kernel/wisp-worker.js dl/kernel/; fi
       - name: pjdfstest
         run: |

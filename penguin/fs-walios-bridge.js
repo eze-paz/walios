@@ -93,6 +93,9 @@ export function waliosBridgeBackend(o = {}) {
   // ---- nodes and listings ----
   const root = new Node('', true), nodes = new Map([['', root]]), virt = new Map();   // virt: fifos, sockets, devices (this kernel's only)
   const join = (rel, n) => (rel ? rel + '/' + n : n);
+  // A file unlinked while Linux still has it open stays readable and writable through that open file (Linux; walios's kernel: the same):
+  // the bridge's file moves to a hidden name beside it and is deleted when Linux closes it.
+  const UNLINKED = '.penguin-unlinked-'; let unlinkedSeq = 0;
   const nodeFor = (rel, e) => { const dir = !!e.d; let n = nodes.get(rel); if (!n || n.dir !== dir || n.gone) { n = new Node(rel, dir); nodes.set(rel, n); } n.e = e; return n; };
   function listing(d, fresh) {
     if (!fresh && d.list && performance.now() - d.list.at < LIST_TTL) return d.list.ents;
@@ -100,7 +103,7 @@ export function waliosBridgeBackend(o = {}) {
     // A scoped bridge whose folder does not exist yet (a fresh browser): the mount is empty, not gone; the first write makes it (walios: the same)
     try { r = pathCall(OFS.READDIR, d.rel); } catch (e) { if (!(e.code === 'ENOENT' && d === root)) throw e; r = null; }
     const arr = r ? JSON.parse(td.decode(data.slice(0, r.res))) : [], ents = new Map();
-    for (const e of arr) ents.set(e.n, e);
+    for (const e of arr) if (!e.n.startsWith(UNLINKED)) ents.set(e.n, e);   // (open files that were unlinked, below)
     for (const [rel, n] of virt) { const nm = rel.slice(rel.lastIndexOf('/') + 1);   // by the path's own name: a linked special file has several
       if (rel.slice(0, rel.lastIndexOf('/') + 1 || 0) === (d.rel ? d.rel + '/' : '') && !ents.has(nm)) ents.set(nm, n.e.n === nm ? n.e : { ...n.e, n: nm }); }
     if (r && r.aux > 0 && !d.cloudWarned) { d.cloudWarned = true; out('walios: ' + r.aux + ' files in ' + guest(d.rel) + ' are only in the cloud and cannot be downloaded in this tab\n'); }
@@ -145,6 +148,7 @@ export function waliosBridgeBackend(o = {}) {
   let quotaWarned = 0; const opened = new Set();
   function close(n) {
     if (!n.id) return; const id = n.id, size = n.size, wrote = n.wrote; n.id = 0; n.size = n.wrote = undefined; opened.delete(n); call(OFS.CLOSE, id, 0, 0, null);
+    if (n.unlinked) { const u = n.unlinked; n.unlinked = null; try { pathCall(OFS.UNLINK, u); } catch { /* gone already */ } return; }
     // the kept listing learns the size and time (a new listing per file closed made 200 small files cost 2 s); not written: nothing changed
     const p = parentOf(n.rel), name = n.rel.slice(n.rel.lastIndexOf('/') + 1), e = p && p.list && p.list.ents.get(name);
     if (wrote) mirror(n);
@@ -327,7 +331,12 @@ export function waliosBridgeBackend(o = {}) {
       const rel = join(d.rel, name); fence(rel);
       if (virt.has(rel)) { const v = virt.get(rel); if (v.names && v.names.size > 1) dropName(v, rel); else { v.gone = true; virt.delete(rel); } stale(d); changed(d); return; }
       await protectedDelete(rel);
-      const n = nodes.get(rel); if (n && n.id && n.rel === rel) close(n);
+      const n = nodes.get(rel);
+      if (n && n.id && n.rel === rel && !(n.names && n.names.size > 1)) {   // open: kept under a hidden name until it is closed
+        const u = join(d.rel, UNLINKED + Date.now().toString(36) + '-' + ++unlinkedSeq);
+        pathCall(OFS.RENAME, rel + '\0' + u); n.unlinked = u; n.rel = u; n.gone = true; nodes.delete(rel); stale(d); changed(d); return;
+      }
+      if (n && n.id && n.rel === rel) close(n);
       pathCall(OFS.UNLINK, rel);
       if (n && n.names && n.names.size > 1) { dropName(n, rel); stale(parentOf(n.rel)); }
       else if (n) { n.gone = true; nodes.delete(rel); }
@@ -360,7 +369,7 @@ export function waliosBridgeBackend(o = {}) {
         for (const n of nodes.values()) n.list = null;   // listings of earlier runs are looked at again
         return { ready: !!ctl, dead };
       }
-      if (what === 'runEnd') { for (const n of [...opened]) n.id = 0, n.size = undefined; opened.clear(); if (ctl && !dead) call(OFS.RELEASE, 0, 0, 0, null); return true; }
+      if (what === 'runEnd') { const un = []; for (const n of [...opened]) { n.id = 0, n.size = undefined; if (n.unlinked) un.push(n.unlinked), n.unlinked = null; } opened.clear(); if (ctl && !dead) { call(OFS.RELEASE, 0, 0, 0, null); for (const u of un) try { pathCall(OFS.UNLINK, u); } catch { /* gone */ } } return true; }
       throw new Error('walios-bridge: no call ' + what);
     },
   };
