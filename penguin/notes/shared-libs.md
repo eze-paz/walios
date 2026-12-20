@@ -110,6 +110,50 @@ are within a second; memory touched is 135 to 183 MB more with shared libraries.
 (60 to 67 libraries each), so that is not most of it; not explained yet (candidates: one 64 KiB page at least per library per
 process, `room()` zeroing pages a static program's bss would leave untouched, TLS per library per thread, malloc patterns).
 
+### Memory, whole browser and pool (release 16, Mac mini, `MEM=1`; shlibs/mem-hook.mjs sums ps RSS and `footprint` over the browser's processes when the desktop settles)
+
+Before the fixes below (best run; Firefox and WebKit from the second sampling round, after the hook learned to find WebKit's XPC processes):
+
+| | Chromium static | Chromium shared | Firefox static | Firefox shared | WebKit static | WebKit shared |
+|---|---|---|---|---|---|---|
+| browser footprint | 3,459,252,224 B | 5,494,538,240 B | 3,509,583,872 B | 6,390,022,144 B | 3,842,442,240 B | 6,087,459,840 B |
+| browser RSS | 4,039,507,968 B | 5,914,640,384 B | 4,306,059,264 B | 7,020,019,712 B | 4,447,223,808 B | 6,936,723,456 B |
+| pool touched | 319,029,248 B | 471,465,984 B | 318,046,208 B | 541,392,896 B | 322,109,440 B | 409,927,680 B |
+
+Pool split per process (offline, scratch split.mjs on release 16): the 6 desktop processes load 59 to 67 libraries (xfconfd 10).
+Summed over the processes: rodata 26,375,843 B, data 1,300,065 B, TLS data 50,032 B, bss 246,076 B; GOT entries are wasm globals
+and relocations are applied in place, so 0 pool bytes for both. libgtk-3 is the biggest (rodata 2,196,880 B in each of 5 processes).
+Start-up heap: not measured separately.
+
+The waste was in the loader: `room()` took at least one whole 64 KiB page per library (data) and one more per library per thread
+for TLS, even for 0 bytes of TLS (every shared-memory library exports `__wasm_init_tls`). With 35 threads in the 6 processes
+(thunar 8, panel 6, xfdesktop 6, xfwm4 5, xfsettingsd 5, xfconfd 5; static and shared the same) that was about 43.7 MB of data
+pages plus TLS pages. Fix (wali-adapter.js): room packs requests into the same pages; no TLS room for 0 bytes.
+
+Second fix (ld-link.js): trampoline and fpcast-thunk modules were compiled by every worker; they now go through ld-cache.js
+for the whole tab like the libraries.
+
+After both fixes (best run):
+
+| | Chromium static | Chromium shared | Firefox static | Firefox shared | WebKit static | WebKit shared |
+|---|---|---|---|---|---|---|
+| browser footprint | 3,482,320,896 B | 5,240,782,848 B | 3,909,091,328 B | 6,230,638,592 B | 3,896,886,272 B | 6,337,053,696 B (3 of 4 programs) |
+| pool touched | 315,359,232 B | 348,979,200 B | 307,888,128 B | not printed | (not printed) | 317,194,240 B (3 of 4) |
+| settled | 20.90 s | 21.58 s | 21.19 s | 22.14 s | 18.86 s | xfwm4 overflowed |
+
+So the pool is now within about 34 MB of static (Chromium). The rest of the browser difference, about 1.76 GB in Chromium, is
+outside the pool. Chromium's `footprint` puts it in the renderer's "App-Specific Tag 14" (static 505 MB, shared 1,450 to 1,530 MB)
+and "Tag 16" (static 2,738 MB, shared 3,474 to 3,621 MB). Forcing V8's lazy wasm compilation (`JSFLAGS=--wasm-lazy-compilation`) did not
+change it (shared 5,281,677,312 B), so compiled code is not the bulk. Every worker instantiates 59 to 67 library instances, with their tables,
+globals and JS wrappers; 175 library compiles happened in one run for 70 unique libraries, because workers compile before the
+shared copy reaches them. Not yet split further: `performance.memory` is not available in workers, and
+`measureUserAgentSpecificMemory` needs cross-origin isolation for the page.
+
+Checks on these fixes (BLOCKS=4095): `sh full.sh` gave fork 18, mods 15, stop 13, start 16 ok and 0 FAIL in Chromium,
+Firefox and WebKit; `t-shlibs.sh <b> fpcast` gave 15 ok in node, Chromium, Firefox and WebKit.
+
+Owner's fixes 1 and 2 (load a library only when first used; drop libraries a program never touches): not done yet.
+
 WebKit, shared: xfwm4 ends with `RangeError: Maximum call stack size exceeded` in 7 of 9 runs (static: never). The stack (host
 patched for the trace, not committed): a deep repeating 8-function cycle in a library, likely GTK/GObject signal nesting, with the
 kernel's `writev` to the X socket on top; WebKit cuts the trace at 100 frames. Shared calls add frames (the program's imports go
@@ -157,7 +201,8 @@ node, Chromium, Firefox and WebKit.
 - WebKit: the shared desktop's xfwm4 overflows the stack in 7 of 9 runs (above). Next: bind the program's imports straight to
   library functions instead of trampolines (instantiate libraries first, the program's libc through late binding), and count
   frames per call level on WebKit.
-- Memory touched: 135 to 183 MB more than static, not explained (above).
+- Memory: pool fixed to within about 34 MB of static (Chromium); the browser as a whole still uses about 1.76 GB (Chromium) to 2.4 GB (WebKit) more, outside the pool (above).
+  Lazy loading and dropping unused libraries: not done. Libraries compiled more than once per tab (175 compiles for 70): not fixed.
 - libc, libc++, libffi, OpenSSL stay static in every program (about 2.8 MB each): their archives are not PIC.
 - libncurses++ libraries fail to link (`__wasm_lpad_context` TLS relocation); no desktop program needs them.
 - Asyncified programs (vte3, xfce4-terminal, shells) are left static.

@@ -508,8 +508,14 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   const recs = [], slots = new Map();   // what a later thread or fork needs to link the same modules at the same places
   const addFn = (f, h, name) => { if (typeof f !== 'function') return 0; const t = inst.exports.__indirect_function_table, i = t.length; t.grow(1); t.set(i, f); slots.set(i, [h, name]); return i; };
   // zeroed: a reused memory keeps old bytes there, and a library's bss (its __wasm_init_memory flag among them: a stale 1 waits forever) must start at 0
-  const room = (n, align) => { const k = Math.ceil((n + align) / PAGE) || 1, raw = growBy(k); if (raw < 0) throw new Error('out of memory'); view(); u8.fill(0, raw, raw + k * PAGE); return (raw + align - 1) & ~(align - 1); };
-  const tlsSize = (x) => (x.__tls_size ? x.__tls_size.value : 0), tlsRoom = (x) => room(tlsSize(x), Math.max(x.__tls_align ? x.__tls_align.value : 16, 16));
+  // Libraries' data and TLS are packed one after the other into pages taken from the block's end (one page per library, and one TLS page
+  // per library per thread even for 0 bytes of TLS, was 8 MB and more per GTK process). A 0-byte TLS needs no room at all.
+  let roomAt = 0, roomEnd = 0;
+  const room = (n, align) => { let a = (roomAt + align - 1) & ~(align - 1);
+    if (!roomEnd || a + n > roomEnd) { const k = Math.ceil((n + align) / PAGE) || 1, raw = growBy(k); if (raw < 0) throw new Error('out of memory');
+      if (raw !== roomEnd) roomAt = raw; roomEnd = raw + k * PAGE; a = (roomAt + align - 1) & ~(align - 1); }
+    view(); u8.fill(0, a, a + n); roomAt = a + n; return a; };
+  const tlsSize = (x) => (x.__tls_size ? x.__tls_size.value : 0), tlsRoom = (x) => (tlsSize(x) ? room(tlsSize(x), Math.max(x.__tls_align ? x.__tls_align.value : 16, 16)) : 0);
   function relink({ recs: rs, slots: sl, len, fork }) {
     const exp = inst.exports, table = exp.__indirect_function_table; if (table.length < len) table.grow(len - table.length);
     const Gi = (v) => new WebAssembly.Global({ value: 'i32', mutable: false }, v | 0), Gm = (v) => new WebAssembly.Global({ value: 'i32', mutable: true }, v | 0);

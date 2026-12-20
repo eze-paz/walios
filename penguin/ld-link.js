@@ -30,21 +30,31 @@ const key = ([p, r]) => p.join('.') + '>' + r.join('.');
 function typeTable(list) { const ix = new Map(), out = []; const of = (s) => { const k = key(s); if (!ix.has(k)) { ix.set(k, out.length); out.push(s); } return ix.get(k); }; list.forEach(of); return { of, out }; }
 
 // n trampolines: f<k> takes sigs[k], calls slot k of the imported table t.t; an empty slot calls t.m(k), which throws.
+// Both kinds are kept for the tab (ld-cache.js) as well, not only for the worker: every thread of every process makes the same ones, and a
+// worker of its own compiling them each time cost hundreds of MB of browser memory with the desktop's 35 threads.
+const hash = (s) => { let a = 0x811c9dc5, b = 0x2545f491; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b ^ c, 0x5bd1e995) ^ (b >>> 15); } return (a >>> 0).toString(36) + (b >>> 0).toString(36) + s.length; };
+const shared = (k, make) => { const c = 'gen:' + hash(k), hit = ldCache.get(c); if (hit) return hit.module; const m = make(); ldCache.put(c, { module: m, info: null }); return m; };
 const trampMods = new Map();
 export function trampModule(sigs) {
   const k = sigs.map(key).join(','); let m = trampMods.get(k); if (m) return m;
+  m = shared('t' + k, () => trampModule1(sigs)); trampMods.set(k, m); return m;
+}
+function trampModule1(sigs) { let m;
   const T = typeTable([[[I32], []], ...sigs]);
   const imp = vec([[...str('t'), ...str('t'), 1, 0x70, 0, ...uleb(sigs.length)], [...str('t'), ...str('m'), 0, ...uleb(T.of([[I32], []]))]]);
   const fns = vec(sigs.map((s) => uleb(T.of(s)))), exps = vec(sigs.map((_, i) => [...str('f' + i), 0, ...uleb(i + 1)]));
   const code = vec(sigs.map((s, i) => { const b = [0, 0x41, ...sleb(i), 0x25, 0, 0xd1, 0x04, 0x40, 0x41, ...sleb(i), 0x10, 0, 0x00, 0x0b];
     for (let p = 0; p < s[0].length; p++) b.push(0x20, ...uleb(p)); b.push(0x41, ...sleb(i), 0x11, ...uleb(T.of(s)), 0, 0x0b); return [...uleb(b.length), ...b]; }));
   m = new WebAssembly.Module(Uint8Array.from([0, 97, 115, 109, 1, 0, 0, 0, ...sec(1, vec(T.out.map(ftype))), ...sec(2, imp), ...sec(3, fns), ...sec(7, exps), ...sec(10, code)]));
-  trampMods.set(k, m); return m;
+  return m;
 }
 // n fpcast thunks: t<k> has the type (i64 x N) -> i64 and calls the imported f.<k> (of type sigs[k]) as binaryen's FuncCastEmulation does
 const thunkMods = new Map();
 export function thunkModule(N, sigs) {
   const k = N + ':' + sigs.map(key).join(','); let m = thunkMods.get(k); if (m) return m;
+  m = shared('f' + k, () => thunkModule1(N, sigs)); thunkMods.set(k, m); return m;
+}
+function thunkModule1(N, sigs) { let m;
   const U = [Array(N).fill(I64), [I64]], T = typeTable([U, ...sigs]);
   const imp = vec(sigs.map((s, i) => [...str('f'), ...str(String(i)), 0, ...uleb(T.of(s))]));
   const fns = vec(sigs.map(() => uleb(T.of(U)))), exps = vec(sigs.map((_, i) => [...str('t' + i), 0, ...uleb(sigs.length + i)]));
@@ -53,7 +63,7 @@ export function thunkModule(N, sigs) {
     const b = [0]; p.forEach((t, j) => { if (!from[t]) throw new Error('ld: fpcast of a parameter of type ' + t); b.push(0x20, ...uleb(j), ...from[t]); });
     b.push(0x10, ...uleb(i)); if (!r.length) b.push(0x42, 0); else b.push(...to[r[0]]); b.push(0x0b); return [...uleb(b.length), ...b]; }));
   m = new WebAssembly.Module(Uint8Array.from([0, 97, 115, 109, 1, 0, 0, 0, ...sec(1, vec(T.out.map(ftype))), ...sec(2, imp), ...sec(3, fns), ...sec(7, exps), ...sec(10, code)]));
-  thunkMods.set(k, m); return m;
+  return m;
 }
 
 // ---- the linker of one process (one per instance of the program: a thread or a fork has its own, made from state())

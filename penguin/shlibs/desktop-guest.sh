@@ -22,5 +22,6 @@ while [ $i -lt 80 ]; do sleep 1; i=$((i+1)); n=0; for p in xfwm4 xfce4-panel xfd
 echo "@t $(up) settled after $i samples ($n of 4 programs; the screen last changed 5 s before)"
 ps | grep -v -E ' (ps|grep|sh|sleep)' | tail -25
 free -k | head -2 | sed 's/^/@f /'
+for p in xfwm4 xfce4-panel xfdesktop thunar xfsettingsd xfconfd; do for q in $(pidof $p); do echo "@th $p $(ls /proc/$q/task 2>/dev/null | wc -l) threads"; done; done
 for f in /tmp/session.log /tmp/xfwm4.log /tmp/xfdesktop.log /tmp/xfce4-panel.log; do echo "== $f"; tail -c 500 $f 2>&1; done
 echo "@@FB"; base64 /tmp/Xvfb_screen0 2>/tmp/gz.err | tr -d '\n'; echo; echo "@@END"
