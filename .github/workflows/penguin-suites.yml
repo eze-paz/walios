@@ -34,7 +34,7 @@ jobs:
             for (const e of eng) for (let i = 0; i < n; i++) m.push({ engine: e, shard: i });
             const fs = require("fs");
             const nm = []; for (const e of eng) for (let i = 0; i < (r.node || 0); i++) nm.push({ engine: e, shard: i });
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `req=${JSON.stringify(r)}\nmatrix=${JSON.stringify({ include: m })}\nfarm=${r.farm !== false}\npjd=${JSON.stringify(r.pjd || [])}\nnode=${JSON.stringify(nm.length ? { include: nm } : '')}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `req=${JSON.stringify(r)}\nmatrix=${JSON.stringify({ include: m })}\nfarm=${r.farm !== false}\npjd=${JSON.stringify(r.pjd || [])}\nnode=${JSON.stringify(nm.length ? { include: nm } : "")}\n`);
             console.log(r);'
 
   libtests:
