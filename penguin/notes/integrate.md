@@ -8,6 +8,24 @@ sandpie: worktree `sandpie-penguin-test`, branch `penguin-switch-test`: the one-
 (`importScripts(WALIOS_BASE + '../penguin/kernel/tab.js')` and `PenguinTab.kernel(...)` where the JS kernel's worker was made).
 Nothing else in sandpie changed. Its `walios/` is a junction to this worktree (gitignored).
 
+## Results on the final code (821ee07)
+
+| suite | Penguin | walios's JS kernel | branch's own |
+|---|---|---|---|
+| farm e2e (Actions run 50655784929) | 1298 / 1670 | 1284 / 1670 | pg-suites run 5: 1298 |
+| node test/parallel | 2296 pass, 242 skip, 909 fail, 129 timeout (3576 ran) | 1771 pass (2766 ran) | run 6: 2335 pass (3254 ran) |
+| pjdfstest /root (opfs) | 8767 ok, 3 not ok | 8767 ok, 3 not ok | |
+| sandpie suite (67 tests, this PC, headless Chromium) | 44 pass, 9 fail, 3 timeout, 11 skip | 53 pass, 2 fail, 1 timeout, 11 skip | |
+| full check, 3 browsers (Mac queue) | t-fork 18, mods 15, stop 13, t-start 16, t-core 28, t-idlemem 12, t-pyrw 13, git filter 5 in each | | same |
+
+node: where both runs ran a test, 5 passed in run 6 and not now, 6 the other way; 32 of run 6's passes have no result now: two
+shard pages hung (`NT-HUNG page did not answer`, `NT-TIMEOUT page still running after 1500 s`) and their remaining tests did not run.
+
+sandpie, Penguin's 12 that do not pass: build-pkg, jq-build (clang crash, below); busybox-fork-paths (/tmp small writes, below);
+posix-kernel and vfs-kernel-conformance (ENOSPC writing a 2.2 GB file: this PC's disk had 1.8 GB free; both passed earlier the same
+day, 42/0 and 21/0); x11-agent, x11-display, x11-toolkits (their index is on a CDN this PC cannot reach); port (times out on walios too);
+tlswrap, secret-files, opfs-listing-fresh (differences kept, below).
+
 ## Fixes made here (walios code, all in `penguin/`)
 
 | what failed | cause | fix |
