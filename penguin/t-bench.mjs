@@ -6,6 +6,7 @@
 //   PART=net    bench-net.py SIZES (default 1000000 50000000) WARM times, and curl of BIG bytes, against the test server web.test.
 //   PART=git    bench-git.sh with REPO=http://git.test/repo.git: a smart HTTP server (the system's `git http-backend`) for the bare
 //               repository bin/bench/repo.git (put it there yourself; git ignores bin/).
+// IDLE=ms: the page waits that long before its first command (a user opening a terminal after the page loaded).
 // ONLY=regex: only the sections (commands, git) whose name matches. ENGINE_TMO: seconds per engine (default half of TMO).
 // ENGINES=penguin,walios (order), BROWSER=, WARM=4, CMDTMO=60 (s per command). Prints "R engine name pass ms code | output" lines and a
 // summary: cold = pass 0, warm = median of the other passes.
@@ -72,7 +73,7 @@ const srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.spl
   r.writeHead(200, { ...H, 'Content-Type': T[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r); });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const O = 'http://127.0.0.1:' + srv.address().port;
 const pw = createRequire(import.meta.url)('playwright'), kind = pw[process.env.BROWSER || 'chromium'], all = [], t0 = Date.now();
-const qs = new URLSearchParams({ part: PART, warm: WARM, cmdtmo: process.env.CMDTMO || 60, relay: RELAY.url, sizes: process.env.SIZES || '1000000 50000000', big: process.env.BIG || '50000000', cmdfile: process.env.CMDFILE || 'bench-commands.sh', only: process.env.ONLY || '.', repo: 'http://git.test/repo.git', dir: process.env.DIR || '/root' });
+const qs = new URLSearchParams({ part: PART, warm: WARM, cmdtmo: process.env.CMDTMO || 60, relay: RELAY.url, sizes: process.env.SIZES || '1000000 50000000', big: process.env.BIG || '50000000', cmdfile: process.env.CMDFILE || 'bench-commands.sh', idle: process.env.IDLE || 0, only: process.env.ONLY || '.', repo: 'http://git.test/repo.git', dir: process.env.DIR || '/root' });
 for (const engine of (process.env.ENGINES || 'penguin,walios').split(',')) {
   const prof = process.env.BROWSER === 'webkit' && process.platform === 'darwin' && fs.mkdtempSync('/tmp/penguin-webkit-'), b = prof ? await kind.launchPersistentContext(prof, { headless: true }) : await kind.launch({ headless: true }), pg = await b.newPage();
   pg.on('crash', () => console.log('[' + engine + ' page crashed]')); pg.on('pageerror', (e) => console.log('[page error] ' + e.message));

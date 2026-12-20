@@ -37,6 +37,7 @@ const sections = (text) => text.replace(/\r\n/g, '\n').split(/^#: /m).slice(1).m
 const report = (name, pass, r) => postMessage({ t: 'r', engine: ENGINE, name, pass, ms: Math.round(r.ms * 10) / 10, code: r.code, out: r.out.slice(0, 200) + (r.code !== 0 ? ' | ' + r.err.slice(-500) : '') });
 const buf = async (u) => new Uint8Array(await (await fetch(u)).arrayBuffer());
 async function main() {
+  if (+Q.get('idle')) await new Promise((r) => setTimeout(r, +Q.get('idle')));   // IDLE=ms: the page sits that long before its first command (Penguin boots at patch())
   const k = ensure();
   let r = await run(k, 'true', { tmo: 90000 }); report('first-run', 0, r);   // boots the kernel (Penguin: Linux) in this tab
   r = await run(k, 'true'); report('true', 0, r);
