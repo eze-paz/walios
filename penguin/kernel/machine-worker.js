@@ -16,7 +16,7 @@ const convs = new Map();   // sid -> { s, port, ended }
 const log = (s) => { if (self.PENGUIN_DEBUG) console.log(s); };
 function get() {
   if (mach && !mach.dead) return Promise.resolve(mach);
-  return (booting ??= wiredPlugs(opts.plugs !== undefined ? { only: opts.plugs || 'none' } : {}).then((plugs) => startMachine({ ...opts, post: (m) => self.postMessage(m), log, plugs })).then((m) => {
+  return (booting ??= wiredPlugs({ ...(opts.plugs !== undefined ? { only: opts.plugs || 'none' } : {}), tmp: opts.tmp }).then((plugs) => startMachine({ ...opts, post: (m) => self.postMessage(m), log, plugs })).then((m) => {
     mach = m; booting = null; self.postMessage({ t: 'machine-up', ms: m.bootMs });
     m.onDead = (e) => { self.postMessage({ t: 'machine-dead', why: String((e && e.message) || e) }); for (const [sid, c] of convs) if (c.s && c.s.mach === m) { try { c.port.postMessage({ t: '__error', message: 'the Linux machine stopped' }); } catch (_) {} } };
     return m;
