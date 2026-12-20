@@ -1,3 +1,98 @@
+# Idle memory of a tab (pg-idle-mem, 2026-12-20)
+
+Answer: an idle Penguin tab now costs 1,147 / 1,455 / 1,393 MB (Chromium / Firefox / WebKit) against 1,441 / 1,836 / 2,390 before. walios
+costs 218 / 589 / 287. Penguin is still 900 to 1,100 MB above walios; what is left, item by item, is below, with what each would take.
+
+Changed: 2 virtual CPUs by default (it was `navigator.hardwareConcurrency` up to 8: 8 on the Mac mini); one pool of unbound kernel workers
+(`workqueue.default_affinity_scope=system`); and the machine rests: 20 to 25 s after the last program start, idle workers beyond 2 end.
+Files: `fast.js`, `patch-fast.mjs` (the rest), `kernel/machine.js`, `kernel/machine-worker.js`, `kernel/tab.js` (CPUs, boot argument, options,
+the memory report). New tests: `t-idlemem.mjs`, `t-workermem.mjs`, `t-rest-hook.mjs`.
+
+## Numbers
+
+`TIMING=1 IDLE=30 BROWSER=<b> ENGINE=penguin|walios node -r ./pw-159.cjs t-idlemem.mjs`, Mac mini. The page starts a classic worker that loads walios's
+`walios-backend.js`, as sandpie does; for Penguin it also loads `kernel/tab.js` and calls `PenguinTab.patch()`, so both engines get the same
+`wali-worker.js` messages. Five commands (`echo`/`ls`, `seq | sort`, `tar` of 50 files in /tmp, a file in /root, `python3 -c "import json"`), then
+`IDLE` seconds of rest, then the memory of every process the browser started, summed (`footprint`, MB). Then a Python that fills 300 MB, the same
+15 s later, the five commands again and `IDLE` seconds of rest. "Before" is this tree with `PENGUIN_OPTS='{"cpus":8,"restMs":0}'` (the old defaults
+on this Mac). Before, after and walios took turns, twice each; the lower of the two runs is shown.
+
+| MB | Chromium walios | Chromium before | Chromium after | Firefox walios | Firefox before | Firefox after | WebKit walios | WebKit before | WebKit after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| browser, empty page | 44 | 44 | 44 | 336 | 336 | 337 | 90 | 90 | 90 |
+| idle after the commands | 218 | 1,441 | 1,147 | 589 | 1,836 | 1,518 | 287 | 2,390 | 1,418 |
+| Python with 300 MB, at its end | 548 | 1,760 | 1,494 | 897 | 2,171 | 1,841 | 543 | 2,659 | 1,782 |
+| 15 s later | 234 | 1,754 | 1,502 | 579 | 2,156 | 1,837 | 537 | 2,573 | 1,628 |
+| the commands again, then rest | 213 | 1,747 | 1,487 | 577 | 2,163 | 1,839 | 251 | 2,623 | 1,528 |
+
+- Chromium: `IDLE=30`, final code. "Before" here already had the workqueue argument (it is now always given); that is about 5 workers.
+- Firefox and WebKit: `IDLE=25`, before the last two changes (the workqueue argument; kernel threads no longer count as activity for the rest).
+  The final code, one run each with `IDLE=30`: Firefox 1,455 / 1,781 / 1,786 / 1,764, WebKit 1,393 / 1,531 / 1,535 / 1,452 (37 and 38 Linux tasks).
+- The rest is checked every 5 s, so it comes 20 to 25 s after the last start. At `IDLE=25` it had not come yet in one Chromium run of two
+  (1,400 MB without it, 1,304 with it, same window); hence `IDLE=30`.
+- All 11 checks of the test (the commands, the 300 MB program, the commands again after the rest) passed in every run. Second runs were within
+  50 MB of the first. Runs hours apart drift by up to 300 MB (Chromium "after" was 1,167 in the morning and 1,417 to 1,455 later, with the same
+  code), which is why before and after were taken in turns.
+
+## Where an idle Penguin tab's memory goes
+
+Chromium, 2 CPUs. Parts that `t-idlemem.mjs` reports (`mem` of `kernel/machine-worker.js`, `/proc` inside Linux) and experiments, MB:
+
+| part | size | how known |
+|---|---:|---|
+| workers | about 40 to 45 alive: 37 to 38 Linux tasks, 2 idle, the swap worker | each one 4.7 in Chromium, 7.9 in Firefox, 1 to 2 in WebKit (`t-workermem.mjs`, 40 workers; Firefox: 2.5 for the worker, 4.4 for the host's 242 KB worker bundle, 1.0 for the kernel instance) |
+| kernel memory | 448 reserved, 224 without Python | the kernel grows its memory by doubling; Linux uses about 90 without Python |
+| Python's files in the kernel's RAM | 152 | "Cached", all of it Unevictable (ramfs) |
+| shared program memory | 85 to 126 touched at idle; 420 to 500 after the 300 MB program | the pool's `touched` |
+| Python in all (files, code, program copies) | about 600 | the same window: 1,455 with the commands, 835 without Python (`NOPY=1`) |
+
+The Mac's own split of the tab's process (`FOOT=40`): Penguin 959 MB in V8's allocations (wasm memories, worker heaps, code) and 305 MB in
+PartitionAlloc (array buffers, Blink); walios 123 and 108.
+
+- **Kernel threads.** 94 tasks with 8 CPUs, 42 with 2, 37 with one unbound pool: per CPU `cpuhp`, `migration`, `ksoftirqd`, three `kworker/N`;
+  and 8 rescuers (`kworker/R-*`), `kworker/u` (about 9, 4 with one pool), `kswapd0`, `khvcd`, `hwrng`, rcu. Each task is a worker for its whole life (a sleeping kernel thread
+  waits inside its worker's wasm stack), so CPUs were the largest lever. More CPUs: `PenguinTab.options = { cpus: 4 }` (or `self.PENGUIN_MACHINE`)
+  before the first conversation. With 2 CPUs at most two Linux tasks run at once.
+- **64 KB pages.** tombl's arch allows only 64 KB pages (`HAVE_PAGE_SIZE_64KB`), so every file in RAM takes at least 64 KB. Python's companion
+  tars (stdlib 84 MB, site-packages 38 MB as the kernel counts them) are unpacked into the base, which is ramfs: 152 MB that never goes.
+  `mem=` on the command line is ignored (the devicetree sets the RAM).
+- **Ready workers.** Up to 12 idle workers stayed, each with a kernel instance, some with a program memory ready. The rest ends all but 2:
+  7 to 8 at the first rest of `t-idlemem.mjs`, 16 to 29 by its end. `WORKER_POOL=0` alone saved 10 MB.
+- **After a large program.** Its pages in the shared memory stay touched: 420 to 500 MB touched after the 300 MB program, against 85 to 126 before.
+  walios gives it back because each program has its own memory, dropped with its worker. In the one shared memory no browser can drop pages
+  (penguin-memory's section below), and separate memories are ruled out (owner, 2026-12-17). Not changed.
+
+## The rest (`fast.js`)
+
+Every program start counts in a word of the fleet's table (`STARTS`); kernel threads count apart (`KSTARTS`) and do not keep the machine awake. The fleet (in the thread that boots Linux) looks every 5 s: if nothing started
+for `PENGUIN_REST_MS` (20,000; 0: never), it takes idle workers beyond `PENGUIN_REST_KEEP` (2) away from the others (the same compare-and-swap that
+hands a worker a program, so none is taken twice), READY ones first, and tells them to end. Such a worker gives its spare block back to the shared
+memory and closes itself. While resting the fleet makes no new idle workers; the next start makes what it needs and ends the rest.
+`kernel/machine.js` takes `restMs` and `restKeep` as options.
+
+## Checks
+
+| | Chromium | Firefox | WebKit |
+|---|---:|---:|---:|
+| `t-fork.sh` | 18 ok | 18 ok | 18 ok |
+| `mods.py` with numpy | 15 ok | 15 ok | 15 ok |
+| `stop.sh` with numpy | 13 ok | 13 ok | 13 ok |
+| `t-start.sh` | 16 ok | 16 ok | 16 ok |
+| `t-idlemem.mjs` (commands after the rest, the 300 MB program) | 11 ok | 11 ok | 11 ok |
+
+`sh full.sh` on the Mac with the final code. With the first version of the rest (where kernel threads also counted as activity), the same four in
+Chromium with the rest after 0.5 s (`HOOK=./t-rest-hook.mjs`): 18, 15, 13, 16 ok; in `t-fork.sh` the rest ended 7 workers between steps; and the
+whole `full.sh` in the three browsers: all ok. Node: `t-fork.sh` 18 ok.
+
+## Not done, by size
+
+1. **Python's files out of the kernel's RAM** (about 150 MB per tab that ran Python). The companion tars could be served read-only by the packages'
+   FUSE device (`pkg-fs.js`, `pkg-worker.js`) instead of being unpacked into ramfs, with the sessions' overlay taking that tree as a lower layer
+   (`kernel/guest/session.sh`). Then only pages of files read stay in the kernel, and they can be reclaimed. Files of pg-pkg and pg-core.
+2. **Fewer kernel threads.** The 8 rescuers and the per-CPU threads come with the kernel; removing them needs a change in tombl's arch.
+3. **Firefox: a lighter bundle for kernel-thread workers** (4.4 MB of each worker's 7.9 there).
+4. **Memory of a finished large program:** only a second shared memory that is dropped when empty would give it back (penguin-memory's idea below).
+
 # Shared memory: limits for threads, crowded memory, giving memory back, the tick (penguin-memory, 2026-12-17)
 
 Files: `pool.js` (rewritten), `swap-worker.js`, `patch-blocks.mjs`. Changed in others' files: `patch-fast.mjs` (3 lines, see the end), `queue.mjs` (1 line).
