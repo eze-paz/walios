@@ -18,7 +18,8 @@ Farm e2e, every package of the farm release (1,670 in the catalog, 1,364 built a
 |---|---|---|
 | baseline (50563497997, before any fix) | 1284 / 1670 | 1002 / 1670 |
 | run 2 (50567817872: package and EFAULT fixes) | 1282 / 1670 | 1297 / 1670 |
-| run 3 (50572385864: all fixes, kernel `penguin-kernel-15`; `suites/results/` at 159523f) | **1279 / 1670** | **1298 / 1670** |
+| run 3 (50572385864: all fixes, kernel `penguin-kernel-15`; `suites/results/` at 159523f) | 1279 / 1670 | 1298 / 1670 |
+| run 5 (50581601254: + toBlock table, node threads, folder times and link count; at adc19f0) | **1285 / 1670** | **1298 / 1670** |
 
 Run 3, pass in walios and not in Penguin (8): `iptables`, `iputils`, `ipvsadm`, `libnl3`, `pinentry`, `smartmontools` (Penguin acts as
 Linux, below); `perl-encode-hanextra` (fixed after run 3: toBlock table; run 4 re-ran it: pass on both); `xmltoman` (`Couldn't open --version`;
@@ -33,6 +34,8 @@ pjdfstest (238 files; Linux: RAM 8770/0, FUSE 8576/213), ok / not ok:
 | /tmp (ram) | 8758 / 12 | 8749 / 21 | 8769 / 1 |
 | /root (walios's OPFS bridge / Penguin's files plug) | 8658 / 14 (2 files did not finish) | 8584 / 189 | 8760 / 13 |
 | FUSE (passthrough on /mnt/p) | 8576 / 213 | 0 (238 files did not finish) | 8574 / 215 |
+
+Run 5, /root: Penguin 8767 / 3, walios 8767 / 3.
 
 Penguin-only pjdfstest failures after run 3, and what became of them (Mac, Chromium): /root `utimensat/00` #9, `chown/00` (6), `open/00`
 #43: fixed (a folder's atime and ctime; utimensat 122/122, chown/00 1253/1253, open/00 47/47). Left: `truncate/00` #15 on /tmp (ctime, seen in CI
@@ -78,7 +81,17 @@ worker_threads (`Worker thread could not be started (-38)`: the adapter answers 
 2 EPIPE. Pass in Penguin only: 23 (8 walios timeouts, 3 walios `ProcExit` leaks, 2 walios `/proc/sys/kernel/hostname` ENOENT, ...).
 Of the 911 tests only Penguin got to, 626 pass or skip. The full lists: `suites/results/report.md` at 51e3386.
 
-worker_threads: fixed after run 4 (table above); run 5 has the numbers.
+
+Run 6 (50585811440, after worker_threads and the node-start fix; `suites/results/` at e25f304):
+
+| engine | pass | skip | fail | timeout | ran (of 3856) | shards not finished (of 40) |
+|---|---|---|---|---|---|---|
+| walios | 1768 | 186 | 716 | 74 | 2744 | 33 |
+| Penguin | **2335** | 246 | 936 | 121 | 3638 | 3 |
+
+On the 2,704 tests both ran: walios 1743 pass + 184 skip, Penguin 1740 pass + 185 skip; pass on walios only 21, on Penguin only 19
+(run 4: 67 and 23). No worker_threads test is among them. Run 5 had 4 Penguin shards end with 127: a node killed as it started trapped
+(`getpid` inside the try that starts node's worker); fixed before run 6.
 
 ## Kernel and checks
 - `penguin-kernel-15` is on Dropbox (`kernel-build/publish-box.sh penguin-kernel-15`, `kernel-build/kernel.json`: Penguin vmlinux 6d8c3363);
