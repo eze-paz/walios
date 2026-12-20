@@ -120,7 +120,7 @@ over `createNetwork({wisp:'sab'})` (net-host.js, x11-session.js, x11-fbuf.js). T
 ## Every message of walios's kernel worker, through the core (pg-core-test, 2026-12-20)
 
 **Of the 26 messages walios's `kernel/wali-worker.js` takes, 24 are tested through the core and pass, 0 are broken, 2 are unsupported
-(`host-read`, `host-read-r`: no host of ours sends them). 10 of the 24 did not work fully before this round and were fixed: `run` (a `blob:` snapshot tar), `killall`, `stopall`, `listening`,
+(`host-read`, `host-read-r`: unused by sandpie, no sender on sandpie or walios main). 10 of the 24 did not work fully before this round and were fixed: `run` (a `blob:` snapshot tar), `killall`, `stopall`, `listening`,
 `autostart`, `tcp-open`, `fbuf-open`, `vm-snapshot`, `dumpfile`, `readfile`.** Of the 25 messages it sends
 back, 18 are sent and tested, 5 come from the files plug and are tested only in pg-files' own tests, 2 are not sent. Test: `t-core-walios.mjs` (`PART=x11|xauto|pkg|disk|snap|msgs`, `core-page.mjs`), driven as a walios host
 drives it: walios's `walios-backend.js` (`runMessage`, `hostChannel` for `apk`), `tab.js`'s `patch()`, walios's own `opfs-worker.js` and
@@ -151,7 +151,7 @@ Senders: B = walios-backend.js, S = sandpie (`modules/sandpie-worker.js`, read o
 | `fsop` | S | files plug, walios's image code (state, read, write, list, stat, mv tested) | disk |
 | `disk-sync` | S | files plug | disk |
 | `dumpfile`, `readfile` | T | from the conversation's files (fixed: answered "not found") | msgs |
-| `host-read`, `host-read-r` | none of ours | **unsupported**: walios's shortcut for a host that already holds a FUSE mount's files (rclone); without it reads go the normal way | |
+| `host-read`, `host-read-r` | none | **unsupported, unused by sandpie (no sender on sandpie or walios main)**: walios's shortcut for a host that already holds a FUSE mount's files (rclone); without it reads go the normal way | |
 
 | out | Penguin | test |
 |---|---|---|
@@ -165,7 +165,7 @@ Senders: B = walios-backend.js, S = sandpie (`modules/sandpie-worker.js`, read o
 | `dumpfile`, `readfile` | yes | msgs |
 | `disk-gone`, `disk-changed`, `disk-migrate-progress`, `disk-migrated`, `bridge-dead` | files plug | pg-files' tests only (another tab, a migration, a dead bridge) |
 | `autostart-exit` | not sent; nothing of ours listens | |
-| `host-read-q` | not sent (`host-read` unsupported) | |
+| `host-read-q` | not sent (`host-read` unsupported, unused by sandpie) | |
 
 ### What was broken, and the fixes
 - **X started by a program in Linux** (sandpie's way: `apk add xeyes`, `DISPLAY=:0`): the starter ran Xvfb in the base, where the
