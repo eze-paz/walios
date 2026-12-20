@@ -421,6 +421,12 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     },
   };
   sys.vfork = sys.fork;
+  // A NULL path is EFAULT on Linux (page 0 is never mapped); here address 0 is readable memory of the program, so the kernel read an empty
+  // name and said ENOENT (pjdfstest chmod/10, link/17, open/21 ...). Argument positions of the path pointers; *at calls that may take an
+  // empty path with AT_EMPTY_PATH (newfstatat, fchownat, linkat, statx, utimensat) are left alone.
+  const PATHS = { open: [0], openat: [1], creat: [0], stat: [0], lstat: [0], access: [0], faccessat: [1], faccessat2: [1], chmod: [0], fchmodat: [1],
+    chown: [0], lchown: [0], link: [0, 1], unlink: [0], unlinkat: [1], rmdir: [0], mkdir: [0], mkdirat: [1], mknod: [0], mknodat: [1], rename: [0, 1],
+    renameat: [1, 3], renameat2: [1, 3], symlink: [0, 1], symlinkat: [0, 2], readlink: [0], readlinkat: [1], truncate: [0], chdir: [0], chroot: [0] };
   // A loop check found its word set: any system call lets Linux deliver signals, run timers and switch to another program.
   let ready = false; const tick = () => { blk.ticked(); if (ready && state === 'none' && !win) K1(NR.getpid, 0, 0, 0, 0, 0, 0); return 0; };
 
@@ -588,7 +594,8 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
       else if (i.module === WASI) f = i.name === 'fd_close' ? (fd) => (blk && fd < 0 ? sys.brk(fd) : wasiClose(fd)) : wasiFn(i.name);
       else if (i.module === 'wali' && i.name.startsWith('SYS_')) { const n = i.name.slice(4), nr = NR[n];
         f = NONE.has(n) ? () => ENOSYS : sys[n] || (nr !== undefined ? (a, b, c, d, e, g) => K(nr, Number(a) | 0, Number(b) | 0, Number(c) | 0, Number(d) | 0, Number(e) | 0, Number(g) | 0)
-          : (stats.unknown.add('wali.SYS_' + n), () => { const k = 'SYS_' + n; if (!stats.missing.has(k)) console.error('[adapter] not translated: ' + k); stats.missing.set(k, 1); return ENOSYS; })); }
+          : (stats.unknown.add('wali.SYS_' + n), () => { const k = 'SYS_' + n; if (!stats.missing.has(k)) console.error('[adapter] not translated: ' + k); stats.missing.set(k, 1); return ENOSYS; })); 
+        const ps = PATHS[n]; if (ps) { const g = f; f = (...a) => { for (const k of ps) if ((Number(a[k]) | 0) === 0) return EFAULT; return g(...a); }; } }
       else stats.unknown.add(i.module + '.' + i.name), f = () => { const k = i.module + '.' + i.name; if (!stats.missing.has(k)) console.error('[adapter] no import: ' + k); stats.missing.set(k, 1); return -1; };
       if (threads && CANCEL.has(i.name)) { const g = f, wait = i.name === 'SYS_futex', stop = (op) => { if (wait && (Number(op) & 127) % 9) return false; if (!wait) cancelled = 2; return true; };
         f = (a, b, c, d, e, h) => { if (cancelled === 1 && stop(b)) return EINTR; const r = g(a, b, c, d, e, h); return cancelled === 1 && stop(b) ? EINTR : r; }; }
