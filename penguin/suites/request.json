@@ -1,8 +1,7 @@
 {
-  "note": "check: pengd.wasm built in the job from pengd.c (no binary in the repo); a few packages and 2 node shards on Penguin",
-  "engines": ["penguin"],
-  "shards": 1,
-  "only": "bash,coreutils,grep,sed,python3,perl",
-  "pjd": [],
-  "node": 2
+  "note": "pg-integrate: farm e2e, node test/parallel and pjdfstest /root on both engines, merged branch with kernel penguin-kernel-19",
+  "engines": ["walios", "penguin"],
+  "shards": 12,
+  "pjd": ["opfs"],
+  "node": 40
 }
