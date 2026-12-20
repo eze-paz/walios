@@ -59,7 +59,7 @@ if (process.env.FAST !== '0') {
                 let exec = null;
                 if (user_memory === UserMemory.Exec) {`);
   sub('                const c = user.context; if (!c) return c; const dl = user.dlState(false);\n', '                const c = user.context; if (!c) return c; const dl = user.dlState(false);\n                if (fast) return c;\n');
-  sub('        const message = raw;\n', '        const message = raw;\n        if (message.type === "setup") { setup_fast(message); return; }\n        if (message.type === "link") { fast.crew.link(message.port, start_fast); return; }\n        if (message.type === "module") { fast.images.add(message.i, message.module); return; }\n');
+  sub('        const message = raw;\n', '        const message = raw;\n        if (message.type === "setup") { setup_fast(message); return; }\n        if (message.type === "link") { fast.crew.link(message.port, start_fast); return; }\n        if (message.type === "module") { fast.images.add(message.i, message.module); return; }\n        if (message.type === "rest") { fast_rest(); return; }\n');
   sub('function worker_imports({ vmlinux, memory }, user) {', `/** One less worker that uses the memory of the program that lent it. */
 function release_share(c) { if (c && c.borrowed) { c.borrowed = false; if (c.blk) c.blk.drop(); else Atomics.sub(c.shares, 0, 1); } }
 // A program's memory: its own, or its block of the shared one (which its worker must hold meanwhile).
@@ -183,6 +183,11 @@ function start_fast(init) {
     if (fast.ended) retire();
 }
 /** The program is over: this worker cleans up and waits for another, or ends. */
+/** The page ends this idle worker (the machine rests): its spare memory goes back to the shared memory. */
+function fast_rest() {
+    if (fast.spare) { fast.crew.letGo(); fast.spare.blk?.drop(); fast.spare = null; }
+    fast.crew.gone(); postMessage({ type: "worker_exit" }); platform.quit();
+}
 function retire() {
     fast.user.abandon(); const c = fast.user.context; fast.user = null;
     if (c) {

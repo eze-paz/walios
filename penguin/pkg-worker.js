@@ -6,6 +6,7 @@ import { pkgFs } from './pkg-fs.js';
 import { toBlock } from './host/dist/to-block.js';
 import { fewerLocals } from './fewer-locals.js';
 import { toPassive } from './to-passive.mjs';
+import { lazyFiles, mountScript } from './pkg-lazy.js';
 
 const te = new TextEncoder(), td = new TextDecoder();
 let CFG = null, BASE = self.location.href, filesP = null, filesAt = 0, convKey = null;
@@ -108,13 +109,22 @@ const sq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
 const root = (r, prefix) => ((r || '') + '/' + (prefix || '/')).replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
 const mounted = new Map();   // root+prefix+url -> promise: a tar is unpacked once
 function loadTar(url, prefix, r) { const k = root(r, prefix) + '\0' + url; let p = mounted.get(k);
-  if (!p) { const t = performance.now(); p = plainTar(url).then((b) => helperDo('x', b, root(r, prefix))).then(() => { stats.tars++; stats.tarMs += performance.now() - t; })
+  if (!p) { const t = performance.now(); p = plainTar(url).then((b) => place(url, b, prefix, r)).then(() => { stats.tars++; stats.tarMs += performance.now() - t; })
     // unpacked into the base: a conversation's overlay that already looked up a folder of it (walios's python sysconfig blob makes /py/Lib
     // in the conversation before python's stdlib comes) keeps its cached view and never sees the new lower files; forgetting the unused
     // dentries makes the next lookup merge them in
     .then(() => r && r !== '/' ? null : helperDo('s', te.encode('echo 2 > /proc/sys/vm/drop_caches 2>/dev/null; exit 0\n')));
     mounted.set(k, p); p.catch(() => mounted.delete(k)); }
   return p; }
+// a tar as read-only files of the device where its prefix allows (pkg-lazy.js: they stay out of the kernel's RAM), else unpacked by the helper
+const lazy = /[?&]nolazy/.test(self.location.search) ? null : lazyFiles();
+async function place(url, b, prefix, r) {
+  const dest = root(r, prefix);
+  if (lazy) { const h = [...new Uint8Array(await crypto.subtle.digest('SHA-1', te.encode(await key() + ' ' + new URL(url, BASE).href)))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    const a = await lazy.add(r ? r.replace(/[^\w.-]/g, '_') : '-', prefix || '/', b, h).catch((e) => { log(`[pkg] ${url}: not as files (${e.message || e})\n`); return null; });
+    if (a) { try { await helperDo('s', te.encode(mountScript(r ? root(r, '/') : '', root('', prefix), a.target))); return; } catch (_) { a.undo(); } } }
+  return helperDo('x', b, dest);
+}
 // files as one tar: path -> bytes; mode for all
 function filesTar(files, mode) { const parts = [];
   for (const [p, v] of Object.entries(files)) { const d = typeof v === 'string' ? te.encode(v) : new Uint8Array(v.buffer ? v.buffer : v, v.byteOffset || 0, v.byteLength); let name = p.replace(/^\/+/, ''); const h = new Uint8Array(512);
@@ -192,9 +202,9 @@ addEventListener('message', async (e) => { const m = e.data; if (!m?.pkg) return
     if (m.pkg === 'mount') await loadTar(m.url, m.prefix, m.root);
     if (m.pkg === 'files') await helperDo('x', filesTar(m.files, m.mode), m.root || '/');
     if (m.pkg === 'reply') { const f = calls.get(m.id); if (f) { calls.delete(m.id); adds.then(() => f(m.reply || { ok_call: false, error: 'empty reply' })); } return; }
-    if (m.pkg === 'stats') r = { ...stats, added: [...added.values()] };
+    if (m.pkg === 'stats') r = { ...stats, lazy: lazy?.stats, added: [...added.values()] };
   } catch (x) { r = { error: String(x.message || x) }; }
   if (m.id !== undefined) postMessage({ pkg: 'done', id: m.id, r });
 });
-try { serveDevice(self, pkgFs({ program, tar: (n) => tarFiles.get(n), names: () => Object.keys(manifest), hostcall, ctl, trace: /[?&]trace/.test(self.location.search) ? (s) => log('[fuse] ' + Math.round(performance.now()) + ' ' + s + '\n') : null }).device); }
+try { serveDevice(self, pkgFs({ program, tar: (n) => tarFiles.get(n), names: () => Object.keys(manifest), hostcall, ctl, lib: lazy, trace: /[?&]trace/.test(self.location.search) ? (s) => log('[fuse] ' + Math.round(performance.now()) + ' ' + s + '\n') : null }).device); }
 catch (err) { console.error('[pkg]', err); serveDeviceError(self, err); }

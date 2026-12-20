@@ -83,6 +83,7 @@ const refill = () => { if (${process.env.FAST !== '0'} || filling || pool.length
 export async function preparePool() { blobUrl = URL.createObjectURL(await (await fetch(new URL("./worker.bundle.js", import.meta.url))).blob()); for (let i = 0; i < POOL; i++) pool.push(fresh()); }
 const web = {`);
 fs.writeFileSync('host/dist/platform.js', p);
+await import('./patch-light.mjs');   // kernel-thread workers without the code only programs need (patch-light.mjs)
 
 if (process.env.PROFILE) {   // stage times of every process start, summed on the console by run-chrome's VERBOSE=prof
   let b = fs.readFileSync('host/dist/worker.bundle.js', 'utf8'); const rep = (x, y) => { if (b.split(x).length !== 2) throw new Error('prof ' + x + ' ' + b.split(x).length); b = b.replace(x, () => y); };
