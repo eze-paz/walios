@@ -36,5 +36,5 @@ self.onmessage = async ({ data: d }) => {
   } else if (d.t === 'options') opts = d.o || {};
   else if (d.t === 'boot') get().catch(() => {});
   else if (d.t === 'ctl') { try { const M = await get(); self.postMessage({ t: 'ctl', id: d.id, ...(await M.ctl(d.argv, { stdin: d.stdin })) }); } catch (e) { self.postMessage({ t: 'ctl', id: d.id, code: -1, out: '', err: String(e) }); } }   // a command in the base namespace (tests, diagnosis)
-  else if (d.t === 'mem') self.postMessage({ t: 'mem', id: d.id, pool: mach && mach.memory(), sessions: mach ? mach.sessions.size : 0, bootMs: mach && mach.bootMs, extra: mach && { ...mach.memoryParts?.(), workersMade: made, workersEnded: ended, workers: d.list ? reg.map((r) => [r.name, r.out, r.in, r.ended ? 1 : 0]) : undefined, ...self.__penguinImages?.(), rested: self.__penguinRested || 0, starts: self.__penguinStarts?.() } });
+  else if (d.t === 'mem') self.postMessage({ t: 'mem', id: d.id, pool: mach && mach.memory(), sessions: mach ? mach.sessions.size : 0, bootMs: mach && mach.bootMs, extra: mach && { ...mach.memoryParts?.(), workersMade: made, workersEnded: ended, workers: d.list ? reg.map((r) => [r.name, r.out, r.in, r.ended ? 1 : 0]) : undefined, ...self.__penguinImages?.(), hib: self.__penguinHib?.(), rested: self.__penguinRested || 0, starts: self.__penguinStarts?.() } });
 };
