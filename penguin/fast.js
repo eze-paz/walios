@@ -7,7 +7,8 @@ export const KEEP = 12, SPARE_PAGES = 512;          // idle workers kept; a prog
 // Rest: after REST_MS without a program start (kernel threads that come and go do not count), idle workers beyond REST_KEEP end (each costs a few MB: a JavaScript VM and a kernel instance,
 // and a FULL one a spare block). The next start makes new ones as needed. globalThis.PENGUIN_REST_MS (default 20000, 0: never) and PENGUIN_REST_KEEP
 // (default 2), read when the machine boots, change it.
-const SLOTS = 64, CHUNK = 262144, IMAGES = SLOTS * CHUNK, IMAGES_MAX = 2048 * PAGE, MAXIMG = 256;
+// SLOTS: scratch places for comparing a program being started with those kept, 256 KB each; every one used becomes dirty for good (64 cost 16 MB)
+const SLOTS = 8, CHUNK = 262144, IMAGES = SLOTS * CHUNK, IMAGES_MAX = 2048 * PAGE, MAXIMG = 256;
 // (a, b, n) -> 1 when the n bytes at a and b are the same
 const SAME = Uint8Array.from([0,97,115,109,1,0,0,0, 1,8,1,96,3,127,127,127,1,127, 2,11,1,1,101,1,109,2,3,1,128,128,4, 3,2,1,0, 7,5,1,1,99,0,0,
   10,77,1,75,0, 2,64, 2,64, 3,64, 32,2,65,8,73,13,1, 32,0,41,3,0,32,1,41,3,0,82,13,2, 32,0,65,8,106,33,0, 32,1,65,8,106,33,1, 32,2,65,8,107,33,2, 12,0, 11, 11,
@@ -18,6 +19,9 @@ export const createShared = () => ({ table: new SharedArrayBuffer((ST + MAXID) *
 // --- the page: makes workers, passes ports on, gives every worker each compiled program
 export function createFleet(spawn, base, want) {
   const shared = createShared(), t = new Int32Array(shared.table), all = new Map(), modules = []; let closed = false, later = false;
+  // for memory reports: the images memory, MB reserved, MB of non-zero 64 KB pages, MB of programs kept, programs kept, workers alive
+  globalThis.__penguinImages = () => { const u = new Int32Array(shared.images.buffer), x = new Int32Array(shared.index); let nz = 0; for (let p = 0; p < u.length; p += 16384) for (let i = p; i < p + 16384; i++) if (u[i]) { nz++; break; }
+    return { imagesMB: Math.round(u.length / 262144), imagesNonzeroMB: Math.round(nz / 16), imagesKeptMB: Math.round(x[2] / 1048576), imagesKept: x[1], fleet: all.size, idle: Atomics.load(t, IDLE) }; };
   // How many idle workers may hold a memory. WebKit crashes the page when many memories of 2 GB are reserved at once.
   // In the one shared memory: one for every 64 MB of it.
   t[HOLD] = base.pool ? Math.min(KEEP, new Int32Array(base.pool.ctl)[7] >> 10) : globalThis.SPARE_MEMORIES ?? (/AppleWebKit/.test(globalThis.navigator?.userAgent || '') && !/Chrom/.test(navigator.userAgent) ? 2 : KEEP);

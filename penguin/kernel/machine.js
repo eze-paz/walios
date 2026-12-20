@@ -60,7 +60,7 @@ export async function fetchArt(url, packages) {
 
 export async function startMachine(o = {}) {
   const plugs = [...(o.plugs || []), stubs], log = o.log || (() => {});
-  const T0 = performance.now(), BLOCKS = o.blocks ?? 4095, cpus = o.cpus || 2;   // each virtual CPU brings about ten kernel threads, each a worker of a few MB (notes/memory.md); more with { cpus }
+  const T0 = performance.now(), BLOCKS = o.blocks ?? 4095, cpus = o.cpus || 1;   // each virtual CPU brings 6 kernel threads, each a worker of 5 to 8 MB, and about 20 MB of kernel memory (notes/memory.md); more with { cpus }
   // the shared memory every program lives in, and the worker that moves waiting programs out when it is full
   let pool, sw, P;
   if (o.restMs !== undefined) globalThis.PENGUIN_REST_MS = o.restMs; if (o.restKeep !== undefined) globalThis.PENGUIN_REST_KEEP = o.restKeep;   // idle workers kept when the machine rests (host/dist/fast.js)
@@ -102,7 +102,8 @@ export async function startMachine(o = {}) {
   machine.closed.then(() => { dead = new Error('the Linux machine stopped'); }, (e) => { dead = e || new Error('the Linux machine failed'); }).then(() => {
     for (const r of runs.values()) { r.onOut?.(2, te.encode('[host] fatal: ' + dead.message + '\n' + con0.join('').slice(-2000))); if (!r.exited) r.onExit?.(127); } runs.clear(); M.onDead?.(dead); });
   const bootTimeout = new Promise((_, no) => setTimeout(() => no(new Error('pengd did not start in 60 s: ' + con0.join('').slice(-1000))), 60000));
-  await Promise.race([ready, bootTimeout, machine.closed.then(() => { throw dead; })]);
+  // bare (ms): no pengd in the image (memory tests: the kernel alone); the machine counts as up after that long
+  await Promise.race([o.bare ? new Promise((r) => setTimeout(r, o.bare)) : ready, bootTimeout, machine.closed.then(() => { throw dead; })]);
   const bootMs = performance.now() - T0;
 
   // a process: { id, pid, onStart, onOut(fd, bytes), onExit(code), onDone, stdin(b), eof(), kill(sig), winsize(c, r) }
@@ -147,7 +148,7 @@ export async function startMachine(o = {}) {
     },
   };
   // shell lines of the plugs, once after boot (the packages helper, mounts every conversation shares)
-  for (const p of plugs) { const lines = p.initLines?.(M); if (lines) { const r = await ctl(['/bin/sh', '-c', lines]); if (r.code) log('[plug ' + p.name + '] init: ' + r.err); } }
+  if (!o.bare) for (const p of plugs) { const lines = p.initLines?.(M); if (lines) { const r = await ctl(['/bin/sh', '-c', lines]); if (r.code) log('[plug ' + p.name + '] init: ' + r.err); } }
   return M;
 }
 // argv prefix that runs a command inside a conversation (holder: its holding process; null: the base)

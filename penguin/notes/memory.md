@@ -1,3 +1,98 @@
+# Where an idle tab's memory goes (pg-mem-attr, 2026-12-20)
+
+Answer: an idle Penguin tab now costs 792 / 1,099 / 804 MB (Chromium / Firefox / WebKit, `t-idlemem.mjs`, `IDLE=30`), walios 225 / 568 / 310 in the same window
+(before: 872 / 1,210 / 1,086). Four cuts: busybox applets as hard links, 8 images slots, one virtual CPU, kernel-thread workers without the
+programs' code. The "unexplained" 374 MB in Chromium was mostly workers costing 7.3 MB each in use (not 4.7) and about 45 of them, plus
+the test's off-the-record profile holding 93 MB of OPFS and HTTP cache in RAM, images (29) and the host page (15). Table below.
+
+Test: `t-memsteps.mjs` (new): the same host as `t-idlemem.mjs`, marks after each step, the Mac's footprint summed over the browser's
+processes and split by footprint category, Penguin's own counters, `vmmap` of the content process (`VMMAP=1`) and V8's heaps per isolate
+(`GCTRACE=1`, Chromium). `MODE=bare`: the kernel alone (init is `sleep`, no pengd, no devices; `DEVS=files,pkg,net` adds the devices).
+Default `restMs` 3000 there, so every mark is after the rest.
+
+## Steps, MB (whole browser, before the cuts, 2 CPUs; one run each, Mac mini)
+
+| step | Chromium | Firefox | WebKit |
+|---|---:|---:|---:|
+| empty page | 44 | 338 | 91 |
+| host page with walios-backend.js | 59 | 377 | 103 |
+| kernel alone (init `sleep`, no pengd, no devices) | 429 | 726 | 437 |
+| + devices (files, packages, network) | 443 | | |
+| Linux up with pengd and the devices | 594 | 872 | 608 |
+| a terminal shell (pty `sh`, first conversation) | 721 | 1,004 | 792 |
+| one command typed in it | 712 | 1,009 | 733 |
+| Python typed in it | 1,002 | 1,168 | 928 |
+| idle 30 s | 879 | 1,171 | 898 |
+| walios, same steps, idle | 221 | 507 | 281 |
+
+## Parts of the idle tab, MB (before the cuts)
+
+Chromium (862 MB that run; footprint tags: 14 = PartitionAlloc, Chromium's malloc and ArrayBuffers; 16 = V8, which holds the wasm memories):
+
+| part | MB | how known |
+|---|---:|---|
+| empty browser | 44 | |
+| host page, walios-backend.js | 15 | step "host" |
+| browser process: Playwright's off-the-record profile keeps OPFS (Python's tars) and the HTTP cache in RAM | 93 | 106 MB vs 23 with a persistent profile (`PERSIST=1`); walios loses 40 the same way. Not there in a normal profile |
+| kernel memory | 165 (206 in other runs) | vmmap: every page of its 16 to 41 MB grow steps is dirty; Linux uses 85 to 100 of it (slab 42, page cache 22 to 32, stacks 4) |
+| pool (programs' memory) | 142 | vmmap dirty; `touched` says 151 |
+| images (fast.js) | 29 | vmmap: 16 MB of scratch slots, all dirty, + Python 11 + busybox 2 |
+| wasm code | 12 | vmmap, rwx regions |
+| JS heaps, about 45 isolates | 139 | V8 tag minus the above; V8's trace: 145, median 2.8 per isolate |
+| workers' native memory (Blink, isolates), about 45 workers | 190 | PartitionAlloc of the renderer above the host step, minus a Python copy |
+| a copy of Python's bytes | 11 | vmmap |
+| other processes | 22 | |
+| unexplained | 0 to 10 | |
+
+So the parts the reviewer had (workers 141, kernel 206, pool 107) missed: workers cost 7.3 MB each in use, not 4.7 (heaps that grew
+with work, and about 45 workers, not 30: the host's, the devices', the swap worker); the profile in RAM (93); images (29); host (15).
+
+Firefox (1,171; all "Untagged" in footprint; vmmap of the content process): kernel 206, pool 112, images 27, two copies of Python's bytes 22,
+wasm code 56, page tables 16; the rest of the content process, about 365, is the workers (45 at about 8: t-workermem's 7.9). Parent process +33.
+WebKit (898; everything is "WebKit Malloc"; vmmap): kernel 165, pool 112, images 18, JIT code 22, JavaScriptCore heaps (JS VM reservations) 70;
+about 440 MB of WebKit Malloc is not split (no per-worker trace in JavaScriptCore). Kernel alone it is 5.8 MB per worker; it grows with every program run.
+
+Slopes (kernel alone, Chromium): a kernel-thread worker 5.4 MB (3.3 native, 1.9 V8), an idle worker 2.8 to 4.5, the devices 14,
+one virtual CPU less: 6 workers and 21 MB of kernel memory (386 vs 429). Per worker (t-workermem, 40 workers): Chromium 2.8 empty + 1.0 bundle
++ 0.9 kernel instance; Firefox 2.8 + 4.2 + 0.9; WebKit about 1 to 2.
+
+Tried, no effect: `slub_max_order=0` (slab stays 42.9 MB); `init_on_alloc=0 init_on_free=0` (already off). Why every grown kernel page
+is dirty though 80 % are zero was not found; not in the host code.
+
+## Cuts (kept: the full check passed, below)
+
+1. **Busybox applets as hard links in the initramfs** (`rootfs.mjs`, `cpio.mjs`, [other]): each of the 330 symlinks took a 64 KB page of
+   the kernel's ramfs (Cached 22 MB at boot). `SYMLINKS=1` as before.
+2. **8 scratch slots in `fast.js`'s images instead of 64** (2 MB instead of 16; all become dirty).
+   1 and 2 together, Chromium idle, in turns: 927 / 931 -> 881 / 856; kernel memory 206 -> 165.
+3. **One virtual CPU by default** (`kernel/machine.js`; `{ cpus: 2 }` for more). In turns, idle: Chromium 853 / 865 -> 792 / 825,
+   Firefox 1,125 / 1,151 -> 1,085 / 1,051, WebKit 840 / 800 -> 795 / 800.
+4. **Lighter workers** (`patch-light.mjs`, new, called by `patch-host.mjs`): the code only programs need (wali-adapter.js, to-block.js,
+   wasi.js, wali-ffi.js) is `worker-user.bundle.js`, loaded (synchronous XHR, since exec asks inside a kernel call) the first time a
+   worker runs a program; kernel threads never load it. Bundle 243 KB -> 92 + 163. `LIGHT=0` as before. In turns (1 CPU), idle:
+   Firefox 1,093 / 1,121 -> 1,056 / 1,052, Chromium 829 -> 771, WebKit 790 -> 852 (one round; WebKit drifts about 40 between runs).
+
+Checks on the final code (Mac): `sh full.sh` (4 CPUs) and the same four runs with 1 CPU: t-fork 18, mods 15, stop 13, t-start 16 ok,
+0 FAIL, in Chromium, Firefox and WebKit. `t-idlemem.mjs` 11 of 11 in all three:
+
+| `t-idlemem.mjs`, MB, Penguin / walios | Chromium | Firefox | WebKit |
+|---|---:|---:|---:|
+| empty browser | 44 / 44 | 342 / 342 | 92 / 89 |
+| idle after the commands | 792 / 225 | 1,099 / 568 | 804 / 310 |
+| Python with 300 MB, at its end | 1,115 / 552 | 1,424 / 895 | 1,079 / 567 |
+| 15 s later | 1,109 / 220 | 1,430 / 577 | 1,079 / 556 |
+| the commands again, then rest | 1,063 / 217 | 1,411 / 573 | 1,029 / 261 |
+
+## Not done, by size
+
+- Kernel memory: 165 MB for 85 to 100 in use; pages Linux touched once stay. Needs the kernel port (where its page allocator places
+  pages, or giving pages back): not in scope.
+- Workers: about 45 at 5 to 8 MB. Fewer kernel threads need tombl's arch (threads that do not each hold a worker).
+- Pool: the high-water of programs' memory; a second memory for large programs (not built, out of scope) would give back what a large
+  program used once it ends (about 330 MB after the 300 MB Python, 0 at this idle, since nothing large ran).
+- WebKit's ~440 MB of malloc: not split.
+- Python's bytes are kept 2 to 3 times (11 MB each): images, the compiled module, and one worker's copy.
+
 # Idle memory of a tab (pg-idle-mem, 2026-12-20)
 
 Answer (round 3): an idle Penguin tab costs 872 / 1,210 / 1,086 MB (Chromium / Firefox / WebKit); walios 224 / 555 / 290 in the same window.
