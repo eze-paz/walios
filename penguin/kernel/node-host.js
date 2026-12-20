@@ -42,7 +42,7 @@ self.penguinNode = ({ url, ctl, names, memory, proc, pid, thread }) => {
   w._kill = () => { w._exitRouted = true; end(); };
   if (thread) P.threads.set(me, w); else P.main = w;
   if (thread && P.early?.has(me)) { const e = P.early.get(me); P.early.delete(me); setTimeout(() => { for (const [m, from] of e) nodeRoute(P, m, from); }, 0); }
-  w.on = (m) => { if (m && m.t === 'exit') setTimeout(end, thread ? 1000 : 50); else if (m && m.t === 'node-thread') nodeRoute(P, m, me); else if (m && m.t === 'trap') console.warn('[node] ' + m.error); };
+  w.on = (m) => { if (m && m.t === 'exit') setTimeout(end, thread ? 0 : 50); else if (m && m.t === 'node-thread') nodeRoute(P, m, me); else if (m && m.t === 'trap') console.warn('[node] ' + m.error); };
   w.onerror = (e) => fail(70, (e && e.message) || 'worker error');
   t = setInterval(() => { if (Atomics.load(c, 14)) return end(); const b = Atomics.load(c, 12); if (b !== beat || Atomics.load(c, 13)) { beat = b; still = 0; } else if (++still >= 3) end(); }, 1000);
   w.postMessage({ t: 'init', ctl, names, sigs: null, memory, nodeLib: nodeLib || undefined });

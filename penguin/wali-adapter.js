@@ -671,7 +671,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     pread64: [[1, 'o', 'a2']], pwrite64: [[1, 'i', 'a2']], readv: [[1, 'V']], statfs: [[0, 'c'], [1, 'o', 120]], getrandom: [[0, 'o', 'a1']],
     rt_sigaction: [[1, 'i', 32], [2, 'o', 32]], __cl_copy_argv: [[0, 'o', 'argv']], __get_init_envfile: [[0, 'o', 'a1']] };
   const NODE_IOCTL = { 0x5413: ['o', 8], 0x5401: ['o', 60], 0x5402: ['i', 60], 0x5403: ['i', 60], 0x5404: ['i', 60], 0x541b: ['o', 4], 0x5421: ['i', 4], 0x540f: ['o', 4], 0x5410: ['i', 4] };
-  const NODE_I64 = { lseek: 1, pread64: 3, pwrite64: 3, ftruncate: 1, truncate: 1 }, NODE_BUF = 8 << 20;
+  const NODE_LIVE = -0x7ffffff0, NODE_I64 = { lseek: 1, pread64: 3, pwrite64: 3, ftruncate: 1, truncate: 1 }, NODE_BUF = 8 << 20;
   function serveNode(pn) {
     const say = (s) => { const b = enc.encode(s), t = alloc(b.length + 1); if (t < 0) return; view(); u8.set(b, t); K(NR.write, 2, t, b.length, 0, 0, 0); release(t, b.length + 1); };
     const names = listImports(module).filter((i) => i.kind === 'function').map((i) => i.module + '.' + i.name);
@@ -682,7 +682,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     // pnode), then asks the machine's thread for the node worker (node-host.js), which also carries messages between node's workers.
     const proc = pn ? pn.proc : Math.random().toString(36).slice(2);
     const spawnThread = (entry, startArg) => {
-      const tc = new SharedArrayBuffer(256);
+      const tc = new SharedArrayBuffer(256); new Int32Array(tc)[3] = NODE_LIVE;   // word 3: the exit code, once node's thread is done
       globalThis.__penguinNodeNext = { ctl: tc, memory: nm, proc };
       let r; try { r = Number(local.__wasm_thread_spawn(0, 0)); } finally { globalThis.__penguinNodeNext = null; }
       if (r < 0) return r;
@@ -697,6 +697,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     catch (e) { say('node: its worker did not start (' + nodeUrl + '): ' + ((e && e.message) || e) + '\n'); sys.exit_group(127); return; }
     for (;;) {
       const st = Atomics.load(c32, 0);
+      if (st === 1 && pn && c32[3] !== NODE_LIVE) { Atomics.store(c32, 14, 1); return; }   // a finished node thread calls no more (walios: its worker is ended)
       if (st === 1) {   // a call
         const a = []; for (let k = 0, n = c32[2]; k < n; k++) a.push(c64[8 + k]);
         let r; Atomics.store(c32, 13, 1); try { r = nodeCall(names[c32[1]] || '', a, nm, bb); } catch (e) { if (e instanceof RangeError) r = EINVAL; else throw e; } finally { Atomics.store(c32, 13, 0); }
