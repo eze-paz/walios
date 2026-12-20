@@ -328,7 +328,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     const t = S() + 1024, put = (x) => { const b = enc.encode(x + '\0'); view(); u8.set(b, t); return t; };
     if (entry[0] && !['/usr/bin/', '/bin/', '/usr/local/bin/'].some((d) => K(NR.faccessat, AT_FDCWD, put(d + entry[0]), 1, 0, 0, 0) === 0)) return r;
     const f = K(NR.openat, AT_FDCWD, put('/run/autostart'), 0x80801 /* O_WRONLY | O_NONBLOCK | O_CLOEXEC */, 0, 0, 0); if (f < 0) return r;
-    const line = enc.encode(key + '\n'); view(); u8.set(line, t); K(NR.write, f, t, line.length, 0, 0, 0); K(NR.close, f, 0, 0, 0, 0, 0);
+    const line = enc.encode(key + ' ' + K(NR.getpid, 0, 0, 0, 0, 0, 0) + '\n'); /* + the pid: the server starts in this process's mount namespace (its packages, its /tmp) */ view(); u8.set(line, t); K(NR.write, f, t, line.length, 0, 0, 0); K(NR.close, f, 0, 0, 0, 0, 0);
     // An abstract socket the server may not offer (this Xvfb listens on the file only): once the entry's file is there, the client goes on to it.
     const file = key[0] === '@' && entry[1].split(',').includes(key.slice(1)) ? key.slice(1) : '';
     for (let i = 0; i < 300; i++) { view(); dv.setBigInt64(t, 0n, true); dv.setBigInt64(t + 8, 100000000n, true); if (K(NR.clock_nanosleep64, 1, 0, t, 0, 0, 0) === -4) return -4;

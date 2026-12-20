@@ -16,6 +16,8 @@
 //
 // The stubs below answer every message the other parts will take over, the way walios's kernel answers when that part is missing.
 // A plug placed before them in startMachine({ plugs }) wins.
+// a shell line inside a conversation's namespace ($1 = arg); null before the conversation has one
+const inConv = (s, script, arg) => (s.holder ? s.mach.ctl(['/usr/bin/nsenter', '-t', String(s.holder), '-m', '-r', '-w', '/bin/sh', '-c', script, 'sh', String(arg)]).catch(() => null) : Promise.resolve(null));
 const keep = (name) => (s, m) => { s.plug[name] = m; return true; };
 export const stubs = {
   name: 'stubs',
@@ -39,7 +41,10 @@ export const stubs = {
     'tcp-open': (s, m) => { try { m.mp.postMessage({ t: 'refused', why: 'nothing is listening on 127.0.0.1:' + m.dport }); m.mp.close(); } catch (_) {} s.send({ t: 'tcp-closed', dport: m.dport }); return true; },
     'fbuf-open': (s, m) => { try { m.mp.postMessage({ t: 'fbuf', ok: false, why: 'no X display in this kernel yet' }); m.mp.close(); } catch (_) {} return true; },
     // walios debugging aids
-    'dumpfile': (s, m) => { s.send({ t: 'dumpfile', path: m.path, b64: null }); return true; },
-    'readfile': (s, m) => { s.send({ t: 'readfile', path: m.path, size: -1, isdir: false, kids: null }); return true; },
+    // a file of the conversation, as walios answers them: dumpfile its bytes (base64), readfile its size, or a folder's first 12 names
+    'dumpfile': (s, m) => { inConv(s, '[ -f "$1" ] && base64 "$1" | tr -d "\\n"', m.path).then((r) => s.send({ t: 'dumpfile', path: m.path, b64: r && !r.code ? r.out : null })); return true; },
+    'readfile': (s, m) => { inConv(s, 'if [ -d "$1" ]; then echo d; ls -A "$1" | head -12; elif [ -f "$1" ]; then echo f; wc -c < "$1"; fi', m.path).then((r) => {
+      const l = (r && !r.code ? r.out : '').split('\n').filter(Boolean), d = l[0] === 'd';
+      s.send({ t: 'readfile', path: m.path, size: l[0] === 'f' ? +l[1] : -1, isdir: d, kids: d ? l.slice(1) : null }); }); return true; },
   },
 };

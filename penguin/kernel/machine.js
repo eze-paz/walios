@@ -184,7 +184,11 @@ export class Session {
       if (tars.length && (!M.baseUrl || M.baseUrl === tars[0][0])) await M.base(tars[0][0], tars[0][1], m.packages);   // the base: shared by every conversation
       const holder = await this.ensure();
       for (const p of M.plugs) await p.beforeRun?.(this, m);
-      for (const [url, prefix] of tars) if (url !== M.baseUrl && !this.tarsDone.has(url)) { await M.untar(holder, url, prefix, m.packages); this.tarsDone.add(url); }
+      // the run's other tars, then blob: tars (a host's saved snapshot of the conversation, walios's order). An unreadable snapshot must not stop
+      // every run of the conversation (walios's iPhone exit-127 loop): it is skipped, the host is told (vm-snap-bad, it drops it), the run starts cold
+      for (const [url, prefix] of tars) if (url !== M.baseUrl && !this.tarsDone.has(url) && !/^blob:/.test(url)) { await M.untar(holder, url, prefix, m.packages); this.tarsDone.add(url); }
+      for (const [url, prefix] of tars) if (/^blob:/.test(url) && !this.tarsDone.has(url)) { this.tarsDone.add(url);
+        try { await M.untar(holder, url, prefix, m.packages); } catch (e) { this.send({ t: 'out', fd: 2, s: '[host] saved kernel snapshot unreadable, starting cold: ' + ((e && e.message) || e) + '\n' }); this.send({ t: 'vm-snap-bad' }); } }
       await this.seed(m.blobs, m.links);
       if (this.ended || this.cur !== r) return;
       const env = Object.entries(m.env || {}).map(([k, v]) => k + '=' + v);
