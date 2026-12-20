@@ -8,7 +8,8 @@
 //  - the boot library (kernel/walios-backend.js) names a binary that is not in package-index.json,
 //    or loads one from a url instead of by its name (pkg:);
 //  - a file outside package-index.json, settings.json and build/farm/cdn/ names a mirror host (dl.dropboxusercontent.com
-//    or the Cloudflare worker): links live in the index only;
+//    or the Cloudflare worker): links live in the index only. penguin/kernel-build/kernel.json is the index of Penguin's
+//    kernel packages (written by kernel-build/publish.mjs, with their sha256), and the one other place for such links;
 //  - the repo holds a binary file: binaries go to the mirrors (build/farm/cdn/publish.mjs), never into
 //    git. The node runtime's small wasm pieces (kernel/node/) are the only ones.
 // That the mirrors serve identical bytes is checked by .github/workflows/mirrors.yml.
@@ -64,7 +65,7 @@ if (!msg.packages || !msg.packages.index || String(msg.packages.mirrors) !== Str
 // 3. mirror links only in the index (and the scripts that write it)
 for (const host of ['dl.dropboxusercontent.com', 'walios-pkgs.' + 'gasn2-04a.workers.dev']) {
   let hits = '';
-  try { hits = execFileSync('git', ['grep', '-l', host, '--', '.', ':!package-index.json', ':!settings.json', ':!build/farm/cdn/', ':!tests/checks/check-pkg-server.mjs'], { cwd: ROOT, encoding: 'utf8' }).trim(); } catch { /* exit 1 = no match */ }
+  try { hits = execFileSync('git', ['grep', '-l', host, '--', '.', ':!package-index.json', ':!settings.json', ':!build/farm/cdn/', ':!penguin/kernel-build/kernel.json', ':!tests/checks/check-pkg-server.mjs'], { cwd: ROOT, encoding: 'utf8' }).trim(); } catch { /* exit 1 = no match */ }
   if (hits) bad.push(`${host} named outside package-index.json: ${hits.split('\n').join(', ')}`);
 }
 
