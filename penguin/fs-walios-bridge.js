@@ -262,7 +262,7 @@ export function waliosBridgeBackend(o = {}) {
   }
 
   return {
-    root, stats, valid: { entry: 1, attr: 1, missing: 1 },
+    root, stats, valid: { entry: 1, attr: 1, missing: 1 }, freshDirs: true,   // the host changes the folder too
     attr, kind: attr,
     lookup: (d, name) => find(d, name),
     list: (d) => {

@@ -8,7 +8,7 @@ const KINDS = {
   'walios-bridge': async (o) => (await import('./fs-walios-bridge.js')).waliosBridgeBackend(o),
   'walios-image': async (o) => (await import('./fs-walios-image.js')).waliosImageBackend(o),
   // one device for all of a tab's conversations, a folder each (fs-walios-multi.js)
-  'walios-bridges': async (o) => { const [{ multiBackend }, { waliosBridgeBackend }] = await Promise.all([import('./fs-walios-multi.js'), import('./fs-walios-bridge.js')]); return multiBackend((so) => waliosBridgeBackend(so), o); },
+  'walios-bridges': async (o) => { const [{ multiBackend }, { waliosBridgeBackend }] = await Promise.all([import('./fs-walios-multi.js'), import('./fs-walios-bridge.js')]); return multiBackend((so) => waliosBridgeBackend(so), { ...o, freshDirs: true }); },
   'walios-images': async (o) => { const [{ multiBackend }, { waliosImageBackend }] = await Promise.all([import('./fs-walios-multi.js'), import('./fs-walios-image.js')]); return multiBackend((so) => waliosImageBackend(so), o); },
 };
 // Messages a backend has for the host (walios's 'bridge-dead', 'disk-changed', its notes...): { fs: 'event', m }

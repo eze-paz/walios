@@ -16,6 +16,8 @@
 //   syncfs()  destroy()
 //   missingFor(dir)                       overrides valid.missing for one folder
 //   valid = { entry, attr, missing }      seconds Linux may keep a name, attributes, and the absence of a name
+//   freshDirs                             true: folders change behind Linux's back (another program writes the storage), so Linux keeps no listing of
+//                                         its own: OPENDIR is answered. Otherwise it is not, and Linux keeps a folder's listing until its mtime changes
 // A missing method is ENOSYS to Linux. Errors: throw fsError('ENOENT'); a browser's DOMException is translated.
 import { VirtioDevice, public_handle } from './host/dist/virtio/device.js';
 
@@ -108,6 +110,8 @@ export function fuseDevice(fs, { tag, writeback = !!fs.write, trace = null } = {
       case 43: return fs.fallocate(n, u32(24), u64(8), u64(16));
       case 18: case 29: return;
       case 25: if (fs.flush) return fs.flush(n); throw fsError('ENOSYS');   // close(): only backends that store whole files at that moment want it
+      case 27: if (!fs.freshDirs) throw fsError('ENOSYS'); o.u64(0).u32(0).u32(0); return;   // OPENDIR: no FOPEN_CACHE_DIR
+      case 29: return;   // RELEASEDIR
       default: throw fsError('ENOSYS');   // OPEN, OPENDIR, FLUSH, CREATE...: Linux stops asking and does without, which saves the round trip
     }
   }
