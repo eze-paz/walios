@@ -1,0 +1,21 @@
+fetched 7/7 files for 7 packages
+coi e2fsprogs differs   [node host: Usage: e2fsprogs [-RVf] [-+=aAcCdDeijPsStTuFx] [-p project] [-v version]]
+coi libidn differs   [node host: idn (GNU Libidn) 1.44]
+coi lua-posix fail 
+coi perl-json fail 
+coi py3-yaml fail [host] fatal: Linux did not start: worker failed
+coi xz differs   [node host: xz (XZ Utils) 5.8.4]
+coi zstd differs   [node host: *** Zstandard CLI (32-bit) v1.6.0, by Yann Collet ***]
+coi: 7 cases in 1s, 0 retried after an address-space failure
+works in coi: 0/7 {"coi:differs":4,"coi:fail":3} shadowed by a busybox applet: 1
+fetched 7/7 files for 7 packages
+coi e2fsprogs differs   [node host: Usage: e2fsprogs [-RVf] [-+=aAcCdDeijPsStTuFx] [-p project] [-v version]]
+coi libidn differs   [node host: idn (GNU Libidn) 1.44]
+coi lua-posix fail 
+coi perl-json fail 
+coi py3-yaml fail [host] fatal: Linux did not start: worker failed
+
+coi xz differs   [node host: xz (XZ Utils) 5.8.4]
+coi zstd differs   [node host: *** Zstandard CLI (32-bit) v1.6.0, by Yann Collet ***]
+coi: 7 cases in 1s, 0 retried after an address-space failure
+works in coi: 0/7 {"coi:differs":4,"coi:fail":3} shadowed by a busybox applet: 1

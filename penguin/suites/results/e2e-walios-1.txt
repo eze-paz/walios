@@ -1,0 +1,20 @@
+fetched 7/7 files for 7 packages
+coi e2fsprogs pass 
+coi libidn pass 
+coi lua-posix pass 
+coi perl-json pass 
+coi py3-yaml pass 
+coi xz pass 
+coi zstd pass 
+coi: 7 cases in 2s, 0 retried after an address-space failure
+works in coi: 7/7 {"coi:pass":7} shadowed by a busybox applet: 1
+fetched 7/7 files for 7 packages
+coi e2fsprogs pass 
+coi libidn pass 
+coi lua-posix pass 
+coi perl-json pass 
+coi py3-yaml pass 
+coi xz pass 
+coi zstd pass 
+coi: 7 cases in 2s, 0 retried after an address-space failure
+works in coi: 7/7 {"coi:pass":7} shadowed by a busybox applet: 1

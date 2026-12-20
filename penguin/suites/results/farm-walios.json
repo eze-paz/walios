@@ -1,0 +1,152 @@
+{
+ "summary": {
+  "tag": "farm-2026-11-30-92m-merge-r112",
+  "catalog": 1670,
+  "built": 1364,
+  "works": 14,
+  "libs_not_run": 163,
+  "engines": [
+   "coi"
+  ],
+  "outcome": {
+   "coi": {
+    "pass": 14
+   }
+  },
+  "shadowed": [
+   "tree:tree",
+   "e2fsprogs:chattr"
+  ],
+  "leakRetries": 0
+ },
+ "results": {
+  "bash": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    189
+   ]
+  },
+  "jq": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    132
+   ]
+  },
+  "lua-cjson": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    141
+   ]
+  },
+  "mt-st": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    118
+   ]
+  },
+  "py3-six": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    536
+   ]
+  },
+  "tree": {
+   "kind": "exe",
+   "shadowed": "tree",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    158
+   ]
+  },
+  "yash": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    132
+   ]
+  },
+  "e2fsprogs": {
+   "kind": "exe",
+   "shadowed": "chattr",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    155
+   ]
+  },
+  "libidn": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    118
+   ]
+  },
+  "lua-posix": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    163
+   ]
+  },
+  "perl-json": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    513
+   ]
+  },
+  "py3-yaml": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    771
+   ]
+  },
+  "xz": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    107
+   ]
+  },
+  "zstd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    116
+   ]
+  }
+ }
+}

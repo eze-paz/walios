@@ -1,0 +1,147 @@
+{
+ "coi/opfs": {
+  "chmod/00.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": -1,
+   "plan": "",
+   "fails": [
+    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
+   ],
+   "todo": 0
+  },
+  "chmod/12.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": -1,
+   "plan": "",
+   "fails": [
+    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
+   ],
+   "todo": 0
+  },
+  "chmod/01.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": -1,
+   "plan": "",
+   "fails": [
+    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
+   ],
+   "todo": 0
+  },
+  "chmod/02.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": -1,
+   "plan": "",
+   "fails": [
+    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
+   ],
+   "todo": 0
+  },
+  "chmod/03.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": -1,
+   "plan": "",
+   "fails": [
+    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
+   ],
+   "todo": 0
+  },
+  "chmod/04.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": -1,
+   "plan": "",
+   "fails": [
+    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
+   ],
+   "todo": 0
+  },
+  "chmod/05.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": -1,
+   "plan": "",
+   "fails": [
+    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
+   ],
+   "todo": 0
+  },
+  "chmod/06.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": -1,
+   "plan": "",
+   "fails": [
+    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
+   ],
+   "todo": 0
+  },
+  "chmod/07.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": -1,
+   "plan": "",
+   "fails": [
+    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
+   ],
+   "todo": 0
+  },
+  "chmod/08.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": -1,
+   "plan": "",
+   "fails": [
+    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
+   ],
+   "todo": 0
+  },
+  "chmod/09.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": -1,
+   "plan": "",
+   "fails": [
+    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
+   ],
+   "todo": 0
+  },
+  "chmod/10.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": -1,
+   "plan": "",
+   "fails": [
+    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
+   ],
+   "todo": 0
+  },
+  "chmod/11.t": {
+   "ok": 0,
+   "nok": -1,
+   "secs": 0,
+   "rc": -1,
+   "plan": "",
+   "fails": [
+    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
+   ],
+   "todo": 0
+  }
+ }
+}

@@ -1,0 +1,29 @@
+  ram chmod/00.t: DID NOT FINISH (the kernel exited 127 early)
+  ram chmod/12.t: DID NOT FINISH (the kernel exited 127 early)
+  ram chmod/01.t: DID NOT FINISH (the kernel exited 127 early)
+  ram chmod/02.t: DID NOT FINISH (the kernel exited 127 early)
+  ram chmod/03.t: DID NOT FINISH (the kernel exited 127 early)
+  ram chmod/04.t: DID NOT FINISH (the kernel exited 127 early)
+  ram chmod/05.t: DID NOT FINISH (the kernel exited 127 early)
+  ram chmod/06.t: DID NOT FINISH (the kernel exited 127 early)
+  ram chmod/07.t: DID NOT FINISH (the kernel exited 127 early)
+  ram chmod/08.t: DID NOT FINISH (the kernel exited 127 early)
+  ram chmod/09.t: DID NOT FINISH (the kernel exited 127 early)
+  ram chmod/10.t: DID NOT FINISH (the kernel exited 127 early)
+  ram chmod/11.t: DID NOT FINISH (the kernel exited 127 early)
+== coi/ram: 0 ok, 0 not ok, 13 files, 13 did not finish (3 s)
+coi/ram: chmod 0/0
+coi/ram: 13 failures Linux does not have
+  chmod/00.t: did not finish
+  chmod/12.t: did not finish
+  chmod/01.t: did not finish
+  chmod/02.t: did not finish
+  chmod/03.t: did not finish
+  chmod/04.t: did not finish
+  chmod/05.t: did not finish
+  chmod/06.t: did not finish
+  chmod/07.t: did not finish
+  chmod/08.t: did not finish
+  chmod/09.t: did not finish
+  chmod/10.t: did not finish
+  chmod/11.t: did not finish

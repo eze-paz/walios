@@ -1,0 +1,2 @@
+works 14/1670 (built 1364/1670; 163 of those are libraries without a libtest result)
+{"coi":{"pass":14}} shadowed by a busybox applet: 2

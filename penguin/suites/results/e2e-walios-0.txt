@@ -1,0 +1,20 @@
+fetched 7/7 files for 7 packages
+coi bash pass 
+coi jq pass 
+coi lua-cjson pass 
+coi mt-st pass 
+coi py3-six pass 
+coi tree pass 
+coi yash pass 
+coi: 7 cases in 1s, 0 retried after an address-space failure
+works in coi: 7/7 {"coi:pass":7} shadowed by a busybox applet: 1
+fetched 7/7 files for 7 packages
+coi bash pass 
+coi jq pass 
+coi lua-cjson pass 
+coi mt-st pass 
+coi py3-six pass 
+coi tree pass 
+coi yash pass 
+coi: 7 cases in 1s, 0 retried after an address-space failure
+works in coi: 7/7 {"coi:pass":7} shadowed by a busybox applet: 1

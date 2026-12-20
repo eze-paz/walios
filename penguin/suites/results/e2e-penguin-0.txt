@@ -1,0 +1,21 @@
+fetched 7/7 files for 7 packages
+coi bash differs   [node host: GNU bash, version 5.3.9(1)-release (wasm32-unknown-linux-musl)]
+coi jq differs   [node host: jq-1.8.2]
+coi lua-cjson fail 
+coi mt-st differs   [node host: mt-st v. 1.7]
+coi py3-six fail [host] fatal: Linux did not start: worker failed
+coi tree differs   [node host: tree v2.3.2 © 1996 - 2026 by Steve Baker, Thomas Moore, Francesc Rocher,]
+coi yash differs   [node host: Yet another shell, version 2.61]
+coi: 7 cases in 1s, 0 retried after an address-space failure
+works in coi: 0/7 {"coi:differs":5,"coi:fail":2} shadowed by a busybox applet: 1
+fetched 7/7 files for 7 packages
+coi bash differs   [node host: GNU bash, version 5.3.9(1)-release (wasm32-unknown-linux-musl)]
+coi jq differs   [node host: jq-1.8.2]
+coi lua-cjson fail 
+coi mt-st differs   [node host: mt-st v. 1.7]
+coi py3-six fail [host] fatal: Linux did not start: worker failed
+
+coi tree differs   [node host: tree v2.3.2 © 1996 - 2026 by Steve Baker, Thomas Moore, Francesc Rocher,]
+coi yash differs   [node host: Yet another shell, version 2.61]
+coi: 7 cases in 1s, 0 retried after an address-space failure
+works in coi: 0/7 {"coi:differs":5,"coi:fail":2} shadowed by a busybox applet: 1
