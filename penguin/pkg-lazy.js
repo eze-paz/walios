@@ -95,6 +95,7 @@ export function lazyFiles({ log = () => {} } = {}) {
 //   mnt.sh add ROOT PREFIX TARGET  a tar's files at TARGET (/.walios/lib/...) become ROOT's PREFIX. ROOT '' is the base, else a conversation's
 //                                  root as the base namespace sees it. For the base, also every live conversation's. Exit 3: a real folder there
 //   mnt.sh root ROOT               a conversation starts: its overlays of the base's prefixes and of its own
+// /run/pg/lz.roots: the conversations' roots (session.sh adds each, also before the first tar, when this script does not exist yet).
 // State: ROOT.lz/list (base: /run/pg/lz/base/list) "PREFIX TARGET" lines, ROOT.lz/<prefix>/u and w the overlay's upper and work folders.
 // A prefix is mounted again each time a tar is added to it: an overlay keeps what it looked up, and the folder's time changes (Python's caches).
 export const MNT = String.raw`L=/run/pg/lz
@@ -117,8 +118,8 @@ case $1 in
 add) R=$2; P=$3; [ "$P" = / ] && exit 3; S=$(st "$R"); mkdir -p $S
   on "$R$P" pglz || { free "$R$P" || exit $?; }
   put $S/list "$P" "$4"; one "$R" "$P" || exit $?
-  [ -n "$R" ] || for c in $(cat $L/roots 2>/dev/null); do on "$c" && { one "$c" "$P" || :; }; done; exit 0 ;;
-root) R=$2; grep -qxF "$R" $L/roots 2>/dev/null || echo "$R" >> $L/roots
+  [ -n "$R" ] || for c in $(cat $L.roots 2>/dev/null); do on "$c" && { one "$c" "$P" || :; }; done; exit 0 ;;
+root) R=$2
   for P in $( { cut -d' ' -f1 $L/base/list; cut -d' ' -f1 $(st "$R")/list; } 2>/dev/null | sort -u); do on "$R$P" pglz || one "$R" "$P"; done ;;
 esac
 `;
