@@ -25,6 +25,7 @@ export function multiBackend(make, o) {
   const be = {
     root: top,
     valid: o.valid || { entry: 1, attr: 1, missing: 1 }, freshDirs: !!o.freshDirs,
+    lock: o.locks ? (n, level) => { if (n === top) return true; const s = of(n); return s.b.lock ? s.b.lock(n, level) : true; } : undefined,
     missingFor: (d) => (d === top ? 0 : subs.get(owner.get(d)?.sid)?.b.missingFor?.(d)),   // a conversation's folder may appear at any moment
     attr: (n) => (n === top ? { ino: 1, mode: S_IFDIR | 0o755, size: 4096, nlink: 2 + subs.size, uid: 0, gid: 0, atime: now(), mtime: now(), ctime: now() } : on(n, 'attr')),
     lookup: (d, name) => { if (d !== top) return made(of(d), on(d, 'lookup', name)); const s = subs.get(name); return s && !s.ended ? s.b.root : null; },

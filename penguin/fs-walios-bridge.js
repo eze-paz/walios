@@ -368,6 +368,8 @@ export function waliosBridgeBackend(o = {}) {
     forget: (n) => { if (n.id) close(n); if (!n.virt && n !== root) for (const r of names(n)) if (nodes.get(r) === n) nodes.delete(r); },
     destroy: () => { for (const n of [...opened]) close(n); },
     about: (n) => (n ? guest(n.rel) : ''),
+    // this Linux's lock on a file as a whole, for other tabs: a Web Lock in the bridge, as walios's kernel does (whole-file across tabs)
+    lock: (n, level) => { if (n.dir || n.virt || dead || !ctl) return true; const b = te.encode(n.rel); return call(level ? OFS.LOCK : OFS.UNLOCK, b.length, level, 0, b).res >= 0; },
     state: () => ({ dead, ready: !!ctl, open: opened.size, scope, mount }),
     call: (what, m = {}) => {
       if (what === 'sab') { ctl = new Int32Array(m.sab, 0, 8); data = new Uint8Array(m.sab, 32); scope = String(m.scope || '').replace(/^\/+|\/+$/g, ''); dead = false; return true; }

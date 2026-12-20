@@ -25,7 +25,7 @@ export async function bridgeInWorker(o) {
   const b = { root: node(r.root), valid: r.valid, freshDirs: r.freshDirs, get stats() { return info.stats; }, state: () => info.state,
     list: (d) => ask('list', d).then((l) => l.map((e) => ({ ...e, node: node(e.node) }))),
     destroy: () => ask('destroy').finally(() => w.terminate()) };
-  for (const f of ['attr', 'kind', 'readlink', 'read', 'write', 'setattr', 'unlink', 'rmdir', 'rename', 'flush', 'fsync', 'syncfs', 'statfs', 'hold', 'forget', 'about', 'call', 'changed', 'idle', ...NODE])
+  for (const f of ['attr', 'kind', 'readlink', 'read', 'write', 'setattr', 'unlink', 'rmdir', 'rename', 'flush', 'fsync', 'syncfs', 'statfs', 'hold', 'forget', 'about', 'call', 'lock', 'changed', 'idle', ...NODE])
     if (r.has.includes(f)) b[f] = NODE.has(f) ? (...a) => ask(f, ...a).then(node) : (...a) => ask(f, ...a);
   return b;
 }
