@@ -136,7 +136,7 @@ function hdr(h, size, type, mode) { const put = (o, s) => h.set(te.encode(s), o)
   h.fill(32, 148, 156); let s = 0; for (const x of h) s += x; put(148, s.toString(8).padStart(6, '0') + '\0 '); }
 // /bin/<name> stubs for manifest names that have no file there; `force`: also over a busybox applet link (an added package named like an applet)
 function stubs(names, force, r) { if (!names.length) return Promise.resolve();
-  const s = 'cd ' + root(r, '/bin') + ' || exit 1\nfor n in ' + names.map(sq).join(' ') + '; do\n' + (force ? '  [ -L "$n" ] && [ "$(readlink "$n")" = /bin/busybox ] && rm -f "$n"\n' : '') +
+  const s = 'cd ' + root(r, '/bin') + ' || exit 1\nfor n in ' + names.map(sq).join(' ') + '; do\n' + (force ? '  [ "$n" -ef busybox ] && rm -f "$n"\n' : '') +
     '  [ -e "$n" ] || [ -L "$n" ] || { printf \'#!wali-manifest\\n\' > "$n" && chmod 755 "$n"; }\ndone\n';
   return helperDo('s', te.encode(s)); }
 
