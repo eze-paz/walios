@@ -188,7 +188,7 @@ export function waliosBridgeBackend(o = {}) {
     const b = te.encode(rel), r = call(OFS.OPEN, b.length, 3, 0, b);   // create, exclusive: the bridge answers EEXIST (atomic there, as walios relies on)
     if (r.res <= 0) throw fail(r.res || -ERR.EIO);
     const n = nodeFor(rel, { n: name, s: 0, m: Date.now() }); n.id = r.res; n.size = 0; opened.add(n);
-    if ((mode & 0o7777) !== 0o644) { pathCall(OFS.SETMODE, rel, mode & 0o7777); n.e = { ...n.e, p: mode & 0o7777 }; }   // walios: only a mode other than OPFS's default 0644 is kept; the rest is guessed (privateDirs 0600, *.sh 0755)
+    if ((mode & 0o7777) !== (guessMode(rel) === 0o100755 ? 0o755 : 0o644)) { pathCall(OFS.SETMODE, rel, mode & 0o7777); n.e = { ...n.e, p: mode & 0o7777 }; }   // kept: a mode other than 0644 (walios), and a 0644 *.sh (git checkout), which would read back as the guessed 0755; privateDirs and .ssh stay 0600
     if (ctx && (ctx.uid || ctx.gid)) { pathCall(OFS.SETOWNER, rel, ctx.uid, ctx.gid); n.e = { ...n.e, o: [ctx.uid, ctx.gid] }; }
     changed(d); if (d.list) d.list.ents.set(name, n.e); else stale(d);   // the new name goes into the kept listing: no new listing per file made
     return n;
@@ -214,6 +214,7 @@ export function waliosBridgeBackend(o = {}) {
         if (src.id) close(src);
         if (dst && dst.id) close(dst);
         pathCall(src.dir ? OFS.RENAMEDIR : OFS.RENAME, a + '\0' + b);
+        if (!src.dir && src.e.p === undefined && guessMode(a) !== guessMode(b) && guessMode(b) !== 0o100600) { pathCall(OFS.SETMODE, b, guessMode(a) & 0o7777); src.e = { ...src.e, p: guessMode(a) & 0o7777 }; }   // the mode goes with the file, not with its new name's guess (x.tmp -> x.sh stays 0644)
         const moved = []; for (const [k, v] of nodes) if (k === a || k.startsWith(a + '/')) moved.push([k, v]);
         if (dst) { dst.gone = true; nodes.delete(b); }
         for (const [k] of moved) nodes.delete(k);
