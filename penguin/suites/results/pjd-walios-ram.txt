@@ -1,9 +1,9 @@
   ram chmod/12.t: 14 ok 0 not ok (0 s)
   ram chmod/00.t: 119 ok 0 not ok (13 s)
   ram chmod/01.t: 17 ok 0 not ok (0 s)
-  ram chmod/02.t: 5 ok 0 not ok (0 s)
-  ram chmod/03.t: 5 ok 0 not ok (7 s)
-  ram chmod/04.t: 7 ok 0 not ok (0 s)
+  ram chmod/02.t: 5 ok 0 not ok (1 s)
+  ram chmod/03.t: 5 ok 0 not ok (6 s)
+  ram chmod/04.t: 7 ok 0 not ok (1 s)
   ram chmod/05.t: 14 ok 0 not ok (0 s)
   ram chmod/06.t: 8 ok 0 not ok (0 s)
   ram chmod/07.t: 25 ok 0 not ok (1 s)
@@ -11,6 +11,6 @@
   ram chmod/09.t: 1 ok 0 not ok (0 s)
   ram chmod/10.t: 2 ok 0 not ok (0 s)
   ram chmod/11.t: 109 ok 0 not ok (1 s)
-== coi/ram: 327 ok, 0 not ok, 13 files, 0 did not finish (23 s)
+== coi/ram: 327 ok, 0 not ok, 13 files, 0 did not finish (24 s)
 coi/ram: chmod 327/327
 coi/ram: 0 failures Linux does not have

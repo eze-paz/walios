@@ -30,7 +30,7 @@
   "chmod/02.t": {
    "ok": 5,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..5",
    "fails": [],
@@ -39,7 +39,7 @@
   "chmod/03.t": {
    "ok": 5,
    "nok": 0,
-   "secs": 7,
+   "secs": 6,
    "rc": 0,
    "plan": "1..5",
    "fails": [],
@@ -48,7 +48,7 @@
   "chmod/04.t": {
    "ok": 7,
    "nok": 0,
-   "secs": 0,
+   "secs": 1,
    "rc": 0,
    "plan": "1..7",
    "fails": [],

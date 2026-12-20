@@ -1,30 +1,35 @@
-# walios suites: Penguin and walios run 50562374997 on 595e6b16
+# walios suites: Penguin and walios run 50563159892 on d0880b40
 
 ## Farm e2e (tests/farm/run.mjs, every package)
 
 | engine | works / catalog | built | ran | outcomes |
 |---|---|---|---|---|
 | walios | 14 / 1670 | 1364 | 14 | pass 14 |
-| penguin | 0 / 1670 | 1364 | 14 | differs 9, fail 5 |
+| penguin | 11 / 1670 | 1364 | 14 | pass 11, differs 1, fail 2 |
 
-### Pass in walios, not in Penguin: 14
+### Pass in walios, not in Penguin: 3
 
-- `bash` (exe) penguin differs:   [node host: GNU bash, version 5.3.9(1)-release (wasm32-unknown-linux-musl)]
-- `e2fsprogs` (exe) penguin differs:   [node host: Usage: e2fsprogs [-RVf] [-+=aAcCdDeijPsStTuFx] [-p project] [-v version]]
-- `jq` (exe) penguin differs:   [node host: jq-1.8.2]
-- `libidn` (exe) penguin differs:   [node host: idn (GNU Libidn) 1.44]
-- `lua-cjson` (mod) penguin fail: 
-- `lua-posix` (mod) penguin fail: 
-- `mt-st` (exe) penguin differs:   [node host: mt-st v. 1.7]
-- `perl-json` (mod) penguin fail: 
-- `py3-six` (mod) penguin fail: [host] fatal: Linux did not start: worker failed
-
-- `py3-yaml` (mod) penguin fail: [host] fatal: Linux did not start: worker failed
-
-- `tree` (exe) penguin differs:   [node host: tree v2.3.2 © 1996 - 2026 by Steve Baker, Thomas Moore, Francesc Rocher,]
-- `xz` (exe) penguin differs:   [node host: xz (XZ Utils) 5.8.4]
-- `yash` (exe) penguin differs:   [node host: Yet another shell, version 2.61]
-- `zstd` (exe) penguin differs:   [node host: *** Zstandard CLI (32-bit) v1.6.0, by Yann Collet ***]
+- `e2fsprogs` (exe) penguin differs: BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: chattr [-R] [-v VERSION] [-p PROJID] [-+=AacDdijsStTu] FILE... Change ext2 file attributes -R Recurse -v NUM Set version/generation   [node host: Usage:
+- `py3-six` (mod) penguin fail: Python path configuration:
+  PYTHONHOME = '/py'
+  PYTHONPATH = '/py/Lib:/ext:/site-packages'
+  program name = 'python3'
+  isolated = 0
+  environment = 1
+  user site = 1
+  safe_path = 0
+  import site = 1
+  is in build tre
+- `py3-yaml` (mod) penguin fail: Python path configuration:
+  PYTHONHOME = '/py'
+  PYTHONPATH = '/py/Lib:/ext:/site-packages'
+  program name = 'python3'
+  isolated = 0
+  environment = 1
+  user site = 1
+  safe_path = 0
+  import site = 1
+  is in build tre
 
 ### Pass in Penguin, not in walios: 0
 
@@ -37,8 +42,8 @@
 
 | engine / place | ok | not ok | files | did not finish |
 |---|---|---|---|---|
-| penguin-opfs (coi/opfs) | 0 | 0 | 13 | 13 |
-| penguin-ram (coi/ram) | 0 | 0 | 13 | 13 |
+| penguin-opfs (coi/opfs) | 326 | 1 | 13 | 0 |
+| penguin-ram (coi/ram) | 326 | 1 | 13 | 0 |
 | walios-opfs (coi/opfs) | 327 | 0 | 13 | 0 |
 | walios-ram (coi/ram) | 327 | 0 | 13 | 0 |
 

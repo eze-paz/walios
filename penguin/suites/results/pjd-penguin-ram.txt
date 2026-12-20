@@ -1,29 +1,17 @@
-  ram chmod/00.t: DID NOT FINISH (the kernel exited 127 early)
-  ram chmod/12.t: DID NOT FINISH (the kernel exited 127 early)
-  ram chmod/01.t: DID NOT FINISH (the kernel exited 127 early)
-  ram chmod/02.t: DID NOT FINISH (the kernel exited 127 early)
-  ram chmod/03.t: DID NOT FINISH (the kernel exited 127 early)
-  ram chmod/04.t: DID NOT FINISH (the kernel exited 127 early)
-  ram chmod/05.t: DID NOT FINISH (the kernel exited 127 early)
-  ram chmod/06.t: DID NOT FINISH (the kernel exited 127 early)
-  ram chmod/07.t: DID NOT FINISH (the kernel exited 127 early)
-  ram chmod/08.t: DID NOT FINISH (the kernel exited 127 early)
-  ram chmod/09.t: DID NOT FINISH (the kernel exited 127 early)
-  ram chmod/10.t: DID NOT FINISH (the kernel exited 127 early)
-  ram chmod/11.t: DID NOT FINISH (the kernel exited 127 early)
-== coi/ram: 0 ok, 0 not ok, 13 files, 13 did not finish (3 s)
-coi/ram: chmod 0/0
-coi/ram: 13 failures Linux does not have
-  chmod/00.t: did not finish
-  chmod/12.t: did not finish
-  chmod/01.t: did not finish
-  chmod/02.t: did not finish
-  chmod/03.t: did not finish
-  chmod/04.t: did not finish
-  chmod/05.t: did not finish
-  chmod/06.t: did not finish
-  chmod/07.t: did not finish
-  chmod/08.t: did not finish
-  chmod/09.t: did not finish
-  chmod/10.t: did not finish
-  chmod/11.t: did not finish
+  ram chmod/12.t: 14 ok 0 not ok (1 s)
+  ram chmod/00.t: 119 ok 0 not ok (14 s)
+  ram chmod/01.t: 17 ok 0 not ok (1 s)
+  ram chmod/02.t: 5 ok 0 not ok (0 s)
+  ram chmod/03.t: 5 ok 0 not ok (2 s)
+  ram chmod/04.t: 7 ok 0 not ok (0 s)
+  ram chmod/05.t: 14 ok 0 not ok (0 s)
+  ram chmod/06.t: 8 ok 0 not ok (0 s)
+  ram chmod/07.t: 25 ok 0 not ok (1 s)
+  ram chmod/08.t: 1 ok 0 not ok (0 s)
+  ram chmod/09.t: 1 ok 0 not ok (0 s)
+  ram chmod/10.t: 1 ok 1 not ok (0 s)
+  ram chmod/11.t: 109 ok 0 not ok (1 s)
+== coi/ram: 326 ok, 1 not ok, 13 files, 0 did not finish (21 s)
+coi/ram: chmod 326/327
+coi/ram: 1 failures Linux does not have
+  chmod/10.t not ok 1 - tried 'chmod NULL 0644', expected EFAULT, got ENOENT

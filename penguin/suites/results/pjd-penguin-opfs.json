@@ -1,146 +1,122 @@
 {
  "coi/opfs": {
-  "chmod/00.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
-   ],
+  "chmod/12.t": {
+   "ok": 14,
+   "nok": 0,
+   "secs": 1,
+   "rc": 0,
+   "plan": "1..14",
+   "fails": [],
    "todo": 0
   },
-  "chmod/12.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
-   ],
+  "chmod/00.t": {
+   "ok": 119,
+   "nok": 0,
+   "secs": 15,
+   "rc": 0,
+   "plan": "1..119",
+   "fails": [],
    "todo": 0
   },
   "chmod/01.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
-   ],
+   "ok": 17,
+   "nok": 0,
+   "secs": 1,
+   "rc": 0,
+   "plan": "1..17",
+   "fails": [],
    "todo": 0
   },
   "chmod/02.t": {
-   "ok": 0,
-   "nok": -1,
+   "ok": 5,
+   "nok": 0,
    "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
-   ],
+   "rc": 0,
+   "plan": "1..5",
+   "fails": [],
    "todo": 0
   },
   "chmod/03.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
-   ],
+   "ok": 5,
+   "nok": 0,
+   "secs": 3,
+   "rc": 0,
+   "plan": "1..5",
+   "fails": [],
    "todo": 0
   },
   "chmod/04.t": {
-   "ok": 0,
-   "nok": -1,
+   "ok": 7,
+   "nok": 0,
    "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
-   ],
+   "rc": 0,
+   "plan": "1..7",
+   "fails": [],
    "todo": 0
   },
   "chmod/05.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
-   ],
+   "ok": 14,
+   "nok": 0,
+   "secs": 1,
+   "rc": 0,
+   "plan": "1..14",
+   "fails": [],
    "todo": 0
   },
   "chmod/06.t": {
-   "ok": 0,
-   "nok": -1,
+   "ok": 8,
+   "nok": 0,
    "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
-   ],
+   "rc": 0,
+   "plan": "1..8",
+   "fails": [],
    "todo": 0
   },
   "chmod/07.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
-   ],
+   "ok": 25,
+   "nok": 0,
+   "secs": 1,
+   "rc": 0,
+   "plan": "1..25",
+   "fails": [],
    "todo": 0
   },
   "chmod/08.t": {
-   "ok": 0,
-   "nok": -1,
+   "ok": 1,
+   "nok": 0,
    "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
-   ],
+   "rc": 0,
+   "plan": "1..1",
+   "fails": [],
    "todo": 0
   },
   "chmod/09.t": {
-   "ok": 0,
-   "nok": -1,
+   "ok": 1,
+   "nok": 0,
    "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
-   ],
+   "rc": 0,
+   "plan": "1..1",
+   "fails": [],
    "todo": 0
   },
   "chmod/10.t": {
-   "ok": 0,
-   "nok": -1,
+   "ok": 1,
+   "nok": 1,
    "secs": 0,
-   "rc": -1,
-   "plan": "",
+   "rc": 0,
+   "plan": "1..2",
    "fails": [
-    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
+    "not ok 1 - tried 'chmod NULL 0644', expected EFAULT, got ENOENT"
    ],
    "todo": 0
   },
   "chmod/11.t": {
-   "ok": 0,
-   "nok": -1,
-   "secs": 0,
-   "rc": -1,
-   "plan": "",
-   "fails": [
-    "the kernel exited 127 early: [host] fatal: Linux did not start: worker failed\n"
-   ],
+   "ok": 109,
+   "nok": 0,
+   "secs": 2,
+   "rc": 0,
+   "plan": "1..109",
+   "fails": [],
    "todo": 0
   }
  }

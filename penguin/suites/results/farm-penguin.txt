@@ -1,18 +1,15 @@
-works 0/1670 (built 1364/1670; 163 of those are libraries without a libtest result)
-{"coi":{"differs":9,"fail":5}} shadowed by a busybox applet: 2
-  bash: coi=differs   [node host: GNU bash, version 5.3.9(1)-release (wasm32-unknown-linux-musl)]
-  jq: coi=differs   [node host: jq-1.8.2]
-  lua-cjson: coi=fail 
-  mt-st: coi=differs   [node host: mt-st v. 1.7]
-  py3-six: coi=fail [host] fatal: Linux did not start: worker failed
-
-  tree: coi=differs   [node host: tree v2.3.2 © 1996 - 2026 by Steve Baker, Thomas Moore, Francesc Rocher,]
-  yash: coi=differs   [node host: Yet another shell, version 2.61]
-  e2fsprogs: coi=differs   [node host: Usage: e2fsprogs [-RVf] [-+=aAcCdDeijPsStTuFx] [-p project] [-v version]]
-  libidn: coi=differs   [node host: idn (GNU Libidn) 1.44]
-  lua-posix: coi=fail 
-  perl-json: coi=fail 
-  py3-yaml: coi=fail [host] fatal: Linux did not start: worker failed
-
-  xz: coi=differs   [node host: xz (XZ Utils) 5.8.4]
-  zstd: coi=differs   [node host: *** Zstandard CLI (32-bit) v1.6.0, by Yann Collet ***]
+works 11/1670 (built 1364/1670; 163 of those are libraries without a libtest result)
+{"coi":{"pass":11,"differs":1,"fail":2}} shadowed by a busybox applet: 2
+  py3-six: coi=fail Python path configuration:
+  PYTHONHOME = '/py'
+  PYTHONPATH = '/py/Lib:/ext:/site-packages'
+  program name = 'python3'
+  isolated = 0
+  env
+  e2fsprogs: coi=differs BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: chattr [-R] [-v VERSION] [-p PROJID] [-+=AacDdijsStTu] FILE... Change ex
+  py3-yaml: coi=fail Python path configuration:
+  PYTHONHOME = '/py'
+  PYTHONPATH = '/py/Lib:/ext:/site-packages'
+  program name = 'python3'
+  isolated = 0
+  env

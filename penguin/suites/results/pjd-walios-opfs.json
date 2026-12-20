@@ -3,7 +3,7 @@
   "chmod/12.t": {
    "ok": 14,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..14",
    "fails": [],
@@ -12,7 +12,7 @@
   "chmod/00.t": {
    "ok": 119,
    "nok": 0,
-   "secs": 14,
+   "secs": 13,
    "rc": 0,
    "plan": "1..119",
    "fails": [],
@@ -30,7 +30,7 @@
   "chmod/02.t": {
    "ok": 5,
    "nok": 0,
-   "secs": 1,
+   "secs": 0,
    "rc": 0,
    "plan": "1..5",
    "fails": [],
@@ -39,7 +39,7 @@
   "chmod/03.t": {
    "ok": 5,
    "nok": 0,
-   "secs": 7,
+   "secs": 6,
    "rc": 0,
    "plan": "1..5",
    "fails": [],

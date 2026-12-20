@@ -3,15 +3,16 @@
   "tag": "farm-2026-11-30-92m-merge-r112",
   "catalog": 1670,
   "built": 1364,
-  "works": 0,
+  "works": 11,
   "libs_not_run": 163,
   "engines": [
    "coi"
   ],
   "outcome": {
    "coi": {
-    "differs": 9,
-    "fail": 5
+    "pass": 11,
+    "differs": 1,
+    "fail": 2
    }
   },
   "shadowed": [
@@ -25,36 +26,36 @@
    "kind": "exe",
    "case": "exe",
    "coi": [
-    "differs",
-    "  [node host: GNU bash, version 5.3.9(1)-release (wasm32-unknown-linux-musl)]",
-    180
+    "pass",
+    "",
+    2555
    ]
   },
   "jq": {
    "kind": "exe",
    "case": "exe",
    "coi": [
-    "differs",
-    "  [node host: jq-1.8.2]",
-    102
+    "pass",
+    "",
+    1811
    ]
   },
   "lua-cjson": {
    "kind": "mod",
    "case": "lua",
    "coi": [
-    "fail",
+    "pass",
     "",
-    125
+    1946
    ]
   },
   "mt-st": {
    "kind": "exe",
    "case": "exe",
    "coi": [
-    "differs",
-    "  [node host: mt-st v. 1.7]",
-    103
+    "pass",
+    "",
+    1470
    ]
   },
   "py3-six": {
@@ -62,8 +63,8 @@
    "case": "py",
    "coi": [
     "fail",
-    "[host] fatal: Linux did not start: worker failed\n",
-    103
+    "Python path configuration:\n  PYTHONHOME = '/py'\n  PYTHONPATH = '/py/Lib:/ext:/site-packages'\n  program name = 'python3'\n  isolated = 0\n  environment = 1\n  user site = 1\n  safe_path = 0\n  import site = 1\n  is in build tree = 0\n  stdlib dir = '/py/lib/python3.14'\n  sys.path[0] = (not set)\n  sys._base_",
+    4619
    ]
   },
   "tree": {
@@ -71,18 +72,18 @@
    "shadowed": "tree",
    "case": "exe",
    "coi": [
-    "differs",
-    "  [node host: tree v2.3.2 © 1996 - 2026 by Steve Baker, Thomas Moore, Francesc Rocher,]",
-    102
+    "pass",
+    "",
+    1486
    ]
   },
   "yash": {
    "kind": "exe",
    "case": "exe",
    "coi": [
-    "differs",
-    "  [node host: Yet another shell, version 2.61]",
-    102
+    "pass",
+    "",
+    1996
    ]
   },
   "e2fsprogs": {
@@ -91,35 +92,35 @@
    "case": "exe",
    "coi": [
     "differs",
-    "  [node host: Usage: e2fsprogs [-RVf] [-+=aAcCdDeijPsStTuFx] [-p project] [-v version]]",
-    164
+    "BusyBox v1.36.1 (2026-12-14 00:43:06 UTC) multi-call binary. Usage: chattr [-R] [-v VERSION] [-p PROJID] [-+=AacDdijsStTu] FILE... Change ext2 file attributes -R Recurse -v NUM Set version/generation   [node host: Usage: e2fsprogs [-RVf] [-+=aAcCdDeijPsStTuFx] [-p project] [-v version]]",
+    1652
    ]
   },
   "libidn": {
    "kind": "exe",
    "case": "exe",
    "coi": [
-    "differs",
-    "  [node host: idn (GNU Libidn) 1.44]",
-    105
+    "pass",
+    "",
+    2152
    ]
   },
   "lua-posix": {
    "kind": "mod",
    "case": "lua",
    "coi": [
-    "fail",
+    "pass",
     "",
-    106
+    2501
    ]
   },
   "perl-json": {
    "kind": "mod",
    "case": "perl",
    "coi": [
-    "fail",
+    "pass",
     "",
-    120
+    5319
    ]
   },
   "py3-yaml": {
@@ -127,26 +128,26 @@
    "case": "py",
    "coi": [
     "fail",
-    "[host] fatal: Linux did not start: worker failed\n",
-    107
+    "Python path configuration:\n  PYTHONHOME = '/py'\n  PYTHONPATH = '/py/Lib:/ext:/site-packages'\n  program name = 'python3'\n  isolated = 0\n  environment = 1\n  user site = 1\n  safe_path = 0\n  import site = 1\n  is in build tree = 0\n  stdlib dir = '/py/lib/python3.14'\n  sys.path[0] = (not set)\n  sys._base_",
+    5551
    ]
   },
   "xz": {
    "kind": "exe",
    "case": "exe",
    "coi": [
-    "differs",
-    "  [node host: xz (XZ Utils) 5.8.4]",
-    104
+    "pass",
+    "",
+    1720
    ]
   },
   "zstd": {
    "kind": "exe",
    "case": "exe",
    "coi": [
-    "differs",
-    "  [node host: *** Zstandard CLI (32-bit) v1.6.0, by Yann Collet ***]",
-    108
+    "pass",
+    "",
+    2427
    ]
   }
  }
