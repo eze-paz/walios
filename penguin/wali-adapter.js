@@ -693,7 +693,8 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     // node's worker is made by the machine's thread (machine-worker.js penguinNode): one made here would not start while this one waits.
     // It ends when node is done, or when this program stops beating (word 12) outside a call (word 13).
     const post = globalThis.__penguinPost;
-    if (!pn) try { nm = new WebAssembly.Memory({ initial: 160, maximum: 16384, shared: true }); if (!post) throw new Error('no channel to the machine'); post({ type: 'penguin_node', url: nodeUrl, ctl: cs, names, memory: nm, proc, pid: K(NR.getpid, 0, 0, 0, 0, 0, 0) }); }
+    const pid = pn ? 0 : K(NR.getpid, 0, 0, 0, 0, 0, 0);   // (not inside the try below: a signal that ends the process unwinds through this call)
+    if (!pn) try { nm = new WebAssembly.Memory({ initial: 160, maximum: 16384, shared: true }); if (!post) throw new Error('no channel to the machine'); post({ type: 'penguin_node', url: nodeUrl, ctl: cs, names, memory: nm, proc, pid }); }
     catch (e) { say('node: its worker did not start (' + nodeUrl + '): ' + ((e && e.message) || e) + '\n'); sys.exit_group(127); return; }
     for (;;) {
       const st = Atomics.load(c32, 0);
