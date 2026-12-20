@@ -246,7 +246,7 @@ jobs:
             if ls res-$e/*.json >/dev/null 2>&1; then node tests/farm/merge.mjs res-$e index.json package-index.json $O/farm-$e.json > $O/farm-$e.txt; fi
           done
           cp pjd/*.json $O/ 2>/dev/null || true
-          for e in walios penguin; do ls nt/nt-$e-*.txt >/dev/null 2>&1 && cat nt/nt-$e-*.txt | grep -E '^NT(\||-HUNG|-TIMEOUT|-FATAL)' | cut -c1-400 > $O/node-$e.txt; done
+          for e in walios penguin; do ls nt/nt-$e-*.txt >/dev/null 2>&1 && cat nt/nt-$e-*.txt | grep -E '^(NT(\||-HUNG|-TIMEOUT|-FATAL)|\[host\]|PAGEERRORS)' | cut -c1-400 > $O/node-$e.txt; done
           for f in res/e2e-*.log; do [ -f "$f" ] && { grep -E '^(coi|works|fetched|Penguin kernel|Error|error|  at )' "$f"; tail -n 40 "$f"; } | cut -c1-400 > $O/$(basename "$f" .log).txt; done
           for f in pjd/*.log; do [ -f "$f" ] && grep -E '^(== |coi/)|DID NOT FINISH|^  ' "$f" | head -150 > $O/$(basename "$f" .log).txt; done
           node penguin/suites/compare.mjs $O "run ${{ github.run_id }} on ${GITHUB_SHA:0:8}" > $O/report.md
