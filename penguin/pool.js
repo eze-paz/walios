@@ -158,7 +158,7 @@ export class Pool {
       while (!(gate = this.close(id))) { Atomics.wait(c, o + GATE, 1, 50); if (performance.now() > until) break; }
       let got = false; while (gate && !got) { const v = Atomics.load(c, o + STATE); if (v === 0 || v === OUT) got = Atomics.compareExchange(c, o + STATE, v, BUSY) === v; else if (v === BUSY) Atomics.wait(c, o + STATE, BUSY, 50); else if (!this.want([id], until)) break; }
       if (!got) { if (gate) this.open(id); for (let i = 0; i < had; i++) blk.acquire(); return this.deny(); } }
-    blk.held = 0; let old = c[o + SIZE], ok = false, out = true; const seen = new Map(), soon = performance.now() + 10;
+    blk.held = 0; let old = c[o + SIZE], ok = false, out = true; const seen = new Map(), soon = performance.now() + (c[o + FB] ? 3000 : 10);
     try { if (old + add <= blk.max && old + add + 2 <= c[TOTAL]) for (;;) { const r = this.locked(() => this.resize(id, old + add, seen, performance.now() > soon, stay)); if (r) { ok = r > 0; break; } this.pause(1); } }
     finally { out = !c[o + BASE]; if (!ok) old = -1; if (!out) blk.held = 1; Atomics.store(c, o + STATE, out ? OUT : 1); Atomics.notify(c, o + STATE); if (gate) this.open(id); this.stir(); }
     while (blk.held < had) blk.acquire(); while (blk.held > had) blk.release(); return ok && c[o + SIZE] >= old + add ? old : this.deny(); }
@@ -166,13 +166,13 @@ export class Pool {
   // Waiting blocks in the way of block `self` growing in place to n pages go elsewhere, if that is less to copy than the growing block.
   // 1: done, 0: no, -1: not now, one of them runs at this moment.
   aside(self, n) { const c = this.c, b = c[this.f(self, BASE)], from = b - 1, to = b + n + 1; if (to > c[TOTAL]) return 0; const R = this.resident(), near = R.filter((r) => r[2] !== self && r[1] > from && r[0] < to);
-    if (near.reduce((s, r) => s + r[1] - r[0], 0) > c[this.f(self, SIZE)] || near.some((r) => c[this.f(r[2], FB)])) return 0; if (!near.every((r) => Atomics.load(c, this.f(r[2], STATE)) === 0)) return -1;
+    if ((near.reduce((s, r) => s + r[1] - r[0], 0) > c[this.f(self, SIZE)] && !c[this.f(self, FB)]) || near.some((r) => c[this.f(r[2], FB)])) return 0; if (!near.every((r) => Atomics.load(c, this.f(r[2], STATE)) === 0)) return -1;
     for (const r of near) { const need = r[1] - r[0], at = [...this.resident().filter((x) => x[2] !== r[2]), [from, to]].sort((x, y) => x[0] - y[0]); let p = 0; for (const x of [...at, [c[TOTAL]]]) { if (x[0] - p >= need) break; if (x[1] > p) p = x[1]; }
       if (p + need > c[TOTAL] || !this.reach(p + need) || !this.slide(r[2], p + 1)) return 0; } return 1; }
   // 1: done, 0: not now, -1: cannot. With the lock; nobody else uses the block. last: rather move it out than wait longer (stay: but not while this worker holds another block).
   resize(id, n, seen, last, stay) { const c = this.c, o = this.f(id, 0), b = c[o + BASE], old = c[o + SIZE]; if (!b) { c[o + SIZE] = n; return 1; } if (n + 2 > c[TOTAL]) return -1;
     const x = this.resident().find((r) => r[0] >= b + old), wide = () => { this.claim(b + old, n - old); this.header(b, n); c[o + SIZE] = n; return 1; };
-    const a = !x || x[0] >= b + n + 1 ? 1 : this.aside(id, n); if (a < 0 && old > 256 && !last) return 0;   // better wait a moment than copy a big program
+    const a = !x || x[0] >= b + n + 1 ? 1 : this.aside(id, n); if (a < 0 && (old > 256 || c[o + FB]) && !last) return 0;   // better wait a moment than copy a big program, or move a display (the page reads it in place)
     if (a > 0 && b + n + 1 <= c[TOTAL] && this.reach(b + n + 1)) return wide();
     let h = this.place(n, seen, { self: id }); if (h > 0) { this.claim(h, n, 0, old); new Uint8Array(this.bytes((Math.max(h, b) + old) * PAGE)).copyWithin(h * PAGE, b * PAGE, (b + old) * PAGE); this.header(h, n); c[o + BASE] = h; c[o + SIZE] = n; c[STATS.moves]++; return 1; }
     h = this.place(n, seen, { self: id, fixed: b }); if (h > 0) return wide();
