@@ -1,0 +1,28 @@
+// node suites/setup.mjs <out dir>   (in penguin/, on a GitHub runner or any machine without the spike folder)
+// Penguin's kernel/ as walios's tests serve walios's kernel/: one folder whose root holds wali-worker.js (Penguin's swap-in),
+// machine.js and its neighbours, dist/init.cpio, host/ (the kernel package, patched), Penguin's top-level modules the plugs import,
+// and walios's opfs-worker.js and wisp-worker.js. Paths like '../host/dist/x.js' from the root resolve to the root, so the layout
+// works unchanged. Then `node tests/farm/run.mjs --kernel <out dir>` (or pjdfstest.mjs) runs walios's suite on Penguin.
+// Steps: the kernel package from kernel-build/kernel.json (Dropbox), busybox from walios's index, host/ (patch-host.mjs),
+// kernel/dist/init.cpio (kernel/build.mjs; pengd.wasm is git-ignored, so suites/pengd.wasm stands in, checked against pengd.c's hash).
+import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
+import { fetchOne } from '../fetch-bin.mjs'; import { untar } from '../tar.mjs';
+const OUT = path.resolve(process.argv[2] || 'bin/t/pkernel'), run = (...a) => execFileSync(process.execPath, a, { stdio: 'inherit' });
+const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+if (!fs.existsSync('host/dist/index.js') || process.env.FRESH) {
+  const k = await fetchOne('kernel' + (process.env.KERNEL ? ':' + process.env.KERNEL : '')); if (!k) throw new Error('kernel-build/kernel.json has no kernel');
+  fs.rmSync('vendor/low/static', { recursive: true, force: true });
+  for (const e of untar(fileURLToPath(k), 'vendor/low/')) if (e.dir) fs.mkdirSync(e.path, { recursive: true }); else { fs.mkdirSync(path.dirname(e.path), { recursive: true }); fs.writeFileSync(e.path, e.data); }
+  await fetchOne('busybox.wasm'); run('to-block.mjs', 'bin/busybox.wasm', 'bin/busybox.blk.wasm'); run('patch-host.mjs');
+}
+const want = JSON.parse(fs.readFileSync('suites/pengd.json', 'utf8'));
+if (!fs.existsSync('kernel/dist/pengd.wasm')) {
+  if (sha('kernel/pengd.c') !== want.c) throw new Error('kernel/pengd.c changed since suites/pengd.wasm was built: build pengd.wasm (PENGD=1 node kernel/build.mjs) and update suites/');
+  fs.mkdirSync('kernel/dist', { recursive: true }); fs.copyFileSync('suites/pengd.wasm', 'kernel/dist/pengd.wasm'); }
+run('kernel/build.mjs');
+fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
+for (const f of fs.readdirSync('.')) if (/\.(m?js)$/.test(f) && !/^t-/.test(f)) fs.copyFileSync(f, path.join(OUT, f));
+for (const f of fs.readdirSync('kernel')) if (/\.js$/.test(f)) fs.copyFileSync('kernel/' + f, path.join(OUT, f));
+fs.cpSync('kernel/dist', path.join(OUT, 'dist'), { recursive: true }); fs.cpSync('host', path.join(OUT, 'host'), { recursive: true });
+for (const f of ['opfs-worker.js', 'wisp-worker.js']) fs.copyFileSync('../kernel/' + f, path.join(OUT, f));
+console.log('Penguin kernel folder: ' + OUT + ' (' + fs.readdirSync(OUT).length + ' entries, kernel ' + fs.readdirSync('vendor/low/static')[0] + ')');
