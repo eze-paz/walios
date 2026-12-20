@@ -6,11 +6,14 @@
 import { startMachine } from './machine.js';
 import { wiredPlugs } from './walios-plugs.js';
 let mach = null, booting = null;
+let opts = {};
+// workers alive in this thread (Linux tasks, ready workers): for memory reports
+const W0 = self.Worker; let made = 0, ended = 0; if (W0) { self.Worker = function Worker(...a) { made++; const w = new W0(...a), t = w.terminate.bind(w); w.terminate = () => { ended++; t(); }; return w; }; self.Worker.prototype = W0.prototype; }
 const convs = new Map();   // sid -> { s, port, ended }
 const log = (s) => { if (self.PENGUIN_DEBUG) console.log(s); };
 function get() {
   if (mach && !mach.dead) return Promise.resolve(mach);
-  return (booting ??= wiredPlugs().then((plugs) => startMachine({ post: (m) => self.postMessage(m), log, plugs })).then((m) => {
+  return (booting ??= wiredPlugs().then((plugs) => startMachine({ ...opts, post: (m) => self.postMessage(m), log, plugs })).then((m) => {
     mach = m; booting = null; self.postMessage({ t: 'machine-up', ms: m.bootMs });
     m.onDead = (e) => { self.postMessage({ t: 'machine-dead', why: String((e && e.message) || e) }); for (const [sid, c] of convs) if (c.s && c.s.mach === m) { try { c.port.postMessage({ t: '__error', message: 'the Linux machine stopped' }); } catch (_) {} } };
     return m;
@@ -25,7 +28,8 @@ self.onmessage = async ({ data: d }) => {
   } else if (d.t === 'end') {
     const c = convs.get(d.sid); if (!c) return; convs.delete(d.sid); c.ended = true; try { c.port.close(); } catch (_) {}
     if (c.s) await c.s.end();
-  } else if (d.t === 'boot') get().catch(() => {});
+  } else if (d.t === 'options') opts = d.o || {};
+  else if (d.t === 'boot') get().catch(() => {});
   else if (d.t === 'ctl') { try { const M = await get(); self.postMessage({ t: 'ctl', id: d.id, ...(await M.ctl(d.argv, { stdin: d.stdin })) }); } catch (e) { self.postMessage({ t: 'ctl', id: d.id, code: -1, out: '', err: String(e) }); } }   // a command in the base namespace (tests, diagnosis)
-  else if (d.t === 'mem') self.postMessage({ t: 'mem', id: d.id, pool: mach && mach.memory(), sessions: mach ? mach.sessions.size : 0, bootMs: mach && mach.bootMs });
+  else if (d.t === 'mem') self.postMessage({ t: 'mem', id: d.id, pool: mach && mach.memory(), sessions: mach ? mach.sessions.size : 0, bootMs: mach && mach.bootMs, extra: mach && { ...mach.memoryParts?.(), workersMade: made, workersEnded: ended, rested: self.__penguinRested || 0 } });
 };

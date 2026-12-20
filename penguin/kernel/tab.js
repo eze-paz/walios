@@ -15,6 +15,7 @@
     if (mw) return mw;
     const base = P.base || new URL('/walios/penguin/kernel/', g.location.href).href;
     mw = new RealWorker(new URL('machine-worker.js', base), { type: 'module' });
+    const opts = P.options || g.PENGUIN_MACHINE; if (opts) mw.postMessage({ t: 'options', o: opts });   // machine options (cpus, workerPool, ...), before anything boots
     mw.onmessage = (e) => { const d = e.data || {}; if (d.t === 'machine-dead') for (const k of live) k._fail(d.why); else if ((d.t === 'mem' || d.t === 'ctl') && asks.has(d.id)) { asks.get(d.id)(d); asks.delete(d.id); } else if (d.t === 'machine-up') P.bootMs = d.ms; };
     mw.onerror = (e) => { const why = 'the Linux worker failed: ' + ((e && e.message) || 'could not load'); mw = null; for (const k of [...live]) k._fail(why); };
     return mw;

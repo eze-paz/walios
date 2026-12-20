@@ -60,9 +60,10 @@ export async function fetchArt(url, packages) {
 
 export async function startMachine(o = {}) {
   const plugs = [...(o.plugs || []), stubs], log = o.log || (() => {});
-  const T0 = performance.now(), BLOCKS = o.blocks ?? 4095, cpus = o.cpus || Math.max(2, Math.min(8, navigator.hardwareConcurrency || 4));
+  const T0 = performance.now(), BLOCKS = o.blocks ?? 4095, cpus = o.cpus || 2;   // each virtual CPU brings about ten kernel threads, each a worker of a few MB (notes/memory.md); more with { cpus }
   // the shared memory every program lives in, and the worker that moves waiting programs out when it is full
   let pool, sw, P;
+  if (o.restMs !== undefined) globalThis.PENGUIN_REST_MS = o.restMs; if (o.restKeep !== undefined) globalThis.PENGUIN_REST_KEEP = o.restKeep;   // idle workers kept when the machine rests (host/dist/fast.js)
   if (o.workerPool ?? 8) { globalThis.WORKER_POOL = o.workerPool ?? 8; await (await import('../host/dist/platform.js')).preparePool(); }
   if (BLOCKS) { P = await import('../host/dist/pool.js'); pool = P.createPool(Math.min(65535, BLOCKS * 16));
     sw = new Worker(new URL('../host/dist/swap-worker.js', import.meta.url), { type: 'module' }); sw.postMessage({ ...pool, file: false }); await new Promise((r) => { sw.onmessage = r; }); }
@@ -93,7 +94,7 @@ export async function startMachine(o = {}) {
   const send = (type, id, payload, aux) => { if (!dead) toGuest.enqueue(encodeFrame(type, id, payload, aux)); };
 
   const con0 = []; let con0n = 0;
-  const machine = await bootMachine({ pool, cpus, args: ['rdinit=/init', 'quiet', ...extra.args], initcpio,
+  const machine = await bootMachine({ pool, cpus, args: ['rdinit=/init', 'quiet', ...extra.args, ...(o.args || [])], initcpio,
     plugins: [consoleDevice(null, new WritableStream({ write(b) { const s = td.decode(b); con0.push(s); con0n += s.length; while (con0n > 65536) con0n -= con0.shift().length; log('[hvc0] ' + s); } })),
       consoleDevice(input, output), entropyDevice(), ...extra.devices] });
   let dead = null;
@@ -127,6 +128,10 @@ export async function startMachine(o = {}) {
 
   const M = { bootMs, plugs, pool, spawn, ctl, procs, signalAll, log, sessions: new Map(), hostCfg: null, get dead() { return dead; }, cpus,
     stop: () => { machine.close?.(); sw?.terminate(); },
+    // the kernel's memory: MB reserved so far (it grows by doubling) and MB of non-zero 4 KB pages; the CPUs
+    memoryParts: () => { const w = new Int32Array(machine.memory.buffer); let used = 0;   // non-zero 4 KB pages: a floor for what the kernel touched
+      for (let p = 0; p < w.length; p += 1024) for (let i = p, e = p + 1024; i < e; i += 4) if (w[i] | w[i + 1] | w[i + 2] | w[i + 3]) { used++; break; }
+      return { kernelMB: Math.round(machine.memory.buffer.byteLength / 1048576), kernelNonzeroMB: Math.round(used / 256), cpus }; },
     // pages of the shared memory in use (4 KB each)
     memory: () => { if (!pool) return null; const c = new Int32Array(pool.ctl); return Object.fromEntries(Object.entries(P.STATS).map(([k, i]) => [k, c[i]])); },
     session(sid, post) { sid = String(sid); if (!/^[\w.-]{1,64}$/.test(sid) || M.sessions.has(sid)) sid = 'c' + (M._n = (M._n || 0) + 1) + '-' + sid.replace(/[^\w.-]/g, '').slice(0, 40);
