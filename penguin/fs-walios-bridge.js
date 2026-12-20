@@ -101,7 +101,8 @@ export function waliosBridgeBackend(o = {}) {
     try { r = pathCall(OFS.READDIR, d.rel); } catch (e) { if (!(e.code === 'ENOENT' && d === root)) throw e; r = null; }
     const arr = r ? JSON.parse(td.decode(data.slice(0, r.res))) : [], ents = new Map();
     for (const e of arr) ents.set(e.n, e);
-    for (const [rel, n] of virt) if (rel.slice(0, rel.lastIndexOf('/') + 1 || 0) === (d.rel ? d.rel + '/' : '') && !ents.has(n.e.n)) ents.set(n.e.n, n.e);
+    for (const [rel, n] of virt) { const nm = rel.slice(rel.lastIndexOf('/') + 1);   // by the path's own name: a linked special file has several
+      if (rel.slice(0, rel.lastIndexOf('/') + 1 || 0) === (d.rel ? d.rel + '/' : '') && !ents.has(nm)) ents.set(nm, n.e.n === nm ? n.e : { ...n.e, n: nm }); }
     if (r && r.aux > 0 && !d.cloudWarned) { d.cloudWarned = true; out('walios: ' + r.aux + ' files in ' + guest(d.rel) + ' are only in the cloud and cannot be downloaded in this tab\n'); }
     d.list = { at: performance.now(), ents };
     return ents;
@@ -128,7 +129,7 @@ export function waliosBridgeBackend(o = {}) {
     const mode = link ? S_IFLNK | 0o777 : S_IFREG | (p !== undefined ? p & 0o7777 : guessMode(rel) & 0o7777);
     const size = link ? te.encode(e.l || '').length : n.id && n.size !== undefined ? n.size : +e.s || 0;   // not e.s | 0: a file over 2 GB
     const mt = n.mt !== undefined ? n.mt : e.m || 0;
-    return { ino, mode, size, nlink: n.gone ? 0 : e.hn || 1, uid: ow[0], gid: ow[1], atime: t2(n.at || mt), mtime: t2(mt), ctime: t2(n.ct || mt) };
+    return { ino, mode, size, nlink: n.gone ? 0 : n.names ? n.names.size : e.hn || 1, uid: ow[0], gid: ow[1], atime: t2(n.at || mt), mtime: t2(mt), ctime: t2(n.ct || mt) };
   }
   // ---- open files: one bridge id per file while Linux uses it; closed on close() (FLUSH), when Linux forgets the file, and at the end of a run
   function open(n, flags = 0) {
@@ -146,8 +147,23 @@ export function waliosBridgeBackend(o = {}) {
     if (!n.id) return; const id = n.id, size = n.size, wrote = n.wrote; n.id = 0; n.size = n.wrote = undefined; opened.delete(n); call(OFS.CLOSE, id, 0, 0, null);
     // the kept listing learns the size and time (a new listing per file closed made 200 small files cost 2 s); not written: nothing changed
     const p = parentOf(n.rel), name = n.rel.slice(n.rel.lastIndexOf('/') + 1), e = p && p.list && p.list.ents.get(name);
+    if (wrote) mirror(n);
     if (!wrote) return; if (!e || e.d) return stale(p);
     n.e = { ...e, ...(n.e.p !== undefined ? { p: n.e.p } : {}), s: size !== undefined ? size : e.s, m: Date.now() }; p.list.ents.set(name, n.e);
+  }
+  // ---- hard links: the names of one inode are one node here (Linux then shares the inode: mode, owner, times, nlink), n.names its paths.
+  // The bridge keeps one file per name (walios: the same, opfs-worker.js OP.LINK records the group); a write through one name reaches the
+  // others' files when it is closed (walios's kernel: linkMirror), by linking them again from the written one.
+  const names = (n) => (n.names ? [...n.names] : [n.rel]);
+  function mirror(n) {
+    if (!n.names || n.names.size < 2 || n.virt) return;
+    for (const r of n.names) if (r !== n.rel) { try { pathCall(OFS.UNLINK, r); pathCall(OFS.LINK, n.rel + '\0' + r); } catch { /* that name stays as it was */ } stale(parentOf(r)); }
+  }
+  function dropName(n, rel) {   // one name of a linked node goes: the node lives on under another
+    n.names.delete(rel); if (n.virt) virt.delete(rel); else if (nodes.get(rel) === n) nodes.delete(rel);
+    if (n.rel === rel) { if (n.id) close(n); n.rel = n.names.values().next().value; }
+    if (n.names.size < 2) n.names = null;
+    if (n.virt) { n.virt.nlink = n.names ? n.names.size : 1; n.virt.ctime = t2(Date.now()); } else n.ct = Date.now();
   }
   const max = () => data.length;
   function read(n, off, segs) {
@@ -201,21 +217,30 @@ export function waliosBridgeBackend(o = {}) {
     if (a === b) return;
     if (src.dir && (b + '/').startsWith(a + '/')) throw fsError('EINVAL');
     const dst = find(d2, n2, true);
+    if (dst && dst === src) return;   // two names of one inode: rename(2) does nothing
     if (dst && flags & 1) throw fsError('EEXIST');
     if (dst && src.dir && !dst.dir) throw fsError('ENOTDIR');
     if (dst && !src.dir && dst.dir) throw fsError('EISDIR');
     if (dst && dst.dir && listing(dst, true).size) throw fsError('ENOTEMPTY');
     return (async () => {
       if (isAppPath(a) && !isAppPath(b)) await protectedDelete(a);   // moving the app's data out of its folder is deleting it
-      if (dst && dst.virt) { virt.delete(b); dst.gone = true; }   // a special file of this kernel's in the way
-      else if (dst && src.virt) { pathCall(dst.dir ? OFS.RMDIR : OFS.UNLINK, b); dst.gone = true; nodes.delete(b); }
-      if (src.virt) { virt.delete(a); src.rel = b; src.e = { ...src.e, n: n2 }; virt.set(b, src); }
+      const keep = dst && dst.names && dst.names.size > 1;   // the name in the way is one of a link's names: the inode lives on
+      if (dst && dst.virt) { virt.delete(b); if (keep) dropName(dst, b); else dst.gone = true; }   // a special file of this kernel's in the way
+      else if (dst && src.virt) { pathCall(dst.dir ? OFS.RMDIR : OFS.UNLINK, b); if (keep) dropName(dst, b); else dst.gone = true; nodes.delete(b); }
+      if (src.virt) { virt.delete(a); if (src.names) { src.names.delete(a); src.names.add(b); } if (src.rel === a) src.rel = b; src.e = { ...src.e, n: n2 }; virt.set(b, src); }
+      else if (src.names && src.names.size > 1) {
+        if (src.id) close(src);
+        if (dst && dst.id && !keep) close(dst);
+        pathCall(OFS.RENAME, a + '\0' + b);
+        if (dst && !keep) { dst.gone = true; nodes.delete(b); } else if (keep) dropName(dst, b);
+        src.names.delete(a); src.names.add(b); if (nodes.get(a) === src) nodes.delete(a); nodes.set(b, src); if (src.rel === a) src.rel = b; src.ct = Date.now();
+      }
       else {
         if (src.id) close(src);
         if (dst && dst.id) close(dst);
         pathCall(src.dir ? OFS.RENAMEDIR : OFS.RENAME, a + '\0' + b);
         const moved = []; for (const [k, v] of nodes) if (k === a || k.startsWith(a + '/')) moved.push([k, v]);
-        if (dst) { dst.gone = true; nodes.delete(b); }
+        if (keep) dropName(dst, b); else if (dst) { dst.gone = true; nodes.delete(b); }
         for (const [k] of moved) nodes.delete(k);
         for (const [k, v] of moved) { v.rel = b + k.slice(a.length); nodes.set(v.rel, v); }
         src.e = { ...src.e, n: n2 };
@@ -249,9 +274,9 @@ export function waliosBridgeBackend(o = {}) {
         const a = attr(n); let m = c.mode !== undefined ? c.mode & 0o7777 : a.mode & 0o7777;
         if (c.killPriv) { if (m & 0o4000) m &= ~0o4000; if ((m & 0o2010) === 0o2010) m &= ~0o2000; }
         if ((a.mode & S_IFMT) === S_IFLNK) m = 0o120777;
-        pathCall(OFS.SETMODE, n.rel, m); n.e = { ...n.e, p: m };
+        for (const r of names(n)) pathCall(OFS.SETMODE, r, m); n.e = { ...n.e, p: m };
       }
-      if (c.uid !== undefined || c.gid !== undefined) { const ow = n.e.o || [0, 0], u = c.uid ?? ow[0], g = c.gid ?? ow[1]; pathCall(OFS.SETOWNER, n.rel, u, g); n.e = { ...n.e, o: [u, g] }; }
+      if (c.uid !== undefined || c.gid !== undefined) { const ow = n.e.o || [0, 0], u = c.uid ?? ow[0], g = c.gid ?? ow[1]; for (const r of names(n)) pathCall(OFS.SETOWNER, r, u, g); n.e = { ...n.e, o: [u, g] }; }
       const ms = (t) => (t === 'now' ? Date.now() : t[0] * 1000 + t[1] / 1e6);
       if (c.mtime) {
         const t = ms(c.mtime);
@@ -289,19 +314,23 @@ export function waliosBridgeBackend(o = {}) {
     link: (n, d, name) => {
       if (n.dir) throw fsError('EPERM');
       const rel = join(d.rel, name); fence(rel);
-      if (n.virt) throw fsError('EPERM');
+      if (find(d, name, true)) throw fsError('EEXIST');
+      if (!n.names) n.names = new Set([n.rel]);
+      if (n.virt) { n.names.add(rel); virt.set(rel, n); n.virt.nlink = n.names.size; n.virt.ctime = t2(Date.now()); stale(d); changed(d); return n; }   // this kernel's special files
       if (n.id) close(n);   // pending writes land first
-      pathCall(OFS.LINK, n.rel + '\0' + rel);
+      pathCall(OFS.LINK, n.rel + '\0' + rel);   // OPFS keeps a copy there, and the bridge records the group (walios)
+      n.names.add(rel); nodes.set(rel, n);
       stale(d); changed(d); stale(parentOf(n.rel)); refresh(n); n.ct = Date.now();
-      return find(d, name, true) || n;   // the new name's own node: OPFS keeps a copy there (walios), and each name has to outlive the other
+      return n;   // the same node: one inode for both names
     },
     unlink: async (d, name) => {
       const rel = join(d.rel, name); fence(rel);
-      if (virt.has(rel)) { virt.get(rel).gone = true; virt.delete(rel); stale(d); changed(d); return; }
+      if (virt.has(rel)) { const v = virt.get(rel); if (v.names && v.names.size > 1) dropName(v, rel); else { v.gone = true; virt.delete(rel); } stale(d); changed(d); return; }
       await protectedDelete(rel);
-      const n = nodes.get(rel); if (n && n.id) close(n);
+      const n = nodes.get(rel); if (n && n.id && n.rel === rel) close(n);
       pathCall(OFS.UNLINK, rel);
-      if (n) { n.gone = true; nodes.delete(rel); }
+      if (n && n.names && n.names.size > 1) { dropName(n, rel); stale(parentOf(n.rel)); }
+      else if (n) { n.gone = true; nodes.delete(rel); }
       stale(d); changed(d);
     },
     rmdir: async (d, name) => {
@@ -317,7 +346,7 @@ export function waliosBridgeBackend(o = {}) {
     fsync: (n) => { if (!n.id) return; const r = call(OFS.FSYNC, n.id, 0, 0, null); if (r.res < 0) throw fail(r.res); },
     syncfs: () => { for (const n of [...opened]) { const r = call(OFS.FSYNC, n.id, 0, 0, null); if (r.res < 0) throw fail(r.res); } },
     statfs: () => ({ bsize: 4096, total: 16 * 2 ** 30, free: 15 * 2 ** 30, files: nodes.size }),
-    forget: (n) => { if (n.id) close(n); if (!n.virt && nodes.get(n.rel) === n && n !== root) nodes.delete(n.rel); },
+    forget: (n) => { if (n.id) close(n); if (!n.virt && n !== root) for (const r of names(n)) if (nodes.get(r) === n) nodes.delete(r); },
     destroy: () => { for (const n of [...opened]) close(n); },
     about: (n) => (n ? guest(n.rel) : ''),
     state: () => ({ dead, ready: !!ctl, open: opened.size, scope, mount }),
