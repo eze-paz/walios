@@ -1,0 +1,18 @@
+{
+  "chromium": {
+    "file": "chromium.tar.gz",
+    "sha256": "8276edd9a6fb2eeb194f24146f65c607c31fb2c5a7e7a348dfbc6ee3cc00cb3c",
+    "size": 239714870,
+    "dropbox": "https://dl.dropboxusercontent.com/scl/fi/8uyjzurnh9i016av13qu4/chromium.tar.gz?rlkey=6qclgvua2q67hvm9pusis0vf8&v=8276edd9",
+    "release": "penguin-chromium-39",
+    "built": "2026-12-20"
+  },
+  "blink": {
+    "file": "blink.wasm.gz",
+    "sha256": "5e7280340c143c0dfd723dcdf9b883279e13b86fb75d99bae637b85847484454",
+    "size": 220976,
+    "dropbox": "https://dl.dropboxusercontent.com/scl/fi/wcz2hywp3clmmq3i9z6f2/blink.wasm.gz?rlkey=607r26c326e7psl9e18p2yesn&v=5e728034",
+    "release": "penguin-blink-39",
+    "built": "2026-12-20"
+  }
+}
