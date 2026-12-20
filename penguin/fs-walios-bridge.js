@@ -127,7 +127,9 @@ export function waliosBridgeBackend(o = {}) {
     const e = n.e, rel = n.rel, p = e.p;
     const ino = e.i !== undefined ? e.i : n.ino || (n.ino = pathIno((n.dir ? 'd:' : 'f:') + rel));   // kept by the node: a rename keeps st_ino in this kernel (walios: the same, in RAM)
     const ow = e.o || [0, 0];
-    if (n.dir) { const mt = n.mt || Date.now(); return { ino, mode: S_IFDIR | (p !== undefined ? p & 0o7777 : 0o755), size: 4096, nlink: 2, uid: ow[0], gid: ow[1], atime: t2(n.at || mt), mtime: t2(mt), ctime: t2(n.ct || mt) }; }   // (a folder's atime as set: utimensat)
+    if (n.dir) { const mt = n.mt || Date.now();
+      let nlink = 2; try { for (const x of listing(n).values()) if (x.d) nlink++; } catch { /* gone */ }   // 2 + its subfolders (their '..'), as Linux counts
+      return { ino, mode: S_IFDIR | (p !== undefined ? p & 0o7777 : 0o755), size: 4096, nlink, uid: ow[0], gid: ow[1], atime: t2(n.at || mt), mtime: t2(mt), ctime: t2(n.ct || mt) }; }   // (a folder's atime as set: utimensat)
     if (n.virt) return { ...n.virt, ino };
     const link = p !== undefined && (p & S_IFMT) === S_IFLNK;
     const mode = link ? S_IFLNK | 0o777 : S_IFREG | (p !== undefined ? p & 0o7777 : guessMode(rel) & 0o7777);
