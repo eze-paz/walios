@@ -1,8 +1,29 @@
 # Idle memory of a tab (pg-idle-mem, 2026-12-20)
 
-Answer: an idle Penguin tab now costs 888 / 1,153 / 1,056 MB (Chromium / Firefox / WebKit). It was 1,441 / 1,836 / 2,390 at the start, and walios
-costs 229 / 577 / 305 in the same window. Penguin is still 580 to 750 MB above walios when idle, and about 970 MB above it after a large program
-(the shared memory keeps that program's pages). What is left, item by item, is at the end.
+Answer (round 3): an idle Penguin tab costs 872 / 1,210 / 1,086 MB (Chromium / Firefox / WebKit); walios 224 / 555 / 290 in the same window.
+Python's folders are writable again (`pip install` works) without giving back the device files' savings. The pages of a finished large program
+cannot be given back by zeroing them: measured, no browser's memory goes down. Round 2 measured 888 / 1,153 / 1,056 (walios 229 / 577 / 305)
+in another window; the two rounds' Firefox and WebKit numbers differ by 30 to 60 MB, inside the drift between windows, and were not taken in turns.
+
+Round 3 (this section's first lines; the rest of the notes is rounds 1 and 2, updated where round 3 changed them):
+- `/py` and `/site-packages` placed from the device were links to read-only files: writing failed (EROFS), so `pip` (walios's wrapper
+  bootstraps it into `/py`) failed. Now each is an overlay: the device's files below, a tmpfs folder above, one per root (base and each
+  conversation). Files: `pkg-lazy.js` (`MNT`, `mountScript`), `pkg-worker.js` ([other], 2 lines), `kernel/guest/session.sh` ([other], 3 lines).
+  Test `t-pyrw.mjs`: 13 of 13 in Chromium, Firefox and WebKit. Not working: removing a folder or renaming a file that comes from the device;
+  the kernel's tmpfs cannot do it (details below), as it already could not for the base's files inside every conversation.
+- Zeroing freed pool pages: no drop in footprint or resident memory in any browser (numbers under "Not done").
+- Checks with this code: `sh full.sh` 18 / 15 / 13 / 16 ok in all three browsers; `t-idlemem.mjs` 11 of 11 in all three; `t-pkg-walios.mjs`
+  14 of 15 in all three (the miss is `node`, as before). Python's first run: 1,116 / 1,341 / 1,020 ms (round 2: 977 / 1,271 / 903).
+
+Round 3, every mark, Penguin / walios, MB (`TIMING=1 IDLE=30`, Penguin and walios taking turns per browser):
+
+| | Chromium | Firefox | WebKit |
+|---|---:|---:|---:|
+| browser, empty page | 44 / 44 | 339 / 343 | 90 / 90 |
+| idle after the commands | 872 / 224 | 1,210 / 555 | 1,086 / 290 |
+| Python with 300 MB, at its end | 1,212 / 548 | 1,552 / 858 | 1,376 / 548 |
+| 15 s later | 1,231 / 235 | 1,549 / 540 | 1,380 / 542 |
+| the commands again, then rest | 1,179 / 213 | 1,534 / 529 | 1,355 / 246 |
 
 Changed, in two rounds:
 1. 2 virtual CPUs by default (it was `navigator.hardwareConcurrency` up to 8: 8 on the Mac mini); one pool of unbound kernel workers
@@ -68,11 +89,22 @@ tombl's arch allows only 64 KB pages (`HAVE_PAGE_SIZE_64KB`), so every file in R
 bundles (`pylib`, `walios-extras`, `walios-ext`: 1,953 files, 36 MB) took 152 MB unpacked, never given back, and the kernel's memory doubled to 448 MB.
 Now `pkg-worker.js` hands a companion tar (and a tar of `apk add` or Python's import miss) to `pkg-lazy.js`, which indexes it and keeps its bytes in
 OPFS (in memory if OPFS fails); the packages device (`pkg-fs.js`) serves it read-only under `/.walios/lib/<view>/<path>`, and the helper makes the
-tar's prefix a link there (`/py -> /.walios/lib/-/py`). Linux keeps only what is read, in its page cache, which it can reclaim.
-- Tars with the same prefix merge (`/site-packages`: extras, then numpy). A conversation's own tar goes to a view of its own (it also shows the
-  base's) and that conversation's link moves to it; other conversations keep the base's.
-- Only when the prefix does not exist, is an empty folder or is such a link already; a tar into `/` (farm modules) or into a real folder is
-  unpacked as before. Writing into those folders fails with EROFS (pip into `/site-packages` would; walios's `apk add` goes through the device).
+tar's prefix an overlay of those files with a writable tmpfs folder above (round 3; before, a link there, which made `/py` and `/site-packages`
+read-only and broke `pip install`). Linux keeps only what is read, in its page cache, which it can reclaim; only what is written costs RAM.
+- The guest's side is `/run/pg/lz/mnt.sh` (its text is `MNT` in `pkg-lazy.js`; every placing script writes it). Each root has its own overlay
+  of a prefix: the base (`/py`), and every conversation (`/run/pg/s/<sid>/m/py`, with the base's written files between the device's files
+  and its own), so what a conversation writes stays its own, as with the rest of its files. `guest/session.sh` lists each conversation's root
+  in `/run/pg/lz.roots`, marks it shared and starts the namespace as a slave, so a prefix placed in the base later reaches running
+  conversations; at a conversation's start `mnt.sh root` mounts what is already placed.
+- Tars with the same prefix merge (`/site-packages`: extras, then numpy); the overlay is mounted again each time, so Linux and Python's caches
+  see the new files. A conversation's own tar goes to a view of its own (it also shows the base's).
+- Only when the prefix does not exist, is an empty folder or is such an overlay already; a tar into `/` (farm modules) or into a real folder is
+  unpacked as before.
+- What works on these folders now (`t-pyrw.mjs`): writing a file, editing a module, removing a file, `pip` (bootstrapped by walios's wrapper)
+  installing a wheel, a conversation seeing the base's changes and keeping its own. What does not: removing a folder that comes from the
+  device (EIO) and renaming one of its files (EINVAL). An overlay needs xattrs and whiteout renames on its upper folder for those, and this
+  kernel's tmpfs is ramfs (`CONFIG_TMPFS_XATTR` cannot be set: Actions run 50601255031). The same was already true inside every conversation
+  for any file of the base, before this work. A file written costs at least 64 KB: pip bootstrapping itself wrote 58 MB.
 - Names and attributes are kept a day by Linux (the files never change). `?nolazy` on the packages worker's URL: always unpack.
 - Checks: `t-pkg-walios.mjs` 14 of 15 in Chromium, Firefox and WebKit, as before (the miss is `node`, as before).
 
@@ -113,7 +145,10 @@ Chromium with the rest after 0.5 s (`HOOK=./t-rest-hook.mjs`): 18, 15, 13, 16 ok
 ## Not done, by size
 
 1. **Memory of a finished large program** (about 330 MB after the 300 MB Python, for the tab's life): its pages in the one shared memory stay
-   touched, and no browser can drop pages of a shared memory. Only a second shared memory that is dropped when empty would give it back
+   touched, and no browser can drop pages of a shared memory. Zeroing them does not help either, measured again in round 3 (`TIMING=1
+   t-realmem.mjs 600`, Mac, MB own / in RAM): Chromium 658 / 879 with 60 blocks of 10 MB ended, 664 / 885 after filling them with zeros and
+   5 s; Firefox 964 / 1,629 then 966 / 1,633; WebKit 673 / 948 then 674 / 954. No engine has `memory.discard`. Dropping the whole memory
+   gives it back in Chromium (53 / 278) and Firefox (355 / 1,023), not in WebKit (667 / 955). Only a second shared memory that is dropped when empty would give it back
    (penguin-memory's idea below); separate memories per program are ruled out (owner, 2026-12-17).
 2. **Workers** (about 30 alive, 4.7 / 7.9 / 1 to 2 MB each): each Linux task is a browser worker for its whole life. The 21 kernel threads left
    come with the kernel's design (per-CPU threads, idle kworkers: the workqueue keeps 2 idle per pool); fewer would mean kernel threads that

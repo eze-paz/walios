@@ -14,7 +14,7 @@ rec.append('pghello-1.0.dist-info/RECORD,,'); z.writestr('pghello-1.0.dist-info/
 `);
 const C = 'p=$(sh /usr/lib/penguin/session.sh c1 ""); nsenter -m -t $p chroot /run/pg/s/c1/m /bin/sh -c';
 const checks = {
-  state: ['python3 -c pass; cat /run/pg/lz/base/list; ls -la / | grep -E " py| site"; dmesg | grep -i overlay | tail -5', /./],
+  state: ['python3 -c pass; stat -f -c %T /run/pg/lz; cat /run/pg/lz/base/list; ls -la / | grep -E " py| site"; dmesg | grep -i overlay | tail -5', /./],
   mounts: ['awk \'$1=="pglz" { print $2 }\' /proc/mounts | sort | tr "\\n" " "', /\/py /],
   write: ['echo hi > /py/Lib/pg_rw.txt && cat /py/Lib/pg_rw.txt', /^hi$/m],
   edit: ['echo "PG_EDIT = 7" >> /py/Lib/colorsys.py && python3 -c "import colorsys; print(colorsys.PG_EDIT, colorsys.rgb_to_hsv(1, 0, 0))"', /^7 \(0\.0, 1\.0, 1\)$/m],
