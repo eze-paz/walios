@@ -96,8 +96,7 @@ On the 2,704 tests both ran: walios 1743 pass + 184 skip, Penguin 1740 pass + 18
 ## Kernel and checks
 - `penguin-kernel-15` is on Dropbox (`kernel-build/publish-box.sh penguin-kernel-15`, `kernel-build/kernel.json`: Penguin vmlinux 6d8c3363);
   `suites/setup.mjs` fetches it through kernel.json and it boots. Runs no longer need `kernelUrl`.
-- `pkg-server` (`.github/workflows/pkg-server.yml`, every push of every branch) fails on pg-suites for three reasons:
-  `tests/checks/check-layout.mjs` (a root folder `penguin/`) and `check-pkg-server.mjs` (`penguin/kernel-build/kernel.json` names
-  Dropbox outside package-index.json) fail on branch `penguin` itself, as long as Penguin lives in `penguin/` with its own kernel.json;
-  the third is this branch's `penguin/suites/pengd.wasm` (a binary in the repo). It goes once pengd.wasm is on the mirrors
-  (`build/farm/cdn/publish.mjs`, which needs the Dropbox credential on the server) and setup.mjs fetches it from there.
+- `pkg-server` (`.github/workflows/pkg-server.yml`, every push of every branch) fails on pg-suites for the two reasons it fails on
+  branch `penguin`: `tests/checks/check-layout.mjs` (a root folder `penguin/`) and `check-pkg-server.mjs` (`penguin/kernel-build/kernel.json`
+  names Dropbox outside package-index.json), as long as Penguin lives in `penguin/` with its own kernel.json. A third, a committed
+  `suites/pengd.wasm`, is gone: setup.mjs now builds pengd.wasm from `kernel/pengd.c` in the job (walios's clang.wasm and sysroot from the index).

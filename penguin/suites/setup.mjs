@@ -4,7 +4,7 @@
 // and walios's opfs-worker.js and wisp-worker.js. Paths like '../host/dist/x.js' from the root resolve to the root, so the layout
 // works unchanged. Then `node tests/farm/run.mjs --kernel <out dir>` (or pjdfstest.mjs) runs walios's suite on Penguin.
 // Steps: the kernel package from kernel-build/kernel.json (Dropbox), busybox from walios's index, host/ (patch-host.mjs),
-// kernel/dist/init.cpio (kernel/build.mjs; pengd.wasm is git-ignored, so suites/pengd.wasm stands in, checked against pengd.c's hash).
+// kernel/dist/init.cpio (kernel/build.mjs, which compiles pengd.c when kernel/dist/pengd.wasm is missing).
 import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 import { fetchOne } from '../fetch-bin.mjs'; import { untar } from '../tar.mjs';
 const OUT = path.resolve(process.argv[2] || 'bin/t/pkernel'), run = (...a) => execFileSync(process.execPath, a, { stdio: 'inherit' });
@@ -18,11 +18,10 @@ if (!fs.existsSync('host/dist/index.js') || process.env.FRESH || KURL) {
   for (const e of untar(fileURLToPath(k), 'vendor/low/')) if (e.dir) fs.mkdirSync(e.path, { recursive: true }); else { fs.mkdirSync(path.dirname(e.path), { recursive: true }); fs.writeFileSync(e.path, e.data); }
   await fetchOne('busybox.wasm'); run('to-block.mjs', 'bin/busybox.wasm', 'bin/busybox.blk.wasm'); run('patch-host.mjs');
 }
-const want = JSON.parse(fs.readFileSync('suites/pengd.json', 'utf8'));
-if (!fs.existsSync('kernel/dist/pengd.wasm')) {
-  if (sha('kernel/pengd.c') !== want.c) throw new Error('kernel/pengd.c changed since suites/pengd.wasm was built: build pengd.wasm (PENGD=1 node kernel/build.mjs) and update suites/');
-  fs.mkdirSync('kernel/dist', { recursive: true }); fs.copyFileSync('suites/pengd.wasm', 'kernel/dist/pengd.wasm'); }
+// pengd.wasm is built here from kernel/pengd.c with walios's clang.wasm and sysroot (t-sys-cc.mjs), all from walios's index
+if (!fs.existsSync('kernel/dist/pengd.wasm')) for (const n of ['clang.wasm', 'llvm-resources.tar.gz', 'wali-sysroot.tar.gz', 'wali32-sysroot.tar.gz']) await fetchOne(n);
 run('kernel/build.mjs');
+console.log('pengd.wasm sha256 ' + sha('kernel/dist/pengd.wasm'));
 fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
 for (const f of fs.readdirSync('.')) if (/\.(m?js)$/.test(f) && !/^t-/.test(f)) fs.copyFileSync(f, path.join(OUT, f));
 for (const f of fs.readdirSync('kernel')) if (/\.js$/.test(f)) fs.copyFileSync('kernel/' + f, path.join(OUT, f));
