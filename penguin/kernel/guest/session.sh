@@ -13,7 +13,8 @@ printf '%s\n' "$2" > $d/setup
 # the overlay is mounted in the base namespace too, so helpers there (packages) can write into a conversation's root at $d/m
 grep -q " $d/m " /proc/mounts || mount -t overlay pg -o lowerdir=/run/pg/base,upperdir=$d/up,workdir=$d/wk $d/m || exit 1
 # the packages' writable folders (pkg-lazy.js) are mounts on the root, also later ones: shared here, a slave in the namespace
-mount --make-shared $d/m; [ -f /run/pg/lz/mnt.sh ] && sh /run/pg/lz/mnt.sh root $d/m
+mount --make-shared $d/m; grep -qxF $d/m /run/pg/lz.roots 2>/dev/null || echo $d/m >> /run/pg/lz.roots
+[ -f /run/pg/lz/mnt.sh ] && sh /run/pg/lz/mnt.sh root $d/m
 unshare -m --propagation slave sh -c '
   d=$1; M=$d/m
   for x in proc sys dev .walios; do [ -d /$x ] && mkdir -p $M/$x && mount --rbind /$x $M/$x; done
