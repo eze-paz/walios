@@ -596,7 +596,8 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     __stackhop: () => inst.exports.__stackhop_enter(),
     _Unwind_GetIP: () => 0, _Unwind_GetCFA: () => 0, _Unwind_FindEnclosingFunction: () => 0, _Unwind_Backtrace: () => 5 /* end of stack */,
   };
-  let wasi = null; const wasiFn = (n) => (...a) => (wasi ||= makeWasi({ K, NR, S, view, bytes: () => u8, stat, exit: (c) => sys.exit_group(c), args: () => { loadArgs(); const env = []; let o = 0; for (let i = 0; i < envBytes.length; i++) if (!envBytes[i]) { env.push(envBytes.subarray(o, i)); o = i + 1; } return { argv, env }; } }))[n](...a.map((x) => (typeof x === 'number' ? x >>> 0 : x)));
+  // A WASI program's libc takes all of its memory up to memory.size as its heap: the room past its smallest size is not this adapter's then (addRoom)
+  let wasi = null, wasiProg = false; const wasiFn = (n) => (...a) => (wasi ||= makeWasi({ K, NR, S, view, bytes: () => u8, stat, exit: (c) => sys.exit_group(c), args: () => { loadArgs(); const env = []; let o = 0; for (let i = 0; i < envBytes.length; i++) if (!envBytes[i]) { env.push(envBytes.subarray(o, i)); o = i + 1; } return { argv, env }; } }))[n](...a.map((x) => (typeof x === 'number' ? x >>> 0 : x)));
   const wasiClose = wasiFn('fd_close');   // in the shared memory a WASI program grows its memory and answers loop checks with it, as the others do with SYS_brk (to-block.js)
   // SYS_* return i64 and the rest i32; the module's own types decide (sigs from wasm_binary.js)
   function imports(sigs) {
@@ -606,7 +607,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
       const bag = out[i.module] || (out[i.module] = {}), big = /->i64$/.test(sigs.get(i.module + '\0' + i.name) || '');
       let f;
       if ((i.module === 'wali' || /^(__wali|_Unwind)_/.test(i.name)) && local[i.name]) f = local[i.name];
-      else if (i.module === WASI) f = i.name === 'fd_close' ? (fd) => (blk && fd < 0 ? sys.brk(fd) : wasiClose(fd)) : wasiFn(i.name);
+      else if (i.module === WASI) wasiProg = true, f = i.name === 'fd_close' ? (fd) => (blk && fd < 0 ? sys.brk(fd) : wasiClose(fd)) : wasiFn(i.name);
       else if (i.module === 'wali' && i.name.startsWith('SYS_')) { const n = i.name.slice(4), nr = NR[n];
         f = NONE.has(n) ? () => ENOSYS : sys[n] || (nr !== undefined ? (a, b, c, d, e, g) => K(nr, Number(a) | 0, Number(b) | 0, Number(c) | 0, Number(d) | 0, Number(e) | 0, Number(g) | 0)
           : (stats.unknown.add('wali.SYS_' + n), () => { const k = 'SYS_' + n; if (!stats.missing.has(k)) console.error('[adapter] not translated: ' + k); stats.missing.set(k, 1); return ENOSYS; })); 
@@ -750,7 +751,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     return typeof r === 'bigint' ? r : BigInt(r | 0);
   }
 
-  return { imports, addRoom: (p, n) => { spare = n ? [p, n] : null; }, attach: (i) => { inst = i; stackTop = i.exports.__stack_pointer?.value >>> 0; if (blk) { const t = i.exports.__indirect_function_table; if (t) { const n = t.length; try { t.grow(1); t.set(n, i.exports.__blk_tick); blk.slot = n; } catch { /* a fixed table: this program cannot load modules */ } } blk.inst = i; blk.sync(); } if (dlFrom) relink(dlFrom); }, dlState, run, forkChild, vforkChild, threadChild, callHandler, handlerOf };
+  return { imports, addRoom: (p, n) => { spare = n && !wasiProg ? [p, n] : null; }, attach: (i) => { inst = i; stackTop = i.exports.__stack_pointer?.value >>> 0; if (blk) { const t = i.exports.__indirect_function_table; if (t) { const n = t.length; try { t.grow(1); t.set(n, i.exports.__blk_tick); blk.slot = n; } catch { /* a fixed table: this program cannot load modules */ } } blk.inst = i; blk.g = blk.l = -1; blk.sync();   /* a new instance (an exec into the same block) has not been told its place and limit yet */ } if (dlFrom) relink(dlFrom); }, dlState, run, forkChild, vforkChild, threadChild, callHandler, handlerOf };
 }
 
 // A program that defines its memory (python.wasm) -> the same program importing it as env.memory,
