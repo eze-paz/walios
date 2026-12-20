@@ -102,3 +102,56 @@ Four looks, three views each (headless Chromium, 1280x720, `t-look.sh <variant>`
 - Small tweaks beyond the distributions' files: xubuntu's desktop labels without their box (it is drawn opaque white without a compositor),
   yaru's panel text in white on the dark bar.
 - Seen in all: Thunar's root warning bar (the session runs as root), and the terminal's GnuTLS warning (VTE built without GnuTLS).
+
+## Second round: a polished modern look (owner's request, 2026-12-19)
+
+Three looks with vinceliuice's themes (GPL-3.0), each with its own GTK theme, xfwm4 theme and icons, a landscape photo, a slim top bar and a
+dock. Pictures at 1920x1080 (headless Chromium on the Mac, `SIZE=1920x1080 OUT=look2 LOOK_VARIANT=<theme> DRAG=1 sh t-look.sh <theme>`):
+`notes/look2-<theme>-desktop.jpg`, `-menu.jpg` (Applications menu open), `-windows.jpg` (Thunar and a terminal). The default look is
+unchanged and nothing is published: the packs are GitHub releases of `penguin-look-distros.yml`, used locally from `bin/`.
+
+| theme | GTK / window frame | icons | font | pack (release `penguin-look-distros-10`) |
+|---|---|---|---|---|
+| `whitesur` | WhiteSur-Light (window buttons on the left) | WhiteSur | Inter 10 | 6,736,159 bytes, 5,613 files |
+| `orchis` | Orchis-Dark | Tela-dark | Roboto 10 | 5,776,930 bytes, 6,977 files |
+| `fluent` | Fluent-Light | Fluent | Noto Sans 10 | 5,499,478 bytes, 5,948 files |
+
+All three: top bar 28 px (Applications menu with a neutral grid icon, clock on the right), a dock at the bottom centre (64 px, 48 px icons:
+files, terminal, settings), desktop icons 48 px, DejaVu Sans Mono 10 in the terminal. No logos, no distribution or company names on screen.
+
+- **Wallpaper**: "A turquoise lake reflecting snow-capped mountains and pine forests under a cloudy sky" by Adam Vradenburg,
+  https://unsplash.com/photos/turquoise-lake-reflecting-snow-capped-mountains-GA09PKfRIQY, Unsplash License (https://unsplash.com/license).
+  Cropped to 16:10, 3200x2000 JPEG; the text is in each pack at `usr/share/licenses/penguin-look/wallpaper.txt`.
+- **Normal user**: `USER_SESSION=1` (look/guest.sh) makes user `penguin` (uid 1000, /home/penguin, its own session bus and xfconfd) and runs
+  XFCE as that user; Thunar's root warning is gone. `/tmp` is made 1777 for it. Checked in every run (`@x diag uid=1000(penguin)`; xfwm4,
+  Thunar and the terminal run as penguin).
+- **GnuTLS warning**: walios's VTE is built without GnuTLS, and VTE writes "GnuTLS not enabled" into every new terminal. Worked around: the
+  shell's start file (`ENV=~/.shrc`) clears the screen first. The real fix is VTE built with GnuTLS (`-Dgnutls=true`) in the farm; gnutls is
+  already in the farm. Not done here (not this session's build).
+- **Dock**: Plank is not in the farm (`package-index.json`), so the dock is a second xfce4-panel, centred and sized to its launchers. A
+  tasklist in it showed empty buttons (window icons did not load), so it has launchers only.
+- **Window buttons**: Orchis draws its buttons as SVG and walios's gdk-pixbuf reads PNG and JPEG only, so they were missing; the build now
+  turns every theme SVG into PNG (`svg2png` in build-distro.sh), and the CSS asks for the PNG. Button layouts: WhiteSur `CHM|`, the others `|HMC`.
+- **Compositor**: on (`COMPOSITOR=1` in the look) only up to 1280x800 screens; at 1920x1080 it stays off unless asked by name
+  (`PENGUIN_LOOK_COMPOSITOR=1`, `?compositor=1`). With it on at 1920x1080 the desktop took 80 s to appear and then showed garbage (the
+  framebuffer's memory moved, peak 7,368 against 6,662 without; the pool/fbuf problem noted above). Shadows: even with the shadow sizes forced
+  (themerc and xfconf, 10 px, opacity 60) no shadow showed under the vinceliuice themes, while the Penguin theme gets them; not found.
+  Rounded corners come from the themes' own frames.
+- **Drag** (terminal title bar dragged 300x150 px in 30 steps of 33 ms; screen sampled every 4 ms; `DRAG=1`):
+
+  | run | updates a second while dragging | first update after the first move | screen still changing after the last move |
+  |---|---|---|---|
+  | orchis 1280x720, compositor off | 52.2 | 46 ms | 816 ms |
+  | orchis 1280x720, compositor on (3 runs) | 31.2, 21.3, 29.5 | 46-47 ms | 874-1,466 ms |
+  | orchis 1920x1080, off (2 runs) | 36.1, 28.8 | 46-47 ms | 14-15 ms |
+  | fluent 1920x1080, off (2 runs) | 34.7, 40.0 | 45-48 ms | 15-16 ms |
+  | whitesur 1920x1080, off (2 runs) | 41.0, 43.2 | 47-63 ms | 28-40 ms |
+
+- **Scale 2** (`SCALE=2`: X at 3840x2160, GTK at scale 2): runs, the desktop appears in 15.7 s and text is sharp, but not good enough to show:
+  Fluent has no xhdpi xfwm4 theme, so title bars and buttons stay at 1x (tiny), and the icons (16-48 px in the packs) are blurred when doubled.
+  Needs xhdpi frames (Orchis ships `Orchis-Dark-xhdpi`, not kept yet; WhiteSur and Fluent would need generated ones) and 96 px icons.
+  So the pictures are at 1920x1080, scale 1.
+- Desktop appears 15.3-15.6 s after start at 1920x1080, 17.5-19.1 s at 1280x720.
+- Where: `look/build-distro.sh` (whitesur from the themes its repository has built, `release/WhiteSur-*.tar.xz`, because its install.sh
+  stops on the runner; orchis and fluent through their install.sh), `look/variants.mjs` (`look2()`), `look/guest.sh` (user session,
+  compositor rule, shadows), `t-look.sh` (`SIZE`, `SCALE`, `OUT`, `DRAG`, `COMPOSITOR`).
