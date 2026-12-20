@@ -5,6 +5,7 @@ import fs from 'node:fs'; import { execFileSync } from 'node:child_process';
 const R = JSON.parse(fs.readFileSync('../tests/farm/request.json', 'utf8')), GH = 'https://github.com/eze-paz/walios/releases/download/';
 for (const d of ['bin/t/wt', 'bin/t/rt', 'bin/t/farm', 'bin/t/fuse']) fs.mkdirSync(d, { recursive: true });
 for (const f of ['run.mjs', 'harness.html', 'pjdfstest.mjs']) fs.copyFileSync('../tests/farm/' + f, 'bin/t/wt/' + f);
+fs.copyFileSync('../kernel/node/node-suite/run-full.sh', 'bin/t/wt/run-full.sh');   // t-suites.mjs node
 const get = async (url, to) => { if (fs.existsSync(to)) return; const r = await fetch(url); if (!r.ok) throw new Error(url + ': HTTP ' + r.status); fs.writeFileSync(to, Buffer.from(await r.arrayBuffer())); console.log('got ' + to); };
 const idx = JSON.parse(fs.readFileSync('../package-index.json', 'utf8')), cdn = (n) => { const e = idx.files[n]; return e.dropbox || e.cloudflare; };
 await get(GH + R.tag + '/index.json', 'bin/t/farm/index.json');

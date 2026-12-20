@@ -5,6 +5,7 @@ import './queue.mjs';
 import fs from 'node:fs';
 // remote.mjs passes on the settings named in top-level files: process.env.EXTRA_TARS process.env.EXTRA_MANIFEST process.env.CONSOLE (suites/sh.mjs)
 const [what, ...rest] = process.argv.slice(2);
+if (what === 'node') { process.argv = [process.argv[0], 'node-run.mjs', '--kernel', process.env.KERNEL_DIR || 'bin/t/pkernel', '--rt', 'bin/t/rt', '--nt', 'bin/t/nt.tar.gz', '--harness', 'bin/t/wt', '--runner', 'bin/t/wt/run-full.sh', ...rest]; await import('./suites/node-run.mjs'); }
 if (what === 'sh') { process.argv = [process.argv[0], 'sh.mjs', ...rest]; await import('./suites/sh.mjs'); process.exit(0); }
 const K = process.env.KERNEL_DIR || 'bin/t/pkernel';
 const R = JSON.parse(fs.readFileSync('bin/t/farm/index.json', 'utf8'));

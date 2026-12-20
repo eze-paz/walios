@@ -28,4 +28,18 @@ if (pj.length) {
     out.push(`| ${f.replace(/^pjd-|\.json$/g, '')} (${k}) | ${v.reduce((s, x) => s + x.ok, 0)} | ${v.reduce((s, x) => s + Math.max(0, x.nok), 0)} | ${v.length} | ${v.filter((x) => x.nok < 0).length} |`); } }
   out.push('', 'Failures Linux does not have, per run: the `pjd-*.txt` files beside this report.', '');
 }
+// node's test/parallel (suites/node-run.mjs): node-<engine>.txt, the NT| lines of every shard
+const NT = {}; for (const e of ['walios', 'penguin']) { const t = fs.existsSync(path.join(dir, `node-${e}.txt`)) ? fs.readFileSync(path.join(dir, `node-${e}.txt`), 'utf8') : null;
+  if (t === null) continue; const m = new Map(); for (const l of t.split('\n')) { const f = l.split('|'); if (f[0] === 'NT' && f.length >= 4) m.set(f[1], { st: f[2], why: (f[6] || '').slice(0, 200) }); } NT[e] = m; }
+if (Object.keys(NT).length) {
+  out.push("## node's test/parallel (v22.23.2, 3856 tests)", '', '| engine | pass | skip | fail | timeout | ran |', '|---|---|---|---|---|---|');
+  for (const [e, m] of Object.entries(NT)) { const c = (s) => [...m.values()].filter((x) => x.st === s).length; out.push(`| ${e} | ${c('pass')} | ${c('skip')} | ${c('fail')} | ${c('timeout')} | ${m.size} |`); }
+  if (NT.walios && NT.penguin) {
+    const ok = (m, k) => ['pass', 'skip'].includes(m.get(k)?.st), keys = [...new Set([...NT.walios.keys(), ...NT.penguin.keys()])].sort();
+    const w = keys.filter((k) => ok(NT.walios, k) && !ok(NT.penguin, k)), p = keys.filter((k) => ok(NT.penguin, k) && !ok(NT.walios, k));
+    out.push('', `### Pass in walios, not in Penguin: ${w.length}`, '', ...w.map((k) => `- \`${k.replace('test/parallel/', '')}\` penguin ${NT.penguin.get(k)?.st || 'not run'}: ${(NT.penguin.get(k)?.why || '').replace(/\|/g, '/')}`));
+    out.push('', `### Pass in Penguin, not in walios: ${p.length}`, '', ...p.map((k) => `- \`${k.replace('test/parallel/', '')}\` walios ${NT.walios.get(k)?.st || 'not run'}: ${(NT.walios.get(k)?.why || '').replace(/\|/g, '/')}`));
+  }
+  out.push('');
+}
 console.log(out.join('\n'));

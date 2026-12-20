@@ -28,6 +28,8 @@ for (const f of fs.readdirSync('.')) if (/\.(m?js)$/.test(f) && !/^t-/.test(f)) 
 for (const f of fs.readdirSync('kernel')) if (/\.js$/.test(f)) fs.copyFileSync('kernel/' + f, path.join(OUT, f));
 fs.cpSync('kernel/dist', path.join(OUT, 'dist'), { recursive: true }); fs.cpSync('host', path.join(OUT, 'host'), { recursive: true });
 for (const f of ['opfs-worker.js', 'wisp-worker.js']) fs.copyFileSync('../kernel/' + f, path.join(OUT, f));
+// walios's node (./node/node-stub.wasm in walios's manifest, relative to the kernel worker's url) and its JavaScript
+fs.cpSync('../kernel/node', path.join(OUT, 'node'), { recursive: true, filter: (f) => !/[\\/]node-suite$/.test(f) });
 // a page module named .mjs: walios's test servers (and many others) know only .js as JavaScript, and a module worker refuses any other
 // type, so the copy is X.js and the imports name it so (pkg-worker.js imports to-passive.mjs)
 for (const f of fs.readdirSync(OUT)) if (/\.m?js$/.test(f)) { const p = path.join(OUT, f), s = fs.readFileSync(p, 'utf8');
