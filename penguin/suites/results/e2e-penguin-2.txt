@@ -49,7 +49,7 @@ coi lua-sql pass
 coi lua-xctrl pass 
 coi lzo pass 
 coi mdev-conf pass 
-coi mrtg differs 2026-12-20 03:18:08, /bin/rateup for MRTG 2.17.10 Usage: /bin/rateup -f <parameter file> /bin/rateup directory basename [sampletime] [t sampletime] [-(t)ransparent] [-(b)order][u|a|g|h|m in out abs_ma  [node host: 2026-11-27 02:05:42, mrtg for MRTG 2.17.10]
+coi mrtg differs 2026-12-20 05:06:28, /bin/rateup for MRTG 2.17.10 Usage: /bin/rateup -f <parameter file> /bin/rateup directory basename [sampletime] [t sampletime] [-(t)ransparent] [-(b)order][u|a|g|h|m in out abs_ma  [node host: 2026-11-27 02:05:42, mrtg for MRTG 2.17.10]
 coi nasm pass 
 coi ngtcp2 pass 
 coi oniguruma pass 

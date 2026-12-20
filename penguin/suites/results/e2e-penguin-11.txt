@@ -111,7 +111,7 @@ coi uvncrepeater pass
 coi which pass 
 coi xmlrpc-c pass 
 coi zd1211-firmware pass 
-coi: 113 cases in 329s, 0 retried after an address-space failure
+coi: 113 cases in 371s, 0 retried after an address-space failure
 works in coi: 107/113 {"coi:fail":3,"coi:pass":107,"coi:differs":3} shadowed by a busybox applet: 2
 coi perl-pod-coverage pass 
 coi perl-scope-guard pass 
@@ -151,5 +151,5 @@ coi uvncrepeater pass
 coi which pass 
 coi xmlrpc-c pass 
 coi zd1211-firmware pass 
-coi: 113 cases in 329s, 0 retried after an address-space failure
+coi: 113 cases in 371s, 0 retried after an address-space failure
 works in coi: 107/113 {"coi:fail":3,"coi:pass":107,"coi:differs":3} shadowed by a busybox applet: 2

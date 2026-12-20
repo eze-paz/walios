@@ -12,7 +12,7 @@ coi bridge-utils pass
 coi cciss_vol_status pass 
 coi confuse pass 
 coi cxxopts pass 
-coi ddate differs hush: fork: Resource temporarily unavailable  [node host: usage: ddate [+format] [day month year]]
+coi ddate pass 
 coi dns-root-hints pass 
 coi doxygen pass 
 coi esh pass 
@@ -30,8 +30,8 @@ coi inotify-tools pass
 coi isl26 pass 
 coi kernel-hooks pass 
 coi libart-lgpl pass 
-coi libdisplay-info pass 
-coi libfido2 differs hush: fork: Resource temporarily unavailable  [node host: usage: fido2-assert -G [-bdhpruvw] [-t option] [-i input_file] [-o]
+coi libdisplay-info differs hush: fork: Resource temporarily unavailable  [node host: libdisplay-info: unrecognized option: version]
+coi libfido2 pass 
 coi libkcapi pass 
 coi libnetfilter_acct pass 
 coi libpaper pass 
@@ -51,7 +51,7 @@ coi memcached pass
 coi mtools pass 
 coi ncurses pass 
 coi nmap pass 
-coi open-isns differs hush: fork: Resource temporarily unavailable  [node host: Open-iSNS version 0.102]
+coi open-isns pass 
 coi opusfile pass 
 coi perdition pass 
 coi perl-cache-simple-timedexpiry pass 
@@ -110,9 +110,9 @@ coi unixodbc pass
 coi vanessa_socket pass 
 coi xapian-core pass 
 coi xtrans pass 
-coi zmap differs Dec 20 03:17:14.490 [INFO] zmap: By default, ZMap will output the unique IP addresses of hosts that respond successfully (e.g., SYN-ACK packet). This is equivalent to running ZMap with the following f  [node host: [32mNov 27 00:07:12.145 [INFO] zmap: By default, ZMap will output the uniq]
-coi: 114 cases in 44s, 0 retried after an address-space failure
-works in coi: 107/114 {"coi:pass":107,"coi:differs":5,"coi:fail":2} shadowed by a busybox applet: 2
+coi zmap differs Dec 20 05:05:09.905 [INFO] zmap: By default, ZMap will output the unique IP addresses of hosts that respond successfully (e.g., SYN-ACK packet). This is equivalent to running ZMap with the following f  [node host: [32mNov 27 00:07:12.145 [INFO] zmap: By default, ZMap will output the uniq]
+coi: 114 cases in 38s, 0 retried after an address-space failure
+works in coi: 109/114 {"coi:pass":109,"coi:differs":3,"coi:fail":2} shadowed by a busybox applet: 2
 coi perl-parse-syslog pass 
 coi perl-probe-perl pass 
 coi perl-socket pass 
@@ -150,6 +150,6 @@ coi unixodbc pass
 coi vanessa_socket pass 
 coi xapian-core pass 
 coi xtrans pass 
-coi zmap differs Dec 20 03:17:14.490 [INFO] zmap: By default, ZMap will output the unique IP addresses of hosts that respond successfully (e.g., SYN-ACK packet). This is equivalent to running ZMap with the following f  [node host: [32mNov 27 00:07:12.145 [INFO] zmap: By default, ZMap will output the uniq]
-coi: 114 cases in 44s, 0 retried after an address-space failure
-works in coi: 107/114 {"coi:pass":107,"coi:differs":5,"coi:fail":2} shadowed by a busybox applet: 2
+coi zmap differs Dec 20 05:05:09.905 [INFO] zmap: By default, ZMap will output the unique IP addresses of hosts that respond successfully (e.g., SYN-ACK packet). This is equivalent to running ZMap with the following f  [node host: [32mNov 27 00:07:12.145 [INFO] zmap: By default, ZMap will output the uniq]
+coi: 114 cases in 38s, 0 retried after an address-space failure
+works in coi: 109/114 {"coi:pass":109,"coi:differs":3,"coi:fail":2} shadowed by a busybox applet: 2

@@ -12,7 +12,7 @@ coi beep pass
 coi bubblewrap pass 
 coi chrpath pass 
 coi cpio pass 
-coi czmq differs I: 26-12-20 03:17:02 Creating new CURVE certificate in --version Enter your full name:  [node host: Function not implemented (/tmp/tmp.PBvC8sxPAH/zeromq-4.3.5/src/ip.cpp]
+coi czmq differs I: 26-12-20 05:05:06 Creating new CURVE certificate in --version Enter your full name:  [node host: Function not implemented (/tmp/tmp.PBvC8sxPAH/zeromq-4.3.5/src/ip.cpp]
 coi dejagnu pass 
 coi dnssec-root pass 
 coi dtc pass 
@@ -113,7 +113,7 @@ coi vulkan-headers pass
 coi xkbcomp pass 
 coi yajl pass 
 coi zstd pass 
-coi: 114 cases in 390s, 0 retried after an address-space failure
+coi: 114 cases in 388s, 0 retried after an address-space failure
 works in coi: 110/114 {"coi:pass":110,"coi:differs":2,"coi:fail":2} shadowed by a busybox applet: 7
 coi perl-regexp-common pass 
 coi perl-specio pass 
@@ -153,5 +153,5 @@ coi vulkan-headers pass
 coi xkbcomp pass 
 coi yajl pass 
 coi zstd pass 
-coi: 114 cases in 390s, 0 retried after an address-space failure
+coi: 114 cases in 388s, 0 retried after an address-space failure
 works in coi: 110/114 {"coi:pass":110,"coi:differs":2,"coi:fail":2} shadowed by a busybox applet: 7

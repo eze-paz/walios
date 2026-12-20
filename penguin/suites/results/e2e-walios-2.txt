@@ -113,7 +113,7 @@ coi vanessa_adt pass
 coi wireless-tools pass 
 coi xorgproto pass 
 coi zlib pass 
-coi: 114 cases in 32s, 0 retried after an address-space failure
+coi: 114 cases in 33s, 0 retried after an address-space failure
 works in coi: 109/114 {"coi:pass":109,"coi:differs":4,"coi:fail":1} shadowed by a busybox applet: 3
 coi perl-pod-parser pass 
 coi perl-set-intspan pass 
@@ -153,5 +153,5 @@ coi vanessa_adt pass
 coi wireless-tools pass 
 coi xorgproto pass 
 coi zlib pass 
-coi: 114 cases in 32s, 0 retried after an address-space failure
+coi: 114 cases in 33s, 0 retried after an address-space failure
 works in coi: 109/114 {"coi:pass":109,"coi:differs":4,"coi:fail":1} shadowed by a busybox applet: 3

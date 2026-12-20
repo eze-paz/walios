@@ -113,7 +113,7 @@ coi volk pass
 coi xcb-util pass 
 coi xz pass 
 coi zsh pass 
-coi: 114 cases in 291s, 0 retried after an address-space failure
+coi: 114 cases in 342s, 0 retried after an address-space failure
 works in coi: 111/114 {"coi:pass":111,"coi:fail":1,"coi:differs":2} shadowed by a busybox applet: 1
 coi perl-protocol-websocket pass 
 coi perl-socket6 pass 
@@ -153,5 +153,5 @@ coi volk pass
 coi xcb-util pass 
 coi xz pass 
 coi zsh pass 
-coi: 114 cases in 291s, 0 retried after an address-space failure
+coi: 114 cases in 342s, 0 retried after an address-space failure
 works in coi: 111/114 {"coi:pass":111,"coi:fail":1,"coi:differs":2} shadowed by a busybox applet: 1

@@ -102,7 +102,7 @@ coi ruby-rake-compiler pass
 coi s6-dns pass 
 coi secureboot-hook pass 
 coi sipcalc pass 
-coi socat differs 2026/12/20 03:17:13 socat[101] E unknown option "--version"; use option "-h" for help  [node host: 2026/11/26 23:54:15 socat[100] E unknown option --version; use option -h]
+coi socat differs 2026/12/20 05:08:07 socat[101] E unknown option "--version"; use option "-h" for help  [node host: 2026/11/26 23:54:15 socat[100] E unknown option --version; use option -h]
 coi squashfs-tools pass 
 coi sysfsutils pass 
 coi tinc pass 
@@ -111,7 +111,7 @@ coi util-macros pass
 coi wasi-sdk pass 
 coi xl2tpd pass 
 coi yash differs hush: fork: Resource temporarily unavailable  [node host: Yet another shell, version 2.61]
-coi: 113 cases in 31s, 0 retried after an address-space failure
+coi: 113 cases in 40s, 0 retried after an address-space failure
 works in coi: 106/113 {"coi:pass":106,"coi:fail":5,"coi:differs":2} shadowed by a busybox applet: 1
 coi perl-package-stash pass 
 coi perl-perlio-utf8_strict pass 
@@ -142,7 +142,7 @@ coi ruby-rake-compiler pass
 coi s6-dns pass 
 coi secureboot-hook pass 
 coi sipcalc pass 
-coi socat differs 2026/12/20 03:17:13 socat[101] E unknown option "--version"; use option "-h" for help  [node host: 2026/11/26 23:54:15 socat[100] E unknown option --version; use option -h]
+coi socat differs 2026/12/20 05:08:07 socat[101] E unknown option "--version"; use option "-h" for help  [node host: 2026/11/26 23:54:15 socat[100] E unknown option --version; use option -h]
 coi squashfs-tools pass 
 coi sysfsutils pass 
 coi tinc pass 
@@ -151,5 +151,5 @@ coi util-macros pass
 coi wasi-sdk pass 
 coi xl2tpd pass 
 coi yash differs hush: fork: Resource temporarily unavailable  [node host: Yet another shell, version 2.61]
-coi: 113 cases in 31s, 0 retried after an address-space failure
+coi: 113 cases in 40s, 0 retried after an address-space failure
 works in coi: 106/113 {"coi:pass":106,"coi:fail":5,"coi:differs":2} shadowed by a busybox applet: 1

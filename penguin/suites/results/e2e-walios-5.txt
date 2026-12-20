@@ -36,5 +36,5 @@ coi vlan pass
 coi xcb-proto pass 
 coi xxhash pass 
 coi zonenotify pass 
-coi: 114 cases in 38s, 0 retried after an address-space failure
-works in coi: 107/114 {"coi:pass":107,"coi:differs":4,"coi:fail":3} shadowed by a busybox applet: 2
+coi: 114 cases in 33s, 0 retried after an address-space failure
+works in coi: 108/114 {"coi:pass":108,"coi:differs":4,"coi:fail":2} shadowed by a busybox applet: 2

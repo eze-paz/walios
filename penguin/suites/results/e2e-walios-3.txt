@@ -31,9 +31,9 @@ coi iniparser pass
 coi iscsi-scst pass 
 coi kbd pass 
 coi libarchive pass 
-coi libde265 differs hush: fork: Resource temporarily unavailable  [node host: libde265: unrecognized option: version]
-coi libfastjson pass 
-coi libjpeg-turbo differs hush: fork: Resource temporarily unavailable  [node host: usage: libjpeg-turbo [switches] [inputfile]]
+coi libde265 pass 
+coi libfastjson fail rc=0 __rc=0 hush: fork: Resource temporarily unavailable
+coi libjpeg-turbo pass 
 coi libnet pass 
 coi libotr pass 
 coi libsm pass 
@@ -53,7 +53,7 @@ coi mt-st differs hush: fork: Resource temporarily unavailable  [node host: mt-s
 coi ncdu pass 
 coi nload differs ncurses: cannot initialize terminal type ($TERM="dumb"); exiting  [node host: Could not retrieve home directory.]
 coi open-iscsi pass 
-coi opus pass 
+coi opus fail rc=0 __rc=0 hush: fork: Resource temporarily unavailable
 coi pcre2 pass 
 coi perl-cache-cache pass 
 coi perl-class-accessor-chained pass 
@@ -110,11 +110,11 @@ coi termrec pass
 coi tmux pass 
 coi unionfs-fuse pass 
 coi vanessa_logger pass 
-coi x265 differs hush: fork: Resource temporarily unavailable  [node host: libnuma: Warning: Unable to determine max cpu (sched_getaffinity: Function]
+coi x265 pass 
 coi xtables-addons pass 
 coi zlib-ng pass 
-coi: 114 cases in 33s, 0 retried after an address-space failure
-works in coi: 106/114 {"coi:trap":1,"coi:pass":106,"coi:fail":2,"coi:differs":5} shadowed by a busybox applet: 1
+coi: 114 cases in 40s, 0 retried after an address-space failure
+works in coi: 107/114 {"coi:trap":1,"coi:pass":107,"coi:fail":4,"coi:differs":2} shadowed by a busybox applet: 1
 coi perl-posix-strftime-compiler pass 
 coi perl-snmp-session pass 
 coi perl-sub-install pass 
@@ -150,8 +150,8 @@ coi termrec pass
 coi tmux pass 
 coi unionfs-fuse pass 
 coi vanessa_logger pass 
-coi x265 differs hush: fork: Resource temporarily unavailable  [node host: libnuma: Warning: Unable to determine max cpu (sched_getaffinity: Function]
+coi x265 pass 
 coi xtables-addons pass 
 coi zlib-ng pass 
-coi: 114 cases in 33s, 0 retried after an address-space failure
-works in coi: 106/114 {"coi:trap":1,"coi:pass":106,"coi:fail":2,"coi:differs":5} shadowed by a busybox applet: 1
+coi: 114 cases in 40s, 0 retried after an address-space failure
+works in coi: 107/114 {"coi:trap":1,"coi:pass":107,"coi:fail":4,"coi:differs":2} shadowed by a busybox applet: 1

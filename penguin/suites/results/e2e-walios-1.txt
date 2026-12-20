@@ -12,7 +12,7 @@ coi bc pass
 coi bonding pass 
 coi ca-certificates pass 
 coi cmph pass 
-coi curl pass 
+coi curl differs hush: fork: Resource temporarily unavailable  [node host: curl 8.23.0 (wasm32-unknown-linux-musl) libcurl/8.23.0 OpenSSL/3.0.16 zlib]
 coi dav1d pass 
 coi dkimproxy pass 
 coi docbook2x pass 
@@ -53,7 +53,7 @@ coi mpfr4 pass
 coi nano pass 
 coi ngircd pass 
 coi one-context pass 
-coi openvpn differs hush: fork: Resource temporarily unavailable  [node host: OpenVPN 2.7.9 wasm32-unknown-linux-musl [SSL (OpenSSL)] [LZO] [LZ4] [EP]
+coi openvpn pass 
 coi pcmciautils pass 
 coi perl-boolean pass 
 coi perl-cgi-session pass 
@@ -112,7 +112,7 @@ coi valkey pass
 coi wireless-regdb pass 
 coi xmltoman pass 
 coi zip differs Copyright (c) 1990-2008 Info-ZIP - Type 'zip "-L"' for software license. This is Zip 3.0 (July 5th 2008), by Info-ZIP. Currently maintained by E. Gordon. Please send bug reports to the authors using t  [node host: Copyright (c) 1990-2008 Info-ZIP - Type 'zip -L' for software license.]
-coi: 114 cases in 45s, 0 retried after an address-space failure
+coi: 114 cases in 35s, 0 retried after an address-space failure
 works in coi: 108/114 {"coi:pass":108,"coi:fail":4,"coi:differs":2} shadowed by a busybox applet: 1
 coi perl-params-validate pass 
 coi perl-pod-eventual pass 
@@ -152,5 +152,5 @@ coi valkey pass
 coi wireless-regdb pass 
 coi xmltoman pass 
 coi zip differs Copyright (c) 1990-2008 Info-ZIP - Type 'zip "-L"' for software license. This is Zip 3.0 (July 5th 2008), by Info-ZIP. Currently maintained by E. Gordon. Please send bug reports to the authors using t  [node host: Copyright (c) 1990-2008 Info-ZIP - Type 'zip -L' for software license.]
-coi: 114 cases in 45s, 0 retried after an address-space failure
+coi: 114 cases in 35s, 0 retried after an address-space failure
 works in coi: 108/114 {"coi:pass":108,"coi:fail":4,"coi:differs":2} shadowed by a busybox applet: 1
