@@ -1,0 +1,45 @@
+--- a/kernel/workqueue.c
++++ b/kernel/workqueue.c
+@@ -5702,7 +5702,13 @@
+ 
+ 	lockdep_assert_held(&wq_pool_mutex);
+ 
+-	if (!(wq->flags & WQ_MEM_RECLAIM))
++	/*
++	 * Penguin: no rescuers. Every task of this kernel is a worker of the
++	 * browser for its whole life (megabytes each), and the eight rescuers
++	 * only sleep: a new kworker is always made (send_mayday() and
++	 * destroy_workqueue() expect a workqueue without one).
++	 */
++	if (!(wq->flags & WQ_MEM_RECLAIM) || IS_ENABLED(CONFIG_WASM))
+ 		return 0;
+ 
+ 	rescuer = alloc_worker(NUMA_NO_NODE);
+--- a/kernel/rcu/tree.c
++++ b/kernel/rcu/tree.c
+@@ -4183,7 +4183,8 @@
+ 	struct sched_param param = { .sched_priority = kthread_prio };
+ 	int rnp_index = rnp - rcu_get_root();
+ 
+-	if (rnp->exp_kworker)
++	/* Penguin: expedited grace periods run in their caller (see below). */
++	if (IS_ENABLED(CONFIG_WASM) || rnp->exp_kworker)
+ 		return;
+ 
+ 	kworker = kthread_create_worker(0, name, rnp_index);
+@@ -4206,6 +4207,15 @@
+ 	const char *name = "rcu_exp_gp_kthread_worker";
+ 	struct sched_param param = { .sched_priority = kthread_prio };
+ 
++	/*
++	 * Penguin: no rcu_exp_gp_kthread_worker and no par workers. Without
++	 * them an expedited grace period is driven by its caller, as during
++	 * boot (synchronize_rcu_expedited(), sync_rcu_exp_select_cpus()); each
++	 * task here is a browser worker for its whole life.
++	 */
++	if (IS_ENABLED(CONFIG_WASM))
++		return;
++
+ 	rcu_exp_gp_kworker = kthread_run_worker(0, name);
+ 	if (IS_ERR_OR_NULL(rcu_exp_gp_kworker)) {
+ 		pr_err("Failed to create %s!\n", name);

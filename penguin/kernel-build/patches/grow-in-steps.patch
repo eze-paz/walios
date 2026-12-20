@@ -1,0 +1,32 @@
+--- a/arch/wasm/mm/page.c
++++ b/arch/wasm/mm/page.c
+@@ -19,17 +19,19 @@
+ 	current_pages = __builtin_wasm_memory_size(0);
+ 	if (current_pages < desired) {
+ 		/*
+-		 * At least double, up to the memory's maximum (max_pfn, from
+-		 * the devicetree; growth is exact until arch_zone_limits_init()
+-		 * sets it), so that the memory grows a handful of times in its
+-		 * life rather than once per allocation: in WebKit, growing a
+-		 * shared memory can crash the page while another worker
+-		 * destroys an instance of it. Depending on the engine and
+-		 * platform, the extra pages are committed or zeroed before the
+-		 * kernel uses them. If the engine cannot provide that much,
+-		 * settle for the request itself.
++		 * Penguin: grow by a quarter, at least 16 MB and at most 64 MB,
++		 * up to the memory's maximum (max_pfn, from the devicetree;
++		 * growth is exact until arch_zone_limits_init() sets it). Linear
++		 * memory never shrinks, so doubling left the kernel with up to
++		 * twice what it ever needed (224 MB for about 90 MB in use).
++		 * Still not once per allocation: in WebKit, growing a shared
++		 * memory can crash the page while another worker destroys an
++		 * instance of it. Depending on the engine and platform, the
++		 * extra pages are committed or zeroed before the kernel uses
++		 * them. If the engine cannot provide that much, settle for the
++		 * request itself.
+ 		 */
+-		target = max(desired, min(2 * current_pages, max_pfn));
++		target = max(desired, min(current_pages + clamp(current_pages / 4, 256UL, 1024UL), max_pfn));
+ 		previous = __builtin_wasm_memory_grow(0, target - current_pages);
+ 		if (previous < 0 && target != desired)
+ 			previous = __builtin_wasm_memory_grow(0, desired - current_pages);
