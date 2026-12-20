@@ -7,6 +7,8 @@
 // handler: open(), refuse(why), data(bytes), end(), reset(), drain()      why: 'refused' | 'host' | 'net' | 'blocked' | 'nosupport'
 export const VHDR = 12;                          // struct virtio_net_hdr_mrg_rxbuf, in front of every frame
 const ETH = 14, IPH = 20, TCPH = 20, MSS = 1460, SEG = 44 * MSS, WSCALE = 8;
+// TOS of a connection whose TLS the relay does (walios's setsockopt level 0x5457; wali-adapter.js sets it): the carrier opens it as TLS
+const TLS_TOS = 0x54;
 const FIN = 1, SYN = 2, RST = 4, PSH = 8, ACK = 16;
 const RCVBUF = 1 << 20;                          // bytes Linux may have under way to the relay, per connection
 const HIGH = 2 << 20, LOW = 1 << 20;             // bytes waiting for a slow program: above HIGH the relay is asked to pause, below LOW to go on
@@ -36,7 +38,7 @@ export class Router {
     if (type === 0x0806) return this.arp(f, dv);
     if (type !== 0x0800 || f.length < ETH + IPH || f[ETH] >> 4 !== 4) return;
     const ihl = (f[ETH] & 15) * 4, len = Math.min(dv.getUint16(ETH + 2), f.length - ETH), fr = dv.getUint16(ETH + 6);
-    let p = { proto: f[ETH + 9], src: dv.getUint32(ETH + 12), dst: dv.getUint32(ETH + 16), head: f.subarray(ETH, ETH + ihl + 8), ihl, body: f.subarray(ETH + ihl, ETH + len) };
+    let p = { tos: f[ETH + 1], proto: f[ETH + 9], src: dv.getUint32(ETH + 12), dst: dv.getUint32(ETH + 16), head: f.subarray(ETH, ETH + ihl + 8), ihl, body: f.subarray(ETH + ihl, ETH + len) };
     if (fr & 0x3fff) { p = this.join(p, dv.getUint16(ETH + 4), (fr & 0x1fff) * 8, !!(fr & 0x2000)); if (!p) return; }
     if (p.body.length < 8) return; p.dv = new DataView(p.body.buffer, p.body.byteOffset, p.body.length);
     if (p.proto === 6) this.tcp(p); else if (p.proto === 17) this.udp(p); else if (p.proto === 1) this.icmp(p);
@@ -113,7 +115,7 @@ export class Router {
       c = new Conn(this, k, p.src, gport, p.dst, rport); c.rcvNxt = (seq + 1) | 0; c.options(p.body); c.wnd = d.getUint16(14); c.head = p.head.slice();
       this.conns.set(k, c); this.count.tcp++;
       if (((p.dst ^ this.ip) & this.net) === 0) return c.refuse('refused');        // the router itself offers no TCP services
-      c.up = this.carrier.open('tcp', this.dns.nameOf(p.dst), rport, c); return;
+      c.up = this.carrier.open((p.tos & 0xfc) === TLS_TOS ? 'tls' : 'tcp', this.dns.nameOf(p.dst), rport, c); return;
     }
     c.input(seq, ack, flags, d.getUint16(14), p.body);
   }

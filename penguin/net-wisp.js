@@ -61,7 +61,7 @@ class Link {
 class Stream {
   constructor(link, proto, host, port, h) {
     Object.assign(this, { link, h, udp: proto === 'udp', to: host + ':' + port }); this.q = []; this.off = 0; this.queued = 0; this.isOpen = false; this.closed = false; this.ending = false; this.finSent = false; this.heard = false; this.timer = null; this.id = link.nextId++; link.streams.set(this.id, this); clearTimeout(link.idle);
-    const b = enc.encode(host), p = new Uint8Array(3 + b.length); p[0] = this.udp ? 2 : 1; p[1] = port; p[2] = port >> 8; p.set(b, 3);
+    const b = enc.encode(host), p = new Uint8Array(3 + b.length); p[0] = this.udp ? 2 : proto === 'tls' ? 3 : 1; p[1] = port; p[2] = port >> 8; p.set(b, 3);
     link.whenUp((ok) => { if (!ok || this.closed) return; this.credit = this.udp ? Infinity : link.credit; link.send(T.CONNECT, this.id, p); if (this.udp) this.opened(); else if (!link.confirms) { const g = link.w.good.get(this.to); if (g > Date.now() - link.w.trust) queueMicrotask(() => this.opened()); else this.timer = setTimeout(() => this.opened(), link.w.grace); } });
   }
   opened() { if (this.isOpen || this.closed) return; this.isOpen = true; clearTimeout(this.timer); this.h.open(); this.link.kick(this); }

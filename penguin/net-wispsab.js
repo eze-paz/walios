@@ -106,7 +106,7 @@ export class WispSab {
     } finally { this.looping = false; }
   }
 
-  open(proto, host, port, h) { return proto === 'udp' ? new Udp(this, host, port, h) : new Tcp(this, host, port, h); }
+  open(proto, host, port, h) { return proto === 'udp' ? new Udp(this, host, port, h) : new Tcp(this, host, port, h, proto === 'tls'); }
 
   // 0: it answered; 'net': no relay; anything else: no answer
   async ping(name, ip) {
@@ -128,13 +128,13 @@ export class WispSab {
   }
 }
 class Tcp {
-  constructor(w, host, port, h) {
+  constructor(w, host, port, h, tls) {
     Object.assign(this, { w, h, to: host + ':' + port }); this.id = 0; this.queued = 0; this.isOpen = false; this.closed = false; this.ending = false; this.finSent = false; this.heard = false; this.paused = false; this.timer = null; this.late = [];
     w.ready().then(async (ok) => {
       if (this.closed) return; if (!ok) { this.closed = true; return h.refuse('net'); }
       if (!(await w.place())) { if (!this.closed) { this.closed = true; h.refuse('refused'); } return; }
       if (this.closed) return w.free();
-      const spec = enc.encode(host + '|' + port), { res } = await w.call(OP.CONNECT, spec.length, 0, 0, spec);
+      const spec = enc.encode(host + '|' + port + (tls ? '|T' : '')), { res } = await w.call(OP.CONNECT, spec.length, 0, 0, spec);
       if (this.closed) { if (res > 0) w.call(OP.CLOSE, res); w.free(); return; }
       if (res <= 0) { this.closed = true; w.free(); return h.refuse(res === ENETUNREACH ? 'net' : 'refused'); }
       this.id = res; w.socks.set(res, this); w.busy();

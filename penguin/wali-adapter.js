@@ -239,6 +239,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     for (const [k, u] of TX) if (k === 0 || k === 40 || k === 112 || k === 160) dv.setInt32(t + k, dv.getInt32(p + u, true), true); else dv.setBigInt64(t + k, BigInt(dv.getInt32(p + u, true)), true);
     const r = K(NR.clock_adjtime64, clock, t, 0, 0, 0, 0); if (r < 0) return r; view(); for (const [k, u] of TX) dv.setInt32(p + u, dv.getInt32(t + k, true), true); return r; }
   // Messages on sockets: with a 64-bit long the msghdr and every control message header have 4 bytes of padding more, and the time options keep their old numbers.
+  const TLS_TOS = 0x54;   // net-router.js: a TCP connection whose SYN carries this TOS is TLS done by the relay
   const SOPT = L === 8 ? { 20: 66, 21: 67, 29: 63, 35: 64, 37: 65 } : {}, SBACK = { 63: 29, 64: 35, 65: 37 }, al = (n) => (n + 3) & ~3, CMAX = 1024;
   const MH = LP ? { iov: 16, iovlen: 24, ctl: 32, len: 40, flags: 48, al: (n) => (n + 7) & ~7 } : { iov: 8, iovlen: 12, ctl: 20, len: 24, flags: 32, al };
   const iov = (v, n) => { if (!LP) return v; v >>>= 0; const t = S() + 6144; view(); for (let i = 0; i < n; i++) { dv.setUint32(t + 8 * i, dv.getUint32(v + 16 * i, true), true); dv.setUint32(t + 8 * i + 4, dv.getUint32(v + 16 * i + 8, true), true); } return t; }, few = (n) => (LP ? Math.min(n, 250) : n);
@@ -404,7 +405,8 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     memfd_create: (n, f) => { if (f & ~0x1f) return EINVAL; const r = K(NR.memfd_create, n, f, 0, 0, 0, 0); return r === ENOSYS ? unnamed(f & 1 ? 0x80000 : 0) : r; },
     timer_settime: (t, f, n, o) => K(NR.timer_settime64, t, f, n, o, 0, 0), timer_gettime: (t, o) => K(NR.timer_gettime64, t, o, 0, 0, 0, 0), sched_rr_get_interval: (p, t) => K(NR.sched_rr_get_interval64, p, t, 0, 0, 0, 0),
     sendmsg, recvmsg, sendmmsg: (fd, v, n, fl) => (L === 4 ? K(NR.sendmmsg, fd, v, n, fl, 0, 0) : many(sendmsg, fd, v, n, fl, 0)), recvmmsg: (fd, v, n, fl, t) => (L === 4 ? K(NR.recvmmsg64, fd, v, n, fl, t, 0) : many(recvmsg, fd, v, n, fl, t)),
-    setsockopt: (fd, l, o, p, n) => K(NR.setsockopt, fd, l, l === 1 && SOPT[o] || o, p, n, 0), getsockopt: (fd, l, o, p, n) => K(NR.getsockopt, fd, l, l === 1 && SOPT[o] || o, p, n, 0), ioctl,
+    // walios's private level 0x5457 ('WT'): its relay does this connection's TLS. Linux carries that as the connection's TOS (TLS_TOS), which the router reads off the SYN.
+    setsockopt: (fd, l, o, p, n) => { if (l === 0x5457) { const t = S(); view(); dv.setInt32(t, TLS_TOS, true); return K(NR.setsockopt, fd, 0 /* IPPROTO_IP */, 1 /* IP_TOS */, t, 4, 0); } return K(NR.setsockopt, fd, l, l === 1 && SOPT[o] || o, p, n, 0); }, getsockopt: (fd, l, o, p, n) => K(NR.getsockopt, fd, l, l === 1 && SOPT[o] || o, p, n, 0), ioctl,
     futimesat: (d, p, v) => { let t = 0; if (v) { t = S(); view(); v >>>= 0; for (const i of [0, 16]) { dv.setBigInt64(t + i, dv.getBigInt64(v + i, true), true); dv.setBigInt64(t + i + 8, BigInt(dv.getInt32(v + i + 8, true) * 1000), true); } } return K(NR.utimensat64, d, p, t, 0, 0, 0); }, utimes: (p, v) => sys.futimesat(D, p, v),
     utime: (p, v) => { let t = 0; if (v) { t = S(); view(); v >>>= 0; for (const i of [0, 1]) { dv.setBigInt64(t + 16 * i, dv.getBigInt64(v + 8 * i, true), true); dv.setBigInt64(t + 16 * i + 8, 0n, true); } } return K(NR.utimensat64, D, p, t, 0, 0, 0); },
     readv: (fd, v, n) => K(NR.readv, fd, iov(v, few(n)), few(n), 0, 0, 0), writev: (fd, v, n) => K(NR.writev, fd, iov(v, few(n)), few(n), 0, 0, 0),
