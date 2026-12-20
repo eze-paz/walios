@@ -27,8 +27,12 @@ fonts() { local n=0 f; while read -r f; do cp "$f" "$r/usr/share/fonts/penguin/"
   [ $n -gt 0 ] || { echo "no fonts match $1; there are:" >&2; find "$x/usr/share/fonts" -type f | head -40 >&2; exit 1; }; }
 sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq librsvg2-bin python3-pil fontconfig sassc libglib2.0-dev-bin libxml2-utils >/dev/null
 # vinceliuice's themes and icons (GPL-3.0), installed by their own install.sh into a folder; GTK themes kept by name (regex), all of them listed
-vl() { local repo=$1 dir; dir=$w/src/$repo; shift; mkdir -p "$x/usr/share/themes" "$x/usr/share/icons"; git clone -q --depth 1 https://github.com/vinceliuice/$repo "$dir"; ( cd "$dir" && git log -1 --format="$repo %h %cs" >&2; sed -i 's/^\s*install_app\s*$/  :   # penguin: no theme-switcher app/' install.sh; bash -x ./install.sh -d "$x/usr/share/$( [[ $repo == *icon* ]] && echo icons || echo themes)" "$@" >"$w/$repo.log" 2>&1 ) || { echo "install failed: $repo" >&2; tail -60 "$w/$repo.log" | sed 's/\x1b\[[0-9;]*m//g' >&2; exit 1; }
+vl() { local repo=$1 dir; dir=$w/src/$repo; shift; mkdir -p "$x/usr/share/themes" "$x/usr/share/icons"; git clone -q --depth 1 https://github.com/vinceliuice/$repo "$dir"; ( cd "$dir" && git log -1 --format="$repo %h %cs" >&2; sed -i 's/^\s*install_app\s*$/  :   # penguin: no theme-switcher app/' install.sh; ./install.sh -d "$x/usr/share/$( [[ $repo == *icon* ]] && echo icons || echo themes)" "$@" >"$w/$repo.log" 2>&1 ) || { echo "install failed: $repo" >&2; tail -60 "$w/$repo.log" | sed 's/\x1b\[[0-9;]*m//g' >&2; exit 1; }
   cp "$dir/COPYING" "$r/usr/share/licenses/penguin-look/$repo.COPYING" 2>/dev/null || cp "$dir/LICENSE" "$r/usr/share/licenses/penguin-look/$repo.LICENSE" 2>/dev/null || true; }
+# WhiteSur's install.sh stops on the runner without a message (it sends its errors to a file of its own); its repository has the themes built
+wsrel() { local d=$w/src/WhiteSur-gtk-theme c; git clone -q --depth 1 https://github.com/vinceliuice/WhiteSur-gtk-theme "$d"; git -C "$d" log -1 --format="WhiteSur-gtk-theme %h %cs" >&2
+  mkdir -p "$x/usr/share/themes"; for c in Light Dark; do tar -xJf "$d/release/WhiteSur-$c.tar.xz" -C "$x/usr/share/themes"; done
+  cp "$d/COPYING" "$r/usr/share/licenses/penguin-look/WhiteSur-gtk-theme.COPYING" 2>/dev/null || cp "$d/LICENSE" "$r/usr/share/licenses/penguin-look/WhiteSur-gtk-theme.LICENSE" 2>/dev/null || true; }
 gtkre() { echo "themes there: $(ls "$x/usr/share/themes" | tr '\n' ' ')" >&2; gtk $(ls "$x/usr/share/themes" | grep -E "^($1)$"); }
 # the wallpaper of the second round: a landscape photo (Unsplash License), cropped to 16:10
 photo() { curl -fsSL -o "$w/photo.jpg" "https://images.unsplash.com/photo-1559310589-2673bfe16970?w=3840&q=90&fm=jpg"
@@ -45,7 +49,7 @@ case $v in
   xubuntu) get greybird-gtk-theme; get elementary-xfce-icon-theme; get fonts-noto-core; gtk Greybird; icons elementary-xfce elementary-xfce-dark
            fonts '/NotoSans-(Regular|Bold|Italic|Medium)\.ttf$' ;;
   yaru)    get yaru-theme-gtk; get yaru-theme-icon; get fonts-ubuntu; gtk Yaru; icons Yaru; fonts '/Ubuntu[^/]*$' ;;
-  whitesur) vl WhiteSur-gtk-theme -c light -c dark; vl WhiteSur-icon-theme; get fonts-inter; gtkre 'WhiteSur-(Light|Dark)'; icons WhiteSur; fonts '/Inter[^/]*\.(ttf|otf)$' ;;
+  whitesur) wsrel; vl WhiteSur-icon-theme; get fonts-inter; gtkre 'WhiteSur-(Light|Dark)'; icons WhiteSur; fonts '/Inter[^/]*\.(ttf|otf)$' ;;
   orchis)  vl Orchis-theme -c light -c dark; vl Tela-icon-theme; get fonts-roboto-unhinted; gtkre 'Orchis(-Light|-Dark)?'; icons Tela-dark; fonts '/Roboto-(Regular|Medium|Bold|Italic)\.ttf$' ;;
   fluent)  vl Fluent-gtk-theme -c light -c dark; vl Fluent-icon-theme; get fonts-noto-core; gtkre 'Fluent(-Light|-Dark)?'; icons Fluent; fonts '/NotoSans-(Regular|Bold|Italic|Medium|SemiBold)\.ttf$' ;;
   *) echo "variant: mint, xubuntu, yaru, whitesur, orchis or fluent" >&2; exit 2 ;;
