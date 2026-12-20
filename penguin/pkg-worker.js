@@ -6,7 +6,7 @@ import { pkgFs } from './pkg-fs.js';
 import { toBlock } from './host/dist/to-block.js';
 import { fewerLocals } from './fewer-locals.js';
 import { toPassive } from './to-passive.mjs';
-import { lazyFiles, linkScript } from './pkg-lazy.js';
+import { lazyFiles, mountScript } from './pkg-lazy.js';
 
 const te = new TextEncoder(), td = new TextDecoder();
 let CFG = null, BASE = self.location.href, filesP = null, filesAt = 0, convKey = null;
@@ -93,7 +93,7 @@ async function place(url, b, prefix, r) {
   const dest = root(r, prefix);
   if (lazy) { const h = [...new Uint8Array(await crypto.subtle.digest('SHA-1', te.encode(await key() + ' ' + new URL(url, BASE).href)))].map((x) => x.toString(16).padStart(2, '0')).join('');
     const a = await lazy.add(r ? r.replace(/[^\w.-]/g, '_') : '-', prefix || '/', b, h).catch((e) => { log(`[pkg] ${url}: not as files (${e.message || e})\n`); return null; });
-    if (a) { try { await helperDo('s', te.encode(linkScript(dest, a.target))); return; } catch (_) { a.undo(); } } }
+    if (a) { try { await helperDo('s', te.encode(mountScript(r ? root(r, '/') : '', root('', prefix), a.target))); return; } catch (_) { a.undo(); } } }
   return helperDo('x', b, dest);
 }
 // files as one tar: path -> bytes; mode for all
