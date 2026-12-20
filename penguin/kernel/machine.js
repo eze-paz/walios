@@ -93,8 +93,9 @@ export async function startMachine(o = {}) {
   }
   const send = (type, id, payload, aux) => { if (!dead) toGuest.enqueue(encodeFrame(type, id, payload, aux)); };
 
+  // workqueue.default_affinity_scope=system: one pool of unbound kernel workers for all CPUs instead of one per CPU (5 tasks, so 5 workers, fewer)
   const con0 = []; let con0n = 0;
-  const machine = await bootMachine({ pool, cpus, args: ['rdinit=/init', 'quiet', ...extra.args, ...(o.args || [])], initcpio,
+  const machine = await bootMachine({ pool, cpus, args: ['rdinit=/init', 'quiet', 'workqueue.default_affinity_scope=system', ...extra.args, ...(o.args || [])], initcpio,
     plugins: [consoleDevice(null, new WritableStream({ write(b) { const s = td.decode(b); con0.push(s); con0n += s.length; while (con0n > 65536) con0n -= con0.shift().length; log('[hvc0] ' + s); } })),
       consoleDevice(input, output), entropyDevice(), ...extra.devices] });
   let dead = null;
