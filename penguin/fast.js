@@ -2,9 +2,9 @@
 // it (new kernel instance, cleaned memory, program instance ready) and takes the next program. A worker that starts
 // a program hands it straight to an idle worker over a port of its own; the page is only asked for new workers.
 // Compiled programs are kept, found again by comparing the whole file, and given to every worker.
-const PAGE = 65536, IDLE = 0, NEXT = 1, HELD = 2, HOLD = 3, STARTS = 4, MAXID = 60000, ST = 16, GONE = 0, READY = 1, BUSY = 2, FULL = 3;   // FULL: idle, with an empty memory and a program instance ready
+const PAGE = 65536, IDLE = 0, NEXT = 1, HELD = 2, HOLD = 3, STARTS = 4, KSTARTS = 5, MAXID = 60000, ST = 16, GONE = 0, READY = 1, BUSY = 2, FULL = 3;   // FULL: idle, with an empty memory and a program instance ready
 export const KEEP = 12, SPARE_PAGES = 512;          // idle workers kept; a program that grew past 32 MB takes its worker with it
-// Rest: after REST_MS without a process start, idle workers beyond REST_KEEP end (each costs a few MB: a JavaScript VM and a kernel instance,
+// Rest: after REST_MS without a program start (kernel threads that come and go do not count), idle workers beyond REST_KEEP end (each costs a few MB: a JavaScript VM and a kernel instance,
 // and a FULL one a spare block). The next start makes new ones as needed. globalThis.PENGUIN_REST_MS (default 20000, 0: never) and PENGUIN_REST_KEEP
 // (default 2), read when the machine boots, change it.
 const SLOTS = 64, CHUNK = 262144, IMAGES = SLOTS * CHUNK, IMAGES_MAX = 2048 * PAGE, MAXIMG = 256;
@@ -28,16 +28,17 @@ export function createFleet(spawn, base, want) {
   // the machine rests: idle workers beyond REST_KEEP end, READY ones before FULL ones (those have a program memory ready)
   const rest = () => { let idle = Atomics.load(t, IDLE);
     for (const want of [READY, FULL]) for (const [id, w] of all) { if (idle <= REST_KEEP) return; if (Atomics.compareExchange(t, ST + id, want, BUSY) === want) { Atomics.sub(t, IDLE, 1); idle--; globalThis.__penguinRested = (globalThis.__penguinRested || 0) + 1; w.post({ type: 'rest' }); } } };
+  globalThis.__penguinStarts = () => [Atomics.load(t, STARTS), Atomics.load(t, KSTARTS)];   // programs and kernel threads started, for memory reports
   const wake = () => { if (resting) { resting = false; refill(); } };
   const tick = REST_MS > 0 && setInterval(() => { if (closed) { clearInterval(tick); return; } const s = Atomics.load(t, STARTS);
     if (s !== seen) { seen = s; quiet = Date.now(); wake(); } else if (Date.now() - quiet >= REST_MS) { resting = true; rest(); } }, Math.max(250, Math.min(5000, REST_MS >> 2))); tick?.unref?.();
   function on(id, m) { switch (m.type) {
-    case 'fast_link': { let w = all.get(m.to); if (m.add) { w = add(m.to, false); quiet = Date.now(); wake(); refill(); } w?.post({ type: 'link', port: m.port }, [m.port]); return true; }
+    case 'fast_link': { let w = all.get(m.to); if (m.add) { w = add(m.to, false); refill(); } w?.post({ type: 'link', port: m.port }, [m.port]); return true; }
     case 'fast_ready': pending--; return true;
     case 'fast_refill': refill(); return true;
     case 'fast_module': modules.push([m.i, m.module]); for (const [k, w] of all) if (k !== id) w.post({ type: 'module', i: m.i, module: m.module }); return true;
     case 'fast_gone': all.delete(id); refill(); return true; } return false; }
-  return { open: refill, start(init) { Atomics.add(t, STARTS, 1); for (const [id, w] of all) if (Atomics.compareExchange(t, ST + id, READY, BUSY) === READY || Atomics.compareExchange(t, ST + id, FULL, BUSY) === FULL) { Atomics.sub(t, IDLE, 1); w.post(init); refill(); return; } add(Atomics.add(t, NEXT, 1), false).post(init); refill(); },
+  return { open: refill, start(init) { Atomics.add(t, init.user ? STARTS : KSTARTS, 1); for (const [id, w] of all) if (Atomics.compareExchange(t, ST + id, READY, BUSY) === READY || Atomics.compareExchange(t, ST + id, FULL, BUSY) === FULL) { Atomics.sub(t, IDLE, 1); w.post(init); refill(); return; } add(Atomics.add(t, NEXT, 1), false).post(init); refill(); },
     close: () => { closed = true; } };
 }
 
@@ -45,7 +46,7 @@ export function createFleet(spawn, base, want) {
 export class Crew {
   constructor(m, post, listen) { this.id = m.id; this.post = post; this.listen = listen; this.t = new Int32Array(m.shared.table); this.links = new Map(); }
   // A program goes to a worker that has a memory ready, a kernel thread to one that has not; any idle worker will do.
-  send(init) { Atomics.add(this.t, STARTS, 1); const t = this.t, first = init.user ? FULL : READY, claim = (id, s) => Atomics.compareExchange(t, ST + id, s, BUSY) === s;
+  send(init) { Atomics.add(this.t, init.user ? STARTS : KSTARTS, 1); const t = this.t, first = init.user ? FULL : READY, claim = (id, s) => Atomics.compareExchange(t, ST + id, s, BUSY) === s;
     for (const want of [first, READY + FULL - first]) {
       for (const [id, p] of this.links) { const s = Atomics.load(t, ST + id); if (s === GONE) { this.links.delete(id); p.close(); } else if (s === want && claim(id, s)) { this.took(); p.postMessage(init); return; } }
       const n = Math.min(Atomics.load(t, NEXT), MAXID); for (let i = n - 1; i >= 0 && Atomics.load(t, IDLE) > 0; i--) if (Atomics.load(t, ST + i) === want && claim(i, want)) { this.took(); this.join(i, false, init); return; } }
