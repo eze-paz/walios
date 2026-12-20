@@ -1,8 +1,8 @@
 // A fixed RAM size for Linux: bootMachine({ kernelMB }) (or globalThis.PENGUIN_KERNEL_MB, for test pages) gives Linux that much RAM instead of
 // 4 GB, as a real machine has fixed RAM. Linux then sees MemTotal of that size and reclaims its page cache when it is full, so the tab's kernel
 // memory (which a browser never gives back) stops there. This kernel ignores `mem=` on its command line, so the size is the memory node of
-// the device tree. The wasm memory keeps its 4 GB maximum: Linux never touches pages beyond its RAM, so it does not grow past it, and WebKit
-// costs about 170 MB more at idle for a memory whose maximum is smaller (measured, pg-mem-caps). Unset or 0: 4 GB as before. patch-host.mjs runs this.
+// the device tree. The wasm memory keeps its 4 GB maximum, as before: Linux never touches pages beyond its RAM, so it does not grow past it.
+// Unset or 0: 4 GB as before. patch-host.mjs runs this.
 import fs from 'node:fs';
 let s = fs.readFileSync('host/dist/index.js', 'utf8');
 const r = 'reg: [0, maximum_pages * PAGE_SIZE],';
