@@ -108,7 +108,12 @@ const sq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
 const root = (r, prefix) => ((r || '') + '/' + (prefix || '/')).replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
 const mounted = new Map();   // root+prefix+url -> promise: a tar is unpacked once
 function loadTar(url, prefix, r) { const k = root(r, prefix) + '\0' + url; let p = mounted.get(k);
-  if (!p) { const t = performance.now(); p = plainTar(url).then((b) => helperDo('x', b, root(r, prefix))).then(() => { stats.tars++; stats.tarMs += performance.now() - t; }); mounted.set(k, p); p.catch(() => mounted.delete(k)); }
+  if (!p) { const t = performance.now(); p = plainTar(url).then((b) => helperDo('x', b, root(r, prefix))).then(() => { stats.tars++; stats.tarMs += performance.now() - t; })
+    // unpacked into the base: a conversation's overlay that already looked up a folder of it (walios's python sysconfig blob makes /py/Lib
+    // in the conversation before python's stdlib comes) keeps its cached view and never sees the new lower files; forgetting the unused
+    // dentries makes the next lookup merge them in
+    .then(() => r && r !== '/' ? null : helperDo('s', te.encode('echo 2 > /proc/sys/vm/drop_caches 2>/dev/null; exit 0\n')));
+    mounted.set(k, p); p.catch(() => mounted.delete(k)); }
   return p; }
 // files as one tar: path -> bytes; mode for all
 function filesTar(files, mode) { const parts = [];
@@ -178,7 +183,10 @@ const DEBUG = /[?&]debug/.test(self.location.search);
 addEventListener('message', async (e) => { const m = e.data; if (!m?.pkg) return; let r = null; if (DEBUG) log('[pkg] message ' + m.pkg + '\n');
   try {
     if (m.pkg === 'cfg') { if (m.base) BASE = m.base; if (m.sidRoot !== undefined) SIDROOT = m.sidRoot; if (m.packages?.index) CFG = { index: new URL(m.packages.index, BASE).href, mirrors: m.packages.mirrors || ['dropbox', 'cloudflare'] };
-      const fresh = Object.keys(m.manifest || {}).filter((n) => manifest[n] !== m.manifest[n]); Object.assign(manifest, m.manifest || {}); Object.assign(lazyTars, m.lazyTars || {}); await stubs(fresh, false); }
+      const fresh = Object.keys(m.manifest || {}).filter((n) => manifest[n] !== m.manifest[n]); Object.assign(manifest, m.manifest || {}); Object.assign(lazyTars, m.lazyTars || {});
+      // as in walios (resolveExec looks in the manifest first): a manifest program outranks busybox's applet of the same name
+      // (e2fsprogs's chattr), except the names that are busybox itself (sh, hush)
+      const bb = manifest.busybox; await stubs(fresh.filter((n) => manifest[n] === bb), false); await stubs(fresh.filter((n) => manifest[n] !== bb), true); }
     if (m.pkg === 'add') { manifest[m.name] = m.url; added.set(m.name, { name: m.name, url: m.url, tars: m.tars, lazyTars: m.lazyTars });
       if (Array.isArray(m.tars) && m.tars.length) lazyTars[m.url] = m.tars; if (m.lazyTars) Object.assign(lazyTars, m.lazyTars); const p = stubs([m.name], true, m.root); adds = adds.then(() => p).catch(() => {}); await p; }
     if (m.pkg === 'mount') await loadTar(m.url, m.prefix, m.root);

@@ -52,6 +52,19 @@ await import('./patch-blocks.mjs');
 await import('./patch-fast.mjs');
 await import('./patch-trace.mjs');
 
+{ // node's worker_threads (wali-adapter.js serveNode): the start message of a new Linux thread carries what the creating thread set in
+  // globalThis.__penguinNodeNext (node's memory, the node thread's control block); the new worker finds it in __penguinNodeThread.
+  let w = fs.readFileSync('host/dist/worker.js', 'utf8');
+  const put = (a, b) => { if (w.split(a).length !== 2) throw new Error('anchor (worker.js, node threads): ' + a); w = w.replace(a, () => b); };
+  put('crew.send({ type: "init", fleet: true, fn, arg, user, copy: kind === UserMemory.Copy, vfork, spawn_wait });',
+    'crew.send({ type: "init", fleet: true, fn, arg, user, copy: kind === UserMemory.Copy, vfork, spawn_wait, pnode: globalThis.__penguinNodeNext || undefined });');
+  put('                    copy: user_memory === UserMemory.Copy,\n                    spawn_wait,\n                    exec,\n',
+    '                    copy: user_memory === UserMemory.Copy,\n                    spawn_wait,\n                    exec,\n                    pnode: globalThis.__penguinNodeNext || undefined,\n');
+  put('function start(init) {\n', 'function start(init) {\n    globalThis.__penguinNodeThread = init.pnode || null;\n');
+  put('function start_fast(init) {\n', 'function start_fast(init) {\n    globalThis.__penguinNodeThread = init.pnode || null;\n');
+  fs.writeFileSync('host/dist/worker.js', w);
+}
+
 // Process start speed: the worker's code as one file loaded from a blob (no fetches per worker),
 // and POOL workers started ahead of time. Chromium and Firefox; Node keeps the original path.
 import { buildSync } from './tools/node_modules/esbuild/lib/main.js';

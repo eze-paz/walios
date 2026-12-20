@@ -1,0 +1,8 @@
+{
+  "note": "check: pengd.wasm built in the job from pengd.c (no binary in the repo); a few packages and 2 node shards on Penguin",
+  "engines": ["penguin"],
+  "shards": 1,
+  "only": "bash,coreutils,grep,sed,python3,perl",
+  "pjd": [],
+  "node": 2
+}

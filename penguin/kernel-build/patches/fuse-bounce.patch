@@ -1,0 +1,57 @@
+diff -ru a/fs/fuse/dev.c b/fs/fuse/dev.c
+--- a/fs/fuse/dev.c	2026-12-20 02:58:47.786525000 +0100
++++ b/fs/fuse/dev.c	2026-12-20 02:58:47.990358700 +0100
+@@ -869,7 +869,13 @@
+ 			buf->len = PAGE_SIZE - cs->len;
+ 		cs->currbuf = NULL;
+ 	} else if (cs->pg) {
+-		if (cs->write) {
++		if (cs->bounce) {
++			/* what was copied into the bounce page goes to the user buffer */
++			if (cs->write && cs->offset &&
++			    copy_page_to_iter(cs->pg, 0, cs->offset, cs->iter) != cs->offset)
++				pr_warn_once("fuse: copy to the user buffer failed\n");
++			cs->bounce = false;
++		} else if (cs->write) {
+ 			flush_dcache_page(cs->pg);
+ 			set_page_dirty_lock(cs->pg);
+ 		}
+@@ -929,6 +935,27 @@
+ 	} else {
+ 		size_t off;
+ 		err = iov_iter_get_pages2(cs->iter, &page, PAGE_SIZE, 1, &off);
++		if (err == -EFAULT && user_backed_iter(cs->iter)) {
++			/*
++			 * Penguin (no MMU, programs' memory outside any VMA): the
++			 * user buffer's pages cannot be pinned. A kernel page
++			 * stands in: filled from the buffer now when reading it,
++			 * copied to it in fuse_copy_finish() when writing it.
++			 */
++			size_t n = min_t(size_t, PAGE_SIZE, iov_iter_count(cs->iter));
++
++			page = alloc_page(GFP_KERNEL);
++			if (!page)
++				return -ENOMEM;
++			if (!cs->write &&
++			    copy_page_from_iter(page, 0, n, cs->iter) != n) {
++				put_page(page);
++				return -EFAULT;
++			}
++			cs->bounce = true;
++			off = 0;
++			err = n;
++		}
+ 		if (err < 0)
+ 			return err;
+ 		BUG_ON(!err);
+diff -ru a/fs/fuse/fuse_dev_i.h b/fs/fuse/fuse_dev_i.h
+--- a/fs/fuse/fuse_dev_i.h	2026-12-20 02:58:47.789418900 +0100
++++ b/fs/fuse/fuse_dev_i.h	2026-12-20 02:58:47.989453900 +0100
+@@ -34,6 +34,7 @@
+ 	bool write:1;
+ 	bool move_folios:1;
+ 	bool is_uring:1;
++	bool bounce:1;	/* Penguin: cs->pg is a kernel page standing in for the user buffer */
+ 	struct {
+ 		unsigned int copied_sz; /* copied size into the user buffer */
+ 	} ring;
