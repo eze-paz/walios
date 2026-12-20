@@ -45,6 +45,7 @@ fs.writeFileSync('host/dist/worker.js', s); console.log('host/ ready');
 await import('./patch-blocks.mjs');
 await import('./patch-fast.mjs');
 await import('./patch-trace.mjs');
+await import('./patch-caps.mjs');   // bootMachine({ kernelMB }): a ceiling for Linux's memory (patch-caps.mjs)
 
 // Process start speed: the worker's code as one file loaded from a blob (no fetches per worker),
 // and POOL workers started ahead of time. Chromium and Firefox; Node keeps the original path.
