@@ -5,7 +5,7 @@ import { serveDevice, serveDeviceError } from './host/dist/virtio/remote.js';
 import { pkgFs } from './pkg-fs.js';
 import { toBlock } from './host/dist/to-block.js';
 import { fewerLocals } from './fewer-locals.js';
-import { toPassive } from './to-passive.mjs';
+import { toPassive } from './to-passive.js';
 import { lazyFiles, mountScript } from './pkg-lazy.js';
 
 const te = new TextEncoder(), td = new TextDecoder();
