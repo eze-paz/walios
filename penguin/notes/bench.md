@@ -159,3 +159,53 @@ Into `/tmp` (`DIR=/tmp`, 2 runs per browser, to get a number for WebKit walios),
   for git, a bare repository at `bin/bench/repo.git` with a file in each empty folder (the copy to the Mac drops empty folders).
   `kernel/dist/pengd.wasm` must exist (`PENGD=1` builds it with clang.wasm; here it was copied from another worktree, same `pengd.c`).
 - Not run: the full check (`t-fork.sh`, `mods.py`, `stop.sh`, `t-start.sh`); nothing outside these new files was changed.
+
+## 4. Fixes (pg-fix, 2026-12-20)
+
+All times on the Mac mini, ms, cold / warm unless said. "Before" is the old code in the same harness, or the table above.
+
+- **File modes** (bf5f3ba): a file made 0644 with a `.sh` name read 0755 on /root, because the bridge guesses 0755 for `*.sh`
+  and kept no mode when the mode asked for was 0644. It now keeps the mode whenever it differs from the guess. git status after
+  a clone: 5 scripts changed before, 0 after. New `t-modes.sh`: 11 ok in Chromium, Firefox and WebKit.
+  Found on the way, not fixed (a walios file): walios's `opfs-worker.js` `moveModes` keeps the destination's old mode record when
+  the moved file has none.
+- **Unpacking 633 files into /root** (b9727f6, `t-unpack.sh`): 3,641 folder reads (5,872 ms of 7,926) came from the bridge
+  dropping its folder listings on every chmod, chown, utime, mkdir and rm. They now stay current.
+
+  | | before | after | walios |
+  |---|---|---|---|
+  | Chromium unpack | 7,851 / 7,810 | 1,725 / 1,769 | 1,144 / 1,107 |
+  | Chromium rm -rf | 945 / 835 | 674 / 660 | 454 / 456 |
+  | Firefox unpack | 16,243 (table) | 4,556 / 3,472 | 2,443 (table) |
+  | WebKit unpack | 38,233 (table) | 12,993 / 4,567 | 3,191 (table) |
+
+- **First run of a program** (d186bd3, `t-firstrun.sh`, Chromium, fresh profile): a package tar's programs are converted when
+  first run, not all of them when the tar is unpacked.
+
+  | | before | after | walios |
+  |---|---|---|---|
+  | git --version | 5,620 | 828 | 114 |
+  | python3 -c pass | 977 | 852 | 141 |
+  | rg --version | 308 | 215 | 22 |
+  | jq | 83 | 72 | 21 |
+
+  What is left is converting each program for the shared memory (git: 632 ms); it is cached, so a second tab does not pay it.
+  Programs converted ahead of time on Dropbox would remove it (needs a build on GitHub Actions; not done).
+- **Tab's first command** (941b007): `PenguinTab.patch()` boots Linux at once. First command after the page sat 4 s (`IDLE=4000`):
+  134 ms (was 595; walios 70). `patch({ boot: false })` keeps the old way.
+- **node** (fb00170, `t-node.sh`, 7 checks): did not run before; now the same output as walios in all three browsers.
+
+  | warm | Chromium | Firefox | WebKit | walios Chromium |
+  |---|---|---|---|---|
+  | node -e | 45 | 43 | 34 | 32 |
+  | node fs | 48 | 47 | 38 | 37 |
+  | node script | 50 | 46 | 41 | 38 |
+  | stdin pipe | 155 | 149 | 155 | 142 |
+  | process.exit(3) | 26 | 21 | 29 | 17 |
+  | execSync | 51 | 46 | 39 | 40 |
+
+  Not done: worker_threads (ENOSYS), node's own signal handlers (the default action applies).
+  walios in WebKit timed out on node-fs (30 s, "OPFS lazily mounted at /root").
+
+Full check after these fixes (`sh full.sh`, BLOCKS=4095): t-fork 18 ok, mods 15 ok, stop 13 ok, t-start 16 ok, 0 FAIL, in each of
+Chromium, Firefox and WebKit.
