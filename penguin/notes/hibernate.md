@@ -134,5 +134,7 @@ Mac with `hib/build.sh` (the Mac has it in `~/penguin/hib/vmlinux-hib1.wasm`); w
 
 ## Open
 - Programs (above). The next simple step, if wanted: pengd and the helper's sh only, the two tasks every tab has.
+  Leave Xvfb out: under any Asyncify (fork-only too) it dies at start, its keymap piped to xkbcomp arriving as a syntax error
+  (pg-asyncify-xfce, notes/asyncify-xfce.md, 303b4f5). Every program is linked statically (no shared libraries to instrument apart).
 - In the timed idle tab 14 kernel threads were asleep at the mark; which of the others woke within 5 s, or were awake for work, was not examined.
 - Firefox and WebKit: the workers go but the memory does not show it; whether an ended worker's memory comes back later was not measured.
