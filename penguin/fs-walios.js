@@ -197,7 +197,7 @@ export function waliosPlug(o = {}) {
         const exec = async (script) => { await s.ensure?.(); let r = await inside(s, script, true, true);
           if (r.out instanceof Uint8Array) { if (r.code) throw new Error((td.decode(r.err) || 'tar failed').trim()); return r.out; }
           r = await inside(s, `(${script}) | base64`, true); if (r.code) throw new Error((r.err || 'tar failed').trim()); return b64(r.out); };
-        tab.vmSnapshot(s.sid, m, { exec, pkgs: s.plug['add-pkg'] ? [s.plug['add-pkg']] : [] }); return true; },
+        tab.vmSnapshot(s.sid, m, { exec, pkgs: s.plug.added ? [...s.plug.added.values()] : s.plug['add-pkg'] ? [s.plug['add-pkg']] : [] }); return true; },   // every add-pkg of the conversation (pg-core's packages plug keeps them in plug.added)
     },
     async end(session) { sessions.delete(session.sid); await tab.end(session.sid); },
     tab: () => tab,
