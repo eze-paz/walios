@@ -1,11 +1,13 @@
 // Companion tars (Python's library, site-packages bundles) as read-only files of the packages device, instead of unpacked into the kernel's RAM.
 // Unpacked, each file takes whole 64 KB pages of the base (ramfs) that never go: Python's three bundles, 36 MB of files, took 152 MB, and the
 // kernel's memory doubled to hold them. Here the tar's bytes stay in the origin's private file system (OPFS; in memory if that fails), the device
-// serves them under /.walios/lib/<view>/<path>, and the mount point becomes a link there (one per tar's prefix): Linux keeps in its page cache only
-// what is read, and can drop it. pkg-worker.js places a tar so when its prefix does not exist yet, or is an empty directory, or is such a link
-// already (tars with the same prefix merge: /site-packages gets extras, then numpy); otherwise it unpacks as before.
-// Views: '-' is the base (what every conversation sees through its overlay); a conversation's own tar (an `apk add`, an import miss) goes to a
-// view of its own, which also shows the base's, and the conversation's link moves to it. Files of a view cannot be changed (EROFS).
+// serves them under /.walios/lib/<view>/<path>, and the tar's prefix becomes an overlay of those files with a writable folder of /run above
+// (mountScript: pip install, editing a file, deleting one work as on any folder): Linux keeps in its page cache only what is read, and can
+// drop it, and only what is written takes memory. pkg-worker.js places a tar so when its prefix does not exist yet, or is an empty directory,
+// or is such an overlay already (tars with the same prefix merge: /site-packages gets extras, then numpy); otherwise it unpacks as before.
+// Views: '-' is the base; a conversation's own tar (an `apk add`, an import miss) goes to a view of its own, which also shows the base's.
+// Every conversation has its own overlay of each prefix (what it writes stays its own, as with the rest of its files), with the base's
+// written files below its own; guest/session.sh mounts them when a conversation starts (`mnt.sh root`). Files of a view are read-only (EROFS).
 const td = new TextDecoder();
 export const DIR = 0o040000, REG = 0o100000, LNK = 0o120000;
 const norm = (p) => p.split('/').filter((x) => x && x !== '.').join('/');
@@ -89,10 +91,37 @@ export function lazyFiles({ log = () => {} } = {}) {
   };
 }
 
-// the helper's script that puts the link at dest (a path in the base namespace); exit 3: dest is a real folder or file, unpack there instead
-export const linkScript = (dest, target) => { const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
-  return `d=${q(dest)}; t=${q(target)}
-if [ -L "$d" ]; then case "$(readlink "$d")" in /.walios/lib/*) ln -sfn "$t" "$d"; exit $?;; esac; exit 3; fi
-if [ -d "$d" ]; then rmdir "$d" 2>/dev/null || exit 3; elif [ -e "$d" ]; then exit 3; fi
-mkdir -p "$(dirname "$d")" && ln -s "$t" "$d"
-`; };
+// the guest's side, /run/pg/lz/mnt.sh (written by every placing script; session.sh runs it when a conversation starts):
+//   mnt.sh add ROOT PREFIX TARGET  a tar's files at TARGET (/.walios/lib/...) become ROOT's PREFIX. ROOT '' is the base, else a conversation's
+//                                  root as the base namespace sees it. For the base, also every live conversation's. Exit 3: a real folder there
+//   mnt.sh root ROOT               a conversation starts: its overlays of the base's prefixes and of its own
+// State: ROOT.lz/list (base: /run/pg/lz/base/list) "PREFIX TARGET" lines, ROOT.lz/<prefix>/u and w the overlay's upper and work folders.
+// A prefix is mounted again each time a tar is added to it: an overlay keeps what it looked up, and the folder's time changes (Python's caches).
+export const MNT = String.raw`L=/run/pg/lz
+k() { printf %s "$1" | tr -c 'A-Za-z0-9._-' _; }
+st() { if [ -n "$1" ]; then echo "$1.lz"; else echo $L/base; fi; }
+get() { [ -f "$1" ] && awk -v p="$2" '$1==p { t=$2 } END { if (t) print t }' "$1"; }
+put() { touch "$1"; awk -v p="$2" '$1!=p' "$1" > "$1.n"; echo "$2 $3" >> "$1.n"; mv "$1.n" "$1"; }
+on() { awk -v d="$1" -v f="$2" '$2==d && (f=="" || $1==f) { y=1 } END { exit !y }' /proc/mounts; }
+free() { if on "$1" pglz; then while on "$1" pglz; do umount -l "$1" || return 1; done; return 0; fi
+  if [ -L "$1" ]; then case "$(readlink "$1")" in /.walios/lib/*) rm -f "$1";; *) return 3;; esac
+  elif [ -d "$1" ]; then [ -z "$(ls -A "$1")" ] || return 3; return 0
+  elif [ -e "$1" ]; then return 3; fi
+  mkdir -p "$1"; }
+one() { R=$1; P=$2; S=$(st "$R"); b=$(get $L/base/list "$P"); t=$(get $S/list "$P"); [ -n "$t" ] || t=$b; [ -n "$t" ] || return 0
+  lo=$t; [ -n "$R" ] && [ -n "$b" ] && lo=$L/base/$(k "$P")/u:$t
+  free "$R$P" || return $?
+  u=$S/$(k "$P"); mkdir -p $u/u $u/w && touch $u/u && mount -t overlay pglz -o "lowerdir=$lo,upperdir=$u/u,workdir=$u/w" "$R$P"; }
+mkdir -p $L && { on $L || mount -t tmpfs pglz $L; }   # tmpfs: an overlay's upper folder needs one (the base may be ramfs)
+case $1 in
+add) R=$2; P=$3; [ "$P" = / ] && exit 3; S=$(st "$R"); mkdir -p $S
+  on "$R$P" pglz || { free "$R$P" || exit $?; }
+  put $S/list "$P" "$4"; one "$R" "$P" || exit $?
+  [ -n "$R" ] || for c in $(cat $L/roots 2>/dev/null); do on "$c" && { one "$c" "$P" || :; }; done; exit 0 ;;
+root) R=$2; grep -qxF "$R" $L/roots 2>/dev/null || echo "$R" >> $L/roots
+  for P in $( { cut -d' ' -f1 $L/base/list; cut -d' ' -f1 $(st "$R")/list; } 2>/dev/null | sort -u); do on "$R$P" pglz || one "$R" "$P"; done ;;
+esac
+`;
+// the helper's script for one tar: mnt.sh in place, then `mnt.sh add` (root: '' or a conversation's root; prefix: '/py')
+export const mountScript = (root, prefix, target) => { const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+  return `mkdir -p /run/pg/lz && cat > /run/pg/lz/mnt.sh <<'PGLZ_EOF'\n${MNT}PGLZ_EOF\nexec sh /run/pg/lz/mnt.sh add ${q(root)} ${q(prefix)} ${q(target)}\n`; };
