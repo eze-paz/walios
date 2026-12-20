@@ -58,17 +58,16 @@ export async function fetchArt(url, packages) {
   throw last || new Error(name + ': on no mirror');
 }
 
-// Default ceilings (notes/memory.md, pg-mem-caps), measured: Python with 300 MB peaks at 436 MB of pool, XFCE at about 250; a git clone of a
-// 150 MB repository runs in 256 MB of kernel (Linux reclaims its cache); XFCE needs about 1 GB of kernel, since its unpacked packages are RAM
-// Linux cannot reclaim (it ran with 1,536, not with 1,280, packages in the initramfs). Before: 4 GB each.
-export const DEFAULT_POOL_MB = 1024, DEFAULT_KERNEL_MB = 1536;
+// Linux's RAM (notes/memory.md, pg-mem-caps): fixed, as on a real machine, instead of 4 GB. Browsers never give a wasm memory's pages back, so
+// without it one heavy moment (a big file read or written) would fill Linux's cache and be paid for until the tab closes; with it Linux reclaims
+// its cache. Generous: XFCE's unpacked packages alone are about 1 GB that Linux cannot reclaim (it ran with 1,536 MB, not with 1,280).
+// The programs' memory (the pool) has no such ceiling: a number tuned to some workloads would give a user ENOMEM where walios succeeds.
+export const DEFAULT_KERNEL_MB = 2048;
 export async function startMachine(o = {}) {
   const plugs = [...(o.plugs || []), stubs], log = o.log || (() => {});
-  // Ceilings (notes/memory.md, pg-mem-caps): browsers never give a wasm memory's pages back, so one heavy moment would be paid for until the tab
-  // closes. poolMB: the programs' shared memory (beyond it programs take turns, moved out by the swap worker; one larger than it gets ENOMEM).
-  // kernelMB: Linux's RAM (beyond it Linux reclaims its cache, then answers ENOMEM). 0: no ceiling (4 GB each). o.blocks: the old name of poolMB.
-  const POOL_MB = o.poolMB ?? o.blocks ?? DEFAULT_POOL_MB, KERNEL_MB = o.kernelMB ?? DEFAULT_KERNEL_MB;
-  const T0 = performance.now(), BLOCKS = Math.min(4095, POOL_MB || 4095), cpus = o.cpus || 1;   // each virtual CPU brings 6 kernel threads, each a worker of 5 to 8 MB, and about 20 MB of kernel memory (notes/memory.md); more with { cpus }
+  // kernelMB: Linux's RAM in MB (DEFAULT_KERNEL_MB); 0: 4 GB as before
+  const KERNEL_MB = o.kernelMB ?? DEFAULT_KERNEL_MB;
+  const T0 = performance.now(), BLOCKS = o.blocks ?? 4095, cpus = o.cpus || 1;   // each virtual CPU brings 6 kernel threads, each a worker of 5 to 8 MB, and about 20 MB of kernel memory (notes/memory.md); more with { cpus }
   // the shared memory every program lives in, and the worker that moves waiting programs out when it is full
   let pool, sw, P;
   if (o.restMs !== undefined) globalThis.PENGUIN_REST_MS = o.restMs; if (o.restKeep !== undefined) globalThis.PENGUIN_REST_KEEP = o.restKeep;   // idle workers kept when the machine rests (host/dist/fast.js)
@@ -141,7 +140,7 @@ export async function startMachine(o = {}) {
     // the kernel's memory: MB reserved so far (it grows by doubling) and MB of non-zero 4 KB pages; the CPUs
     memoryParts: () => { const w = new Int32Array(machine.memory.buffer); let used = 0;   // non-zero 4 KB pages: a floor for what the kernel touched
       for (let p = 0; p < w.length; p += 1024) for (let i = p, e = p + 1024; i < e; i += 4) if (w[i] | w[i + 1] | w[i + 2] | w[i + 3]) { used++; break; }
-      return { kernelCapMB: KERNEL_MB, poolCapMB: BLOCKS, kernelMB: Math.round(machine.memory.buffer.byteLength / 1048576), kernelNonzeroMB: Math.round(used / 256), cpus }; },
+      return { kernelCapMB: KERNEL_MB, kernelMB: Math.round(machine.memory.buffer.byteLength / 1048576), kernelNonzeroMB: Math.round(used / 256), cpus }; },
     // pages of the shared memory in use (4 KB each)
     memory: () => { if (!pool) return null; const c = new Int32Array(pool.ctl); return Object.fromEntries(Object.entries(P.STATS).map(([k, i]) => [k, c[i]])); },
     session(sid, post) { sid = String(sid); if (!/^[\w.-]{1,64}$/.test(sid) || M.sessions.has(sid)) sid = 'c' + (M._n = (M._n || 0) + 1) + '-' + sid.replace(/[^\w.-]/g, '').slice(0, 40);
