@@ -5,7 +5,7 @@ import fs from 'node:fs'; import path from 'node:path'; import { createHash } fr
 const SSH = 'C:/Windows/System32/OpenSSH/ssh.exe', TAR = 'C:/Windows/System32/tar.exe', OPT = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-o', 'ServerAliveInterval=15', 'macmini'], NODE = '$HOME/.local/node/bin/node';
 const alive = (p) => { try { process.kill(p, 0); return true; } catch (e) { return e.code === 'EPERM'; } }, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function runRemote() {
-  const root = process.cwd().replace(/\\/g, '/'), name = process.env.MACNAME || (path.basename(root) === 'penguin' ? path.basename(path.dirname(root)) + '-penguin' : path.basename(root)), man = process.env.MACNAME ? '.mac-sync-' + process.env.MACNAME + '.json' : '.mac-sync.json', id = name + '-' + process.pid + '-' + Date.now().toString(36);
+  const root = process.cwd().replace(/\\/g, '/'), name = process.env.MACNAME || (path.basename(root) === 'penguin' ? path.basename(path.dirname(root)) + '-penguin' : path.basename(root)), man = process.env.MACNAME ? '.mac-sync.' + process.env.MACNAME + '.json' : '.mac-sync.json', id = name + '-' + process.pid + '-' + Date.now().toString(36);
   const lock = '.mac-sync.lock'; for (;;) { try { fs.writeFileSync(lock, String(process.pid), { flag: 'wx' }); break; } catch { let p = 0; try { p = +fs.readFileSync(lock, 'utf8'); } catch { /* just released */ } if (p && !alive(p)) fs.rmSync(lock, { force: true }); await sleep(200); } }
   const unlock = () => fs.rmSync(lock, { force: true }); process.on('exit', () => { try { if (+fs.readFileSync(lock, 'utf8') === process.pid) unlock(); } catch { /* not ours */ } });
   let old = {}, first = false; try { old = JSON.parse(fs.readFileSync(man, 'utf8')); } catch { first = true;
