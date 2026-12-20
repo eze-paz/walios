@@ -19,8 +19,9 @@ const checks = {
   write: ['echo hi > /py/Lib/pg_rw.txt && cat /py/Lib/pg_rw.txt', /^hi$/m],
   edit: ['echo "PG_EDIT = 7" >> /py/Lib/colorsys.py && python3 -c "import colorsys; print(colorsys.PG_EDIT, colorsys.rgb_to_hsv(1, 0, 0))"', /^7 \(0\.0, 1\.0, 1\)$/m],
   remove: ['rm /py/Lib/pg_rw.txt && ls /py/Lib/pg_rw.txt 2>&1; ls /py/Lib | grep -c "^json$"', /No such file[\s\S]*^1$/m],
+  // not by default (name them): need xattrs and whiteout renames on the upper folder, which this kernel's tmpfs (ramfs) lacks; the same in every conversation
   'dir-again': ['rm -rf /py/Lib/tomllib && mkdir /py/Lib/tomllib && echo "V = 9" > /py/Lib/tomllib/__init__.py && ls /py/Lib/tomllib | tr "\\n" " "; python3 -c "import tomllib; print(tomllib.V)"', /^__init__\.py \n9$/m],
-  rename: ['echo "R = 4" > /tmp/r.py && mv /tmp/r.py /py/Lib/bisect.py && python3 -c "import bisect; print(bisect.R)"; mv /py/Lib/glob.py /py/Lib/glob2.py && python3 -c "import glob2; print(glob2.glob is not None)"; ls /py/Lib/glob.py 2>&1 | grep -c "No such"', /^4\nTrue\n1$/m],
+  rename: ['echo "R = 4" > /tmp/r.py && mv /tmp/r.py /py/Lib/this.py && python3 -c "import this; print(this.R)"; mv /py/Lib/antigravity.py /py/Lib/antigrav2.py && python3 -c "import sys; sys.modules[\"webbrowser\"] = 0; import antigrav2; print(antigrav2.geohash is not None)"; ls /py/Lib/antigravity.py 2>&1 | grep -c "No such"', /^4\nTrue\n1$/m],
   'site-new': ['echo "X = 3" > /site-packages/pg_mod.py && python3 -c "import pg_mod; print(pg_mod.X)"', /^3$/m],
   'site-edit': ['f=$(python3 -c "import certifi; print(certifi.__file__)"); echo "PGE = 5" >> $f && python3 -c "import certifi; print(certifi.PGE, certifi.where()[-4:])"; echo $f', /^5 \.pem$/m],
   pip: ['python3 /root/mkwhl.py && pip install --no-index --no-deps /tmp/pghello-1.0-py3-none-any.whl 2>&1 | tail -1; python3 -c "import pghello; print(pghello.hi(), pghello.__file__)"', /^pip ok \/py\//m],
@@ -30,7 +31,7 @@ const checks = {
   'py-miss': ['python3 -c "import numpy; print(numpy.__version__, numpy.arange(4).sum())"', /^2\.\d+\.\d+ 6/m],
   df: ['du -sk /run/pg/lz 2>/dev/null | cut -f1; free -m | head -2 | tail -1', /\d/],
 };
-const names = process.argv[2] ? process.argv[2].split(',') : Object.keys(checks);
+const names = process.argv[2] ? process.argv[2].split(',') : Object.keys(checks).filter((n) => !['dir-again', 'rename'].includes(n));
 const script = 'mkdir -p /run/pg/s /run/pg/base; grep -q " /run/pg/s " /proc/mounts || mount -t tmpfs pgs /run/pg/s; grep -q " /run/pg/base " /proc/mounts || mount --bind / /run/pg/base\n' + names.map((n) => `echo "=== ${n}"; ( ${checks[n][0]} ) 2>&1 | head -c 1500; echo "=== end"`).join('\n');
 const env = { ...process.env, HOOK: './t-pkg-hook.mjs', TMO: process.env.TMO || '110', OUT: '60000', PKGFILES: 'bin/t/mkwhl.py=/root/mkwhl.py,kernel/guest/session.sh=/usr/lib/penguin/session.sh' };
 let out = ''; const t0 = Date.now();
