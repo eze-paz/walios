@@ -1,5 +1,5 @@
 {
-  "note": "pg-integrate run 2: with pg-mem-caps, after the lazy-package fix (b32552b), TLS, bridge, locks and WASI fixes; same suites",
+  "note": "pg-integrate run 2: with pg-mem-caps and the applet fix, after the lazy-package fix (b32552b), TLS, bridge, locks and WASI fixes; same suites",
   "engines": ["walios", "penguin"],
   "shards": 12,
   "pjd": ["opfs"],
