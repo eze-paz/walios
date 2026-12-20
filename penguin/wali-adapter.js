@@ -79,11 +79,12 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     if (r < 0) throw new Error('wasm_get_args: ' + r);
     view();
     const envc = u32[(p >> 2) + 1], argc = u32[(p >> 2) + 2], av = u32[(p >> 2) + 3], ev = u32[(p >> 2) + 4];
-    const str = (q) => { let e = q; while (u8[e]) e++; return u8.slice(q, e); };
+    let end = p + 20; const str = (q) => { let e = q; while (u8[e]) e++; end = Math.max(end, e + 1); return u8.slice(q, e); };
     argv = []; for (let i = 0; i < argc; i++) argv.push(str(u32[(av >> 2) + i]));
     const parts = []; let n = 0; for (let i = 0; i < envc; i++) { const s = str(u32[(ev >> 2) + i]); parts.push(s); n += s.length + 1; }
     envBytes = new Uint8Array(n); let o = 0; for (const s of parts) { envBytes.set(s, o); o += s.length + 1; }
-    release(p, ARGS_PAGES * PAGE);
+    // the strings stay where the kernel put them, as on Linux's stack: it reads /proc/<pid>/cmdline and environ from there (mm->arg_start)
+    const keep = up(end - p); if (keep < ARGS_PAGES * PAGE) release(p + keep, ARGS_PAGES * PAGE - keep);
   }
 
   // ---- memory: the kernel has no mmap for wasm programs, so it is done here, per process, in steps of 4 KB.
