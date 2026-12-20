@@ -3,6 +3,7 @@ import './queue.mjs';
 // First, on the PC: node suites/prep-mac.mjs. KERNEL_DIR=bin/t/wkernel runs walios's own kernel instead (a copy of ../kernel there).
 //   farm: --only a,b (default args: farm and runtimes from bin/t, --fetch from the farm release)    pjd: --place ram|opfs|fuse --suites chmod
 import fs from 'node:fs';
+// remote.mjs passes on the settings named in top-level files: process.env.EXTRA_TARS process.env.EXTRA_MANIFEST process.env.CONSOLE (suites/sh.mjs)
 const [what, ...rest] = process.argv.slice(2);
 if (what === 'sh') { process.argv = [process.argv[0], 'sh.mjs', ...rest]; await import('./suites/sh.mjs'); process.exit(0); }
 const K = process.env.KERNEL_DIR || 'bin/t/pkernel';
