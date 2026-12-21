@@ -2,7 +2,7 @@
 // on the Mac through the queue): the desktop starts, Chromium's root loads, then Chromium is started and the time to its first page is measured.
 // page: menu (clicks at AT, then a screenshot), click (a click on Chromium's launcher in the panel; it opens the simple page), simple, heavy (started as the launcher does, with that
 // page), blank (about:blank). Times are from the page's clock: the click (or the command), to the first screen that shows the page:
-// for simple and heavy their band (rgb(222, 0, 111), drawn when the page's script has finished), for about:blank a white page area.
+// for simple and heavy their band (rgb(222, 0, 111), drawn when the page's script has finished), for about:blank a white page area under Chromium's tab strip.
 // BLINKENV='NAME=value ...': Blink settings for this start (e.g. BLINK_WASMJIT_HOT=500). shot.png: the page's screen when the page is shown (PULL=shot.png brings it back). LOG=1 prints Chromium's log at the end.
 import './queue.mjs';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawn, spawnSync } from 'node:child_process'; import { createRequire } from 'node:module';
@@ -23,8 +23,10 @@ const drawn = () => { const c = document.getElementById('c'); if (!c || !c.width
   const col = (y0, y1) => { const s = new Set(); for (let y = y0; y < y1; y += 2) for (let x = 0; x < W; x += 2) { const k = (y * W + x) * 4; s.add((d[k] >> 3) << 10 | (d[k + 1] >> 3) << 5 | d[k + 2] >> 3); } return s.size; };
   return col(0, H) > 300 && (col(0, 28) > 12 || col(H - 28, H) > 12); };
 const shown = (kind) => { const c = document.getElementById('c'), W = c.width, H = c.height, d = c.getContext('2d').getImageData(0, 0, W, H).data; let n = 0;
-  for (let k = 0; k < d.length; k += 16) if (kind === 'blank' ? d[k] === 255 && d[k + 1] === 255 && d[k + 2] === 255 : d[k] === 222 && d[k + 1] === 0 && d[k + 2] === 111) n++;
-  return kind === 'blank' ? n > W * H / 16 : n > 500; };
+  let strip = 0; for (let k = 0; k < d.length; k += 16) { if (kind === 'blank' ? d[k] === 255 && d[k + 1] === 255 && d[k + 2] === 255 : d[k] === 222 && d[k + 1] === 0 && d[k + 2] === 111) n++;
+    if (d[k] === 211 && d[k + 1] === 227 && d[k + 2] === 253) strip++; }
+  // about:blank: a white page area under Chromium's tab strip (its colour, rgb(211, 227, 253)); the window alone is white before Chromium draws
+  return kind === 'blank' ? n > W * H / 16 && strip > 1000 : n > 500; };
 const until = async (fn, arg, ms) => { const end = Date.now() + ms; for (;;) { if (await pg.evaluate(fn, arg).catch(() => false)) return true; if (Date.now() > end) return false; await new Promise((r) => setTimeout(r, 100)); } };
 const now = () => pg.evaluate(() => performance.now());
 let ok = true; const res = [];
