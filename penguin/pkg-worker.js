@@ -150,6 +150,10 @@ function program(name) {
 }
 // pg-mem-opt4: a program's bytes are not kept here for good once Cache Storage has them: Linux keeps what it read in its page cache, and
 // reads again through the device (pkg-fs.js reads by name) only when it dropped it. 30 s after the last use the copy here goes.
+// Once Linux has read a program to its end the copy here goes at once (it was 113 MB on the XFCE desktop while the 30 s ran): forgotten
+// now, so a later read fetches it again, and its memory given back in the next task, after the replies that already hold it were copied.
+function wholeRead(name, b) { let url = manifest[name]; const tp = !url && tarProgs.get(name); if (tp) url = 'tarprog:' + tp.url + '#' + tp.path; if (!url || !b.inCache) return;
+  progs.delete(url); clearTimeout(drops.get(url)); drops.delete(url); setTimeout(() => { try { if (b.buffer.transfer) b.buffer.transfer(0); } catch {} }, 0); }
 const drops = new Map();
 function dropLater(url, p, b) { if (!b || !b.inCache) return; clearTimeout(drops.get(url)); drops.set(url, setTimeout(() => { drops.delete(url); if (progs.get(url) === p) progs.delete(url); }, 30000)); }
 // walios's node is node-stub.wasm, whose process runs node's JavaScript in kernel/node/node-proc-worker.js next to it: the adapter finds that
@@ -210,5 +214,5 @@ addEventListener('message', async (e) => { const m = e.data; if (!m?.pkg) return
   } catch (x) { r = { error: String(x.message || x) }; }
   if (m.id !== undefined) postMessage({ pkg: 'done', id: m.id, r });
 });
-try { serveDevice(self, pkgFs({ program, tar: (n) => tarFiles.get(n), names: () => Object.keys(manifest), hostcall, ctl, lib: lazy, trace: /[?&]trace/.test(self.location.search) ? (s) => log('[fuse] ' + Math.round(performance.now()) + ' ' + s + '\n') : null }).device); }
+try { serveDevice(self, pkgFs({ program, read: wholeRead, tar: (n) => tarFiles.get(n), names: () => Object.keys(manifest), hostcall, ctl, lib: lazy, trace: /[?&]trace/.test(self.location.search) ? (s) => log('[fuse] ' + Math.round(performance.now()) + ' ' + s + '\n') : null }).device); }
 catch (err) { console.error('[pkg]', err); serveDeviceError(self, err); }

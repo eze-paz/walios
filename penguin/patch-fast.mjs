@@ -5,7 +5,7 @@ if (process.env.FAST !== '0') {
   fs.copyFileSync('fast.js', 'host/dist/fast.js');
 
   s = fs.readFileSync('host/dist/worker.js', 'utf8');
-  sub('import { assert } from "./util.js";', 'import { assert } from "./util.js";\nimport { Crew, Images, LOW, SPARE_PAGES, copyInto, empty, wipe } from "./fast.js";\nlet fast = null;   // this worker\'s part in fast starts, see start_fast()');
+  sub('import { assert } from "./util.js";', 'import { assert } from "./util.js";\nimport { Crew, Images, LOW, SPARE_PAGES, copyInto, empty, wipe, freeBytes } from "./fast.js";\nlet fast = null;   // this worker\'s part in fast starts, see start_fast()');
   sub('function quit() {', 'function quit() {\n    if (fast) { fast.ended = true; return; }');
   sub('            worker_exit() {\n', '            worker_exit() {\n                if (fast) { fast.ended = true; return "kept"; }\n');
   // compiled programs
@@ -18,7 +18,7 @@ if (process.env.FAST !== '0') {
                     if (h) { const max = Math.min(h.max, rlimit_pages); if (max < h.min) return -12; pending_image = { module: h.module, minimum_pages: h.min, maximum_pages: max }; return 0; }
                     original = bytes = fast.images.take();
                 }`);
-  sub('maximum = Math.min(bi[1], rlimit_pages); }', 'maximum = Math.min(bi[1], rlimit_pages); }\n                    if (fast) { fast.cap = bi ? bi[1] : Number(memory_import.type.maximum); MAXMB_HERE; fast.images.store(original, module, minimum, fast.cap); }');
+  sub('maximum = Math.min(bi[1], rlimit_pages); }', 'maximum = Math.min(bi[1], rlimit_pages); }\n                    if (fast) { fast.cap = bi ? bi[1] : Number(memory_import.type.maximum); MAXMB_HERE; fast.images.store(original, module, minimum, fast.cap); freeBytes(original, bytes); }');
   s = s.replace('MAXMB_HERE;', process.env.MAXMB ? 'fast.cap = Math.min(fast.cap, ' + process.env.MAXMB * 16 + ');' : '');
   sub('            w.attach(created);', '            if (context.blk) { context.blk.g = context.blk.l = -1; context.blk.sides = []; }   // a block can get a second instance now\n            w.attach(created);');
   // a vfork helper runs no program code, so it gets no program instance unless a signal handler needs one

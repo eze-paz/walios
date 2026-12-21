@@ -126,6 +126,9 @@ export const LOW = 64;
 // that was used the stack was never written, so cleaning stops at the first megabyte that is still empty.
 export function wipe(u, top) { clear(u, top, u.length); u.fill(0, 0, Math.min(LOW, top)); const M = 1 << 20;
   for (let hi = top; hi > 0; hi -= M) { const lo = Math.max(0, hi - M); if (hi !== top && empty(u, lo, hi)) break; clear(u, lo, hi); } }
+// A program's bytes after it was compiled: given back at once. The worker that compiled it goes on to run the program and may not collect
+// garbage for a long time, so an unreferenced 20 MB ArrayBuffer stayed (five of them on the XFCE desktop: 100 MB).
+export function freeBytes(...a) { for (const b of a) try { const x = b && b.buffer; if (x instanceof ArrayBuffer && x.transfer) x.transfer(0); } catch { /* an older browser: left to the collector */ } }
 export function empty(u, lo, hi) { const w = new Int32Array(u.buffer, u.byteOffset + lo, (hi - lo) >> 2), n = w.length & ~7; let i = 0;
   for (; i < n; i += 8) if ((w[i] | w[i + 1] | w[i + 2] | w[i + 3] | w[i + 4] | w[i + 5] | w[i + 6] | w[i + 7]) !== 0) return false;
   for (; i < w.length; i++) if (w[i] !== 0) return false; return true; }

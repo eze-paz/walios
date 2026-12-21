@@ -121,7 +121,7 @@ say('starting Linux...');
 (async () => { const q = PRELOAD.filter((n) => MANIFEST[n]).map((n) => MANIFEST[n]); const one = async () => { for (let u; (u = q.shift());) try { await (await kept('walios-assets-v1', u)).arrayBuffer(); } catch {} }; await Promise.all([one(), one()]); })();
 const m = await bootMachine({ pool, cpus: ${+(process.env.CPUS || 4)}, args: [...net.args, 'rdinit=/init', 'quiet', 'penguin.screen=' + SW + 'x' + SH], initcpio: init, plugins: [consoleDevice(cin, con), entropyDevice(), net.device, ...(pkg ? [pkg.device] : [])] });
 if (pkg) pkg.run({ manifest: MANIFEST }).then(() => dataP).then(() => pkg.writeFiles({ '/run/pkg-ready': '1' })).then(() => say('Linux up; programs load the first time they run (' + sec() + ')'), (e) => say('packages: ' + e.message));
-m.closed.then(() => say('Linux stopped (' + sec() + ')'), (e) => say('Linux stopped: ' + e.message));
+window.__m = m; m.closed.then(() => say('Linux stopped (' + sec() + ')'), (e) => say('Linux stopped: ' + e.message));
 // wait for X (a connection that opens), then attach as walios's page does: tcp-open for the X connection, fbuf-open for the screen
 window.__xstage = 'probing'; let probes = 0;
 for (;;) { probes++; try { (await net.connect(6000)).close(); break; } catch { await new Promise((r) => setTimeout(r, 300)); } }

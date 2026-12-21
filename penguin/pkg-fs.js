@@ -40,7 +40,8 @@ export function pkgFs(api) {
     if (dir === hcDir) return mk(null, REG | 0o666, { ch: chan(false, name === '-' ? '' : name), temp: true });
     if (dir === run) { const p = api.program(name); if (!p) return null; const bytes = await p; if (!bytes) return null;
       // pg-mem-opt4: the node keeps no bytes; a read asks for the program again (kept by pkg-worker.js while used, else from Cache Storage)
-      return mk('/run/' + name + '\0' + bytes.length + '\0' + (bytes.uid || ''), REG | 0o755, { size: bytes.length, read: async (off, want) => { const b = await api.program(name); if (!b) throw fail(EIO); return b.subarray(Math.min(off, b.length), Math.min(off + want, b.length)); } }); }
+      return mk('/run/' + name + '\0' + bytes.length + '\0' + (bytes.uid || ''), REG | 0o755, { size: bytes.length, read: async (off, want) => { const b = await api.program(name); if (!b) throw fail(EIO); if (off + want >= b.length) api.read?.(name, b);   // Linux has it all now (its page cache)
+        return b.subarray(Math.min(off, b.length), Math.min(off + want, b.length)); } }); }
     if (dir === tars) { const b = api.tar(name); return b ? mk('/tar/' + name + '\0' + b.length, REG | 0o444, { bytes: b, temp: true }) : null; }
     return null;
   }
