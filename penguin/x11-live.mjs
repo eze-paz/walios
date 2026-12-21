@@ -25,6 +25,12 @@ const isSide = (d) => d.subarray(8, 40).includes(Buffer.from('dylink'));
 const vOf = (d) => (d.length.toString(36) + require('node:crypto').createHash('sha1').update(d.subarray(0, 1 << 16)).digest('hex').slice(0, 8));
 import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);
 let lazyExtra = [];
+// LAZYDATA (default; LAZYDATA=0 for the old way): the Adwaita icons (about 3,000 small files) are not in the image but a tar of the packages
+// device, mounted at their place while Linux boots (pkg-lazy.js: an overlay of read-only device files and a writable tmpfs). In the image each
+// file took at least one 64 KB page of the kernel's RAM for good (about 184 MB); now Linux keeps only what is read, in its page cache, which it
+// can drop. LAZYDATA_DIRS: other folders of /usr/share as well (a regex part): fonts, themes and X11 too saved about 70 MB more but made the
+// first frame about 800 ms slower, hicolor's 705 folders about 400 ms in Firefox (GTK looks into each, and every look is a trip to the device).
+const LAZYDATA = process.env.LAZYDATA !== '0', DATA = new RegExp('^usr/share/(' + (process.env.LAZYDATA_DIRS || 'icons/Adwaita') + ')(/|$)'), dataEnts = new Map(), dataTars = [];
 if (LAZY) {
   const { untarAll, convert } = await import('./rootfs.mjs');
   // PRECONV (default; PRECONV=0 for the old way): programs are served already converted for the shared memory (rootfs.mjs convert, kept in
@@ -37,9 +43,22 @@ if (LAZY) {
     for (const e of ents) { const name = e.path.split('/').pop();
       if (process.env.ASYNC && isWasm(e.data) && fs.existsSync(process.env.ASYNC + '/' + e.path)) e.data = fs.readFileSync(process.env.ASYNC + '/' + e.path);   // ASYNC=<dir>: asyncify-xfce.mjs's set instead
       if (LEAN && LEANOUT.test(e.path)) continue;
+      const dm = LAZYDATA && DATA.exec(e.path); if (dm && !isWasm(e.data)) { const k = 'usr/share/' + dm[1]; (dataEnts.get(k) || dataEnts.set(k, []).get(k)).push({ ...e, path: e.path.slice(k.length + 1) }); continue; }
       if (isWasm(e.data) && !isSide(e.data) && !manifest[name] && (LEAN || /(^|\/)(s?bin|libexec)\//.test(e.path))) lazyExtra.push(stub(e, name, e.data));
       else lazyExtra.push(e.data && typeof e.data !== 'string' ? { ...e, data: convert(e.data) } : e); } }
   if (process.env.PY) lazyExtra.push({ path: 'root/bench.py', data: fs.readFileSync(WAL + '/tests/bench/python/bench.py') });
+  // a plain ustar of entries (GNU long names); the last entry of a path wins, as when the image is unpacked
+  const tarOf = (ents) => { const parts = [], byPath = new Map(); for (const e of ents) if (e.path) byPath.set(e.path, e);
+    const hdr = (name, size, type, mode, link = '') => { const h = Buffer.alloc(512); h.write(name.slice(0, 99)); h.write((mode & 0o7777).toString(8).padStart(7, '0'), 100); h.write('0000000', 108); h.write('0000000', 116);
+      h.write(size.toString(8).padStart(11, '0'), 124); h.write('00000000000', 136); h[156] = type.charCodeAt(0); h.write(link.slice(0, 99), 157); h.write('ustar\x0000', 257); h.fill(32, 148, 156);
+      let c = 0; for (const x of h) c += x; h.write(c.toString(8).padStart(6, '0') + '\0 ', 148); return h; };
+    const long = (t, s) => { const b = Buffer.from(s + '\0'); parts.push(hdr('././@LongLink', b.length, t, 0o644), b, Buffer.alloc(-b.length & 511)); };
+    for (const e of byPath.values()) { const name = e.dir ? e.path + '/' : e.path; if (Buffer.byteLength(name) > 99) long('L', name);
+      if (e.dir) parts.push(hdr(name, 0, '5', e.mode || 0o755)); else if (e.link !== undefined) { if (Buffer.byteLength(e.link) > 99) long('K', e.link); parts.push(hdr(name, 0, '2', 0o777, e.link)); }
+      else { const d = Buffer.from(e.data); parts.push(hdr(name, d.length, '0', e.mode || 0o644), d, Buffer.alloc(-d.length & 511)); } }
+    parts.push(Buffer.alloc(1024)); return Buffer.concat(parts); };
+  for (const [k, ents] of dataEnts) { const b = tarOf(ents), url = '/data/' + k.split('/').pop() + '.tar?v=' + vOf(b) + require('node:crypto').createHash('sha1').update(b).digest('hex').slice(0, 8); progs.set(url.split('?')[0], b); dataTars.push([url, '/' + k]); }
+  if (dataTars.length) console.log('data on the packages device: ' + dataTars.map(([u, p]) => p + ' ' + dataEnts.get(p.slice(1)).length + ' files').join(', '));
   if (PRECONV) console.log('programs converted in ' + ((Date.now() - t) / 1000).toFixed(1) + ' s');
   console.log('lazy: ' + Object.keys(manifest).length + ' programs fetched on first run, ' + Math.round([...progs.values()].reduce((n, d) => n + d.length, 0) / 1e6) + ' MB of them');
 } else process.env.FILES = F.join(',');
@@ -90,16 +109,18 @@ let cinc; const cin = new ReadableStream({ start(c) { cinc = c; } });
 let shq = Promise.resolve(); window.__sh = (cmd) => (shq = shq.then(async () => { const from = log.length; cinc.enqueue(new TextEncoder().encode(cmd + '\\n'));
   while (!/@@done/.test(log.slice(from))) await new Promise((r) => setTimeout(r, 100)); return log.slice(from).replace(/\\r/g, '').replace(/@@done[\\s\\S]*/, ''); }));
 say('loading Linux and the desktop files...');
-const MANIFEST = ${JSON.stringify(manifest)}, LAZY = ${LAZY}, PRELOAD = ${JSON.stringify(PRELOAD)};
+const MANIFEST = ${JSON.stringify(manifest)}, LAZY = ${LAZY}, PRELOAD = ${JSON.stringify(PRELOAD)}, DATATARS = ${JSON.stringify(dataTars)};
 let pkg = null; if (LAZY) { const { startPkg } = await import('/pkg-host.js');
   pkg = await startPkg({ post: (m) => { if (m.t === 'hostcall') pkg.hostcallReply({ id: m.id, reply: { ok_call: false, error: 'no host here' } }); }, base: location.href, remote: await import('/host/dist/virtio/remote.js'), log: (t) => console.log(t.trimEnd()) }); window.__pkg = pkg; }
+// the data tars are fetched and indexed while Linux boots (the packages worker queues their mount until its helper runs); the desktop starts once they are mounted
+const dataP = pkg ? Promise.all(DATATARS.map(([u, p]) => pkg.loadTar(u, p))) : null;
 const init = new Uint8Array(await initP);
 say('starting Linux...');
 // PRELOAD: the programs the desktop starts, fetched while Linux boots (two at a time, in the order they run) into the browser's cache, where the
 // packages worker finds them when Linux asks: the Cache Storage it reads first (pkg-worker.js ASSETS, by URL; their URLs are immutable). The image comes first: it is what the boot waits for.
 (async () => { const q = PRELOAD.filter((n) => MANIFEST[n]).map((n) => MANIFEST[n]); const one = async () => { for (let u; (u = q.shift());) try { await (await kept('walios-assets-v1', u)).arrayBuffer(); } catch {} }; await Promise.all([one(), one()]); })();
 const m = await bootMachine({ pool, cpus: ${+(process.env.CPUS || 4)}, args: [...net.args, 'rdinit=/init', 'quiet', 'penguin.screen=' + SW + 'x' + SH], initcpio: init, plugins: [consoleDevice(cin, con), entropyDevice(), net.device, ...(pkg ? [pkg.device] : [])] });
-if (pkg) pkg.run({ manifest: MANIFEST }).then(() => pkg.writeFiles({ '/run/pkg-ready': '1' })).then(() => say('Linux up; programs load the first time they run (' + sec() + ')'), (e) => say('packages: ' + e.message));
+if (pkg) pkg.run({ manifest: MANIFEST }).then(() => dataP).then(() => pkg.writeFiles({ '/run/pkg-ready': '1' })).then(() => say('Linux up; programs load the first time they run (' + sec() + ')'), (e) => say('packages: ' + e.message));
 m.closed.then(() => say('Linux stopped (' + sec() + ')'), (e) => say('Linux stopped: ' + e.message));
 // wait for X (a connection that opens), then attach as walios's page does: tcp-open for the X connection, fbuf-open for the screen
 window.__xstage = 'probing'; let probes = 0;
