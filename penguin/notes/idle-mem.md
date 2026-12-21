@@ -47,3 +47,20 @@ to compression; read the reaped numbers as rough.
 
 - `t-fork.sh` on the branch, headless Chromium on the Mac: 18 of 18 ok.
 - Not run: the full check (mods, stop, t-start), Firefox and WebKit.
+
+## Round 2: where the rest goes, and what does not help (2026-12-21, same setup)
+
+| run | own / RAM, MB | notes |
+|---|---:|---|
+| idle-mem as committed | 612 / 905 | baseline for this round |
+| `KARG=nr_cpus=1` | 612 / 530 | footprint and worker count unchanged: the ~50 kernel threads are not mostly per-CPU, so a kernel built for fewer CPUs would buy nothing |
+| `MINIMAL=1` (no Python in the initramfs) | **482 / 605** | the Python initramfs costs about 130 MB at boot even when nothing runs: its cpio sits in kernel memory for ever, and init unpacks it into the rootfs (also kernel memory) |
+
+The guest runs 57 tasks at rest. `FLEET_REAP` after a burst trims RAM (658 to 544 MB in round 1).
+
+Not repairable by a config knob: the kernel's memory is a wasm import grown by Linux itself
+(min 23 pages, max 4 GB read from the binary; no memory section, no fixed 128 MB to patch), so
+"idle kernel memory" is pages Linux actually touched, not a reservation. New knobs in
+`run-chrome.mjs`: `KARG` (extra kernel cmdline) and `MINIMAL` (boot without the Python
+initramfs), both for measurements. The production analogue of MINIMAL is a lazy rootfs
+(virtio over HTTP instead of a boot cpio) — not built.
