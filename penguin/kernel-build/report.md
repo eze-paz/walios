@@ -1,148 +1,358 @@
 # Penguin kernel build
 
 - tombl/distro d099b98a8d430f72c4d9a1735dbfc196b66ceafd, tombl/linux "4e884b98f8c63a62a7760ee5a9a4eef2f975d39e", system x86_64-linux
-- stock kernel rebuilt here and identical to the cached build (152 s)
+- stock kernel rebuilt here and identical to the cached build (301 s)
+- penguin kernel built in 251 s
+  - patch fewer-kthreads.patch
+  - patch fork-with-threads.patch
+  - patch fuse-bounce.patch
+  - patch grow-in-steps.patch
+  - patch page-size-16k.patch
+  - patch up-boot.patch
+  - CONFIG_LOCALVERSION="-penguin"
+  - CONFIG_INOTIFY_USER=y
+  - CONFIG_DNOTIFY=y
+  - CONFIG_FANOTIFY=y
+  - CONFIG_SYSVIPC=y
+  - CONFIG_FHANDLE=y
+  - CONFIG_NR_CPUS=1
+  - CONFIG_LOG_BUF_SHIFT=12
+  - CONFIG_LOG_CPU_MAX_BUF_SHIFT missing
+  - CONFIG_BASE_SMALL=y
+  - CONFIG_PAGE_SIZE_16KB=y
+<details><summary>penguin .config (set options)</summary>
 
-Run 50837263401 on 144dc22e: failure
+```
+CONFIG_CC_VERSION_TEXT="clang version 22.1.8"
+CONFIG_GCC_VERSION=0
+CONFIG_CC_IS_CLANG=y
+CONFIG_CLANG_VERSION=220108
+CONFIG_AS_IS_LLVM=y
+CONFIG_AS_VERSION=220108
+CONFIG_LD_VERSION=0
+CONFIG_LD_IS_LLD=y
+CONFIG_LLD_VERSION=220108
+CONFIG_RUSTC_VERSION=0
+CONFIG_RUSTC_LLVM_VERSION=0
+CONFIG_RUSTC_LLVM_MAJOR_VERSION=0
+CONFIG_CC_HAS_ASM_GOTO_OUTPUT=y
+CONFIG_CC_HAS_ASM_GOTO_TIED_OUTPUT=y
+CONFIG_CC_HAS_ASM_INLINE=y
+CONFIG_CC_HAS_ASSUME=y
+CONFIG_CC_HAS_NO_PROFILE_FN_ATTR=y
+CONFIG_CC_HAS_COUNTED_BY=y
+CONFIG_CC_HAS_COUNTED_BY_PTR=y
+CONFIG_CC_HAS_MULTIDIMENSIONAL_NONSTRING=y
+CONFIG_LD_CAN_USE_KEEP_IN_OVERLAY=y
+CONFIG_PAHOLE_VERSION=0
+CONFIG_IRQ_WORK=y
+CONFIG_THREAD_INFO_IN_TASK=y
+CONFIG_BROKEN_ON_SMP=y
+CONFIG_INIT_ENV_ARG_LIMIT=32
+CONFIG_LOCALVERSION="-penguin"
+CONFIG_BUILD_SALT=""
+CONFIG_DEFAULT_INIT=""
+CONFIG_DEFAULT_HOSTNAME="(none)"
+CONFIG_SYSVIPC=y
+CONFIG_SYSVIPC_SYSCTL=y
+CONFIG_POSIX_MQUEUE=y
+CONFIG_POSIX_MQUEUE_SYSCTL=y
+CONFIG_GENERIC_IRQ_PROBE=y
+CONFIG_GENERIC_IRQ_SHOW=y
+CONFIG_IRQ_DOMAIN=y
+CONFIG_GENERIC_CLOCKEVENTS=y
+CONFIG_TICK_ONESHOT=y
+CONFIG_NO_HZ_COMMON=y
+CONFIG_NO_HZ_IDLE=y
+CONFIG_HIGH_RES_TIMERS=y
+CONFIG_BPF=y
+CONFIG_PREEMPT_NONE_BUILD=y
+CONFIG_PREEMPT_NONE=y
+CONFIG_TICK_CPU_ACCOUNTING=y
+CONFIG_TINY_RCU=y
+CONFIG_TINY_SRCU=y
+CONFIG_LOG_BUF_SHIFT=12
+CONFIG_CC_IMPLICIT_FALLTHROUGH="-Wimplicit-fallthrough"
+CONFIG_CC_MS_EXTENSIONS="-fms-extensions"
+CONFIG_GCC10_NO_ARRAY_BOUNDS=y
+CONFIG_GCC_NO_STRINGOP_OVERFLOW=y
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_INITRAMFS_SOURCE=""
+CONFIG_RD_GZIP=y
+CONFIG_CMDLINE_LOG_WRAP_IDEAL_LEN=1021
+CONFIG_CC_OPTIMIZE_FOR_SIZE=y
+CONFIG_SYSCTL=y
+CONFIG_EXPERT=y
+CONFIG_MULTIUSER=y
+CONFIG_FHANDLE=y
+CONFIG_POSIX_TIMERS=y
+CONFIG_PRINTK=y
+CONFIG_BUG=y
+CONFIG_BASE_SMALL=y
+CONFIG_FUTEX=y
+CONFIG_FUTEX_PI=y
+CONFIG_EPOLL=y
+CONFIG_SIGNALFD=y
+CONFIG_TIMERFD=y
+CONFIG_EVENTFD=y
+CONFIG_ADVISE_SYSCALLS=y
+CONFIG_KCMP=y
+CONFIG_CACHESTAT_SYSCALL=y
+CONFIG_WASM=y
+CONFIG_CMDLINE=""
+CONFIG_EARLY_PRINTK=y
+CONFIG_NR_CPUS=1
+CONFIG_HZ=100
+CONFIG_GENERIC_HWEIGHT=y
+CONFIG_GENERIC_CSUM=y
+CONFIG_CONSOLE_LOGLEVEL_QUIET=4
+CONFIG_LD_IS_WASMLD=y
+CONFIG_DEFAULT_MEM_START=0x00000000
+CONFIG_VIRTIO_WASM=y
+CONFIG_CPU_MITIGATIONS=y
+CONFIG_ARCH_NOMMU_PER_MM_ADDRESS_SPACE=y
+CONFIG_HOTPLUG_CORE_SYNC=y
+CONFIG_HOTPLUG_CORE_SYNC_FULL=y
+CONFIG_HOTPLUG_SPLIT_STARTUP=y
+CONFIG_HOTPLUG_PARALLEL=y
+CONFIG_GENERIC_IRQ_ENTRY=y
+CONFIG_GENERIC_SYSCALL=y
+CONFIG_GENERIC_ENTRY=y
+CONFIG_GENERIC_SMP_IDLE_THREAD=y
+CONFIG_MMU_LAZY_TLB_REFCOUNT=y
+CONFIG_LTO_NONE=y
+CONFIG_HAVE_CFI_ICALL_NORMALIZE_INTEGERS=y
+CONFIG_PGTABLE_LEVELS=2
+CONFIG_HAVE_EXIT_THREAD=y
+CONFIG_HAVE_PAGE_SIZE_16KB=y
+CONFIG_HAVE_PAGE_SIZE_64KB=y
+CONFIG_PAGE_SIZE_16KB=y
+CONFIG_PAGE_SIZE_LESS_THAN_64KB=y
+CONFIG_PAGE_SIZE_LESS_THAN_256KB=y
+CONFIG_PAGE_SHIFT=14
+CONFIG_COMPAT_32BIT_TIME=y
+CONFIG_ARCH_NO_PREEMPT=y
+CONFIG_FUNCTION_ALIGNMENT=0
+CONFIG_CC_HAS_SANE_FUNCTION_ALIGNMENT=y
+CONFIG_RT_MUTEXES=y
+CONFIG_BLOCK=y
+CONFIG_BLOCK_LEGACY_AUTOLOAD=y
+CONFIG_BLK_DEV_WRITE_MOUNTED=y
+CONFIG_MSDOS_PARTITION=y
+CONFIG_EFI_PARTITION=y
+CONFIG_INLINE_SPIN_UNLOCK_IRQ=y
+CONFIG_INLINE_READ_UNLOCK=y
+CONFIG_INLINE_READ_UNLOCK_IRQ=y
+CONFIG_INLINE_WRITE_UNLOCK=y
+CONFIG_INLINE_WRITE_UNLOCK_IRQ=y
+CONFIG_ARCH_HAS_SYSCALL_WRAPPER=y
+CONFIG_BINFMT_SCRIPT=y
+CONFIG_ARCH_NO_SWAP=y
+CONFIG_SLUB=y
+CONFIG_SLAB_MERGE_DEFAULT=y
+CONFIG_FLATMEM=y
+CONFIG_ARCH_HAS_MEMBLOCK_MATERIALIZE=y
+CONFIG_ARCH_WANTS_BUDDY_ALLOCATOR_BOTTOM_UP=y
+CONFIG_EXCLUSIVE_SYSTEM_RAM=y
+CONFIG_PCP_BATCH_SCALE_MAX=5
+CONFIG_NOMMU_INITIAL_TRIM_EXCESS=1
+CONFIG_PAGE_MAPCOUNT=y
+CONFIG_NEED_PER_CPU_KM=y
+CONFIG_PAGE_BLOCK_MAX_ORDER=10
+CONFIG_NET=y
+CONFIG_UNIX=y
+CONFIG_AF_UNIX_OOB=y
+CONFIG_INET=y
+CONFIG_IP_PNP=y
+CONFIG_INET_TABLE_PERTURB_ORDER=16
+CONFIG_TCP_CONG_CUBIC=y
+CONFIG_DEFAULT_TCP_CONG="cubic"
+CONFIG_VSOCKETS=y
+CONFIG_VSOCKETS_DIAG=y
+CONFIG_VSOCKETS_LOOPBACK=y
+CONFIG_VIRTIO_VSOCKETS=y
+CONFIG_VIRTIO_VSOCKETS_COMMON=y
+CONFIG_MAX_SKB_FRAGS=17
+CONFIG_NET_RX_BUSY_POLL=y
+CONFIG_BQL=y
+CONFIG_PAGE_POOL=y
+CONFIG_FAILOVER=y
+CONFIG_DEVTMPFS=y
+CONFIG_DRIVER_DEFERRED_PROBE_TIMEOUT=0
+CONFIG_GENERIC_CPU_DEVICES=y
+CONFIG_DTC=y
+CONFIG_OF=y
+CONFIG_OF_FLATTREE=y
+CONFIG_OF_EARLY_FLATTREE=y
+CONFIG_OF_KOBJ=y
+CONFIG_OF_ADDRESS=y
+CONFIG_OF_IRQ=y
+CONFIG_OF_RESERVED_MEM=y
+CONFIG_BLK_DEV=y
+CONFIG_VIRTIO_BLK=y
+CONFIG_SCSI_MOD=y
+CONFIG_NETDEVICES=y
+CONFIG_NET_CORE=y
+CONFIG_VIRTIO_NET=y
+CONFIG_NET_FAILOVER=y
+CONFIG_TTY=y
+CONFIG_UNIX98_PTYS=y
+CONFIG_LEGACY_TIOCSTI=y
+CONFIG_LDISC_AUTOLOAD=y
+CONFIG_HVC_DRIVER=y
+CONFIG_VIRTIO_CONSOLE=y
+CONFIG_PTP_1588_CLOCK_OPTIONAL=y
+CONFIG_GPIOLIB_LEGACY=y
+CONFIG_SSB_POSSIBLE=y
+CONFIG_BCMA_POSSIBLE=y
+CONFIG_USB_OHCI_LITTLE_ENDIAN=y
+CONFIG_VIRTIO_ANCHOR=y
+CONFIG_VIRTIO=y
+CONFIG_FS_IOMAP=y
+CONFIG_FS_STACK=y
+CONFIG_BUFFER_HEAD=y
+CONFIG_EXT4_FS=y
+CONFIG_EXT4_USE_FOR_EXT2=y
+CONFIG_JBD2=y
+CONFIG_FS_MBCACHE=y
+CONFIG_FS_POSIX_ACL=y
+CONFIG_EXPORTFS=y
+CONFIG_FILE_LOCKING=y
+CONFIG_FSNOTIFY=y
+CONFIG_DNOTIFY=y
+CONFIG_INOTIFY_USER=y
+CONFIG_FANOTIFY=y
+CONFIG_FUSE_FS=y
+CONFIG_VIRTIO_FS=y
+CONFIG_OVERLAY_FS=y
+CONFIG_OVERLAY_FS_REDIRECT_ALWAYS_FOLLOW=y
+CONFIG_PROC_FS=y
+CONFIG_PROC_SYSCTL=y
+CONFIG_KERNFS=y
+CONFIG_SYSFS=y
+CONFIG_MISC_FILESYSTEMS=y
+CONFIG_EROFS_FS=y
+CONFIG_EROFS_FS_ZIP=y
+CONFIG_EROFS_FS_ZIP_LZMA=y
+CONFIG_EROFS_FS_ZIP_DEFLATE=y
+CONFIG_NETWORK_FILESYSTEMS=y
+CONFIG_PROC_MEM_FORCE_PTRACE=y
+CONFIG_DEFAULT_SECURITY_DAC=y
+CONFIG_CC_HAS_AUTO_VAR_INIT_PATTERN=y
+CONFIG_CC_HAS_AUTO_VAR_INIT_ZERO_BARE=y
+CONFIG_CC_HAS_AUTO_VAR_INIT_ZERO=y
+CONFIG_INIT_STACK_ALL_ZERO=y
+CONFIG_CC_HAS_SANCOV_STACK_DEPTH_CALLBACK=y
+CONFIG_CC_HAS_RANDSTRUCT=y
+CONFIG_RANDSTRUCT_NONE=y
+CONFIG_BITREVERSE=y
+CONFIG_GENERIC_STRNCPY_FROM_USER=y
+CONFIG_GENERIC_STRNLEN_USER=y
+CONFIG_GENERIC_NET_UTILS=y
+CONFIG_CRC16=y
+CONFIG_CRC32=y
+CONFIG_CRC_OPTIMIZATIONS=y
+CONFIG_CRYPTO_LIB_POLY1305_RSIZE=1
+CONFIG_CRYPTO_LIB_SHA256=y
+CONFIG_ZLIB_INFLATE=y
+CONFIG_LZ4_DECOMPRESS=y
+CONFIG_XZ_DEC=y
+CONFIG_XZ_DEC_X86=y
+CONFIG_XZ_DEC_POWERPC=y
+CONFIG_XZ_DEC_ARM=y
+CONFIG_XZ_DEC_ARMTHUMB=y
+CONFIG_XZ_DEC_ARM64=y
+CONFIG_XZ_DEC_SPARC=y
+CONFIG_XZ_DEC_RISCV=y
+CONFIG_XZ_DEC_MICROLZMA=y
+CONFIG_XZ_DEC_BCJ=y
+CONFIG_DECOMPRESS_GZIP=y
+CONFIG_HAS_IOMEM=y
+CONFIG_HAS_IOPORT_MAP=y
+CONFIG_HAS_DMA=y
+CONFIG_DMA_DECLARE_COHERENT=y
+CONFIG_DMA_NONCOHERENT_MMAP=y
+CONFIG_FORCE_NR_CPUS=y
+CONFIG_DQL=y
+CONFIG_NLATTR=y
+CONFIG_DIMLIB=y
+CONFIG_LIBFDT=y
+CONFIG_SG_POOL=y
+CONFIG_SBITMAP=y
+CONFIG_CONSOLE_LOGLEVEL_DEFAULT=7
+CONFIG_MESSAGE_LOGLEVEL_DEFAULT=4
+CONFIG_SYMBOLIC_ERRNAME=y
+CONFIG_DEBUG_KERNEL=y
+CONFIG_AS_HAS_NON_CONST_ULEB128=y
+CONFIG_DEBUG_INFO_NONE=y
+CONFIG_FRAME_WARN=1280
+CONFIG_SECTION_MISMATCH_WARN_ONLY=y
+CONFIG_WARN_CONTEXT_ANALYSIS=y
+CONFIG_CC_HAS_WORKING_NOSANITIZE_ADDRESS=y
+CONFIG_PANIC_TIMEOUT=-1
+CONFIG_IO_URING_BPF=y
+```
+</details>
+
+## Against low.land (jz182cmb6mi0ghsyrz6dcl0s59c500d8)
+- vmlinux.wasm: identical (d3200c363bd89eb5fddda0ea1f104dc26257aef356497d84b527398a4351cd6d)
+- host .js files: 0 identical, 0 differ, 22 not on low.land (not loaded by its page)
+
+## Sizes (bytes)
+
+| | vmlinux.wasm | gzip -9 | brotli -q 11 | package .tar.gz |
+|---|---:|---:|---:|---:|
+| stock | 6279105 | 2130349 | 1697319 | 2187118 |
+| penguin | 5003673 | 1835405 | 1467774 | 1893610 |
+- stock: Linux version 7.1.5 (nixbld@localhost) (clang version 22.1.8, LLD 22.1.8) #4e884b98 SMP 2026-10-27, sha256 d3200c363bd89eb5fddda0ea1f104dc26257aef356497d84b527398a4351cd6d
+- penguin: , sha256 3930cceba6464854fb2194da527f819302bfa7df832ebd32738f997801366cd9
+    cbbdf191983e371eac2b03e35efe15c2a8acb33139508dd93fb3193c9d5c3a8f  penguin-kernel-penguin.tar.gz
+    e9b981266e5cbeef55016be3ecc085b59c4809b7b01b995d5f4d2f2341f00beb  penguin-kernel-stock.tar.gz
+
+## Penguin on these kernels (Node v24.22.3, GitHub runner, 4 CPUs, BLOCKS=4095)
+
+### stock
+- t-kernel.sh: 0 ok, 5 failed
+<details><summary>output</summary>
 
 ```
-linux-penguin> ./include/asm-generic/io.h:1209:55: warning: performing pointer arithmetic on a null pointer has undefined behavior [-Wnull-pointer-arithmetic]
-linux-penguin>  1209 |         return (port > MMIO_UPPER_LIMIT) ? NULL : PCI_IOBASE + port;
-linux-penguin>       |                                                   ~~~~~~~~~~ ^
-linux-penguin> 3 warnings generated.
-linux-penguin>   CC      kernel/time/tick-oneshot.o
-linux-penguin> In file included from kernel/time/itimer.c:10:
-linux-penguin> In file included from ./include/linux/syscalls.h:95:
-linux-penguin> In file included from ./include/trace/syscall.h:7:
-linux-penguin> In file included from ./include/linux/trace_events.h:10:
-linux-penguin> In file included from ./include/linux/perf_event.h:53:
-linux-penguin> In file included from ./include/linux/security.h:35:
-linux-penguin> In file included from ./include/linux/bpf.h:32:
-linux-penguin> In file included from ./include/linux/memcontrol.h:23:
-linux-penguin> In file included from ./include/linux/writeback.h:13:
-linux-penguin> In file included from ./include/linux/blk_types.h:10:
-linux-penguin> In file included from ./include/linux/bvec.h:10:
-linux-penguin> ./include/linux/highmem.h:234:63: warning: parameter 'vaddr' set but not used [-Wunused-but-set-parameter]
-linux-penguin>   234 | static inline void clear_user_pages(void *addr, unsigned long vaddr,
-linux-penguin>       |                                                               ^
-linux-penguin> ./include/linux/highmem.h:235:16: warning: parameter 'page' set but not used [-Wunused-but-set-parameter]
-linux-penguin>   235 |                 struct page *page, unsigned int npages)
-linux-penguin>       |                              ^
-linux-penguin> In file included from kernel/time/clockevents.c:10:
-linux-penguin> In file included from ./include/linux/clockchips.h:14:
-linux-penguin> In file included from ./include/linux/clocksource.h:22:
-linux-penguin> In file included from ./arch/wasm/include/asm/io.h:59:
-linux-penguin> ./include/asm-generic/io.h:1209:55: warning: performing pointer arithmetic on a null pointer has undefined behavior [-Wnull-pointer-arithmetic]
-linux-penguin>  1209 |         return (port > MMIO_UPPER_LIMIT) ? NULL : PCI_IOBASE + port;
-linux-penguin>       |                                                   ~~~~~~~~~~ ^
-linux-penguin> 3 warnings generated.
-linux-penguin>   CC      kernel/time/tick-sched.o
-linux-penguin> 1 warning generated.
-linux-penguin> In file included from kernel/time/tick-common.c:14:
-linux-penguin> In file included from ./include/linux/interrupt.h:11:
-linux-penguin> In file included from ./include/linux/hardirq.h:11:
-linux-penguin> In file included from ./arch/wasm/include/generated/asm/hardirq.h:1:
-linux-penguin> In file included from ./include/asm-generic/hardirq.h:17:
-linux-penguin> In file included from ./include/linux/irq.h:20:
-linux-penguin> In file included from ./include/linux/io.h:12:
-linux-penguin> In file included from ./arch/wasm/include/asm/io.h:59:
-linux-penguin> ./include/asm-generic/io.h:1209:55: warning: performing pointer arithmetic on a null pointer has undefined behavior [-Wnull-pointer-arithmetic]
-linux-penguin>  1209 |         return (port > MMIO_UPPER_LIMIT) ? NULL : PCI_IOBASE + port;
-linux-penguin>       |                                                   ~~~~~~~~~~ ^
-linux-penguin> In file included from kernel/time/tick-oneshot.c:13:
-linux-penguin> In file included from ./include/linux/interrupt.h:11:
-linux-penguin> In file included from ./include/linux/hardirq.h:11:
-linux-penguin> In file included from ./arch/wasm/include/generated/asm/hardirq.h:1:
-linux-penguin> In file included from ./include/asm-generic/hardirq.h:17:
-linux-penguin> In file included from ./include/linux/irq.h:20:
-linux-penguin> In file included from ./include/linux/io.h:12:
-linux-penguin> In file included from ./arch/wasm/include/asm/io.h:59:
-linux-penguin> ./include/asm-generic/io.h:1209:55: warning: performing pointer arithmetic on a null pointer has undefined behavior [-Wnull-pointer-arithmetic]
-linux-penguin>  1209 |         return (port > MMIO_UPPER_LIMIT) ? NULL : PCI_IOBASE + port;
-linux-penguin>       |                                                   ~~~~~~~~~~ ^
-linux-penguin> 1 warning generated.
-linux-penguin> In file included from kernel/time/tick-common.c:20:
-linux-penguin> In file included from ./include/trace/events/power.h:12:
-linux-penguin> In file included from ./include/linux/trace_events.h:10:
-linux-penguin> In file included from ./include/linux/perf_event.h:53:
-linux-penguin> In file included from ./include/linux/security.h:35:
-linux-penguin> In file included from ./include/linux/bpf.h:32:
-linux-penguin> In file included from ./include/linux/memcontrol.h:23:
-linux-penguin> In file included from ./include/linux/writeback.h:13:
-linux-penguin> In file included from ./include/linux/blk_types.h:10:
-linux-penguin> In file included from ./include/linux/bvec.h:10:
-linux-penguin> ./include/linux/highmem.h:234:63: warning: parameter 'vaddr' set but not used [-Wunused-but-set-parameter]
-linux-penguin>   234 | static inline void clear_user_pages(void *addr, unsigned long vaddr,
-linux-penguin>       |                                                               ^
-linux-penguin> ./include/linux/highmem.h:235:16: warning: parameter 'page' set but not used [-Wunused-but-set-parameter]
-linux-penguin>   235 |                 struct page *page, unsigned int npages)
-linux-penguin>       |                              ^
-linux-penguin> In file included from kernel/time/tick-sched.c:15:
-linux-penguin> In file included from ./include/linux/interrupt.h:11:
-linux-penguin> In file included from ./include/linux/hardirq.h:11:
-linux-penguin> In file included from ./arch/wasm/include/generated/asm/hardirq.h:1:
-linux-penguin> In file included from ./include/asm-generic/hardirq.h:17:
-linux-penguin> In file included from ./include/linux/irq.h:20:
-linux-penguin> In file included from ./include/linux/io.h:12:
-linux-penguin> In file included from ./arch/wasm/include/asm/io.h:59:
-linux-penguin> ./include/asm-generic/io.h:1209:55: warning: performing pointer arithmetic on a null pointer has undefined behavior [-Wnull-pointer-arithmetic]
-linux-penguin>  1209 |         return (port > MMIO_UPPER_LIMIT) ? NULL : PCI_IOBASE + port;
-linux-penguin>       |                                                   ~~~~~~~~~~ ^
-linux-penguin> 3 warnings generated.
-linux-penguin> 1 warning generated.
-linux-penguin>   AR      kernel/time/built-in.a
-linux-penguin> make[2]: *** [scripts/Makefile.build:548: kernel] Error 2
-linux-penguin> make[1]: *** [/build/source/Makefile:2169: .] Error 2
-linux-penguin> make: *** [Makefile:250: __sub-make] Error 2
-error: Cannot build '/nix/store/47dnywfnnn1pnj0zpwk795kiqlk18xps-linux-penguin-0.0.0.drv'.
-       Reason: builder failed with exit code 2.
-       Output paths:
-         /nix/store/h492j8yc7in340qg0vf8mnq9j9yy67x1-linux-penguin-0.0.0
-       Last 25 log lines:
-       > In file included from ./include/linux/blk_types.h:10:
-       > In file included from ./include/linux/bvec.h:10:
-       > ./include/linux/highmem.h:234:63: warning: parameter 'vaddr' set but not used [-Wunused-but-set-parameter]
-       >   234 | static inline void clear_user_pages(void *addr, unsigned long vaddr,
-       >       |                                                               ^
-       > ./include/linux/highmem.h:235:16: warning: parameter 'page' set but not used [-Wunused-but-set-parameter]
-       >   235 |                 struct page *page, unsigned int npages)
-       >       |                              ^
-       > In file included from kernel/time/tick-sched.c:15:
-       > In file included from ./include/linux/interrupt.h:11:
-       > In file included from ./include/linux/hardirq.h:11:
-       > In file included from ./arch/wasm/include/generated/asm/hardirq.h:1:
-       > In file included from ./include/asm-generic/hardirq.h:17:
-       > In file included from ./include/linux/irq.h:20:
-       > In file included from ./include/linux/io.h:12:
-       > In file included from ./arch/wasm/include/asm/io.h:59:
-       > ./include/asm-generic/io.h:1209:55: warning: performing pointer arithmetic on a null pointer has undefined behavior [-Wnull-pointer-arithmetic]
-       >  1209 |         return (port > MMIO_UPPER_LIMIT) ? NULL : PCI_IOBASE + port;
-       >       |                                                   ~~~~~~~~~~ ^
-       > 3 warnings generated.
-       > 1 warning generated.
-       >   AR      kernel/time/built-in.a
-       > make[2]: *** [scripts/Makefile.build:548: kernel] Error 2
-       > make[1]: *** [/build/source/Makefile:2169: .] Error 2
-       > make: *** [Makefile:250: __sub-make] Error 2
-       For full logs, run:
-         nix log /nix/store/47dnywfnnn1pnj0zpwk795kiqlk18xps-linux-penguin-0.0.0.drv
+kernel 7.1.5 (not Penguin's build)
+sh: can't kill pid 50: No such process
+FAIL inotifywait: got [Couldn't initialize inotify: Function not implemented ] want [CREATE a MOVED_TO b DELETE b ]
+FAIL inotifywait -t: got [Couldn't initialize inotify: Function not implemented] want [MODIFY /tmp/w/../ev]
+ipc: cat: can't open '/proc/sysvipc/sem': No such file or directory
+FAIL semaphores: got [semget: Function not implemented] want [2,0 busy]
+FAIL messages: got [msgget: Function not implemented] want [from child 0]
+FAIL ipcs: got [0] want [1]
+__DONE__
+[pool] outs=0 ins=0 outPages=0 moves=5 peak=1290 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=6 ticks=92 slid=0 given=0 touched=1290
+[6462 ms, script finished]
 ```
+</details>
+- t-fork.sh: 18 ok, 0 failed
+- t-start.sh: 16 ok, 0 failed
+
+### penguin
+- t-kernel.sh: 5 ok, 0 failed
+<details><summary>output</summary>
+
 ```
-linux-penguin> arch/wasm/kernel/globals.c:32:16: error: call to undeclared function 'raw_smp_processor_id'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
-linux-penguin> make[4]: *** [scripts/Makefile.build:289: arch/wasm/kernel/globals.o] Error 1
-linux-penguin> make[3]: *** [scripts/Makefile.build:548: arch/wasm/kernel] Error 2
-linux-penguin> make[2]: *** [scripts/Makefile.build:548: arch/wasm] Error 2
-linux-penguin> kernel/irq/cpuhotplug.c:182:33: error: no member named 'affinity_notify' in 'struct irq_desc'
-linux-penguin> kernel/irq/cpuhotplug.c:233:5: error: expected identifier or '('
-linux-penguin> kernel/irq/cpuhotplug.c:233:5: error: expected ')'
-linux-penguin> kernel/irq/cpuhotplug.c:233:5: error: expected ')'
-linux-penguin> make[4]: *** [scripts/Makefile.build:289: kernel/irq/cpuhotplug.o] Error 1
-linux-penguin> make[3]: *** [scripts/Makefile.build:548: kernel/irq] Error 2
-linux-penguin> make[2]: *** [scripts/Makefile.build:548: kernel] Error 2
-linux-penguin> make[1]: *** [/build/source/Makefile:2169: .] Error 2
-linux-penguin> make: *** [Makefile:250: __sub-make] Error 2
-error: Cannot build '/nix/store/47dnywfnnn1pnj0zpwk795kiqlk18xps-linux-penguin-0.0.0.drv'.
-       > make[2]: *** [scripts/Makefile.build:548: kernel] Error 2
-       > make[1]: *** [/build/source/Makefile:2169: .] Error 2
-       > make: *** [Makefile:250: __sub-make] Error 2
+kernel 7.1.5-penguin
+ok   inotifywait
+ok   inotifywait -t
+ipc:        key      semid perms      nsems   uid   gid  cuid  cgid      otime      ctime
+ok   semaphores
+ok   messages
+ok   ipcs
+__DONE__
+[pool] outs=0 ins=0 outPages=0 moves=2 peak=954 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=5 ticks=124 slid=0 given=0 touched=954
+[8031 ms, script finished]
 ```
+</details>
+- t-fork.sh: 18 ok, 0 failed
+- t-start.sh: 16 ok, 0 failed
+
+Boot, best of 7 alternating rounds: stock 1727 ms (uptime at init 0.76 s), penguin 965 ms (uptime 0.41 s)
+- packages: release penguin-kernel-35, not on Dropbox yet
+
+Run 50840445817 on 8e6f70c3: success
