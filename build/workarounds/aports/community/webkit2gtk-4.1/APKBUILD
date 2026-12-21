@@ -72,6 +72,9 @@ prepare() {
 	# "function signature mismatch" and bound the call to a stub that traps (the network process stopped on its first
 	# resource load, try 12). The generated code now completes a message's argument types first.
 	_edit Source/WebKit/Scripts/webkit/messages.py 's/\x27        IPC::%s<Messages::%s::%s>\(%s%%s\);\\n\x27 % \(dispatch_function, receiver\.name, message\.name, connection\)/\x27        static_assert(sizeof(Messages::%s::%s::Arguments) > 0); IPC::%s<Messages::%s::%s>(%s%%s);\\n\x27 % (receiver.name, message.name, dispatch_function, receiver.name, message.name, connection)/g; s/\x27        IPC::%s<Messages::%s::%s>\(connection, decoder%s, %s, &%s\);\\n\x27 % \(dispatch_function, receiver\.name, message\.name, maybe_reply_encoder,/\x27        static_assert(sizeof(Messages::%s::%s::Arguments) > 0); IPC::%s<Messages::%s::%s>(connection, decoder%s, %s, &%s);\\n\x27 % (receiver.name, message.name, dispatch_function, receiver.name, message.name, maybe_reply_encoder,/g' 'static_assert\(sizeof\(Messages::%s::%s::Arguments'
+	# A failed RELEASE_ASSERT is std::abort() in a build without DEVELOPER_MODE: the process ends with "Aborted" and nothing
+	# says where. On wasm it is WTFCrash(), a trap, and the host prints the trap with the names of the functions on the stack.
+	_edit Source/WTF/wtf/Assertions.h 's/#elif !ENABLE\(DEVELOPER_MODE\) && !OS\(DARWIN\)\n/#elif !ENABLE(DEVELOPER_MODE) && !OS(DARWIN) && !defined(__wasm__)\n/' '!OS\(DARWIN\) && !defined\(__wasm__\)'
 	# walios's <unistd.h> has fork() as a macro (fork is done with setjmp in the calling function), which
 	# takes Skia's SkStream::fork() for the system call: that method gets another name
 	local n=0 f2; for f2 in $(grep -rlE '\bfork\(\)' Source/ThirdParty/skia Source/WebCore/platform/graphics/skia 2>/dev/null); do
