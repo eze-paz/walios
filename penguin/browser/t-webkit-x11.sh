@@ -23,6 +23,9 @@ H
 U=file:///tmp/t.html; [ "${PAGE:-simple}" = simple ] || U=$PAGE
 chmod 755 /usr/bin/MiniBrowser /usr/libexec/webkit2gtk-4.1/* 2>/dev/null   # (a package packed on Windows has no modes)
 ls -l /usr/bin/MiniBrowser /usr/libexec/webkit2gtk-4.1/ | cut -c1-120
+# the two processes MiniBrowser starts run under a wrapper that notes how each one ended (an exit status over 128 is a signal)
+for p in WebKitWebProcess WebKitNetworkProcess; do d=/usr/libexec/webkit2gtk-4.1; mv $d/$p $d/$p.real
+  printf '#!/bin/sh\n%s/%s.real "$@" 2>>/tmp/%s.log; echo "%s ended: status $?" >>/tmp/ended.log\n' $d $p $p $p > $d/$p; chmod 755 $d/$p; done
 export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
 t0=$(s)
 /usr/bin/MiniBrowser ${MBFLAGS:-} $U > /tmp/mb.log 2>&1 &
@@ -32,6 +35,8 @@ echo "@t $(s) dump (started at $t0); MiniBrowser $(kill -0 $pid 2>/dev/null && e
 echo "== ps"; ps 2>/dev/null | grep -i "webkit\|minibrowser" | grep -v grep | cut -c1-160
 echo "== title"; xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | cut -c1-100; xwininfo -root -tree 2>/dev/null | grep -i "js ran\|minibrowser\|webkit" | head -5 | cut -c1-160
 echo "== mb.log"; tail -30 /tmp/mb.log | cut -c1-300
+echo "== ended"; cat /tmp/ended.log 2>/dev/null; for p in WebKitWebProcess WebKitNetworkProcess; do echo "-- $p"; tail -15 /tmp/$p.log 2>/dev/null | cut -c1-300; done
+echo "== dmesg"; dmesg 2>/dev/null | tail -${DMESG:-25} | cut -c1-240
 echo "== xvfb"; tail -c 300 /tmp/xvfb.log
 xwd -root -silent > /tmp/screen.xwd; ls -l /tmp/screen.xwd
 echo "@@FB"; gzip -c /tmp/screen.xwd | base64 | tr -d '\n'; echo; echo "@@END"
