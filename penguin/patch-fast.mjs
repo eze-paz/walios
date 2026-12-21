@@ -59,7 +59,7 @@ if (process.env.FAST !== '0') {
                 let exec = null;
                 if (user_memory === UserMemory.Exec) {`);
   sub('                const c = user.context; if (!c) return c; const dl = user.dlState(false);\n', '                const c = user.context; if (!c) return c; const dl = user.dlState(false);\n                if (fast) return c;\n');
-  sub('        const message = raw;\n', '        const message = raw;\n        if (message.type === "setup") { setup_fast(message); return; }\n        if (message.type === "link") { fast.crew.link(message.port, start_fast); return; }\n        if (message.type === "module") { fast.images.add(message.i, message.module); return; }\n');
+  sub('        const message = raw;\n', '        const message = raw;\n        if (message.type === "setup") { setup_fast(message); return; }\n        if (message.type === "link") { fast.crew.link(message.port, start_fast); return; }\n        if (message.type === "module") { fast.images.add(message.i, message.module); return; }\n        if (message.type === "module_drop") { fast.images.forget(); return; }\n');
   sub('function worker_imports({ vmlinux, memory }, user) {', `/** One less worker that uses the memory of the program that lent it. */
 function release_share(c) { if (c && c.borrowed) { c.borrowed = false; if (c.blk) c.blk.drop(); else Atomics.sub(c.shares, 0, 1); } }
 // A program's memory: its own, or its block of the shared one (which its worker must hold meanwhile).

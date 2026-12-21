@@ -130,3 +130,40 @@ The kernel's real idle cost stays the 128 MB buffer with 584 pages (37 MB)
 touched; capping it honestly would mean a host patch to the devicetree's
 memory `reg`, and since only touched pages cost, the most it could save is
 small.
+
+## Round 7: two redesigns measured (2026-12-21)
+
+**Idle image drop.** The fleet now drops every compiled program
+(`WebAssembly.Module` objects in the workers) after 15 s with no start
+(`FLEET_IMG_DROP`, 0 = never; only while every worker is idle), and workers
+empty their `Images` on a `module_drop` message. Same-run readings, headless
+Chromium on the Mac: idle 436 → 424 MB own when the drop fires, about 12 MB.
+After a drop, the next start recompiles: verified — boot, wait 20 s, then run
+Python (`bench.py` finished normally from a fresh compile).
+
+**Lazy rootfs (`LAZY=1` in run-chrome.mjs).** The initramfs is replaced by a
+tiny cpio (init + busybox-less dirs) whose init mounts the real rootfs over a
+virtio-fs device (`tag=rootfs`) served by the page: a manifest at
+`/rootfs.json`, file bytes fetched from `/rootfs/<path>` on demand, plus a
+small in-memory overlay for writes (create/write/mkdir/symlink/mknod), so
+/dev, /tmp and the devtmpfs mount work like before. Only what Linux opens is
+pulled over the queue — boot fetched `init2` (589 B) and `busybox.wasm`
+(1.9 MB) instead of the ~130 MB Python cpio living in kernel memory for ever.
+Idle readings, same setup as round 6: **330 / 661 MB** with `LAZY=1` against
+434 / 736 without (and 357/674 and 341/672 in earlier runs of the same build).
+The wasm pool also grows less (106 MB against 299 reserved), though unused
+reservation costs nothing anyway. `t-fork.sh` 18 of 18 on the normal path
+after the refactor; normal (non-LAZY) boots verified.
+
+Not free, and not final: the page serves the rootfs over HTTP from the same
+Node server, so a production version needs a real store (HTTP/OPFS range
+fetches) and the overlay loses writes on reload; reads pay a round trip per
+file (mostly hidden by the kernel's page cache after first touch). Python ran
+in earlier spikes from the same tree, but a full `mods.py`/`t-start.sh` pass on
+LAZY has not run yet.
+
+**Not started: kernel threads sharing one worker** — the remaining deep cut
+(~20–30 idle workers, each with a kernel instance, measured at roughly 10 MB
+each in round 4). It means reworking how `@lowland/kernel` spawns one worker
+per kthread into a pooled scheduler in the host, which touches the patched
+`worker.js` glue in several places; not attempted in this round.

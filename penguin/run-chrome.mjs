@@ -1,6 +1,6 @@
 // node -r pre.cjs run-chrome.mjs <linux|walios> '<script>' [cpus]: the same shell script in headless Chromium on either kernel.
 import './queue.mjs';
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { createRequire } from 'node:module'; import { rootfs, convert } from './rootfs.mjs'; import { untar } from './tar.mjs'; import { WALIOS } from './walios-dir.mjs'; import { convertModules, way, OPT } from './to-block.mjs';
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { createRequire } from 'node:module'; import { rootfs, rootfsEntries, convert } from './rootfs.mjs'; import { untar } from './tar.mjs'; import { WALIOS } from './walios-dir.mjs'; import { convertModules, way, OPT } from './to-block.mjs';
 const blkSo = (l) => (process.env.BLOCKS && !process.env.RAWSO ? convertModules(l) : l);
 // MULTI=sep,old,new: several versions of Python side by side, as /usr/bin/py-<name>, with MULTINP=1 also numpy in /site-<name> (t-cost.sh; the names are in to-block.mjs)
 function multi() { const np = process.env.MULTINP ? untar('bin/walios-numpy.tar.gz', '').map((e) => ({ ...e, path: e.path.replace(/^\.\//, '') })).filter((e) => !/\/(tests|__pycache__)(\/|$)|\.pyi$/.test(e.path) && /^(numpy|_shims|[^/]+$)/.test(e.path) && !/(^|\/)\.?$/.test(e.path)) : [];
@@ -10,10 +10,69 @@ setTimeout(() => { console.log('[stuck: stopped a minute after the time limit]')
 const bench = fs.readFileSync(WAL + '/tests/bench/python/bench.py'), micro = fs.readFileSync('micro.py');
 const NET = process.env.NET && await (await import('./net-hook.mjs')).netHook();
 const hook = process.env.HOOK ? await import(new URL(process.env.HOOK, import.meta.url)) : {};   // optional, see fs-hook.mjs: init(script), page, serve(), launch(), after()
-const init = which === 'linux' && (hook.init?.(script) || rootfs((process.env.MINIMAL ? '' : 'export PYTHONHOME=/py PYTHONPATH=/site-packages/_shims:/py/Lib:/site-packages PYTHONDONTWRITEBYTECODE=1\n') + 'cd /root\n' + script, [...(process.env.MINIMAL ? [] : [{ path: 'py', dir: true }, ...untar('bin/pylib.tar.gz', 'py/'), { path: 'site-packages', dir: true }, ...(process.env.PKGS || '').split(',').filter(Boolean).flatMap((p) => blkSo(untar('bin/' + p + '.tar.gz', 'site-packages/'))).filter((e) => !/\/(tests|__pycache__)(\/|$)|\.pyi$/.test(e.path)).map((e) => ({ ...e, path: e.path.replace('/./', '/') })).filter((e) => !/\/\.?$/.test(e.path) && new RegExp(process.env.ONLY || '.').test(e.path)), { path: 'root/mods.py', data: fs.readFileSync('t-mods.py') }, { path: 'root/spawn.py', data: fs.readFileSync('t-spawn.py') }, ...multi(), { path: 'root/loopcost.py', data: fs.readFileSync('t-loopcost.py') }, { path: 'root/stop.sh', data: fs.readFileSync('t-stop.sh') }, { path: 'root/ctrlc.py', data: fs.readFileSync('t-ctrlc.py') }, { path: 'root/npbench.py', data: fs.readFileSync('t-npbench.py') }]), ...(process.env.MINIMAL ? [] : [{ path: 'usr/bin/python3', data: process.env.BLOCKS && process.env.PYBLK ? fs.readFileSync(process.env.PYBLK) : convert(fs.readFileSync(process.env.PYBIN || 'bin/python_cxx.wasm')) }]), { path: 'root/bench.py', data: bench }, { path: 'root/micro.py', data: micro }, ...(hook.files || []), ...(NET?.files || [])]));
+const script0 = (process.env.MINIMAL ? '' : 'export PYTHONHOME=/py PYTHONPATH=/site-packages/_shims:/py/Lib:/site-packages PYTHONDONTWRITEBYTECODE=1\n') + 'cd /root\n' + script;
+const extra = [...(process.env.MINIMAL ? [] : [{ path: 'py', dir: true }, ...untar('bin/pylib.tar.gz', 'py/'), { path: 'site-packages', dir: true }, ...(process.env.PKGS || '').split(',').filter(Boolean).flatMap((p) => blkSo(untar('bin/' + p + '.tar.gz', 'site-packages/'))).filter((e) => !/\/(tests|__pycache__)(\/|$)|\.pyi$/.test(e.path)).map((e) => ({ ...e, path: e.path.replace('/./', '/') })).filter((e) => !/\/\.?$/.test(e.path) && new RegExp(process.env.ONLY || '.').test(e.path)), { path: 'root/mods.py', data: fs.readFileSync('t-mods.py') }, { path: 'root/spawn.py', data: fs.readFileSync('t-spawn.py') }, ...multi(), { path: 'root/loopcost.py', data: fs.readFileSync('t-loopcost.py') }, { path: 'root/stop.sh', data: fs.readFileSync('t-stop.sh') }, { path: 'root/ctrlc.py', data: fs.readFileSync('t-ctrlc.py') }, { path: 'root/npbench.py', data: fs.readFileSync('t-npbench.py') }]), ...(process.env.MINIMAL ? [] : [{ path: 'usr/bin/python3', data: process.env.BLOCKS && process.env.PYBLK ? fs.readFileSync(process.env.PYBLK) : convert(fs.readFileSync(process.env.PYBIN || 'bin/python_cxx.wasm')) }]), { path: 'root/bench.py', data: bench }, { path: 'root/micro.py', data: micro }, ...(hook.files || []), ...(NET?.files || [])];
+const LAZY = !!process.env.LAZY && which === 'linux';
+let lazyEntries = null;
+const lazyRootfs = (s, x) => {
+  lazyEntries = rootfsEntries(s, x);
+  lazyEntries.find((e) => e.path === 'init').path = 'init2';
+  return rootfs('mount -t virtiofs rootfs /newroot\nexec switch_root /newroot /init2\n', [{ path: 'newroot', dir: true }]);
+};
+const init = which === 'linux' && (hook.init?.(script) || (process.env.LAZY ? lazyRootfs(script0, extra) : rootfs(script0, extra)));
 const H = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' }, T = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json' };
 const page = `<!doctype html><meta charset=utf-8><script type=module>
 ${hook.page || ''}
+${process.env.LAZY ? `
+window.__plugins = async () => { try {
+  const { fileSystemDevice, FSError } = await import('/host/dist/virtio/fs.js');
+  const man = await (await fetch('/rootfs.json')).json();
+  const byPath = new Map(), kids = new Map();
+  for (const e of man) { const p = e.p.replace(/^\\/+|\\/+$/g, ''); byPath.set(p, e);
+    const i = p.lastIndexOf('/'), d = i < 0 ? '' : p.slice(0, i), n = i < 0 ? p : p.slice(i + 1);
+    if (!kids.has(d)) kids.set(d, []); kids.get(d).push([n, p]); }
+  const MODE_DIR = 0o40755, MODE_FILE = 0o100755, MODE_LINK = 0o120777;
+  const modeOf = (e) => (e.d ? MODE_DIR : e.l !== undefined ? MODE_LINK : MODE_FILE);
+  const B = (n) => BigInt(n || 0);
+  const attrs = (p) => { const e = p === '' ? { d: 1 } : byPath.get(p); if (e === undefined) throw new FSError('ENOENT');
+    return { size: B(e.s), mode: modeOf(e), atime: 0n, mtime: 0n, ctime: 0n, atimensec: 0, mtimensec: 0, ctimensec: 0 }; };
+  const cache = new Map();
+  const node = (p) => ({ p });
+  const trace = (name, args, r) => { try { console.log('.out fs ' + name + ' ' + Array.from(args).map((x) => (x && x.p !== undefined ? x.p : String(x)).slice(0, 60)).join(' ') + (r instanceof Promise ? '' : '')); } catch {} return r; };
+  const fs = { root: node(''),
+    async lookup(dir, name) { const p = dir.p ? dir.p + '/' + name : name; if (!byPath.has(p)) throw new FSError('ENOENT'); return node(p); },
+    async getattr(n) { return attrs(n.p); },
+    async access() {},
+    async open() { return null; }, async opendir() { return null; },
+    async release() {}, async releasedir() {},
+    async readlink(n) { const e = byPath.get(n.p); if (!e || e.l === undefined) throw new FSError('EINVAL'); return e.l; },
+    async read(n, h, off, len) { const p = n.p; let c = cache.get(p); if (c === undefined) { const r = await fetch('/rootfs/' + p.split('/').map(encodeURIComponent).join('/')); if (!r.ok) { console.log('.out[read-fail] ' + p + ' ' + r.status); throw new FSError('EIO'); } c = new Uint8Array(await r.arrayBuffer()); cache.set(p, c); }
+      return c.subarray(Number(off), Number(off) + Number(len)); },
+    async *readdir(n) { for (const [nm, cp] of kids.get(n.p) || []) yield { name: nm, node: node(cp), mode: modeOf(byPath.get(cp)) }; },
+    // in-memory overlay for writes (tmp-style); the served rootfs itself stays read-only
+    async create(dir, name, ctx, flags) { const p = (dir.p ? dir.p + '/' : '') + name; over.set(p, new Uint8Array(0)); return node(p); },
+    async write(p, h, off, data) { const cur = over.get(p.p) || new Uint8Array(0); const o = Number(off), end = o + data.length;
+      const next = end > cur.length ? new Uint8Array(end) : cur.slice(); if (end > cur.length) next.set(cur); next.set(data, o); over.set(p.p, next); return data.length; },
+    async flush() {}, async fsync() {},
+    async mkdir(dir, name) { const p = (dir.p ? dir.p + '/' : '') + name; over.set(p, 'dir'); return node(p); },
+    async symlink(dir, name, target) { const p = (dir.p ? dir.p + '/' : '') + name; over.set(p, 'lnk:' + target); return node(p); },
+    async mknod(dir, name) { const p = (dir.p ? dir.p + '/' : '') + name; over.set(p, 'nod'); return node(p); },
+    async unlink() {}, async rmdir() {},
+    async setattr(p, changes) { return attrs(p.p); } };
+  const over = new Map();
+  const baseGetattr = fs.getattr, baseLookup = fs.lookup, baseRead = fs.read, baseReaddir = fs.readdir;
+  const overAttrs = (v) => (typeof v === 'string' && v.startsWith('lnk:') ? { size: 0n, mode: MODE_LINK } : v === 'dir' ? { size: 0n, mode: MODE_DIR } : v === 'nod' ? { size: 0n, mode: 0o60600 } : { size: BigInt(v.length), mode: MODE_FILE });
+  fs.getattr = async (n) => { const v = over.get(n.p); if (v !== undefined) return overAttrs(v); return baseGetattr(n); };
+  fs.lookup = async (d, name) => { const p = (d.p ? d.p + '/' : '') + name; if (over.has(p)) return node(p); return baseLookup(d, name); };
+  fs.read = async (n, h, off, len) => { const v = over.get(n.p); if (v !== undefined && typeof v !== 'string') { const o = Number(off); return v.subarray(o, o + Number(len)); } return baseRead(n, h, off, len); };
+  fs.readdir = async function* (n) { const seen = new Set(); for await (const e of baseReaddir(n)) { seen.add(e.name); yield e; } for (const [k, v] of over) { const i = k.lastIndexOf('/'), d = i < 0 ? '' : k.slice(0, i), nm = i < 0 ? k : k.slice(i + 1); if (d === n.p && !seen.has(nm)) yield { name: nm, node: node(k), mode: overAttrs(v).mode }; } };
+  for (const k of ['lookup', 'getattr', 'access', 'open', 'opendir', 'release', 'releasedir', 'readlink', 'read', 'readdir']) {
+    const f = fs[k]; if (!f) continue;
+    fs[k] = function (...a) { try { const r = f.apply(this, a); if (r && r.then) return r.catch((e) => { console.log('[fs] ' + k + ' ERR ' + (e && e.message || e)); throw e; }); return r; }
+      catch (e) { console.log('[fs] ' + k + ' ERR ' + (e && e.message || e)); throw e; } };
+  }
+  return [fileSystemDevice(fs, { tag: 'rootfs' })];
+  } catch (e) { window.__out += '[plugins] ' + (e && e.stack || e); throw e; } };` : ''}
 globalThis.WORKER_POOL = ${+(process.env.POOL ?? 2)}; ${process.env.HOLD ? 'globalThis.SPARE_MEMORIES = ' + +process.env.HOLD + ';' : ''}
 const { bootMachine, consoleDevice, entropyDevice, traceBuf } = await import('/host/dist/index.js'); window.__traceBuf = traceBuf;
 if (${+(process.env.POOL ?? 2)}) { globalThis.WORKER_POOL = ${+(process.env.POOL ?? 2)}; await (await import('/host/dist/platform.js')).preparePool(); }
@@ -32,6 +91,8 @@ try { const init = new Uint8Array(await (await fetch('/init.cpio')).arrayBuffer(
 const srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.split('?')[0]);
   if (hook.serve?.(q, r, p, H)) return;
   if (p === '/linux.html') { r.writeHead(200, { ...H, 'Content-Type': 'text/html' }); return r.end(page); }
+  if (LAZY && p === '/rootfs.json') { r.writeHead(200, { ...H, 'Content-Type': 'application/json' }); return r.end(JSON.stringify(lazyEntries.map((x) => ({ p: x.path, d: x.dir ? 1 : undefined, l: x.link, s: x.data ? (typeof x.data === 'string' ? Buffer.byteLength(x.data) : x.data.length) : (x.node ? 0 : undefined) })))); }
+  if (LAZY && p.startsWith('/rootfs/')) { const q = p.slice(8); const x = lazyEntries.find((y) => y.path === q); if (!x || x.dir) { console.error('[rootfs] MISS ' + q); r.writeHead(404); return r.end(); } console.error('[rootfs] GET ' + q + ' ' + (x.data ? x.data.length : 'special')); r.writeHead(200, { ...H, 'Content-Type': 'application/octet-stream' }); return r.end(typeof x.data === 'string' ? Buffer.from(x.data) : x.data); }
   if (p === '/init.cpio') { r.writeHead(200, H); return r.end(init); }
   let f = p.startsWith('/host/') ? path.resolve('./' + (process.env.HOSTDIR || 'host') + p.slice(5)) : p.startsWith('/walios/') ? path.join(WAL, p.slice(8)) : ''; if (f && p.endsWith('/')) f = path.join(f, 'index.html');
   if (!f || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); } r.writeHead(200, { ...H, 'Content-Type': T[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r); });
@@ -40,6 +101,7 @@ const pw = createRequire(import.meta.url)('playwright'), kind = pw[process.env.B
   // WebKit gives file storage only to a window with a profile on disk; a HOOK with launch() brings its own profile
   prof = !hook.launch && process.env.BROWSER === 'webkit' && process.platform === 'darwin' && fs.mkdtempSync('/tmp/penguin-webkit-'), b = await (hook.launch ? hook.launch(kind) : prof ? kind.launchPersistentContext(prof, { headless: true }) : kind.launch({ headless: true })), pg = await b.newPage();
 if (prof) process.on('exit', () => fs.rmSync(prof, { recursive: true, force: true }));
+pg.on('pageerror', (e) => console.log('[pageerror] ' + e.message));
 pg.on('console', (m) => { if (process.env.VERBOSE || /adapter|^.out/.test(m.text())) console.log('[console] ' + m.text().slice(0, 300)); }); pg.on('crash', () => console.log('[page crashed]'));
 try {
   if (which === 'linux') { await pg.goto(O + '/linux.html'); await pg.waitForFunction(() => window.__done, null, { timeout: TMO, polling: 250 }); if (process.env.TRACE) fs.writeFileSync(process.env.TRACE, JSON.stringify(await pg.evaluate(() => window.__tr)));

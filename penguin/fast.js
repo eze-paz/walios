@@ -14,6 +14,12 @@ export const createShared = () => ({ table: new SharedArrayBuffer((ST + MAXID) *
 
 // --- the page: makes workers, passes ports on, gives every worker each compiled program
 export function createFleet(spawn, base, want) {
+  // When nothing has started for a while, every worker forgets its compiled programs
+  // (the WebAssembly.Module objects are the cost; the next start compiles again).
+  // FLEET_IMG_DROP ms, 0 = never. Only while every worker is idle.
+  const imgDrop = +(globalThis.FLEET_IMG_DROP ?? 15000);
+  let lastStart = Date.now(), dropped = false;
+  const allIdle = (t) => { const n = Math.min(Atomics.load(t, NEXT), 60000); for (let i = 0; i < n; i++) { const st = Atomics.load(t, ST + i); if (st !== GONE && st !== READY && st !== FULL) return false; } return true; };
   const shared = createShared(), t = new Int32Array(shared.table), all = new Map(), modules = []; let closed = false, later = false; t[WANT] = want;
   // How many idle workers may hold a memory. WebKit crashes the page when many memories of 2 GB are reserved at once.
   // In the one shared memory: one for every 64 MB of it.
@@ -27,7 +33,8 @@ export function createFleet(spawn, base, want) {
     case 'fast_refill': refill(); return true;
     case 'fast_module': modules.push([m.i, m.module]); for (const [k, w] of all) if (k !== id) w.post({ type: 'module', i: m.i, module: m.module }); return true;
     case 'fast_gone': all.delete(id); refill(); return true; } return false; }
-  return { open: refill, start(init) { for (const [id, w] of all) if (Atomics.compareExchange(t, ST + id, READY, BUSY) === READY || Atomics.compareExchange(t, ST + id, FULL, BUSY) === FULL) { Atomics.sub(t, IDLE, 1); w.post(init); refill(); return; } add(Atomics.add(t, NEXT, 1), false).post(init); refill(); },
+  if (imgDrop) { const timer = setInterval(() => { if (closed || dropped) return; if (Date.now() - lastStart < imgDrop || !allIdle(t)) return; dropped = true; modules.length = 0; for (const [, w] of all) w.post({ type: 'module_drop' }); }, Math.min(imgDrop, 5000)).unref?.(); }
+  return { open: refill, start(init) { lastStart = Date.now(); dropped = false; for (const [id, w] of all) if (Atomics.compareExchange(t, ST + id, READY, BUSY) === READY || Atomics.compareExchange(t, ST + id, FULL, BUSY) === FULL) { Atomics.sub(t, IDLE, 1); w.post(init); refill(); return; } add(Atomics.add(t, NEXT, 1), false).post(init); refill(); },
     close: () => { closed = true; } };
 }
 
@@ -57,6 +64,7 @@ export class Crew {
 export class Images {
   constructor(shared, post) { this.m = shared.images; this.x = new Int32Array(shared.index); this.post = post; this.mods = new Map(); this.ids = new WeakMap(); this.same = new WebAssembly.Instance(new WebAssembly.Module(SAME), { e: { m: shared.images } }).exports.c; }
   add(i, module) { if (!this.mods.has(i)) { this.mods.set(i, module); this.ids.set(module, i); } }
+  forget() { this.mods.clear(); this.ids = new WeakMap(); }
   e(i, k) { return this.x[16 + SLOTS + i * 8 + k]; }
   u8() { const end = IMAGES + Atomics.load(this.x, 2); if (this.m.buffer.byteLength < end) this.m.grow(0); return new Uint8Array(this.m.buffer); }
   begin(size) { this.size = size; this.buf = null; this.at = 0; this.cand = this.next(0); if (this.cand < 0) this.buf = new Uint8Array(size); }
