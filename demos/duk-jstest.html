@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>NetSurf JS proof</title></head>
+<body>
+<h2>NetSurf JavaScript proof</h2>
+<p id="js">JS OFF - the script did not run</p>
+<p id="ua"></p>
+<script>
+document.getElementById("js").textContent = "JS ON - the script ran";
+try { document.getElementById("ua").textContent = "engine: " + navigator.userAgent; } catch (e) {}
+</script>
+</body></html>
