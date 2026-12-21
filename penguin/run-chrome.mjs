@@ -73,9 +73,9 @@ window.__plugins = async () => { try {
   }
   return [fileSystemDevice(fs, { tag: 'rootfs' })];
   } catch (e) { window.__out += '[plugins] ' + (e && e.stack || e); throw e; } };` : ''}
-globalThis.WORKER_POOL = ${+(process.env.POOL ?? 2)}; ${process.env.HOLD ? 'globalThis.SPARE_MEMORIES = ' + +process.env.HOLD + ';' : ''}
+globalThis.WORKER_POOL = ${+(process.env.POOL ?? 8)}; ${process.env.HOLD ? 'globalThis.SPARE_MEMORIES = ' + +process.env.HOLD + ';' : ''}
 const { bootMachine, consoleDevice, entropyDevice, traceBuf } = await import('/host/dist/index.js'); window.__traceBuf = traceBuf;
-if (${+(process.env.POOL ?? 2)}) { globalThis.WORKER_POOL = ${+(process.env.POOL ?? 2)}; await (await import('/host/dist/platform.js')).preparePool(); }
+if (${+(process.env.POOL ?? 8)}) { globalThis.WORKER_POOL = ${+(process.env.POOL ?? 8)}; await (await import('/host/dist/platform.js')).preparePool(); }
 let pool; if (${+(process.env.BLOCKS || 0)}) { const P = await import('/host/dist/pool.js'); pool = P.createPool(Math.min(65535, ${+(process.env.BLOCKS || 0)} * 16));
   const sw = new Worker('/host/dist/swap-worker.js', { type: 'module' }); sw.postMessage({ ...pool, file: ${!!process.env.SWAPFILE} }); await new Promise((r) => { sw.onmessage = r; });
   const c = new Int32Array(pool.ctl); window.__stats = () => Object.entries(P.STATS).map(([k, i]) => k + '=' + c[i]).join(' '); }

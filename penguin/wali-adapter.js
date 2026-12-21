@@ -79,11 +79,12 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     if (r < 0) throw new Error('wasm_get_args: ' + r);
     view();
     const envc = u32[(p >> 2) + 1], argc = u32[(p >> 2) + 2], av = u32[(p >> 2) + 3], ev = u32[(p >> 2) + 4];
-    const str = (q) => { let e = q; while (u8[e]) e++; return u8.slice(q, e); };
+    let end = p + 20; const str = (q) => { let e = q; while (u8[e]) e++; end = Math.max(end, e + 1); return u8.slice(q, e); };
     argv = []; for (let i = 0; i < argc; i++) argv.push(str(u32[(av >> 2) + i]));
     const parts = []; let n = 0; for (let i = 0; i < envc; i++) { const s = str(u32[(ev >> 2) + i]); parts.push(s); n += s.length + 1; }
     envBytes = new Uint8Array(n); let o = 0; for (const s of parts) { envBytes.set(s, o); o += s.length + 1; }
-    release(p, ARGS_PAGES * PAGE);
+    // the strings stay where the kernel put them, as on Linux's stack: it reads /proc/<pid>/cmdline and environ from there (mm->arg_start)
+    const keep = up(end - p); if (keep < ARGS_PAGES * PAGE) release(p + keep, ARGS_PAGES * PAGE - keep);
   }
 
   // ---- memory: the kernel has no mmap for wasm programs, so it is done here, per process, in steps of 4 KB.
@@ -150,19 +151,24 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   // one, what this process changed (compared with a second copy, the twin) is written to the file; after it, what others changed is read.
   // That is enough for programs that guard shared data with locks, pipes or signals, and for one process using its own file. It is not
   // enough for two processes that meet only through atomic instructions (a spinlock or a mutex in shared memory).
-  // Map: [0] start, [1] length, [2] file, [3..4] offset, [5] 1 = writable, [6] twin, [7] System V id + 1, [8..9] the file's change time last seen
+  // Map: [0] start, [1] length, [2] file, [3..4] offset, [5] 1 = writable, [6] twin, [7] System V id + 1, [8..9] the file's change time last seen,
+  // [10] 1 = Xvfb's screen, synced less often (see display())
   const MMAX = 56, ment = (m) => (ctl >> 2) + 16 + 16 * m, nshared = () => { if (!ctl) return 0; view(); return u32[(ctl >> 2) + 3]; };
   const mapAt = (p) => { view(); for (let m = 0; m < MMAX; m++) { const e = ment(m); if (u32[e + 1] && p >= u32[e] && p < u32[e] + u32[e + 1]) return m; } return -1; };
   const STRONG = new Set(['fcntl', 'flock', 'kill', 'tgkill', 'wait4', 'waitid', 'semop', 'semtimedop', 'msgsnd', 'msgrcv', 'execve', 'execveat', 'fsync', 'fdatasync'].map((n) => 'SYS_' + n));
   const WEAK = new Set(['read', 'write', 'readv', 'writev', 'pread64', 'pwrite64', 'preadv', 'pwritev', 'sendmsg', 'recvmsg', 'sendto', 'recvfrom', 'poll', 'ppoll', 'select', 'pselect6', 'epoll_wait', 'epoll_pwait', 'nanosleep', 'clock_nanosleep',
     'sched_yield', 'sendfile', 'copy_file_range', 'ftruncate', 'rt_sigsuspend', 'rt_sigtimedwait', 'pause', 'accept', 'accept4', 'connect'].map((n) => 'SYS_' + n));
+  // the timeout argument of the calls Xvfb waits in (ospoll: epoll, else poll), cut short while a sync of its screen is due (FBMS)
+  const WAITARG = { SYS_epoll_wait: 3, SYS_epoll_pwait: 3, SYS_poll: 2 };
   let syncing = false;
   function withMaps(wait, f) { if (syncing) return; view(); const at = () => (ctl >> 2) + 4; while (Atomics.compareExchange(i32, at(), 0, 1) !== 0) { if (!wait) return; K1(NR.sched_yield, 0, 0, 0, 0, 0, 0); view(); } syncing = true; try { return f(); } finally { syncing = false; view(); Atomics.store(i32, at(), 0); } }
   const changed = (fd) => { const t = S() + 4096; view(); u8[t + 512] = 0; if (K1(NR.statx, fd, t + 512, 0x1000, 0x7ff, t, 0) < 0 || K1(NR.clock_gettime64, 0, t + 256, 0, 0, 0, 0) < 0) return null; view();
     const s = u32[(t + 96) >> 2], ns = u32[(t + 104) >> 2], fresh = (u32[(t + 256) >> 2] - s) * 1e9 + u32[(t + 264) >> 2] - ns < 5e7;   // the clock of files has steps of some milliseconds: a second change could have the same time
     return { size: u32[(t + 40) >> 2] + u32[(t + 44) >> 2] * 4294967296, s, ns, fresh }; };
-  function syncOne(m) {
-    view(); let e = ment(m); const at = u32[e], len = u32[e + 1], fd = i32[e + 2], off = u32[e + 3] + u32[e + 4] * 4294967296, writable = u32[e + 5] & 1, twin = u32[e + 6]; if (!len || fd < 0) return; let st = changed(fd); if (!st) return; view();
+  // Xvfb's screen (display()): synced at most every FBMS ms; fbDue: a sync was skipped since the last one, so a wait is cut short to make it
+  const FBMS = 33; let fbAt = 0, fbDue = false, fbLen = 0;
+  function syncOne(m, force = true) {
+    view(); let e = ment(m); const at = u32[e], len = u32[e + 1], fd = i32[e + 2], off = u32[e + 3] + u32[e + 4] * 4294967296, writable = u32[e + 5] & 1, twin = u32[e + 6]; if (!len || fd < 0) return; if (u32[e + 10]) { const t = performance.now(); if (!force && t - fbAt < FBMS) { fbDue = true; return; } fbAt = t; fbDue = false; } let st = changed(fd); if (!st) return; view();
     const n = Math.min(len, st.size - off), wr = (from, to) => { const o = off + from; K1(NR.pwrite64, fd, twin + from, to - from, o >>> 0, Math.floor(o / 4294967296), 0); view(); }; let wrote = false;
     if (writable && n > 0) for (let q = 0; q < n; q += PG) { const a = (at + q) >> 2, b = (twin + q) >> 2, w = PG >> 2; let i = 0; while (i < w && u32[a + i] === u32[b + i]) i++; if (i === w) continue;
       while (i < w) { if (u32[a + i] === u32[b + i]) { i++; continue; } let j = i; while (j < w && u32[a + j] !== u32[b + j]) j++;   // words [i, j) changed; only the bytes that did are written
@@ -175,17 +181,20 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     view(); e = ment(m); u32[e + 8] = st.fresh ? 0 : st.s; u32[e + 9] = st.ns;
   }
   // Large maps (over 4 MB in all) meet only at the calls in STRONG, msync and munmap: comparing them takes too long for every read and write.
-  function sync(strong) { if (syncing || win) return; view(); if (!strong && u32[(ctl >> 2) + 5] > 4194304) return; withMaps(strong, () => { for (let m = 0; m < MMAX; m++) syncOne(m); }); }
+  // Xvfb's screen does not count (fbLen): it has its own limit (FBMS), and with it any other map (a client's MIT-SHM segment) made all maps large.
+  function sync(strong) { if (syncing || win) return; view(); const big = !strong && u32[(ctl >> 2) + 5] - fbLen > 4194304; if (big && !fbLen) return;
+    let ran = false; withMaps(strong, () => { ran = true; for (let m = 0; m < MMAX; m++) { if (big) { view(); if (!u32[ment(m) + 10]) continue; } syncOne(m, strong); } });
+    if (!ran && fbLen) fbDue = true; }   // another thread had the maps: the screen's sync is still due, so the next wait is cut short
   const high = (fd) => { const r = K1(NR.fcntl, fd, 1030 /* F_DUPFD_CLOEXEC */, 800, 0, 0, 0); return r < 0 ? K1(NR.fcntl, fd, 1030, 100, 0, 0, 0) : r; };
   function track(p, len, fd, off, writable, shmid) { // fd < 0: anonymous, needs no file until this process forks
     let h = -1, t = 0; if (fd >= 0) { h = high(fd); if (h < 0) return h; if (writable) { t = alloc(len); if (t < 0) { K1(NR.close, h, 0, 0, 0, 0, 0); return t; } } } view(); if (t) u8.copyWithin(t, p, p + len);
-    const c = lock(); for (let m = 0; m < MMAX; m++) { const e = ment(m); if (u32[e + 1]) continue; u32.set([p, up(len), h, off >>> 0, Math.floor(off / 4294967296), writable, t, shmid ? shmid + 1 : 0, 0, 0], e); Atomics.add(u32, c + 3, 1); if (writable) u32[c + 5] += len; unlock(); return 0; }
+    const c = lock(); for (let m = 0; m < MMAX; m++) { const e = ment(m); if (u32[e + 1]) continue; u32.set([p, up(len), h, off >>> 0, Math.floor(off / 4294967296), writable, t, shmid ? shmid + 1 : 0, 0, 0, 0], e); Atomics.add(u32, c + 3, 1); if (writable) u32[c + 5] += len; unlock(); return 0; }
     unlock(); if (h >= 0) K1(NR.close, h, 0, 0, 0, 0, 0); if (t) release(t, len); return ENOMEM;
   }
   function dropShared(p, len) { if (!nshared()) return; sync(true); for (let m = 0; m < MMAX; m++) { view(); const e = ment(m), a = u32[e], n = u32[e + 1], end = a + n; if (!n || a >= p + len || end <= p) continue; const fd = i32[e + 2], t = u32[e + 6], w = u32[e + 5] & 1;
     if (p > a || p + len < end) { // only a part goes: keep the longer rest mapped
       const front = p - a, back = end - (p + len); if (front >= back) { u32[e + 1] = front; if (t) release(t + front, n - front); } else { const k = n - back, o = u32[e + 3] + u32[e + 4] * 4294967296 + k; u32[e] = a + k; u32[e + 1] = back; u32[e + 3] = o >>> 0; u32[e + 4] = Math.floor(o / 4294967296); if (t) { u32[e + 6] = t + k; release(t, k); } } continue; }
-    u32[e + 1] = 0; Atomics.sub(u32, (ctl >> 2) + 3, 1); if (w) u32[(ctl >> 2) + 5] -= n; if (fd >= 0) K1(NR.close, fd, 0, 0, 0, 0, 0); if (t) release(t, n); } }
+    if (u32[e + 10]) fbLen = 0; u32[e + 1] = 0; Atomics.sub(u32, (ctl >> 2) + 3, 1); if (w) u32[(ctl >> 2) + 5] -= n; if (fd >= 0) K1(NR.close, fd, 0, 0, 0, 0, 0); if (t) release(t, n); } }
   function backAnon() { for (let m = 0; m < MMAX; m++) { view(); let e = ment(m); const p = u32[e], n = u32[e + 1]; if (!n || i32[e + 2] >= 0) continue; const fd = unnamed(0x80000); if (fd < 0) continue; K1(NR.ftruncate, fd, n, 0, 0, 0, 0); let o = 0, r; while (o < n && (r = K1(NR.pwrite64, fd, p + o, n - o, o, 0, 0)) > 0) o += r;
     const h = high(fd), t = alloc(n); K1(NR.close, fd, 0, 0, 0, 0, 0); view(); e = ment(m); if (t > 0) u8.copyWithin(t, p, p + n); i32[e + 2] = h; u32[e + 5] = 1; u32[e + 6] = t; u32[e + 8] = 0; } }
   // Linux cannot see that two addresses in two processes mean the same word, so a wait looks at the word again every few milliseconds.
@@ -230,6 +239,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     for (const [k, u] of TX) if (k === 0 || k === 40 || k === 112 || k === 160) dv.setInt32(t + k, dv.getInt32(p + u, true), true); else dv.setBigInt64(t + k, BigInt(dv.getInt32(p + u, true)), true);
     const r = K(NR.clock_adjtime64, clock, t, 0, 0, 0, 0); if (r < 0) return r; view(); for (const [k, u] of TX) dv.setInt32(p + u, dv.getInt32(t + k, true), true); return r; }
   // Messages on sockets: with a 64-bit long the msghdr and every control message header have 4 bytes of padding more, and the time options keep their old numbers.
+  const TLS_TOS = 0x54;   // net-router.js: a TCP connection whose SYN carries this TOS is TLS done by the relay
   const SOPT = L === 8 ? { 20: 66, 21: 67, 29: 63, 35: 64, 37: 65 } : {}, SBACK = { 63: 29, 64: 35, 65: 37 }, al = (n) => (n + 3) & ~3, CMAX = 1024;
   const MH = LP ? { iov: 16, iovlen: 24, ctl: 32, len: 40, flags: 48, al: (n) => (n + 7) & ~7 } : { iov: 8, iovlen: 12, ctl: 20, len: 24, flags: 32, al };
   const iov = (v, n) => { if (!LP) return v; v >>>= 0; const t = S() + 6144; view(); for (let i = 0; i < n; i++) { dv.setUint32(t + 8 * i, dv.getUint32(v + 16 * i, true), true); dv.setUint32(t + 8 * i + 4, dv.getUint32(v + 16 * i + 8, true), true); } return t; }, few = (n) => (LP ? Math.min(n, 250) : n);
@@ -308,7 +318,11 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   // (Bytes are copied with slice() before decoding: TextDecoder takes no view of shared memory.)
   // Xvfb's framebuffer (-fbdir /tmp): its shared mapping of /tmp/Xvfb_screen0 is marked in the pool, so the page reads the pixels where Xvfb draws them.
   function display(fd, p, len) { const t = S() + 1024, q = enc.encode('/proc/self/fd/' + fd + '\0'); view(); u8.set(q, t); const n = K1(NR.readlinkat, AT_FDCWD, t, t + 64, 200, 0, 0); if (n <= 0) return; view();
-    if (!/^\/tmp\/Xvfb_screen\d+$/.test(dec.decode(u8.slice(t + 64, t + 64 + n)))) return; const c = blk.pool.c, o = blk.pool.f(blk.id, 11); c[o + 1] = len; Atomics.store(c, o, p); }
+    if (!/^\/tmp\/Xvfb_screen\d+$/.test(dec.decode(u8.slice(t + 64, t + 64 + n)))) return; const c = blk.pool.c, o = blk.pool.f(blk.id, 11); c[o + 1] = len; Atomics.store(c, o, p);
+    // Its 4 MB is under the 4 MB of 'large' maps, so it was synced (4 MB compared, the file statted and read back) at every read, write and poll of
+    // Xvfb: 7 s of Xvfb's time while XFCE started (notes/launch.md). The page's picture needs those syncs (it is right only with them), so this map
+    // is synced at most every FBMS (33) ms, and a wait of Xvfb's is cut short so that the last change is synced too (WAITARG).
+    const m = mapAt(p); if (m >= 0) { view(); u32[ment(m) + 10] = 1; fbLen = len; } }
   // A server started on its first client, as walios's kernel does it ("autostart"). $PENGUIN_AUTOSTART lists the addresses: "need=addr,addr;..." with addr a port
   // on 127.0.0.1 or a Unix socket's path ('@' for an abstract one). A connect() to one of them that finds nobody while `need` is installed asks the starter in
   // Linux (it reads the fifo /run/autostart) and tries again every 100 ms for up to 30 s. Anything else, or no starter: the error at once.
@@ -328,7 +342,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     const t = S() + 1024, put = (x) => { const b = enc.encode(x + '\0'); view(); u8.set(b, t); return t; };
     if (entry[0] && !['/usr/bin/', '/bin/', '/usr/local/bin/'].some((d) => K(NR.faccessat, AT_FDCWD, put(d + entry[0]), 1, 0, 0, 0) === 0)) return r;
     const f = K(NR.openat, AT_FDCWD, put('/run/autostart'), 0x80801 /* O_WRONLY | O_NONBLOCK | O_CLOEXEC */, 0, 0, 0); if (f < 0) return r;
-    const line = enc.encode(key + '\n'); view(); u8.set(line, t); K(NR.write, f, t, line.length, 0, 0, 0); K(NR.close, f, 0, 0, 0, 0, 0);
+    const line = enc.encode(key + ' ' + K(NR.getpid, 0, 0, 0, 0, 0, 0) + '\n'); /* + the pid: the server starts in this process's mount namespace (its packages, its /tmp) */ view(); u8.set(line, t); K(NR.write, f, t, line.length, 0, 0, 0); K(NR.close, f, 0, 0, 0, 0, 0);
     // An abstract socket the server may not offer (this Xvfb listens on the file only): once the entry's file is there, the client goes on to it.
     const file = key[0] === '@' && entry[1].split(',').includes(key.slice(1)) ? key.slice(1) : '';
     for (let i = 0; i < 300; i++) { view(); dv.setBigInt64(t, 0n, true); dv.setBigInt64(t + 8, 100000000n, true); if (K(NR.clock_nanosleep64, 1, 0, t, 0, 0, 0) === -4) return -4;
@@ -391,7 +405,8 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     memfd_create: (n, f) => { if (f & ~0x1f) return EINVAL; const r = K(NR.memfd_create, n, f, 0, 0, 0, 0); return r === ENOSYS ? unnamed(f & 1 ? 0x80000 : 0) : r; },
     timer_settime: (t, f, n, o) => K(NR.timer_settime64, t, f, n, o, 0, 0), timer_gettime: (t, o) => K(NR.timer_gettime64, t, o, 0, 0, 0, 0), sched_rr_get_interval: (p, t) => K(NR.sched_rr_get_interval64, p, t, 0, 0, 0, 0),
     sendmsg, recvmsg, sendmmsg: (fd, v, n, fl) => (L === 4 ? K(NR.sendmmsg, fd, v, n, fl, 0, 0) : many(sendmsg, fd, v, n, fl, 0)), recvmmsg: (fd, v, n, fl, t) => (L === 4 ? K(NR.recvmmsg64, fd, v, n, fl, t, 0) : many(recvmsg, fd, v, n, fl, t)),
-    setsockopt: (fd, l, o, p, n) => K(NR.setsockopt, fd, l, l === 1 && SOPT[o] || o, p, n, 0), getsockopt: (fd, l, o, p, n) => K(NR.getsockopt, fd, l, l === 1 && SOPT[o] || o, p, n, 0), ioctl,
+    // walios's private level 0x5457 ('WT'): its relay does this connection's TLS. Linux carries that as the connection's TOS (TLS_TOS), which the router reads off the SYN.
+    setsockopt: (fd, l, o, p, n) => { if (l === 0x5457) { const t = S(); view(); dv.setInt32(t, TLS_TOS, true); return K(NR.setsockopt, fd, 0 /* IPPROTO_IP */, 1 /* IP_TOS */, t, 4, 0); } return K(NR.setsockopt, fd, l, l === 1 && SOPT[o] || o, p, n, 0); }, getsockopt: (fd, l, o, p, n) => K(NR.getsockopt, fd, l, l === 1 && SOPT[o] || o, p, n, 0), ioctl,
     futimesat: (d, p, v) => { let t = 0; if (v) { t = S(); view(); v >>>= 0; for (const i of [0, 16]) { dv.setBigInt64(t + i, dv.getBigInt64(v + i, true), true); dv.setBigInt64(t + i + 8, BigInt(dv.getInt32(v + i + 8, true) * 1000), true); } } return K(NR.utimensat64, d, p, t, 0, 0, 0); }, utimes: (p, v) => sys.futimesat(D, p, v),
     utime: (p, v) => { let t = 0; if (v) { t = S(); view(); v >>>= 0; for (const i of [0, 1]) { dv.setBigInt64(t + 16 * i, dv.getBigInt64(v + 8 * i, true), true); dv.setBigInt64(t + 16 * i + 8, 0n, true); } } return K(NR.utimensat64, D, p, t, 0, 0, 0); },
     readv: (fd, v, n) => K(NR.readv, fd, iov(v, few(n)), few(n), 0, 0, 0), writev: (fd, v, n) => K(NR.writev, fd, iov(v, few(n)), few(n), 0, 0, 0),
@@ -421,6 +436,12 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     },
   };
   sys.vfork = sys.fork;
+  // A NULL path is EFAULT on Linux (page 0 is never mapped); here address 0 is readable memory of the program, so the kernel read an empty
+  // name and said ENOENT (pjdfstest chmod/10, link/17, open/21 ...). Argument positions of the path pointers; *at calls that may take an
+  // empty path with AT_EMPTY_PATH (newfstatat, fchownat, linkat, statx, utimensat) are left alone.
+  const PATHS = { open: [0], openat: [1], creat: [0], stat: [0], lstat: [0], access: [0], faccessat: [1], faccessat2: [1], chmod: [0], fchmodat: [1],
+    chown: [0], lchown: [0], link: [0, 1], unlink: [0], unlinkat: [1], rmdir: [0], mkdir: [0], mkdirat: [1], mknod: [0], mknodat: [1], rename: [0, 1],
+    renameat: [1, 3], renameat2: [1, 3], symlink: [0, 1], symlinkat: [0, 2], readlink: [0], readlinkat: [1], truncate: [0], chdir: [0], chroot: [0] };
   // A loop check found its word set: any system call lets Linux deliver signals, run timers and switch to another program.
   let ready = false; const tick = () => { blk.ticked(); if (ready && state === 'none' && !win) K1(NR.getpid, 0, 0, 0, 0, 0, 0); return 0; };
 
@@ -575,7 +596,8 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     __stackhop: () => inst.exports.__stackhop_enter(),
     _Unwind_GetIP: () => 0, _Unwind_GetCFA: () => 0, _Unwind_FindEnclosingFunction: () => 0, _Unwind_Backtrace: () => 5 /* end of stack */,
   };
-  let wasi = null; const wasiFn = (n) => (...a) => (wasi ||= makeWasi({ K, NR, S, view, bytes: () => u8, stat, exit: (c) => sys.exit_group(c), args: () => { loadArgs(); const env = []; let o = 0; for (let i = 0; i < envBytes.length; i++) if (!envBytes[i]) { env.push(envBytes.subarray(o, i)); o = i + 1; } return { argv, env }; } }))[n](...a.map((x) => (typeof x === 'number' ? x >>> 0 : x)));
+  // A WASI program's libc takes all of its memory up to memory.size as its heap: the room past its smallest size is not this adapter's then (addRoom)
+  let wasi = null, wasiProg = false; const wasiFn = (n) => (...a) => (wasi ||= makeWasi({ K, NR, S, view, bytes: () => u8, stat, exit: (c) => sys.exit_group(c), args: () => { loadArgs(); const env = []; let o = 0; for (let i = 0; i < envBytes.length; i++) if (!envBytes[i]) { env.push(envBytes.subarray(o, i)); o = i + 1; } return { argv, env }; } }))[n](...a.map((x) => (typeof x === 'number' ? x >>> 0 : x)));
   const wasiClose = wasiFn('fd_close');   // in the shared memory a WASI program grows its memory and answers loop checks with it, as the others do with SYS_brk (to-block.js)
   // SYS_* return i64 and the rest i32; the module's own types decide (sigs from wasm_binary.js)
   function imports(sigs) {
@@ -585,14 +607,17 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
       const bag = out[i.module] || (out[i.module] = {}), big = /->i64$/.test(sigs.get(i.module + '\0' + i.name) || '');
       let f;
       if ((i.module === 'wali' || /^(__wali|_Unwind)_/.test(i.name)) && local[i.name]) f = local[i.name];
-      else if (i.module === WASI) f = i.name === 'fd_close' ? (fd) => (blk && fd < 0 ? sys.brk(fd) : wasiClose(fd)) : wasiFn(i.name);
+      else if (i.module === WASI) wasiProg = true, f = i.name === 'fd_close' ? (fd) => (blk && fd < 0 ? sys.brk(fd) : wasiClose(fd)) : wasiFn(i.name);
       else if (i.module === 'wali' && i.name.startsWith('SYS_')) { const n = i.name.slice(4), nr = NR[n];
         f = NONE.has(n) ? () => ENOSYS : sys[n] || (nr !== undefined ? (a, b, c, d, e, g) => K(nr, Number(a) | 0, Number(b) | 0, Number(c) | 0, Number(d) | 0, Number(e) | 0, Number(g) | 0)
-          : (stats.unknown.add('wali.SYS_' + n), () => { const k = 'SYS_' + n; if (!stats.missing.has(k)) console.error('[adapter] not translated: ' + k); stats.missing.set(k, 1); return ENOSYS; })); }
+          : (stats.unknown.add('wali.SYS_' + n), () => { const k = 'SYS_' + n; if (!stats.missing.has(k)) console.error('[adapter] not translated: ' + k); stats.missing.set(k, 1); return ENOSYS; })); 
+        const ps = PATHS[n]; if (ps) { const g = f; f = (...a) => { for (const k of ps) if ((Number(a[k]) | 0) === 0) return EFAULT; return g(...a); }; } }
       else stats.unknown.add(i.module + '.' + i.name), f = () => { const k = i.module + '.' + i.name; if (!stats.missing.has(k)) console.error('[adapter] no import: ' + k); stats.missing.set(k, 1); return -1; };
       if (threads && CANCEL.has(i.name)) { const g = f, wait = i.name === 'SYS_futex', stop = (op) => { if (wait && (Number(op) & 127) % 9) return false; if (!wait) cancelled = 2; return true; };
         f = (a, b, c, d, e, h) => { if (cancelled === 1 && stop(b)) return EINTR; const r = g(a, b, c, d, e, h); return cancelled === 1 && stop(b) ? EINTR : r; }; }
-      if (i.module === 'wali' && (STRONG.has(i.name) || WEAK.has(i.name))) { const g = f, strong = STRONG.has(i.name); f = (a, b, c, d, e, h) => { if (!nshared()) return g(a, b, c, d, e, h); sync(strong); const r = g(a, b, c, d, e, h); sync(strong); return r; }; }
+      if (i.module === 'wali' && (STRONG.has(i.name) || WEAK.has(i.name))) { const g = f, strong = STRONG.has(i.name), w = WAITARG[i.name]; f = (a, b, c, d, e, h) => { if (!nshared()) return g(a, b, c, d, e, h); sync(strong);
+        if (w !== undefined && fbDue) { const x = [a, b, c, d, e, h], left = Math.max(1, Math.ceil(FBMS - (performance.now() - fbAt))); const v = Number(x[w]) | 0; if (v < 0 || v > left) { x[w] = typeof x[w] === 'bigint' ? BigInt(left) : left; [a, b, c, d, e, h] = x; } }
+        const r = g(a, b, c, d, e, h); sync(strong); return r; }; }
       bag[i.name] = big ? (...a) => BigInt(f(...a)) : f;
     }
     waliBag = out.wali; out.env = { ...(out.env || {}), memory };
@@ -603,9 +628,9 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   // process, and both copies replay their stack from that memory.
   // A thread forks too (vte, xfce4-terminal's library, spawns the shell from a GLib worker thread; git starts its helpers from a pthread):
   // its entry runs in the same loop, and the child, like on Linux a copy of just that thread, replays the thread's entry instead of _start.
-  let thr = null;
+  let thr = null, nodeSpawn = null;
   function run() { if (blk) blk.acquire(); if (LP && !full) setAside(); ready = true; loop(); }
-  function entry() { if (thr) inst.exports.__wasm_thread_start_libc(thr.tid, thr.a); else inst.exports._start(); }
+  function entry() { if (thr) inst.exports.__wasm_thread_start_libc(thr.tid, thr.a); else if (nodeUrl) serveNode(); else inst.exports._start(); }
   function loop() {
     for (;;) {
       entry();
@@ -623,7 +648,9 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     thr = u32[h + 6] ? { tid: u32[h + 7], a: u32[h + 8] } : null;
     forkRet = 0; state = 'rewinding'; e.asyncify_start_rewind(abuf + 16); loop();
   }
-  function threadChild(arg) { stackTop = 0; if (blk) blk.acquire(); ready = true; view(); ctl = (arg & ~(PAGE - 1)) + CTL; const a = Atomics.exchange(i32, arg >> 2, 0); thr = { tid: K(NR.gettid, 0, 0, 0, 0, 0, 0), a }; loop(); }
+  function threadChild(arg) { stackTop = 0; if (blk) blk.acquire(); ready = true; view(); ctl = (arg & ~(PAGE - 1)) + CTL; const a = Atomics.exchange(i32, arg >> 2, 0); thr = { tid: K(NR.gettid, 0, 0, 0, 0, 0, 0), a };
+    const pn = nodeUrl && globalThis.__penguinNodeThread; if (pn) { globalThis.__penguinNodeThread = null; serveNode(pn); sys.exit(0); return; }   // a node thread (serveNode)
+    loop(); }
   // A handler with three arguments (SA_SIGINFO) gets the siginfo in its program's layout, and an empty ucontext.
   function callHandler(f, sig, copySiginfo) { if (!blk) return handler(f, sig, copySiginfo); blk.acquire(); try { return handler(f, sig, copySiginfo); } finally { blk.release(); } }
   let cancelled = 0; const EINTR = -4; const CANCEL = new Set('read write readv writev pread64 pwrite64 preadv pwritev open openat recvfrom sendto recvmsg sendmsg accept accept4 connect poll ppoll select pselect6 epoll_wait epoll_pwait nanosleep clock_nanosleep wait4 waitid fsync fdatasync pause rt_sigsuspend rt_sigtimedwait futex'.split(' ').map((n) => 'SYS_' + n));
@@ -643,7 +670,104 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
       if (x instanceof WebAssembly.Exception && !win) { const q = S() + 600; view(); const m = was || [sig < 33 ? 2 ** (sig - 1) : 0, sig < 33 ? 0 : 2 ** (sig - 33)]; dv.setUint32(q, m[0], true); dv.setUint32(q + 4, m[1], true); K1(NR.rt_sigprocmask, was ? 2 : 1, q, 0, 8, 0, 0); mask = was; } throw x; }
     finally { if (w0) { win = w0; outer--; } if (extra) release(extra, PAGE); scratch = s0 || scratch; top = t0; }
   }
-  return { imports, addRoom: (p, n) => { spare = n ? [p, n] : null; }, attach: (i) => { inst = i; stackTop = i.exports.__stack_pointer?.value >>> 0; if (blk) { const t = i.exports.__indirect_function_table; if (t) { const n = t.length; try { t.grow(1); t.set(n, i.exports.__blk_tick); blk.slot = n; } catch { /* a fixed table: this program cannot load modules */ } } blk.inst = i; blk.sync(); } if (dlFrom) relink(dlFrom); }, dlState, run, forkChild, vforkChild, threadChild, callHandler, handlerOf };
+  // ---- node: walios runs node's JavaScript on the page's V8 (kernel/node/node-proc-worker.js) as a process whose program is node-stub.wasm,
+  // a WALI module that only declares node's system calls. The packages worker marks the stub with the worker's url (section penguin.node).
+  // Here the stub's process starts that worker, unchanged, and serves its calls as walios's kernel does (a control block: state, call
+  // number, arguments, result), each through this adapter into Linux. node's buffers live in a memory of its own, so every pointer an
+  // argument holds is copied into this program's memory before the call and back after it (NODE_ARGS says which, and how many bytes).
+  const nodeUrl = (() => { const s = WebAssembly.Module.customSections(module, 'penguin.node')[0]; return s ? dec.decode(s) : null; })();
+  // per call: [argument, kind, size]: c = C string in, i = bytes in, o = bytes out, b = both, v = a null-ended list of C strings (4-byte pointers),
+  // V = an iovec list (8 bytes each), size = a number, 'aK' = argument K, 'nK' = argument K pollfds (8 bytes), 'mK' = posix_spawn's fd pairs, '*K' = the length argument K points at
+  const NODE_ARGS = { open: [[0, 'c']], openat: [[1, 'c']], read: [[1, 'o', 'a2']], write: [[1, 'i', 'a2']], fstat: [[1, 'o', 144]], stat: [[0, 'c'], [1, 'o', 144]],
+    lstat: [[0, 'c'], [1, 'o', 144]], newfstatat: [[1, 'c'], [2, 'o', 144]], mkdir: [[0, 'c']], rmdir: [[0, 'c']], unlink: [[0, 'c']], getdents64: [[1, 'o', 'a2']],
+    access: [[0, 'c']], rename: [[0, 'c'], [1, 'c']], readlink: [[0, 'c'], [1, 'o', 'a2']], chdir: [[0, 'c']], getcwd: [[0, 'o', 'a1']],
+    connect: [[1, 'i', 'a2']], bind: [[1, 'i', 'a2']], accept4: [[1, 'o', '*2'], [2, 'b', 4]], sendto: [[1, 'i', 'a2'], [4, 'i', 'a5']],
+    recvfrom: [[1, 'o', 'a2'], [4, 'o', '*5'], [5, 'b', 4]], setsockopt: [[3, 'i', 'a4']], getsockopt: [[3, 'o', '*4'], [4, 'b', 4]],
+    posix_spawn: [[0, 'c'], [1, 'v'], [2, 'v'], [3, 'i', 'm4']], wait4: [[1, 'o', 4], [3, 'o', 144]], pipe2: [[0, 'o', 8]], poll: [[0, 'b', 'n1']],
+    socketpair: [[3, 'o', 8]], getsockname: [[1, 'o', '*2'], [2, 'b', 4]], getpeername: [[1, 'o', '*2'], [2, 'b', 4]], symlink: [[0, 'c'], [1, 'c']],
+    link: [[0, 'c'], [1, 'c']], chmod: [[0, 'c']], chown: [[0, 'c']], lchown: [[0, 'c']], utimensat: [[1, 'c'], [2, 'i', 32]], truncate: [[0, 'c']],
+    pread64: [[1, 'o', 'a2']], pwrite64: [[1, 'i', 'a2']], readv: [[1, 'V']], statfs: [[0, 'c'], [1, 'o', 120]], getrandom: [[0, 'o', 'a1']],
+    rt_sigaction: [[1, 'i', 32], [2, 'o', 32]], __cl_copy_argv: [[0, 'o', 'argv']], __get_init_envfile: [[0, 'o', 'a1']] };
+  const NODE_IOCTL = { 0x5413: ['o', 8], 0x5401: ['o', 60], 0x5402: ['i', 60], 0x5403: ['i', 60], 0x5404: ['i', 60], 0x541b: ['o', 4], 0x5421: ['i', 4], 0x540f: ['o', 4], 0x5410: ['i', 4] };
+  const NODE_LIVE = -0x7ffffff0, NODE_I64 = { lseek: 1, pread64: 3, pwrite64: 3, ftruncate: 1, truncate: 1 }, NODE_BUF = 8 << 20;
+  function serveNode(pn) {
+    const say = (s) => { const b = enc.encode(s), t = alloc(b.length + 1); if (t < 0) return; view(); u8.set(b, t); K(NR.write, 2, t, b.length, 0, 0, 0); release(t, b.length + 1); };
+    const names = listImports(module).filter((i) => i.kind === 'function').map((i) => i.module + '.' + i.name);
+    const cs = pn ? pn.ctl : new SharedArrayBuffer(256), c32 = new Int32Array(cs), c64 = new BigInt64Array(cs), bb = alloc(NODE_BUF); let nm = pn ? pn.memory : null;
+    if (bb < 0) { say('node: out of memory\n'); if (pn) { Atomics.store(c32, 3, 1); Atomics.store(c32, 0, 3); Atomics.notify(c32, 0); return; } sys.exit_group(127); return; }
+    // worker_threads: a node thread is a node worker on node's memory whose calls a Linux thread of this process serves (its own control
+    // block). The creating thread hands that block and node's memory to the new thread's worker in its start message (host/dist/worker.js
+    // pnode), then asks the machine's thread for the node worker (node-host.js), which also carries messages between node's workers.
+    const proc = pn ? pn.proc : Math.random().toString(36).slice(2);
+    const spawnThread = (entry, startArg) => {
+      const tc = new SharedArrayBuffer(256); new Int32Array(tc)[3] = NODE_LIVE;   // word 3: the exit code, once node's thread is done
+      globalThis.__penguinNodeNext = { ctl: tc, memory: nm, proc };
+      let r; try { r = Number(local.__wasm_thread_spawn(0, 0)); } finally { globalThis.__penguinNodeNext = null; }
+      if (r < 0) return r;
+      post({ type: 'penguin_node', url: nodeUrl, ctl: tc, names, memory: nm, proc, thread: { entry: Number(entry), tid: r, startArg: Number(startArg) } });
+      return r;
+    };
+    nodeSpawn = spawnThread;
+    // node's worker is made by the machine's thread (machine-worker.js penguinNode): one made here would not start while this one waits.
+    // It ends when node is done, or when this program stops beating (word 12) outside a call (word 13).
+    const post = globalThis.__penguinPost;
+    const pid = pn ? 0 : K(NR.getpid, 0, 0, 0, 0, 0, 0);   // (not inside the try below: a signal that ends the process unwinds through this call)
+    if (!pn) try { nm = new WebAssembly.Memory({ initial: 160, maximum: 16384, shared: true }); if (!post) throw new Error('no channel to the machine'); post({ type: 'penguin_node', url: nodeUrl, ctl: cs, names, memory: nm, proc, pid }); }
+    catch (e) { say('node: its worker did not start (' + nodeUrl + '): ' + ((e && e.message) || e) + '\n'); sys.exit_group(127); return; }
+    for (;;) {
+      const st = Atomics.load(c32, 0);
+      if (st === 1 && pn && c32[3] !== NODE_LIVE) { Atomics.store(c32, 14, 1); return; }   // a finished node thread calls no more (walios: its worker is ended)
+      if (st === 1) {   // a call
+        const a = []; for (let k = 0, n = c32[2]; k < n; k++) a.push(c64[8 + k]);
+        let r; Atomics.store(c32, 13, 1); try { r = nodeCall(names[c32[1]] || '', a, nm, bb); } catch (e) { if (e instanceof RangeError) r = EINVAL; else throw e; } finally { Atomics.store(c32, 13, 0); }
+        c64[24] = BigInt(r); Atomics.store(c32, 0, 2); Atomics.notify(c32, 0); continue; }
+      if (st === 3 || st === 4) { const code = Atomics.load(c32, 3) & 0xff; Atomics.store(c32, 14, 1); if (pn) return; sys.exit_group(code); return; }   // a node thread: only this Linux thread ends   // node is done (word 14: the machine ends its worker)
+      Atomics.add(c32, 12, 1);
+      if (Atomics.wait(c32, 0, st, 100) === 'timed-out') K(NR.getppid, 0, 0, 0, 0, 0, 0);   // a call now and then: Linux delivers a signal (kill, ^C) on its way back
+    }
+  }
+  function nodeCall(full, a, nm, bb) {
+    const wali = full.slice(5), name = wali.startsWith('SYS_') ? wali.slice(4) : wali, f = waliBag[wali];
+    if (name === '__wasm_thread_spawn') return BigInt(nodeSpawn ? nodeSpawn(a[0], a[1]) : ENOSYS);   // worker_threads (serveNode)
+    if (!f) return ENOSYS;
+    const nu8 = new Uint8Array(nm.buffer), ndv = new DataView(nm.buffer), args = a.map((v, k) => (NODE_I64[name] === k ? v : Number(BigInt.asIntN(32, v)))), orig = args.slice(), outs = [];
+    let top = 0; const room = (n) => { const p = bb + top; top = (top + n + 8) & ~7; if (top > NODE_BUF) throw new RangeError('node: call too big'); return p; };
+    const cin = (p) => { let e = p; while (nu8[e]) e++; const q = room(e - p + 1); view(); u8.set(nu8.subarray(p, e + 1), q); return q; };
+    let spec = NODE_ARGS[name] || [];
+    if (name === 'ioctl') { const io = NODE_IOCTL[args[1] >>> 0]; spec = io ? [[2, io[0], io[1]]] : []; }
+    if (name === 'rt_sigaction' && args[1] && ![0, 1, -2].includes(ndv.getInt32(args[1] >>> 0, true))) return 0;   // a handler of node's own: not delivered here (the default action stays)
+    for (const [k, kind, sz] of spec) {
+      const p = orig[k] >>> 0; if (!p) continue;
+      if (kind === 'c') { args[k] = cin(p); continue; }
+      if (kind === 'v') { const l = []; for (let i = 0; ; i++) { const s = ndv.getUint32(p + 4 * i, true); if (!s) break; l.push(cin(s)); } const q = room(4 * l.length + 4); view(); l.forEach((s, i) => dv.setUint32(q + 4 * i, s, true)); dv.setUint32(q + 4 * l.length, 0, true); args[k] = q; continue; }
+      if (kind === 'V') { const n = orig[2] >>> 0, q = room(8 * n); for (let i = 0; i < n; i++) { const b = ndv.getUint32(p + 8 * i, true), len = Math.min(ndv.getUint32(p + 8 * i + 4, true), NODE_BUF >> 2), d = room(len); view(); dv.setUint32(q + 8 * i, d, true); dv.setUint32(q + 8 * i + 4, len, true); outs.push([b, d, len]); } args[k] = q; continue; }
+      let n = typeof sz === 'number' ? sz : sz === 'argv' ? Number(waliBag.__cl_get_argv_len(args[1])) + 1 : sz[0] === 'a' ? orig[+sz[1]] >>> 0 : sz[0] === 'n' ? (orig[+sz[1]] >>> 0) * 8
+        : sz[0] === 'm' ? (orig[+sz[1]] & 0xffff) * 8 : sz[0] === '*' ? (orig[+sz[1]] ? Math.min(ndv.getUint32(orig[+sz[1]] >>> 0, true), 4096) : 0) : 0;
+      if (sz[0] === 'a' && n > NODE_BUF >> 1) { n = NODE_BUF >> 1; args[+sz[1]] = n; }   // a short read or write, as Linux may make
+      const q = room(n); view(); if (kind !== 'o') u8.set(nu8.subarray(p, p + n), q); else u8.fill(0, q, q + n); args[k] = q; if (kind !== 'i') outs.push([p, q, n]);
+    }
+    const r = f(...args); view();
+    for (const [p, q, n] of outs) nu8.set(u8.subarray(q, q + n), p);
+    return typeof r === 'bigint' ? r : BigInt(r | 0);
+  }
+
+  return { imports, addRoom: (p, n) => { spare = n && !wasiProg ? [p, n] : null; }, attach: (i) => { inst = i; stackTop = i.exports.__stack_pointer?.value >>> 0; if (blk) { const t = i.exports.__indirect_function_table; if (t) { const n = t.length; try { t.grow(1); t.set(n, i.exports.__blk_tick); blk.slot = n; } catch { /* a fixed table: this program cannot load modules */ } } blk.inst = i; blk.g = blk.l = -1; blk.sync();   /* a new instance (an exec into the same block) has not been told its place and limit yet */ } if (dlFrom) relink(dlFrom); }, dlState, run, forkChild, vforkChild, threadChild, callHandler, handlerOf };
+}
+
+// A program linked without --export-table -> the same program exporting its table, as walios does at load: a signal handler is a table
+// index, and the adapter calls it through the export (sandpie's e2e-signals T7). Only a table the program defines, and only if none is exported.
+export function exportTable(b) {
+  let o = 8; const leb = () => { let r = 0, s = 0, x; do { x = b[o++]; r |= (x & 127) << s; s += 7; } while (x & 128); return r >>> 0; };
+  const un = (v) => { const r = []; do { let x = v & 127; v >>>= 7; if (v) x |= 128; r.push(x); } while (v); return r; };
+  const secs = []; while (o < b.length) { const at = o, id = b[o++], n = leb(); secs.push({ id, at, body: o, end: o + n }); o += n; }
+  const tab = secs.find((s) => s.id === 4), imp = secs.find((s) => s.id === 2), exp = secs.find((s) => s.id === 7); if (!tab) return b;
+  if (imp) { o = imp.body; for (let n = leb(); n > 0; n--) { for (let j = 0; j < 2; j++) { const l = leb(); o += l; } const k = b[o++]; if (k === 1) return b; if (k === 0) leb(); else if (k === 2) { const f = b[o++]; leb(); if (f & 1) leb(); } else if (k === 3) o += 2; else if (k === 4) { o++; leb(); } else return b; } }
+  let count = 0, rest = new Uint8Array(0);
+  if (exp) { o = exp.body; count = leb(); const from = o; for (let n = 0; n < count; n++) { const l = leb(); if (l === 25 && dec.decode(b.subarray(o, o + l)) === '__indirect_function_table') return b; o += l + 1; leb(); } rest = b.subarray(from, exp.end); }
+  const body = [...un(count + 1), ...rest, 25, ...enc.encode('__indirect_function_table'), 1, 0], out = [b.subarray(0, 8)]; let put = false;
+  for (const s of secs) { if (!put && (s === exp || (!exp && s.id >= 8 && s.id <= 12))) { out.push(Uint8Array.from([7, ...un(body.length), ...body])); put = true; if (s === exp) continue; } out.push(b.subarray(s.at, s.end)); }
+  if (!put) out.push(Uint8Array.from([7, ...un(body.length), ...body]));
+  const r = new Uint8Array(out.reduce((n, x) => n + x.length, 0)); let p = 0; for (const x of out) { r.set(x, p); p += x.length; } return r;
 }
 
 // A program that defines its memory (python.wasm) -> the same program importing it as env.memory,

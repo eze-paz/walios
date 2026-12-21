@@ -1,0 +1,847 @@
+# walios suites: Penguin and walios run 50655784929 on 821ee07c
+
+## Farm e2e (tests/farm/run.mjs, every package)
+
+| engine | works / catalog | built | ran | outcomes |
+|---|---|---|---|---|
+| walios | 1284 / 1670 | 1364 | 1364 | pass 1284, trap 3, fail 38, differs 37, timeout 2 |
+| penguin | 1298 / 1670 | 1364 | 1364 | pass 1298, differs 29, fail 34, timeout 3 |
+
+### Pass in walios, not in Penguin: 8
+
+- `iptables` (exe) penguin differs: iptables: Failed to initialize nft: Protocol not supported  [node host: iptables: Failed to initialize nft: Function not implemented]
+- `iputils` (exe) penguin differs: /bin/ping: unrecognized option: - Usage ping [options] <destination> Options: <destination> DNS name or IP address -3 RTT precision (do not round up the result time) -a use audible ping -A use adaptiv  [node host: cap_ge
+- `ipvsadm` (exe) penguin differs: modprobe: can't change directory to '/lib/modules': No such file or directory Can't initialize ipvs: Protocol not available Are you sure that IP Virtual Server is built in the kernel or as module?  [node host: Warning: I
+- `libnl3` (exe) penguin differs: libnl tools version 3.12.0 Copyright (C) 2003-2010 Thomas Graf <tgraf@redhat.com> This program comes with ABSOLUTELY NO WARRANTY. This is free software, and you are welcome to redistribute it under ce  [node host: Error:
+- `linux-firmware` (mod) penguin timeout: 
+- `pinentry` (exe) penguin differs: pinentry-curses (pinentry) 1.3.2 Copyright (C) 2016 g10 Code GmbH License GPLv2+: GNU GPL version 2 or later <https://www.gnu.org/licenses/> This is free software: you are free to change and redistrib  [node host: can't 
+- `smartmontools` (exe) penguin differs: smartctl 7.5 2025-04-30 r5714 [wasm-linux-7.1.5-penguin] (local build) Copyright (C) 2002-25, Bruce Allen, Christian Franke, www.smartmontools.org smartctl comes with ABSOLUTELY NO WARRANTY. This is f  [node host: smartc
+- `xmltoman` (mod) penguin fail: rc=2 Couldn't open --version: No such file or directory at /usr/bin/xmltoman line 220.
+
+### Pass in Penguin, not in walios: 22
+
+- `cpio` (exe) walios differs: hush: fork: Resource temporarily unavailable  [node host: cpio (GNU cpio) 2.15]
+- `curl` (exe) walios differs: hush: fork: Resource temporarily unavailable  [node host: curl 8.23.0 (wasm32-unknown-linux-musl) libcurl/8.23.0 OpenSSL/3.0.16 zlib]
+- `ddate` (exe) walios differs: hush: fork: Resource temporarily unavailable  [node host: usage: ddate [+format] [day month year]]
+- `dmidecode` (exe) walios differs: hush: fork: Resource temporarily unavailable  [node host: 3.7]
+- `libbpf` (lib) walios fail: rc=0 __rc=0 hush: fork: Resource temporarily unavailable
+- `libburn` (exe) walios differs: hush: fork: Resource temporarily unavailable  [node host: cdrskin 1.5.8 : limited cdrecord compatibility wrapper for libburn]
+- `libde265` (exe) walios differs: hush: fork: Resource temporarily unavailable  [node host: libde265: unrecognized option: version]
+- `libdisplay-info` (exe) walios differs: hush: fork: Resource temporarily unavailable  [node host: libdisplay-info: unrecognized option: version]
+- `libjpeg-turbo` (exe) walios differs: hush: fork: Resource temporarily unavailable  [node host: usage: libjpeg-turbo [switches] [inputfile]]
+- `libksba` (lib) walios fail: rc=0 __rc=0 hush: fork: Resource temporarily unavailable
+- `libnvme` (lib) walios fail: rc=0 __rc=0 hush: fork: Resource temporarily unavailable
+- `libtool` (lib) walios fail: rc=0 __rc=0 hush: fork: Resource temporarily unavailable
+- `mini_httpd` (exe) walios differs: hush: fork: Resource temporarily unavailable  [node host: usage: mini_httpd [-C configfile] [-D] [-S] [-E certfile] [-Y ciphe]
+- `mt-st` (exe) walios differs: hush: fork: Resource temporarily unavailable  [node host: mt-st v. 1.7]
+- `mtx` (exe) walios differs: hush: fork: Resource temporarily unavailable  [node host: mtx version 1.3.12]
+- `musl-fts` (lib) walios fail: rc=1 hush: fork: Resource temporarily unavailable __rc=1 hush: fork: Resource temporarily unavailable
+- `musl-locales` (exe) walios differs: hush: fork: Resource temporarily unavailable  [node host: musl-locales: unrecognized option: version]
+- `musl-obstack` (lib) walios fail: rc=0 __rc=0 hush: fork: Resource temporarily unavailable
+- `py3-html5lib` (mod) walios trap: [host] trap in pid 101: RuntimeError: function signature mismatch
+- `wipe` (exe) walios differs: hush: fork: Resource temporarily unavailable  [node host: error: bad option: -]
+- `x265` (exe) walios differs: hush: fork: Resource temporarily unavailable  [node host: libnuma: Warning: Unable to determine max cpu (sched_getaffinity: Function]
+- `yash` (exe) walios differs: hush: fork: Resource temporarily unavailable  [node host: Yet another shell, version 2.61]
+
+### Fail in both: 58
+
+`abuild` `acf-core` `acf-weblog` `alpine-git-mirror-syncd` `alsa-utils` `apparmor` `arpon` `base64` `bats-core` `bmd-tools` `conntrack-tools` `crconf` `cutter` `czmq` `darkhttpd` `datefudge` `dmvpn` `f2fs-tools` `gcompat` `gptfdisk` `help2man` `in-sync` `iproute2` `iproute2-qos` `joe` `libdrm` `libeatmydata` `libepoxy` `libwebsockets` `lua-luassert` `lua-resty-core` `lua-resty-lrucache` `lua-yaml` `mrtg` `muon` `nload` `openssh` `perl-class-mix` `perl-convert-tnef` `perl-devel-checklib` `perl-list-someutils-xs` `perl-mixin-linewise` `perl-net-rblclient` `pjproject` `poppler` `postfix-policyd-spf-perl` `py3-cairo` `py3-dbus` `py3-py-cpuinfo` `py3-pytest-freezegun` `py3-virtualenv` `rarian` `ruby-racc` `socat` `subunit` `tk` `zip` `zmap`
+
+## pjdfstest (tests/farm/pjdfstest.mjs)
+
+| engine / place | ok | not ok | files | did not finish |
+|---|---|---|---|---|
+| penguin-fuse (coi/fuse) | 8574 | 215 | 238 | 0 |
+| penguin-opfs (coi/opfs) | 8767 | 3 | 238 | 0 |
+| penguin-ram (coi/ram) | 8769 | 1 | 238 | 0 |
+| walios-fuse (coi/fuse) | 8576 | 213 | 238 | 0 |
+| walios-opfs (coi/opfs) | 8767 | 3 | 238 | 0 |
+| walios-ram (coi/ram) | 8758 | 12 | 238 | 0 |
+
+Failures Linux does not have, per run: the `pjd-*.txt` files beside this report.
+
+## node's test/parallel (v22.23.2, 3856 tests)
+
+| engine | pass | skip | fail | timeout | ran |
+|---|---|---|---|---|---|
+| walios | 1771 | 187 | 734 | 74 | 2766 |
+| penguin | 2296 | 242 | 909 | 129 | 3576 |
+
+### Pass in walios, not in Penguin: 96
+
+- `test-cluster-fork-stdio.js` penguin fail: Error: write EBADF
+- `test-data-url.js` penguin not run: 
+- `test-dgram-send-cb-quelches-error.js` penguin timeout: Terminated 
+- `test-diagnostics-channel-http.js` penguin timeout: Terminated 
+- `test-diagnostics-channel-tracing-channel-has-subscribers.js` penguin not run: 
+- `test-dns-default-order-ipv4.js` penguin timeout: Terminated 
+- `test-dns-default-order-ipv6.js` penguin timeout: Terminated 
+- `test-dns-default-order-verbatim.js` penguin timeout: Terminated 
+- `test-dns-set-default-order.js` penguin not run: 
+- `test-events-listener-count-with-listener.js` penguin not run: 
+- `test-fs-open-no-close.js` penguin not run: 
+- `test-fs-read-offset-null.js` penguin not run: 
+- `test-http-buffer-sanity.js` penguin timeout: Terminated 
+- `test-http-client-timeout-option.js` penguin not run: 
+- `test-http-conn-reset.js` penguin fail: 521:28)     at emitListeningNT (node:net:1986:10)     at processTicksAndRejections (node:internal/process/task_queues:90:21)     at runTicks (http://127.0.0.1:43987/node/poc-bundle.js?v=nl6:13636:53) 
+- `test-http-correct-hostname.js` penguin timeout: Terminated 
+- `test-http-dont-set-default-headers-with-setHost.js` penguin not run: 
+- `test-http-dump-req-when-res-ends.js` penguin fail:  resume_ (node:internal/streams/readable:1263:10)     at processTicksAndRejections (node:internal/process/task_queues:91:21)     at runTicks (http://127.0.0.1:35533/node/poc-bundle.js?v=nl6:13636:53) 
+- `test-http-pipe-fs.js` penguin not run: 
+- `test-http-server-async-dispose.js` penguin not run: 
+- `test-http-writable-true-after-close.js` penguin fail: eadersDone (http://127.0.0.1:43991/node/poc-bundle.js?v=nl6:2711:22)     at HTTPParser.execute (http://127.0.0.1:43991/node/poc-bundle.js?v=nl6:2614:47)     at socketOnData (node:_http_server:867:22) 
+- `test-http2-client-promisify-connect.js` penguin not run: 
+- `test-http2-compat-serverresponse-flushheaders.js` penguin not run: 
+- `test-http2-max-session-memory-leak.js` penguin not run: 
+- `test-http2-request-remove-connect-listener.js` penguin not run: 
+- `test-http2-respond-file-error-pipe-offset.js` penguin not run: 
+- `test-http2-respond-file-with-pipe.js` penguin timeout: Terminated 
+- `test-http2-server-shutdown-options-errors.js` penguin not run: 
+- `test-https-agent-session-eviction.js` penguin fail: Error: listen EADDRINUSE: EADDRINUSE 0.0.0.0:47905
+- `test-https-expect-continue-reuse-race.js` penguin not run: 
+- `test-https-timeout-server-2.js` penguin not run: 
+- `test-inspect-async-hook-setup-at-inspect.js` penguin not run: 
+- `test-inspector-multisession-ws.js` penguin not run: 
+- `test-listen-fd-server.js` penguin not run: 
+- `test-microtask-queue-run-immediate.js` penguin not run: 
+- `test-module-stat.js` penguin not run: 
+- `test-net-autoselectfamily-attempt-timeout-default-value.js` penguin not run: 
+- `test-net-connect-reset-before-connected.js` penguin not run: 
+- `test-net-error-twice.js` penguin fail: 
+- `test-net-server-unref-persistent.js` penguin not run: 
+- `test-net-socket-destroy-twice.js` penguin not run: 
+- `test-next-tick-fixed-queue-regression.js` penguin not run: 
+- `test-pipe-file-to-http.js` penguin timeout: Terminated 
+- `test-process-binding-util.js` penguin not run: 
+- `test-process-remove-all-signal-listeners.js` penguin timeout: Terminated 
+- `test-process-threadCpuUsage-worker-threads.js` penguin not run: 
+- `test-readline-undefined-columns.js` penguin not run: 
+- `test-repl-permission-model.js` penguin not run: 
+- `test-repl-persistent-history.js` penguin not run: 
+- `test-repl-recoverable.js` penguin not run: 
+- `test-require-enoent-dir.js` penguin not run: 
+- `test-runner-v8-deserializer.mjs` penguin not run: 
+- `test-sigint-infinite-loop.js` penguin timeout: start SIGINT infinite-loop.js Terminated 
+- `test-signal-handler.js` penguin fail: process.pid: 1028 Hangup 
+- `test-stdin-resume-pause.js` penguin not run: 
+- `test-stream-pipe-event.js` penguin not run: 
+- `test-stream-pipe-flow-after-unpipe.js` penguin not run: 
+- `test-stream-pipeline-http2.js` penguin not run: 
+- `test-stream-readable-hwm-0-no-flow-data.js` penguin not run: 
+- `test-stream-readable-hwm-0.js` penguin not run: 
+- `test-stream-readable-reading-readingMore.js` penguin not run: 
+- `test-stream-writable-destroy.js` penguin not run: 
+- `test-stream2-decode-partial.js` penguin not run: 
+- `test-stream2-large-read-stall.js` penguin timeout: ned true 0 >> readable   > read(100)   < undefined (0 remain) << after read() undefined true 0 >> readable   > read(100)   < undefined (0 remain) << after read() undefined true 0 >> readable   > read(
+- `test-timers-clearImmediate-als.js` penguin not run: 
+- `test-timers-same-timeout-wrong-list-deleted.js` penguin not run: 
+- `test-timers-setimmediate-infinite-loop.js` penguin not run: 
+- `test-timers-unref-active.js` penguin not run: 
+- `test-tls-client-destroy-soon.js` penguin not run: 
+- `test-tls-delayed-attach.js` penguin not run: 
+- `test-tls-handshake-error.js` penguin not run: 
+- `test-tls-handshake-exception.js` penguin not run: 
+- `test-tls-junk-closes-server.js` penguin not run: 
+- `test-tls-pause.js` penguin not run: 
+- `test-tls-peer-certificate-encoding.js` penguin not run: 
+- `test-tls-request-timeout.js` penguin not run: 
+- `test-tls-snicallback-error.js` penguin not run: 
+- `test-tls-wrap-econnreset-pipe.js` penguin fail: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+- `test-tls-writewrap-leak.js` penguin not run: 
+- `test-tty-backwards-api.js` penguin not run: 
+- `test-util-styletext.js` penguin not run: 
+- `test-vfs.js` penguin not run: 
+- `test-webcrypto-export-import-rsa.js` penguin not run: 
+- `test-webcrypto-export-import.js` penguin not run: 
+- `test-webcrypto-webidl.js` penguin not run: 
+- `test-whatwg-events-event-constructors.js` penguin not run: 
+- `test-whatwg-url-custom-global.js` penguin not run: 
+- `test-whatwg-webstreams-adapters-to-streamwritable.js` penguin not run: 
+- `test-worker-exit-event-error.js` penguin not run: 
+- `test-worker-init-failure.js` penguin not run: 
+- `test-worker-messaging-errors-invalid.js` penguin not run: 
+- `test-worker-stack-overflow.js` penguin not run: 
+- `test-worker-terminate-null-handler.js` penguin not run: 
+- `test-zlib-brotli-kmaxlength-rangeerror.js` penguin not run: 
+- `test-zlib-sync-no-event.js` penguin not run: 
+- `test-zlib-zstd-dictionary.js` penguin not run: 
+
+### Pass in Penguin, not in walios: 676
+
+- `test-async-hooks-stack-overflow.js` walios fail: AssertionError [ERR_ASSERTION]: Expected exit code 0, got 1.
+- `test-child-process-exec-env.js` walios not run: 
+- `test-child-process-kill.js` walios not run: 
+- `test-child-process-windows-hide.js` walios not run: 
+- `test-cluster-child-index-dgram.js` walios fail: Error: write EPIPE
+- `test-cluster-listen-pipe-readable-writable.js` walios timeout: loader:1915:10)     at Module.load (node:internal/modules/cjs/loader:1507:32)     at Module._load (node:internal/modules/cjs/loader:1311:12)     at main (http://127.0.0.1:41627/node/poc-bundle.js?v=nl
+- `test-common-countdown.js` walios not run: 
+- `test-crypto-classes.js` walios not run: 
+- `test-crypto-des3-wrap.js` walios not run: 
+- `test-crypto-dh-curves.js` walios not run: 
+- `test-crypto-dh-shared.js` walios not run: 
+- `test-crypto-getcipherinfo.js` walios not run: 
+- `test-crypto-key-objects-to-crypto-key.js` walios not run: 
+- `test-crypto-key-objects.js` walios not run: 
+- `test-crypto-keygen-missing-oid.js` walios not run: 
+- `test-crypto-keygen-rsa-pss.js` walios not run: 
+- `test-crypto-keygen-sync.js` walios not run: 
+- `test-crypto-lazy-transform-writable.js` walios not run: 
+- `test-crypto-padding-aes256.js` walios not run: 
+- `test-debugger-auto-resume.mjs` walios not run: 
+- `test-debugger-heap-profiler.js` walios not run: 
+- `test-dgram-connect-send-callback-buffer.js` walios not run: 
+- `test-dgram-connect-send-default-host.js` walios not run: 
+- `test-dgram-connect-send-empty-buffer.js` walios not run: 
+- `test-dgram-deprecation-error.js` walios not run: 
+- `test-dgram-recv-error.js` walios not run: 
+- `test-dgram-send-callback-buffer-length-empty-address.js` walios not run: 
+- `test-dgram-send-callback-buffer-length.js` walios not run: 
+- `test-diagnostics-channel-bind-store.js` walios not run: 
+- `test-diagnostics-channel-http2-client-stream-body-multiple-buffers-and-strings.js` walios not run: 
+- `test-diagnostics-channel-http2-client-stream-body-multiple-buffers.js` walios not run: 
+- `test-diagnostics-channel-http2-client-stream-body-single-buffer.js` walios not run: 
+- `test-diagnostics-channel-http2-client-stream-created.js` walios not run: 
+- `test-diagnostics-channel-http2-server-stream-finish.js` walios not run: 
+- `test-diagnostics-channel-tracing-channel-callback-run-stores.js` walios not run: 
+- `test-diagnostics-channel-tracing-channel-promise-early-exit.js` walios not run: 
+- `test-diagnostics-channel-tracing-channel-promise.js` walios not run: 
+- `test-domain-intercept.js` walios not run: 
+- `test-double-tls-client.js` walios not run: 
+- `test-dsa-fips-invalid-key.js` walios not run: 
+- `test-errors-hide-stack-frames.js` walios not run: 
+- `test-errors-systemerror-stackTraceLimit-deleted.js` walios not run: 
+- `test-eval-strict-referenceerror.js` walios not run: 
+- `test-event-capture-rejections.js` walios not run: 
+- `test-event-emitter-error-monitor.js` walios not run: 
+- `test-event-emitter-max-listeners-warning.js` walios not run: 
+- `test-events-getmaxlisteners.js` walios not run: 
+- `test-events-on-async-iterator.js` walios not run: 
+- `test-events-static-geteventlisteners.js` walios not run: 
+- `test-file-write-stream.js` walios not run: 
+- `test-freelist.js` walios not run: 
+- `test-fs-cp-async-error-on-exist.mjs` walios not run: 
+- `test-fs-cp-async-file-to-file.mjs` walios not run: 
+- `test-fs-cp-async-filter-child-folder.mjs` walios not run: 
+- `test-fs-cp-async-preserve-timestamps.mjs` walios fail: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+- `test-fs-cp-promises-invalid-mode.mjs` walios not run: 
+- `test-fs-cp-sync-async-filter-error.mjs` walios not run: 
+- `test-fs-cp-sync-copy-directory-to-file-error.mjs` walios not run: 
+- `test-fs-cp-sync-copy-directory-without-recursive-error.mjs` walios not run: 
+- `test-fs-cp-sync-copy-file-to-directory-error.mjs` walios not run: 
+- `test-fs-cp-sync-dereference-directory.mjs` walios not run: 
+- `test-fs-cp-sync-dereference-twice.mjs` walios not run: 
+- `test-fs-cp-sync-directory-not-exist-error.mjs` walios not run: 
+- `test-fs-cp-sync-no-overwrite-force-false.mjs` walios not run: 
+- `test-fs-cp-sync-verbatim-symlinks-invalid.mjs` walios not run: 
+- `test-fs-exists.js` walios not run: 
+- `test-fs-open-flags.js` walios not run: 
+- `test-fs-open-numeric-flags.js` walios not run: 
+- `test-fs-promises-file-handle-op-errors.js` walios not run: 
+- `test-fs-promises-readfile.js` walios fail: Error: ENOENT: open '/proc/sys/kernel/hostname'
+- `test-fs-promisified.js` walios not run: 
+- `test-fs-read-file-sync-hostname.js` walios fail: Error: ENOENT: open '/proc/sys/kernel/hostname'
+- `test-fs-read-zero-length.js` walios not run: 
+- `test-fs-readSync-optional-params.js` walios not run: 
+- `test-fs-readdir-buffer.js` walios not run: 
+- `test-fs-readfile-eof.js` walios not run: 
+- `test-fs-readv-promises.js` walios not run: 
+- `test-fs-realpath-buffer-encoding.js` walios not run: 
+- `test-fs-realpath-native.js` walios not run: 
+- `test-fs-realpath-on-substed-drive.js` walios not run: 
+- `test-fs-rmdir-recursive-throws-on-file.js` walios not run: 
+- `test-fs-rmdir-recursive-warns-on-file.js` walios not run: 
+- `test-fs-stat-bigint.js` walios not run: 
+- `test-fs-stream-destroy-emit-error.js` walios not run: 
+- `test-fs-symlink-buffer-path.js` walios not run: 
+- `test-fs-sync-fd-leak.js` walios not run: 
+- `test-fs-syncwritestream.js` walios not run: 
+- `test-fs-truncate-clear-file-zero.js` walios not run: 
+- `test-fs-unlink-type-check.js` walios not run: 
+- `test-fs-write-buffer-large.js` walios not run: 
+- `test-fs-write-optional-params.js` walios not run: 
+- `test-fs-write-reuse-callback.js` walios not run: 
+- `test-fs-write-stream-eagain.mjs` walios not run: 
+- `test-fs-write-stream-throw-type-error.js` walios not run: 
+- `test-fs-writestream-open-write.js` walios not run: 
+- `test-heap-prof-dir-relative.js` walios not run: 
+- `test-heap-prof-exit.js` walios not run: 
+- `test-heap-prof-invalid-args.js` walios not run: 
+- `test-http-abort-before-end.js` walios not run: 
+- `test-http-agent-abort-controller.js` walios not run: 
+- `test-http-agent-false.js` walios not run: 
+- `test-http-agent-maxsockets-respected.js` walios not run: 
+- `test-http-agent-maxsockets.js` walios not run: 
+- `test-http-agent-maxtotalsockets.js` walios not run: 
+- `test-http-agent-timeout.js` walios not run: 
+- `test-http-agent-uninitialized.js` walios not run: 
+- `test-http-automatic-headers.js` walios not run: 
+- `test-http-chunk-problem.js` walios not run: 
+- `test-http-client-abort-destroy.js` walios not run: 
+- `test-http-client-abort-response-event.js` walios not run: 
+- `test-http-client-abort-unix-socket.js` walios not run: 
+- `test-http-client-abort2.js` walios not run: 
+- `test-http-client-agent-end-close-event.js` walios not run: 
+- `test-http-client-finished.js` walios not run: 
+- `test-http-client-get-url.js` walios not run: 
+- `test-http-client-readable.js` walios not run: 
+- `test-http-client-reject-unexpected-agent.js` walios not run: 
+- `test-http-client-request-options.js` walios not run: 
+- `test-http-client-response-domain.js` walios not run: 
+- `test-http-client-timeout-on-connect.js` walios not run: 
+- `test-http-client-timeout-option-listeners.js` walios not run: 
+- `test-http-client-upload-buf.js` walios not run: 
+- `test-http-contentLength0.js` walios not run: 
+- `test-http-default-encoding.js` walios not run: 
+- `test-http-head-response-has-no-body-end-implicit-headers.js` walios not run: 
+- `test-http-head-response-has-no-body.js` walios not run: 
+- `test-http-header-badrequest.js` walios not run: 
+- `test-http-header-validators.js` walios not run: 
+- `test-http-host-header-ipv6-fail.js` walios not run: 
+- `test-http-incoming-message-connection-setter.js` walios not run: 
+- `test-http-incoming-message-options.js` walios not run: 
+- `test-http-insecure-parser.js` walios not run: 
+- `test-http-invalidheaderfield2.js` walios not run: 
+- `test-http-keep-alive-close-on-header.js` walios not run: 
+- `test-http-keep-alive-drop-requests.js` walios not run: 
+- `test-http-keep-alive-empty-line.mjs` walios not run: 
+- `test-http-keep-alive.js` walios not run: 
+- `test-http-keepalive-free.js` walios not run: 
+- `test-http-missing-header-separator-lf.js` walios not run: 
+- `test-http-nodelay.js` walios not run: 
+- `test-http-outgoing-buffer.js` walios not run: 
+- `test-http-outgoing-destroyed.js` walios not run: 
+- `test-http-outgoing-finish-writable.js` walios not run: 
+- `test-http-outgoing-message-write-callback.js` walios not run: 
+- `test-http-outgoing-properties.js` walios not run: 
+- `test-http-pause.js` walios not run: 
+- `test-http-pipeline-assertionerror-finish.js` walios not run: 
+- `test-http-proxy.js` walios not run: 
+- `test-http-request-arguments.js` walios not run: 
+- `test-http-request-dont-override-options.js` walios not run: 
+- `test-http-request-large-payload.js` walios not run: 
+- `test-http-response-splitting.js` walios not run: 
+- `test-http-response-writehead-returns-this.js` walios not run: 
+- `test-http-server-keep-alive-defaults.js` walios not run: 
+- `test-http-server-keep-alive-timeout.js` walios not run: 
+- `test-http-server-non-utf8-header.js` walios not run: 
+- `test-http-server-request-timeout-interrupted-headers.js` walios not run: 
+- `test-http-server-request-timeout-pipelining.js` walios not run: 
+- `test-http-set-cookies.js` walios not run: 
+- `test-http-set-header-chain.js` walios not run: 
+- `test-http-set-max-idle-http-parser.js` walios not run: 
+- `test-http-set-timeout-server.js` walios not run: 
+- `test-http-status-message.js` walios not run: 
+- `test-http-status-reason-invalid-chars.js` walios not run: 
+- `test-http-sync-write-error-during-continue.js` walios not run: 
+- `test-http-upgrade-server-callback.js` walios fail: ProcExit { code: 0, __waliosProcExit: true }  Node.js v22.23.2 
+- `test-http-url.parse-only-support-http-https-protocol.js` walios not run: 
+- `test-http-url.parse-path.js` walios not run: 
+- `test-http-url.parse-search.js` walios not run: 
+- `test-http-write-empty-string.js` walios not run: 
+- `test-http2-alpn.js` walios not run: 
+- `test-http2-altsvc.js` walios not run: 
+- `test-http2-autoselect-protocol.js` walios not run: 
+- `test-http2-clean-output.js` walios timeout: loader:1915:10)     at Module.load (node:internal/modules/cjs/loader:1507:32)     at Module._load (node:internal/modules/cjs/loader:1311:12)     at main (http://127.0.0.1:38961/node/poc-bundle.js?v=nl
+- `test-http2-client-destroy.js` walios timeout: Terminated 
+- `test-http2-client-priority-before-connect.js` walios not run: 
+- `test-http2-client-proxy-over-http2.js` walios not run: 
+- `test-http2-client-request-options-errors.js` walios not run: 
+- `test-http2-client-set-priority.js` walios not run: 
+- `test-http2-client-setLocalWindowSize.js` walios timeout: Terminated 
+- `test-http2-client-setNextStreamID-errors.js` walios timeout: Terminated 
+- `test-http2-client-stream-destroy-before-connect.js` walios timeout: Terminated 
+- `test-http2-client-upload-reject.js` walios not run: 
+- `test-http2-client-upload.js` walios not run: 
+- `test-http2-compat-errors.js` walios not run: 
+- `test-http2-compat-serverrequest-pipe.js` walios not run: 
+- `test-http2-compat-serverresponse-destroy.js` walios not run: 
+- `test-http2-compat-serverresponse-end.js` walios not run: 
+- `test-http2-compat-socket.js` walios fail: AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+- `test-http2-compat-write-early-hints-invalid-argument-type.js` walios fail: ProcExit { code: 0, __waliosProcExit: true }  Node.js v22.23.2 
+- `test-http2-compat-write-early-hints-invalid-argument-value.js` walios fail: ProcExit { code: 0, __waliosProcExit: true }  Node.js v22.23.2 
+- `test-http2-compat-write-early-hints.js` walios not run: 
+- `test-http2-compat-write-head-destroyed.js` walios not run: 
+- `test-http2-connect-method-extended.js` walios not run: 
+- `test-http2-connect-options.js` walios fail: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+- `test-http2-connect-tls-with-delay.js` walios not run: 
+- `test-http2-connect.js` walios timeout: Terminated 
+- `test-http2-cookies.js` walios not run: 
+- `test-http2-create-client-secure-session.js` walios fail: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+- `test-http2-createsecureserver-options.js` walios not run: 
+- `test-http2-destroy-after-write.js` walios not run: 
+- `test-http2-dont-override.js` walios not run: 
+- `test-http2-goaway-opaquedata.js` walios not run: 
+- `test-http2-head-request.js` walios not run: 
+- `test-http2-https-fallback-http-server-options.js` walios not run: 
+- `test-http2-https-fallback.js` walios not run: 
+- `test-http2-ip-address-host.js` walios not run: 
+- `test-http2-large-write-close.js` walios not run: 
+- `test-http2-large-write-destroy.js` walios not run: 
+- `test-http2-many-writes-and-destroy.js` walios not run: 
+- `test-http2-misbehaving-flow-control.js` walios not run: 
+- `test-http2-multi-content-length.js` walios not run: 
+- `test-http2-no-wanttrailers-listener.js` walios not run: 
+- `test-http2-onping.js` walios not run: 
+- `test-http2-options-max-headers-exceeds-nghttp2.js` walios not run: 
+- `test-http2-pipe.js` walios not run: 
+- `test-http2-priority-cycle-.js` walios not run: 
+- `test-http2-respond-file-compat.js` walios not run: 
+- `test-http2-respond-file-errors.js` walios not run: 
+- `test-http2-respond-file-fd-invalid.js` walios not run: 
+- `test-http2-respond-file-fd-range.js` walios not run: 
+- `test-http2-respond-no-data.js` walios not run: 
+- `test-http2-respond-with-fd-errors.js` walios not run: 
+- `test-http2-serve-file.js` walios not run: 
+- `test-http2-server-push-stream.js` walios not run: 
+- `test-http2-server-sessionerror.js` walios not run: 
+- `test-http2-server-settimeout-no-callback.js` walios not run: 
+- `test-http2-server-stream-session-destroy.js` walios not run: 
+- `test-http2-socket-proxy.js` walios not run: 
+- `test-http2-status-code-invalid.js` walios not run: 
+- `test-http2-status-code.js` walios not run: 
+- `test-http2-stream-destroy-event-order.js` walios not run: 
+- `test-http2-tls-disconnect.js` walios not run: 
+- `test-http2-too-many-headers.js` walios not run: 
+- `test-http2-trailers.js` walios not run: 
+- `test-http2-util-headers-list.js` walios not run: 
+- `test-http2-util-update-options-buffer.js` walios not run: 
+- `test-http2-write-finishes-after-stream-destroy.js` walios not run: 
+- `test-https-agent-abort-controller.js` walios timeout: Terminated 
+- `test-https-agent-additional-options.js` walios not run: 
+- `test-https-agent-constructor.js` walios not run: 
+- `test-https-agent-create-connection.js` walios not run: 
+- `test-https-agent-session-reuse.js` walios not run: 
+- `test-https-agent-sni.js` walios not run: 
+- `test-https-argument-of-creating.js` walios not run: 
+- `test-https-client-resume.js` walios not run: 
+- `test-https-drain.js` walios not run: 
+- `test-https-insecure-parse-per-stream.js` walios not run: 
+- `test-https-keep-alive-drop-requests.js` walios not run: 
+- `test-https-localaddress.js` walios not run: 
+- `test-https-pfx.js` walios not run: 
+- `test-https-server-headers-timeout.js` walios not run: 
+- `test-https-server-options-incoming-message.js` walios not run: 
+- `test-https-server-options-server-response.js` walios not run: 
+- `test-https-server-request-timeout.js` walios not run: 
+- `test-inspect-publish-uid.js` walios not run: 
+- `test-inspector-already-activated-cli.js` walios not run: 
+- `test-inspector-async-call-stack-abort.js` walios not run: 
+- `test-inspector-async-call-stack.js` walios not run: 
+- `test-inspector-break-e.js` walios not run: 
+- `test-inspector-break-when-eval.js` walios not run: 
+- `test-inspector-contexts.js` walios not run: 
+- `test-inspector-exit-worker-in-wait-for-connection2.js` walios not run: 
+- `test-inspector-inspect-brk-node.js` walios not run: 
+- `test-inspector-module.js` walios not run: 
+- `test-inspector-network-data-sent.js` walios not run: 
+- `test-inspector-stop-profile-after-done.js` walios not run: 
+- `test-inspector-stops-no-file.js` walios not run: 
+- `test-inspector-stress-http.js` walios not run: 
+- `test-inspector-tracing-domain.js` walios not run: 
+- `test-inspector-wait-for-connection.js` walios not run: 
+- `test-instanceof.js` walios not run: 
+- `test-internal-fs-syncwritestream.js` walios not run: 
+- `test-internal-module-require.js` walios not run: 
+- `test-internal-process-binding.js` walios not run: 
+- `test-internal-util-getCIDR.js` walios not run: 
+- `test-intl.js` walios not run: 
+- `test-listen-fd-detached-inherit.js` walios not run: 
+- `test-module-builtin.js` walios not run: 
+- `test-module-cache.js` walios not run: 
+- `test-module-globalpaths-nodepath.js` walios not run: 
+- `test-module-nodemodulepaths.js` walios not run: 
+- `test-module-parent-deprecation.js` walios not run: 
+- `test-module-parent-setter-deprecation.js` walios not run: 
+- `test-net-allow-half-open.js` walios not run: 
+- `test-net-autoselectfamily-ipv4first.js` walios not run: 
+- `test-net-better-error-messages-listen-path.js` walios not run: 
+- `test-net-client-bind-twice.js` walios fail: AssertionError [ERR_ASSERTION]: function should not have been called at /nt/test/parallel/test-net-client-bind-twice.js:20
+- `test-net-connect-options-ipv6.js` walios not run: 
+- `test-net-connect-paused-connection.js` walios not run: 
+- `test-net-dns-custom-lookup.js` walios not run: 
+- `test-net-listen-close-server-callback-is-not-function.js` walios not run: 
+- `test-net-listen-close-server.js` walios not run: 
+- `test-net-listen-error.js` walios not run: 
+- `test-net-listen-fd0.js` walios not run: 
+- `test-net-local-address-port.js` walios fail: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+- `test-net-normalize-args.js` walios not run: 
+- `test-net-persistent-keepalive.js` walios not run: 
+- `test-net-persistent-ref-unref.js` walios not run: 
+- `test-net-remote-address-port.js` walios not run: 
+- `test-net-remote-address.js` walios not run: 
+- `test-net-server-capture-rejection.js` walios not run: 
+- `test-net-server-close-before-calling-lookup-callback.js` walios not run: 
+- `test-net-server-close.js` walios not run: 
+- `test-net-server-drop-connections.js` walios fail: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+- `test-net-server-listen-remove-callback.js` walios not run: 
+- `test-net-server-max-connections-close-makes-more-available.js` walios not run: 
+- `test-net-server-max-connections.js` walios not run: 
+- `test-net-server-options.js` walios not run: 
+- `test-net-socket-connect-invalid-autoselectfamily.js` walios not run: 
+- `test-net-socket-no-halfopen-enforcer.js` walios not run: 
+- `test-net-socket-ready-without-cb.js` walios not run: 
+- `test-net-socket-reset-twice.js` walios not run: 
+- `test-net-socket-write-after-close.js` walios not run: 
+- `test-net-write-arguments.js` walios not run: 
+- `test-net-write-cb-on-destroy-before-connect.js` walios not run: 
+- `test-net-write-connect-write.js` walios not run: 
+- `test-next-tick-domain.js` walios not run: 
+- `test-nodeeventtarget.js` walios not run: 
+- `test-os-fast.js` walios not run: 
+- `test-path-basename.js` walios not run: 
+- `test-path-dirname.js` walios not run: 
+- `test-path-parse-format.js` walios not run: 
+- `test-path-win32-normalize-device-names.js` walios not run: 
+- `test-performance-function-async.js` walios not run: 
+- `test-permission-fs-filehandle-utimes.js` walios not run: 
+- `test-permission-fs-windows-path.js` walios not run: 
+- `test-permission-sqlite-load-extension.js` walios not run: 
+- `test-pipe-return-val.js` walios not run: 
+- `test-pipe-stream.js` walios not run: 
+- `test-pipe-unref.js` walios not run: 
+- `test-preload-worker.js` walios not run: 
+- `test-process-argv-0.js` walios not run: 
+- `test-process-config.js` walios not run: 
+- `test-process-constants-noatime.js` walios not run: 
+- `test-process-cpuUsage.js` walios not run: 
+- `test-process-domain-segfault.js` walios not run: 
+- `test-process-env-windows-error-reset.js` walios not run: 
+- `test-process-execve-worker-threads.js` walios not run: 
+- `test-process-exit-handler.js` walios not run: 
+- `test-process-exit-recursive.js` walios not run: 
+- `test-process-exit.js` walios not run: 
+- `test-process-hrtime-bigint.js` walios not run: 
+- `test-process-hrtime.js` walios not run: 
+- `test-process-kill-pid.js` walios not run: 
+- `test-process-setsourcemapsenabled.js` walios not run: 
+- `test-process-umask.js` walios not run: 
+- `test-process-uptime.js` walios not run: 
+- `test-process-warning.js` walios not run: 
+- `test-promise-unhandled-error-with-reading-file.js` walios not run: 
+- `test-promise-unhandled-silent-no-hook.js` walios not run: 
+- `test-querystring.js` walios not run: 
+- `test-quic-internal-endpoint-listen-defaults.js` walios not run: 
+- `test-quic-internal-setcallbacks.js` walios not run: 
+- `test-readable-from-iterator-closing.js` walios not run: 
+- `test-readline-async-iterators-destroy.js` walios not run: 
+- `test-readline-async-iterators.js` walios not run: 
+- `test-readline-carriage-return-between-chunks.js` walios not run: 
+- `test-readline-interface.js` walios not run: 
+- `test-readline-keys.js` walios not run: 
+- `test-readline-position.js` walios not run: 
+- `test-readline-promises-interface.js` walios not run: 
+- `test-readline-reopen.js` walios not run: 
+- `test-repl-autolibs.js` walios not run: 
+- `test-repl-definecommand.js` walios not run: 
+- `test-repl-envvars.js` walios not run: 
+- `test-repl-let-process.js` walios not run: 
+- `test-repl-load-multiline-no-trailing-newline.js` walios not run: 
+- `test-repl-load-multiline.js` walios not run: 
+- `test-repl-mode.js` walios not run: 
+- `test-repl-null.js` walios not run: 
+- `test-repl-preview.js` walios not run: 
+- `test-repl-require.js` walios not run: 
+- `test-repl-strict-mode-previews.js` walios not run: 
+- `test-repl-syntax-error-handling.js` walios not run: 
+- `test-repl-tab-complete-no-warn.js` walios not run: 
+- `test-repl-tab-complete-on-editor-mode.js` walios not run: 
+- `test-repl-throw-null-or-undefined.js` walios not run: 
+- `test-require-dot.js` walios not run: 
+- `test-require-extensions-same-filename-as-dir-trailing-slash.js` walios not run: 
+- `test-require-extensions-same-filename-as-dir.js` walios not run: 
+- `test-require-invalid-main-no-exports.js` walios not run: 
+- `test-require-json.js` walios not run: 
+- `test-resource-usage.js` walios not run: 
+- `test-runner-aliases.js` walios not run: 
+- `test-runner-coverage-source-map.js` walios not run: 
+- `test-runner-force-exit-failure.js` walios timeout: loader:1915:10)     at Module.load (node:internal/modules/cjs/loader:1507:32)     at Module._load (node:internal/modules/cjs/loader:1311:12)     at main (http://127.0.0.1:40829/node/poc-bundle.js?v=nl
+- `test-runner-force-exit-flush.js` walios not run: 
+- `test-runner-misc.js` walios not run: 
+- `test-runner-mocking.js` walios not run: 
+- `test-runner-option-validation.js` walios not run: 
+- `test-runner-plan.mjs` walios not run: 
+- `test-runner-snapshot-file-tests.js` walios not run: 
+- `test-runner-source-maps-invalid-json.js` walios not run: 
+- `test-runner-subtest-after-hook.js` walios not run: 
+- `test-runner-test-fullname.js` walios not run: 
+- `test-set-process-debug-port.js` walios not run: 
+- `test-snapshot-console.js` walios not run: 
+- `test-snapshot-coverage.js` walios not run: 
+- `test-socket-address.js` walios not run: 
+- `test-socket-options-invalid.js` walios not run: 
+- `test-socket-write-after-fin-error.js` walios not run: 
+- `test-spawn-cmd-named-pipe.js` walios not run: 
+- `test-sqlite-aggregate-function.mjs` walios not run: 
+- `test-sqlite-named-parameters.js` walios not run: 
+- `test-sqlite-session.js` walios not run: 
+- `test-sqlite-statement-sync-columns.js` walios not run: 
+- `test-sqlite-timeout.js` walios not run: 
+- `test-stdin-hang.js` walios not run: 
+- `test-stdin-pipe-large.js` walios not run: 
+- `test-stdio-pipe-access.js` walios not run: 
+- `test-stdio-pipe-redirect.js` walios not run: 
+- `test-stdio-pipe-stderr.js` walios not run: 
+- `test-stdout-cannot-be-closed-child-process-pipe.js` walios not run: 
+- `test-stream-await-drain-writers-in-synchronously-recursion-write.js` walios not run: 
+- `test-stream-backpressure.js` walios not run: 
+- `test-stream-base-prototype-accessors-enumerability.js` walios not run: 
+- `test-stream-big-push.js` walios not run: 
+- `test-stream-compose.js` walios not run: 
+- `test-stream-drop-take.js` walios not run: 
+- `test-stream-duplex-readable-end.js` walios not run: 
+- `test-stream-duplex.js` walios not run: 
+- `test-stream-end-paused.js` walios not run: 
+- `test-stream-err-multiple-callback-construction.js` walios not run: 
+- `test-stream-error-once.js` walios not run: 
+- `test-stream-finished.js` walios not run: 
+- `test-stream-flatMap.js` walios not run: 
+- `test-stream-forEach.js` walios not run: 
+- `test-stream-inheritance.js` walios not run: 
+- `test-stream-pipe-after-end.js` walios not run: 
+- `test-stream-pipe-await-drain-manual-resume.js` walios not run: 
+- `test-stream-pipe-await-drain-push-while-write.js` walios not run: 
+- `test-stream-pipe-cleanup-pause.js` walios not run: 
+- `test-stream-pipe-deadlock.js` walios not run: 
+- `test-stream-pipe-needDrain.js` walios not run: 
+- `test-stream-pipeline-async-iterator.js` walios not run: 
+- `test-stream-pipeline-process.js` walios not run: 
+- `test-stream-pipeline-queued-end-in-destroy.js` walios not run: 
+- `test-stream-pipeline-uncaught.js` walios not run: 
+- `test-stream-pipeline-with-empty-string.js` walios not run: 
+- `test-stream-readable-aborted.js` walios not run: 
+- `test-stream-readable-emit-readable-short-stream.js` walios not run: 
+- `test-stream-readable-emittedReadable.js` walios not run: 
+- `test-stream-readable-end-destroyed.js` walios not run: 
+- `test-stream-readable-ended.js` walios not run: 
+- `test-stream-readable-error-end.js` walios not run: 
+- `test-stream-readable-from-web-termination.js` walios not run: 
+- `test-stream-readable-readable-then-resume.js` walios not run: 
+- `test-stream-readable-resume-hwm.js` walios not run: 
+- `test-stream-readable-setEncoding-existing-buffers.js` walios not run: 
+- `test-stream-readable-setEncoding-null.js` walios not run: 
+- `test-stream-readable-strategy-option.js` walios not run: 
+- `test-stream-reduce.js` walios not run: 
+- `test-stream-set-default-hwm.js` walios not run: 
+- `test-stream-some-find-every.mjs` walios not run: 
+- `test-stream-transform-final-sync.js` walios not run: 
+- `test-stream-transform-final.js` walios not run: 
+- `test-stream-transform-flush-data.js` walios not run: 
+- `test-stream-transform-objectmode-falsey-value.js` walios not run: 
+- `test-stream-unpipe-event.js` walios not run: 
+- `test-stream-writable-aborted.js` walios not run: 
+- `test-stream-writable-constructor-set-methods.js` walios not run: 
+- `test-stream-writable-ended-state.js` walios not run: 
+- `test-stream-writable-final-async.js` walios not run: 
+- `test-stream-writable-final-destroy.js` walios not run: 
+- `test-stream-writable-finish-destroyed.js` walios not run: 
+- `test-stream-writable-write-error.js` walios not run: 
+- `test-stream-writable-write-writev-finish.js` walios not run: 
+- `test-stream-writableState-ending.js` walios not run: 
+- `test-stream-writableState-uncorked-bufferedRequestCount.js` walios not run: 
+- `test-stream-write-drain.js` walios not run: 
+- `test-stream2-base64-single-char-read-end.js` walios not run: 
+- `test-stream2-httpclient-response-end.js` walios not run: 
+- `test-stream2-push.js` walios not run: 
+- `test-stream2-readable-wrap-destroy.js` walios not run: 
+- `test-stream2-readable-wrap-empty.js` walios not run: 
+- `test-stream2-readable-wrap-error.js` walios not run: 
+- `test-stream2-unpipe-drain.js` walios not run: 
+- `test-stream2-unpipe-leak.js` walios not run: 
+- `test-stream2-writable.js` walios not run: 
+- `test-stream3-cork-end.js` walios not run: 
+- `test-stringbytes-external.js` walios not run: 
+- `test-structuredClone-domexception.js` walios not run: 
+- `test-sync-fileread.js` walios not run: 
+- `test-sys.js` walios not run: 
+- `test-timers-active.js` walios not run: 
+- `test-timers-clear-object-does-not-throw-error.js` walios not run: 
+- `test-timers-destroyed.js` walios not run: 
+- `test-timers-dispose.js` walios not run: 
+- `test-timers-enroll-invalid-msecs.js` walios not run: 
+- `test-timers-enroll-second-time.js` walios not run: 
+- `test-timers-non-integer-delay.js` walios not run: 
+- `test-timers-now.js` walios not run: 
+- `test-timers-ordering.js` walios not run: 
+- `test-timers-process-tampering.js` walios not run: 
+- `test-timers-promises-scheduler.js` walios not run: 
+- `test-timers-refresh.js` walios not run: 
+- `test-timers-uncaught-exception.js` walios not run: 
+- `test-timers-unref-remove-other-unref-timers-only-one-fires.js` walios not run: 
+- `test-timers-unref-throw-then-ref.js` walios not run: 
+- `test-timers-unref.js` walios not run: 
+- `test-timers-unrefd-interval-still-fires.js` walios not run: 
+- `test-tls-add-context.js` walios not run: 
+- `test-tls-addca.js` walios not run: 
+- `test-tls-alert-handling.js` walios not run: 
+- `test-tls-ca-concat.js` walios not run: 
+- `test-tls-cert-chains-concat.js` walios not run: 
+- `test-tls-cert-ext-encoding.js` walios not run: 
+- `test-tls-client-abort.js` walios not run: 
+- `test-tls-client-auth.js` walios not run: 
+- `test-tls-client-reject.js` walios not run: 
+- `test-tls-client-renegotiation-13.js` walios not run: 
+- `test-tls-client-renegotiation-limit.js` walios not run: 
+- `test-tls-client-resume.js` walios not run: 
+- `test-tls-connect-given-socket.js` walios not run: 
+- `test-tls-connect-hints-option.js` walios not run: 
+- `test-tls-connect-hwm-option.js` walios not run: 
+- `test-tls-destroy-whilst-write.js` walios not run: 
+- `test-tls-ecdh.js` walios not run: 
+- `test-tls-env-extra-ca-no-crypto.js` walios not run: 
+- `test-tls-exportkeyingmaterial.js` walios not run: 
+- `test-tls-external-accessor.js` walios not run: 
+- `test-tls-fast-writing.js` walios not run: 
+- `test-tls-finished.js` walios not run: 
+- `test-tls-get-ca-certificates-extra-empty.js` walios not run: 
+- `test-tls-get-ca-certificates-system-without-flag.js` walios not run: 
+- `test-tls-inception.js` walios not run: 
+- `test-tls-ip-servername-deprecation.js` walios not run: 
+- `test-tls-key-mismatch.js` walios not run: 
+- `test-tls-keyengine-invalid-arg-type.js` walios not run: 
+- `test-tls-keyengine-unsupported.js` walios not run: 
+- `test-tls-keylog-tlsv13.js` walios not run: 
+- `test-tls-legacy-pfx.js` walios not run: 
+- `test-tls-multi-pfx.js` walios not run: 
+- `test-tls-ocsp-callback.js` walios not run: 
+- `test-tls-off-thread-cert-loading-disabled.js` walios not run: 
+- `test-tls-on-empty-socket.js` walios not run: 
+- `test-tls-over-http-tunnel.js` walios not run: 
+- `test-tls-reduced-SECLEVEL-in-cipher.js` walios not run: 
+- `test-tls-retain-handle-no-abort.js` walios not run: 
+- `test-tls-root-certificates.js` walios not run: 
+- `test-tls-secure-context-usage-order.js` walios not run: 
+- `test-tls-secure-session.js` walios not run: 
+- `test-tls-server-parent-constructor-options.js` walios not run: 
+- `test-tls-server-setkeycert.js` walios not run: 
+- `test-tls-server-setoptions-clientcertengine.js` walios not run: 
+- `test-tls-set-ciphers.js` walios not run: 
+- `test-tls-set-default-ca-certificates-basic.js` walios not run: 
+- `test-tls-set-default-ca-certificates-precedence-empty.js` walios not run: 
+- `test-tls-set-sigalgs.js` walios not run: 
+- `test-tls-sni-server-client.js` walios not run: 
+- `test-tls-socket-default-options.js` walios not run: 
+- `test-tls-socket-destroy.js` walios not run: 
+- `test-tls-socket-failed-handshake-emits-error.js` walios not run: 
+- `test-tls-startcom-wosign-whitelist.js` walios not run: 
+- `test-tls-translate-peer-certificate.js` walios not run: 
+- `test-tls-transport-destroy-after-own-gc.js` walios not run: 
+- `test-tls-use-after-free-regression.js` walios not run: 
+- `test-tls-wrap-econnreset-localaddress.js` walios not run: 
+- `test-tls-wrap-econnreset-socket.js` walios not run: 
+- `test-tls-wrap-no-abort.js` walios not run: 
+- `test-trace-events-api-worker-disabled.js` walios not run: 
+- `test-trace-events-async-hooks-worker.js` walios not run: 
+- `test-trace-events-get-category-enabled-buffer.js` walios not run: 
+- `test-ttywrap-stack.js` walios not run: 
+- `test-url-fileurltopath.js` walios not run: 
+- `test-url-format-invalid-input.js` walios not run: 
+- `test-url-format.js` walios not run: 
+- `test-url-is-url-internal.js` walios not run: 
+- `test-util-getcallsite.js` walios not run: 
+- `test-util-getcallsites-preparestacktrace.js` walios not run: 
+- `test-util-getcallsites.js` walios not run: 
+- `test-util-inherits.js` walios not run: 
+- `test-util-sleep.js` walios not run: 
+- `test-util-text-decoder.js` walios not run: 
+- `test-v8-coverage.js` walios not run: 
+- `test-v8-deserialize-buffer.js` walios not run: 
+- `test-v8-flag-pool-size-0.js` walios not run: 
+- `test-v8-startup-snapshot-api.js` walios not run: 
+- `test-v8-stop-coverage.js` walios not run: 
+- `test-validators.js` walios not run: 
+- `test-vm-create-context-circular-reference.js` walios not run: 
+- `test-vm-cross-context.js` walios not run: 
+- `test-vm-deleting-property.js` walios not run: 
+- `test-vm-low-stack-space.js` walios not run: 
+- `test-vm-parse-abort-on-uncaught-exception.js` walios not run: 
+- `test-vm-static-this.js` walios not run: 
+- `test-vm-syntax-error-message.js` walios not run: 
+- `test-vm-util-lazy-properties.js` walios not run: 
+- `test-warn-stream-wrap.js` walios not run: 
+- `test-weakref.js` walios fail: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+- `test-webcrypto-derivekey-cfrg.js` walios not run: 
+- `test-webcrypto-derivekey-ecdh.js` walios not run: 
+- `test-webcrypto-derivekey.js` walios not run: 
+- `test-webcrypto-digest.js` walios not run: 
+- `test-webcrypto-encrypt-decrypt-aes.js` walios not run: 
+- `test-webcrypto-export-import-cfrg.js` walios not run: 
+- `test-webcrypto-sign-verify.js` walios not run: 
+- `test-webcrypto-wrap-unwrap.js` walios not run: 
+- `test-websocket.js` walios not run: 
+- `test-webstorage.js` walios not run: 
+- `test-webstream-encoding-inspect.js` walios not run: 
+- `test-webstreams-compose.js` walios not run: 
+- `test-webstreams-finished.js` walios not run: 
+- `test-webstreams-pipeline.js` walios not run: 
+- `test-whatwg-encoding-custom-textdecoder-ignorebom.js` walios not run: 
+- `test-whatwg-events-customevent.js` walios not run: 
+- `test-whatwg-readablestream.js` walios not run: 
+- `test-whatwg-url-canparse.js` walios not run: 
+- `test-whatwg-url-custom-properties.js` walios not run: 
+- `test-whatwg-url-custom-searchparams-append.js` walios not run: 
+- `test-whatwg-url-custom-searchparams-constructor.js` walios not run: 
+- `test-whatwg-url-custom-searchparams-entries.js` walios not run: 
+- `test-whatwg-url-custom-searchparams.js` walios not run: 
+- `test-whatwg-url-custom-setters.js` walios not run: 
+- `test-whatwg-url-custom-tostringtag.js` walios not run: 
+- `test-whatwg-url-invalidthis.js` walios not run: 
+- `test-whatwg-webstreams-adapters-to-readablewritablepair.js` walios not run: 
+- `test-whatwg-webstreams-compression.js` walios not run: 
+- `test-windows-abort-exitcode.js` walios not run: 
+- `test-worker-abort-on-uncaught-exception.js` walios not run: 
+- `test-worker-cjs-workerdata.js` walios not run: 
+- `test-worker-console-listeners.js` walios not run: 
+- `test-worker-environmentdata.js` walios not run: 
+- `test-worker-error-stack-getter-throws.js` walios not run: 
+- `test-worker-esm-exit.js` walios not run: 
+- `test-worker-esmodule.js` walios not run: 
+- `test-worker-invalid-workerdata.js` walios not run: 
+- `test-worker-load-file-with-extension-other-than-js.js` walios not run: 
+- `test-worker-message-port-multiple-sharedarraybuffers.js` walios not run: 
+- `test-worker-message-port-terminate-transfer-list.js` walios not run: 
+- `test-worker-messaging-errors-timeout.js` walios not run: 
+- `test-worker-mjs-workerdata.js` walios not run: 
+- `test-worker-name.js` walios not run: 
+- `test-worker-non-fatal-uncaught-exception.js` walios not run: 
+- `test-worker-on-process-exit.js` walios not run: 
+- `test-worker-onmessage-not-a-function.js` walios not run: 
+- `test-worker-ref-onexit.js` walios not run: 
+- `test-worker-relative-path-double-dot.js` walios not run: 
+- `test-worker-stdio-flush.js` walios not run: 
+- `test-worker-syntax-error-file.js` walios not run: 
+- `test-worker-terminate-microtask-loop.js` walios not run: 
+- `test-worker-terminate-unrefed.js` walios not run: 
+- `test-worker-thread-name.js` walios not run: 
+- `test-worker-uncaught-exception-async.js` walios not run: 
+- `test-worker.js` walios not run: 
+- `test-worker.mjs` walios not run: 
+- `test-wrap-js-stream-destroy.js` walios not run: 
+- `test-wrap-js-stream-duplex.js` walios not run: 
+- `test-wrap-js-stream-read-stop.js` walios not run: 
+- `test-zlib-brotli-flush.js` walios not run: 
+- `test-zlib-bytes-read.js` walios not run: 
+- `test-zlib-close-after-error.js` walios not run: 
+- `test-zlib-crc32.js` walios not run: 
+- `test-zlib-deflate-raw-inherits.js` walios not run: 
+- `test-zlib-dictionary-fail.js` walios not run: 
+- `test-zlib-dictionary.js` walios not run: 
+- `test-zlib-empty-buffer.js` walios not run: 
+- `test-zlib-flush-flags.js` walios not run: 
+- `test-zlib-flush-write-sync-interleaved.js` walios not run: 
+- `test-zlib-flush.js` walios not run: 
+- `test-zlib-from-concatenated-gzip.js` walios not run: 
+- `test-zlib-from-gzip.js` walios not run: 
+- `test-zlib-kmaxlength-rangeerror.js` walios not run: 
+- `test-zlib-maxOutputLength.js` walios not run: 
+- `test-zlib-no-stream.js` walios not run: 
+- `test-zlib-object-write.js` walios not run: 
+- `test-zlib-premature-end.js` walios not run: 
+- `test-zlib-random-byte-pipes.js` walios not run: 
+- `test-zlib-unzip-one-byte-chunks.js` walios not run: 
+- `test-zlib-zero-byte.js` walios not run: 
+- `test-zlib-zstd-from-string.js` walios not run: 
+- `test-zlib-zstd-from-zstd.js` walios not run: 
+- `test-zlib-zstd-kmaxlength-rangeerror.js` walios not run: 
+- `test-zlib-zstd-pledged-src-size.js` walios not run: 
+- `test-zlib.js` walios not run: 
+

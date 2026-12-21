@@ -13,7 +13,9 @@ if [ ! -e /root/a.txt ]; then
   c "image fifo (this kernel only)" "$(stat -c %F p)" fifo
   echo br > app/b.txt; mkdir app/secrets; echo k > app/secrets/id; printf '#!/bin/sh\necho hi\n' > app/s.sh; echo x > app/x; chmod 700 app/x
   c "privateDirs 0600" "$(stat -c %a app/secrets/id)" 600
-  c "*.sh 0755" "$(stat -c %a app/s.sh)" 755
+  c "a new *.sh keeps the 0644 it was made with (git checkout)" "$(stat -c %a app/s.sh)" 644
+  echo r > app/r.tmp; mv app/r.tmp app/r.sh; c "a rename to *.sh keeps 0644" "$(stat -c %a app/r.sh)" 644
+  chmod 755 app/s.sh
   c "bridge chmod" "$(stat -c %a app/x)" 700
   c "bridge script runs" "$(sh app/s.sh)" hi
   rm app/b.txt 2>/dev/null; c "app folder protected" "$(cat app/b.txt)" br
@@ -32,8 +34,9 @@ if [ ! -e /root/a.txt ]; then
   t0=$(up); mkdir app/many; i=0; while [ $i -lt 200 ]; do echo $i > app/many/n$i; i=$((i+1)); done; t1=$(up); echo "time bridge: 200 small files $(ms $t0 $t1) ms"
   sync
   echo "@page b1"
-  i=0; while [ ! -e app/page.txt ] && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); ls app > /dev/null; done
+  i=0; while [ ! -e app/page.sh ] && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); ls app > /dev/null; done
   c "a file the page put in OPFS" "$(cat app/page.txt)" "from the page"
+  c "a script the page put in OPFS (no mode kept: *.sh guessed 0755)" "$(stat -c %a app/page.sh)" 755
   i=0; while [ ! -e from-fsop.txt ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
   c "a file the page wrote by fsop" "$(cat from-fsop.txt)" "fsop wrote this"
 else
@@ -51,6 +54,7 @@ else
   c "bridge private mode" "$(stat -c %a app/secrets/id)" 600
   c "bridge chmod kept" "$(stat -c %a app/x)" 700
   c "bridge renamed script" "$(stat -c %a app/t.sh)" 755
+  c "bridge 0644 *.sh kept" "$(stat -c %a app/r.sh)" 644
   c "bridge symlink kept" "$(readlink app/lnk)" b.txt
   c "bridge 200 files" "$(ls app/many | wc -l)" 200
   t0=$(up); cat big | md5sum > /tmp/m1; t1=$(up); echo "time image: read 16 MB after a restart $(ms $t0 $t1) ms"

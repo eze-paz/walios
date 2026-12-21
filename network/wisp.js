@@ -187,6 +187,23 @@ function decodeFrames(buf) {
   return [out, buf.subarray(off)];
 }
 
+// ── Connect results (walios extension 0xfb) ────────────────────────────────
+// WISP v1 has no "connected" message: a client learns a CONNECT failed only from a
+// CLOSE that comes some time later. walios's connect() returned 0 at once, so every
+// port of every host looked open (nmap -sT: all open), and a refused connection read
+// as one the server hung up on. Now:
+//   0xfb on stream 0, sent once at open: this relay reports connect results.
+//   0xfb on stream N, empty: stream N is connected (TCP up, or TLS handshake done).
+//   CLOSE before that 0xfb: why it failed (connectFailReason), so connect() can fail the
+//   way Linux's does. Clients that do not know 0xfb ignore it.
+// The reasons are WISP v2's: 0x42 unreachable, 0x43 no answer, 0x44 refused.
+function connectFailReason(e) {
+  const c = e && e.code;
+  if (c === 'ECONNREFUSED' || c === 'ECONNRESET') return 0x44;   // ECONNREFUSED in the guest
+  if (c === 'ETIMEDOUT') return 0x43;                            // ETIMEDOUT
+  return 0x42;                                                   // EHOSTUNREACH
+}
+
 // ── The relay ──────────────────────────────────────────────────────────────
 
 /**
@@ -287,6 +304,7 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
 
     // Open the window. Without this the client never transmits.
     wisp(0x03, 0, (() => { const b = Buffer.alloc(4); b.writeUInt32LE(WINDOW, 0); return b; })());
+    wisp(0xfb, 0, Buffer.from([1]));   // connect results are reported (see connectFailReason)
 
     async function onConnect(stream, payload) {
       if (streams.size >= MAX_STREAMS) return close(stream, 0x03);
@@ -345,12 +363,19 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
       // and from the guest that is indistinguishable from a dead network.
       // Logged on close so one failed request says which half stalled.
       sock.on('connect', () => log.log?.(`[wisp] ${stream} → ${host}:${port} (${ip})`));
+      // Connected: tell the client (0xfb), so its connect() returns only now. An error before
+      // this is a failed connect (connectFailReason), after it a broken connection (0x03).
+      let up = false;
+      sock.once(kind === 0x03 ? 'secureConnect' : 'connect', () => {
+        up = true;
+        if (streams.has(stream)) wisp(0xfb, stream, Buffer.alloc(0));
+      });
       sock.on('data', d => {
         entry.rx += d.length;
         wisp(0x02, stream, d);
       });
-      sock.on('error', () => {
-        if (streams.delete(stream)) close(stream, 0x03);
+      sock.on('error', e => {
+        if (streams.delete(stream)) close(stream, up ? 0x03 : connectFailReason(e));
       });
       sock.on('close', () => {
         log.log?.(`[wisp] ${stream} closed: ${entry.tx} B to host, ${entry.rx} B back`);

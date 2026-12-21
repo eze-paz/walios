@@ -1,0 +1,259 @@
+# walios's own test suites on Penguin and on walios's JS kernel, side by side (penguin/suites/).
+#  - farm e2e: tests/farm/run.mjs, every package of the farm release (as farm-e2e.yml), once with walios's kernel/ and once with
+#    Penguin's kernel folder (penguin/suites/setup.mjs: Penguin's kernel/wali-worker.js and what it loads), same cases, same judge;
+#  - pjdfstest: tests/farm/pjdfstest.mjs on /tmp (ram), /root (opfs: walios's OPFS bridge / Penguin's files plug) and FUSE;
+#  - node's test/parallel (v22.23.2): kernel/node/node-suite/run-full.sh in each engine (penguin/suites/node-run.mjs), "node": shards.
+# Inputs: penguin/suites/request.json. Results are committed back to the branch (penguin/suites/results/), readable without
+# Actions API rights; nothing is uploaded to the farm release (its e2e.json stays walios's own).
+name: penguin-suites
+on:
+  push:
+    branches: [pg-suites, pg-integrate]
+    paths: ['penguin/suites/request.json']
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: 'penguin-suites-${{ github.ref }}', cancel-in-progress: true }
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      req: ${{ steps.in.outputs.req }}
+      matrix: ${{ steps.in.outputs.matrix }}
+      farm: ${{ steps.in.outputs.farm }}
+      pjd: ${{ steps.in.outputs.pjd }}
+      node: ${{ steps.in.outputs.node }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: "tests/farm\npenguin/suites" }
+      - id: in
+        run: |
+          node -e '
+            const r = { ...require("./tests/farm/request.json"), ...require("./penguin/suites/request.json") }, n = r.shards || 8;
+            const eng = r.engines || ["walios", "penguin"], m = [];
+            for (const e of eng) for (let i = 0; i < n; i++) m.push({ engine: e, shard: i });
+            const fs = require("fs");
+            const nm = []; for (const e of eng) for (let i = 0; i < (r.node || 0); i++) nm.push({ engine: e, shard: i });
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `req=${JSON.stringify(r)}\nmatrix=${JSON.stringify({ include: m })}\nfarm=${r.farm !== false}\npjd=${JSON.stringify(r.pjd || [])}\nnode=${JSON.stringify(nm.length ? { include: nm } : "")}\n`);
+            console.log(r);'
+
+  libtests:
+    needs: plan
+    if: ${{ needs.plan.outputs.farm == 'true' && !fromJSON(needs.plan.outputs.req).only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      TC: ${{ github.workspace }}/../wali-tc
+      REQ: ${{ needs.plan.outputs.req }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: key
+        run: |
+          echo "tc=$(sed -n 's/^  TC_KEY: *//p' .github/workflows/farm.yml | head -1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: tc
+        with: { path: '${{ env.TC }}', key: '${{ steps.key.outputs.tc }}' }
+      - if: steps.tc.outputs.cache-hit != 'true'
+        run: sudo apt-get install -y -qq libbsd-dev >/dev/null && bash build/compiler/toolchain.sh "$TC"
+      - name: Link
+        run: |
+          TAG=$(node -e "console.log(JSON.parse(process.env.REQ).tag)")
+          REL="https://github.com/${{ github.repository }}/releases/download/$TAG"
+          curl -fsSL --retry 5 --retry-delay 5 -o index.json "$REL/index.json"
+          OV=$(node -e "console.log((JSON.parse(process.env.REQ).overlays||[]).join(' '))")
+          mkdir -p "$RUNNER_TEMP/ov"
+          for t in ${OV:-$TAG}; do
+            : > "$RUNNER_TEMP/skip"
+            curl -fsSL --retry 5 --retry-delay 5 "https://github.com/${{ github.repository }}/releases/download/$t/index.json" 2>/dev/null |
+              node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{for(const p of Object.keys(JSON.parse(s).failed||{}))console.log(p+'.overlay.tar.gz')}catch{}})" > "$RUNNER_TEMP/skip" || true
+            for n in "" -2 -3 -4 -5 -6 -7 -8; do
+              curl -fsSL --retry 5 --retry-delay 10 -o "$RUNNER_TEMP/o.tgz" "https://github.com/${{ github.repository }}/releases/download/$t/overlays$n.tar.gz" || break
+              tar xzf "$RUNNER_TEMP/o.tgz" -C "$RUNNER_TEMP/ov" --exclude-from="$RUNNER_TEMP/skip"; rm -f "$RUNNER_TEMP/o.tgz"
+            done
+          done
+          source "$TC/env.sh"
+          bash tests/farm/libtest.sh index.json "$RUNNER_TEMP/ov" package-index.json libtests | tail -50
+          rm -rf "$RUNNER_TEMP/ov"
+      - uses: actions/upload-artifact@v4
+        with: { name: libtests, path: 'libtests/*', if-no-files-found: ignore, retention-days: 7 }
+
+  shard:
+    needs: [plan, libtests]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.farm == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      REQ: ${{ needs.plan.outputs.req }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Playwright
+        run: |
+          cd tests/farm && npm init -y >/dev/null && npm i --no-save playwright@1.63.0 >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+      - name: Inputs
+        run: |
+          T() { node -e "console.log(JSON.parse(process.env.REQ)['$1'])"; }
+          get() { tag=$1 dir=$2; shift 2; for f in "$@"; do
+            curl -fsSL --retry 5 --retry-delay 5 -o "$dir/$f" "https://github.com/${{ github.repository }}/releases/download/$tag/$f" || return 1; done; }
+          mkdir -p dl/farm dl/rt dl/kernel
+          get "$(T tag)" dl/farm index.json
+          get "$(T busybox)" dl/rt busybox.wasm busybox.links
+          get "$(T python)" dl/rt python_cxx.wasm python-ext.tar.gz _sysconfigdata__linux_x86_64-linux-gnu.py
+          get "$(T perl)" dl/rt perl.wasm perllib.tar.gz
+          get "$(T lua)" dl/rt lua.wasm
+          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node build/farm/cdn/package-index.mjs --url rootfs.tar.gz)"
+          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/pylib.tar.gz "$(node build/farm/cdn/package-index.mjs --url pylib.tar.gz)"
+      - name: Kernel (${{ matrix.engine }})
+        shell: bash
+        run: |
+          exec > >(tee -a e2e-${{ matrix.engine }}-${{ matrix.shard }}.log) 2>&1
+          if [ "${{ matrix.engine }}" = penguin ]; then
+            cd penguin && npm ci --prefix tools --silent && KERNEL_URL=$(node -e "console.log(JSON.parse(process.env.REQ).kernelUrl || '')") node suites/setup.mjs ../dl/kernel
+          else
+            cp kernel/wali-worker.js kernel/wali-proc-worker.js kernel/opfs-worker.js kernel/wisp-worker.js dl/kernel/
+          fi
+          ls dl/kernel 2>/dev/null | head -5 || ls ../dl/kernel | head -5
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: libtests, path: dl/farm }
+      - name: Run
+        run: |
+          N=$(node -e "console.log(JSON.parse(process.env.REQ).shards || 8)")
+          ONLY=$(node -e "console.log(JSON.parse(process.env.REQ).only || '')")
+          E2E_VERBOSE=1 node tests/farm/run.mjs --farm dl/farm --rt dl/rt --kernel dl/kernel --catalog package-index.json ${ONLY:+--only "$ONLY"} \
+            --shard ${{ matrix.shard }}/$N --out e2e-${{ matrix.engine }}-${{ matrix.shard }}.json \
+            --fetch "https://github.com/${{ github.repository }}/releases/download/$(node -e "console.log(JSON.parse(process.env.REQ).tag)")" 2>&1 | tee e2e-${{ matrix.engine }}-${{ matrix.shard }}.log | tail -n 400
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'e2e-${{ matrix.engine }}-${{ matrix.shard }}', path: 'e2e-*', if-no-files-found: ignore, retention-days: 7 }
+
+  pjd:
+    needs: plan
+    if: needs.plan.outputs.pjd != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [walios, penguin]
+        place: ${{ fromJSON(needs.plan.outputs.pjd) }}
+    env:
+      FUSE_RELEASE: fuse-walios-8
+      LINUX_RELEASE: pjdfstest-linux-2
+      REQ: ${{ needs.plan.outputs.req }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Playwright
+        run: |
+          cd tests/farm && npm init -y >/dev/null && npm i --no-save playwright@1.63.0 >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+      - name: Inputs
+        run: |
+          get() { tag=$1 dir=$2; shift 2; for f in "$@"; do
+            curl -fsSL --retry 5 --retry-delay 5 -o "$dir/$f" "https://github.com/${{ github.repository }}/releases/download/$tag/$f" || return 1; done; }
+          mkdir -p dl/rt dl/f dl/linux dl/kernel
+          get "$(node -p 'require("./tests/farm/request.json").busybox')" dl/rt busybox.wasm busybox.links
+          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node build/farm/cdn/package-index.mjs --url rootfs.tar.gz)"
+          get "$FUSE_RELEASE" dl/f pjdfstest.wasm fuse-passthrough.wasm pjdfstest-tests.tar.gz
+          get "$LINUX_RELEASE" dl/linux linux-ram.txt linux-fuse.txt summary.txt
+          if [ "${{ matrix.engine }}" = penguin ]; then (cd penguin && npm ci --prefix tools --silent && KERNEL_URL=$(node -e "console.log(JSON.parse(process.env.REQ).kernelUrl || '')") node suites/setup.mjs ../dl/kernel)
+          else cp kernel/wali-worker.js kernel/wali-proc-worker.js kernel/opfs-worker.js kernel/wisp-worker.js dl/kernel/; fi
+      - name: pjdfstest
+        run: |
+          S=$(node -e "console.log(JSON.parse(process.env.REQ).pjdSuites || '')")
+          node tests/farm/pjdfstest.mjs --kernel dl/kernel --rt dl/rt --fuse dl/f --linux dl/linux --place ${{ matrix.place }} --jobs 3 \
+            ${S:+--suites "$S"} --out pjd-${{ matrix.engine }}-${{ matrix.place }}.json 2>&1 | tee pjd-${{ matrix.engine }}-${{ matrix.place }}.log | tail -n 300 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'pjd-${{ matrix.engine }}-${{ matrix.place }}', path: 'pjd-*', if-no-files-found: ignore, retention-days: 7 }
+
+  node:
+    needs: plan
+    if: needs.plan.outputs.node != '""'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.node) }}
+    env:
+      NODE_V: v22.23.2
+      REQ: ${{ needs.plan.outputs.req }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/cache@v4
+        with: { path: node-src, key: 'node-src-${{ env.NODE_V }}' }
+      - name: Playwright
+        run: |
+          cd tests/farm && npm init -y >/dev/null && npm i --no-save playwright@1.63.0 >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+      - name: Inputs
+        run: |
+          mkdir -p node-src dl/rt dl/kernel
+          [ -f node-src/node.tgz ] || {
+            curl -fsSL --retry 5 -o node-src/node.tgz https://nodejs.org/dist/$NODE_V/node-$NODE_V.tar.gz
+            curl -fsSL --retry 5 -o node-src/SHASUMS256.txt https://nodejs.org/dist/$NODE_V/SHASUMS256.txt
+            (cd node-src && grep " node-$NODE_V.tar.gz\$" SHASUMS256.txt | sed "s/node-$NODE_V.tar.gz/node.tgz/" | sha256sum -c -); }
+          B=$(node -p 'require("./tests/farm/request.json").busybox')
+          for f in busybox.wasm busybox.links; do curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/$f "https://github.com/${{ github.repository }}/releases/download/$B/$f"; done
+          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node build/farm/cdn/package-index.mjs --url rootfs.tar.gz)"
+          N=$(node -e "console.log(JSON.parse(process.env.REQ).node)")
+          python3 -I kernel/node/node-suite/mk-shard.py node-src/node.tgz dl/nt.tar.gz ${{ matrix.shard }} $N
+          if [ "${{ matrix.engine }}" = penguin ]; then (cd penguin && npm ci --prefix tools --silent && KERNEL_URL=$(node -e "console.log(JSON.parse(process.env.REQ).kernelUrl || '')") node suites/setup.mjs ../dl/kernel)
+          else cp kernel/*.js dl/kernel/ && cp -r kernel/node dl/kernel/node && rm -rf dl/kernel/node/node-suite; fi
+      - name: Run
+        run: |
+          node penguin/suites/node-run.mjs --kernel dl/kernel --rt dl/rt --nt dl/nt.tar.gz --harness tests/farm --secs 1500 > nt-${{ matrix.engine }}-${{ matrix.shard }}.txt 2>&1 || true
+          echo "results: $(grep -c '^NT|' nt-${{ matrix.engine }}-${{ matrix.shard }}.txt)"
+          grep -E '^NT-(HUNG|TIMEOUT|FATAL|END)' nt-${{ matrix.engine }}-${{ matrix.shard }}.txt | head -3 || true
+          grep -E '^NT\|' nt-${{ matrix.engine }}-${{ matrix.shard }}.txt | cut -d'|' -f3 | sort | uniq -c || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'nt-${{ matrix.engine }}-${{ matrix.shard }}', path: 'nt-*.txt', if-no-files-found: ignore, retention-days: 7 }
+
+  report:
+    needs: [plan, shard, pjd, node]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    env:
+      REQ: ${{ needs.plan.outputs.req }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { pattern: 'e2e-*', path: res, merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { pattern: 'pjd-*', path: pjd, merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { pattern: 'nt-*', path: nt, merge-multiple: true }
+      - name: Merge and compare
+        run: |
+          TAG=$(node -e "console.log(JSON.parse(process.env.REQ).tag)")
+          curl -fsSL --retry 5 --retry-delay 5 -o index.json "https://github.com/${{ github.repository }}/releases/download/$TAG/index.json"
+          O=penguin/suites/results; mkdir -p $O
+          for e in walios penguin; do
+            mkdir -p res-$e; cp res/e2e-$e-*.json res-$e/ 2>/dev/null || true
+            if ls res-$e/*.json >/dev/null 2>&1; then node tests/farm/merge.mjs res-$e index.json package-index.json $O/farm-$e.json > $O/farm-$e.txt; fi
+          done
+          cp pjd/*.json $O/ 2>/dev/null || true
+          for e in walios penguin; do ls nt/nt-$e-*.txt >/dev/null 2>&1 && cat nt/nt-$e-*.txt | grep -E '^(NT(\||-HUNG|-TIMEOUT|-FATAL)|\[host\]|PAGEERRORS)' | cut -c1-400 > $O/node-$e.txt; done
+          for f in res/e2e-*.log; do [ -f "$f" ] && { grep -E '^(coi|works|fetched|Penguin kernel|Error|error|  at )' "$f"; tail -n 40 "$f"; } | cut -c1-400 > $O/$(basename "$f" .log).txt; done
+          for f in pjd/*.log; do [ -f "$f" ] && grep -E '^(== |coi/)|DID NOT FINISH|^  ' "$f" | head -150 > $O/$(basename "$f" .log).txt; done
+          node penguin/suites/compare.mjs $O "run ${{ github.run_id }} on ${GITHUB_SHA:0:8}" > $O/report.md
+          cat $O/report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Commit back
+        run: |
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git add penguin/suites/results
+          git commit -qm "penguin-suites: results of run ${{ github.run_id }}" || exit 0
+          for i in 1 2 3 4 5; do git pull -q --rebase origin "${GITHUB_REF_NAME}" && git push -q origin "HEAD:${GITHUB_REF_NAME}" && break; sleep 7; done

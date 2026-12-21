@@ -8,9 +8,9 @@ for (const f of fs.readdirSync('.')) if (/^(net|x11)-.*\.js$/.test(f)) fs.copyFi
 for (const f of fs.readdirSync('host', { recursive: true })) if (/\.js$/.test(f)) { const p = 'host/' + f, s = fs.readFileSync(p, 'utf8'); if (s.includes('"@lowland/bytes"')) fs.writeFileSync(p, s.replaceAll('"@lowland/bytes"', JSON.stringify(f.split(/[\\/]/).slice(1).map(() => '..').join('/') + '/bytes/index.js'))); }
 let s = fs.readFileSync('host/dist/worker.js', 'utf8');
 const sub = (a, b) => { if (s.split(a).length !== 2) throw new Error('anchor (' + (s.split(a).length - 1) + '): ' + a); s = s.replace(a, () => b); };
-sub('import { read_wasm_memories } from "./wasm_binary.js";', 'import { read_wasm_memories } from "./wasm_binary.js";\nimport { FORK_ENTRY, THREAD_ENTRY, VFORK_ENTRY, importMemory, isWali, makeWali } from "./wali-adapter.js";\nconst waliSigs = new WeakMap(), waliOf = new WeakMap();');
+sub('import { read_wasm_memories } from "./wasm_binary.js";', 'import { read_wasm_memories } from "./wasm_binary.js";\nimport { FORK_ENTRY, THREAD_ENTRY, VFORK_ENTRY, importMemory, exportTable, isWali, makeWali } from "./wali-adapter.js";\nconst waliSigs = new WeakMap(), waliOf = new WeakMap();');
 sub('const bytes = pending_module_bytes;', 'let bytes = pending_module_bytes;');
-sub('const memories = read_wasm_memories(bytes);', 'let memories = read_wasm_memories(bytes);\n                if (memories.definitions.length === 1 && memories.imports.length === 0) { bytes = importMemory(bytes); memories = read_wasm_memories(bytes); }');
+sub('const memories = read_wasm_memories(bytes);', 'let memories = read_wasm_memories(bytes);\n                if (memories.definitions.length === 1 && memories.imports.length === 0) { bytes = importMemory(bytes); memories = read_wasm_memories(bytes); }\n                bytes = exportTable(bytes);');
 sub('if (!user_module_imports_supported(module, bytes, memory_import.type.address)) {', 'if (!isWali(module) && !user_module_imports_supported(module, bytes, memory_import.type.address)) {');
 sub('created = new WebAssembly.Instance(context.module, {', `if (isWali(context.module)) {
             const w = makeWali(context.module, context.memory, kernel_instance.exports.syscall);
@@ -36,7 +36,13 @@ function typesOf(module) {
     waliSigs.set(module, t); return t;
 }
 `;
+// node (wali-adapter.js serveNode): a worker made in a program's worker, which never returns to its event loop, never starts. So the
+// machine's thread makes node's worker: the program asks with {type: 'penguin_node'} on its own channel to the machine (machine-worker.js).
+sub('const postMessage = (message, transfer) => post_endpoint(endpoint, message, transfer);', 'const postMessage = (message, transfer) => post_endpoint(endpoint, message, transfer);\nglobalThis.__penguinPost = postMessage;');
 fs.writeFileSync('host/dist/worker.js', s); console.log('host/ ready');
+{ let x = fs.readFileSync('host/dist/index.js', 'utf8'); const a = '                        case "worker_exit": {';
+  if (x.split(a).length !== 2) throw new Error('anchor (index.js): ' + a);
+  x = x.replace(a, () => '                        case "penguin_node":\n                            globalThis.penguinNode?.(message);\n                            break;\n' + a); fs.writeFileSync('host/dist/index.js', x); }
 
 { // ctypes (libffi): walios's own host functions, taken from its source as they are
   const w = fs.readFileSync(WALIOS + '/kernel/wali-proc-worker.js', 'utf8'), i = w.indexOf('function waliFfiImports('), j = w.indexOf('\n}', i);
@@ -45,6 +51,22 @@ fs.writeFileSync('host/dist/worker.js', s); console.log('host/ ready');
 await import('./patch-blocks.mjs');
 await import('./patch-fast.mjs');
 await import('./patch-trace.mjs');
+await import('./patch-hib.mjs');    // hibernation of idle tasks, with the option hibernate (patch-hib.mjs)
+await import('./patch-caps.mjs');   // bootMachine({ kernelMB }): a ceiling for Linux's memory (patch-caps.mjs)
+await import('./patch-bell.mjs');   // bootMachine({ pool }): interrupts reach a CPU that runs a program at once, not at the next 10 ms tick (irq-bell.js)
+
+{ // node's worker_threads (wali-adapter.js serveNode): the start message of a new Linux thread carries what the creating thread set in
+  // globalThis.__penguinNodeNext (node's memory, the node thread's control block); the new worker finds it in __penguinNodeThread.
+  let w = fs.readFileSync('host/dist/worker.js', 'utf8');
+  const put = (a, b) => { if (w.split(a).length !== 2) throw new Error('anchor (worker.js, node threads): ' + a); w = w.replace(a, () => b); };
+  put('crew.send({ type: "init", fleet: true, fn, arg, user, copy: kind === UserMemory.Copy, vfork, spawn_wait });',
+    'crew.send({ type: "init", fleet: true, fn, arg, user, copy: kind === UserMemory.Copy, vfork, spawn_wait, pnode: globalThis.__penguinNodeNext || undefined });');
+  put('                    copy: user_memory === UserMemory.Copy,\n                    spawn_wait,\n                    exec,\n',
+    '                    copy: user_memory === UserMemory.Copy,\n                    spawn_wait,\n                    exec,\n                    pnode: globalThis.__penguinNodeNext || undefined,\n');
+  put('function start(init) {\n', 'function start(init) {\n    globalThis.__penguinNodeThread = init.pnode || null;\n');
+  put('function start_fast(init) {\n', 'function start_fast(init) {\n    globalThis.__penguinNodeThread = init.pnode || null;\n');
+  fs.writeFileSync('host/dist/worker.js', w);
+}
 
 // Process start speed: the worker's code as one file loaded from a blob (no fetches per worker),
 // and POOL workers started ahead of time. Chromium and Firefox; Node keeps the original path.
@@ -57,13 +79,14 @@ p = p.replace(old, () => `    spawn_worker(name, handlers) {
         return worker_handle(worker, () => worker.terminate(), handlers);
     },
 `);
-p = p.replace('const web = {', () => `const POOL = globalThis.WORKER_POOL ?? 2, pool = [];
+p = p.replace('const web = {', () => `const POOL = globalThis.WORKER_POOL ?? 8, pool = [];
 let blobUrl = null, filling = false;
 const fresh = () => new Worker(blobUrl || new URL("./worker.js", import.meta.url), { type: "module" });
 const refill = () => { if (${process.env.FAST !== '0'} || filling || pool.length >= POOL) return; filling = true; setTimeout(() => { filling = false; while (pool.length < POOL) pool.push(fresh()); }, 0); };
 export async function preparePool() { blobUrl = URL.createObjectURL(await (await fetch(new URL("./worker.bundle.js", import.meta.url))).blob()); for (let i = 0; i < POOL; i++) pool.push(fresh()); }
 const web = {`);
 fs.writeFileSync('host/dist/platform.js', p);
+await import('./patch-light.mjs');   // kernel-thread workers without the code only programs need (patch-light.mjs)
 
 if (process.env.PROFILE) {   // stage times of every process start, summed on the console by run-chrome's VERBOSE=prof
   let b = fs.readFileSync('host/dist/worker.bundle.js', 'utf8'); const rep = (x, y) => { if (b.split(x).length !== 2) throw new Error('prof ' + x + ' ' + b.split(x).length); b = b.replace(x, () => y); };

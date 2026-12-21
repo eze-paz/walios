@@ -16,6 +16,10 @@
 //   syncfs()  destroy()
 //   missingFor(dir)                       overrides valid.missing for one folder
 //   valid = { entry, attr, missing }      seconds Linux may keep a name, attributes, and the absence of a name
+//   lock(n, level)                        locks are kept here then, not by Linux: level is this Linux's lock on the file as a whole (0 none, 1 shared,
+//                                         2 exclusive) whenever it changes, for others who use the same storage; false: one of them holds it
+//   freshDirs                             true: folders change behind Linux's back (another program writes the storage), so Linux keeps no listing of
+//                                         its own: OPENDIR is answered. Otherwise it is not, and Linux keeps a folder's listing until its mtime changes
 // A missing method is ENOSYS to Linux. Errors: throw fsError('ENOENT'); a browser's DOMException is translated.
 import { VirtioDevice, public_handle } from './host/dist/virtio/device.js';
 
@@ -26,7 +30,7 @@ export function fsError(code, msg) { const e = new Error(msg || code); e.errno =
 const errnoOf = (e) => e?.errno || ERR[e?.code] || ERR[DOM[e?.name]] || (console.error('[fs]', e), ERR.EIO);
 
 const td = new TextDecoder(), te = new TextEncoder();
-const FLAGS = { ASYNC_READ: 0, BIG_WRITES: 5, AUTO_INVAL_DATA: 12, DO_READDIRPLUS: 13, READDIRPLUS_AUTO: 14, WRITEBACK_CACHE: 16, NO_OPEN_SUPPORT: 17, PARALLEL_DIROPS: 18, MAX_PAGES: 22, CACHE_SYMLINKS: 23, NO_OPENDIR_SUPPORT: 24, HANDLE_KILLPRIV_V2: 28, INIT_EXT: 30 };
+const FLAGS = { ASYNC_READ: 0, POSIX_LOCKS: 1, FLOCK_LOCKS: 10, BIG_WRITES: 5, AUTO_INVAL_DATA: 12, DO_READDIRPLUS: 13, READDIRPLUS_AUTO: 14, WRITEBACK_CACHE: 16, NO_OPEN_SUPPORT: 17, PARALLEL_DIROPS: 18, MAX_PAGES: 22, CACHE_SYMLINKS: 23, NO_OPENDIR_SUPPORT: 24, HANDLE_KILLPRIV_V2: 28, INIT_EXT: 30 };
 const S_IFMT = 0o170000, S_IFDIR = 0o040000;
 
 /** Joins views that lie next to each other in memory, so that storage gets few large pieces. */
@@ -50,6 +54,24 @@ export function fuseDevice(fs, { tag, writeback = !!fs.write, trace = null } = {
   const node = (id) => { const r = ids.get(id); if (!r) throw fsError('ESTALE'); return r.n; };
   const hold = (n) => { let id = byNode.get(n); if (!id || !ids.has(id)) { id = next++; byNode.set(n, id); ids.set(id, { n, refs: 0 }); } const r = ids.get(id); if (!r.refs++ && id !== 1) fs.hold?.(n); return id; };
   const drop = (id, k) => { const r = ids.get(id); if (!r || id === 1) return; r.refs -= k; if (r.refs <= 0) { ids.delete(id); byNode.delete(r.n); fs.forget?.(r.n); } };
+  // ---- locks, for a backend with lock(n, level). Linux's rules: flock per open file, POSIX record locks per owner and byte range (ends
+  // inclusive), the two kinds independent of each other. Linux sends the unlocks: FLUSH for an owner's record locks, RELEASE for flock.
+  const locks = new Map(), lkWaiters = new Set(), lkWaiting = new Map(); let lkQ = Promise.resolve();
+  const lkWake = () => { const w = [...lkWaiters]; lkWaiters.clear(); for (const f of w) f(); };
+  const lkLevel = (L) => (!L || !L.length ? 0 : L.some((l) => l.w) ? 2 : 1);
+  const lkConflict = (L, fl, owner, w, s, e) => (L || []).find((l) => l.flock === fl && l.owner !== owner && (w || l.w) && (fl || (l.s <= e && s <= l.e))) || null;
+  function lkChange(n, f) {   // f(locks) -> the new list, or null: refused
+    const p = lkQ.then(async () => { const L = locks.get(n) || [], N = f(L); if (N === null) return false;
+      const a = lkLevel(L), b = lkLevel(N); if (b !== a && !(await fs.lock(n, b))) return false;
+      if (N.length) locks.set(n, N); else locks.delete(n); lkWake(); return true; });
+    lkQ = p.catch(() => {}); return p;
+  }
+  const lkSet = (n, fl, owner, type, s, e, pid) => lkChange(n, (L) => { const w = type === 1, un = type === 2;
+    if (!un && lkConflict(L, fl, owner, w, s, e)) return null;
+    const N = []; for (const l of L) { if (l.flock !== fl || l.owner !== owner || (!fl && (l.e < s || l.s > e))) { N.push(l); continue; } if (!fl && l.s < s) N.push({ ...l, e: s - 1 }); if (!fl && l.e > e) N.push({ ...l, s: e + 1 }); }
+    if (!un) N.push({ flock: fl, owner, w, s, e, pid }); return N; });
+  const lkDrop = (n, fl, owner) => (locks.get(n)?.some((l) => l.flock === fl && l.owner === owner) ? lkChange(n, (L) => L.filter((l) => l.flock !== fl || l.owner !== owner)) : undefined);
+  const lkEnd = (o, v) => (v >= 9.2e18 ? o.u32(0xffffffff).u32(0x7fffffff) : o.u64(v));
   const secs = (o, v, nsec) => { const w = Math.floor(v); o.u64(w); return Math.round((v - w) * 1e9); };
 
   function attr(o, a) { o.u64(a.ino).u64(a.size).u64(a.blocks ?? Math.ceil(a.size / 512)).u64s(a.atime[0]).u64s(a.mtime[0]).u64s(a.ctime[0]).u32(a.atime[1]).u32(a.mtime[1]).u32(a.ctime[1])
@@ -67,7 +89,7 @@ export function fuseDevice(fs, { tag, writeback = !!fs.write, trace = null } = {
     const n = id && op !== 2 && op !== 42 ? node(id) : null;
     switch (op) {
       case 26: {   // INIT
-        const want = u32(12), has = (f) => (want & (1 << FLAGS[f])) !== 0; let f = 0; for (const k in FLAGS) if (has(k) && (k !== 'WRITEBACK_CACHE' || writeback)) f |= 1 << FLAGS[k];
+        const want = u32(12), has = (f) => (want & (1 << FLAGS[f])) !== 0; let f = 0; for (const k in FLAGS) if (has(k) && (k !== 'WRITEBACK_CACHE' || writeback) && (!k.endsWith('_LOCKS') || fs.lock)) f |= 1 << FLAGS[k];
         o.u32(7).u32(Math.min(u32(4), 45)).u32(1 << 20).u32(f >>> 0).u32(64 | (48 << 16)).u32(1 << 20).u32(1).u32(256).u32(0).u32(0).u32(0); o.b.fill(0, o.n, o.need(20) + 20); return; }
       case 1: { const name = str(0); return then(fs.lookup(n, name), (c) => (c ? then(fs.attr(c), (a) => entry(o, c, a)) : (fs.missingFor ? fs.missingFor(n) : valid.missing) ? entry(o, null, null, fs.missingFor?.(n)) : (() => { throw fsError('ENOENT'); })())); }
       case 2: drop(id, u64(0)); return -1;
@@ -104,10 +126,23 @@ export function fuseDevice(fs, { tag, writeback = !!fs.write, trace = null } = {
             if (!one(e.name, e.cookie, plus ? e.node : null, a)) return; } };
           return step(lo); }); }
       case 38: return fs.destroy?.();
-      case 36: return -1;   // INTERRUPT: the answer comes when the storage gives it
+      case 36: lkWaiting.get(u32(0) + ':' + u32(4))?.(); return -1;   // INTERRUPT: the answer comes when the storage gives it
       case 43: return fs.fallocate(n, u32(24), u64(8), u64(16));
-      case 18: case 29: return;
-      case 25: if (fs.flush) return fs.flush(n); throw fsError('ENOSYS');   // close(): only backends that store whole files at that moment want it
+      case 25: if (fs.lock) { const ow = u32(16) + ':' + u32(20); return then(lkDrop(n, false, ow), () => fs.flush?.(n)); }   // FLUSH: close() drops the owner's record locks
+        if (fs.flush) return fs.flush(n); throw fsError('ENOSYS');
+      case 14: if (!fs.lock) throw fsError('ENOSYS'); o.u64(0).u32(2).u32(0); return;   // OPEN (with locks: RELEASE then says when flock goes), FOPEN_KEEP_CACHE as without
+      case 18: if (u32(12) & 2) return lkDrop(n, true, u32(16) + ':' + u32(20)); return;   // RELEASE, FUSE_RELEASE_FLOCK_UNLOCK
+      case 31: case 32: case 33: {   // GETLK SETLK SETLKW
+        if (!fs.lock) throw fsError('ENOSYS');
+        const owner = u32(8) + ':' + u32(12), s = u64(16), e = u64(24), type = u32(32), pid = u32(36), fl = (u32(40) & 1) === 1;
+        if (op === 31) { const l = lkConflict(locks.get(n), fl, owner, type === 1, s, e); if (l) lkEnd(o.u64(l.s), l.e).u32(l.w ? 1 : 0).u32(l.pid); else lkEnd(o.u64(s), e).u32(2).u32(0); return; }
+        const unique = q.v.getUint32(8, true) + ':' + q.v.getUint32(12, true);
+        const once = () => lkSet(n, fl, owner, type, s, e, pid).then((ok) => { if (ok) return; if (op === 32) throw fsError('EAGAIN');
+          return new Promise((res, rej) => { const end = () => { clearTimeout(t); lkWaiters.delete(go); lkWaiting.delete(unique); }, go = () => { end(); res(); }, t = setTimeout(go, 100);   // others' locks: asked again
+            lkWaiters.add(go); lkWaiting.set(unique, () => { end(); rej(fsError('EINTR')); }); }).then(once); });
+        return once(); }   // close(): only backends that store whole files at that moment want it
+      case 27: if (!fs.freshDirs) throw fsError('ENOSYS'); o.u64(0).u32(0).u32(0); return;   // OPENDIR: no FOPEN_CACHE_DIR
+      case 29: return;   // RELEASEDIR
       default: throw fsError('ENOSYS');   // OPEN, OPENDIR, FLUSH, CREATE...: Linux stops asking and does without, which saves the round trip
     }
   }

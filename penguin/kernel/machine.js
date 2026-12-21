@@ -58,11 +58,19 @@ export async function fetchArt(url, packages) {
   throw last || new Error(name + ': on no mirror');
 }
 
+// Linux's RAM (notes/memory.md, pg-mem-caps): fixed, as on a real machine, instead of 4 GB. Browsers never give a wasm memory's pages back, so
+// without it one heavy moment (a big file read or written) would fill Linux's cache and be paid for until the tab closes; with it Linux reclaims
+// its cache. Generous: XFCE's unpacked packages alone are about 1 GB that Linux cannot reclaim (it ran with 1,536 MB, not with 1,280).
+// The programs' memory (the pool) has no such ceiling: a number tuned to some workloads would give a user ENOMEM where walios succeeds.
+export const DEFAULT_KERNEL_MB = 2048;
 export async function startMachine(o = {}) {
   const plugs = [...(o.plugs || []), stubs], log = o.log || (() => {});
-  const T0 = performance.now(), BLOCKS = o.blocks ?? 4095, cpus = o.cpus || Math.max(2, Math.min(8, navigator.hardwareConcurrency || 4));
+  // kernelMB: Linux's RAM in MB (DEFAULT_KERNEL_MB); 0: 4 GB as before
+  const KERNEL_MB = o.kernelMB ?? DEFAULT_KERNEL_MB;
+  const T0 = performance.now(), BLOCKS = o.blocks ?? 4095, cpus = o.cpus || 1;   // each virtual CPU brings 6 kernel threads, each a worker of 5 to 8 MB, and about 20 MB of kernel memory (notes/memory.md); more with { cpus }
   // the shared memory every program lives in, and the worker that moves waiting programs out when it is full
   let pool, sw, P;
+  if (o.restMs !== undefined) globalThis.PENGUIN_REST_MS = o.restMs; if (o.restKeep !== undefined) globalThis.PENGUIN_REST_KEEP = o.restKeep;   // idle workers kept when the machine rests (host/dist/fast.js)
   if (o.workerPool ?? 8) { globalThis.WORKER_POOL = o.workerPool ?? 8; await (await import('../host/dist/platform.js')).preparePool(); }
   if (BLOCKS) { P = await import('../host/dist/pool.js'); pool = P.createPool(Math.min(65535, BLOCKS * 16));
     sw = new Worker(new URL('../host/dist/swap-worker.js', import.meta.url), { type: 'module' }); sw.postMessage({ ...pool, file: false }); await new Promise((r) => { sw.onmessage = r; }); }
@@ -92,15 +100,17 @@ export async function startMachine(o = {}) {
   }
   const send = (type, id, payload, aux) => { if (!dead) toGuest.enqueue(encodeFrame(type, id, payload, aux)); };
 
+  // workqueue.default_affinity_scope=system: one pool of unbound kernel workers for all CPUs instead of one per CPU (5 tasks, so 5 workers, fewer)
   const con0 = []; let con0n = 0;
-  const machine = await bootMachine({ pool, cpus, args: ['rdinit=/init', 'quiet', ...extra.args], initcpio,
+  const machine = await bootMachine({ pool, cpus, kernelMB: KERNEL_MB, hibernate: o.hibernate, args: ['rdinit=/init', 'quiet', 'workqueue.default_affinity_scope=system', ...extra.args, ...(o.args || [])], initcpio,
     plugins: [consoleDevice(null, new WritableStream({ write(b) { const s = td.decode(b); con0.push(s); con0n += s.length; while (con0n > 65536) con0n -= con0.shift().length; log('[hvc0] ' + s); } })),
       consoleDevice(input, output), entropyDevice(), ...extra.devices] });
   let dead = null;
   machine.closed.then(() => { dead = new Error('the Linux machine stopped'); }, (e) => { dead = e || new Error('the Linux machine failed'); }).then(() => {
     for (const r of runs.values()) { r.onOut?.(2, te.encode('[host] fatal: ' + dead.message + '\n' + con0.join('').slice(-2000))); if (!r.exited) r.onExit?.(127); } runs.clear(); M.onDead?.(dead); });
   const bootTimeout = new Promise((_, no) => setTimeout(() => no(new Error('pengd did not start in 60 s: ' + con0.join('').slice(-1000))), 60000));
-  await Promise.race([ready, bootTimeout, machine.closed.then(() => { throw dead; })]);
+  // bare (ms): no pengd in the image (memory tests: the kernel alone); the machine counts as up after that long
+  await Promise.race([o.bare ? new Promise((r) => setTimeout(r, o.bare)) : ready, bootTimeout, machine.closed.then(() => { throw dead; })]);
   const bootMs = performance.now() - T0;
 
   // a process: { id, pid, onStart, onOut(fd, bytes), onExit(code), onDone, stdin(b), eof(), kill(sig), winsize(c, r) }
@@ -127,6 +137,10 @@ export async function startMachine(o = {}) {
 
   const M = { bootMs, plugs, pool, spawn, ctl, procs, signalAll, log, sessions: new Map(), hostCfg: null, get dead() { return dead; }, cpus,
     stop: () => { machine.close?.(); sw?.terminate(); },
+    // the kernel's memory: MB reserved so far (it grows by doubling) and MB of non-zero 4 KB pages; the CPUs
+    memoryParts: () => { const w = new Int32Array(machine.memory.buffer); let used = 0;   // non-zero 4 KB pages: a floor for what the kernel touched
+      for (let p = 0; p < w.length; p += 1024) for (let i = p, e = p + 1024; i < e; i += 4) if (w[i] | w[i + 1] | w[i + 2] | w[i + 3]) { used++; break; }
+      return { kernelCapMB: KERNEL_MB, kernelMB: Math.round(machine.memory.buffer.byteLength / 1048576), kernelNonzeroMB: Math.round(used / 256), cpus }; },
     // pages of the shared memory in use (4 KB each)
     memory: () => { if (!pool) return null; const c = new Int32Array(pool.ctl); return Object.fromEntries(Object.entries(P.STATS).map(([k, i]) => [k, c[i]])); },
     session(sid, post) { sid = String(sid); if (!/^[\w.-]{1,64}$/.test(sid) || M.sessions.has(sid)) sid = 'c' + (M._n = (M._n || 0) + 1) + '-' + sid.replace(/[^\w.-]/g, '').slice(0, 40);
@@ -141,7 +155,7 @@ export async function startMachine(o = {}) {
     },
   };
   // shell lines of the plugs, once after boot (the packages helper, mounts every conversation shares)
-  for (const p of plugs) { const lines = p.initLines?.(M); if (lines) { const r = await ctl(['/bin/sh', '-c', lines]); if (r.code) log('[plug ' + p.name + '] init: ' + r.err); } }
+  if (!o.bare) for (const p of plugs) { const lines = p.initLines?.(M); if (lines) { const r = await ctl(['/bin/sh', '-c', lines]); if (r.code) log('[plug ' + p.name + '] init: ' + r.err); } }
   return M;
 }
 // argv prefix that runs a command inside a conversation (holder: its holding process; null: the base)
@@ -184,7 +198,11 @@ export class Session {
       if (tars.length && (!M.baseUrl || M.baseUrl === tars[0][0])) await M.base(tars[0][0], tars[0][1], m.packages);   // the base: shared by every conversation
       const holder = await this.ensure();
       for (const p of M.plugs) await p.beforeRun?.(this, m);
-      for (const [url, prefix] of tars) if (url !== M.baseUrl && !this.tarsDone.has(url)) { await M.untar(holder, url, prefix, m.packages); this.tarsDone.add(url); }
+      // the run's other tars, then blob: tars (a host's saved snapshot of the conversation, walios's order). An unreadable snapshot must not stop
+      // every run of the conversation (walios's iPhone exit-127 loop): it is skipped, the host is told (vm-snap-bad, it drops it), the run starts cold
+      for (const [url, prefix] of tars) if (url !== M.baseUrl && !this.tarsDone.has(url) && !/^blob:/.test(url)) { await M.untar(holder, url, prefix, m.packages); this.tarsDone.add(url); }
+      for (const [url, prefix] of tars) if (/^blob:/.test(url) && !this.tarsDone.has(url)) { this.tarsDone.add(url);
+        try { await M.untar(holder, url, prefix, m.packages); } catch (e) { this.send({ t: 'out', fd: 2, s: '[host] saved kernel snapshot unreadable, starting cold: ' + ((e && e.message) || e) + '\n' }); this.send({ t: 'vm-snap-bad' }); } }
       await this.seed(m.blobs, m.links);
       if (this.ended || this.cur !== r) return;
       const env = Object.entries(m.env || {}).map(([k, v]) => k + '=' + v);

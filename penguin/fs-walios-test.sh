@@ -8,7 +8,7 @@ export WHEN="async (n, st) => { const r = {}, root = await navigator.storage.get
     r.state = await window.__fsop({ op: 'state' }); r.state = { ok: r.state.ok, image: r.state.image };
     const rd = await window.__fsop({ op: 'read', path: '/root/a.txt' }); r.read = rd.ok && new TextDecoder().decode(rd.data);
     const w = await window.__fsop({ op: 'write', path: '/root/from-fsop.txt', data: new TextEncoder().encode('fsop wrote this').buffer }); r.write = w.ok;
-    const pw = await (await app.getFileHandle('page.txt', { create: true })).createWritable(); await pw.write('from the page'); await pw.close(); }
+    const pw = await (await app.getFileHandle('page.txt', { create: true })).createWritable(); await pw.write('from the page'); await pw.close(); const ps = await (await app.getFileHandle('page.sh', { create: true })).createWritable(); await ps.write('echo hi'); await ps.close(); }
   if (n === 'b2') { const l = await window.__fsop({ op: 'list', path: '/root' }); r.list = l.ok && (l.entries || l.list || []).length;
     await new Promise((res) => { const id = 'ds1'; const t = setInterval(() => { if (window.__ev.some((m) => m.t === 'disk-synced' && m.id === id)) { clearInterval(t); res(); } }, 20); window.__wf.diskSync({ id }); }); r.synced = true;
     r.stat = (await window.__wf.image.call('stat')).split('\\n').filter((l) => /^(file|bytes|entries|passes|records|errors|torn|lazy_reads)/.test(l)).join('; ');

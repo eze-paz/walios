@@ -33,7 +33,7 @@ export async function startPkg({ post = () => {}, base, log = (s) => console.log
     device, worker: w, initLines, helper: helperP,
     get helperPid() { return helperPid; },
     // a run message: where packages come from, the manifest and companion tars; makes the /bin stubs (the first call waits for the helper)
-    run(m) { const c = ask({ pkg: 'cfg', base, sidRoot, packages: m.packages, manifest: m.manifest, lazyTars: m.lazyTars }); cfgd = true; return c; },
+    run(m) { const c = ask({ pkg: 'cfg', base: typeof base === 'function' ? base() : base, sidRoot, packages: m.packages, manifest: m.manifest, lazyTars: m.lazyTars }); cfgd = true; return c; },
     // root (optional): the conversation's root the stub or the tar goes into, as the base namespace sees it
     addPkg(m, root) { if (!m?.name || !m.url) return Promise.resolve(); added.set(m.name, { name: m.name, url: m.url, tars: m.tars, lazyTars: m.lazyTars }); return ask({ pkg: 'add', name: m.name, url: m.url, tars: m.tars, lazyTars: m.lazyTars, root }); },
     mountTar(m, root) { return ask({ pkg: 'mount', url: m.url, prefix: m.prefix, root }).then(() => post({ t: 'tar-mounted', url: m.url, ok: true }), (e) => post({ t: 'tar-mounted', url: m.url, ok: false, err: String(e.message || e) })); },

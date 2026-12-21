@@ -8,9 +8,22 @@ const KINDS = {
   'walios-bridge': async (o) => (await import('./fs-walios-bridge.js')).waliosBridgeBackend(o),
   'walios-image': async (o) => (await import('./fs-walios-image.js')).waliosImageBackend(o),
   // one device for all of a tab's conversations, a folder each (fs-walios-multi.js)
-  'walios-bridges': async (o) => { const [{ multiBackend }, { waliosBridgeBackend }] = await Promise.all([import('./fs-walios-multi.js'), import('./fs-walios-bridge.js')]); return multiBackend((so) => waliosBridgeBackend(so), o); },
-  'walios-images': async (o) => { const [{ multiBackend }, { waliosImageBackend }] = await Promise.all([import('./fs-walios-multi.js'), import('./fs-walios-image.js')]); return multiBackend((so) => waliosImageBackend(so), o); },
+  // each conversation's bridge in a worker of its own (fs-walios-bridge-worker.js): one that waits holds up no other conversation
+  'walios-bridges': async (o) => { const [{ multiBackend }, { bridgeInWorker }] = await Promise.all([import('./fs-walios-multi.js'), import('./fs-walios-bridge-worker.js')]); return multiBackend((so) => bridgeInWorker(so), { ...o, freshDirs: true, locks: true }); },
+  // ... and the machine's scratch folder (/tmp of every conversation, fs-walios.js): add { sid: '.tmp', tmpFolder } -> browser storage (fs-opfs.js)
+  'walios-images': async (o) => { const [{ multiBackend }, { waliosImageBackend }] = await Promise.all([import('./fs-walios-multi.js'), import('./fs-walios-image.js')]); return multiBackend((so) => (so.tmpFolder ? tmpBackend(so.tmpFolder) : waliosImageBackend(so)), o); },
 };
+// A machine's scratch folder in browser storage (<top>/<machine>): folders of machines that are gone (their tab closed; nobody holds
+// fs-opfs.js's lock on them) are deleted first, so scratch files never outlive their tab for long. A folder's name starts with its
+// time (base 36): one made in the last 2 minutes may be a tab that is starting now, before it holds its lock, and is left alone.
+async function tmpBackend(folder) {
+  const { opfsBackend } = await import('./fs-opfs.js'), i = folder.lastIndexOf('/'), top = folder.slice(0, i);
+  try { let d = await navigator.storage.getDirectory(); for (const p of top.split('/').filter(Boolean)) d = await d.getDirectoryHandle(p, { create: true });
+    const held = new Set(((await navigator.locks?.query())?.held || []).map((l) => l.name));
+    for await (const n of d.keys()) if (top + '/' + n !== folder && !held.has('penguin-fs:' + top + '/' + n) && !(Date.now() - parseInt(n, 36) < 120000)) await d.removeEntry(n, { recursive: true }).catch(() => {});
+  } catch (_) { /* leftovers stay; not worth failing the device for */ }
+  return opfsBackend({ folder });
+}
 // Messages a backend has for the host (walios's 'bridge-dead', 'disk-changed', its notes...): { fs: 'event', m }
 // Messages from the page that are not for the device protocol have `fs` in them: { fs: 'changed', path }, { fs: 'stats', id }
 addEventListener('message', async function first(e) {

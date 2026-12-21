@@ -35,7 +35,9 @@ export const X11_AUTOSTART = [{ ports: [6000], paths: ['/tmp/.X11-unix/X0', '@/t
 const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
 const keys = (A) => [...(A.ports || []).map(String), ...(A.paths || [])];
 export const autostartEnv = (list = X11_AUTOSTART) => list.map((A) => (A.need || '') + '=' + keys(A).join(',')).join(';');
-export const kickCommand = (key) => 'echo ' + q(key) + ' >/run/autostart';
+// pid (optional): a process of the conversation that asks; the server then runs in that process's mount namespace and root (Penguin's
+// core: a conversation's programs, packages and /tmp are its own), not in the starter's
+export const kickCommand = (key, pid) => 'echo ' + q(key + (pid ? ' ' + pid : '')) + ' >/run/autostart';
 export const STARTER = '/sbin/penguin-autostart', STARTER_RUN = 'sh ' + STARTER + ' </dev/null >/dev/null 2>&1 &';
 
 export function starterScript(list = X11_AUTOSTART) {
@@ -46,15 +48,27 @@ export function starterScript(list = X11_AUTOSTART) {
     'up() { cut -d. -f1 /proc/uptime; }'];
   list.forEach((A, i) => {
     const env = Object.entries(A.env || {}).map(([k, v]) => k + '=' + q(v)).join(' ');
-    L.push(`start${i}() { ${env ? 'env ' + env + ' ' : ''}${A.argv.map(q).join(' ')}; }`);
+    const cmd = (env ? 'env ' + env + ' ' : '') + A.argv.map(q).join(' ');
+    L.push(`start${i}() { ${cmd}; }`, `cmd${i}=${q(cmd)}`, `ports${i}=${q((A.ports || []).join(' '))}`);
   });
-  L.push('while read -r what <&3; do', '  case "$what" in');
+  // a line: the address, then (optional) the pid of a process whose mount namespace and root the server gets
+  L.push('while read -r what who <&3; do', '  case "$who" in *[!0-9]*) who= ;; esac', '  case "$what" in');
   list.forEach((A, i) => L.push(`    ${keys(A).map(q).join('|')}) n=${i} ;;`));
   L.push('    *) continue ;;', '  esac',
     '  eval "pid=\\$pid$n at=\\$at$n"',
-    '  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then continue; fi',
-    '  now=$(up); if [ -n "$at" ] && [ $((now - at)) -lt 5 ]; then continue; fi',
-    '  start$n </dev/null >/dev/null 2>&1 &',
+    // a server that ended stays a zombie (this shell never waits for it): only a live one counts
+    '  if [ -n "$pid" ] && [ -r /proc/$pid/stat ] && ! grep -q "^State:[[:space:]]*Z" /proc/$pid/status 2>/dev/null; then echo "$(up) $what: runs ($pid)" >>/run/autostart.log; continue; fi',
+    // a server of the entry already listens (one a program started itself, as walios's desktop starts Xvfb): a client that was refused a moment
+    // before it listened must not start a second one
+    '  eval "ps=\\$ports$n"; on=; for p in $ps; do grep -qE ":$(printf %04X $p) [0-9A-F]+:0000 0A " /proc/net/tcp /proc/net/tcp6 2>/dev/null && on=$p; done',
+    '  if [ -n "$on" ]; then echo "$(up) $what: $on listens" >>/run/autostart.log; continue; fi',
+    '  now=$(up); if [ -n "$at" ] && [ $((now - at)) -lt 5 ]; then echo "$now $what: started at $at" >>/run/autostart.log; continue; fi',
+    '  echo "$(up) start $what for ${who:-the base}" >>/run/autostart.log',
+    // in a copy of that namespace (unshare -m): the same files, but not one of the conversation's processes, so its killall and stopall leave it
+    // running, as walios's kernel spares its autostarted daemons; /run/autostart.started says whose it is: the pid and the conversation's mount namespace (the core ends it with the conversation)
+    '  if [ -n "$who" ] && [ -d /proc/$who ]; then eval "c=\\$cmd$n"; nsenter -t "$who" -m -r -w unshare -m sh -c "$c" </dev/null >/dev/null 2>&1 &',
+    '    echo "$! $(readlink /proc/$who/ns/mnt)" >>/run/autostart.started',
+    '  else start$n </dev/null >/dev/null 2>&1 & fi',
     '  eval "pid$n=$! at$n=$now"',
     'done');
   return L.join('\n') + '\n';

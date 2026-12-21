@@ -14,7 +14,7 @@
 import { VirtioDevice, public_handle } from './host/dist/virtio/device.js';
 
 const td = new TextDecoder(), te = new TextEncoder(), WAIT = 2000;
-const ENOENT = 2, EIO = 5, EACCES = 13, EINVAL = 22, ENOSYS = 38, ENOTDIR = 20, EISDIR = 21;
+const ENOENT = 2, EIO = 5, EACCES = 13, EINVAL = 22, ENOSYS = 38, ENOTDIR = 20, EISDIR = 21, EROFS = 30;
 const DIR = 0o040000, REG = 0o100000, T0 = 1700000000;
 const fail = (errno, msg) => Object.assign(new Error(msg || 'errno ' + errno), { errno });
 
@@ -25,6 +25,7 @@ export function pkgFs(api) {
   const root = { ino: 1, key: '/', mode: DIR | 0o755, size: 0 }; nodes.set(1, root);
   const run = mk('/run', DIR | 0o755), tars = mk('/tar', DIR | 0o755), hcDir = mk('/hostcall', DIR | 0o755), ctl = mk('/ctl', REG | 0o600, { ch: chan(true, '') }), ack = mk('/ack', REG | 0o600, { ch: Object.assign(chan(true, ''), { sink: true }) });
   const handles = new Map(); let fh = 1;
+  const lib = api.lib ? api.lib.attach(mk) : null;   // lib/: companion tars as read-only files (pkg-lazy.js)
 
   // A channel: its bytes (writes where they were written, replies appended), whether a reply came since the size was last told.
   function chan(isCtl, sid) { return { ctl: isCtl, sid, buf: new Uint8Array(1024), len: 0, gen: 0, pend: 0, in: '', waits: [], opened: 0,
@@ -34,16 +35,19 @@ export function pkgFs(api) {
   const grow = (c, n) => { if (n > c.buf.length) { const b = new Uint8Array(Math.max(n, c.buf.length * 2)); b.set(c.buf.subarray(0, c.len)); c.buf = b; } };
 
   async function lookup(dir, name) {
-    if (dir === root) return { run, tar: tars, ctl, ack, hostcall: hcDir }[name] || null;
+    if (dir === root) return { run, tar: tars, ctl, ack, hostcall: hcDir, ...(lib && { lib }) }[name] || null;
+    if (dir === lib || dir.lib) return api.lib.lookup(dir, name);
     if (dir === hcDir) return mk(null, REG | 0o666, { ch: chan(false, name === '-' ? '' : name), temp: true });
     if (dir === run) { const p = api.program(name); if (!p) return null; const bytes = await p; if (!bytes) return null;
-      return mk('/run/' + name + '\0' + bytes.length + '\0' + (bytes.uid || ''), REG | 0o755, { bytes }); }
+      // pg-mem-opt4: the node keeps no bytes; a read asks for the program again (kept by pkg-worker.js while used, else from Cache Storage)
+      return mk('/run/' + name + '\0' + bytes.length + '\0' + (bytes.uid || ''), REG | 0o755, { size: bytes.length, read: async (off, want) => { const b = await api.program(name); if (!b) throw fail(EIO); return b.subarray(Math.min(off, b.length), Math.min(off + want, b.length)); } }); }
     if (dir === tars) { const b = api.tar(name); return b ? mk('/tar/' + name + '\0' + b.length, REG | 0o444, { bytes: b, temp: true }) : null; }
     return null;
   }
-  const size = (n) => (n.ch ? n.ch.len : n.bytes ? n.bytes.length : 0);
+  const size = (n) => (n.ch ? n.ch.len : n.bytes ? n.bytes.length : n.size || 0);
   function listing(n) {
-    if (n === root) return [['run', run], ['tar', tars], ['hostcall', hcDir], ['ctl', ctl], ['ack', ack]];
+    if (n === root) return [['run', run], ['tar', tars], ['hostcall', hcDir], ['ctl', ctl], ['ack', ack], ...(lib ? [['lib', lib]] : [])];
+    if (n === lib || n.lib) return api.lib.list(n);
     if (n === run) return api.names().map((x) => [x, null]);
     return [];
   }
@@ -77,7 +81,7 @@ export function pkgFs(api) {
   // a channel's time changes with every reply, so Linux drops what it cached of it
   const attr = (o, n, sz) => { const t = n.ch ? T0 + n.ch.gen : T0; o.u64(n.ino).u64(sz).u64(Math.ceil(sz / 512)).u64(t).u64(t).u64(t).u32(0).u32(0).u32(0).u32(n.mode).u32(n.mode & DIR ? 2 : 1).u32(0).u32(0).u32(0).u32(4096).u32(0); };
   // names: run/ is looked up again at every exec (apk add may change a program), channels never kept; attributes of channels never kept
-  const entry = (o, n, ev) => { o.u64(n.ino).u64(0).u64(ev).u64(n.ch ? 0 : 1).u32(0).u32(0); attr(o, n, size(n)); };
+  const entry = (o, n, ev) => { const k = n.lib ? 86400 : 0; o.u64(n.ino).u64(0).u64(k || ev).u64(k || (n.ch ? 0 : 1)).u32(0).u32(0); attr(o, n, size(n)); };   // lib/ never changes: kept a day
   const nodeOf = (id) => { const n = nodes.get(id); if (!n) throw fail(ENOENT); return n; };
   const forget = (id) => { const n = nodes.get(id); if (n?.temp && !n.ch?.opened) { nodes.delete(id); } };
 
@@ -90,21 +94,26 @@ export function pkgFs(api) {
       case 1: { const d = nodeOf(id), n = await lookup(d, str(0)); if (!n) throw fail(ENOENT); entry(o, n, d === root ? 1 : 0); return; }
       case 2: forget(id); return -1;
       case 42: for (let i = 0, c = u32(0); i < c; i++) forget(u32(8 + i * 16)); return -1;
-      case 3: case 4: { const n = nodeOf(id), sz = n.ch ? await chanSize(n.ch) : size(n); o.u64(n.ch ? 0 : 1).u32(0).u32(0); attr(o, n, sz); return; }   // SETATTR (O_TRUNC of a channel) changes nothing
+      case 3: case 4: { const n = nodeOf(id), sz = n.ch ? await chanSize(n.ch) : size(n); o.u64(n.lib ? 86400 : n.ch ? 0 : 1).u32(0).u32(0); attr(o, n, sz); return; }   // SETATTR (O_TRUNC of a channel) changes nothing
       case 14: { const n = nodeOf(id); if (n.mode & DIR) throw fail(EISDIR); const h = { n, id: fh++ }; handles.set(h.id, h);
         if (n.ch) { if (!n.ch.opened++ && n.ch.ctl && !n.ch.sink) api.ctl.opened(n.ch); } o.u64(h.id).u32(n.ch ? 0 : 2).u32(0); return; }   // KEEP_CACHE for programs and tars
       case 15: { const h = handles.get(u64(0)), off = u64(8), want = u32(16); if (!h) throw fail(EINVAL); const n = h.n;
+        if (n.read) { o.bytes(await n.read(off, want)); return; }
         const src = n.ch ? n.ch.buf.subarray(0, n.ch.len) : n.bytes || new Uint8Array(0); o.bytes(src.subarray(Math.min(off, src.length), Math.min(off + want, src.length))); return; }
       case 16: { const h = handles.get(u64(0)); if (!h) throw fail(EINVAL); const off = u64(8), sz = u32(16), data = new Uint8Array(sz); let k = 0, skip = 80;
         for (const s of inSegs) { if (skip >= s.length) { skip -= s.length; continue; } const p = s.subarray(skip, skip + sz - k); data.set(p, k); k += p.length; skip = 0; if (k >= sz) break; }
         o.u32(write(h.n, off, data)).u32(0); return; }
       case 18: { const h = handles.get(u64(0)); if (h) { handles.delete(h.id); const c = h.n.ch; if (c && !--c.opened) { if (c.ctl && !c.sink) api.ctl.closed(c); for (const w of c.waits.splice(0)) w(); } } return; }
+      case 5: { const n = nodeOf(id); if (n.link === undefined) throw fail(EINVAL); o.bytes(te.encode(n.link)); return; }   // READLINK
+      // OPENDIR: a folder of lib/ gains names when a tar is added to its view (Python's second bundle in /site-packages), so Linux keeps no listing of it;
+      // every other folder is kept as before (CACHE_DIR | KEEP_CACHE, what Linux does by itself when OPENDIR is not answered, which it then asks no more)
+      case 27: { const n = nodeOf(id); o.u64(0).u32(n.lib || n.libTop ? 0 : 10).u32(0); return; }
       case 25: case 29: case 20: case 38: return;
       case 17: o.u64(0).u64(0).u64(0).u64(0).u64(0).u32(4096).u32(255).u32(4096).u32(0).zero(24); return;
       case 28: { const n = nodeOf(id); if (!(n.mode & DIR)) throw fail(ENOTDIR); const from = u64(8), max = 16 + u32(16), l = [['.', n], ['..', root], ...listing(n)];
         for (let i = from; i < l.length; i++) { const [name, c] = l[i], nb = te.encode(name), len = (24 + nb.length + 7) & ~7; if (o.n + len > max) break;
           o.u64(c ? c.ino : 0x7fffffff).u64(i + 1).u32(nb.length).u32(c ? (c.mode >> 12) & 15 : 8).bytes(nb).pad(); } return; }
-      default: throw fail(ENOSYS);
+      default: throw fail(nodes.get(id)?.lib && [6, 8, 9, 10, 11, 12, 13, 21, 24, 35, 43, 45].includes(code) ? EROFS : ENOSYS);   // changes in lib/: read-only
     }
   }
 

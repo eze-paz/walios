@@ -5,7 +5,7 @@ if (process.env.FAST !== '0') {
   fs.copyFileSync('fast.js', 'host/dist/fast.js');
 
   s = fs.readFileSync('host/dist/worker.js', 'utf8');
-  sub('import { assert } from "./util.js";', 'import { assert } from "./util.js";\nimport { Crew, Images, SPARE_PAGES, empty, wipe } from "./fast.js";\nlet fast = null;   // this worker\'s part in fast starts, see start_fast()');
+  sub('import { assert } from "./util.js";', 'import { assert } from "./util.js";\nimport { Crew, Images, LOW, SPARE_PAGES, copyInto, empty, wipe } from "./fast.js";\nlet fast = null;   // this worker\'s part in fast starts, see start_fast()');
   sub('function quit() {', 'function quit() {\n    if (fast) { fast.ended = true; return; }');
   sub('            worker_exit() {\n', '            worker_exit() {\n                if (fast) { fast.ended = true; return "kept"; }\n');
   // compiled programs
@@ -59,7 +59,7 @@ if (process.env.FAST !== '0') {
                 let exec = null;
                 if (user_memory === UserMemory.Exec) {`);
   sub('                const c = user.context; if (!c) return c; const dl = user.dlState(false);\n', '                const c = user.context; if (!c) return c; const dl = user.dlState(false);\n                if (fast) return c;\n');
-  sub('        const message = raw;\n', '        const message = raw;\n        if (message.type === "setup") { setup_fast(message); return; }\n        if (message.type === "link") { fast.crew.link(message.port, start_fast); return; }\n        if (message.type === "module") { fast.images.add(message.i, message.module); return; }\n        if (message.type === "module_drop") { fast.images.forget(); return; }\n');
+  sub('        const message = raw;\n', '        const message = raw;\n        if (message.type === "setup") { setup_fast(message); return; }\n        if (message.type === "link") { fast.crew.link(message.port, start_fast); return; }\n        if (message.type === "module") { fast.images.add(message.i, message.module); return; }\n        if (message.type === "module_drop") { fast.images.forget(); return; }\n        if (message.type === "rest") { fast_rest(); return; }\n');
   sub('function worker_imports({ vmlinux, memory }, user) {', `/** One less worker that uses the memory of the program that lent it. */
 function release_share(c) { if (c && c.borrowed) { c.borrowed = false; if (c.blk) c.blk.drop(); else Atomics.sub(c.shares, 0, 1); } }
 // A program's memory: its own, or its block of the shared one (which its worker must hold meanwhile).
@@ -114,7 +114,7 @@ function setup_fast(m) {
         return 0;
     };
     prepare_fast();
-    if (m.idle) { crew.ready(); postMessage({ type: "fast_ready" }); crew.reap(reap_self); }
+    if (m.idle) { crew.ready(); postMessage({ type: "fast_ready" }); }
 }
 /** Gets a kernel instance, and the program instance for the spare memory, ready for the next start. */
 function prepare_fast() {
@@ -138,7 +138,7 @@ function fast_context(init, next) {
     } else { memory = allocate_shared_memory(size / 65536, u.maximum_pages).memory; }
     // The stack below the stack pointer is dead: leave it out when the stack lies at the bottom of memory.
     const from = u.top && u.sp > 4096 && u.sp <= u.top ? (u.sp - 1024) & ~4095 : 0;
-    new Uint8Array(memory.buffer).set(new Uint8Array(u.memory.buffer, from, size - from), from);
+    new Uint8Array(memory.buffer).set(new Uint8Array(u.memory.buffer, from, size - from), from); if (from) new Uint8Array(memory.buffer).set(new Uint8Array(u.memory.buffer, 0, LOW));   // the first bytes are not dead stack (fast.js LOW)
     return { module, memory, maximum_pages: u.maximum_pages, dl: u.dl, own: true, shares: new Int32Array(new SharedArrayBuffer(4)), top: u.top, size, extra, program };
 }
 function block_context(init, u, module) {
@@ -153,19 +153,14 @@ function block_context(init, u, module) {
         if (s) {
             blk = s.blk; extra = blk.size - size;
             const old = bytesOf({ blk: src, memory: pool.memory }), u8 = bytesOf(s); if (s.program && extra) u8.fill(0, size);   // bytesOf: another worker may have enlarged the shared memory
-            u8.set(old.subarray(from, size), from); if (s.module === module && !u.dl) program = s.program;
+            copyInto(u8, old, from, size); if (from) u8.set(old.subarray(0, LOW)); if (s.module === module && !u.dl) program = s.program;   // the first bytes are not dead stack (fast.js LOW)
         } else {
             const id = pool.alloc(size / 65536, u.block, from >>> 16); if (id < 0) throw new RangeError("shared memory is full");
-            blk = new Block(pool, id, u.maximum_pages); if (pool.allocOut) { src.release(); blk.acquire(); } else blk.held = 1;   // no room for both: the parent may go out for the child
+            blk = new Block(pool, id, u.maximum_pages); if (pool.allocOut) { src.release(); blk.acquire(); } else { blk.held = 1; if (from) bytesOf({ blk, memory: pool.memory }).set(bytesOf({ blk: src, memory: pool.memory }).subarray(0, LOW)); }   // no room for both: the parent may go out for the child (copied whole then)
         }
         if (program) blk.release(); else blk.inst = null;   // instantiating lets go of it
         return { module, dl: u.dl, memory: pool.memory, blk, maximum_pages: u.maximum_pages, own: true, shares: new Int32Array(new SharedArrayBuffer(4)), top: u.top, size, extra, program };
     } finally { src.release(); }
-}
-/** Ends this idle worker the way retire() does: spare dropped, fleet told, worker closed. */
-function reap_self() {
-    if (fast.spare) { fast.crew.letGo(); fast.spare.blk?.drop(); fast.spare = null; }
-    fast.crew.gone(); postMessage({ type: "worker_exit" }); platform.quit();
 }
 function start_fast(init) {
     const { fn, arg, spawn_wait, vfork } = init, { memory } = fast.m, { user, instance } = fast.next;
@@ -188,6 +183,11 @@ function start_fast(init) {
     if (fast.ended) retire();
 }
 /** The program is over: this worker cleans up and waits for another, or ends. */
+/** The page ends this idle worker (the machine rests): its spare memory goes back to the shared memory. */
+function fast_rest() {
+    if (fast.spare) { fast.crew.letGo(); fast.spare.blk?.drop(); fast.spare = null; }
+    fast.crew.gone(); postMessage({ type: "worker_exit" }); platform.quit();
+}
 function retire() {
     fast.user.abandon(); const c = fast.user.context; fast.user = null;
     if (c) {
@@ -200,7 +200,6 @@ function retire() {
     }
     if (fast.worn || !fast.crew.keep()) { if (fast.spare) { fast.crew.letGo(); fast.spare.blk?.drop(); } fast.crew.gone(); postMessage({ type: "worker_exit" }); platform.quit(); return; }
     prepare_fast(); fast.crew.ready(!!fast.spare);
-    fast.crew.reap(reap_self);
 }
 function worker_imports({ vmlinux, memory }, user) {`);
   fs.writeFileSync('host/dist/worker.js', s);
@@ -214,7 +213,7 @@ function worker_imports({ vmlinux, memory }, user) {`);
   sub('        const start_worker = (name, init) => {', '        let fleet = null;\n        const start_worker = (name, init, on) => {\n            if (fleet && !on) { init.fleet = true; init.vmlinux = init.memory = init.exec = null; fleet.start(init); return; }');
   sub('                on_message(raw) {', '                on_message(raw) {\n                    if (on && on(raw)) return;');
   sub('            worker.post(init, init.type', '            if (on) return worker;\n            worker.post(init, init.type');
-  sub('        const spawn_worker = (fn, arg, name, user_memory, user) => {', '        fleet = createFleet((on) => start_worker("", null, on), { vmlinux, pool: options.pool, memory: wasm_memory }, globalThis.WORKER_POOL ?? 2);\n        const spawn_worker = (fn, arg, name, user_memory, user) => {');
+  sub('        const spawn_worker = (fn, arg, name, user_memory, user) => {', '        fleet = createFleet((on) => start_worker("", null, on), { vmlinux, pool: options.pool, memory: wasm_memory }, globalThis.WORKER_POOL ?? 8);\n        const spawn_worker = (fn, arg, name, user_memory, user) => {');
   sub('        closed = true;\n        finish_promise', '        closed = true; stop_fleet();\n        finish_promise');
   sub('    let closed = false;\n', '    let closed = false, stop_fleet = () => {};\n');
   // the page's own kernel instance comes first: it fills in the kernel's data

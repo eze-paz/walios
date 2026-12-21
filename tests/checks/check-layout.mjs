@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The repo's layout, checked on every push (.github/workflows/pkg-server.yml):
-//   1. the root holds only the names below: five folders and the files a host needs;
+//   1. the root holds only the names below: six folders and the files a host needs (penguin/: Linux as walios's kernel);
 //   2. every top-level folder, and every folder of build/, has a README.md saying what is in it;
 //   3. a folder of build/ or tests/ holds folders, plus at most a README.md and a request.json
 //      (no loose scripts next to subfolders); build/farm/ is the one folder of scripts;
@@ -15,7 +15,7 @@ import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const FOLDERS = ['build', 'demos', 'kernel', 'network', 'tests'];
+const FOLDERS = ['build', 'demos', 'kernel', 'network', 'penguin', 'tests'];
 const ROOT_FILES = ['.gitattributes', '.github', '.gitignore', 'LICENSE', 'NOTICE', 'README.md',
   'coi-sw.js', 'index.html', 'package-index.json', 'settings.json'];
 const tracked = execSync('git ls-files', { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 }).split('\n').filter(Boolean);

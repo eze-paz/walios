@@ -64,10 +64,12 @@ export function waliosImageBackend(o = {}) {
     return { ino: inoOf(f), mode: sym ? S_IFLNK | 0o777 : (f.mode & S_IFMT ? f.mode : S_IFREG | f.mode), size, nlink: nlink(f), uid: f.uid | 0, gid: f.gid | 0, rdev: f.rdev || 0,
       atime: t2(f.atimeMs ?? f.mtimeMs), mtime: t2(f.mtimeMs), ctime: t2(f.ctimeMs ?? f.mtimeMs) };
   }
+  // a file's path as Linux last reached it (lookup, create, rename): a multi-folder chat's fence needs it for writes and setattr
+  const fileAt = new WeakMap(), at = (f, p) => { if (f) fileAt.set(f, p); return f; }, fenceFile = (f) => { const p = fileAt.get(f); if (p !== undefined) fence(p); };
   function lookup(d, name) {
     const p = live(d), c = join(p, name);
     if (dirs.has(c)) return dirNode(c);
-    return files.get(c) || null;
+    return at(files.get(c), c) || null;
   }
   function list(d) {
     const p = live(d), names = dirs.get(p), out = [];
@@ -82,7 +84,7 @@ export function waliosImageBackend(o = {}) {
   function newFile(d, name, mode, ctx, extra) {
     const [p, c] = fresh(d, name), t = Date.now();
     const f = Object.assign({ data: new Uint8Array(0), size: 0, mode, mtimeMs: t, ctimeMs: t, atimeMs: t }, extra);
-    owner(f, ctx); files.set(c, f); place(p, name); changed(); return f;
+    owner(f, ctx); files.set(c, f); at(f, c); place(p, name); changed(); return f;
   }
   // remove a name; a file's object lives on while Linux holds it (an unlinked open file)
   function dropName(p, name) {
@@ -127,7 +129,7 @@ export function waliosImageBackend(o = {}) {
       dropName(p2, n2);
     }
     if (aDir) { moveTree(a, b); unplace(p1, n1); place(p2, n2); D.dirCtimes.set(b, now); }
-    else { const f = files.get(a); files.delete(a); unplace(p1, n1); files.set(b, f); place(p2, n2); f.ctimeMs = now; f.dv = (f.dv | 0) + 1; }
+    else { const f = files.get(a); files.delete(a); unplace(p1, n1); files.set(b, f); at(f, b); place(p2, n2); f.ctimeMs = now; f.dv = (f.dv | 0) + 1; }
     changed();
   }
   const sync = (why) => (D.dsk && !D.dsk.dead ? D.dskSync(why, 'always') : Promise.resolve(0));
@@ -149,6 +151,7 @@ export function waliosImageBackend(o = {}) {
     write: (n, off, segs, kill) => {
       if (isDir(n)) throw fsError('EISDIR');
       if (n.gone && !n.data && !n.lzOut) throw fsError('ESTALE');
+      fenceFile(n);
       let k = 0; for (const s of segs) { D.fileWrite(n, off + k, s); k += s.length; }
       if (kill && n.mode !== undefined) { let m = n.mode; if (m & 0o4000) m &= ~0o4000; if ((m & 0o2010) === 0o2010) m &= ~0o2000; n.mode = m; }   // a write by someone else drops setuid/setgid (Linux asks)
       return k;
@@ -165,7 +168,7 @@ export function waliosImageBackend(o = {}) {
         D.dirCtimes.set(p, c.ctime ? ms(c.ctime) : Math.max(now, D.dirMtimes.get(p) || 0));
         changed(); return;
       }
-      const f = n;
+      const f = n; fenceFile(f);
       if (c.size !== undefined) { if (f.sym !== undefined) throw fsError('EINVAL'); const e = D.truncFile(f, c.size); if (e) throw Object.assign(fsError('EIO'), { errno: e }); }
       if (c.mode !== undefined) f.mode = (f.mode & S_IFMT) | (c.mode & 0o7777);
       if (c.uid !== undefined) f.uid = c.uid;

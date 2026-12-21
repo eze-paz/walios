@@ -1,0 +1,12356 @@
+{
+ "summary": {
+  "tag": "farm-2026-11-30-92m-merge-r112",
+  "catalog": 1670,
+  "built": 1364,
+  "works": 1284,
+  "libs_not_run": 0,
+  "engines": [
+   "coi"
+  ],
+  "outcome": {
+   "coi": {
+    "pass": 1284,
+    "trap": 3,
+    "fail": 38,
+    "differs": 37,
+    "timeout": 2
+   }
+  },
+  "shadowed": [
+   "iputils:ping",
+   "bc:bc",
+   "sed:sed",
+   "sysklogd:logger",
+   "wget:wget",
+   "bzip2:bzip2",
+   "which:which",
+   "gzip:gzip",
+   "less:less",
+   "lsof:lsof",
+   "kbd:kbd_mode",
+   "bridge-utils:brctl",
+   "ncurses:clear",
+   "base64:base64",
+   "unzip:unzip",
+   "tree:tree",
+   "acpid:acpid",
+   "beep:beep",
+   "cpio:cpio",
+   "net-tools:hostname",
+   "psmisc:fuser",
+   "run-parts:run-parts",
+   "usbutils:lsusb",
+   "e2fsprogs:chattr",
+   "patch:patch",
+   "util-linux:dmesg",
+   "pstree:pstree"
+  ],
+  "leakRetries": 0
+ },
+ "results": {
+  "aaudit": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    153
+   ]
+  },
+  "acf-dansguardian": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    99
+   ]
+  },
+  "acf-jquery": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    88
+   ]
+  },
+  "acf-openvpn": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    98
+   ]
+  },
+  "acf-unbound": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    96
+   ]
+  },
+  "alpine-keys": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    98
+   ]
+  },
+  "api-sanity-checker": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    1159
+   ]
+  },
+  "asciidoctor": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    113
+   ]
+  },
+  "autoconf-archive": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    105
+   ]
+  },
+  "bats-support": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    80
+   ]
+  },
+  "bmd-tools": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "  [node host: Usage: bmd-tools < BMDStreamingServer.exe]",
+    127
+   ]
+  },
+  "c-ares": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    146
+   ]
+  },
+  "cmocka": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    121
+   ]
+  },
+  "cunit": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    126
+   ]
+  },
+  "datefudge": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "fail",
+    "no archive",
+    0
+   ]
+  },
+  "djbdns": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    131
+   ]
+  },
+  "docbook-xsl": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    77
+   ]
+  },
+  "elfutils": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    124
+   ]
+  },
+  "f2fs-tools": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "Error: Unknown option \u0000 Usage: fsck.f2fs [options] device [options]: -a check/fix potential corruption, reported by f2fs -c <num-cache-entry> set number of cache entries (default 0) -m <max-hash-colli  [node host: Info: stat failed errno:2]",
+    157
+   ]
+  },
+  "font-adobe-75dpi": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    1361
+   ]
+  },
+  "font-cronyx-cyrillic": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    93
+   ]
+  },
+  "font-micro-misc": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    151
+   ]
+  },
+  "font-util": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    154
+   ]
+  },
+  "freeswitch-sounds-es-mx-maria-44100": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    1148
+   ]
+  },
+  "gcompat": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "trap",
+    "[host] trap in pid 101: RangeError: Maximum call stack size exceeded",
+    116
+   ]
+  },
+  "gmp": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    126
+   ]
+  },
+  "gvpe": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    175
+   ]
+  },
+  "hunspell-en": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    90
+   ]
+  },
+  "in-sync": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "timeout",
+    "[host] loaded /f/..__farm-2026-11-27-91__inotify-tools.wasm (27ms)\n\n[harness] last kernel stats: procs 2 threads 2 running 0 lag 0ms kBusy 6ms\n[harness]   pid 100 busybox cpu 1ms run 0 mem 10M\n[harness]   pid 101 sh cpu 20ms run 0 mem 10M\n",
+    45006
+   ]
+  },
+  "iputils": {
+   "kind": "exe",
+   "shadowed": "ping",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    121
+   ]
+  },
+  "jq": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    146
+   ]
+  },
+  "ldns": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    121
+   ]
+  },
+  "libconfig": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    117
+   ]
+  },
+  "libestr": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    117
+   ]
+  },
+  "libigloo": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    120
+   ]
+  },
+  "libmicrohttpd": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    179
+   ]
+  },
+  "libnl3": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    126
+   ]
+  },
+  "librtlsdr": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    132
+   ]
+  },
+  "libtool": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "fail",
+    "rc=0 __rc=0 hush: fork: Resource temporarily unavailable",
+    1354
+   ]
+  },
+  "libxau": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    131
+   ]
+  },
+  "libxkbfile": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    125
+   ]
+  },
+  "lighttpd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    236
+   ]
+  },
+  "logrotate": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    140
+   ]
+  },
+  "lua-curl": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    228
+   ]
+  },
+  "lua-json4": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    137
+   ]
+  },
+  "lua-optarg": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    137
+   ]
+  },
+  "lua-soap": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    82
+   ]
+  },
+  "lua-unit": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    154
+   ]
+  },
+  "lz4": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    132
+   ]
+  },
+  "mbedtls": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    141
+   ]
+  },
+  "mpdecimal": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    120
+   ]
+  },
+  "nagios": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    118
+   ]
+  },
+  "nghttp3": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    1345
+   ]
+  },
+  "oidentd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    129
+   ]
+  },
+  "openssh": {
+   "kind": "pkg",
+   "case": "pkg",
+   "coi": [
+    "fail",
+    "no openssh in the package",
+    0
+   ]
+  },
+  "paxrelabel": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    133
+   ]
+  },
+  "perl-b-hooks-endofscope": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    612
+   ]
+  },
+  "perl-cgi-psgi": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    605
+   ]
+  },
+  "perl-class-tiny": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    345
+   ]
+  },
+  "perl-convert-tnef": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "fail",
+    "Can't locate IO/Wrap.pm in @INC (you may need to install the IO::Wrap module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux /usr/lib/perl5",
+    352
+   ]
+  },
+  "perl-crypt-rijndael": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    330
+   ]
+  },
+  "perl-data-page-pageset": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    392
+   ]
+  },
+  "perl-devel-checkbin": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    993
+   ]
+  },
+  "perl-email-address": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    451
+   ]
+  },
+  "perl-extutils-hascompiler": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    429
+   ]
+  },
+  "perl-file-slurp": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    395
+   ]
+  },
+  "perl-getopt-long": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    348
+   ]
+  },
+  "perl-html-tree": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    384
+   ]
+  },
+  "perl-io": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    363
+   ]
+  },
+  "perl-javascript-minifier-xs": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    341
+   ]
+  },
+  "perl-locale-maketext-lexicon": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    340
+   ]
+  },
+  "perl-math-round": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    331
+   ]
+  },
+  "perl-module-install": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    365
+   ]
+  },
+  "perl-namespace-clean": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    377
+   ]
+  },
+  "perl-net-smtp-ssl": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    478
+   ]
+  },
+  "perl-params-util": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    338
+   ]
+  },
+  "perl-pod-coverage-trustpod": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    379
+   ]
+  },
+  "perl-scope-upper": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    318
+   ]
+  },
+  "perl-sub-exporter-progressive": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    315
+   ]
+  },
+  "perl-sys-mmap": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    346
+   ]
+  },
+  "perl-test-leaktrace": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    412
+   ]
+  },
+  "perl-test-output": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    444
+   ]
+  },
+  "perl-test-warnings": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    836
+   ]
+  },
+  "perl-time-hires": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    455
+   ]
+  },
+  "perl-www-robotrules": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    413
+   ]
+  },
+  "perl-yaml-tiny": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    366
+   ]
+  },
+  "postfix-policyd-spf-perl": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "fail",
+    "rc=0 su: can't execute '/sbin/nologin': No such file or directory",
+    11477
+   ]
+  },
+  "py3-appdirs": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    552
+   ]
+  },
+  "py3-dateutil": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    431
+   ]
+  },
+  "py3-fastjsonschema": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    574
+   ]
+  },
+  "py3-idna": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    477
+   ]
+  },
+  "py3-mdurl": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    426
+   ]
+  },
+  "py3-pefile": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    610
+   ]
+  },
+  "py3-pygaljs": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    411
+   ]
+  },
+  "py3-pytest-xdist": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    1160
+   ]
+  },
+  "py3-sortedcontainers": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    459
+   ]
+  },
+  "py3-testpath": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    428
+   ]
+  },
+  "py3-wheel": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    432
+   ]
+  },
+  "rgb": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    126
+   ]
+  },
+  "rtmpdump": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    168
+   ]
+  },
+  "ruby-net-ftp": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    92
+   ]
+  },
+  "ruby-rexml": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    98
+   ]
+  },
+  "s6-networking": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    216
+   ]
+  },
+  "ser2net": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    142
+   ]
+  },
+  "skalibs": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    116
+   ]
+  },
+  "spamassassin": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    129
+   ]
+  },
+  "ssmtp": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    148
+   ]
+  },
+  "tcl": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    158
+   ]
+  },
+  "tinyxml2": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    135
+   ]
+  },
+  "ulogd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    137
+   ]
+  },
+  "uwsgi": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    172
+   ]
+  },
+  "wipe": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: error: bad option: -]",
+    1335
+   ]
+  },
+  "xmlto": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    341
+   ]
+  },
+  "zeromq": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    180
+   ]
+  },
+  "abi-compliance-checker": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    1000
+   ]
+  },
+  "acf-db": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    128
+   ]
+  },
+  "acf-kamailio": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    96
+   ]
+  },
+  "acf-pingu": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    81
+   ]
+  },
+  "acf-weblog": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "fail",
+    "rc=127 Checking column 'shortreason' in table 'weblog' ... /usr/sbin/acf-weblog-update-schema: line 11: psql: not found sh: 1: unknown operand /usr/sbin/acf-weblog-update-schema: line 11: psql: not found Checking column 'shortreason' in table 'pubweblog' ..",
+    172
+   ]
+  },
+  "alpine-make-rootfs": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    99
+   ]
+  },
+  "apk-cron": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    70
+   ]
+  },
+  "aspell": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    128
+   ]
+  },
+  "automake": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    447
+   ]
+  },
+  "bc": {
+   "kind": "exe",
+   "shadowed": "bc",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    126
+   ]
+  },
+  "bonding": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    72
+   ]
+  },
+  "ca-certificates": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    121
+   ]
+  },
+  "cmph": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    108
+   ]
+  },
+  "curl": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: curl 8.23.0 (wasm32-unknown-linux-musl) libcurl/8.23.0 OpenSSL/3.0.16 zlib]",
+    605
+   ]
+  },
+  "dav1d": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    116
+   ]
+  },
+  "dkimproxy": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    381
+   ]
+  },
+  "docbook2x": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    108
+   ]
+  },
+  "ell": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    113
+   ]
+  },
+  "fail2ban": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    564
+   ]
+  },
+  "font-adobe-utopia-100dpi": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    104
+   ]
+  },
+  "font-cursor-misc": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    121
+   ]
+  },
+  "font-misc-cyrillic": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    82
+   ]
+  },
+  "font-vollkorn": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    99
+   ]
+  },
+  "freeswitch-sounds-fr-ca-june-8000": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    214
+   ]
+  },
+  "gd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    128
+   ]
+  },
+  "gnutls": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    151
+   ]
+  },
+  "gyp": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    721
+   ]
+  },
+  "hunspell-pt": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    105
+   ]
+  },
+  "indent": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    114
+   ]
+  },
+  "ipvsadm": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    120
+   ]
+  },
+  "json-c": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    102
+   ]
+  },
+  "ldoc": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    173
+   ]
+  },
+  "libdaemon": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    114
+   ]
+  },
+  "libev": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    149
+   ]
+  },
+  "libisoburn": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    580
+   ]
+  },
+  "libmilter": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    102
+   ]
+  },
+  "libnvme": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "fail",
+    "rc=0 __rc=0 hush: fork: Resource temporarily unavailable",
+    1329
+   ]
+  },
+  "libsamplerate": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    111
+   ]
+  },
+  "libtraceevent": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    99
+   ]
+  },
+  "libxaw": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    107
+   ]
+  },
+  "libxml2": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    173
+   ]
+  },
+  "limine": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    108
+   ]
+  },
+  "logtail": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    113
+   ]
+  },
+  "lua-dbi": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    155
+   ]
+  },
+  "lua-ldap": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    165
+   ]
+  },
+  "lua-ossl": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    149
+   ]
+  },
+  "lua-socket": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    123
+   ]
+  },
+  "lua-uuid": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    122
+   ]
+  },
+  "lzip": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    124
+   ]
+  },
+  "mdadm": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    137
+   ]
+  },
+  "mpfr4": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    1330
+   ]
+  },
+  "nano": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    125
+   ]
+  },
+  "ngircd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    134
+   ]
+  },
+  "one-context": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    71
+   ]
+  },
+  "openvpn": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    161
+   ]
+  },
+  "pcmciautils": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    107
+   ]
+  },
+  "perl-boolean": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    452
+   ]
+  },
+  "perl-cgi-session": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    392
+   ]
+  },
+  "perl-clone": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    356
+   ]
+  },
+  "perl-convert-uulib": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    366
+   ]
+  },
+  "perl-crypt-ssleay": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    554
+   ]
+  },
+  "perl-data-uuid": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    431
+   ]
+  },
+  "perl-devel-checklib": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "fail",
+    "Couldn't find your C compiler. Compilation failed in require at -e line 1.",
+    521
+   ]
+  },
+  "perl-email-address-list": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    439
+   ]
+  },
+  "perl-extutils-helpers": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    318
+   ]
+  },
+  "perl-file-slurp-tiny": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    339
+   ]
+  },
+  "perl-hash-multivalue": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    316
+   ]
+  },
+  "perl-http-body": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    378
+   ]
+  },
+  "perl-io-html": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    310
+   ]
+  },
+  "perl-json": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    334
+   ]
+  },
+  "perl-log-any": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    329
+   ]
+  },
+  "perl-meta": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    306
+   ]
+  },
+  "perl-module-metadata": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    336
+   ]
+  },
+  "perl-net-cidr": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    295
+   ]
+  },
+  "perl-net-smtp-tls-butmaintained": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    458
+   ]
+  },
+  "perl-params-validate": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    372
+   ]
+  },
+  "perl-pod-eventual": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    413
+   ]
+  },
+  "perl-server-starter": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    362
+   ]
+  },
+  "perl-sub-identify": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    357
+   ]
+  },
+  "perl-term-table": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    368
+   ]
+  },
+  "perl-test-longstring": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    943
+   ]
+  },
+  "perl-test-pod": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    663
+   ]
+  },
+  "perl-test-without": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    350
+   ]
+  },
+  "perl-time-parsedate": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    337
+   ]
+  },
+  "perl-x10": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    421
+   ]
+  },
+  "pigz": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    144
+   ]
+  },
+  "postgresql-common": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    129
+   ]
+  },
+  "py3-attrs": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    878
+   ]
+  },
+  "py3-dbus": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "fail",
+    "no archive",
+    0
+   ]
+  },
+  "py3-filelock": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    650
+   ]
+  },
+  "py3-imagesize": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    485
+   ]
+  },
+  "py3-meld3": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    434
+   ]
+  },
+  "py3-pexpect": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    456
+   ]
+  },
+  "py3-pygments": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    395
+   ]
+  },
+  "py3-python-discovery": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    516
+   ]
+  },
+  "py3-sphinx": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    702
+   ]
+  },
+  "py3-testtools": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    654
+   ]
+  },
+  "py3-xmlschema": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    1201
+   ]
+  },
+  "rhash": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    111
+   ]
+  },
+  "rtnppd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    119
+   ]
+  },
+  "ruby-net-imap": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    81
+   ]
+  },
+  "ruby-rinda": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    128
+   ]
+  },
+  "s6-portable-utils": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    116
+   ]
+  },
+  "setup-box": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    139
+   ]
+  },
+  "slang": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    103
+   ]
+  },
+  "spandsp": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    104
+   ]
+  },
+  "static-routing": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    69
+   ]
+  },
+  "tcl9": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    101
+   ]
+  },
+  "tipidee": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    131
+   ]
+  },
+  "umix": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    113
+   ]
+  },
+  "valkey": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    143
+   ]
+  },
+  "wireless-regdb": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    69
+   ]
+  },
+  "xmltoman": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    1815
+   ]
+  },
+  "zip": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "Copyright (c) 1990-2008 Info-ZIP - Type 'zip \"-L\"' for software license. This is Zip 3.0 (July 5th 2008), by Info-ZIP. Currently maintained by E. Gordon. Please send bug reports to the authors using t  [node host: Copyright (c) 1990-2008 Info-ZIP - Type 'zip -L' for software license.]",
+    243
+   ]
+  },
+  "acf-chrony": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    154
+   ]
+  },
+  "acf-iproute2-qos": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    101
+   ]
+  },
+  "acf-openssh": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    100
+   ]
+  },
+  "acf-squid": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    91
+   ]
+  },
+  "alpine-conf": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    136
+   ]
+  },
+  "apache2": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    125
+   ]
+  },
+  "arpon": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "ArpON \"ARP handler inspection\" 3.0-ng (http://arpon.sourceforge.net)  [node host: ArpON ARP handler inspection 3.0-ng (http://arpon.sourceforge.net)]",
+    137
+   ]
+  },
+  "aumix": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    149
+   ]
+  },
+  "bats-core": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "fail",
+    "rc=0 /usr/libexec/bats-core/bats: line 120: bats_readlinkf: command not found Bats 1.14.0",
+    290
+   ]
+  },
+  "bluez-firmware": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    91
+   ]
+  },
+  "byobu": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    1120
+   ]
+  },
+  "cksfv": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    162
+   ]
+  },
+  "cramfs": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    165
+   ]
+  },
+  "darkhttpd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "timeout",
+    "[host] loaded /f/..__farm-2026-11-27-91__darkhttpd.wasm (9ms)\n[host] no WISP bridge (sockets unavailable)\n\n[harness] last kernel stats: procs 2 threads 2 running 0 lag 0ms kBusy 10ms\n[harness]   pid 100 busybox cpu 1ms run 0 mem 10M\n[harness]   pid 101 darkhttpd cpu 3ms run 0 mem 9M\n",
+    45010
+   ]
+  },
+  "dialog": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    139
+   ]
+  },
+  "doas-sudo-shim": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    112
+   ]
+  },
+  "efi-mkkeys": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    110
+   ]
+  },
+  "expat": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    123
+   ]
+  },
+  "fmt": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    116
+   ]
+  },
+  "font-bitstream-type1": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    97
+   ]
+  },
+  "font-liberation-sans-narrow": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    111
+   ]
+  },
+  "font-tlwg": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    120
+   ]
+  },
+  "freeswitch-sounds-en-us-callie-32000": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    521
+   ]
+  },
+  "fuse3": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    137
+   ]
+  },
+  "gitolite": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    87
+   ]
+  },
+  "gsm": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    218
+   ]
+  },
+  "htop": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    135
+   ]
+  },
+  "igmpproxy": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    139
+   ]
+  },
+  "ipset": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    129
+   ]
+  },
+  "jitterentropy-library": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    123
+   ]
+  },
+  "lcms2": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    138
+   ]
+  },
+  "libcap-ng": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    140
+   ]
+  },
+  "libedit": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    611
+   ]
+  },
+  "libidn": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    544
+   ]
+  },
+  "libmd": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    126
+   ]
+  },
+  "libnfnetlink": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    123
+   ]
+  },
+  "libresample": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    124
+   ]
+  },
+  "libtheora": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    121
+   ]
+  },
+  "libwebsockets": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "[2026/12/20 17:51:08:3188] N: libwebsockets test client - license MIT [2026/12/20 17:51:08:3203] N: (C) Copyright 2010-2018 Andy Green <andy@warmcat.com> /bin/libwebsockets-test-client: option require  [node host: [35;1m[2026/11/30 10:09:42:4370] N: libwebsockets tes]",
+    156
+   ]
+  },
+  "libxi": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    138
+   ]
+  },
+  "libxv": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    178
+   ]
+  },
+  "log4cplus": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    120
+   ]
+  },
+  "lua-cliargs": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    161
+   ]
+  },
+  "lua-iconv": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    135
+   ]
+  },
+  "lua-mediator": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    135
+   ]
+  },
+  "lua-say": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    140
+   ]
+  },
+  "lua-system": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    146
+   ]
+  },
+  "lxc-templates-legacy": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    91
+   ]
+  },
+  "mariadb-connector-c": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    122
+   ]
+  },
+  "mksh": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    134
+   ]
+  },
+  "musl-locales": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: musl-locales: unrecognized option: version]",
+    108
+   ]
+  },
+  "nftables": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    1809
+   ]
+  },
+  "nvme-cli": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    191
+   ]
+  },
+  "openrc": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    130
+   ]
+  },
+  "patchutils": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    141
+   ]
+  },
+  "perl-authen-sasl": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    504
+   ]
+  },
+  "perl-cgi-emulate-psgi": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    624
+   ]
+  },
+  "perl-class-returnvalue": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    497
+   ]
+  },
+  "perl-convert-binhex": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    374
+   ]
+  },
+  "perl-crypt-openssl-random": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    353
+   ]
+  },
+  "perl-data-optlist": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    629
+   ]
+  },
+  "perl-dbix-dbschema": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    591
+   ]
+  },
+  "perl-digest-sha1": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    431
+   ]
+  },
+  "perl-extutils-cchecker": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    529
+   ]
+  },
+  "perl-file-sharedir": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    362
+   ]
+  },
+  "perl-gdgraph": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    409
+   ]
+  },
+  "perl-html-scrubber": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    380
+   ]
+  },
+  "perl-inline": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    396
+   ]
+  },
+  "perl-ipc-system-simple": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    384
+   ]
+  },
+  "perl-list-utilsby": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    330
+   ]
+  },
+  "perl-mail-spf": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    539
+   ]
+  },
+  "perl-module-build-tiny": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    410
+   ]
+  },
+  "perl-mro-compat": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    321
+   ]
+  },
+  "perl-net-rblclient": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "fail",
+    "Can't locate Net/DNS/Packet.pm in @INC (you may need to install the Net::DNS::Packet module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linux",
+    356
+   ]
+  },
+  "perl-package-stash-xs": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    339
+   ]
+  },
+  "perl-php-serialization": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    349
+   ]
+  },
+  "perl-role-tiny": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    340
+   ]
+  },
+  "perl-struct-dumb": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    351
+   ]
+  },
+  "perl-syntax-keyword-try": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    356
+   ]
+  },
+  "perl-test-harness": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    401
+   ]
+  },
+  "perl-test-nowarnings": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    737
+   ]
+  },
+  "perl-test-tcp": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    810
+   ]
+  },
+  "perl-text-wikiformat": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    381
+   ]
+  },
+  "perl-variable-magic": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    361
+   ]
+  },
+  "perl-yaml": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    345
+   ]
+  },
+  "popt": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    146
+   ]
+  },
+  "pwgen": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    126
+   ]
+  },
+  "py3-coverage": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    1071
+   ]
+  },
+  "py3-execnet": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    631
+   ]
+  },
+  "py3-html5lib": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "trap",
+    "[host] trap in pid 101: RuntimeError: function signature mismatch",
+    613
+   ]
+  },
+  "py3-markupsafe": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    449
+   ]
+  },
+  "py3-pathspec": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    498
+   ]
+  },
+  "py3-py-cpuinfo": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "fail",
+    "IMPORT-FAIL cpuinfo Exception py-cpuinfo currently only works on X86 and some ARM/PPC/S390X/MIPS/RISCV/LoongArch CPUs.",
+    494
+   ]
+  },
+  "py3-pytest-rerunfailures": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    1100
+   ]
+  },
+  "py3-six": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    421
+   ]
+  },
+  "py3-sphinxcontrib-websupport": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    435
+   ]
+  },
+  "py3-webencodings": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    416
+   ]
+  },
+  "re2c": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    164
+   ]
+  },
+  "rsnapshot": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    761
+   ]
+  },
+  "ruby-minitest": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    157
+   ]
+  },
+  "ruby-repl_type_completor": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    150
+   ]
+  },
+  "s6-linux-init": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    127
+   ]
+  },
+  "sed": {
+   "kind": "exe",
+   "shadowed": "sed",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    130
+   ]
+  },
+  "sipsak": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    127
+   ]
+  },
+  "sofia-sip": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    124
+   ]
+  },
+  "ssh-getkey-ldap": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    5507
+   ]
+  },
+  "sysklogd": {
+   "kind": "exe",
+   "shadowed": "logger",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    135
+   ]
+  },
+  "tiny-cloud": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    153
+   ]
+  },
+  "udev-init-scripts": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    74
+   ]
+  },
+  "utmps": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    308
+   ]
+  },
+  "wget": {
+   "kind": "exe",
+   "shadowed": "wget",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    162
+   ]
+  },
+  "xmlindent": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    161
+   ]
+  },
+  "yx": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    120
+   ]
+  },
+  "acf-core": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "fail",
+    "lua: /usr/share/lua/5.4/acf/mvc.lua:11: module 'acf.format' not found: no field package.preload['acf.format'] no file '/usr/share/lua/5.4/acf/format.lua' no file '/usr/share/lua/5.4/acf/format/init.lua' no file '/usr/share/lua/common/acf/format.lua' no file '/usr/share/lua/common/acf/format/init.lua",
+    324
+   ]
+  },
+  "acf-iptables": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    147
+   ]
+  },
+  "acf-openssl": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    151
+   ]
+  },
+  "acf-tinydns": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    105
+   ]
+  },
+  "alpine-git-mirror-syncd": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "fail",
+    "rc=1 lua5.1: /usr/bin/git-mirror-syncd:3: module 'mosquitto' not found: no field package.preload['mosquitto'] no file '/usr/share/lua/5.4/mosquitto.lua' no file '/usr/share/lua/5.4/mosquitto/init.lua' no file '/usr/share/lua/common/mosquitto.lua' no file ",
+    294
+   ]
+  },
+  "apg": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    132
+   ]
+  },
+  "asciidoc": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    312
+   ]
+  },
+  "autoconf": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    869
+   ]
+  },
+  "bats-file": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    188
+   ]
+  },
+  "bluez-headers": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    147
+   ]
+  },
+  "bzip2": {
+   "kind": "exe",
+   "shadowed": "bzip2",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    149
+   ]
+  },
+  "clucene": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    126
+   ]
+  },
+  "crconf": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "Option \"-version\" is unknown, try \"crconf -help\".  [node host: Option -version is unknown, try crconf -help.]",
+    127
+   ]
+  },
+  "dash": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    131
+   ]
+  },
+  "distcc": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    136
+   ]
+  },
+  "docbook-xml": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    79
+   ]
+  },
+  "efi-mkuki": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    121
+   ]
+  },
+  "ez-ipupdate": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    155
+   ]
+  },
+  "font-adobe-100dpi": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    1365
+   ]
+  },
+  "font-cantarell": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    78
+   ]
+  },
+  "font-linux-libertine": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    200
+   ]
+  },
+  "font-unifont": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    143
+   ]
+  },
+  "freeswitch-sounds-en-us-callie-8000": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    278
+   ]
+  },
+  "gawk": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    136
+   ]
+  },
+  "glib": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    149
+   ]
+  },
+  "gtest": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    124
+   ]
+  },
+  "hunspell": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    140
+   ]
+  },
+  "imake": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    135
+   ]
+  },
+  "iptables": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    138
+   ]
+  },
+  "joe": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "Joe's Own Editor v4.8  [node host: Couldn't load termcap/terminfo entry]",
+    170
+   ]
+  },
+  "lddtree": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    132
+   ]
+  },
+  "libcbor": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    1349
+   ]
+  },
+  "libepoxy": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "fail",
+    "no overlay",
+    0
+   ]
+  },
+  "libidn2": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    132
+   ]
+  },
+  "libmemcached": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    126
+   ]
+  },
+  "libnftnl": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    126
+   ]
+  },
+  "librsync": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    130
+   ]
+  },
+  "libtirpc": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    146
+   ]
+  },
+  "libx11": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    133
+   ]
+  },
+  "libxinerama": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    147
+   ]
+  },
+  "libxxf86vm": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    152
+   ]
+  },
+  "logcheck": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    342
+   ]
+  },
+  "lua-cqueues": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    238
+   ]
+  },
+  "lua-inspect": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    192
+   ]
+  },
+  "lua-microlight": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    180
+   ]
+  },
+  "lua-schema": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    191
+   ]
+  },
+  "lua-term": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    184
+   ]
+  },
+  "lynx": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    194
+   ]
+  },
+  "mawk": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    160
+   ]
+  },
+  "mpc1": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    148
+   ]
+  },
+  "musl-obstack": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "fail",
+    "rc=0 __rc=0 hush: fork: Resource temporarily unavailable",
+    589
+   ]
+  },
+  "nghttp2": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    205
+   ]
+  },
+  "ocaml5": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    174
+   ]
+  },
+  "openresolv": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    143
+   ]
+  },
+  "pax-utils": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    150
+   ]
+  },
+  "perl-b-cow": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    586
+   ]
+  },
+  "perl-cgi-fast": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    841
+   ]
+  },
+  "perl-class-singleton": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    467
+   ]
+  },
+  "perl-convert-color": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    503
+   ]
+  },
+  "perl-crypt-openssl-rsa": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    436
+   ]
+  },
+  "perl-data-page": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    388
+   ]
+  },
+  "perl-dbix-searchbuilder": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    755
+   ]
+  },
+  "perl-dist-checkconflicts": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    578
+   ]
+  },
+  "perl-extutils-config": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    335
+   ]
+  },
+  "perl-file-sharedir-install": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    400
+   ]
+  },
+  "perl-gdtextutil": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    488
+   ]
+  },
+  "perl-html-tagset": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    328
+   ]
+  },
+  "perl-inline-c": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    403
+   ]
+  },
+  "perl-javascript-minifier": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    343
+   ]
+  },
+  "perl-locale-maketext-fuzzy": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    358
+   ]
+  },
+  "perl-mailtools": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    346
+   ]
+  },
+  "perl-module-implementation": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    340
+   ]
+  },
+  "perl-namespace-autoclean": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    380
+   ]
+  },
+  "perl-net-server": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    428
+   ]
+  },
+  "perl-parallel-forkmanager": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    436
+   ]
+  },
+  "perl-pod-coverage": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    382
+   ]
+  },
+  "perl-scope-guard": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    327
+   ]
+  },
+  "perl-sub-exporter": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    351
+   ]
+  },
+  "perl-sys-hostname-long": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    351
+   ]
+  },
+  "perl-test-identity": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    467
+   ]
+  },
+  "perl-test-number-delta": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    414
+   ]
+  },
+  "perl-test-warn": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    872
+   ]
+  },
+  "perl-text-wrapper": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    444
+   ]
+  },
+  "perl-want": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    342
+   ]
+  },
+  "perl-yaml-libyaml": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    457
+   ]
+  },
+  "portaudio": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    241
+   ]
+  },
+  "py3-alabaster": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    560
+   ]
+  },
+  "py3-cparser": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    679
+   ]
+  },
+  "py3-extras": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    454
+   ]
+  },
+  "py3-hypothesis": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    1340
+   ]
+  },
+  "py3-mdit-py-plugins": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    430
+   ]
+  },
+  "py3-pbr": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    452
+   ]
+  },
+  "py3-pygal": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    614
+   ]
+  },
+  "py3-pytest-timeout": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    1130
+   ]
+  },
+  "py3-snowballstemmer": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    828
+   ]
+  },
+  "py3-tappy": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    793
+   ]
+  },
+  "py3-werkzeug": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    686
+   ]
+  },
+  "readline": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    130
+   ]
+  },
+  "rsync": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    202
+   ]
+  },
+  "ruby-mutex_m": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    97
+   ]
+  },
+  "ruby-resolv-replace": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    86
+   ]
+  },
+  "s6-linux-utils": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    169
+   ]
+  },
+  "sendpage": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    695
+   ]
+  },
+  "sircbot": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    301
+   ]
+  },
+  "softhsm": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    151
+   ]
+  },
+  "sshpass": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    135
+   ]
+  },
+  "syslinux": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    146
+   ]
+  },
+  "tinyproxy": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    149
+   ]
+  },
+  "udns": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    133
+   ]
+  },
+  "uvncrepeater": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    147
+   ]
+  },
+  "which": {
+   "kind": "exe",
+   "shadowed": "which",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    145
+   ]
+  },
+  "xmlrpc-c": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    133
+   ]
+  },
+  "zd1211-firmware": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    1309
+   ]
+  },
+  "abseil-cpp": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    160
+   ]
+  },
+  "acf-dnscache": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    108
+   ]
+  },
+  "acf-lighttpd": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    79
+   ]
+  },
+  "acf-postfix": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    78
+   ]
+  },
+  "ack": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    448
+   ]
+  },
+  "alsa-lib": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    193
+   ]
+  },
+  "apk-tools": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    141
+   ]
+  },
+  "aspell-de": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    74
+   ]
+  },
+  "awall": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    174
+   ]
+  },
+  "bcache-tools": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    123
+   ]
+  },
+  "boost1.84": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    110
+   ]
+  },
+  "cairo": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    110
+   ]
+  },
+  "command-not-found": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    94
+   ]
+  },
+  "cutter": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "openning ip_forward: No such file or directory  [node host: Invalid IP address]",
+    524
+   ]
+  },
+  "dbus": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    112
+   ]
+  },
+  "dmidecode": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: 3.7]",
+    541
+   ]
+  },
+  "doctest": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    75
+   ]
+  },
+  "email": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    114
+   ]
+  },
+  "fakeroot": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    112
+   ]
+  },
+  "font-adobe-utopia-75dpi": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    85
+   ]
+  },
+  "font-dec-misc": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    130
+   ]
+  },
+  "font-misc-ethiopic": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    86
+   ]
+  },
+  "font-winitzki-cyrillic": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    76
+   ]
+  },
+  "freeswitch-sounds-fr-fr-sibylle-8000": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    122
+   ]
+  },
+  "gdbm": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    119
+   ]
+  },
+  "goaccess": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    146
+   ]
+  },
+  "gzip": {
+   "kind": "exe",
+   "shadowed": "gzip",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    115
+   ]
+  },
+  "hvtools": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    113
+   ]
+  },
+  "inih": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    112
+   ]
+  },
+  "irqbalance": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    120
+   ]
+  },
+  "judy": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    109
+   ]
+  },
+  "less": {
+   "kind": "exe",
+   "shadowed": "less",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    135
+   ]
+  },
+  "libdbi": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    1325
+   ]
+  },
+  "libevent": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    115
+   ]
+  },
+  "libisofs": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    109
+   ]
+  },
+  "libmnl": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    115
+   ]
+  },
+  "libogg": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    114
+   ]
+  },
+  "libshout": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    137
+   ]
+  },
+  "libunistring": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    111
+   ]
+  },
+  "libxcb": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    98
+   ]
+  },
+  "libxmu": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    173
+   ]
+  },
+  "linenoise": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    100
+   ]
+  },
+  "lsof": {
+   "kind": "exe",
+   "shadowed": "lsof",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    119
+   ]
+  },
+  "lua-discount": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    130
+   ]
+  },
+  "lua-luassert": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "fail",
+    "lua: /usr/share/lua/5.4/luassert/assert.lua:1: module 'say' not found: no field package.preload['say'] no file '/usr/share/lua/5.4/say.lua' no file '/usr/share/lua/5.4/say/init.lua' no file '/usr/share/lua/common/say.lua' no file '/usr/share/lua/common/say/init.lua' no file '/usr/share/lua/5.4/say.l",
+    133
+   ]
+  },
+  "lua-pc": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    124
+   ]
+  },
+  "lua-sql": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    148
+   ]
+  },
+  "lua-xctrl": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    129
+   ]
+  },
+  "lzo": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    113
+   ]
+  },
+  "mdev-conf": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    72
+   ]
+  },
+  "mrtg": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: 2026-11-27 02:05:42, mrtg for MRTG 2.17.10]",
+    98
+   ]
+  },
+  "nasm": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    1356
+   ]
+  },
+  "ngtcp2": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    140
+   ]
+  },
+  "oniguruma": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    123
+   ]
+  },
+  "openvpn-ad-check": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    108
+   ]
+  },
+  "pcre": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    140
+   ]
+  },
+  "perl-business-hours": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    624
+   ]
+  },
+  "perl-class-accessor": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    546
+   ]
+  },
+  "perl-common-sense": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    339
+   ]
+  },
+  "perl-cpan-meta-check": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    440
+   ]
+  },
+  "perl-crypt-sysrandom": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    630
+   ]
+  },
+  "perl-datetime": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    1272
+   ]
+  },
+  "perl-devel-globaldestruction": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    355
+   ]
+  },
+  "perl-email-date-format": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    333
+   ]
+  },
+  "perl-extutils-installpaths": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    356
+   ]
+  },
+  "perl-file-slurper": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    350
+   ]
+  },
+  "perl-heap": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    315
+   ]
+  },
+  "perl-http-cookiejar": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    317
+   ]
+  },
+  "perl-io-multiplex": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    312
+   ]
+  },
+  "perl-json-maybexs": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    318
+   ]
+  },
+  "perl-log-dispatch": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    454
+   ]
+  },
+  "perl-metrics-any": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    295
+   ]
+  },
+  "perl-module-pluggable": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    305
+   ]
+  },
+  "perl-net-cidr-lite": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    301
+   ]
+  },
+  "perl-net-snmp": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    371
+   ]
+  },
+  "perl-params-validationcompiler": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    341
+   ]
+  },
+  "perl-pod-parser": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    300
+   ]
+  },
+  "perl-set-intspan": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    344
+   ]
+  },
+  "perl-sub-info": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    318
+   ]
+  },
+  "perl-test-cpan-meta": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    358
+   ]
+  },
+  "perl-test-manifest": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    570
+   ]
+  },
+  "perl-test-pod-coverage": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    639
+   ]
+  },
+  "perl-test-without-module": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    316
+   ]
+  },
+  "perl-timedate": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    278
+   ]
+  },
+  "perl-xml-namespacesupport": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    303
+   ]
+  },
+  "pinentry": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    118
+   ]
+  },
+  "powerpc-utils": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    109
+   ]
+  },
+  "py3-babel": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    762
+   ]
+  },
+  "py3-distlib": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    449
+   ]
+  },
+  "py3-fixtures": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    566
+   ]
+  },
+  "py3-iniconfig": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    404
+   ]
+  },
+  "py3-mimeparse": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    384
+   ]
+  },
+  "py3-pip": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    444
+   ]
+  },
+  "py3-pyproject-hooks": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    425
+   ]
+  },
+  "py3-requests": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    726
+   ]
+  },
+  "py3-sphinx-copybutton": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    842
+   ]
+  },
+  "py3-time-machine": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    527
+   ]
+  },
+  "py3-yaml": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    467
+   ]
+  },
+  "rkbin": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    309
+   ]
+  },
+  "rtpproxy": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    114
+   ]
+  },
+  "ruby-net-pop": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    118
+   ]
+  },
+  "ruby-rr": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    77
+   ]
+  },
+  "s6-rc": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    111
+   ]
+  },
+  "shared-mime-info": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    121
+   ]
+  },
+  "smartmontools": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    143
+   ]
+  },
+  "spawn-fcgi": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    114
+   ]
+  },
+  "statserial": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    113
+   ]
+  },
+  "tcpdump": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    128
+   ]
+  },
+  "tk": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "application-specific initialization failed: Can't find a usable init.tcl in the following directories: /usr/lib/tcl8.6 /lib/tcl8.6 /lib/tcl8.6 /library /library /tcl8.6.18/library /tcl8.6.18/library T  [node host: application-specific initialization failed: no display name and no $DIS]",
+    180
+   ]
+  },
+  "unfs3": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    131
+   ]
+  },
+  "vanessa_adt": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    145
+   ]
+  },
+  "wireless-tools": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    1335
+   ]
+  },
+  "xorgproto": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    79
+   ]
+  },
+  "zlib": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    107
+   ]
+  },
+  "abuild": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "trap",
+    "[host] trap in pid 101: RuntimeError: null function",
+    232
+   ]
+  },
+  "acf-dnsmasq": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    87
+   ]
+  },
+  "acf-lvm2": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    75
+   ]
+  },
+  "acf-postgresql": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    76
+   ]
+  },
+  "acl": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    120
+   ]
+  },
+  "alsa-ucm-conf": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    85
+   ]
+  },
+  "aports-build": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    104
+   ]
+  },
+  "aspell-en": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    68
+   ]
+  },
+  "axel": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    145
+   ]
+  },
+  "bcnm": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    107
+   ]
+  },
+  "bridge": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    71
+   ]
+  },
+  "ccache": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    144
+   ]
+  },
+  "compat-pvgrub": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    123
+   ]
+  },
+  "cvechecker": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    1341
+   ]
+  },
+  "dbus-glib": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    124
+   ]
+  },
+  "dmvpn": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "fail",
+    "rc=2 /usr/sbin/setup-dmvpn: .: line 8: can't open '/usr/lib/libalpine.sh': No such file or directory",
+    146
+   ]
+  },
+  "dosfstools": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    111
+   ]
+  },
+  "encodings": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    73
+   ]
+  },
+  "fcgi": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    111
+   ]
+  },
+  "font-adobe-utopia-type1": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    83
+   ]
+  },
+  "font-dejavu": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    181
+   ]
+  },
+  "font-misc-misc": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    107
+   ]
+  },
+  "font-xfree86-type1": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    74
+   ]
+  },
+  "freeswitch-sounds-music-32000": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    483
+   ]
+  },
+  "gengetopt": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    126
+   ]
+  },
+  "gperf": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    120
+   ]
+  },
+  "harfbuzz": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    135
+   ]
+  },
+  "hwdata": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    113
+   ]
+  },
+  "iniparser": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    103
+   ]
+  },
+  "iscsi-scst": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    157
+   ]
+  },
+  "kbd": {
+   "kind": "exe",
+   "shadowed": "kbd_mode",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    127
+   ]
+  },
+  "libarchive": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    125
+   ]
+  },
+  "libde265": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: libde265: unrecognized option: version]",
+    538
+   ]
+  },
+  "libfastjson": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    107
+   ]
+  },
+  "libjpeg-turbo": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: usage: libjpeg-turbo [switches] [inputfile]]",
+    531
+   ]
+  },
+  "libnet": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    110
+   ]
+  },
+  "libotr": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    116
+   ]
+  },
+  "libsm": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    106
+   ]
+  },
+  "libusb": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    108
+   ]
+  },
+  "libxcomposite": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    126
+   ]
+  },
+  "libxpm": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    171
+   ]
+  },
+  "links": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    162
+   ]
+  },
+  "lua-alt-getopt": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    131
+   ]
+  },
+  "lua-dns": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    74
+   ]
+  },
+  "lua-luaxml": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    118
+   ]
+  },
+  "lua-penlight": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    134
+   ]
+  },
+  "lua-sqlite": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    143
+   ]
+  },
+  "lua-yaml": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "fail",
+    "lua: /usr/share/lua/5.4/yaml/init.lua:25: module 'lub' not found: no field package.preload['lub'] no file '/usr/share/lua/5.4/lub.lua' no file '/usr/share/lua/5.4/lub/init.lua' no file '/usr/share/lua/common/lub.lua' no file '/usr/share/lua/common/lub/init.lua' no file '/usr/share/lua/5.4/lub.lua' n",
+    115
+   ]
+  },
+  "m4": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    120
+   ]
+  },
+  "mdevd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    105
+   ]
+  },
+  "mt-st": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: mt-st v. 1.7]",
+    98
+   ]
+  },
+  "ncdu": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    1334
+   ]
+  },
+  "nload": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "ncurses: cannot initialize terminal type ($TERM=\"dumb\"); exiting  [node host: Could not retrieve home directory.]",
+    118
+   ]
+  },
+  "open-iscsi": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    109
+   ]
+  },
+  "opus": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    113
+   ]
+  },
+  "pcre2": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    119
+   ]
+  },
+  "perl-cache-cache": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    412
+   ]
+  },
+  "perl-class-accessor-chained": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    381
+   ]
+  },
+  "perl-compress-raw-bzip2": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    403
+   ]
+  },
+  "perl-cpan-requirements-dynamic": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    366
+   ]
+  },
+  "perl-crypt-urandom": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    539
+   ]
+  },
+  "perl-datetime-format-mail": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    960
+   ]
+  },
+  "perl-devel-overloadinfo": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    341
+   ]
+  },
+  "perl-encode": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    324
+   ]
+  },
+  "perl-extutils-pkgconfig": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    316
+   ]
+  },
+  "perl-file-tail": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    302
+   ]
+  },
+  "perl-html-formatter": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    330
+   ]
+  },
+  "perl-http-cookies": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    316
+   ]
+  },
+  "perl-io-socket-inet6": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    317
+   ]
+  },
+  "perl-ldap": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    417
+   ]
+  },
+  "perl-lwp-mediatypes": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    300
+   ]
+  },
+  "perl-mime-base32": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    285
+   ]
+  },
+  "perl-module-refresh": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    299
+   ]
+  },
+  "perl-net-dns": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    397
+   ]
+  },
+  "perl-net-snpp": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    378
+   ]
+  },
+  "perl-parse-recdescent": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    344
+   ]
+  },
+  "perl-posix-strftime-compiler": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    392
+   ]
+  },
+  "perl-snmp-session": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    353
+   ]
+  },
+  "perl-sub-install": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    339
+   ]
+  },
+  "perl-test-deep": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    398
+   ]
+  },
+  "perl-test-metrics-any": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    924
+   ]
+  },
+  "perl-test-refcount": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    624
+   ]
+  },
+  "perl-test2-plugin-nowarnings": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    391
+   ]
+  },
+  "perl-tree-dag_node": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    381
+   ]
+  },
+  "perl-xml-parser": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    397
+   ]
+  },
+  "pingu": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    116
+   ]
+  },
+  "ppp": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    115
+   ]
+  },
+  "py3-build": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    731
+   ]
+  },
+  "py3-dnspython": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    371
+   ]
+  },
+  "py3-flaky": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    362
+   ]
+  },
+  "py3-iso8601": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    378
+   ]
+  },
+  "py3-mock": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    461
+   ]
+  },
+  "py3-platformdirs": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    452
+   ]
+  },
+  "py3-pytest": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    880
+   ]
+  },
+  "py3-roman-numerals": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    361
+   ]
+  },
+  "py3-sphinx-issues": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    817
+   ]
+  },
+  "py3-tomli": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    384
+   ]
+  },
+  "quickjs-ng": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    117
+   ]
+  },
+  "rlog": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    117
+   ]
+  },
+  "ruby-abbrev": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    91
+   ]
+  },
+  "ruby-net-smtp": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    130
+   ]
+  },
+  "ruby-rss": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    96
+   ]
+  },
+  "samurai": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    120
+   ]
+  },
+  "sharutils": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    143
+   ]
+  },
+  "smokeping": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    220
+   ]
+  },
+  "speex": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    114
+   ]
+  },
+  "strongswan": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    536
+   ]
+  },
+  "termrec": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    133
+   ]
+  },
+  "tmux": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    139
+   ]
+  },
+  "unionfs-fuse": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    121
+   ]
+  },
+  "vanessa_logger": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    117
+   ]
+  },
+  "x265": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: libnuma: Warning: Unable to determine max cpu (sched_getaffinity: Function]",
+    610
+   ]
+  },
+  "xtables-addons": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    110
+   ]
+  },
+  "zlib-ng": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    108
+   ]
+  },
+  "acf-alpine-baselayout": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    153
+   ]
+  },
+  "acf-dovecot": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    91
+   ]
+  },
+  "acf-mariadb": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    90
+   ]
+  },
+  "acf-ppp": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    94
+   ]
+  },
+  "aconf": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    99
+   ]
+  },
+  "alsa-utils": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "  [node host: alsa-utils: unrecognized option: version]",
+    135
+   ]
+  },
+  "apparmor": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "fail",
+    "no archive",
+    0
+   ]
+  },
+  "aspell-ru": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    78
+   ]
+  },
+  "b43-fwcutter": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    131
+   ]
+  },
+  "bctoolbox": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    120
+   ]
+  },
+  "bridge-utils": {
+   "kind": "exe",
+   "shadowed": "brctl",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    126
+   ]
+  },
+  "cciss_vol_status": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    128
+   ]
+  },
+  "confuse": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    122
+   ]
+  },
+  "cxxopts": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    77
+   ]
+  },
+  "ddate": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: usage: ddate [+format] [day month year]]",
+    1354
+   ]
+  },
+  "dns-root-hints": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    277
+   ]
+  },
+  "doxygen": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    380
+   ]
+  },
+  "esh": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    124
+   ]
+  },
+  "fcgiwrap": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    121
+   ]
+  },
+  "font-alias": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    80
+   ]
+  },
+  "font-droid": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    138
+   ]
+  },
+  "font-mutt-misc": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    179
+   ]
+  },
+  "fontconfig": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    169
+   ]
+  },
+  "freeswitch-sounds-music-8000": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    261
+   ]
+  },
+  "gensio": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    177
+   ]
+  },
+  "gpsd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    165
+   ]
+  },
+  "hdparm": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    153
+   ]
+  },
+  "hwloc": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    170
+   ]
+  },
+  "inotify-tools": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    176
+   ]
+  },
+  "isl26": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    148
+   ]
+  },
+  "kernel-hooks": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    100
+   ]
+  },
+  "libart-lgpl": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    142
+   ]
+  },
+  "libdisplay-info": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: libdisplay-info: unrecognized option: version]",
+    578
+   ]
+  },
+  "libfido2": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    175
+   ]
+  },
+  "libkcapi": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    171
+   ]
+  },
+  "libnetfilter_acct": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    162
+   ]
+  },
+  "libpaper": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    159
+   ]
+  },
+  "libsndfile": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    171
+   ]
+  },
+  "libusb-compat": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    163
+   ]
+  },
+  "libxcursor": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    141
+   ]
+  },
+  "libxrandr": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    157
+   ]
+  },
+  "linux-firmware": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    4013
+   ]
+  },
+  "lua-aports": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    82
+   ]
+  },
+  "lua-expat": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    154
+   ]
+  },
+  "lua-lub": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    143
+   ]
+  },
+  "lua-posix": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    171
+   ]
+  },
+  "lua-stdlib": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    145
+   ]
+  },
+  "lua5.1": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    133
+   ]
+  },
+  "macifrename": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    131
+   ]
+  },
+  "memcached": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    178
+   ]
+  },
+  "mtools": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    139
+   ]
+  },
+  "ncurses": {
+   "kind": "exe",
+   "shadowed": "clear",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    146
+   ]
+  },
+  "nmap": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    1399
+   ]
+  },
+  "open-isns": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    170
+   ]
+  },
+  "opusfile": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    128
+   ]
+  },
+  "perdition": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    130
+   ]
+  },
+  "perl-cache-simple-timedexpiry": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    491
+   ]
+  },
+  "perl-class-container": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    514
+   ]
+  },
+  "perl-compress-raw-zlib": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    485
+   ]
+  },
+  "perl-cpanel-json-xs": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    352
+   ]
+  },
+  "perl-crypt-x509": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    474
+   ]
+  },
+  "perl-datetime-format-w3cdtf": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    1473
+   ]
+  },
+  "perl-devel-stacktrace": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    378
+   ]
+  },
+  "perl-encode-hanextra": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    446
+   ]
+  },
+  "perl-fcgi": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    348
+   ]
+  },
+  "perl-file-temp": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    354
+   ]
+  },
+  "perl-html-formattext-withlinks": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    414
+   ]
+  },
+  "perl-http-daemon": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    440
+   ]
+  },
+  "perl-io-socket-ssl": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    466
+   ]
+  },
+  "perl-libwww": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    427
+   ]
+  },
+  "perl-lwp-protocol-https": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    494
+   ]
+  },
+  "perl-mime-base64": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    349
+   ]
+  },
+  "perl-module-runtime": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    310
+   ]
+  },
+  "perl-net-dns-resolver-mock": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    449
+   ]
+  },
+  "perl-net-ssleay": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    385
+   ]
+  },
+  "perl-parse-syslog": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    362
+   ]
+  },
+  "perl-probe-perl": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    337
+   ]
+  },
+  "perl-socket": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    361
+   ]
+  },
+  "perl-sub-name": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    338
+   ]
+  },
+  "perl-test-eol": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    400
+   ]
+  },
+  "perl-test-mockmodule": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    353
+   ]
+  },
+  "perl-test-requires": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    775
+   ]
+  },
+  "perl-text-autoformat": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    514
+   ]
+  },
+  "perl-try-tiny": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    383
+   ]
+  },
+  "perl-xml-rss": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    888
+   ]
+  },
+  "pixman": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    145
+   ]
+  },
+  "procps-ng": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    130
+   ]
+  },
+  "py3-cairo": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "fail",
+    "no archive",
+    0
+   ]
+  },
+  "py3-docutils": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    525
+   ]
+  },
+  "py3-flit-core": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    565
+   ]
+  },
+  "py3-jinja2": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    1020
+   ]
+  },
+  "py3-more-itertools": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    720
+   ]
+  },
+  "py3-pluggy": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    566
+   ]
+  },
+  "py3-pytest-benchmark": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    656
+   ]
+  },
+  "py3-scripttest": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    542
+   ]
+  },
+  "py3-sphinxcontrib-applehelp": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    131
+   ]
+  },
+  "py3-tomli-w": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    486
+   ]
+  },
+  "rabbitmq-c": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    143
+   ]
+  },
+  "rng-tools": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    137
+   ]
+  },
+  "ruby-base64": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    82
+   ]
+  },
+  "ruby-observer": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    79
+   ]
+  },
+  "ruby-test-unit": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    84
+   ]
+  },
+  "sanlock": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    227
+   ]
+  },
+  "shorewall": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    90
+   ]
+  },
+  "snappy": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    114
+   ]
+  },
+  "speexdsp": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    121
+   ]
+  },
+  "su-exec": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    116
+   ]
+  },
+  "testdisk": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    145
+   ]
+  },
+  "tolua++": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    140
+   ]
+  },
+  "unixodbc": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    133
+   ]
+  },
+  "vanessa_socket": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    126
+   ]
+  },
+  "xapian-core": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    140
+   ]
+  },
+  "xtrans": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    89
+   ]
+  },
+  "zmap": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "Dec 20 17:51:07.834 [INFO] zmap: By default, ZMap will output the unique IP addresses of hosts that respond successfully (e.g., SYN-ACK packet). This is equivalent to running ZMap with the following f  [node host: [32mNov 27 00:07:12.145 [INFO] zmap: By default, ZMap will output the uniq]",
+    1349
+   ]
+  },
+  "acf-alpine-conf": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    145
+   ]
+  },
+  "acf-freeradius3": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    93
+   ]
+  },
+  "acf-mdadm": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    84
+   ]
+  },
+  "acf-provisioning": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    97
+   ]
+  },
+  "acpi": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    129
+   ]
+  },
+  "altermime": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    124
+   ]
+  },
+  "apr": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    117
+   ]
+  },
+  "aspell-uk": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    80
+   ]
+  },
+  "base64": {
+   "kind": "exe",
+   "shadowed": "base64",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "/bin/base64: unknown option '\u0000' Usage: /bin/base64 [OPTION]... [FILE] If no FILE is given or is specified as '-', read from standard input. Options: -d, --decode Decode a base64 stream. -h, --help Pri  [node host: base64: unknown option '']",
+    127
+   ]
+  },
+  "bdftopcf": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    121
+   ]
+  },
+  "brotli": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    510
+   ]
+  },
+  "check": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    133
+   ]
+  },
+  "conntrack-tools": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: mnl_socket_open: Function not implemented]",
+    533
+   ]
+  },
+  "cyrus-sasl": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    155
+   ]
+  },
+  "debian-devscripts": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    850
+   ]
+  },
+  "dnsfunnel": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    240
+   ]
+  },
+  "dropbear": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    240
+   ]
+  },
+  "etckeeper": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    134
+   ]
+  },
+  "ferm": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    410
+   ]
+  },
+  "font-arabic-misc": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    82
+   ]
+  },
+  "font-freefont": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    189
+   ]
+  },
+  "font-schumacher-misc": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    80
+   ]
+  },
+  "fortify-headers": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    75
+   ]
+  },
+  "freeswitch-sounds-pt-br-karina-8000": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    239
+   ]
+  },
+  "geoip": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    124
+   ]
+  },
+  "gptfdisk": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "ncurses: cannot initialize terminal type ($TERM=\"dumb\"); exiting  [node host: ncurses: cannot initialize terminal type ($TERM=unknown); exiting]",
+    154
+   ]
+  },
+  "heimdal": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    120
+   ]
+  },
+  "icecast": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    185
+   ]
+  },
+  "installkernel": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    113
+   ]
+  },
+  "iso-codes": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    215
+   ]
+  },
+  "kmod": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    139
+   ]
+  },
+  "libassuan": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    120
+   ]
+  },
+  "libdnet": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    132
+   ]
+  },
+  "libfontenc": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    534
+   ]
+  },
+  "libksba": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "fail",
+    "rc=0 __rc=0 hush: fork: Resource temporarily unavailable",
+    541
+   ]
+  },
+  "libnetfilter_conntrack": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    136
+   ]
+  },
+  "libpcap": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    156
+   ]
+  },
+  "libsodium": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    138
+   ]
+  },
+  "libuv": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    144
+   ]
+  },
+  "libxdamage": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    134
+   ]
+  },
+  "libxrender": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    215
+   ]
+  },
+  "linux-pam": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    134
+   ]
+  },
+  "lua-asn1": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    183
+   ]
+  },
+  "lua-feedparser": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    174
+   ]
+  },
+  "lua-lustache": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    163
+   ]
+  },
+  "lua-posixtz": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    157
+   ]
+  },
+  "lua-stdlib-debug": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    166
+   ]
+  },
+  "lua5.2": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    160
+   ]
+  },
+  "mailcap": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    88
+   ]
+  },
+  "merge-usr": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    124
+   ]
+  },
+  "mtx": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: mtx version 1.3.12]",
+    123
+   ]
+  },
+  "ndisc6": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    1387
+   ]
+  },
+  "npth": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    142
+   ]
+  },
+  "open-lldp": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    135
+   ]
+  },
+  "p11-kit": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    185
+   ]
+  },
+  "perl-apache-logformat-compiler": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    724
+   ]
+  },
+  "perl-canary-stability": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    559
+   ]
+  },
+  "perl-class-data-inheritable": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    328
+   ]
+  },
+  "perl-config-autoconf": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    438
+   ]
+  },
+  "perl-cps": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    341
+   ]
+  },
+  "perl-cryptx": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    600
+   ]
+  },
+  "perl-datetime-locale": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    907
+   ]
+  },
+  "perl-devel-stacktrace-ashtml": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    370
+   ]
+  },
+  "perl-encode-locale": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    359
+   ]
+  },
+  "perl-fcgi-procmanager": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    353
+   ]
+  },
+  "perl-file-which": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    318
+   ]
+  },
+  "perl-html-formattext-withlinks-andtables": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    402
+   ]
+  },
+  "perl-http-date": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    339
+   ]
+  },
+  "perl-io-stringy": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    321
+   ]
+  },
+  "perl-list-allutils": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    357
+   ]
+  },
+  "perl-lwp-useragent-determined": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    423
+   ]
+  },
+  "perl-mime-lite": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    391
+   ]
+  },
+  "perl-module-scandeps": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    380
+   ]
+  },
+  "perl-net-dns-resolver-programmable": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    453
+   ]
+  },
+  "perl-net-telnet": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    393
+   ]
+  },
+  "perl-parse-yapp": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    331
+   ]
+  },
+  "perl-proc-wait3": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    318
+   ]
+  },
+  "perl-socket-getaddrinfo": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    344
+   ]
+  },
+  "perl-sub-quote": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    351
+   ]
+  },
+  "perl-test-exception": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    383
+   ]
+  },
+  "perl-test-mockobject": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    753
+   ]
+  },
+  "perl-test-requiresinternet": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    479
+   ]
+  },
+  "perl-text-csv": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    456
+   ]
+  },
+  "perl-type-tiny": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    368
+   ]
+  },
+  "perl-xml-sax": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    361
+   ]
+  },
+  "pjproject": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "fail",
+    "IMPORT-FAIL pjsua2 ModuleNotFoundError No module named '_pjsua2'",
+    731
+   ]
+  },
+  "protobuf": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    165
+   ]
+  },
+  "py3-calver": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    430
+   ]
+  },
+  "py3-dotenv": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    514
+   ]
+  },
+  "py3-freezegun": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    669
+   ]
+  },
+  "py3-lark-parser": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    619
+   ]
+  },
+  "py3-myst-parser": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    985
+   ]
+  },
+  "py3-ply": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    696
+   ]
+  },
+  "py3-pytest-cov": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    1075
+   ]
+  },
+  "py3-semantic-version": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    570
+   ]
+  },
+  "py3-sphinxcontrib-devhelp": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    75
+   ]
+  },
+  "py3-trove-classifiers": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    426
+   ]
+  },
+  "radvd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    121
+   ]
+  },
+  "rp-pppoe": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    147
+   ]
+  },
+  "ruby-bundler": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    87
+   ]
+  },
+  "ruby-power_assert": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    134
+   ]
+  },
+  "ruby-test-unit-rr": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    96
+   ]
+  },
+  "scdoc": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    122
+   ]
+  },
+  "shorewall-core": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    165
+   ]
+  },
+  "sngtc_client": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    106
+   ]
+  },
+  "spice-protocol": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    97
+   ]
+  },
+  "subunit": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "fail",
+    "IMPORT-FAIL subunit ModuleNotFoundError No module named 'iso8601'",
+    624
+   ]
+  },
+  "texinfo": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    159
+   ]
+  },
+  "tpaste": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    225
+   ]
+  },
+  "unzip": {
+   "kind": "exe",
+   "shadowed": "unzip",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    130
+   ]
+  },
+  "vlan": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    79
+   ]
+  },
+  "xcb-proto": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    460
+   ]
+  },
+  "xxhash": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    128
+   ]
+  },
+  "zonenotify": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    117
+   ]
+  },
+  "acf-amavisd-new": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    231
+   ]
+  },
+  "acf-freeswitch": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    79
+   ]
+  },
+  "acf-nsd": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    78
+   ]
+  },
+  "acf-quagga": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    84
+   ]
+  },
+  "acpica": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    112
+   ]
+  },
+  "amavis": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    1238
+   ]
+  },
+  "apr-util": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    115
+   ]
+  },
+  "at-spi2-core": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    103
+   ]
+  },
+  "bash": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    138
+   ]
+  },
+  "bearssl": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    123
+   ]
+  },
+  "bsd-compat-headers": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    75
+   ]
+  },
+  "chrony": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    112
+   ]
+  },
+  "coreutils": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    145
+   ]
+  },
+  "cython": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    622
+   ]
+  },
+  "debootstrap": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    182
+   ]
+  },
+  "dnsmasq": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    135
+   ]
+  },
+  "dtach": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    553
+   ]
+  },
+  "ethtool": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    135
+   ]
+  },
+  "fftw": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    157
+   ]
+  },
+  "font-bh-100dpi": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    142
+   ]
+  },
+  "font-ibm-type1": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    157
+   ]
+  },
+  "font-screen-cyrillic": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    95
+   ]
+  },
+  "fping": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    133
+   ]
+  },
+  "freetype": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    138
+   ]
+  },
+  "gettext": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    128
+   ]
+  },
+  "graphene": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    136
+   ]
+  },
+  "help2man": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "fail",
+    "rc=2 Can't locate Locale/gettext.pm in @INC (you may need to install the Locale::gettext module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/si",
+    721
+   ]
+  },
+  "icon-naming-utils": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    209
+   ]
+  },
+  "intel-ucode": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    169
+   ]
+  },
+  "ivykis": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    138
+   ]
+  },
+  "knock": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    139
+   ]
+  },
+  "libatomic_ops": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    138
+   ]
+  },
+  "libdrm": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "drmGetDevices2() returned an error -2 Cannot open AMDGPU device: No such file or directory  [node host: Cannot open AMDGPU device: No error information]",
+    138
+   ]
+  },
+  "libgcrypt": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    139
+   ]
+  },
+  "liblockfile": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    133
+   ]
+  },
+  "libnetfilter_cthelper": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    164
+   ]
+  },
+  "libpciaccess": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    1357
+   ]
+  },
+  "libspf2": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    132
+   ]
+  },
+  "libvdpau": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    123
+   ]
+  },
+  "libxdmcp": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    123
+   ]
+  },
+  "libxshmfence": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    167
+   ]
+  },
+  "linux-tools": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    118
+   ]
+  },
+  "lua-b64": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    137
+   ]
+  },
+  "lua-file-magic": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    119
+   ]
+  },
+  "lua-lyaml": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    130
+   ]
+  },
+  "lua-pty": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    113
+   ]
+  },
+  "lua-stdlib-normalize": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    130
+   ]
+  },
+  "lua5.3": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    117
+   ]
+  },
+  "make": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    122
+   ]
+  },
+  "meson": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    1694
+   ]
+  },
+  "multipath-tools": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    110
+   ]
+  },
+  "neon": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    111
+   ]
+  },
+  "nrpe": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    141
+   ]
+  },
+  "openjpeg": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    133
+   ]
+  },
+  "pango": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    151
+   ]
+  },
+  "perl-apache-session": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    429
+   ]
+  },
+  "perl-capture-tiny": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    505
+   ]
+  },
+  "perl-class-inspector": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    426
+   ]
+  },
+  "perl-config-grammar": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    301
+   ]
+  },
+  "perl-crypt-des": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    294
+   ]
+  },
+  "perl-css-minifier-xs": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    477
+   ]
+  },
+  "perl-datetime-timezone": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    815
+   ]
+  },
+  "perl-devel-symdump": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    323
+   ]
+  },
+  "perl-error": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    313
+   ]
+  },
+  "perl-file-copy-recursive": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    344
+   ]
+  },
+  "perl-filesys-notify-simple": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    327
+   ]
+  },
+  "perl-html-mason": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    435
+   ]
+  },
+  "perl-http-message": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    329
+   ]
+  },
+  "perl-io-tty": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    308
+   ]
+  },
+  "perl-list-moreutils": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    326
+   ]
+  },
+  "perl-mail-authenticationresults": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    372
+   ]
+  },
+  "perl-mime-tools": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    353
+   ]
+  },
+  "perl-module-util": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    306
+   ]
+  },
+  "perl-net-http": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    352
+   ]
+  },
+  "perl-netaddr-ip": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    338
+   ]
+  },
+  "perl-path-class": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    345
+   ]
+  },
+  "perl-protocol-websocket": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    341
+   ]
+  },
+  "perl-socket6": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    298
+   ]
+  },
+  "perl-sub-uplevel": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    312
+   ]
+  },
+  "perl-test-failwarnings": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    357
+   ]
+  },
+  "perl-test-mockrandom": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    518
+   ]
+  },
+  "perl-test-script": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    645
+   ]
+  },
+  "perl-text-password-pronounceable": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    362
+   ]
+  },
+  "perl-universal-can": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    314
+   ]
+  },
+  "perl-xml-sax-base": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    315
+   ]
+  },
+  "pkcs11-helper": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    120
+   ]
+  },
+  "proxychains-ng": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    112
+   ]
+  },
+  "py3-certifi": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    543
+   ]
+  },
+  "py3-editables": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    421
+   ]
+  },
+  "py3-funcsigs": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    403
+   ]
+  },
+  "py3-lxml": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    430
+   ]
+  },
+  "py3-olefile": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    441
+   ]
+  },
+  "py3-pretend": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    370
+   ]
+  },
+  "py3-pytest-env": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    426
+   ]
+  },
+  "py3-setproctitle": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    430
+   ]
+  },
+  "py3-sphinxcontrib-htmlhelp": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    86
+   ]
+  },
+  "py3-typing-extensions": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    455
+   ]
+  },
+  "rarian": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "  [node host: Error: Malformed line (no filename). Ignoring entry]",
+    119
+   ]
+  },
+  "rpcbind": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    127
+   ]
+  },
+  "ruby-csv": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    78
+   ]
+  },
+  "ruby-prime": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    112
+   ]
+  },
+  "ruby-test-unit-ruby-core": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    86
+   ]
+  },
+  "scons": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    469
+   ]
+  },
+  "shorewall6": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    77
+   ]
+  },
+  "snmptt": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    776
+   ]
+  },
+  "spirv-headers": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    173
+   ]
+  },
+  "supervisor": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    454
+   ]
+  },
+  "tftp-hpa": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    116
+   ]
+  },
+  "tree": {
+   "kind": "exe",
+   "shadowed": "tree",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    116
+   ]
+  },
+  "usb-modeswitch": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    116
+   ]
+  },
+  "volk": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    103
+   ]
+  },
+  "xcb-util": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    117
+   ]
+  },
+  "xz": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    117
+   ]
+  },
+  "zsh": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    148
+   ]
+  },
+  "acf-apk-tools": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    128
+   ]
+  },
+  "acf-freeswitch-vmail": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    84
+   ]
+  },
+  "acf-openldap": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    80
+   ]
+  },
+  "acf-samba": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    79
+   ]
+  },
+  "acpid": {
+   "kind": "exe",
+   "shadowed": "acpid",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    118
+   ]
+  },
+  "aom": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    117
+   ]
+  },
+  "argon2": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    111
+   ]
+  },
+  "atop": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    122
+   ]
+  },
+  "bash-completion": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    83
+   ]
+  },
+  "beep": {
+   "kind": "exe",
+   "shadowed": "beep",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    105
+   ]
+  },
+  "bubblewrap": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    116
+   ]
+  },
+  "chrpath": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    115
+   ]
+  },
+  "cpio": {
+   "kind": "exe",
+   "shadowed": "cpio",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: cpio (GNU cpio) 2.15]",
+    1349
+   ]
+  },
+  "czmq": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "I: 26-12-20 17:50:21 Creating new CURVE certificate in --version Enter your full name:  [node host: Function not implemented (/tmp/tmp.PBvC8sxPAH/zeromq-4.3.5/src/ip.cpp]",
+    150
+   ]
+  },
+  "dejagnu": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    211
+   ]
+  },
+  "dnssec-root": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    85
+   ]
+  },
+  "dtc": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    120
+   ]
+  },
+  "eudev": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    132
+   ]
+  },
+  "file": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    139
+   ]
+  },
+  "font-bh-75dpi": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    134
+   ]
+  },
+  "font-isas-misc": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    171
+   ]
+  },
+  "font-sony-misc": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    85
+   ]
+  },
+  "fprobe": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    147
+   ]
+  },
+  "fribidi": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    138
+   ]
+  },
+  "gettext-tiny": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    126
+   ]
+  },
+  "graphite2": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    119
+   ]
+  },
+  "hicolor-icon-theme": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    106
+   ]
+  },
+  "icu": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    150
+   ]
+  },
+  "iperf3": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    152
+   ]
+  },
+  "iw": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    132
+   ]
+  },
+  "krb5": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    136
+   ]
+  },
+  "libbpf": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "fail",
+    "rc=0 __rc=0 hush: fork: Resource temporarily unavailable",
+    1360
+   ]
+  },
+  "libdwarf": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    170
+   ]
+  },
+  "libgpg-error": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    137
+   ]
+  },
+  "liblogging": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    139
+   ]
+  },
+  "libnetfilter_cttimeout": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    128
+   ]
+  },
+  "libpng": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    127
+   ]
+  },
+  "libsrtp": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    125
+   ]
+  },
+  "libverto": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    123
+   ]
+  },
+  "libxext": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    124
+   ]
+  },
+  "libxslt": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    225
+   ]
+  },
+  "lksctp-tools": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    123
+   ]
+  },
+  "lua-bit32": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    173
+   ]
+  },
+  "lua-filesystem": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    156
+   ]
+  },
+  "lua-lzlib": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    149
+   ]
+  },
+  "lua-resty-core": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "fail",
+    "lua: /usr/share/lua/common/resty/core/base.lua:4: module 'ffi' not found: no field package.preload['ffi'] no file '/usr/share/lua/5.4/ffi.lua' no file '/usr/share/lua/5.4/ffi/init.lua' no file '/usr/share/lua/common/ffi.lua' no file '/usr/share/lua/common/ffi/init.lua' no file '/usr/share/lua/5.4/ff",
+    149
+   ]
+  },
+  "lua-stringy": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    101
+   ]
+  },
+  "lua5.4": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    136
+   ]
+  },
+  "makedepend": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    107
+   ]
+  },
+  "mini_httpd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: usage: mini_httpd [-C configfile] [-D] [-S] [-E certfile] [-Y ciphe]",
+    1334
+   ]
+  },
+  "muon": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "error unknown option: -  [node host: [31merror [0munknown option: -]",
+    123
+   ]
+  },
+  "net-tools": {
+   "kind": "exe",
+   "shadowed": "hostname",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    110
+   ]
+  },
+  "nsd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    157
+   ]
+  },
+  "openldap": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    149
+   ]
+  },
+  "parallel": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    1100
+   ]
+  },
+  "perl-archive-zip": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    385
+   ]
+  },
+  "perl-carp": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    298
+   ]
+  },
+  "perl-class-load": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    347
+   ]
+  },
+  "perl-config-inifiles": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    354
+   ]
+  },
+  "perl-crypt-eksblowfish": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    298
+   ]
+  },
+  "perl-css-squish": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    636
+   ]
+  },
+  "perl-dbd-mysql": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    552
+   ]
+  },
+  "perl-device-serialport": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    388
+   ]
+  },
+  "perl-eval-closure": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    316
+   ]
+  },
+  "perl-file-listing": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    300
+   ]
+  },
+  "perl-font-afm": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    309
+   ]
+  },
+  "perl-html-parser": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    293
+   ]
+  },
+  "perl-http-negotiate": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    322
+   ]
+  },
+  "perl-ipc-run": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    360
+   ]
+  },
+  "perl-list-moreutils-xs": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    291
+   ]
+  },
+  "perl-mail-dkim": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    371
+   ]
+  },
+  "perl-mime-types": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    313
+   ]
+  },
+  "perl-module-versions-report": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    277
+   ]
+  },
+  "perl-net-ip": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    401
+   ]
+  },
+  "perl-package-anon": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    322
+   ]
+  },
+  "perl-path-tiny": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    309
+   ]
+  },
+  "perl-regexp-common": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    283
+   ]
+  },
+  "perl-specio": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    315
+   ]
+  },
+  "perl-super": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    309
+   ]
+  },
+  "perl-test-fatal": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    296
+   ]
+  },
+  "perl-test-mocktime": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    523
+   ]
+  },
+  "perl-test-sharedfork": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    709
+   ]
+  },
+  "perl-text-reform": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    329
+   ]
+  },
+  "perl-universal-isa": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    315
+   ]
+  },
+  "perl-xml-simple": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    338
+   ]
+  },
+  "pkgconf": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    118
+   ]
+  },
+  "psmisc": {
+   "kind": "exe",
+   "shadowed": "fuser",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    114
+   ]
+  },
+  "py3-chardet": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    928
+   ]
+  },
+  "py3-elasticsearch": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    829
+   ]
+  },
+  "py3-gpep517": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    397
+   ]
+  },
+  "py3-mako": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    370
+   ]
+  },
+  "py3-ordered-set": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    386
+   ]
+  },
+  "py3-psutil": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    480
+   ]
+  },
+  "py3-pytest-forked": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    972
+   ]
+  },
+  "py3-setuptools": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    750
+   ]
+  },
+  "py3-sphinxcontrib-jsmath": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    71
+   ]
+  },
+  "py3-tz": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    397
+   ]
+  },
+  "razor": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    108
+   ]
+  },
+  "rpcsvc-proto": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    115
+   ]
+  },
+  "ruby-drb": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    77
+   ]
+  },
+  "ruby-racc": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "fail",
+    "rc=127 env: can't execute 'ruby': No such file or directory",
+    176
+   ]
+  },
+  "run-parts": {
+   "kind": "exe",
+   "shadowed": "run-parts",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    105
+   ]
+  },
+  "screen": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    124
+   ]
+  },
+  "simdjson": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    111
+   ]
+  },
+  "snowball": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    108
+   ]
+  },
+  "sqlite": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    133
+   ]
+  },
+  "swig": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    162
+   ]
+  },
+  "tiff": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    132
+   ]
+  },
+  "tunnel": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    71
+   ]
+  },
+  "usbutils": {
+   "kind": "exe",
+   "shadowed": "lsusb",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    116
+   ]
+  },
+  "vulkan-headers": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    179
+   ]
+  },
+  "xkbcomp": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    1345
+   ]
+  },
+  "yajl": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    117
+   ]
+  },
+  "zstd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    113
+   ]
+  },
+  "acf-asterisk": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    190
+   ]
+  },
+  "acf-gross": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    117
+   ]
+  },
+  "acf-opennhrp": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    119
+   ]
+  },
+  "acf-skins": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    107
+   ]
+  },
+  "akms": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    187
+   ]
+  },
+  "apache-mod-auth-ntlm-winbind": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    106
+   ]
+  },
+  "argp-standalone": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    162
+   ]
+  },
+  "attr": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    177
+   ]
+  },
+  "batctl": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    164
+   ]
+  },
+  "binutils": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    172
+   ]
+  },
+  "bwm-ng": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    179
+   ]
+  },
+  "cjson": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    200
+   ]
+  },
+  "cppunit": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    213
+   ]
+  },
+  "dansguardian": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    639
+   ]
+  },
+  "dev86": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    203
+   ]
+  },
+  "dnstop": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    209
+   ]
+  },
+  "e2fsprogs": {
+   "kind": "exe",
+   "shadowed": "chattr",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    187
+   ]
+  },
+  "eventlog": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    183
+   ]
+  },
+  "flac": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    181
+   ]
+  },
+  "font-bitstream-100dpi": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    106
+   ]
+  },
+  "font-jis-misc": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    231
+   ]
+  },
+  "font-sun-misc": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    112
+   ]
+  },
+  "fprobe-ulog": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    208
+   ]
+  },
+  "fsarchiver": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    230
+   ]
+  },
+  "giflib": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    182
+   ]
+  },
+  "graphviz": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    174
+   ]
+  },
+  "hiredis": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    180
+   ]
+  },
+  "iftop": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    202
+   ]
+  },
+  "iproute2": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "Option \"-version\" is unknown, try \"bridge help\".  [node host: Option -version is unknown, try bridge help.]",
+    179
+   ]
+  },
+  "jansson": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    182
+   ]
+  },
+  "krb5-conf": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    121
+   ]
+  },
+  "libburn": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: cdrskin 1.5.8 : limited cdrecord compatibility wrapper for libburn]",
+    640
+   ]
+  },
+  "libeatmydata": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "fail",
+    "rc=1 __rc=1 libeatmydata init error for open: Symbol not found: open",
+    179
+   ]
+  },
+  "libice": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    177
+   ]
+  },
+  "liblognorm": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    188
+   ]
+  },
+  "libnetfilter_log": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    182
+   ]
+  },
+  "libpsl": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    203
+   ]
+  },
+  "libssh2": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    183
+   ]
+  },
+  "libvorbis": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    183
+   ]
+  },
+  "libxfixes": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    173
+   ]
+  },
+  "libxt": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    293
+   ]
+  },
+  "lm-sensors": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    177
+   ]
+  },
+  "lua-busted": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    259
+   ]
+  },
+  "lua-gversion": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    200
+   ]
+  },
+  "lua-maxminddb": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    215
+   ]
+  },
+  "lua-resty-lrucache": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "fail",
+    "lua: /usr/share/lua/common/resty/lrucache.lua:4: module 'ffi' not found: no field package.preload['ffi'] no file '/usr/share/lua/5.4/ffi.lua' no file '/usr/share/lua/5.4/ffi/init.lua' no file '/usr/share/lua/common/ffi.lua' no file '/usr/share/lua/common/ffi/init.lua' no file '/usr/share/lua/5.4/ffi",
+    207
+   ]
+  },
+  "lua-struct": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    176
+   ]
+  },
+  "lua5.5": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    175
+   ]
+  },
+  "man-pages-posix": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    99
+   ]
+  },
+  "minicom": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    165
+   ]
+  },
+  "musl-fts": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "fail",
+    "rc=1 hush: fork: Resource temporarily unavailable __rc=1 hush: fork: Resource temporarily unavailable",
+    146
+   ]
+  },
+  "nettle": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    601
+   ]
+  },
+  "ntfs-3g": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    170
+   ]
+  },
+  "openntpd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    169
+   ]
+  },
+  "patch": {
+   "kind": "exe",
+   "shadowed": "patch",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    172
+   ]
+  },
+  "perl-astro-suntime": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    731
+   ]
+  },
+  "perl-carp-clan": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    654
+   ]
+  },
+  "perl-class-method-modifiers": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    462
+   ]
+  },
+  "perl-control-x10": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    410
+   ]
+  },
+  "perl-crypt-openssl-bignum": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    434
+   ]
+  },
+  "perl-data-guid": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    859
+   ]
+  },
+  "perl-dbd-sqlite": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    762
+   ]
+  },
+  "perl-digest-hmac": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    400
+   ]
+  },
+  "perl-exception-class": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    466
+   ]
+  },
+  "perl-file-next": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    456
+   ]
+  },
+  "perl-future": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    467
+   ]
+  },
+  "perl-html-quoted": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    482
+   ]
+  },
+  "perl-importer": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    420
+   ]
+  },
+  "perl-ipc-run3": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    514
+   ]
+  },
+  "perl-list-someutils": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    451
+   ]
+  },
+  "perl-mail-domainkeys": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    420
+   ]
+  },
+  "perl-mixin-linewise": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "fail",
+    "not meant to be loaded at /usr/share/perl5/Mixin/Linewise.pm line 8. require Mixin/Linewise.pm called at -e line 1 Compilation failed in require at -e line 1.",
+    460
+   ]
+  },
+  "perl-moo": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    452
+   ]
+  },
+  "perl-net-libidn": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    437
+   ]
+  },
+  "perl-package-deprecationmanager": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    489
+   ]
+  },
+  "perl-pathtools": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    441
+   ]
+  },
+  "perl-regexp-ipv6": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    423
+   ]
+  },
+  "perl-stream-buffered": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    482
+   ]
+  },
+  "perl-switch": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    477
+   ]
+  },
+  "perl-test-file-sharedir": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    495
+   ]
+  },
+  "perl-test-needs": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    688
+   ]
+  },
+  "perl-test-simple": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    1685
+   ]
+  },
+  "perl-text-soundex": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    469
+   ]
+  },
+  "perl-unix-syslog": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    486
+   ]
+  },
+  "perl-xml-xpath": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    582
+   ]
+  },
+  "po4a": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    598
+   ]
+  },
+  "pssh": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    663
+   ]
+  },
+  "py3-charset-normalizer": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    785
+   ]
+  },
+  "py3-elementpath": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    1409
+   ]
+  },
+  "py3-hatch-vcs": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    582
+   ]
+  },
+  "py3-markdown": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    702
+   ]
+  },
+  "py3-packaging": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    546
+   ]
+  },
+  "py3-ptyprocess": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    574
+   ]
+  },
+  "py3-pytest-freezegun": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "fail",
+    "IMPORT-FAIL pytest_freezegun ModuleNotFoundError No module named 'distutils'",
+    1422
+   ]
+  },
+  "py3-setuptools-rust": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    1227
+   ]
+  },
+  "py3-sphinxcontrib-qthelp": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    98
+   ]
+  },
+  "py3-urllib3": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    802
+   ]
+  },
+  "rdfind": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    174
+   ]
+  },
+  "rrdcollect": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    181
+   ]
+  },
+  "ruby-getoptlong": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    103
+   ]
+  },
+  "ruby-rake": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    165
+   ]
+  },
+  "s6": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    154
+   ]
+  },
+  "scstadmin": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    853
+   ]
+  },
+  "simdutf": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    321
+   ]
+  },
+  "sntpc": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    301
+   ]
+  },
+  "sqlite-tools": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    181
+   ]
+  },
+  "swish-e": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    200
+   ]
+  },
+  "tig": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    183
+   ]
+  },
+  "tzdata": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    181
+   ]
+  },
+  "util-linux": {
+   "kind": "exe",
+   "shadowed": "dmesg",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    185
+   ]
+  },
+  "vulkan-loader": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    158
+   ]
+  },
+  "xkeyboard-config": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    176
+   ]
+  },
+  "yaml": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    217
+   ]
+  },
+  "acf-awall": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    194
+   ]
+  },
+  "acf-heimdal": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    115
+   ]
+  },
+  "acf-openntpd": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    112
+   ]
+  },
+  "acf-snort": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    113
+   ]
+  },
+  "alpine-baselayout": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    97
+   ]
+  },
+  "apache-mod-auth-radius": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    158
+   ]
+  },
+  "argtable2": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    149
+   ]
+  },
+  "audit": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    166
+   ]
+  },
+  "bats-assert": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    103
+   ]
+  },
+  "bison": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    155
+   ]
+  },
+  "byacc": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    155
+   ]
+  },
+  "ckbcomp": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "pass",
+    "",
+    637
+   ]
+  },
+  "cracklib": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    342
+   ]
+  },
+  "daq": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    268
+   ]
+  },
+  "devicemaster-linux": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    245
+   ]
+  },
+  "doas": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    167
+   ]
+  },
+  "ed": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    157
+   ]
+  },
+  "execline": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    152
+   ]
+  },
+  "flex": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    183
+   ]
+  },
+  "font-bitstream-75dpi": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    128
+   ]
+  },
+  "font-liberation": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    255
+   ]
+  },
+  "font-terminus": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    135
+   ]
+  },
+  "freeradius-client": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    203
+   ]
+  },
+  "fstrm": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    185
+   ]
+  },
+  "git": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    238
+   ]
+  },
+  "gross": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    194
+   ]
+  },
+  "hostapd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    235
+   ]
+  },
+  "ifupdown-ng": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    192
+   ]
+  },
+  "iproute2-qos": {
+   "kind": "mod",
+   "case": "files-bin",
+   "coi": [
+    "fail",
+    "rc=2 /usr/sbin/setup-qos: .: line 4: can't open '/usr/lib/libalpine.sh': No such file or directory",
+    167
+   ]
+  },
+  "jbig2dec": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    182
+   ]
+  },
+  "lame": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    199
+   ]
+  },
+  "libcap": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    599
+   ]
+  },
+  "libeconf": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    187
+   ]
+  },
+  "libid3tag": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    190
+   ]
+  },
+  "libmaxminddb": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    199
+   ]
+  },
+  "libnetfilter_queue": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    179
+   ]
+  },
+  "librelp": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    193
+   ]
+  },
+  "libtasn1": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    192
+   ]
+  },
+  "libwebp": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    191
+   ]
+  },
+  "libxft": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    177
+   ]
+  },
+  "libxtst": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    301
+   ]
+  },
+  "lmdb": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    195
+   ]
+  },
+  "lua-cjson": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    223
+   ]
+  },
+  "lua-hashids": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    226
+   ]
+  },
+  "lua-md5": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    211
+   ]
+  },
+  "lua-rex": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    117
+   ]
+  },
+  "lua-subprocess": {
+   "kind": "mod",
+   "case": "lua",
+   "coi": [
+    "pass",
+    "",
+    205
+   ]
+  },
+  "lutok": {
+   "kind": "lib",
+   "case": "lib",
+   "coi": [
+    "pass",
+    "",
+    175
+   ]
+  },
+  "mandoc": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    207
+   ]
+  },
+  "mkfontscale": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    204
+   ]
+  },
+  "musl-legacy-error": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    129
+   ]
+  },
+  "newt": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    626
+   ]
+  },
+  "numactl": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    192
+   ]
+  },
+  "openobex": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    586
+   ]
+  },
+  "patchelf": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    162
+   ]
+  },
+  "perl-async-mergepoint": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    636
+   ]
+  },
+  "perl-cgi": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    710
+   ]
+  },
+  "perl-class-mix": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "fail",
+    "Can't locate Params/Classify.pm in @INC (you may need to install the Params::Classify module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32-linu",
+    493
+   ]
+  },
+  "perl-convert-asn1": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    530
+   ]
+  },
+  "perl-crypt-openssl-guess": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    658
+   ]
+  },
+  "perl-data-hexdump": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    776
+   ]
+  },
+  "perl-dbi": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    785
+   ]
+  },
+  "perl-digest-md5": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    418
+   ]
+  },
+  "perl-exporter-tiny": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    425
+   ]
+  },
+  "perl-file-remove": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    494
+   ]
+  },
+  "perl-gd": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    608
+   ]
+  },
+  "perl-html-rewriteattributes": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    441
+   ]
+  },
+  "perl-inc-latest": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    462
+   ]
+  },
+  "perl-ipc-sharelite": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    419
+   ]
+  },
+  "perl-list-someutils-xs": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "fail",
+    "Can't locate List/SomeUtils/PP.pm in @INC (you may need to install the List::SomeUtils::PP module) (@INC entries checked: /usr/share/perl5/vendor_perl /usr/share/perl5 /usr/lib/perl5/vendor_perl /usr/lib/perl5/site_perl/5.44.0/wasm32-linux /usr/lib/perl5/site_perl/5.44.0 /usr/lib/perl5/5.44.0/wasm32",
+    426
+   ]
+  },
+  "perl-mail-imapclient": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    518
+   ]
+  },
+  "perl-module-build": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    548
+   ]
+  },
+  "perl-mozilla-ca": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    453
+   ]
+  },
+  "perl-net-openssh": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    461
+   ]
+  },
+  "perl-package-stash": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    440
+   ]
+  },
+  "perl-perlio-utf8_strict": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    410
+   ]
+  },
+  "perl-role-basic": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    460
+   ]
+  },
+  "perl-string-shellquote": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    401
+   ]
+  },
+  "perl-symbol-global-name": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    398
+   ]
+  },
+  "perl-test-fork": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    516
+   ]
+  },
+  "perl-test-notabs": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    1157
+   ]
+  },
+  "perl-test-taint": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    719
+   ]
+  },
+  "perl-text-vfile-asdata": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    461
+   ]
+  },
+  "perl-uri": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    414
+   ]
+  },
+  "perl-xs-parse-keyword": {
+   "kind": "mod",
+   "case": "perl",
+   "coi": [
+    "pass",
+    "",
+    398
+   ]
+  },
+  "poppler": {
+   "kind": "pkg",
+   "case": "pkg",
+   "coi": [
+    "fail",
+    "no poppler in the package",
+    0
+   ]
+  },
+  "pstree": {
+   "kind": "exe",
+   "shadowed": "pstree",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    179
+   ]
+  },
+  "py3-click": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    984
+   ]
+  },
+  "py3-elftools": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    557
+   ]
+  },
+  "py3-hatchling": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    528
+   ]
+  },
+  "py3-markdown-it-py": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    775
+   ]
+  },
+  "py3-parsing": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    868
+   ]
+  },
+  "py3-py": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    523
+   ]
+  },
+  "py3-pytest-mock": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    1469
+   ]
+  },
+  "py3-setuptools_scm": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    1156
+   ]
+  },
+  "py3-sphinxcontrib-serializinghtml": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    98
+   ]
+  },
+  "py3-virtualenv": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "fail",
+    "IMPORT-FAIL virtualenv ModuleNotFoundError No module named 'packaging'",
+    917
+   ]
+  },
+  "rdiff-backup": {
+   "kind": "mod",
+   "case": "py",
+   "coi": [
+    "pass",
+    "",
+    504
+   ]
+  },
+  "rrdtool": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    241
+   ]
+  },
+  "ruby-matrix": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    104
+   ]
+  },
+  "ruby-rake-compiler": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    129
+   ]
+  },
+  "s6-dns": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    240
+   ]
+  },
+  "secureboot-hook": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    102
+   ]
+  },
+  "sipcalc": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    159
+   ]
+  },
+  "socat": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "2026/12/20 17:52:19 socat[101] E unknown option \"--version\"; use option \"-h\" for help  [node host: 2026/11/26 23:54:15 socat[100] E unknown option --version; use option -h]",
+    217
+   ]
+  },
+  "squashfs-tools": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    163
+   ]
+  },
+  "sysfsutils": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    154
+   ]
+  },
+  "tinc": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    187
+   ]
+  },
+  "ucarp": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    161
+   ]
+  },
+  "util-macros": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    102
+   ]
+  },
+  "wasi-sdk": {
+   "kind": "mod",
+   "case": "files-data",
+   "coi": [
+    "pass",
+    "",
+    98
+   ]
+  },
+  "xl2tpd": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "pass",
+    "",
+    174
+   ]
+  },
+  "yash": {
+   "kind": "exe",
+   "case": "exe",
+   "coi": [
+    "differs",
+    "hush: fork: Resource temporarily unavailable  [node host: Yet another shell, version 2.61]",
+    601
+   ]
+  }
+ }
+}
