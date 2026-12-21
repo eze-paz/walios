@@ -16,7 +16,7 @@ let U = null; const user = () => { if (U) return U; const x = new XMLHttpRequest
   if (x.status !== 200) throw new Error('worker-user.bundle.js: HTTP ' + x.status); (0, eval)(x.responseText + '\\n//# sourceURL=worker-user.bundle.js'); return (U = globalThis.__penguinUser); };
 ${names.map((n) => `export const ${n} = (...a) => user().${n}(...a);`).join('\n')}\n`;
   const plugin = { name: 'light', setup(b) { b.onResolve({ filter: /\/wali-adapter\.js$/ }, () => ({ path: 'wali-adapter-stub', namespace: 'light' })); b.onLoad({ filter: /.*/, namespace: 'light' }, () => ({ contents: stub, loader: 'js' })); } };
-  const r = await (await import('./tools/node_modules/esbuild/lib/main.js')).build({ entryPoints: ['host/dist/worker.js'], bundle: true, format: 'esm', outfile: 'host/dist/worker.bundle.js', logLevel: 'error', plugins: [plugin], minify: MIN });
+  const r = await (await import('./tools/node_modules/esbuild/lib/main.js')).build({ entryPoints: ['host/dist/worker.js'], bundle: true, format: 'esm', outfile: 'host/dist/worker.bundle.js', logLevel: 'error', plugins: [plugin], minifyWhitespace: MIN, minifySyntax: MIN });   // names kept: hibernation's stack check (hib.js safe) looks for start_fast
   if (r.errors.length) throw new Error('light bundle: ' + r.errors[0].text);
   // the blob the workers load has no base address: tell it where the user part is
   let p = fs.readFileSync('host/dist/platform.js', 'utf8'); const a = 'await (await fetch(new URL("./worker.bundle.js", import.meta.url))).blob()';
