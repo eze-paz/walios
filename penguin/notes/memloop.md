@@ -73,3 +73,30 @@ runs the checks below into `memloop-logs/` (not in git), `memloop-sum.mjs <label
   idle 774 MB, desktop 2,264 MB).
   Full check (this branch, zero pages included): `full.sh` fork 18, mods 15, stop 13, start 16 ok in all three; t-idlemem 11, t-pyrw 13,
   t-tmpmem 13 ok in all three.
+- **pg-mem-fingerprint: big programs found again by a fingerprint, not by their kept bytes** (fast.js `Images`): a program of 4 MB or more
+  is no longer kept in the images memory; a 64-bit hash of all its bytes and its size find its compiled module again (about 0.5 ms per MB
+  when it runs again; busybox, 1.9 MB, still goes the old way). The images memory on the desktop: 11 MB instead of 116 (8 MB of programs
+  kept instead of 114). Whole browser, against pg-mem-lazyfiles (3 rounds each), Chromium / Firefox / WebKit: desktop 1,936 to 2,015 MB
+  (1,988 to 2,008) / 3,389 to 3,703 (3,341 to 3,675) / 2,713 to 2,810 (2,830 to 3,125); idle tab 702 to 746 (718 to 741 with zero pages) /
+  1,075 to 1,076 (1,070 to 1,084) / 993 to 1,076 (1,010 to 1,088); after the 300 MB Python 1,042 to 1,044 (1,055 to 1,061) / 1,392 to
+  1,419 (1,370 to 1,414) / 1,310 to 1,375 (1,312 to 1,393). Lower beyond the spread only in WebKit (desktop, about 100 MB): not
+  recommended, kept on its branch for reference. Speed within the spread: bench.py 259.5 to 262.2 / 310.2 to 314.3 / 271.6 to 272.2 ms;
+  first command 485.7 to 493.9 / 768.5 to 770.9 / 718.3 to 789.1; git first run 1,423 to 1,424 / 2,041 to 2,148 / 1,992 to 2,295; 200
+  commands 123.4 to 126.1 / 139.4 to 176.4 / 120.3 to 123; unpack 3,716 to 3,735 / 7,426 to 7,778 / 9,317 to 10,322; clone --depth 1
+  2,329 to 2,409 / 3,426 to 3,597 / 2,960 to 3,088; full clone 8,988 to 9,045 / 8,747 to 8,837 / 10,015 to 10,077; Python's first run
+  1,099 to 1,121 / 1,362 to 1,369 / 1,003 to 1,012; first frame 3,605 to 3,904 / 4,631 to 4,939 / 11,244 to 12,323; key to framebuffer
+  4.3 to 4.4 / 5.8 to 6.8 / 4.2 to 4.6; key to canvas 15.6 to 15.9 / 15.5 to 16.2 / 17.4 to 18.1. Full check: as for pg-mem-lazyfiles,
+  all ok in all three.
+- **The unused xfwm4 themes (Kokodi, Daloa, Moheli, Default-hdpi, Default-xhdpi) and the misc bitmap fonts on the packages device too**:
+  rejected. Chromium desktop 2,027 and 2,088 MB (no gain), Firefox first frame 5,573 and 5,618 ms (slower).
+- **Page cache of program files**: on the desktop 111 MB of the kernel's 258 MB of Cached can be dropped (the files read from the packages
+  device); the rest is the image's files. No simple way to drop it early: virtio-fs passes no FUSE invalidate notices, direct I/O fails for
+  reads into a program's memory, and a kernel memory cap small enough to make Linux reclaim it would also cap the user's files.
+- **A second, throwaway shared memory for big programs**: not built. The case it is for (Python's 300 MB) grows after the program started; a
+  running program cannot move to another memory, and nothing knows at exec time which program will grow. Also notes/speed.md's list
+  (Firefox passes no shared memory through a MessagePort, WebKit does not give a dropped memory back).
+- **Several tasks per worker (JSPI)** and **16 KB kernel pages instead of 64 KB**: both need a kernel built on Actions (a task sleeps in the
+  kernel's own `memory.atomic.wait32`, not in a JavaScript import; tombl's arch selects only `HAVE_PAGE_SIZE_64KB`). Not started: the run
+  needs the owner's go-ahead (it would use the stored GitHub token and make a prerelease). The page-size patch is written (5 files of
+  arch/wasm: Kconfig, the linear memory's growth counted in 64 KB pages, the boot memory, 64 KB wasm pages and AT_PAGESZ in binfmt_wasm,
+  128 KB kernel stacks), not built.

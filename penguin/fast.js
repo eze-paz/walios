@@ -66,14 +66,23 @@ export class Crew {
 }
 
 // Programs already compiled. The bytes are compared as Linux hands them over, so a changed file is never mistaken for an old one.
-// index: [0] lock, [1] count, [2] bytes used, [16..] scratch slots in use, then per program: offset, size, smallest and largest memory, 1 + stack top (0: not known yet)
+// A program of BIG bytes or more is not kept: its fingerprint is (hash64, two 32-bit lanes over all its bytes, and its size). Keeping
+// the bytes of the desktop's programs cost 114 MB for good; a fingerprint costs about 0.5 ms per MB when it runs again (a compare about 0.2).
+// index: [0] lock, [1] count, [2] bytes used, [16..] scratch slots in use, then per program: offset (-1: fingerprint only), size, smallest and
+// largest memory, 1 + stack top (0: not known yet), the fingerprint's two words
+export const BIG = 4 << 20;
+export function hash64(u8) { const w = new Int32Array(u8.buffer, u8.byteOffset, u8.length >> 2); let a = 0x9e3779b9 ^ u8.length, c = 0x85ebca6b, d = 0xc2b2ae35, e = 0x27d4eb2f;
+  const m = w.length & ~3; let i = 0; for (; i < m; i += 4) { a = Math.imul(a ^ w[i], 0x9e3779b1); c = Math.imul(c ^ w[i + 1], 0x85ebca77); d = Math.imul(d ^ w[i + 2], 0xc2b2ae3d); e = Math.imul(e ^ w[i + 3], 0x27d4eb2f);
+    a = (a << 13) | (a >>> 19); c = (c << 15) | (c >>> 17); d = (d << 11) | (d >>> 21); e = (e << 17) | (e >>> 15); }
+  for (; i < w.length; i++) a = Math.imul(a ^ w[i], 0x9e3779b1); for (let k = w.length << 2; k < u8.length; k++) c = Math.imul(c ^ u8[k], 0x85ebca77);
+  return [a ^ Math.imul(d, 3) ^ Math.imul(e, 7), c ^ Math.imul(e, 5) ^ Math.imul(d, 11)]; }
 export class Images {
   constructor(shared, post) { this.m = shared.images; this.x = new Int32Array(shared.index); this.post = post; this.mods = new Map(); this.ids = new WeakMap(); this.same = new WebAssembly.Instance(new WebAssembly.Module(SAME), { e: { m: shared.images } }).exports.c; }
   add(i, module) { if (!this.mods.has(i)) { this.mods.set(i, module); this.ids.set(module, i); } }
   e(i, k) { return this.x[16 + SLOTS + i * 8 + k]; }
   u8() { const end = IMAGES + Atomics.load(this.x, 2); if (this.m.buffer.byteLength < end) this.m.grow(0); return new Uint8Array(this.m.buffer); }
-  begin(size) { this.size = size; this.buf = null; this.at = 0; this.cand = this.next(0); if (this.cand < 0) this.buf = new Uint8Array(size); }
-  next(i) { for (const n = Atomics.load(this.x, 1); i < n; i++) if (this.e(i, 1) === this.size && this.mods.has(i)) return i; return -1; }
+  begin(size) { this.size = size; this.buf = null; this.at = 0; this.fp = null; this.cand = size >= BIG ? -1 : this.next(0); if (this.cand < 0) this.buf = new Uint8Array(size); }
+  next(i) { for (const n = Atomics.load(this.x, 1); i < n; i++) if (this.e(i, 1) === this.size && this.e(i, 0) >= 0 && this.mods.has(i)) return i; return -1; }
   write(kernel, from, to, n) {
     if (this.buf) { if (to > this.size - n) return -22; this.buf.set(new Uint8Array(kernel, from, n), to); return 0; }
     if (to !== this.at || to + n > this.size || n > CHUNK) { this.miss(-1); return this.write(kernel, from, to, n); }
@@ -82,12 +91,20 @@ export class Images {
     while (this.cand >= 0 && !this.same(s * CHUNK, this.e(this.cand, 0) + to, n)) { const old = this.e(this.cand, 0); let c = this.next(this.cand + 1); while (c >= 0 && !this.same(old, this.e(c, 0), to)) c = this.next(c + 1); if (c < 0) this.miss(old); else this.cand = c; }
     Atomics.store(this.x, 16 + s, 0); if (this.buf) return this.write(kernel, from, to, n); this.at = to + n; return 0; }
   miss(old) { if (old < 0) old = this.e(this.cand, 0); this.buf = new Uint8Array(this.size); this.buf.set(new Uint8Array(this.u8().buffer, old, this.at)); this.cand = -1; }
-  hit() { if (this.buf || this.cand < 0 || this.at !== this.size) return null; const i = this.cand; return { module: this.mods.get(i), min: this.e(i, 2), max: this.e(i, 3) }; }
+  hit() { if (this.size >= BIG && this.buf) { const f = (this.fp = hash64(this.buf)), n = Atomics.load(this.x, 1); this.fpOf = this.buf;
+      for (let i = 0; i < n; i++) if (this.e(i, 0) === -1 && this.e(i, 1) === this.size && this.e(i, 5) === f[0] && this.e(i, 6) === f[1] && this.mods.has(i)) { this.buf = null; return { module: this.mods.get(i), min: this.e(i, 2), max: this.e(i, 3) }; }
+      return null; }
+    if (this.buf || this.cand < 0 || this.at !== this.size) return null; const i = this.cand; return { module: this.mods.get(i), min: this.e(i, 2), max: this.e(i, 3) }; }
   top(i, v) { const o = 16 + SLOTS + i * 8 + 4; if (v !== undefined) Atomics.store(this.x, o, v + 1); return Atomics.load(this.x, o) - 1; }
   take() { const b = this.buf; this.buf = null; return b; }
   store(bytes, module, min, max) { const x = this.x; while (Atomics.compareExchange(x, 0, 0, 1) !== 0) Atomics.wait(x, 0, 1, 5);
-    try { const i = x[1], at = IMAGES + x[2], size = (bytes.length + 15) & ~15; if (i >= MAXIMG || at + size > IMAGES_MAX) return;
-      const u0 = this.u8(); for (let k = 0; k < i; k++) if (this.e(k, 1) === bytes.length) { let same = true; for (let q = 0; q < bytes.length && same; q++) same = u0[this.e(k, 0) + q] === bytes[q]; if (same) { this.add(k, module); return; } }   // two workers compiled it at the same moment
+    try { const i = x[1]; if (i >= MAXIMG) return;
+      if (bytes.length >= BIG) { const f = bytes === this.fpOf && this.fp ? this.fp : hash64(bytes); this.fp = this.fpOf = null;
+        for (let k = 0; k < i; k++) if (this.e(k, 0) === -1 && this.e(k, 1) === bytes.length && this.e(k, 5) === f[0] && this.e(k, 6) === f[1]) { this.add(k, module); return; }   // two workers compiled it at the same moment
+        const o = 16 + SLOTS + i * 8; x[o] = -1; x[o + 1] = bytes.length; x[o + 2] = min; x[o + 3] = max; x[o + 5] = f[0]; x[o + 6] = f[1]; Atomics.store(x, 1, i + 1);
+        this.add(i, module); this.post({ type: 'fast_module', i, module }); return; }
+      const at = IMAGES + x[2], size = (bytes.length + 15) & ~15; if (at + size > IMAGES_MAX) return;
+      const u0 = this.u8(); for (let k = 0; k < i; k++) if (this.e(k, 1) === bytes.length && this.e(k, 0) >= 0) { let same = true; for (let q = 0; q < bytes.length && same; q++) same = u0[this.e(k, 0) + q] === bytes[q]; if (same) { this.add(k, module); return; } }   // two workers compiled it at the same moment
       const need = Math.ceil((at + size) / PAGE) - this.m.buffer.byteLength / PAGE; if (need > 0) this.m.grow(need);
       new Uint8Array(this.m.buffer).set(bytes, at); const o = 16 + SLOTS + i * 8; x[o] = at; x[o + 1] = bytes.length; x[o + 2] = min; x[o + 3] = max; Atomics.store(x, 2, x[2] + size); Atomics.store(x, 1, i + 1);
       this.add(i, module); this.post({ type: 'fast_module', i, module }); } catch { /* not kept: compiled again next time */ } finally { Atomics.store(x, 0, 0); Atomics.notify(x, 0, 1); } }
