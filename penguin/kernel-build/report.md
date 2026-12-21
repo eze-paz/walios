@@ -1,8 +1,8 @@
 # Penguin kernel build
 
 - tombl/distro d099b98a8d430f72c4d9a1735dbfc196b66ceafd, tombl/linux "4e884b98f8c63a62a7760ee5a9a4eef2f975d39e", system x86_64-linux
-- stock kernel rebuilt here and identical to the cached build (222 s)
-- penguin kernel built in 205 s
+- stock kernel rebuilt here and identical to the cached build (159 s)
+- penguin kernel built in 140 s
   - patch fewer-kthreads.patch
   - patch fork-with-threads.patch
   - patch fuse-bounce.patch
@@ -15,7 +15,6 @@
   - CONFIG_SYSVIPC=y
   - CONFIG_FHANDLE=y
   - CONFIG_HOTPLUG_CPU=y
-  - CONFIG_CMDLINE="maxcpus=1"
 <details><summary>penguin .config (set options)</summary>
 
 ```
@@ -99,7 +98,7 @@ CONFIG_ADVISE_SYSCALLS=y
 CONFIG_KCMP=y
 CONFIG_CACHESTAT_SYSCALL=y
 CONFIG_WASM=y
-CONFIG_CMDLINE="maxcpus=1"
+CONFIG_CMDLINE=""
 CONFIG_EARLY_PRINTK=y
 CONFIG_SMP=y
 CONFIG_HOTPLUG_CPU=y
@@ -428,10 +427,10 @@ CONFIG_IO_URING_BPF=y
 | | vmlinux.wasm | gzip -9 | brotli -q 11 | package .tar.gz |
 |---|---:|---:|---:|---:|
 | stock | 6279105 | 2130349 | 1697319 | 2187118 |
-| penguin | 6382701 | 2169670 | 1726590 | 2226463 |
+| penguin | 6382767 | 2169750 | 1726969 | 2226263 |
 - stock: Linux version 7.1.5 (nixbld@localhost) (clang version 22.1.8, LLD 22.1.8) #4e884b98 SMP 2026-10-27, sha256 d3200c363bd89eb5fddda0ea1f104dc26257aef356497d84b527398a4351cd6d
-- penguin: Linux version 7.1.5-penguin (nixbld@localhost) (clang version 22.1.8, LLD 22.1.8) #4e884b98 SMP 2026-10-27, sha256 25774765c04da5a369fc71c57e04b1c2e1e6b29d9c519a1cccffe31429dec480
-    3e93ebb339c65ab2fb36c82ca51f1f02e9db63a55a692ad757eec8d66bc7d98e  penguin-kernel-penguin.tar.gz
+- penguin: Linux version 7.1.5-penguin (nixbld@localhost) (clang version 22.1.8, LLD 22.1.8) #4e884b98 SMP 2026-10-27, sha256 91d119cd2699ec00c1958d3ba4f45413c95e2729768e82fae9d78716023276c9
+    fba0141abab555a44e9a8b3fd916a1e7a0d2bf75721a5cfcdb6bb8c63bf3ef22  penguin-kernel-penguin.tar.gz
     e9b981266e5cbeef55016be3ecc085b59c4809b7b01b995d5f4d2f2341f00beb  penguin-kernel-stock.tar.gz
 
 ## Penguin on these kernels (Node v24.22.3, GitHub runner, 4 CPUs, BLOCKS=4095)
@@ -442,7 +441,7 @@ CONFIG_IO_URING_BPF=y
 
 ```
 kernel 7.1.5 (not Penguin's build)
-sh: can't kill pid 50: No such process
+sh: can't kill pid 49: No such process
 FAIL inotifywait: got [Couldn't initialize inotify: Function not implemented ] want [CREATE a MOVED_TO b DELETE b ]
 FAIL inotifywait -t: got [Couldn't initialize inotify: Function not implemented] want [MODIFY /tmp/w/../ev]
 ipc: cat: can't open '/proc/sysvipc/sem': No such file or directory
@@ -450,8 +449,8 @@ FAIL semaphores: got [semget: Function not implemented] want [2,0 busy]
 FAIL messages: got [msgget: Function not implemented] want [from child 0]
 FAIL ipcs: got [0] want [1]
 __DONE__
-[pool] outs=0 ins=0 outPages=0 moves=3 peak=1367 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=89 slid=2 given=0 touched=1367
-[5606 ms, script finished]
+[pool] outs=0 ins=0 outPages=0 moves=3 peak=1385 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=96 slid=0 given=0 touched=1385
+[4699 ms, script finished]
 ```
 </details>
 - t-fork.sh: 18 ok, 0 failed
@@ -470,14 +469,14 @@ ok   semaphores
 ok   messages
 ok   ipcs
 __DONE__
-[pool] outs=0 ins=0 outPages=0 moves=5 peak=1264 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=6 ticks=105 slid=0 given=0 touched=1264
-[7263 ms, script finished]
+[pool] outs=0 ins=0 outPages=0 moves=3 peak=1479 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=7 ticks=98 slid=3 given=0 touched=1479
+[6258 ms, script finished]
 ```
 </details>
 - t-fork.sh: 18 ok, 0 failed
 - t-start.sh: 16 ok, 0 failed
 
-Boot, best of 7 alternating rounds: stock 1374 ms (uptime at init 0.57 s), penguin 1160 ms (uptime 0.56 s)
-- packages: release penguin-kernel-23, not on Dropbox yet
+Boot, best of 7 alternating rounds: stock 1225 ms (uptime at init 0.58 s), penguin 754 ms (uptime 0.30 s)
+- packages: release penguin-kernel-24, not on Dropbox yet
 
-Run 50700308715 on 962b4580: success
+Run 50702150770 on f3d265fe: success
