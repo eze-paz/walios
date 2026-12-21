@@ -64,6 +64,8 @@ prepare() {
 	_edit Source/JavaScriptCore/API/glib/JSCOptions.cpp 's/#if CPU\(ADDRESS64\)/#if CPU(ADDRESS64) || defined(__wasm32__)/g' 'CPU\(ADDRESS64\) \|\| defined\(__wasm32__\)'
 	# webkit://gpu names a function that exists only with libdrm (an upstream slip in the no-libdrm build)
 	_edit Source/WebKit/UIProcess/API/glib/WebKitProtocolHandler.cpp 's/(\} else \{\n)#if PLATFORM\(GTK\)(\n\s+addTableRow\(hardwareAccelerationObject, "Buffer format"_s, renderBufferDescription\(request\)\);)/$1#if PLATFORM(GTK) && USE(LIBDRM)$2/' 'PLATFORM\(GTK\) && USE\(LIBDRM\)'
+	# DMABufBuffer::createEGLImage exists only with GBM; the UI process names it without (upstream slip): no image there
+	_edit Source/WebKit/UIProcess/gtk/AcceleratedBackingStore.cpp 's/(\n\s+)auto\* image = DMABufBuffer::createEGLImage\(\*glDisplay, dmaBufAttributes\);/\n#if USE(GBM)$1auto* image = DMABufBuffer::createEGLImage(*glDisplay, dmaBufAttributes);\n#else$1void* image = nullptr;\n#endif/' 'void\* image = nullptr'
 	# walios's <unistd.h> has fork() as a macro (fork is done with setjmp in the calling function), which
 	# takes Skia's SkStream::fork() for the system call: that method gets another name
 	local n=0 f2; for f2 in $(grep -rlE '\bfork\(\)' Source/ThirdParty/skia Source/WebCore/platform/graphics/skia 2>/dev/null); do
