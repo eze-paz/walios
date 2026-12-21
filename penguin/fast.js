@@ -5,7 +5,7 @@
 const PAGE = 65536, IDLE = 0, NEXT = 1, HELD = 2, HOLD = 3, STARTS = 4, KSTARTS = 5, MAXID = 60000, ST = 16, GONE = 0, READY = 1, BUSY = 2, FULL = 3;   // FULL: idle, with an empty memory and a program instance ready
 export const KEEP = 12, SPARE_PAGES = 512;          // idle workers kept; a program that grew past 32 MB takes its worker with it
 // Rest: after REST_MS without a program start (kernel threads that come and go do not count), idle workers beyond REST_KEEP end (each costs a few MB: a JavaScript VM and a kernel instance,
-// and a FULL one a spare block). The next start makes new ones as needed. globalThis.PENGUIN_REST_MS (default 20000, 0: never) and PENGUIN_REST_KEEP
+// and a FULL one a spare block). The next start makes new ones as needed. globalThis.PENGUIN_REST_MS (default 5000, 0: never; it was 20000 with a 5 s tick, so the XFCE desktop still held 13 idle workers, about 170 MB, 20 s after it was drawn) and PENGUIN_REST_KEEP
 // (default 2), read when the machine boots, change it.
 // SLOTS: scratch places for comparing a program being started with those kept, 256 KB each; every one used becomes dirty for good (64 cost 16 MB)
 const SLOTS = 8, CHUNK = 262144, IMAGES = SLOTS * CHUNK, IMAGES_MAX = 2048 * PAGE, MAXIMG = 256;
@@ -33,7 +33,7 @@ export function createFleet(spawn, base, want) {
   t[HOLD] = base.pool ? Math.min(KEEP, new Int32Array(base.pool.ctl)[7] >> 10) : globalThis.SPARE_MEMORIES ?? (/AppleWebKit/.test(globalThis.navigator?.userAgent || '') && !/Chrom/.test(navigator.userAgent) ? 2 : KEEP);
   const add = (id, idle) => { Atomics.store(t, ST + id, BUSY); const w = spawn((m) => on(id, m)); if (!w) return { post() {} }; all.set(id, w); w.post({ type: 'setup', id, idle, shared, modules, ...base }); return w; };   // an idle one says READY itself
   const refill = () => { if (later || closed || resting) return; later = true; setTimeout(() => { later = false; if (closed) return; for (let n = want - Atomics.load(t, IDLE) - pending; n > 0; n--) { pending++; add(Atomics.add(t, NEXT, 1), true); } }, 0); };
-  const REST_MS = globalThis.PENGUIN_REST_MS ?? 20000, REST_KEEP = globalThis.PENGUIN_REST_KEEP ?? 2;
+  const REST_MS = globalThis.PENGUIN_REST_MS ?? 5000, REST_KEEP = globalThis.PENGUIN_REST_KEEP ?? 2;
   let pending = 0, resting = false, seen = -1, quiet = Date.now();
   // the machine rests: idle workers beyond REST_KEEP end, READY ones before FULL ones (those have a program memory ready)
   const rest = () => { let idle = Atomics.load(t, IDLE);
@@ -41,7 +41,7 @@ export function createFleet(spawn, base, want) {
   globalThis.__penguinStarts = () => [Atomics.load(t, STARTS), Atomics.load(t, KSTARTS)];   // programs and kernel threads started, for memory reports
   const wake = () => { if (resting) { resting = false; refill(); } };
   const tick = REST_MS > 0 && setInterval(() => { if (closed) { clearInterval(tick); return; } const s = Atomics.load(t, STARTS);
-    if (s !== seen) { seen = s; quiet = Date.now(); wake(); } else if (Date.now() - quiet >= REST_MS) { resting = true; rest(); } }, Math.max(250, Math.min(5000, REST_MS >> 2))); tick?.unref?.();
+    if (s !== seen) { seen = s; quiet = Date.now(); wake(); } else if (Date.now() - quiet >= REST_MS) { resting = true; rest(); } }, Math.max(250, Math.min(1000, REST_MS >> 2))); tick?.unref?.();
   function on(id, m) { switch (m.type) {
     case 'fast_link': { let w = all.get(m.to); if (m.add) { w = add(m.to, false); refill(); } w?.post({ type: 'link', port: m.port }, [m.port]); return true; }
     case 'fast_ready': pending--; return true;
