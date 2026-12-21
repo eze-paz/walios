@@ -104,6 +104,13 @@ build() {
 	grep -q "typedef unsigned long gsize;" "$gc" || { echo "webkit: glibconfig.h did not change" >&2; return 1; }
 	echo "webkit: $(grep -cE "typedef (un)?signed long g(s?size|u?intptr);" "$gc") glib size types are long for this build" >&2
 
+	# at-spi2's .pc carries -DG_LOG_DOMAIN=atspi in its Cflags, which every WebKit file that logs through
+	# GLib then takes as its own domain ("use of undeclared identifier atspi"): dropped from the
+	# overlay's .pc files for this build, as the gtk+3.0 recipe does
+	local pcf; for pcf in $(grep -l G_LOG_DOMAIN "$OVERLAY"/usr/lib/pkgconfig/*.pc "$OVERLAY"/usr/share/pkgconfig/*.pc 2>/dev/null); do
+		sed -i 's/ *-DG_LOG_DOMAIN=[^ ]*//g' "$pcf" && echo "webkit: G_LOG_DOMAIN dropped from $pcf" >&2
+	done
+
 	cmake -B build -G Ninja \
 		-DPORT=GTK \
 		-DCMAKE_BUILD_TYPE=Release \
