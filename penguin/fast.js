@@ -99,6 +99,21 @@ export class Images {
 export const LOW = 64;
 // Empties a program's memory. `top`: where its stack starts when the stack lies at the bottom of memory (else 0). Below the part
 // that was used the stack was never written, so cleaning stops at the first megabyte that is still empty.
-export function wipe(u, top) { u.fill(0, top); u.fill(0, 0, Math.min(LOW, top)); const M = 1 << 20;
-  for (let hi = top; hi > 0; hi -= M) { const lo = Math.max(0, hi - M); if (hi !== top && empty(u, lo, hi)) break; u.fill(0, lo, hi); } }
-export function empty(u, lo, hi) { const w = new Int32Array(u.buffer, u.byteOffset + lo, (hi - lo) >> 2); for (let i = 0; i < w.length; i += 1) if (w[i] !== 0) return false; return true; }
+export function wipe(u, top) { clear(u, top, u.length); u.fill(0, 0, Math.min(LOW, top)); const M = 1 << 20;
+  for (let hi = top; hi > 0; hi -= M) { const lo = Math.max(0, hi - M); if (hi !== top && empty(u, lo, hi)) break; clear(u, lo, hi); } }
+export function empty(u, lo, hi) { const w = new Int32Array(u.buffer, u.byteOffset + lo, (hi - lo) >> 2), n = w.length & ~7; let i = 0;
+  for (; i < n; i += 8) if ((w[i] | w[i + 1] | w[i + 2] | w[i + 3] | w[i + 4] | w[i + 5] | w[i + 6] | w[i + 7]) !== 0) return false;
+  for (; i < w.length; i++) if (w[i] !== 0) return false; return true; }
+// A 64 KB page that reads as zero costs no real memory until it is written, and nothing gives a written page back: these two never
+// write a page that would stay zero (reading one is also cheaper than writing it). Pages are counted from the start of u's buffer.
+// clear: zeroes [lo, hi) of u.
+export function clear(u, lo, hi) { const o = u.byteOffset; let a = Math.min(hi, ((o + lo + PAGE - 1) & -PAGE) - o);
+  if (a > lo) u.fill(0, lo, a);
+  for (; a + PAGE <= hi; a += PAGE) if (!empty(u, a, a + PAGE)) u.fill(0, a, a + PAGE);
+  if (a < hi) u.fill(0, a, hi); }
+// copyInto: src's bytes [lo, hi) into the same place of `to` (to.set(src.subarray(lo, hi), lo)).
+export function copyInto(to, src, lo, hi) { if ((to.byteOffset - src.byteOffset) % PAGE) { to.set(src.subarray(lo, hi), lo); return; }
+  const o = to.byteOffset; let a = Math.min(hi, ((o + lo + PAGE - 1) & -PAGE) - o);
+  if (a > lo) to.set(src.subarray(lo, a), lo);
+  for (; a + PAGE <= hi; a += PAGE) if (!empty(src, a, a + PAGE)) to.set(src.subarray(a, a + PAGE), a); else if (!empty(to, a, a + PAGE)) to.fill(0, a, a + PAGE);
+  if (a < hi) to.set(src.subarray(a, hi), a); }

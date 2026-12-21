@@ -44,3 +44,16 @@ runs the checks below into `memloop-logs/` (not in git), `memloop-sum.mjs <label
 - **Desktop with 2 CPUs instead of 4** (x11-live `CPUS=2`, 3 rounds): rejected, slower. First frame Chromium 3,967 to 4,059 ms (baseline
   3,696 to 3,697), Firefox 4,851 to 5,047 (4,746 to 5,048), WebKit 10,382 to 11,069 (11,097); desktop 2,103 to 2,159 MB (2,251 to 2,285),
   3,997 to 4,060 (3,997 to 4,106), 3,026 to 3,094 (3,205). With 1 CPU: 4,659 ms, 2,135 MB in Chromium.
+- **Pages that stay zero are not written** (`pool.js` copies and `claim`, `fast.js` wipe and the fork's copy into a spare memory: a 64 KB page
+  is copied only when the source is not zero, zeroed only when it is not zero already): **kept**. A page of the shared memory costs real memory
+  from its first write on, and a copy or a fill writes every page, zero or not. Idle tab (3 rounds; baseline in brackets): Chromium 718 to
+  741 MB (773 to 775), Firefox 1,070 to 1,084 (1,085 to 1,097), WebKit 1,010 to 1,088 (1,013 to 1,124); after the 300 MB Python Chromium
+  1,055 to 1,061 (1,082 to 1,106), Firefox 1,370 to 1,414 (1,395 to 1,415), WebKit 1,312 to 1,393 (1,300 to 1,421). Pool at idle
+  Chromium 103 to 110 MB (129 to 137). Speed (2 rounds), Chromium / Firefox / WebKit: bench.py 262.1 to 262.7 / 312.8 to 315.9 / 272.7 to
+  277.3 ms (261.9 to 262.6 / 309.5 to 313.7 / 271.5 to 273.8); first command 484.5 to 493.3 / 757.4 to 804.9 / 702.9 to 727.3 (494.9 to
+  526.2 / 715.4 to 810.1 / 713.8 to 716.7); git first run 1,432 to 1,530 / 2,057 to 2,148 / 2,015 to 2,300 (1,417 to 1,545 / 2,027 to
+  2,064 / 2,264 to 2,305); 200 commands 121.2 to 122.2 / 142.2 to 171.5 / 99.3 to 105 (136.8 to 147.5 / 134.3 to 142.1 / 111.5 to 121.9);
+  unpack 3,701 to 3,720 / 7,796 to 8,021 / 9,315 to 9,717 (3,652 to 3,767 / 7,652 to 7,908 / 9,450 to 10,208); clone --depth 1 2,335 to
+  2,363 / 3,479 to 3,696 / 2,903 to 2,939 (2,303 to 2,380 / 3,545 to 3,582 / 2,957); full clone 8,900 to 8,922 / 8,736 to 8,834 / 9,955
+  to 11,174 (8,871 to 8,876 / 8,801 to 8,878 / 11,296); Python's first run 1,013 to 1,130 / 1,356 to 1,374 / 958 to 1,012 (1,008 to 1,183
+  / 1,371 to 1,399 / 1,020 to 1,031). Firefox and WebKit gain less than their spread; nothing got slower beyond its spread.

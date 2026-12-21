@@ -28,6 +28,12 @@ export function createPool(pages, limit = 65536) {
 // (address, length) -> the pages read as zero and cost no real memory any more; null in a browser without memory.discard
 export function freer(memory) { const b = Uint8Array.from([0, 97, 115, 109, 1, 0, 0, 0, 1, 6, 1, 96, 2, 127, 127, 0, 2, 11, 1, 1, 101, 1, 109, 2, 3, 1, 128, 128, 4, 3, 2, 1, 0, 7, 5, 1, 1, 100, 0, 0, 10, 11, 1, 9, 0, 32, 0, 32, 1, 252, 18, 0, 11]);
   try { return WebAssembly.validate(b) ? new WebAssembly.Instance(new WebAssembly.Module(b), { e: { m: memory } }).exports.d : null; } catch { return null; } }
+// A page that reads as zero costs no real memory as long as nobody writes it, and nothing gives a written page back: zeroing, copying
+// and moving pages below never write a page that would stay zero (and reading a page is cheaper than writing it).
+const zeroAt = (u8, at) => { const w = new Int32Array(u8.buffer, at, PAGE >> 2); for (let k = 0; k < w.length; k += 8) if ((w[k] | w[k + 1] | w[k + 2] | w[k + 3] | w[k + 4] | w[k + 5] | w[k + 6] | w[k + 7]) !== 0) return false; return true; };
+// n pages from byte s to byte d (page aligned, may overlap): the result of copyWithin
+const copyPages = (u8, d, s, n) => { if (d === s) return; const one = (k) => { const a = s + k * PAGE, b = d + k * PAGE; if (!zeroAt(u8, a)) u8.copyWithin(b, a, a + PAGE); else if (!zeroAt(u8, b)) u8.fill(0, b, b + PAGE); };
+  if (d < s) for (let k = 0; k < n; k++) one(k); else for (let k = n - 1; k >= 0; k--) one(k); };
 const ms = () => (Date.now() | 0) || 1;
 export class Pool {
   constructor({ memory, ctl }) { this.memory = memory; this.holding = 0; this.c = new Int32Array(ctl, 0, B0 + STRIDE * MAXB); this.dirty = new Uint8Array(ctl, (B0 + STRIDE * MAXB) * 4); }
@@ -54,7 +60,7 @@ export class Pool {
     const now = this.memory.grow(0); if (now >= end) return true; if (now < c[TOTAL]) c[TOTAL] = now; return false; }
   // Pages [base, base + n) become usable. Those used before are zeroed, except [a, z) counted from base: the caller overwrites these.
   claim(base, n, a = 0, z = 0) { const u8 = new Uint8Array(this.bytes((base + n + 1) * PAGE)), d = this.dirty; if (base + n + 1 > this.c[STATS.peak]) this.c[STATS.peak] = base + n + 1;
-    for (let i = base; i < base + n; i++) { if (d[i] && (i < base + a || i >= base + z)) u8.fill(0, i * PAGE, (i + 1) * PAGE); this.touch(i); } return u8; }
+    for (let i = base; i < base + n; i++) { if (d[i] && (i < base + a || i >= base + z) && !zeroAt(u8, i * PAGE)) u8.fill(0, i * PAGE, (i + 1) * PAGE); this.touch(i); } return u8; }
   header(base, n) { const h = new Int32Array(this.bytes(base * PAGE), base * PAGE - WORDS, 2); h[0] = 0; h[1] = n * PAGE; this.touch(base - 1); this.touch(base + n); }
   touch(i) { if (!this.dirty[i]) { this.dirty[i] = 1; this.c[STATS.touched]++; } }
   // May this waiting block be moved out now? Not when it just came in and is in use again and again: two programs would only take turns moving.
@@ -65,7 +71,7 @@ export class Pool {
   sendOut(id, base, n) { const c = this.c, o = this.f(id, 0); if (!this.ask(1, id, base, n)) return false; c[STATS.outs]++; c[STATS.outPages] += n; c[o + KEPT] = n; c[o + BASE] = 0; return true; }
   // Moves a waiting block to a lower place inside the same run of free space and waiting blocks.
   slide(id, to) { const c = this.c, o = this.f(id, 0), from = c[o + BASE], n = c[o + SIZE]; if (from === to) return true; if (Atomics.compareExchange(c, o + STATE, 0, BUSY) !== 0) return false;
-    this.claim(to, n, 0, n); new Uint8Array(this.bytes((Math.max(from, to) + n) * PAGE)).copyWithin(to * PAGE, from * PAGE, (from + n) * PAGE); this.header(to, n); c[o + BASE] = to; c[STATS.slid]++; Atomics.store(c, o + STATE, 0); Atomics.notify(c, o + STATE); return true; }
+    this.claim(to, n, 0, n); copyPages(new Uint8Array(this.bytes((Math.max(from, to) + n) * PAGE)), to * PAGE, from * PAGE, n); this.header(to, n); c[o + BASE] = to; c[STATS.slid]++; Atomics.store(c, o + STATE, 0); Atomics.notify(c, o + STATE); return true; }
   // Finds room for n pages with a header and a spare page, or for `fixed`: exactly there. Returns the first page, -1 when nothing fits now.
   // can(id): whether a block may make way. Cheapest first: a free place, waiting blocks moved together, waiting blocks moved out.
   place(n, seen, { self = -1, fixed = 0, can = (id) => this.idle(id, seen), slide = true } = {}) { const c = this.c, need = n + 2, may = can; can = (id) => !c[this.f(id, FB)] && may(id);
@@ -108,7 +114,7 @@ export class Pool {
   alloc(n, copyFrom, from = 0) { const c = this.c; this.allocOut = false;
     const id = this.locked(() => { if (n + 2 > c[TOTAL]) return -1; let id = 0; while (id < MAXB && c[this.f(id, USED)]) id++; if (id >= MAXB) return -1;
       const o = this.f(id, 0); for (let k = 1; k < STRIDE; k++) c[o + k] = 0; c[o + SIZE] = n; c[o + REFS] = 1; c[o + STATE] = OUT; c[o + LAST] = c[NOW] = ms();
-      if (copyFrom !== undefined) { const b = this.place(n, null); if (b > 0) { const s = c[this.f(copyFrom, BASE)] * PAGE; this.claim(b, n, from, n); const u8 = new Uint8Array(this.bytes(Math.max(b * PAGE, s) + n * PAGE)); u8.copyWithin((b + from) * PAGE, s + from * PAGE, s + n * PAGE); this.header(b, n); c[o + BASE] = b; c[o + IN] = ms(); c[o + STATE] = 1; }
+      if (copyFrom !== undefined) { const b = this.place(n, null); if (b > 0) { const s = c[this.f(copyFrom, BASE)] * PAGE; this.claim(b, n, from, n); copyPages(new Uint8Array(this.bytes(Math.max(b * PAGE, s) + n * PAGE)), (b + from) * PAGE, s + from * PAGE, n - from); this.header(b, n); c[o + BASE] = b; c[o + IN] = ms(); c[o + STATE] = 1; }
         else if (this.sendOutCopy(id, c[this.f(copyFrom, BASE)], n)) this.allocOut = true; else return -1; }
       if (id >= c[HIGH]) c[HIGH] = id + 1; c[STATS.blocks]++; Atomics.store(c, o + USED, 1); return id; });
     if (id < 0) { Atomics.add(c, STATS.failed, 1); return -1; }
@@ -174,7 +180,7 @@ export class Pool {
     const x = this.resident().find((r) => r[0] >= b + old), wide = () => { this.claim(b + old, n - old); this.header(b, n); c[o + SIZE] = n; return 1; };
     const a = !x || x[0] >= b + n + 1 ? 1 : this.aside(id, n); if (a < 0 && (old > 256 || c[o + FB]) && !last) return 0;   // better wait a moment than copy a big program, or move a display (the page reads it in place)
     if (a > 0 && b + n + 1 <= c[TOTAL] && this.reach(b + n + 1)) return wide();
-    let h = this.place(n, seen, { self: id }); if (h > 0) { this.claim(h, n, 0, old); new Uint8Array(this.bytes((Math.max(h, b) + old) * PAGE)).copyWithin(h * PAGE, b * PAGE, (b + old) * PAGE); this.header(h, n); c[o + BASE] = h; c[o + SIZE] = n; c[STATS.moves]++; return 1; }
+    let h = this.place(n, seen, { self: id }); if (h > 0) { this.claim(h, n, 0, old); copyPages(new Uint8Array(this.bytes((Math.max(h, b) + old) * PAGE)), h * PAGE, b * PAGE, old); this.header(h, n); c[o + BASE] = h; c[o + SIZE] = n; c[STATS.moves]++; return 1; }
     h = this.place(n, seen, { self: id, fixed: b }); if (h > 0) return wide();
     if (!last) return 0; if (stay || n + 2 > c[TOTAL] || !this.sendOut(id, b, old)) return -1; c[o + SIZE] = n; return 1; }
 
