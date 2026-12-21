@@ -209,3 +209,15 @@ Whole browser, `t-idlemem.mjs PERSIST=1 IDLE=30` (profile on disk; a few command
 | Penguin now | 383 / 695, 383 / 693 (29 workers) | 802 / 1,454, 829 / 1,470 | 532 / 966, 523 / 964 |
 
 The earlier walios figures (225 / 568 / 310) hold up within about 30-45 MB: 192-197 / 607-613 / 283-290 here.
+
+## Heap snapshots of the idle tab (heapbig.mjs, 2026-12-21)
+
+`HEAPBIG=1 PERSIST=1 IDLE=30 node -r ./pw-159.cjs t-idlemem.mjs` (Chromium): at the idle mark, a V8 heap snapshot of the page and every
+worker at once, and for each object of `HEAPMIN` bytes or more the chain of references that holds it. One run on the floor with 16 KB pages:
+30 targets, 22 answered in 45 s. The 8 that did not are workers waiting inside Linux (5 programs, the bell, the swap worker), which cannot
+answer while they wait. In the 22 that answered, nothing of 2 MB or more is held besides: the pool (128 MB reserved) and the kernel's memory
+(50.8 MB), each seen from every worker; the compiled programs (13.3, 7.6 and 2.5 MB, shared by all workers, held by `modules` in the machine
+worker and `Images.mods` in each worker); the images memory (3.9 MB); the boot cpio (2.0 MB, `options.initcpio` in the machine worker).
+The network worker's 34.8 MB is the kernel's memory at the size it had when that worker last looked. No plain copy of Python's bytes is
+held by JavaScript in these workers, so the two copies seen by vmmap are either in the waiting workers or inside V8 (it keeps each
+module's bytes next to its code). Not settled.
