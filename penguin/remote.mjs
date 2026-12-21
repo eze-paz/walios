@@ -1,11 +1,11 @@
 // Runs a test on the Mac mini instead of this PC: queue.mjs calls it first, so run-node.mjs and run-chrome.mjs need nothing special.
 // Only changed files are copied (bin/ and host/ included, vendor/ not). Each run gets its own copy there, so editing here cannot disturb it.
-// HERE=1 runs on this PC; WebKit does so by itself while nobody is logged in on the Mac's screen. PULL=a.json,b.txt brings files the run wrote back; TRACE=<file> comes back by itself.
+// MACNAME=<name>: the Mac's copy is ~/penguin/wt/<name> instead of one named after this folder (two branches in one folder, or a copy somebody else uses). HERE=1 runs on this PC; WebKit does so by itself while nobody is logged in on the Mac's screen. PULL=a.json,b.txt brings files the run wrote back; TRACE=<file> comes back by itself.
 import fs from 'node:fs'; import path from 'node:path'; import { createHash } from 'node:crypto'; import { spawn, spawnSync } from 'node:child_process';
 const SSH = 'C:/Windows/System32/OpenSSH/ssh.exe', TAR = 'C:/Windows/System32/tar.exe', OPT = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-o', 'ServerAliveInterval=15', 'macmini'], NODE = '$HOME/.local/node/bin/node';
 const alive = (p) => { try { process.kill(p, 0); return true; } catch (e) { return e.code === 'EPERM'; } }, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function runRemote() {
-  const root = process.cwd().replace(/\\/g, '/'), name = path.basename(root) === 'penguin' ? path.basename(path.dirname(root)) + '-penguin' : path.basename(root), man = '.mac-sync.json', id = name + '-' + process.pid + '-' + Date.now().toString(36);
+  const root = process.cwd().replace(/\\/g, '/'), name = process.env.MACNAME || (path.basename(root) === 'penguin' ? path.basename(path.dirname(root)) + '-penguin' : path.basename(root)), man = process.env.MACNAME ? '.mac-sync.' + process.env.MACNAME + '.json' : '.mac-sync.json', id = name + '-' + process.pid + '-' + Date.now().toString(36);
   const lock = '.mac-sync.lock'; for (;;) { try { fs.writeFileSync(lock, String(process.pid), { flag: 'wx' }); break; } catch { let p = 0; try { p = +fs.readFileSync(lock, 'utf8'); } catch { /* just released */ } if (p && !alive(p)) fs.rmSync(lock, { force: true }); await sleep(200); } }
   const unlock = () => fs.rmSync(lock, { force: true }); process.on('exit', () => { try { if (+fs.readFileSync(lock, 'utf8') === process.pid) unlock(); } catch { /* not ours */ } });
   let old = {}, first = false; try { old = JSON.parse(fs.readFileSync(man, 'utf8')); } catch { first = true;

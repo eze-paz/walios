@@ -11,6 +11,9 @@ const { WALIOS } = await import('./walios-dir.mjs'), WAL = path.resolve(WALIOS);
 const SKIP = /^(atril|ristretto|xfce4-taskmanager|netsurf|mousepad)$/, idx = JSON.parse(fs.readFileSync(WAL + '/package-index.json', 'utf8'));
 const tars = idx.desktop.tars.filter((x) => !SKIP.test(x.name)).map((x) => x.file), demo = Object.keys(idx.files).filter((k) => k.endsWith('desktop-demo.tar.gz'));
 const F = [...tars, ...demo].map((f) => 'bin/' + f.split('/').pop() + '=.').concat(Object.values(idx.desktop.programs).map((f) => { const b = 'bin/' + f.split('/').pop(); let n = b.split('/').pop().replace(/\.wasm$/, ''); if (n === 'xorg-server') n = 'Xvfb'; return b + '=usr/bin/' + n; }));
+// PY=1: also python3, its library in /py and bench.py in /root, for asyncify-xfce.mjs's runs and the owner's demo: the program is
+// /usr/bin/python3.real; /usr/bin/python3 and /usr/bin/python are wrappers that set PYTHONHOME=/py PYTHONPATH=/py/Lib
+if (process.env.PY) F.push('bin/python_cxx.wasm=usr/bin/python3.real', 'bin/pylib.tar.gz=py');
 // CHROMIUM=1: Alpine's x86-64 Chromium in XFCE's menu and panel, run by walios's x86-64 emulator Blink (browser/, notes/chromium-xfce.md;
 // `node browser/fetch.mjs` once fetches both from walios's Dropbox). Blink is one more program, fetched on its first run; Chromium's root is loaded by the
 // page once the desktop is up, as read-only files of the packages device at /opt/x86_64 (pkg-lazy.js: out of Linux's RAM), and /usr/bin/chromium waits for it.
@@ -39,9 +42,12 @@ if (LAZY) {
   for (const f of F) { const i = f.lastIndexOf('='), h = f.slice(0, i), g = f.slice(i + 1);
     const ents = /\.tar\.gz$/.test(h) ? untarAll(h, g) : [{ path: g.replace(/^\//, ''), data: fs.readFileSync(h), mode: 0o755 }];
     for (const e of ents) { const name = e.path.split('/').pop();
+      if (process.env.ASYNC && isWasm(e.data) && fs.existsSync(process.env.ASYNC + '/' + e.path)) e.data = fs.readFileSync(process.env.ASYNC + '/' + e.path);   // ASYNC=<dir>: asyncify-xfce.mjs's set instead
       if (LEAN && LEANOUT.test(e.path)) continue;
       if (isWasm(e.data) && !isSide(e.data) && !manifest[name] && (LEAN || /(^|\/)(s?bin|libexec)\//.test(e.path))) lazyExtra.push(stub(e, name, e.data));
       else lazyExtra.push(e.data && typeof e.data !== 'string' ? { ...e, data: convert(e.data) } : e); } }
+  if (process.env.PY) lazyExtra.push({ path: 'root/bench.py', data: fs.readFileSync(WAL + '/tests/bench/python/bench.py') });
+  if (process.env.PY) for (const n of ['python3', 'python']) lazyExtra.push({ path: 'usr/bin/' + n, data: '#!/bin/sh\nPYTHONHOME=/py PYTHONPATH=/py/Lib exec /usr/bin/python3.real "$@"\n', mode: 0o755 });
   if (PRECONV) console.log('programs converted in ' + ((Date.now() - t) / 1000).toFixed(1) + ' s');
   console.log('lazy: ' + Object.keys(manifest).length + ' programs fetched on first run, ' + Math.round([...progs.values()].reduce((n, d) => n + d.length, 0) / 1e6) + ' MB of them');
 } else process.env.FILES = F.join(',');
@@ -130,7 +136,7 @@ const canvas = document.getElementById('c'); canvas.width = SW; canvas.height = 
 // attach(): tcp-open for the X connection, fbuf-open for the screen. walios-x11.js reads the screen's place once; when Xvfb's block moves in the
 // shared memory (it grows and there is no room next to it: seen at 1.9 s, 1 launch in ~20), the page attaches again, so the picture follows.
 const attach = () => { const ch = new MessageChannel(), fb = new MessageChannel(); net.tcpOpen(6000, ch.port2); fbufOpen(fb.port2, pool);
-  const x = WaliosX11.attach(ch.port1, canvas, { fbufPort: fb.port1, log: (t) => console.log('[x11] ' + t) }); x.onclose = (e) => { if (x === s) say('X connection closed: ' + (e?.message || '')); }; return x; };
+  const x = WaliosX11.attach(ch.port1, canvas, { pingTimeout: 600000, fbufPort: fb.port1, log: (t) => console.log('[x11] ' + t) }); x.onclose = (e) => { if (x === s) say('X connection closed: ' + (e?.message || '')); }; return x; };
 let s = attach();
 window.__xstage += ', attaching'; const info = await s.ready; window.__xstage += ', ready'; xReady(); say('connected to ' + info.vendor + ' ' + info.width + 'x' + info.height + (s.stats.fbuf ? ', screen read in place' : '') + ' (' + sec() + '); the desktop draws in about 10 s more. Click the screen to type into it.');
 canvas.focus(); setTimeout(() => { st.style.display = 'none'; }, 30000);

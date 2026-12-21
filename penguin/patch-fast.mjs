@@ -5,7 +5,7 @@ if (process.env.FAST !== '0') {
   fs.copyFileSync('fast.js', 'host/dist/fast.js');
 
   s = fs.readFileSync('host/dist/worker.js', 'utf8');
-  sub('import { assert } from "./util.js";', 'import { assert } from "./util.js";\nimport { Crew, Images, SPARE_PAGES, empty, wipe } from "./fast.js";\nlet fast = null;   // this worker\'s part in fast starts, see start_fast()');
+  sub('import { assert } from "./util.js";', 'import { assert } from "./util.js";\nimport { Crew, Images, LOW, SPARE_PAGES, empty, wipe } from "./fast.js";\nlet fast = null;   // this worker\'s part in fast starts, see start_fast()');
   sub('function quit() {', 'function quit() {\n    if (fast) { fast.ended = true; return; }');
   sub('            worker_exit() {\n', '            worker_exit() {\n                if (fast) { fast.ended = true; return "kept"; }\n');
   // compiled programs
@@ -138,7 +138,7 @@ function fast_context(init, next) {
     } else { memory = allocate_shared_memory(size / 65536, u.maximum_pages).memory; }
     // The stack below the stack pointer is dead: leave it out when the stack lies at the bottom of memory.
     const from = u.top && u.sp > 4096 && u.sp <= u.top ? (u.sp - 1024) & ~4095 : 0;
-    new Uint8Array(memory.buffer).set(new Uint8Array(u.memory.buffer, from, size - from), from);
+    new Uint8Array(memory.buffer).set(new Uint8Array(u.memory.buffer, from, size - from), from); if (from) new Uint8Array(memory.buffer).set(new Uint8Array(u.memory.buffer, 0, LOW));   // the first bytes are not dead stack (fast.js LOW)
     return { module, memory, maximum_pages: u.maximum_pages, dl: u.dl, own: true, shares: new Int32Array(new SharedArrayBuffer(4)), top: u.top, size, extra, program };
 }
 function block_context(init, u, module) {
@@ -153,10 +153,10 @@ function block_context(init, u, module) {
         if (s) {
             blk = s.blk; extra = blk.size - size;
             const old = bytesOf({ blk: src, memory: pool.memory }), u8 = bytesOf(s); if (s.program && extra) u8.fill(0, size);   // bytesOf: another worker may have enlarged the shared memory
-            u8.set(old.subarray(from, size), from); if (s.module === module && !u.dl) program = s.program;
+            u8.set(old.subarray(from, size), from); if (from) u8.set(old.subarray(0, LOW)); if (s.module === module && !u.dl) program = s.program;   // the first bytes are not dead stack (fast.js LOW)
         } else {
             const id = pool.alloc(size / 65536, u.block, from >>> 16); if (id < 0) throw new RangeError("shared memory is full");
-            blk = new Block(pool, id, u.maximum_pages); if (pool.allocOut) { src.release(); blk.acquire(); } else blk.held = 1;   // no room for both: the parent may go out for the child
+            blk = new Block(pool, id, u.maximum_pages); if (pool.allocOut) { src.release(); blk.acquire(); } else { blk.held = 1; if (from) bytesOf({ blk, memory: pool.memory }).set(bytesOf({ blk: src, memory: pool.memory }).subarray(0, LOW)); }   // no room for both: the parent may go out for the child (copied whole then)
         }
         if (program) blk.release(); else blk.inst = null;   // instantiating lets go of it
         return { module, dl: u.dl, memory: pool.memory, blk, maximum_pages: u.maximum_pages, own: true, shares: new Int32Array(new SharedArrayBuffer(4)), top: u.top, size, extra, program };

@@ -93,8 +93,12 @@ export class Images {
       this.add(i, module); this.post({ type: 'fast_module', i, module }); } catch { /* not kept: compiled again next time */ } finally { Atomics.store(x, 0, 0); Atomics.notify(x, 0, 1); } }
 }
 
+// The first LOW bytes of a program's memory are not dead stack, even below a stack at the bottom of memory: to-passive.js keeps its
+// "data copied" flag at address 16. A cleaned memory has them zeroed (else the next program there takes its data for copied and starts
+// with none: clang's "null function"), and a fork's copy that leaves out the dead stack still copies them.
+export const LOW = 64;
 // Empties a program's memory. `top`: where its stack starts when the stack lies at the bottom of memory (else 0). Below the part
 // that was used the stack was never written, so cleaning stops at the first megabyte that is still empty.
-export function wipe(u, top) { u.fill(0, top); const M = 1 << 20;
+export function wipe(u, top) { u.fill(0, top); u.fill(0, 0, Math.min(LOW, top)); const M = 1 << 20;
   for (let hi = top; hi > 0; hi -= M) { const lo = Math.max(0, hi - M); if (hi !== top && empty(u, lo, hi)) break; u.fill(0, lo, hi); } }
 export function empty(u, lo, hi) { const w = new Int32Array(u.buffer, u.byteOffset + lo, (hi - lo) >> 2); for (let i = 0; i < w.length; i += 1) if (w[i] !== 0) return false; return true; }
