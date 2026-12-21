@@ -65,7 +65,10 @@ if (LAZY) {
 // t-x11-desktop-guest.sh up to the start of XFCE, at the window's size (penguin.screen= on the kernel's command line), Xvfb with -noreset
 // (x11-session.js says why); then the console runs the lines the page sends (__sh), and Linux stays up until the page is closed.
 const guest = fs.readFileSync('t-x11-desktop-guest.sh', 'utf8');
+if (!/-ge 240 \]; do sleep 0\.5;/.test(guest) || !/-ge 30 \]; do sleep 0\.5;/.test(guest)) throw new Error('t-x11-desktop-guest.sh changed: the short waits cannot apply');
 let script = guest.slice(0, guest.indexOf('nc -l -p 8099')).split('\n').filter((l) => !/nc -l -p 6097/.test(l)).join('\n')
+  // the waits for X and for the bus poll every 50 ms, not every 500 (each 500 ms sleep was most of a second lost: X answers ~0.15 s after its start, the bus ~0.05 s)
+  .replace('[ $i -ge 240 ]; do sleep 0.5;', '[ $i -ge 2400 ]; do sleep 0.05;').replace('[ $i -ge 30 ]; do sleep 0.5;', '[ $i -ge 300 ]; do sleep 0.05;')
   .replace('1280x720x24', '$S').replace('-nolock -fbdir', '-nolock -noreset -fbdir')
   .replace('ln -sf', 'S=$(sed -n "s/.*penguin.screen=\\([0-9x]*\\).*/\\1x24/p" /proc/cmdline); S=${S:-1280x800x24}\nln -sf')
   + '\necho "@x $(now) s: desktop started"\nwhile read -r l; do sh -c "$l" 2>&1; echo @@done; done\nwhile :; do sleep 3600; done\n';

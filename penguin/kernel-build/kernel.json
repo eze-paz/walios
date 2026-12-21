@@ -1,6 +1,15 @@
 {
   "penguin": {
     "file": "penguin-kernel-penguin.tar.gz",
+    "sha256": "4700abbf4710fcc53cac939db94ebaf092c01795f9777c19a2f967301f34fb11",
+    "size": 2006275,
+    "dropbox": "https://github.com/eze-paz/walios/releases/download/penguin-kernel-31/penguin-kernel-penguin.tar.gz",
+    "vmlinux_sha256": "239ef14a839f293fa0383391718a5ef62c83de8a4eb81923ed31a26e1647d556",
+    "built": "2026-12-21",
+    "note": "16 KB pages (pg-mem-pagesize, Actions run 50800358705); on GitHub releases until it is published on Dropbox"
+  },
+  "penguin64k": {
+    "file": "penguin-kernel-penguin64k.tar.gz",
     "sha256": "68ecaac0bfae8e6d267545fc0a9525b7b071ae52c4ed8e98d164a9bcea849bba",
     "size": 2220145,
     "dropbox": "https://dl.dropboxusercontent.com/scl/fi/7xf850a8x5gxxnjncg3ke/penguin-kernel-penguin.tar.gz?rlkey=jsa5agi6qe9avvp1t5aem4j6g&v=68ecaac0",
