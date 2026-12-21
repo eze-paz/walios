@@ -80,7 +80,7 @@ for (const engine of (process.env.ENGINES || 'penguin,walios').split(',')) {
   if (process.env.VERBOSE) pg.on('console', (m) => console.log('[console] ' + m.text().slice(0, 300)));
   const te = Date.now(), end = te + +(process.env.ENGINE_TMO || (TMO / 1000 / 2)) * 1000; let seen = 0;
   try { await pg.goto(O + '/?engine=' + engine + '&' + qs);
-    while (Date.now() < end) { const rs = await pg.evaluate(() => window.__r); for (const x of rs.slice(seen)) { all.push(x); console.log(['R', x.engine, x.name, x.pass, x.ms, x.code].join(' ') + (x.pass === 0 ? ' | ' + String(x.out).replace(/\s+/g, ' ').slice(0, 700) : '')); } seen = rs.length; if (await pg.evaluate(() => window.__done)) break; await new Promise((r) => setTimeout(r, 300)); }
+    while (Date.now() < end) { const rs = await pg.evaluate(() => window.__r); for (const x of rs.slice(seen)) { all.push(x); console.log(['R', x.engine, x.name, x.pass, x.ms, x.code].join(' ') + (x.pass === 0 || process.env.OUTALL ? ' | ' + String(x.out).replace(/\s+/g, ' ').slice(0, 700) : '')); } seen = rs.length; if (await pg.evaluate(() => window.__done)) break; await new Promise((r) => setTimeout(r, 300)); }
     const lg = await pg.evaluate(() => window.__log); if (lg) console.log(lg.trim());
     if (!(await pg.evaluate(() => window.__done))) console.log('FAIL ' + engine + ': not done in ' + Math.round((end - te) / 1000) + ' s');
   } catch (e) { console.log('FAIL ' + engine + ' ' + e.message.split('\n')[0]); }
