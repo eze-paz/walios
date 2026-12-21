@@ -60,8 +60,13 @@ window.__plugins = async () => { try {
     async mkdir(dir, name) { const p = (dir.p ? dir.p + '/' : '') + name; over.set(p, 'dir'); return node(p); },
     async symlink(dir, name, target) { const p = (dir.p ? dir.p + '/' : '') + name; over.set(p, 'lnk:' + target); return node(p); },
     async mknod(dir, name) { const p = (dir.p ? dir.p + '/' : '') + name; over.set(p, 'nod'); return node(p); },
-    async unlink() {}, async rmdir() {},
-    async setattr(p, changes) { return attrs(p.p); } };
+    async unlink(n, name) { const q = n.p ? n.p + '/' + name : name; over.delete(q); modes.delete(q); },
+    async rmdir(n, name) { const q = n.p ? n.p + '/' + name : name; over.delete(q); modes.delete(q); },
+    async setattr(p, changes) { if (!over.has(p.p)) return attrs(p.p);
+      if (changes.mode !== undefined) modes.set(p.p, changes.mode);
+      if (changes.size !== undefined && typeof over.get(p.p) !== 'string') { const sz = Number(changes.size), cur = over.get(p.p), n2 = new Uint8Array(sz); n2.set(cur.subarray(0, Math.min(sz, cur.length))); over.set(p.p, n2); }
+      const a = overAttrs(over.get(p.p)); if (modes.has(p.p)) a.mode = modes.get(p.p); return a; } };
+  const modes = new Map();
   const over = new Map();
   window.__over = over;
   try { const r2 = await navigator.storage.getDirectory(); const dir2 = await r2.getDirectoryHandle('recycle');
@@ -74,7 +79,7 @@ window.__plugins = async () => { try {
   } catch (e) { console.log('[restore] failed ' + (e && e.message || e)); }
   const baseGetattr = fs.getattr, baseLookup = fs.lookup, baseRead = fs.read, baseReaddir = fs.readdir;
   const overAttrs = (v) => (typeof v === 'string' && v.startsWith('lnk:') ? { size: 0n, mode: MODE_LINK } : v === 'dir' ? { size: 0n, mode: MODE_DIR } : v === 'nod' ? { size: 0n, mode: 0o60600 } : { size: BigInt(v.length), mode: MODE_FILE });
-  fs.getattr = async (n) => { const v = over.get(n.p); if (v !== undefined) return overAttrs(v); return baseGetattr(n); };
+  fs.getattr = async (n) => { const v = over.get(n.p); if (v !== undefined) { const a = overAttrs(v); if (modes.has(n.p)) a.mode = modes.get(n.p); return a; } return baseGetattr(n); };
   fs.lookup = async (d, name) => { const p = (d.p ? d.p + '/' : '') + name; if (p.indexOf('state') >= 0) console.log('[lk] ' + p + ' over=' + over.has(p)); if (over.has(p)) return node(p); return baseLookup(d, name); };
   fs.read = async (n, h, off, len) => { const v = over.get(n.p); if (n.p && n.p.indexOf && n.p.indexOf('state') >= 0) console.log('[rd] ' + n.p + ' has=' + (v !== undefined)); if (v !== undefined && typeof v !== 'string') { const o = Number(off); return v.subarray(o, o + Number(len)); } return baseRead(n, h, off, len); };
   fs.readdir = async function* (n) { const seen = new Set(); for await (const e of baseReaddir(n)) { seen.add(e.name); yield e; } for (const [k, v] of over) { const i = k.lastIndexOf('/'), d = i < 0 ? '' : k.slice(0, i), nm = i < 0 ? k : k.slice(i + 1); if (d === n.p && !seen.has(nm)) yield { name: nm, node: node(k), mode: overAttrs(v).mode }; } };

@@ -324,3 +324,30 @@ ramfs cpio) never sees the overlay; a manifest script entry must have the
 rootfsEntries shape (shebang) or execve answers ENOEXEC; a Worker wrapper
 must not touch its own `const w` before the declaration (TDZ). close() leaked
 4 workers — the registry proved it and the sweep now terminates everything.
+
+## Round 12: walios's surface verified on penguin; lazy fs to 17/18 (2026-12-21)
+
+**Bridge tests, all three browsers.** fs-walios-test.sh (walios's own
+opfs-worker.js: disk image on /root, OPFS bridge on /root/app, two boots in
+one browser profile) passes 31/31 checks on Chromium, Firefox and WebKit:
+image files, modes, symlinks, hard links, the 16 MB file, rm -rf persistence,
+page fsop writes, disk migrate and export, restart survival.
+fs-walios-tab-test.sh (two conversations, isolated scopes, end-of-conversation
+cleanup) passes 15/15 on the same three. Walios's production storage surface
+runs unchanged on the penguin engine, end to end. (The first run failed for a
+harness reason: the driver did not export HOOK, so the runner booted without
+the walios page code and the mount found no device. The engine was right.)
+
+**Lazy rootfs: 17 of 18.** Two fixes in the overlay: setattr now applies mode
+and size to overlay entries — it returned manifest attrs for paths the
+manifest does not have and threw ENOENT silently, so chmod and tar extraction
+failed without a trace; unlink and rmdir delete overlay entries (were
+no-ops). stat and tar pass. The one failure left is the round-10 kernel bug,
+now pinpointed: `timeout 1 sleep 5` wedges /proc (its child runs in a new
+process group; after the group leader's story /proc/self/comm answers
+ENOENT). Fifty clean forks do not wedge it; killing a process does not; a
+stacked proc mount still answers. The fix is in the kernel source (build
+needs Nix on a runner), next.
+
+**Recycler:** verified and shipped in round 11 (STATE-ROUNDTRIP-OK). Not yet
+wired into a production page — the sandpie client's penguin page is next.
