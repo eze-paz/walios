@@ -4,9 +4,21 @@ arch/wasm selects SMP unconditionally, so "# CONFIG_SMP is not set" in the
 defconfig is overridden and every boot spawns per-CPU migration, ksoftirqd and
 cpuhp kthreads plus per-CPU kworkers — one browser worker each, alive for ever.
 With SMP as an ordinary option, an UP kernel runs the boot CPU only; smp.o is
-already compiled conditionally (obj-$(CONFIG_SMP)).
+already compiled conditionally (obj-$(CONFIG_SMP)). GENERIC_IRQ_MIGRATION's
+cpuhotplug.c assumes SMP (irq_desc.affinity_notify and its helpers), so it is
+selected with SMP. globals.c used raw_smp_processor_id() through asm/smp.h;
+linux/smp.h carries the UP definition (CPU 0).
 --- a/arch/wasm/Kconfig
 +++ b/arch/wasm/Kconfig
+@@ -12,7 +12,7 @@ config WASM
+ 	select GENERIC_CSUM
+ 	select GENERIC_ENTRY
+ 	select GENERIC_HWEIGHT
+-	select GENERIC_IRQ_MIGRATION
++	select GENERIC_IRQ_MIGRATION if SMP
+ 	select GENERIC_IRQ_PROBE
+ 	select GENERIC_IRQ_SHOW
+ 	select GENERIC_SMP_IDLE_THREAD
 @@ -23,7 +23,6 @@ config WASM
  	select OF_EARLY_FLATTREE
  	select OF_IRQ
@@ -24,3 +36,13 @@ already compiled conditionally (obj-$(CONFIG_SMP)).
  
  config NR_CPUS
  	int
+--- a/arch/wasm/kernel/globals.c
++++ b/arch/wasm/kernel/globals.c
+@@ -3,6 +3,7 @@
+ #include <asm/thread_info.h>
+ #include <linux/cache.h>
+ #include <linux/screen_info.h>
++#include <linux/smp.h>
+ 
+ unsigned long init_stack[THREAD_SIZE / sizeof(unsigned long)] = { 0 };
+ struct task_struct *current_tasks[NR_CPUS] = { 0 };
