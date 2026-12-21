@@ -43,7 +43,7 @@ export function erofsImage(entries, file) {
     const head = Buffer.alloc(Math.ceil((inodeStart + nodes.length * 32) / BLK) * BLK);
     // superblock
     head.writeUInt32LE(MAGIC, SB); head[SB + 12] = 12; head.writeUInt16LE(nodes[0].nid, SB + 14); head.writeBigUInt64LE(BigInt(nodes.length), SB + 16);
-    head.writeUInt32LE(blk, SB + 36); head.write('penguin-ro', SB + 64); head[SB + 90] = 12;
+    head.writeUInt32LE(blk, SB + 36); head.write('penguin-ro', SB + 64);
     // compact inodes: i_format 0 (compact, flat plain), mode, nlink, size, startblk, ino
     nodes.forEach((n, i) => { const p = inodeStart + i * 32; head.writeUInt16LE((S[n.kind] | (n.mode & 0o7777)) & 0xffff, p + 4); head.writeUInt16LE(Math.min(n.nlink, 65535), p + 6);
       head.writeUInt32LE(n.data ? n.data.length : 0, p + 8); head.writeUInt32LE(n.start, p + 16); head.writeUInt32LE(n.ino, p + 20); });
