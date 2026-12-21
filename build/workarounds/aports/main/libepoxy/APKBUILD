@@ -1,26 +1,40 @@
-# walios farm override of Alpine's main/libepoxy: no EGL and no GLX (walios has no OpenGL;
-# GTK3 needs epoxy linked and its GLX headers (gdkglcontext-x11.h), but never makes a GL context on
-# its software X11 path: GLX on (headers + lazy dispatch; libGL is only looked for on first use), no EGL.
+# walios farm override of Alpine's main/libepoxy: walios has no OpenGL, but two users need epoxy's
+# headers and its lazy dispatch linked: GTK 3 (GLX: gdkglcontext-x11.h) and WebKitGTK (EGL:
+# epoxy/egl.h). Neither makes a GL context on its software path; libGL and libEGL are only looked
+# for on first use. Alpine takes EGL's platform headers from mesa; here they are Khronos's own two
+# files (EGL-Registry), installed with epoxy.
 pkgname=libepoxy
 pkgver=1.5.10
-pkgrel=2
-pkgdesc="OpenGL function pointer management library (no EGL/GLX: walios)"
+pkgrel=3
+pkgdesc="OpenGL function pointer management library (GLX and EGL dispatch, no GL library: walios)"
 url="https://github.com/anholt/libepoxy"
 arch="all"
 license="MIT"
 options="!check"
 makedepends="libx11-dev meson"
-source="$pkgname-$pkgver.tar.gz::https://github.com/anholt/libepoxy/archive/refs/tags/$pkgver.tar.gz"
+_egl=aa39a34729e6d20b0b982e279c351976a5c91075
+source="$pkgname-$pkgver.tar.gz::https://github.com/anholt/libepoxy/archive/refs/tags/$pkgver.tar.gz
+	eglplatform-$_egl.h::https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/$_egl/api/EGL/eglplatform.h
+	khrplatform-$_egl.h::https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/$_egl/api/KHR/khrplatform.h
+	"
 
 build() {
-	abuild-meson -Ddocs=false -Degl=no -Dglx=yes -Dx11=true -Dtests=false . output
+	mkdir -p khronos/EGL khronos/KHR
+	cp "$srcdir/eglplatform-$_egl.h" khronos/EGL/eglplatform.h
+	cp "$srcdir/khrplatform-$_egl.h" khronos/KHR/khrplatform.h
+	export CFLAGS="$CFLAGS -I$PWD/khronos"
+	abuild-meson -Ddocs=false -Degl=yes -Dglx=yes -Dx11=true -Dtests=false . output
 	meson compile -C output
 }
 
 package() {
 	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+	install -Dm644 khronos/EGL/eglplatform.h "$pkgdir/usr/include/EGL/eglplatform.h"
+	install -Dm644 khronos/KHR/khrplatform.h "$pkgdir/usr/include/KHR/khrplatform.h"
 }
 
 sha512sums="
 6786f31c6e2865e68a90eb912900a86bf56fd3df4d78a477356886ac3b6ef52ac887b9c7a77aa027525f868ae9e88b12e5927ba56069c2e115acd631fca3abee  libepoxy-1.5.10.tar.gz
+c7113473229e0ef6f34fe9a1d46d283171061466947116b9f085d8917175be47ae59f173c77a635a109a8df7eab40d60de7a429f5d7a182ec9045f41da511096  eglplatform-aa39a34729e6d20b0b982e279c351976a5c91075.h
+0adf658c45095bf31bb1cca4b9eb6fe944550d1ee7f95b5601494869c57b4b43f544e8160933a1b7d6d63c975de08191f27f9f16d50bf3b7c7e209f28a4bcfb5  khrplatform-aa39a34729e6d20b0b982e279c351976a5c91075.h
 "

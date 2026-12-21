@@ -59,6 +59,14 @@ prepare() {
 	_edit Source/JavaScriptCore/bytecode/ExpressionInfo.cpp 's/RawHex\(value\)/RawHex(static_cast<uint64_t>(value))/g' 'RawHex\(static_cast<uint64_t>\(value\)\)'
 	# an option of type `unsigned long` (size_t on wasm32) has no parse<> of its own
 	_edit Source/JavaScriptCore/runtime/Options.cpp 's/(template<>\s*\nstd::optional<OptionsStorage::Double> parse)/#if defined(__wasm32__)\ntemplate<>\nstd::optional<unsigned long> parse(const char* string)\n{\n    auto v = parse<OptionsStorage::Size>(string);\n    if (!v)\n        return std::nullopt;\n    return static_cast<unsigned long>(*v);\n}\n#endif\n\n$1/' 'std::optional<unsigned long> parse'
+	# JSC's GLib options API has converters for `unsigned` only where size_t is another type, which it
+	# takes to mean 64-bit; on wasm32 size_t is `unsigned long`, another type too
+	_edit Source/JavaScriptCore/API/glib/JSCOptions.cpp 's/#if CPU\(ADDRESS64\)/#if CPU(ADDRESS64) || defined(__wasm32__)/g' 'CPU\(ADDRESS64\) \|\| defined\(__wasm32__\)'
+	# walios's <unistd.h> has fork() as a macro (fork is done with setjmp in the calling function), which
+	# takes Skia's SkStream::fork() for the system call: that method gets another name
+	local n=0 f2; for f2 in $(grep -rlE '\bfork\(\)' Source/ThirdParty/skia Source/WebCore/platform/graphics/skia 2>/dev/null); do
+		sed -i -E 's/\bfork\(\)/forkStream()/g' "$f2"; n=$((n + 1)); done
+	echo "webkit: SkStream::fork() renamed in $n files" >&2; [ $n -gt 0 ] || return 1
 	# walios links statically: WebKit's own libraries as archives, so that cmake hands their
 	# dependencies on to the three programs
 	local f; for f in $(grep -rlE '_LIBRARY_TYPE (SHARED|MODULE)' Source/cmake Source/WTF Source/JavaScriptCore Source/WebCore Source/WebKit --include=CMakeLists.txt --include='*.cmake' 2>/dev/null); do
