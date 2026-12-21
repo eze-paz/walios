@@ -1,0 +1,26 @@
+Make the wasm kernel buildable without SMP, for a small idle footprint.
+
+arch/wasm selects SMP unconditionally, so "# CONFIG_SMP is not set" in the
+defconfig is overridden and every boot spawns per-CPU migration, ksoftirqd and
+cpuhp kthreads plus per-CPU kworkers — one browser worker each, alive for ever.
+With SMP as an ordinary option, an UP kernel runs the boot CPU only; smp.o is
+already compiled conditionally (obj-$(CONFIG_SMP)).
+--- a/arch/wasm/Kconfig
++++ b/arch/wasm/Kconfig
+@@ -23,7 +23,6 @@ config WASM
+ 	select OF_EARLY_FLATTREE
+ 	select OF_IRQ
+ 	select HAVE_PAGE_SIZE_64KB
+-	select SMP
+ 	select THREAD_INFO_IN_TASK
+ 
+ config CMDLINE
+@@ -37,7 +36,7 @@ config EARLY_PRINTK
+ 	def_bool y
+ 
+ config SMP
+-	def_bool y
++	def_bool n
+ 
+ config NR_CPUS
+ 	int
