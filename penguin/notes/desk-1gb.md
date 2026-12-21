@@ -38,3 +38,64 @@ programs, of which only V8's copy is needed.
 
 ## Steps (each measured with the yardstick)
 
+| Step | Chromium, whole browser MB | Desktop drawn, ms |
+|---|---|---|
+| Start (penguin acfe963) | 1,812, 1,835 | 3,672, 3,845 (the brief: 3,522 to 3,851) |
+| 1. A program's bytes freed after compiling and after Linux read them | 1,676 | 3,629 |
+| 2. Idle workers rest 5 s after the last program start | 1,593, 1,671, 1,672, 1,616, 1,604 | 3,966, 3,687, 2,725, 3,787, 3,853 |
+| 3. The 16 KB-page kernel (penguin-kernel-31) | 1,437, 1,452, 1,512, 1,476, 1,499 | 4,106, 4,167, 3,904, 3,960, 3,856 |
+| 4. The start script polls X and the bus every 50 ms (with step 3) | 1,499, 1,484, 1,481 | 2,832, 3,003, 3,167 |
+| The same after merging penguin 25290cf (final) | **1,443, 1,478, 1,510** | **3,018, 2,977, 3,156** |
+
+Firefox and WebKit at the end (2 runs each): 2,812 and 2,886 MB, drawn at 4,054 and 4,144 ms (this morning's floor: 3,198 to 3,505 MB,
+4,630 to 4,974 ms); WebKit 2,161 and 2,153 MB, 10,869 and 11,112 ms (2,572 to 2,810 MB, 10,930 to 11,667 ms).
+
+1. **Bytes of programs.** The worker that compiles a program left its 19 to 24 MB ArrayBuffer to a collector that never runs there (the
+   worker goes on to run the program): `freeBytes` (fast.js) gives it back at once with `ArrayBuffer.transfer(0)`. The packages worker kept
+   every program for 30 s after its last read: now it forgets one as soon as Linux has read it to its end (`wholeRead`, pkg-worker.js; a
+   later read fetches it from Cache Storage again).
+2. **Rest.** `PENGUIN_REST_MS` 20,000 -> 5,000, its timer every 1 s (was 5 s). With 20 to 25 s the yardstick's 20 s mark fell just before
+   the rest, with 12 to 13 idle workers and their memories still there: the same code measured 50 s after the desktop was drawn gave 1,508 MB
+   against 1,676 at 20 s. This is a setting, and it moves the yardstick more than it moves a desktop left open: say so when quoting it.
+3. **16 KB pages.** The kernel pg-memloop built (release penguin-kernel-31, vmlinux 239ef14a, package 4700abbf), taken as published;
+   `kernel-build/kernel.json` now names it (from GitHub's release page; the 64 KB one stays as `penguin64k`). Its hibernation kernel was
+   built on the Mac: `PULL=vmlinux-hib.wasm node t-hibbuild.mjs host/vmlinux.wasm vmlinux-hib.wasm`, then into `bin/`. Kernel memory
+   413 -> 226 MB (image files 146 -> 56, slab 37 -> 12). By itself it draws the desktop about 200 ms later (thunar's start 0.63 -> 0.87 s).
+   **Every worktree needs the new `bin/vmlinux-hib.wasm` too**: with hibernation on, that file is the kernel that runs, and
+   `setup-worktree.mjs` copies the old 64 KB one from `$PENGUIN_ASSETS`. This worktree keeps both: `bin/vmlinux-hib-16k.wasm` (sha256
+   ca3ae6db...) and `bin/vmlinux-hib-64k.wasm`. `kernel-build/` on `penguin` still describes the 64 KB kernel; the patch and the config
+   line are on `pg-mem-pagesize` (merging them starts a build on Actions: pg-memloop's step).
+4. **Polls.** x11-live.mjs's script waited for X and for the bus with `sleep 0.5` between tries: X answers 0.13 s after its start and the
+   bus at once, so about 0.9 s of every launch was sleep (X ready at 0.86 s and XFCE started at 1.39 s after boot; now 0.43 and 0.49 s).
+
+Checks on the final code (b2de52c: 16 KB kernel, penguin 25290cf merged in), all run on the Mac through the queue (WebKit on the PC):
+- `sh full.sh`: t-fork 18, mods 15, stop 13, t-start 16 ok, 0 FAIL, in Chromium, Firefox and WebKit.
+- `sh t-x11-desktop.sh chromium` (before the merge, same host code): 4 of 4 ok, the click on Applications opens its menu. Firefox and WebKit: not run.
+- Not run: t-idlemem, t-pyrw, t-tmpmem, the speed benches of memloop.md (bench.py, git, unpack, keystroke).
+
+## What holds the rest (Chromium, 1,499 MB run, `DETAIL=1`)
+
+| Part | MB | What would lower it |
+|---|---|---|
+| Workers: 44 in the fleet (35 threads of 12 programs, 2 idle, about 7 kernel threads) | about 590 | fewer workers: several Linux threads per worker (JSPI; needs kernel work) or hibernating program threads (Asyncify broke Xvfb) |
+| of it: JS heaps | 286 committed, 148 used | most of "used" is garbage a blocked worker never collects (a snapshot of one worker, which collects first, found 0.8 MB alive of 3.0) |
+| of it: native memory | about 300 | not broken down: Chromium's memory-infra dump does not finish while workers block |
+| Shared pool | about 270 dirty, 96 non-zero | pages a program wrote once stay dirty for good, zeroed or not: Chromium has no `memory.discard`. 150 short programs and 12 moves and 32 slides of growing ones went through it; which of them left the 170 MB was not measured |
+| Kernel memory | 226 | page cache of the programs 112 (below); image files 56; slab 12, stacks 9 |
+| V8's copy of each compiled program's bytes | 127 | smaller programs: shared libraries instead of GTK in each (pg-shared-libs) |
+| Compiled wasm code | 58 | the same |
+| Other browser processes | 66 | nothing here |
+
+Not done, with the MB each would give:
+- **Programs past Linux's page cache: about 88 MB.** Linux reads each program's file through its page cache (112 MB) only to hand the bytes
+  to the worker that compiles them. A small ticket file in `/.walios/run/` (a wasm header and the program's key) and the compiling worker
+  asking the packages worker for the bytes (over a shared scratch memory, the largest program long: 24 MB) would leave the page cache out and
+  save a 19 MB read through virtio-fs and a hash of all bytes on every first start. About 150 lines in pkg-fs.js, pkg-worker.js, pkg-host.js,
+  fast.js and patch-fast.mjs; not started.
+- **The image as an EROFS root: at most 40 MB** now that the 16 KB kernel holds the image's files in 56 MB.
+
+Tried and not kept:
+- V8 with a 1 MB young generation (`JSFLAGS=--max-semi-space-size=1`): 1,566 MB against 1,604 to 1,672 without (64 KB kernel). A browser
+  flag, not something a page can set; it shows the young generation is about 50 MB of the heaps, not the bulk.
+- Making every worker allocate and free a 300 MB ArrayBuffer to make it collect (over DevTools, `NUDGE=`): heaps 298 -> 273 MB committed.
+  Not worth a hack.
