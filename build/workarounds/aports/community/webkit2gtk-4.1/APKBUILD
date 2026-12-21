@@ -1,0 +1,116 @@
+# walios farm override of Alpine's community/webkit2gtk-4.1: WebKitGTK for GTK 3 on X11, static, for
+# wasm32. JavaScriptCore runs as an interpreter (CLoop): wasm cannot run machine code made at run
+# time, so there is no JIT and no WebAssembly. Left out, each because walios has no use or no
+# library for it yet: video and audio (gstreamer), WebGL, the bubblewrap sandbox, spell checking,
+# speech, gamepads, geolocation, libsecret, AVIF, JPEG XL, WOFF2, hyphenation, Wayland,
+# introspection, WebDriver. The programs: MiniBrowser, WebKitWebProcess, WebKitNetworkProcess.
+pkgname=webkit2gtk-4.1
+pkgver=2.54.4
+pkgrel=0
+pkgdesc="WebKit for GTK 3 (libsoup 3), interpreter only, for walios"
+url="https://webkitgtk.org/"
+arch="all"
+license="LGPL-2.0-or-later AND BSD-2-Clause"
+options="!check"
+# ruby and unifdef, which the build runs on the build machine, come from build/farm/apt-tools.sh
+makedepends="
+	cmake
+	gnutls-dev
+	gperf
+	gtk+3.0-dev
+	harfbuzz-dev
+	icu-dev
+	lcms2-dev
+	libepoxy-dev
+	libgcrypt-dev
+	libjpeg-turbo-dev
+	libpng-dev
+	libsoup3-dev
+	libtasn1-dev
+	libwebp-dev
+	libxml2-dev
+	libxslt-dev
+	libxt-dev
+	pango-dev
+	python3
+	samurai
+	sqlite-dev
+	"
+source="https://webkitgtk.org/releases/webkitgtk-$pkgver.tar.xz
+	cloopfix.patch
+	x11-include-order.patch
+	"
+builddir="$srcdir/webkitgtk-$pkgver"
+
+# edit <file> <perl expression> <grep -E that must match afterwards>: a port edit by pattern, checked,
+# so a new WebKit version fails here instead of building something else
+_edit() {
+	[ -f "$1" ] || { echo "webkit: no $1" >&2; return 1; }
+	perl -0pi -e "$2" "$1"
+	grep -qE "$3" "$1" || { echo "webkit: $1 did not change" >&2; return 1; }
+	echo "webkit: edited $1" >&2
+}
+
+prepare() {
+	default_prepare
+	# double-conversion: wasm has IEEE doubles with correct rounding (WebKit's copy does not know wasm)
+	_edit Source/WTF/wtf/dtoa/utils.h 's/#if (defined\(_M_X64\) \|\| defined\(__x86_64__\))/#if defined(__wasm__) || $1/' '__wasm__'
+	# RawHex has no constructor that `unsigned int` matches exactly on wasm32: two debug prints
+	_edit Source/JavaScriptCore/bytecode/ExpressionInfo.cpp 's/RawHex\(value\)/RawHex(static_cast<uint64_t>(value))/g' 'RawHex\(static_cast<uint64_t>\(value\)\)'
+	# an option of type `unsigned long` (size_t on wasm32) has no parse<> of its own
+	_edit Source/JavaScriptCore/runtime/Options.cpp 's/(template<>\s*\nstd::optional<OptionsStorage::Double> parse)/#if defined(__wasm32__)\ntemplate<>\nstd::optional<unsigned long> parse(const char* string)\n{\n    auto v = parse<OptionsStorage::Size>(string);\n    if (!v)\n        return std::nullopt;\n    return static_cast<unsigned long>(*v);\n}\n#endif\n\n$1/' 'std::optional<unsigned long> parse'
+	# walios links statically: WebKit's own libraries as archives, so that cmake hands their
+	# dependencies on to the three programs
+	local f; for f in $(grep -rlE '_LIBRARY_TYPE (SHARED|MODULE)' Source/cmake Source/WTF Source/JavaScriptCore Source/WebCore Source/WebKit --include=CMakeLists.txt --include='*.cmake' 2>/dev/null); do
+		sed -i -E 's/(_LIBRARY_TYPE) SHARED/\1 STATIC/' "$f"; echo "webkit: static libraries in $f: $(grep -cE '_LIBRARY_TYPE STATIC' "$f")" >&2
+	done
+}
+
+build() {
+	# unified sources need up to 2 GB per compile job
+	local mem_kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+	local compile_max=$(( mem_kb / (2 * 1024 * 1024) ))
+	[ "$compile_max" -lt 1 ] && compile_max=1
+	[ "$compile_max" -gt "${JOBS:-$compile_max}" ] && compile_max=$JOBS
+	export WEBKIT_NINJA_COMPILE_MAX=$compile_max
+	msg "WEBKIT_NINJA_COMPILE_MAX=$WEBKIT_NINJA_COMPILE_MAX"
+	# no debug information: it doubles the build's time and disk use. SIMDe takes clang's
+	# __FLT16_MIN__ as "_Float16 works", which is not so on wasm32.
+	export CFLAGS="$CFLAGS -g0 -U_FORTIFY_SOURCE -DSIMDE_FLOAT16_API=1 -Wno-error"
+	export CXXFLAGS="$CXXFLAGS -g0 -U_FORTIFY_SOURCE -DSIMDE_FLOAT16_API=1 -Wno-error"
+
+	cmake -B build -G Ninja \
+		-DPORT=GTK \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_SYSTEM_PROCESSOR=wasm32 \
+		-DCMAKE_SKIP_RPATH=ON \
+		-DCMAKE_INSTALL_PREFIX=/usr \
+		-DCMAKE_INSTALL_LIBDIR=lib \
+		-DUSE_GTK4=OFF \
+		-DENABLE_JIT=OFF -DENABLE_C_LOOP=ON -DENABLE_DFG_JIT=OFF -DENABLE_FTL_JIT=OFF \
+		-DENABLE_WEBASSEMBLY=OFF -DENABLE_SAMPLING_PROFILER=OFF \
+		-DUSE_SYSTEM_MALLOC=ON -DUSE_LIBBACKTRACE=OFF -DDEVELOPER_MODE=OFF \
+		-DENABLE_X11_TARGET=ON -DENABLE_WAYLAND_TARGET=OFF \
+		-DENABLE_MINIBROWSER=ON \
+		-DENABLE_DOCUMENTATION=OFF -DENABLE_INTROSPECTION=OFF -DENABLE_JOURNALD_LOG=OFF \
+		-DENABLE_API_TESTS=OFF -DENABLE_LAYOUT_TESTS=OFF -DENABLE_WEBDRIVER=OFF \
+		-DENABLE_VIDEO=OFF -DENABLE_WEB_AUDIO=OFF -DENABLE_MEDIA_STREAM=OFF -DENABLE_MEDIA_SOURCE=OFF \
+		-DENABLE_ENCRYPTED_MEDIA=OFF -DENABLE_WEB_CODECS=OFF -DENABLE_MEDIA_RECORDER=OFF \
+		-DENABLE_WEBGL=OFF -DENABLE_GAMEPAD=OFF -DENABLE_GEOLOCATION=OFF -DENABLE_PDFJS=OFF \
+		-DENABLE_SPELLCHECK=OFF -DENABLE_SPEECH_SYNTHESIS=OFF -DENABLE_BUBBLEWRAP_SANDBOX=OFF \
+		-DUSE_GSTREAMER_TRANSCODER=OFF -DUSE_FLITE=OFF \
+		-DUSE_LIBSECRET=OFF -DUSE_AVIF=OFF -DUSE_JPEGXL=OFF -DUSE_WOFF2=OFF -DUSE_LIBHYPHEN=OFF \
+		-DUSE_LIBDRM=OFF -DUSE_GBM=OFF -DUSE_SYSTEM_SYSPROF_CAPTURE=NO -DUSE_ATSPI=OFF
+	# -k 0: one run lists every file that does not compile, not only the first
+	cmake --build build -- -k 0
+}
+
+package() {
+	DESTDIR="$pkgdir" cmake --install build
+}
+
+sha512sums="
+9bb45ba392f3e714ed9c340cafa02f4d373868577058038a1420aa929a7af88aabc5e00d33b68e7691d1235bfb5ed24e3a54e2f339d81e3168b01d4c162f5818  webkitgtk-2.54.4.tar.xz
+49acf07095abb3c6114790b676f1fe4c1f6c4c4d66d2aed525e61291bd9857386749cc31a521e3f739758ed6d6b0e176a45543e7c58ca16c9c1b266222d362ed  cloopfix.patch
+0491cf01c9fcb4cc874374ab5a41592dd737285c3ca0d821c0de38b82be66e785a977ffc1dd547e48592961dde940c8e0133e927c8d5307b41b29984eb413b52  x11-include-order.patch
+"

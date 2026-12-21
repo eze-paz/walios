@@ -5,3 +5,7 @@
 # eudev...) in every configure check, and Alpine builds it three times (pam, kerberos5, plain).
 # farm-2026-12-14-235 and -236 were killed at 1500 s in the second configure.
 openssh 4500
+#
+# webkit2gtk-4.1: about 6,000 C++ files as unified sources, 2 to 5 hours on a 4-core runner. Its job
+# gets farm-wave.yml's longer limit too.
+webkit2gtk-4.1 19800
