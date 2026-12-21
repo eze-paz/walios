@@ -27,7 +27,7 @@
 - patch 0027-translator-hot-1000-nofree.patch
 - patch 0028-translator-drop-on-code-write.patch
 - config.h: // #define DISABLE_THREADS #define HAVE_FORK #define HAVE_SCM_CREDENTIALS 
-- blink.wasm: 696598 bytes, 570 s
-- release penguin-blink-39: blink.wasm.gz, sha256 of blink.wasm 2bc1eaed921deafe76cda8e4b78d0927a0f6949d46e2d9d1a556b7ae18877db5
+- blink.wasm: 696598 bytes, 567 s
+- release penguin-blink-40: blink.wasm.gz, sha256 of blink.wasm ebf91d1fcc318d79623a2afe8ca06b2ab90435ae2f4aadcc65a104883ed39617
 
-Run 50686776766 on 77e58e0f: success
+Run 50779993673 on 9bbfc182: success
