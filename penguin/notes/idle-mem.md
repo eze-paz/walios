@@ -64,3 +64,35 @@ Not repairable by a config knob: the kernel's memory is a wasm import grown by L
 `run-chrome.mjs`: `KARG` (extra kernel cmdline) and `MINIMAL` (boot without the Python
 initramfs), both for measurements. The production analogue of MINIMAL is a lazy rootfs
 (virtio over HTTP instead of a boot cpio) — not built.
+
+## Round 3: the two big levers (2026-12-21, headless Chromium on the Mac, one run each)
+
+**Lazy rootfs** (fs-hook.mjs `SMALL=1` + `FS` packages): busybox and the Python binary in the
+initramfs, stdlib and numpy as virtio-fs packages fetched when first used (`t-mem-fs.mjs` is the
+hook that measures memory and mounts storage at once; `run-lazy.mjs` the runner; `t-idle-lazy.sh`
+the guest). numpy imported and used, 14.9 MB fetched in 327 reads, boot 377 ms:
+
+| | own / RAM, MB | touched pages |
+|---|---:|---:|
+| full initramfs, Python never used (round 2) | 612 / 905 | 584 |
+| busybox-only initramfs, Python never used (round 2, MINIMAL) | 482 / 605 | 584 |
+| busybox-only, Python + numpy used once, idle 40 s | 736 / 647 | 1,154 |
+
+Once the stdlib and numpy are read, Linux's page cache holds them in the shared memory and the
+cost lands about where unpacking puts it (compare 723 / 658 after a full-initramfs burst). So the
+lazy rootfs pays only for what is never used; its other wins are boot size and starting sooner.
+The first idle reading, 884 / 712 with 75 workers, falls to 736 / 647 as the reaper closes the
+fetch-time workers.
+
+**Idle workers scale with the vCPU count.** `options.cpus` (the devicetree's ncpus), not the
+`nr_cpus` cmdline, decides how many kthread workers Linux makes:
+
+| cpus | workers at boot-idle | own / RAM, MB |
+|---:|---:|---:|
+| 4 (default) | 61 | 612 / 905 |
+| 1 | 40 | 515 / 822 |
+
+Four vCPUs cost about 21 extra workers and 97 MB of footprint at rest, roughly 5 MB per idle
+worker. A machine that wants the memory back can boot with fewer vCPUs; a production knob already
+exists (`cpus` in bootMachine), so no engine change is needed — only a choice, which is not made
+here. Kthreads sharing one worker would cut deeper and is a host redesign.
