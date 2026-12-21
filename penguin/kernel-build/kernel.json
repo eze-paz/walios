@@ -1,11 +1,11 @@
 {
   "penguin": {
     "file": "penguin-kernel-penguin.tar.gz",
-    "sha256": "5d14250ae10823e272ea0d79fc08c283c07c0777877e4a51449c2e84a13976f1",
-    "size": 2225702,
-    "dropbox": "https://dl.dropboxusercontent.com/scl/fi/bitbnwaxuon9ssy3ubwjl/penguin-kernel-penguin.tar.gz?rlkey=9a7l8kdccfhlz1ybdxzka4lbt&v=5d14250a",
-    "vmlinux_sha256": "e6405ad9e1d1fbb195f42c047cc7ed39dd9d093d8cfc9b2dcd4ef9869cd685e0",
-    "built": "2026-12-19"
+    "sha256": "630d763998156b16b7103897cefc8c7457979b8e4e801a56e2a2397e027c6656",
+    "size": 2041812,
+    "dropbox": "https://dl.dropboxusercontent.com/scl/fi/kl0d8ev75ntce50jc99k5/penguin-kernel-penguin.tar.gz?rlkey=xwelutps1bjdugubjsn5icegc&v=630d7639",
+    "vmlinux_sha256": "be38aa3687692093109a8cf0064eecaa259c098346ebbc22998ec61193753d0a",
+    "built": "2026-12-21"
   },
   "stock": {
     "file": "penguin-kernel-stock.tar.gz",
@@ -13,6 +13,6 @@
     "size": 2187118,
     "dropbox": "https://dl.dropboxusercontent.com/scl/fi/eicy35yotji5hw78hr7z5/penguin-kernel-stock.tar.gz?rlkey=qllfv60q9o90jg90dtfxg4mi9&v=e9b98126",
     "vmlinux_sha256": "d3200c363bd89eb5fddda0ea1f104dc26257aef356497d84b527398a4351cd6d",
-    "built": "2026-12-19"
+    "built": "2026-12-21"
   }
 }

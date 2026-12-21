@@ -1,30 +1,98 @@
+# Idle memory in the browser (2026-12-21)
 
-## Round 4: real kernel rebuilds through kernel-build/ (2026-12-21)
+Question: what does a resting Penguin tab cost, and how much of it can go?
 
-Run 50775983230 (branch idle-mem): penguin.config plus "# CONFIG_EXT2_FS is not set",
-"# CONFIG_SQUASHFS is not set", "# CONFIG_EROFS_FS is not set",
-"# CONFIG_MAGIC_SYSRQ is not set", "# CONFIG_SCHED_STACK_END_CHECK is not set".
-Its .config has CONFIG_NR_CPUS=64 despite CONFIG_NR_CPUS=1 in penguin.config: arch/wasm selects
-SMP unconditionally, which overrides "# CONFIG_SMP is not set". vmlinux.wasm is 191,536 bytes
-smaller than penguin@cb8ae9f's (6,187,661 vs 6,379,197), sha256 db64695a, and its t-kernel.sh,
-t-fork.sh and t-start.sh all pass on the runner. Measured in Chromium on the Mac at idle (one run):
-628 / 917 MB with 64 workers, touched=584 — no saving against 612 / 905. Slimming the config alone
-does not touch the idle cost; the workers are the cost.
+Measured with `t-tabmem.mjs` (sums the memory of the browser's processes a run
+started; on the Mac the footprint the system counts, plus what is in RAM), 2.5 s
+after the label appears, headless Chromium on the Mac mini, one run each —
+single runs, so small differences are not certain.
 
-So the change that matters is patches/up-boot.patch: it removes arch/wasm's unconditional
-`select SMP` and defaults SMP off, which lets the UP build exist (smp.o was already
-obj-$(CONFIG_SMP)). The stock reference kernel is untouched, the patch applies to the penguin
-kernel only. Two failed builds taught the two places the arch assumed SMP: GENERIC_IRQ_MIGRATION had to be
-selected only with SMP, globals.c needed linux/smp.h, and setup.c's smp_init_cpus declaration and
-call needed #ifdef CONFIG_SMP. Run 50783084375 then succeeded with CONFIG_NR_CPUS=1: t-kernel.sh
-5 of 5, t-fork.sh 18 of 18, t-start.sh 16 of 16 on the runner. vmlinux.wasm is 5,805,461 bytes,
-573,736 smaller than penguin@cb8ae9f's; the Node runner's best boot is 924 ms against stock 1,471 ms.
-Package: release penguin-kernel-28, penguin-kernel-penguin.tar.gz sha256
-630d763998156b16b7103897cefc8c7457979b8e4e801a56e2a2397e027c6656 (GitHub release, not on Dropbox yet).
+## Where idle memory sits (Penguin as of penguin@cb8ae9f)
 
-**UP kernel, headless Chromium on the Mac, one run: 467 / 774 MB at idle, 31 workers made, 20 guest
-tasks, touched=584.** The same kernel passes t-fork.sh 18 of 18 in Chromium on the Mac. Compare
-634 / 934 and 66 workers on penguin@cb8ae9f, and 612 / 905 on this branch before the kernel change.
-So the genuine kernel change removes about 145 MB of footprint at rest versus the branch's earlier
-state, chiefly by ending the per-CPU workers rather than by shrinking the kernel text. It is a
-uniprocessor machine: this is a footprint-for-parallelism trade, not a free win.
+- ~50 workers running Linux's own kernel threads (each a JS worker with a
+  kernel instance). Not touched here: fewer needs a different kernel or a
+  redesign of how kernel threads map to workers.
+- the kernel memory: 128 MB reserved, size fixed by the packaged kernel's
+  devicetree (`memory.minimum`), not settable at boot.
+- the shared pool: grown to 300 MB in 64 MB steps, of which only the touched
+  pages (584 = 37 MB at rest) cost real memory; reserved pages cost nothing.
+- kept idle fast-start workers: the page booted 8 spare workers and the fleet
+  kept up to 12 idle ones, for ever. `POOL=1` measured 634→604 MB own
+  (934→901 RAM), so the kept workers cost about 30 MB.
+
+## Changed on this branch
+
+- Engine default warm stock 8→2 workers (fleet stock and platform pool;
+  `WORKER_POOL`/`POOL` still override).
+- A fast-start worker idle beyond the stock for 10 s (`FLEET_REAP`, 0 = off)
+  ends itself the way retire() does: spare block dropped, fleet told, worker
+  closed. The first version only marked the worker gone in the fleet's table
+  and closed nothing — `reap_self` fixes that; workers added during a burst arm
+  the reaper when they become idle in retire(), not only at boot.
+
+## Numbers
+
+| | baseline penguin | idle-mem |
+|---|---:|---:|
+| boot-idle, own / RAM, MB | 634 / 934 | 612 / 905 |
+| workers constructed at boot-idle | 66 | 61 |
+| after a Python bench + 30 shells, own / RAM, MB | — | 723 / 658 |
+| 12 s later, reaper done, own / RAM, MB | — | 720 / 544 |
+
+Boot to first output stayed ~0.25-0.4 s. After the burst the footprint stays
+up while RAM drops: the Mac was busy with two other runs, so pages likely went
+to compression; read the reaped numbers as rough.
+
+## Checked
+
+- `t-fork.sh` on the branch, headless Chromium on the Mac: 18 of 18 ok.
+- Not run: the full check (mods, stop, t-start), Firefox and WebKit.
+
+## Round 2: where the rest goes, and what does not help (2026-12-21, same setup)
+
+| run | own / RAM, MB | notes |
+|---|---:|---|
+| idle-mem as committed | 612 / 905 | baseline for this round |
+| `KARG=nr_cpus=1` | 612 / 530 | footprint and worker count unchanged: the ~50 kernel threads are not mostly per-CPU, so a kernel built for fewer CPUs would buy nothing |
+| `MINIMAL=1` (no Python in the initramfs) | **482 / 605** | the Python initramfs costs about 130 MB at boot even when nothing runs: its cpio sits in kernel memory for ever, and init unpacks it into the rootfs (also kernel memory) |
+
+The guest runs 57 tasks at rest. `FLEET_REAP` after a burst trims RAM (658 to 544 MB in round 1).
+
+Not repairable by a config knob: the kernel's memory is a wasm import grown by Linux itself
+(min 23 pages, max 4 GB read from the binary; no memory section, no fixed 128 MB to patch), so
+"idle kernel memory" is pages Linux actually touched, not a reservation. New knobs in
+`run-chrome.mjs`: `KARG` (extra kernel cmdline) and `MINIMAL` (boot without the Python
+initramfs), both for measurements. The production analogue of MINIMAL is a lazy rootfs
+(virtio over HTTP instead of a boot cpio) — not built.
+
+## Round 3: the two big levers (2026-12-21, headless Chromium on the Mac, one run each)
+
+**Lazy rootfs** (fs-hook.mjs `SMALL=1` + `FS` packages): busybox and the Python binary in the
+initramfs, stdlib and numpy as virtio-fs packages fetched when first used (`t-mem-fs.mjs` is the
+hook that measures memory and mounts storage at once; `run-lazy.mjs` the runner; `t-idle-lazy.sh`
+the guest). numpy imported and used, 14.9 MB fetched in 327 reads, boot 377 ms:
+
+| | own / RAM, MB | touched pages |
+|---|---:|---:|
+| full initramfs, Python never used (round 2) | 612 / 905 | 584 |
+| busybox-only initramfs, Python never used (round 2, MINIMAL) | 482 / 605 | 584 |
+| busybox-only, Python + numpy used once, idle 40 s | 736 / 647 | 1,154 |
+
+Once the stdlib and numpy are read, Linux's page cache holds them in the shared memory and the
+cost lands about where unpacking puts it (compare 723 / 658 after a full-initramfs burst). So the
+lazy rootfs pays only for what is never used; its other wins are boot size and starting sooner.
+The first idle reading, 884 / 712 with 75 workers, falls to 736 / 647 as the reaper closes the
+fetch-time workers.
+
+**Idle workers scale with the vCPU count.** `options.cpus` (the devicetree's ncpus), not the
+`nr_cpus` cmdline, decides how many kthread workers Linux makes:
+
+| cpus | workers at boot-idle | own / RAM, MB |
+|---:|---:|---:|
+| 4 (default) | 61 | 612 / 905 |
+| 1 | 40 | 515 / 822 |
+
+Four vCPUs cost about 21 extra workers and 97 MB of footprint at rest, roughly 5 MB per idle
+worker. A machine that wants the memory back can boot with fewer vCPUs; a production knob already
+exists (`cpus` in bootMachine), so no engine change is needed — only a choice, which is not made
+here. Kthreads sharing one worker would cut deeper and is a host redesign.
