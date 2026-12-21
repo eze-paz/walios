@@ -79,6 +79,23 @@ build() {
 	export CFLAGS="$CFLAGS -g0 -U_FORTIFY_SOURCE -DSIMDE_FLOAT16_API=1 -Wno-error"
 	export CXXFLAGS="$CXXFLAGS -g0 -U_FORTIFY_SOURCE -DSIMDE_FLOAT16_API=1 -Wno-error"
 
+	# WebKit finds the overlay's ccache, a wasm program: run through the build host it loses the environment
+	# wali-cc takes the overlay's include path from ("zlib.h file not found" in Skia)
+	export WK_USE_CCACHE=NO
+	# The farm's glib names gsize "unsigned int"; size_t and uintptr_t are "unsigned long" on wasm32 (same
+	# size). C does not mind, C++ does: WebKit declares g_malloc(size_t) and passes size_t* for gsize*
+	# ("conflicting types for g_malloc"). For this build the overlay's glibconfig.h says long. The cure
+	# belongs in walios's glib (its configure should pick long, as size_t is), not here.
+	local gc="$OVERLAY/usr/lib/glib-2.0/include/glibconfig.h"
+	sed -i -e 's/^typedef signed int gssize;/typedef signed long gssize;/' -e 's/^typedef unsigned int gsize;/typedef unsigned long gsize;/' \
+		-e 's/^typedef signed int gintptr;/typedef signed long gintptr;/' -e 's/^typedef unsigned int guintptr;/typedef unsigned long guintptr;/' \
+		-e 's/^#define G_GSIZE_MODIFIER ""/#define G_GSIZE_MODIFIER "l"/' -e 's/^#define G_GSSIZE_MODIFIER ""/#define G_GSSIZE_MODIFIER "l"/' \
+		-e 's/^#define G_GSIZE_FORMAT "u"/#define G_GSIZE_FORMAT "lu"/' -e 's/^#define G_GSSIZE_FORMAT "i"/#define G_GSSIZE_FORMAT "li"/' \
+		-e 's/^#define G_GINTPTR_MODIFIER      ""/#define G_GINTPTR_MODIFIER      "l"/' -e 's/^#define G_GINTPTR_FORMAT        "i"/#define G_GINTPTR_FORMAT        "li"/' \
+		-e 's/^#define G_GUINTPTR_FORMAT       "u"/#define G_GUINTPTR_FORMAT       "lu"/' "$gc"
+	grep -q "typedef unsigned long gsize;" "$gc" || { echo "webkit: glibconfig.h did not change" >&2; return 1; }
+	echo "webkit: $(grep -cE "typedef (un)?signed long g(s?size|u?intptr);" "$gc") glib size types are long for this build" >&2
+
 	cmake -B build -G Ninja \
 		-DPORT=GTK \
 		-DCMAKE_BUILD_TYPE=Release \
