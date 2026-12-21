@@ -146,3 +146,41 @@ in WebKit; hibernation off gives 810-830 too); unpack 8,092-8,394 (base 7,652-7,
 
 Full check on pg-mem-floor (ffb0ab6, hibernation on): t-fork 18, mods 15, stop 13, t-start 16 ok, t-idlemem 11, t-pyrw 13, t-tmpmem 13, in
 Chromium, Firefox and WebKit, 0 FAIL.
+
+## pg-mem-pagesize (2026-12-21): kernels built on Actions (approved by the user), 16 KB pages
+
+Builds (`penguin-kernel` workflow, started by pushing; runner: t-kernel 5, t-fork 18, t-start 16 ok on both):
+- pg-mem-floor, run 50800350794: hotplug (zz-cpu-hotplug.patch) + trimmed config, 64 KB pages. Release penguin-kernel-30.
+- pg-mem-pagesize, run 50800358705: the same + 16 KB pages (page-size-16k.patch, CONFIG_PAGE_SIZE_16KB=y, PAGE_SHIFT 14). Release
+  penguin-kernel-31, vmlinux sha256 239ef14a..., package sha256 4700abbf... Its hibernation kernel was built on the Mac with hib/build.sh.
+Not on Dropbox: `kernel-build/kernel.json` still names the 2026-12-20 kernel; publishing (kernel-build/publish-box.sh) is the owner's step.
+Emergency workqueue threads: none to build; fewer-kthreads.patch already makes no rescuers. Hotplug lowers memory only against a 4-CPU boot.
+
+16 KB pages, idle tab in Chromium: kernel memory 84 -> 51 MB (Slab 44 -> 13.5 MB, Cached 11.6 -> 5 MB).
+
+Idle, t-idlemem PERSIST=1 IDLE=30, floor with today's kernel (64 KB) and with penguin-kernel-31 (16 KB) taking turns, 3 rounds, MB:
+
+| | Chromium | Firefox | WebKit |
+|---|---|---|---|
+| 64 KB | 666, 621, 588 | 1,070, 1,119, 1,080 | 1,016, 1,020, 1,028 |
+| 16 KB | 582, 573, 574 | 1,071, 1,045, 1,050 | 971, 962, 701 |
+| after the 300 MB Python, 64 KB | 978, 968, 945 | 1,409, 1,458, 1,418 | 1,341, 1,344, 1,352 |
+| after the 300 MB Python, 16 KB | 905, 892, 927 | 1,391, 1,378, 1,388 | 1,291, 1,285, 1,011 |
+| desktop, 64 KB | 1,846, 1,884 | 3,185, 3,386 | 2,861, 3,152 |
+| desktop, 16 KB | 1,749, 1,671 | 3,027, 2,994 | 2,439, 2,530 |
+
+Speed, 64 KB / 16 KB in turns, 2 rounds (Chromium; Firefox; WebKit):
+- bench.py best: 260.6-261.2 / 258.1-264.1; 309.0-311.6 / 311.7-316.8; 271.4-276.6 / 271.3-284.7
+- first command: 491-492 / 463-471; 745-794 / 738-770; 888-898 / 858-898
+- git first run: 1,457-1,478 / 1,445-1,570; 2,123-2,187 / 2,078-2,113; 2,247-2,349 / 2,303-2,389
+- 200 commands: 140-152 / 135-142; 132-142 / 144-178; 124 / 114-118
+- unpack: 3,864-3,972 / 3,807-4,044; 8,312-8,332 / 8,023-8,272; 10,347-10,391 / 10,147-10,186
+- clone --depth 1: 2,306-2,441 / 2,492-2,519; 3,503-3,850 / 3,435-3,512; 2,940-3,137 / 3,107-3,116
+- clone full: 8,968-8,997 / 9,030-9,063; 8,991-9,234 / 9,221-9,248; 10,370-10,447 / 10,486-10,532
+- desktop first frame: 3,684-3,839 / 3,890-3,894; 4,848-5,049 / 4,838-4,902; 11,001-11,755 / 10,800-11,203
+- key to framebuffer: 4.4 / 4.3-4.4; 5.8-6.1 / 5.7; 4.4-4.7 / 4.3-4.6
+The Chromium keystroke check failed once more on 64 KB with hibernation on ("no terminal in 60 s"): 3 failures in about 9 Chromium runs with
+hibernation on, none in 4 with it off; passed both runs on 16 KB. Not explained.
+
+Full check on 16 KB (copy of pg-mem-floor with penguin-kernel-31 and its hibernation kernel): t-fork 18, mods 15, stop 13, t-start 16 ok,
+t-idlemem 11, t-pyrw 13, t-tmpmem 13, in Chromium, Firefox and WebKit, 0 FAIL.

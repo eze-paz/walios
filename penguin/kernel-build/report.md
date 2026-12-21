@@ -1,12 +1,13 @@
 # Penguin kernel build
 
 - tombl/distro d099b98a8d430f72c4d9a1735dbfc196b66ceafd, tombl/linux "4e884b98f8c63a62a7760ee5a9a4eef2f975d39e", system x86_64-linux
-- stock kernel rebuilt here and identical to the cached build (159 s)
-- penguin kernel built in 128 s
+- stock kernel rebuilt here and identical to the cached build (151 s)
+- penguin kernel built in 116 s
   - patch fewer-kthreads.patch
   - patch fork-with-threads.patch
   - patch fuse-bounce.patch
   - patch grow-in-steps.patch
+  - patch page-size-16k.patch
   - patch zz-cpu-hotplug.patch
   - CONFIG_LOCALVERSION="-penguin"
   - CONFIG_INOTIFY_USER=y
@@ -18,6 +19,7 @@
   - CONFIG_LOG_BUF_SHIFT=12
   - CONFIG_LOG_CPU_MAX_BUF_SHIFT=0
   - CONFIG_BASE_SMALL=y
+  - CONFIG_PAGE_SIZE_16KB=y
 <details><summary>penguin .config (set options)</summary>
 
 ```
@@ -130,10 +132,12 @@ CONFIG_LTO_NONE=y
 CONFIG_HAVE_CFI_ICALL_NORMALIZE_INTEGERS=y
 CONFIG_PGTABLE_LEVELS=2
 CONFIG_HAVE_EXIT_THREAD=y
+CONFIG_HAVE_PAGE_SIZE_16KB=y
 CONFIG_HAVE_PAGE_SIZE_64KB=y
-CONFIG_PAGE_SIZE_64KB=y
+CONFIG_PAGE_SIZE_16KB=y
+CONFIG_PAGE_SIZE_LESS_THAN_64KB=y
 CONFIG_PAGE_SIZE_LESS_THAN_256KB=y
-CONFIG_PAGE_SHIFT=16
+CONFIG_PAGE_SHIFT=14
 CONFIG_COMPAT_32BIT_TIME=y
 CONFIG_ARCH_NO_PREEMPT=y
 CONFIG_FUNCTION_ALIGNMENT=0
@@ -317,10 +321,10 @@ CONFIG_IO_URING_BPF=y
 | | vmlinux.wasm | gzip -9 | brotli -q 11 | package .tar.gz |
 |---|---:|---:|---:|---:|
 | stock | 6279105 | 2130349 | 1697319 | 2187118 |
-| penguin | 5396373 | 1948310 | 1551675 | 2006035 |
+| penguin | 5397188 | 1948473 | 1551338 | 2006275 |
 - stock: Linux version 7.1.5 (nixbld@localhost) (clang version 22.1.8, LLD 22.1.8) #4e884b98 SMP 2026-10-27, sha256 d3200c363bd89eb5fddda0ea1f104dc26257aef356497d84b527398a4351cd6d
-- penguin: Linux version 7.1.5-penguin (nixbld@localhost) (clang version 22.1.8, LLD 22.1.8) #4e884b98 SMP 2026-10-27, sha256 098e887be9b0aa8db885d250458d06f8bea2e8fc690407a0d4b5aaab506a1cda
-    989395c8e891351c1e758805e3b1f7a9268c24509fa752f639d579fa0020f781  penguin-kernel-penguin.tar.gz
+- penguin: Linux version 7.1.5-penguin (nixbld@localhost) (clang version 22.1.8, LLD 22.1.8) #4e884b98 SMP 2026-10-27, sha256 239ef14a839f293fa0383391718a5ef62c83de8a4eb81923ed31a26e1647d556
+    4700abbf4710fcc53cac939db94ebaf092c01795f9777c19a2f967301f34fb11  penguin-kernel-penguin.tar.gz
     e9b981266e5cbeef55016be3ecc085b59c4809b7b01b995d5f4d2f2341f00beb  penguin-kernel-stock.tar.gz
 
 ## Penguin on these kernels (Node v24.22.3, GitHub runner, 4 CPUs, BLOCKS=4095)
@@ -339,8 +343,8 @@ FAIL semaphores: got [semget: Function not implemented] want [2,0 busy]
 FAIL messages: got [msgget: Function not implemented] want [from child 0]
 FAIL ipcs: got [0] want [1]
 __DONE__
-[pool] outs=0 ins=0 outPages=0 moves=2 peak=1213 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=6 ticks=72 slid=1 given=0 touched=1213
-[4781 ms, script finished]
+[pool] outs=0 ins=0 outPages=0 moves=3 peak=1061 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=6 ticks=84 slid=1 given=0 touched=1061
+[4476 ms, script finished]
 ```
 </details>
 - t-fork.sh: 18 ok, 0 failed
@@ -359,14 +363,14 @@ ok   semaphores
 ok   messages
 ok   ipcs
 __DONE__
-[pool] outs=0 ins=0 outPages=0 moves=4 peak=1167 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=6 ticks=83 slid=0 given=0 touched=1167
-[6336 ms, script finished]
+[pool] outs=0 ins=0 outPages=0 moves=4 peak=1109 failed=0 waits=0 denied=0 usMoved=0 asked=0 blocks=6 ticks=80 slid=0 given=0 touched=1109
+[6030 ms, script finished]
 ```
 </details>
 - t-fork.sh: 18 ok, 0 failed
 - t-start.sh: 16 ok, 0 failed
 
-Boot, best of 7 alternating rounds: stock 1265 ms (uptime at init 0.56 s), penguin 712 ms (uptime 0.29 s)
-- packages: release penguin-kernel-33, not on Dropbox yet
+Boot, best of 7 alternating rounds: stock 1113 ms (uptime at init 0.53 s), penguin 625 ms (uptime 0.25 s)
+- packages: release penguin-kernel-31, not on Dropbox yet
 
-Run 50826031196 on acfe9630: success
+Run 50800358705 on 52ee2dac: success
