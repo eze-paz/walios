@@ -31,7 +31,7 @@ worker (halt_worker) after reporting itself dead; bringing it online again spawn
  #endif
 --- a/arch/wasm/kernel/smp.c
 +++ b/arch/wasm/kernel/smp.c
-@@ -136,9 +136,9 @@
+@@ -136,9 +136,14 @@
  void __init smp_prepare_cpus(unsigned int max_cpus)
  {
  	unsigned int i;
@@ -40,16 +40,27 @@ worker (halt_worker) after reporting itself dead; bringing it online again spawn
 -		if (i < max_cpus)
 -			set_cpu_present(i, true);
 +		set_cpu_present(i, true);
++#ifdef CONFIG_HOTPLUG_CPU
++	/* one CPU at boot unless maxcpus= says otherwise: the others come online when needed (wasm_cpu_grow) */
++	if (!strstr(boot_command_line, "maxcpus="))
++		setup_max_cpus = 1;
++#endif
  }
  
  void __init smp_init_cpus(unsigned int ncpus)
-@@ -221,3 +221,69 @@
+@@ -221,3 +221,75 @@
  	if (err)
  		panic("Failed to request irq %u (ipi): %d\n", irq, err);
  }
 +
 +#ifdef CONFIG_HOTPLUG_CPU
 +#include <linux/irq.h>
++
++/* every CPU but the first can go offline (gives each its sysfs "online" file) */
++bool arch_cpu_is_hotpluggable(int cpu)
++{
++	return cpu != 0;
++}
 +
 +int __cpu_disable(void)
 +{
