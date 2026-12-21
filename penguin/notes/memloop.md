@@ -100,3 +100,49 @@ runs the checks below into `memloop-logs/` (not in git), `memloop-sum.mjs <label
   needs the owner's go-ahead (it would use the stored GitHub token and make a prerelease). The page-size patch is written (5 files of
   arch/wasm: Kconfig, the linear memory's growth counted in 64 KB pages, the boot memory, 64 KB wasm pages and AT_PAGESZ in binfmt_wasm,
   128 KB kernel stacks), not built.
+
+## pg-mem-floor (2026-12-21): everything that needs no new kernel, stacked
+
+Branch `pg-mem-floor` (from pg-mem-fingerprint) merges pg-mem-opt1-slimworker, pg-mem-opt4b-pkgdrop, pg-mem-opt5-erofs and pg-hibernate, plus:
+- fast.js: a big program found again by its fingerprint no longer keeps its bytes (`fpOf`) in the worker.
+- hib.js / patch-hib.mjs ([other]): hibernation of idle kernel threads on by default when `bin/vmlinux-hib.wasm` is there (HIB=0: off).
+  `bin/` is not in git: the file is built on the Mac with Binaryen (`bash hib/build.sh host/vmlinux.wasm vmlinux-hib.wasm hib/funcs.txt`).
+- patch-light.mjs ([other]): the kernel-thread bundle keeps its names. Minified, `start_fast` was renamed and hib.js's stack check never
+  passed: no kernel thread hibernated (fleet 23, `slept` 0).
+The erofs root is only a test hook (desktop); the idle tab's initramfs is 2 MB, so it changes nothing at idle.
+
+One idle worker (t-workermem.mjs, 40 workers, one module, one shared memory; each kind counted from the memory left after the previous kind
+ended): Chromium 2.85 empty, 2.4 with the host's worker code, 2.6 with a kernel instance; Firefox 2.5 / 3.35 / 3.4; WebKit unusable (memory
+falls while workers start). Page with the kernel compiled: 74 / 402 / 139 MB.
+
+Where Chromium's idle tab goes (t-memsteps.mjs PERSIST=1 GCTRACE=1 VMMAP=1, floor before hibernation, 677 MB): other browser processes 61;
+the renderer 616 = V8-tagged 398 (pool 131: a 128 MB region 121 dirty + 10; kernel memory 97: six 16 MB grow steps, every page dirty, of
+which Linux's non-zero pages are 24 to 29 MB (Slab 44, Cached 11, KernelStack 3); Python's compiled-module bytes 11; wasm code 10; JS heaps of
+39 workers 139, median 2.7 MB each, max 9.3) + PartitionAlloc 204 (two more copies of Python's bytes, 11.1 and 10.8; ArrayBuffers about 29;
+the rest, about 150, is the workers' native memory). So the "missing 200 MB" is the workers: about 290 MB (139 + 150) for 39, 7.4 MB each
+once they have run code, not 3; plus kernel memory 97 instead of 84, plus a third copy of Python.
+With hibernation on (587 MB in the same test): V8-tagged 332, JS heaps 113 in 34 isolates, PartitionAlloc 183; the two Python copies stay.
+
+Idle, `t-idlemem.mjs` PERSIST=1 IDLE=30, base (pg-mem-opts 6668ab0) and floor taking turns, 3 rounds, MB:
+
+| | Chromium | Firefox | WebKit |
+|---|---|---|---|
+| base | 704, 720, 668 | 1,106, 1,083, 1,145 | 1,041, 1,001, 1,067 |
+| floor, hibernation on | 648, 639, 592 | 1,143, 1,129, 1,069 | 1,025, 1,002, 994 |
+| workers at idle, base / floor | 23 / 8-9 | 23 / 8 | 23 / 8 |
+| after the 300 MB Python, base | 1,020, 983, 1,015 | 1,423, 1,409, 1,465 | 1,134, 1,303, 1,380 |
+| after the 300 MB Python, floor | 982, 948, 947 | 1,484, 1,467, 1,408 | 1,351, 1,322, 1,313 |
+
+Desktop MB (t-launch DESKMEM=20): base (morning) 2,251-2,285 / 3,997-4,106 / 3,205-3,322; floor 1,799-1,869 / 3,198-3,505 / 2,572-2,810.
+
+Speed. Chromium in turns with base (cb/cf, 3 rounds): bench.py best 261.5-271.0 / 262.7-355.6 (one round never tiered up); boot 484-499 /
+480-487; git first run 1,421-1,562 / 1,446-1,546; loop 200 138-157 / 126-140; **unpack 3,607-3,882 / 3,837-4,044**. Over every floor-family
+run today unpack is 3,786-4,090 against 3,607-3,882 for base. Bisected in turns (2 rounds each): without minify, without the packages drop,
+without zero pages and fingerprint, without the hibernation wiring: each alone stays at 3,786-4,021; not explained.
+Firefox and WebKit speed (floor, against the morning's base, not in turns): bench.py 311-316 / 272-287; boot 726-805 / 799-855 (base 714-717
+in WebKit; hibernation off gives 810-830 too); unpack 8,092-8,394 (base 7,652-7,908) / 9,849-10,326; desktop first frame 4,630-4,974 /
+10,930-11,667. Keystroke: 4.3 / 5.6-6.7 / 4.3-4.6 ms to the framebuffer; the Chromium keystroke check failed twice in the first speed run
+("no terminal in 60 s") and passed 3 of 3 with hibernation on and 3 of 3 off afterwards.
+
+Full check on pg-mem-floor (ffb0ab6, hibernation on): t-fork 18, mods 15, stop 13, t-start 16 ok, t-idlemem 11, t-pyrw 13, t-tmpmem 13, in
+Chromium, Firefox and WebKit, 0 FAIL.
