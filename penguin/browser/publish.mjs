@@ -1,8 +1,8 @@
 // Puts one release file of penguin-browser.yml on Dropbox, the walios way (run on the walios server by publish-box.sh, where the credential is):
-//   DBX_CRED=<cred.json> node publish.mjs <name> <file> <release tag>      name: blink or chromium
+//   DBX_CRED=<cred.json> node publish.mjs <name> <file> <release tag>      name: blink
 // The file goes to /walios-pkgs/penguin-<name>/<sha256[0:8]>/<file> (named by its content, so a new build never overwrites a published one)
 // with a public link, and one browser.json entry is printed: { file, sha256, size, dropbox, release, built }.
-// Read from disk in pieces: the server has 442 MB of memory and Chromium's root is bigger than that would allow at once.
+// Read from disk in pieces: the server has 442 MB of memory, and a file may be bigger than that.
 import crypto from 'node:crypto'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { pipeline } from 'node:stream/promises';
 import { Writable } from 'node:stream';
 import { upload, link } from '../../build/farm/cdn/dropbox.mjs';

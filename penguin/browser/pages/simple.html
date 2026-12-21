@@ -1,14 +1,14 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Chromium in Penguin</title></head>
+<html><head><meta charset="utf-8"><title>A page in Penguin</title></head>
 <body style="font: 18px sans-serif; background: #f4f0e8; margin: 24px">
-<h1>Chromium in Penguin</h1>
+<h1>A page in Penguin</h1>
 <p id="a">script did not run</p>
-<p>Alpine's x86-64 Chromium, run by Blink (walios's x86-64 emulator, in wasm), on Linux compiled to wasm, drawn by X11 in XFCE.</p>
+<p>A web browser on Linux compiled to wasm, drawn by X11 in XFCE.</p>
 <p>Other pages: <a href="heavy.html">heavy.html</a> (3,000 table rows built by script), <a href="about:blank">about:blank</a>.</p>
 <div id="done"></div>
 <script>
 let s = 0; for (let i = 0; i < 100000; i++) s += i;
 document.getElementById('a').textContent = 'js ran: ' + s + ' ' + navigator.userAgent.split(' ').pop();
-// the band says the script has finished; the timing in notes/chromium-xfce.md looks for its colour on the screen
+// the band says the script has finished; a timing test looks for its colour on the screen
 document.getElementById('done').style.cssText = 'height: 40px; background: rgb(222, 0, 111)';
 </script></body></html>

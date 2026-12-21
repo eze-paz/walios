@@ -1,48 +1,18 @@
-# Chromium for Penguin's desktop (penguin/browser/, notes in penguin/notes/chromium-xfce.md): Alpine's own x86-64 Chromium under walios's
-# x86-64 emulator Blink. Two release files, both built here: blink.wasm (walios's Blink with penguin/browser/blink-patches) and Chromium's
-# x86-64 root (penguin/browser/apk-x86.mjs). Dropbox publishing happens on the walios server (penguin/browser/publish-box.sh), as for Penguin's
-# kernel. The runs commit their reports back to the branch, so their results can be read without Actions API rights.
+# A web browser for Penguin's desktop (penguin/browser/, notes in penguin/notes/webkitgtk.md): WebKitGTK compiled to wasm with walios's
+# toolchain, JavaScriptCore as an interpreter (CLoop). Also blink.wasm, walios's x86-64 emulator with penguin/browser/blink-patches.
+# Dropbox publishing happens on the walios server (penguin/browser/publish-box.sh), as for Penguin's kernel. The runs commit their
+# reports back to the branch, so their results can be read without Actions API rights.
 name: penguin-browser
 on:
   push:
-    branches: [pg-chromium-xfce]
-    paths: ['penguin/browser/blink-patches/**', 'penguin/browser/build-blink.sh', 'penguin/browser/apk-x86.mjs', 'penguin/browser/root.env', '.github/workflows/penguin-browser.yml']
+    branches: [pg-webkit]
+    paths: ['penguin/browser/blink-patches/**', 'penguin/browser/build-blink.sh', '.github/workflows/penguin-browser.yml']
   workflow_dispatch:
 permissions: { contents: write }
 concurrency: { group: 'penguin-browser-${{ github.ref }}', cancel-in-progress: true }
 env:
   TC: ${{ github.workspace }}/../tc
 jobs:
-  root:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - name: Chromium's x86-64 root
-        shell: bash
-        run: |
-          set -a; . penguin/browser/root.env; set +a; o="$RUNNER_TEMP/r"; mkdir -p "$o"
-          node penguin/browser/apk-x86.mjs "$o/chromium.tar.gz" $ROOT_PKGS 2>&1 | tee "$RUNNER_TEMP/build.log" | tail -5
-          v=$(node -e 'console.log(require("./penguin/bin/x86/cache/index.json").chromium.v)')
-          { echo "# Penguin browser build: Chromium's x86-64 root"; echo "- Alpine edge x86_64 chromium $v; NEEDED=$NEEDED KEEP=$KEEP; packages: $ROOT_PKGS"
-            echo "- chromium.tar.gz: $(stat -c %s "$o/chromium.tar.gz") bytes, sha256 $(sha256sum "$o/chromium.tar.gz" | cut -c1-64)"; } > "$o/report-root.md"
-      - name: Release
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: |
-          o="$RUNNER_TEMP/r"; tag=penguin-chromium-${{ github.run_number }}
-          gh release create "$tag" "$o/chromium.tar.gz" --prerelease --target "$GITHUB_SHA" --title "$tag" --notes "Chromium's x86-64 root for Penguin (Alpine edge), run ${{ github.run_id }}: published to Dropbox from the server (penguin/browser/publish-box.sh)."
-          echo "- release $tag: chromium.tar.gz" >> "$o/report-root.md"
-      - name: Report back to the branch
-        if: always()
-        run: |
-          f=penguin/browser/report-root.md
-          { cat "$RUNNER_TEMP/r/report-root.md" 2>/dev/null || echo "# Penguin browser build: Chromium's root"; echo; echo "Run ${{ github.run_id }} on ${GITHUB_SHA:0:8}: ${{ job.status }}"
-            if [ "${{ job.status }}" != success ]; then echo; echo '```'; tail -n 40 "$RUNNER_TEMP/build.log" 2>/dev/null | cut -c1-300; echo '```'; fi; } > "$f"
-          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
-          git add "$f"; git commit -qm "penguin-browser: root report of run ${{ github.run_id }}" || exit 0
-          for i in 1 2 3 4 5; do git pull -q --rebase origin "${GITHUB_REF_NAME}" && git push -q origin "HEAD:${GITHUB_REF_NAME}" && break; sleep 7; done
   blink:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
