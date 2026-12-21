@@ -66,7 +66,7 @@ jobs:
         run: |
           f=penguin/kernel-build/report.md
           { cat "$RUNNER_TEMP/k/out/report.md" 2>/dev/null || echo "# Penguin kernel build"; echo; echo "Run ${{ github.run_id }} on ${GITHUB_SHA:0:8}: ${{ job.status }}"
-            if [ "${{ job.status }}" != success ]; then echo; echo '```'; tail -n 120 "$RUNNER_TEMP/build.log" 2>/dev/null | cut -c1-300; echo '```'; fi; } > "$f"
+            if [ "${{ job.status }}" != success ]; then echo; echo '```'; tail -n 120 "$RUNNER_TEMP/build.log" 2>/dev/null | cut -c1-300; echo '```'; echo '```'; grep -E 'error:|undefined symbol|Error [0-9]' "$RUNNER_TEMP/build.log" | grep -v 'warning:' | head -60 | cut -c1-300; echo '```'; fi; } > "$f"
           cat "$f" >> "$GITHUB_STEP_SUMMARY"
           git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
           git add "$f"
