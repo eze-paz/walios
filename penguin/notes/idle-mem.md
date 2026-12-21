@@ -167,3 +167,35 @@ LAZY has not run yet.
 each in round 4). It means reworking how `@lowland/kernel` spawns one worker
 per kthread into a pooled scheduler in the host, which touches the patched
 `worker.js` glue in several places; not attempted in this round.
+
+## Round 8: speed comparison, original vs optimized (2026-12-21)
+
+Same bench script, same numpy package in the initramfs, headless Chromium on
+the Mac, two rounds per variant, 34 functional checks (t-fork, t-start,
+ctrlc, t-mods) per round. A = penguin@cb8ae9f as published (stock SMP kernel
+e6405ad9, no image drop); B = this branch's build (UP kernel be38aa36, image
+drop), lazy rootfs off (it still fails 6 of the fork/exec checks, measured
+separately at 1298/1970 MB idle).
+
+| | A r1 | A r2 | B r1 | B r2 |
+|---|---:|---:|---:|---:|
+| idle own / RAM, MB | 2080 / 2591 | 1641 / 2183 | 1722 / 2191 | 1087 / 1399 |
+| workers | 76 | 77 | 30 | 29 |
+| boot to first output, ms | 272 | 294 | 256 | 232 |
+| python start, best of 3, ms | 15 | 17 | 16 | 17 |
+| numpy import, ms | 295 | 373 | 327 | 327 |
+| np bench total, ms | 159.1 | 163.0 | 160.4 | 158.0 |
+| checks passed | 34 | 34 | 34 | 34 |
+
+**Speed: no measurable regression.** np total differs by under 2 percent
+(158.0-163.0 across all four, overlapping); best-of-three python start and
+boot time overlap. The numpy import sat between A's own two rounds (295 and
+373). B's structural win shows in the worker count: 29-30 against 76-77 —
+about 46 fewer resting kernel threads.
+
+**Memory: B lower in both rounds, but the spread is wide.** A's two runs
+differ by 439 MB of footprint, so single-run idle readings in this
+numpy-heavy configuration (a ~130 MB cpio dominating) cannot separate a
+~150 MB saving from noise; the medians (1860 vs 1405) point the right way and
+the lighter rounds of rounds 4-7 already showed the gap repeatedly with a
+smaller initramfs. B also touched fewer pages at rest in three of four runs.
