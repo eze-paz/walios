@@ -1,6 +1,6 @@
 // node -r ./pw-159.cjs t-chromium-live.mjs <page> [shot.png]: x11-live.mjs with CHROMIUM=1 in a headless browser (BROWSER=chromium|firefox|webkit,
 // on the Mac through the queue): the desktop starts, Chromium's root loads, then Chromium is started and the time to its first page is measured.
-// page: click (a click on Chromium's launcher in the panel; it opens the simple page), simple, heavy (started as the launcher does, with that
+// page: menu (clicks at AT, then a screenshot), click (a click on Chromium's launcher in the panel; it opens the simple page), simple, heavy (started as the launcher does, with that
 // page), blank (about:blank). Times are from the page's clock: the click (or the command), to the first screen that shows the page:
 // for simple and heavy their band (rgb(222, 0, 111), drawn when the page's script has finished), for about:blank a white page area.
 // BLINKENV='NAME=value ...': Blink settings for this start (e.g. BLINK_WASMJIT_HOT=500). shot.png: the page's screen when the page is shown (PULL=shot.png brings it back). LOG=1 prints Chromium's log at the end.
@@ -36,6 +36,8 @@ try {
   res.push("Chromium's files ready " + ((await now()) / 1000).toFixed(1) + ' s (loading took ' + ((await pg.evaluate(() => window.__chromiumMs)) / 1000).toFixed(1) + ' s)');
   const kind = which === 'blank' ? 'blank' : 'band', page = { blank: 'about:blank', simple: 'file:///usr/share/walios/chromium/simple.html', heavy: 'file:///usr/share/walios/chromium/heavy.html' }[which];
   let t0;
+  // menu: clicks at AT (several: x,y;x,y), a second apart, then only the screenshot (to see the menu entry)
+  if (which === 'menu') { for (const a of (process.env.AT || '50,12').split(';')) { const [x, y] = a.split(',').map(Number); await pg.mouse.move(x, y); await new Promise((r) => setTimeout(r, 300)); await pg.mouse.click(x, y); await new Promise((r) => setTimeout(r, 1500)); } throw new Error('menu shown (no timing)'); }
   if (which === 'click') { const [x, y] = (process.env.AT || '').split(',').map(Number); if (!(x >= 0)) throw new Error('AT=x,y: where the launcher is');
     t0 = await now(); await pg.mouse.click(x, y); }
   else { t0 = await now(); pg.evaluate((u) => window.__sh(u + ' </dev/null >/dev/null 2>&1 &'), (process.env.BLINKENV ? 'env ' + process.env.BLINKENV + ' ' : '') + 'chromium ' + page).catch(() => {}); }

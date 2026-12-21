@@ -67,7 +67,10 @@ if (CHROMIUM) { const { untarAll } = await import('./rootfs.mjs'), pan = untarAl
   if (!/plugin-19/.test(xml) || !/value="19"/.test(xml)) throw new Error('xfce4-panel default.xml changed: CHROMIUM cannot add its launcher');
   chromiumFiles = [{ path: 'usr/bin/chromium', data: fs.readFileSync('browser/chromium.sh'), mode: 0o755 }, { path: 'usr/share/applications/chromium.desktop', data: fs.readFileSync('browser/chromium.desktop') },
     ...['simple', 'heavy'].map((n) => ({ path: 'usr/share/walios/chromium/' + n + '.html', data: fs.readFileSync('browser/pages/' + n + '.html') })),
-    { path: 'root/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml', data: xml }]; }
+    { path: 'root/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml', data: xml }];
+  // Chromium's own icon (an absolute Icon= path: hicolor's icon cache would not list it), from its root, kept next to it: the panel and the menu are drawn before the root is loaded
+  const ico = CROOT + '.icon.png'; if (!fs.existsSync(ico) || fs.statSync(ico).mtimeMs < fs.statSync(CROOT).mtimeMs) { const e = untarAll(CROOT).find((x) => /hicolor\/48x48\/apps\/chromium\.png$/.test(x.path)); if (e) fs.writeFileSync(ico, e.data); }
+  if (fs.existsSync(ico)) chromiumFiles.push({ path: 'usr/share/pixmaps/chromium.png', data: fs.readFileSync(ico) }); }
 let crootBytes = null; const CROOTV = CHROMIUM ? require('node:crypto').createHash('sha256').update(fs.readFileSync(CROOT)).digest('hex').slice(0, 8) : '';
 const { rootfs } = await import('./rootfs.mjs'); console.log('building the initramfs...');
 // with LAZY the packages device comes first (/.walios, its helper); the desktop starts once the page has given it the program list

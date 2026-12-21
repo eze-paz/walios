@@ -4,6 +4,6 @@ Name=Chromium
 GenericName=Web Browser
 Comment=Alpine's x86-64 Chromium, run by walios's x86-64 emulator
 Exec=chromium %U
-Icon=web-browser
+Icon=/usr/share/pixmaps/chromium.png
 Categories=Network;WebBrowser;
 StartupNotify=false
