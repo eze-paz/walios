@@ -110,3 +110,23 @@ Confirmed from this worktree, headless Chromium on the Mac:
 
 Versus penguin@cb8ae9f (634 / 934, 66 workers): about 170 MB less footprint and
 half the workers at rest, for a uniprocessor machine.
+
+## Round 6: `mem=` is no headroom (2026-12-21)
+
+The kernel cmdline experiment: `KARG=mem=96M` boots fine but the guest still
+reports MemTotal 4,089 MB — the wasm arch does not parse `mem=`, so there is
+nothing to cap that way. Two runs, headless Chromium on the Mac, one with and
+one without the argument, otherwise identical:
+
+| | own / RAM, MB | workers |
+|---|---:|---:|
+| `mem=96M` | 435 / 751 | 24 |
+| no `mem=` | 434 / 736 | 23 |
+
+No difference. Also worth noting: the same build measured 465 / 767 in rounds
+4 and 5 and 434 / 736 here — idle readings on a busy Mac swing by tens of MB
+between runs, so treat single-run movements smaller than about 50 MB as noise.
+The kernel's real idle cost stays the 128 MB buffer with 584 pages (37 MB)
+touched; capping it honestly would mean a host patch to the devicetree's
+memory `reg`, and since only touched pages cost, the most it could save is
+small.
