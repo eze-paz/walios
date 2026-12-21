@@ -39,6 +39,7 @@ makedepends="
 source="https://webkitgtk.org/releases/webkitgtk-$pkgver.tar.xz
 	cloopfix.patch
 	x11-include-order.patch
+	fix-bitcast.mjs
 	"
 builddir="$srcdir/webkitgtk-$pkgver"
 
@@ -143,6 +144,11 @@ package() {
 	DESTDIR="$pkgdir" cmake --install build
 	# the browser is the package's program (the farm publishes a package by a program in usr/bin);
 	# the two processes it starts stay in usr/libexec, where it looks for them
+	# wasm-ld left two of LLVM's "_bitcast" wrappers in WebKitWebProcess calling the real function without its
+	# arguments (it warns "function signature mismatch"; the program is then no valid wasm, try 9): they pass them on
+	local f; for f in "$pkgdir"/usr/libexec/webkit2gtk-4.1/*; do
+		node "$srcdir"/fix-bitcast.mjs "$f" "$f.fixed" >&2 && mv "$f.fixed" "$f" || return 1
+	done
 	mkdir -p "$pkgdir"/usr/bin
 	mv "$pkgdir"/usr/libexec/webkit2gtk-4.1/MiniBrowser "$pkgdir"/usr/bin/MiniBrowser
 }
@@ -151,4 +157,5 @@ sha512sums="
 9bb45ba392f3e714ed9c340cafa02f4d373868577058038a1420aa929a7af88aabc5e00d33b68e7691d1235bfb5ed24e3a54e2f339d81e3168b01d4c162f5818  webkitgtk-2.54.4.tar.xz
 49acf07095abb3c6114790b676f1fe4c1f6c4c4d66d2aed525e61291bd9857386749cc31a521e3f739758ed6d6b0e176a45543e7c58ca16c9c1b266222d362ed  cloopfix.patch
 0491cf01c9fcb4cc874374ab5a41592dd737285c3ca0d821c0de38b82be66e785a977ffc1dd547e48592961dde940c8e0133e927c8d5307b41b29984eb413b52  x11-include-order.patch
+674d7e84f80881e88e054e915d23c61d67112051be74d8e7d214bbef5b5c01e7c5cefe1d1dadac2fa3025fb58bf65d548bd21ef3b38534a4dc8682b875047f14  fix-bitcast.mjs
 "
