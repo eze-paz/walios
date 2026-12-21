@@ -114,7 +114,7 @@ function setup_fast(m) {
         return 0;
     };
     prepare_fast();
-    if (m.idle) { crew.ready(); postMessage({ type: "fast_ready" }); }
+    if (m.idle) { crew.ready(); postMessage({ type: "fast_ready" }); crew.reap(reap_self); }
 }
 /** Gets a kernel instance, and the program instance for the spare memory, ready for the next start. */
 function prepare_fast() {
@@ -162,6 +162,11 @@ function block_context(init, u, module) {
         return { module, dl: u.dl, memory: pool.memory, blk, maximum_pages: u.maximum_pages, own: true, shares: new Int32Array(new SharedArrayBuffer(4)), top: u.top, size, extra, program };
     } finally { src.release(); }
 }
+/** Ends this idle worker the way retire() does: spare dropped, fleet told, worker closed. */
+function reap_self() {
+    if (fast.spare) { fast.crew.letGo(); fast.spare.blk?.drop(); fast.spare = null; }
+    fast.crew.gone(); postMessage({ type: "worker_exit" }); platform.quit();
+}
 function start_fast(init) {
     const { fn, arg, spawn_wait, vfork } = init, { memory } = fast.m, { user, instance } = fast.next;
     fast.next = null; fast.user = user; fast.ended = false;
@@ -195,6 +200,7 @@ function retire() {
     }
     if (fast.worn || !fast.crew.keep()) { if (fast.spare) { fast.crew.letGo(); fast.spare.blk?.drop(); } fast.crew.gone(); postMessage({ type: "worker_exit" }); platform.quit(); return; }
     prepare_fast(); fast.crew.ready(!!fast.spare);
+    fast.crew.reap(reap_self);
 }
 function worker_imports({ vmlinux, memory }, user) {`);
   fs.writeFileSync('host/dist/worker.js', s);
@@ -208,7 +214,7 @@ function worker_imports({ vmlinux, memory }, user) {`);
   sub('        const start_worker = (name, init) => {', '        let fleet = null;\n        const start_worker = (name, init, on) => {\n            if (fleet && !on) { init.fleet = true; init.vmlinux = init.memory = init.exec = null; fleet.start(init); return; }');
   sub('                on_message(raw) {', '                on_message(raw) {\n                    if (on && on(raw)) return;');
   sub('            worker.post(init, init.type', '            if (on) return worker;\n            worker.post(init, init.type');
-  sub('        const spawn_worker = (fn, arg, name, user_memory, user) => {', '        fleet = createFleet((on) => start_worker("", null, on), { vmlinux, pool: options.pool, memory: wasm_memory }, globalThis.WORKER_POOL ?? 8);\n        const spawn_worker = (fn, arg, name, user_memory, user) => {');
+  sub('        const spawn_worker = (fn, arg, name, user_memory, user) => {', '        fleet = createFleet((on) => start_worker("", null, on), { vmlinux, pool: options.pool, memory: wasm_memory }, globalThis.WORKER_POOL ?? 2);\n        const spawn_worker = (fn, arg, name, user_memory, user) => {');
   sub('        closed = true;\n        finish_promise', '        closed = true; stop_fleet();\n        finish_promise');
   sub('    let closed = false;\n', '    let closed = false, stop_fleet = () => {};\n');
   // the page's own kernel instance comes first: it fills in the kernel's data

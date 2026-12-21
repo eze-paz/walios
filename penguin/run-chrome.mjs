@@ -14,9 +14,9 @@ const init = which === 'linux' && (hook.init?.(script) || rootfs('export PYTHONH
 const H = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' }, T = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json' };
 const page = `<!doctype html><meta charset=utf-8><script type=module>
 ${hook.page || ''}
-globalThis.WORKER_POOL = ${+(process.env.POOL ?? 8)}; ${process.env.HOLD ? 'globalThis.SPARE_MEMORIES = ' + +process.env.HOLD + ';' : ''}
+globalThis.WORKER_POOL = ${+(process.env.POOL ?? 2)}; ${process.env.HOLD ? 'globalThis.SPARE_MEMORIES = ' + +process.env.HOLD + ';' : ''}
 const { bootMachine, consoleDevice, entropyDevice, traceBuf } = await import('/host/dist/index.js'); window.__traceBuf = traceBuf;
-if (${+(process.env.POOL ?? 8)}) { globalThis.WORKER_POOL = ${+(process.env.POOL ?? 8)}; await (await import('/host/dist/platform.js')).preparePool(); }
+if (${+(process.env.POOL ?? 2)}) { globalThis.WORKER_POOL = ${+(process.env.POOL ?? 2)}; await (await import('/host/dist/platform.js')).preparePool(); }
 let pool; if (${+(process.env.BLOCKS || 0)}) { const P = await import('/host/dist/pool.js'); pool = P.createPool(Math.min(65535, ${+(process.env.BLOCKS || 0)} * 16));
   const sw = new Worker('/host/dist/swap-worker.js', { type: 'module' }); sw.postMessage({ ...pool, file: ${!!process.env.SWAPFILE} }); await new Promise((r) => { sw.onmessage = r; });
   const c = new Int32Array(pool.ctl); window.__stats = () => Object.entries(P.STATS).map(([k, i]) => k + '=' + c[i]).join(' '); }

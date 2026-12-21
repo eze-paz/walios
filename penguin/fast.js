@@ -2,7 +2,7 @@
 // it (new kernel instance, cleaned memory, program instance ready) and takes the next program. A worker that starts
 // a program hands it straight to an idle worker over a port of its own; the page is only asked for new workers.
 // Compiled programs are kept, found again by comparing the whole file, and given to every worker.
-const PAGE = 65536, IDLE = 0, NEXT = 1, HELD = 2, HOLD = 3, MAXID = 60000, ST = 16, GONE = 0, READY = 1, BUSY = 2, FULL = 3;   // FULL: idle, with an empty memory and a program instance ready
+const PAGE = 65536, IDLE = 0, NEXT = 1, HELD = 2, HOLD = 3, WANT = 4, MAXID = 60000, ST = 16, GONE = 0, READY = 1, BUSY = 2, FULL = 3;   // FULL: idle, with an empty memory and a program instance ready
 export const KEEP = 12, SPARE_PAGES = 512;          // idle workers kept; a program that grew past 32 MB takes its worker with it
 const SLOTS = 64, CHUNK = 262144, IMAGES = SLOTS * CHUNK, IMAGES_MAX = 2048 * PAGE, MAXIMG = 256;
 // (a, b, n) -> 1 when the n bytes at a and b are the same
@@ -14,7 +14,7 @@ export const createShared = () => ({ table: new SharedArrayBuffer((ST + MAXID) *
 
 // --- the page: makes workers, passes ports on, gives every worker each compiled program
 export function createFleet(spawn, base, want) {
-  const shared = createShared(), t = new Int32Array(shared.table), all = new Map(), modules = []; let closed = false, later = false;
+  const shared = createShared(), t = new Int32Array(shared.table), all = new Map(), modules = []; let closed = false, later = false; t[WANT] = want;
   // How many idle workers may hold a memory. WebKit crashes the page when many memories of 2 GB are reserved at once.
   // In the one shared memory: one for every 64 MB of it.
   t[HOLD] = base.pool ? Math.min(KEEP, new Int32Array(base.pool.ctl)[7] >> 10) : globalThis.SPARE_MEMORIES ?? (/AppleWebKit/.test(globalThis.navigator?.userAgent || '') && !/Chrom/.test(navigator.userAgent) ? 2 : KEEP);
@@ -44,6 +44,8 @@ export class Crew {
   took() { if (Atomics.sub(this.t, IDLE, 1) === KEEP >> 1) this.post({ type: 'fast_refill' }); }
   link(port, on) { this.listen(port, { message: on }); port.start?.(); }
   keep() { return Atomics.load(this.t, IDLE) < KEEP; }
+  // An idle worker beyond the fleet's stock ends itself after a quiet spell, so a burst leaves no memory behind.
+  reap(fire) { const ms = +(globalThis.FLEET_REAP ?? 10000); if (!ms) return; setTimeout(() => { const s = Atomics.load(this.t, ST + this.id); if ((s === READY || s === FULL) && Atomics.load(this.t, IDLE) > this.t[WANT]) fire(); }, ms); }
   hold() { if (Atomics.add(this.t, HELD, 1) < this.t[HOLD]) return true; this.letGo(); return false; }   // may this worker keep its memory while idle?
   letGo() { Atomics.sub(this.t, HELD, 1); }
   ready(full) { Atomics.add(this.t, IDLE, 1); Atomics.store(this.t, ST + this.id, full ? FULL : READY); }

@@ -57,7 +57,7 @@ p = p.replace(old, () => `    spawn_worker(name, handlers) {
         return worker_handle(worker, () => worker.terminate(), handlers);
     },
 `);
-p = p.replace('const web = {', () => `const POOL = globalThis.WORKER_POOL ?? 8, pool = [];
+p = p.replace('const web = {', () => `const POOL = globalThis.WORKER_POOL ?? 2, pool = [];
 let blobUrl = null, filling = false;
 const fresh = () => new Worker(blobUrl || new URL("./worker.js", import.meta.url), { type: "module" });
 const refill = () => { if (${process.env.FAST !== '0'} || filling || pool.length >= POOL) return; filling = true; setTimeout(() => { filling = false; while (pool.length < POOL) pool.push(fresh()); }, 0); };
