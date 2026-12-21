@@ -77,8 +77,8 @@ Checks on the final code (b2de52c: 16 KB kernel, penguin 25290cf merged in), all
 
 | Part | MB | What would lower it |
 |---|---|---|
-| Workers: 44 in the fleet (35 threads of 12 programs, 2 idle, about 7 kernel threads) | about 590 | fewer workers: several Linux threads per worker (JSPI; needs kernel work) or hibernating program threads (Asyncify broke Xvfb) |
-| of it: JS heaps | 286 committed, 148 used | most of "used" is garbage a blocked worker never collects (a snapshot of one worker, which collects first, found 0.8 MB alive of 3.0) |
+| Workers: 44 in the fleet (35 threads of 12 programs, 2 idle, about 7 kernel threads) | about 590 | fewer workers would give at most about 175 MB, not the 480 that are missing: see "Second round" below |
+| of it: JS heaps | 286 committed, 148 used | not garbage that a collection gives back: forcing one in every blocked worker changed nothing ("Second round") |
 | of it: native memory | about 300 | not broken down: Chromium's memory-infra dump does not finish while workers block |
 | Shared pool | about 270 dirty, 96 non-zero | pages a program wrote once stay dirty for good, zeroed or not: Chromium has no `memory.discard`. 150 short programs and 12 moves and 32 slides of growing ones went through it; which of them left the 170 MB was not measured |
 | Kernel memory | 226 | page cache of the programs 112 (below); image files 56; slab 12, stacks 9 |
@@ -86,7 +86,7 @@ Checks on the final code (b2de52c: 16 KB kernel, penguin 25290cf merged in), all
 | Compiled wasm code | 58 | the same |
 | Other browser processes | 66 | nothing here |
 
-Not done, with the MB each would give:
+Not done, with the MB each would give (the first was tried in the second round and did not give it):
 - **Programs past Linux's page cache: about 88 MB.** Linux reads each program's file through its page cache (112 MB) only to hand the bytes
   to the worker that compiles them. A small ticket file in `/.walios/run/` (a wasm header and the program's key) and the compiling worker
   asking the packages worker for the bytes (over a shared scratch memory, the largest program long: 24 MB) would leave the page cache out and
@@ -99,3 +99,34 @@ Tried and not kept:
   flag, not something a page can set; it shows the young generation is about 50 MB of the heaps, not the bulk.
 - Making every worker allocate and free a 300 MB ArrayBuffer to make it collect (over DevTools, `NUDGE=`): heaps 298 -> 273 MB committed.
   Not worth a hack.
+
+## Second round (2026-12-21, later): three things tried, none kept, nothing committed
+
+Baseline on the same afternoon: 1,443 to 1,510 MB (the Mac was swapping; one run with the breakdown gave 1,506).
+
+- **Fewer workers cannot reach 1,000 MB.** One program thread's worker costs about 13 MB (590 MB for 44). Of that a bare worker with the
+  host's code is about 5 MB (t-workermem.mjs: 2.85 empty + 2.4 for the bundle; notes/memloop.md); the rest belongs to the task (its kernel
+  instance, its program instance, the adapter's state) and stays wherever the task lives. So freeing the workers of all 35 program threads
+  saves at most about 175 MB: about 1,300 MB, not 1,000. Not built. Two more reasons it is not the simple step: tasks that share a worker
+  through JSPI cannot run at the same time, so one that computes, or waits in a call that does not suspend, holds up one the scheduler has
+  already given a CPU (a deadlock when the first waits for the second); and making every wait suspendable puts every system call through a
+  promise. Asyncify for programs (pg-asyncify-xfce, merged: notes/asyncify-xfce.md) moves the stack into the program's memory, so a
+  hibernated task can wake in any worker; its ceiling is the same 175 MB.
+- **A collection in blocked workers gives nothing.** hib.js called `gc()` (Chromium with `--js-flags=--expose-gc`) in every task blocked for
+  1 s: 1,468 and 1,477 MB. After 5 s blocked: 1,405 MB in one run, not repeated. The heaps' 286 MB committed is not garbage waiting for a
+  collector.
+- **Programs past Linux's page cache moved the memory instead of saving it.** Built as: `/.walios/run/<name>` is a ticket (a wasm header
+  and a custom section with a blob: address of the converted program in Cache Storage and its length), the compiling worker knows the
+  program by the ticket or reads the bytes itself with a synchronous request. It works (the desktop draws; Inactive(file) 112 MB -> 0.2 MB,
+  kernel memory 226 -> 115 MB, V8-tagged memory 929 -> 792 MB) but PartitionAlloc grew from 465 to 658-681 MB with about 1,700 more regions,
+  and the whole browser was 1,496, 1,555, 1,589 and 1,592 MB against 1,506 without. Calling `abort()` on the request and reading in 1 MB
+  ranges changed nothing, so it is not what the request received; where the 200 MB is was not found (a full vmmap of both, `PULL=desk-vmmap.txt`,
+  is the next look). The first frame was also later in three of four runs (3,381 to 3,495 ms, once 3,088). The patch is not in the repo.
+- **The pool's 170 MB of dirty pages that read as zero** are not the programs zeroing their own data at start (the desktop's programs have no
+  large memory.fill) and not pool.js (it never writes a page that stays zero): they are places an earlier program used. Chromium has no
+  `memory.discard`, so nothing gives them back. Not pursued further.
+- EROFS root: not started.
+
+Checks after merging penguin c42f251, pg-mem-opts, pg-asyncify-xfce and pg-mem-pagesize (1112123): `sh full.sh` 18/15/13/16 ok, 0 FAIL in
+Chromium, Firefox and WebKit. `sh t-x11-desktop.sh chromium` 4 of 4 ok on the merge with c42f251 (a62e54f); not rerun after the three small
+merges, which changed no file the running system uses. The yardstick was not rerun after the merges.
