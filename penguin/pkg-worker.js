@@ -60,7 +60,7 @@ async function cached(kind, url, make) {
 // git's first run, used or not.
 const STUB = te.encode('#!wali-manifest\n');
 const tarProgs = new Map();   // program name -> { url: the tar, path: in the tar }
-const gunzip = async (b) => (b[0] === 0x1f && b[1] === 0x8b ? new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) : b);
+const gunzip = async (b) => (b[0] === 0x1f && b[1] === 0x8b ? new Uint8Array(await new Response(new Response(b).body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) : b);
 async function plainTar(url) {
   const b = await cached('tarl', url, async () => convertTar(await gunzip(await bytesOf(url))));
   eachEntry(b, (e) => { if (e.type === '1' ? isStubPath.has(url + '\0' + e.link) : e.size === STUB.length && same(b.subarray(e.data, e.data + e.size), STUB)) {
