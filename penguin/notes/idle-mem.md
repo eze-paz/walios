@@ -96,3 +96,17 @@ Four vCPUs cost about 21 extra workers and 97 MB of footprint at rest, roughly 5
 worker. A machine that wants the memory back can boot with fewer vCPUs; a production knob already
 exists (`cpus` in bootMachine), so no engine change is needed — only a choice, which is not made
 here. Kthreads sharing one worker would cut deeper and is a host redesign.
+
+## Round 5: published and confirmed (2026-12-21)
+
+The uniprocessor kernel is release `penguin-kernel-28`, published to Dropbox
+(package sha256 630d7639..., vmlinux be38aa36...) from the walios server with
+publish-box.sh's steps; `kernel-build/kernel.json` on this branch points to it.
+Confirmed from this worktree, headless Chromium on the Mac:
+
+- idle, second run: **465 / 767 MB, 31 workers** (Round 4 saw 467 / 774 on the
+  same build — two runs agree, so the number is no longer a single case).
+- `t-fork.sh`: 18 of 18 on the published package.
+
+Versus penguin@cb8ae9f (634 / 934, 66 workers): about 170 MB less footprint and
+half the workers at rest, for a uniprocessor machine.
