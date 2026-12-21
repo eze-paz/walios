@@ -46,6 +46,7 @@ async function mirror(route) { const q = route.request(), u = new URL(q.url()), 
     const h = {}; for (const n of ['content-type', 'content-range', 'etag', 'accept-ranges', 'last-modified']) if (g.headers.get(n)) h[n] = g.headers.get(n);
     r = { status: g.status, headers: { ...h, 'access-control-allow-origin': '*', 'access-control-expose-headers': '*', 'cross-origin-resource-policy': 'cross-origin', 'cache-control': 'public, max-age=31536000, immutable' }, body: Buffer.from(await g.arrayBuffer()) }; ukBytes += r.body.length; kept.set(k, r); }
   await route.fulfill(r); }
+const memf = +process.env.DESKMEM ? await import('./memfoot.mjs') : null, oldp = memf && memf.before();   // DESKMEM=<s>: memory of the browser that long after the last step
 const pw = createRequire(import.meta.url)('playwright'), kind = pw[B], prof = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-launch-'));
 process.on('exit', () => fs.rmSync(prof, { recursive: true, force: true }));
 // SEQ: the visits, in order: cold (a new profile), warm (the profile of the visit before), prime (a new profile; for unkernel it fetches their
@@ -63,6 +64,7 @@ for (let v = 0; v < seq.length; v++) { const kind2 = seq[v]; if (kind2 !== 'warm
       return { dl: Math.round(Math.max(0, ...big.map((x) => x.responseEnd))), mb: (e.reduce((n, x) => n + (x.transferSize || 0), 0) / 1e6).toFixed(1), files: big.map((x) => x.name.split('/').pop().split('?')[0] + ':' + (x.encodedBodySize / 1e6).toFixed(1) + 'MB@' + Math.round(x.responseEnd)).join(' '), lazy: lazy.length + ' progs ' + (lazy.reduce((n, x) => n + (x.transferSize || 0), 0) / 1e6).toFixed(1) + 'MB' }; });
     const sent1 = sent0 && await fetch(new URL('/__sent', url)).then((x) => (x.ok ? x.json() : null)).catch(() => null); if (sent1) r.mb = ((sent1.bytes - sent0.bytes) / 1e6).toFixed(1) + ' (' + (sent1.files - sent0.files) + ' files)';
     console.log('@launch ' + B + ' ' + target + ' ' + kind2 + ': ' + res.join(', ') + ' | dl ' + r.dl + ' net ' + r.mb + 'MB | ' + r.files + ' | lazy ' + r.lazy + (target.startsWith('uk-') ? ' | from GitHub so far ' + (ukBytes / 1e6).toFixed(1) + 'MB' : ''));
+    if (memf && ok) { await pg.waitForTimeout(+process.env.DESKMEM * 1000); const u = memf.used(oldp); console.log('@deskmem ' + B + ' ' + target + ' ' + kind2 + ': ' + u.own + ' MB (ram ' + u.ram + ', ' + u.n + ' processes) ' + process.env.DESKMEM + ' s after the last step'); }
     if (process.env.FBS) console.log('[fb] ' + await pg.evaluate(() => { const p = window.__pool, c = new Int32Array(p.ctl), o = []; for (let i = 0; i < c[20]; i++) { const b = 64 + 16 * i; if (c[b + 11]) o.push('block ' + i + ' used ' + c[b] + ' state ' + c[b + 1] + ' base ' + c[b + 2] + ' fb ' + c[b + 11] + ' len ' + c[b + 12]); } return o.join('; ') + ' | display ' + JSON.stringify(window.__x11?.stats?.fbuf); }).catch((e) => e.message));
     if (process.env.DUMP) console.log(await pg.evaluate((c) => Promise.race([window.__sh(c), new Promise((r) => setTimeout(r, 8000, '(no answer)'))]), process.env.DUMP));
     if (process.env.SHOT) await pg.screenshot({ path: B + '-' + target + '-' + v + '.png' });
