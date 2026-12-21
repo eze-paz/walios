@@ -69,11 +69,9 @@ prepare() {
 	local n=0 f2; for f2 in $(grep -rlE '\bfork\(\)' Source/ThirdParty/skia Source/WebCore/platform/graphics/skia 2>/dev/null); do
 		sed -i -E 's/\bfork\(\)/forkStream()/g' "$f2"; n=$((n + 1)); done
 	echo "webkit: SkStream::fork() renamed in $n files" >&2; [ $n -gt 0 ] || return 1
-	# walios links statically: WebKit's own libraries as archives, so that cmake hands their
-	# dependencies on to the three programs
-	local f; for f in $(grep -rlE '_LIBRARY_TYPE (SHARED|MODULE)' Source/cmake Source/WTF Source/JavaScriptCore Source/WebCore Source/WebKit --include=CMakeLists.txt --include='*.cmake' 2>/dev/null); do
-		sed -i -E 's/(_LIBRARY_TYPE) SHARED/\1 STATIC/' "$f"; echo "webkit: static libraries in $f: $(grep -cE '_LIBRARY_TYPE STATIC' "$f")" >&2
-	done
+	# WebKit's own libraries stay "shared" in its cmake files: the farm's compiler turns a -shared link into an
+	# archive that records what it needs, as for every package. (Switching them to STATIC in cmake broke
+	# WebKit's own wiring: its process programs then linked without WTF and WebCore, try 7.)
 }
 
 build() {
