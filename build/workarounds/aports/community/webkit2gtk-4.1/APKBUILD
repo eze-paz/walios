@@ -67,6 +67,11 @@ prepare() {
 	_edit Source/WebKit/UIProcess/API/glib/WebKitProtocolHandler.cpp 's/(\} else \{\n)#if PLATFORM\(GTK\)(\n\s+addTableRow\(hardwareAccelerationObject, "Buffer format"_s, renderBufferDescription\(request\)\);)/$1#if PLATFORM(GTK) && USE(LIBDRM)$2/' 'PLATFORM\(GTK\) && USE\(LIBDRM\)'
 	# DMABufBuffer::createEGLImage exists only with GBM; the UI process names it without (upstream slip): no image there
 	_edit Source/WebKit/UIProcess/gtk/AcceleratedBackingStore.cpp 's/(\n\s+)auto\* image = DMABufBuffer::createEGLImage\(\*glDisplay, dmaBufAttributes\);/\n#if USE(GBM)$1auto* image = DMABufBuffer::createEGLImage(*glDisplay, dmaBufAttributes);\n#else$1void* image = nullptr;\n#endif/' 'void\* image = nullptr'
+	# A message handler's address is taken (generated *MessageReceiver.cpp) before the types of its arguments are complete
+	# in six cases; clang then declares the handler as void(), which on wasm is another function type: wasm-ld warned
+	# "function signature mismatch" and bound the call to a stub that traps (the network process stopped on its first
+	# resource load, try 12). The generated code now completes a message's argument types first.
+	_edit Source/WebKit/Scripts/webkit/messages.py 's/\x27        IPC::%s<Messages::%s::%s>\(%s%%s\);\\n\x27 % \(dispatch_function, receiver\.name, message\.name, connection\)/\x27        static_assert(sizeof(Messages::%s::%s::Arguments) > 0); IPC::%s<Messages::%s::%s>(%s%%s);\\n\x27 % (receiver.name, message.name, dispatch_function, receiver.name, message.name, connection)/g; s/\x27        IPC::%s<Messages::%s::%s>\(connection, decoder%s, %s, &%s\);\\n\x27 % \(dispatch_function, receiver\.name, message\.name, maybe_reply_encoder,/\x27        static_assert(sizeof(Messages::%s::%s::Arguments) > 0); IPC::%s<Messages::%s::%s>(connection, decoder%s, %s, &%s);\\n\x27 % (receiver.name, message.name, dispatch_function, receiver.name, message.name, maybe_reply_encoder,/g' 'static_assert\(sizeof\(Messages::%s::%s::Arguments'
 	# walios's <unistd.h> has fork() as a macro (fork is done with setjmp in the calling function), which
 	# takes Skia's SkStream::fork() for the system call: that method gets another name
 	local n=0 f2; for f2 in $(grep -rlE '\bfork\(\)' Source/ThirdParty/skia Source/WebCore/platform/graphics/skia 2>/dev/null); do
@@ -157,5 +162,5 @@ sha512sums="
 9bb45ba392f3e714ed9c340cafa02f4d373868577058038a1420aa929a7af88aabc5e00d33b68e7691d1235bfb5ed24e3a54e2f339d81e3168b01d4c162f5818  webkitgtk-2.54.4.tar.xz
 49acf07095abb3c6114790b676f1fe4c1f6c4c4d66d2aed525e61291bd9857386749cc31a521e3f739758ed6d6b0e176a45543e7c58ca16c9c1b266222d362ed  cloopfix.patch
 0491cf01c9fcb4cc874374ab5a41592dd737285c3ca0d821c0de38b82be66e785a977ffc1dd547e48592961dde940c8e0133e927c8d5307b41b29984eb413b52  x11-include-order.patch
-674d7e84f80881e88e054e915d23c61d67112051be74d8e7d214bbef5b5c01e7c5cefe1d1dadac2fa3025fb58bf65d548bd21ef3b38534a4dc8682b875047f14  fix-bitcast.mjs
+3d64e4bececbc6a03508496d90075164d6adce3bcb84837b7a71c396c8dbae05b3a3c8606619824b2782fb8033f40015df021ab592f9717c7c64081ca78f30b1  fix-bitcast.mjs
 "
