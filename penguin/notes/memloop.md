@@ -57,3 +57,19 @@ runs the checks below into `memloop-logs/` (not in git), `memloop-sum.mjs <label
   2,363 / 3,479 to 3,696 / 2,903 to 2,939 (2,303 to 2,380 / 3,545 to 3,582 / 2,957); full clone 8,900 to 8,922 / 8,736 to 8,834 / 9,955
   to 11,174 (8,871 to 8,876 / 8,801 to 8,878 / 11,296); Python's first run 1,013 to 1,130 / 1,356 to 1,374 / 958 to 1,012 (1,008 to 1,183
   / 1,371 to 1,399 / 1,020 to 1,031). Firefox and WebKit gain less than their spread; nothing got slower beyond its spread.
+
+## Redesigns (each on its own branch off pg-memloop)
+
+- **pg-mem-lazyfiles: the Adwaita icons on the packages device** (x11-live.mjs, `LAZYDATA`): about 3,000 small files are no longer in the
+  initramfs but a tar served by the packages device, mounted at `/usr/share/icons/Adwaita` while Linux boots (the mechanism Python's library
+  already uses). In the image each file took at least one 64 KB page of the kernel's RAM. XFCE desktop, 3 rounds (baseline in brackets),
+  Chromium / Firefox / WebKit: whole browser 1,988 to 2,008 MB (2,251 to 2,285) / 3,341 to 3,675 (3,997 to 4,106) / 2,830 to 3,125
+  (3,205 to 3,322); first frame 3,670 to 3,851 ms (3,522 to 3,808 over all baseline runs) / 4,711 to 5,003 (4,746 to 5,048) / 11,129 to
+  11,648 (11,097 to 11,511); key to framebuffer 4.3 to 4.6 ms (4.3 to 4.6) / 5.7 to 6.0 (5.7 to 5.8) / 4.3 to 4.9 (4.3); key to canvas
+  15.9 to 16.1 (15.2 to 15.3) / 15.3 to 16.3 (15.5 to 18.2) / 16.9 to 18.5 (18.0). The idle tab and the commands do not use x11-live.
+  Tried on the way: all of icons, fonts, themes and X11 lazy saved about 70 MB more in Chromium (1,979 MB) but made the first frame about
+  800 ms slower; all icons (hicolor too) cost about 400 ms in Firefox: GTK looks into each of hicolor's 705 folders (814 lookups at the
+  device against 100 for Adwaita only). Dropping a program's bytes in the packages worker 10 s after its last read: no effect (Chromium
+  idle 774 MB, desktop 2,264 MB).
+  Full check (this branch, zero pages included): `full.sh` fork 18, mods 15, stop 13, start 16 ok in all three; t-idlemem 11, t-pyrw 13,
+  t-tmpmem 13 ok in all three.
