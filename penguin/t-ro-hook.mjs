@@ -32,7 +32,7 @@ export const init = RO ? (script) => {
   const files = process.env.FILES || ''; delete process.env.FILES;
   const more = files.split(',').filter(Boolean).flatMap((s) => { const i = s.lastIndexOf('='), h = s.slice(0, i), g = s.slice(i + 1).replace(/^\//, ''); return /\.tar\.gz$/.test(h) ? untarAll(h, g) : [{ path: g, data: fs.readFileSync(h) }]; })
     .map((x) => (x.data && typeof x.data !== 'string' ? { ...x, data: convert(x.data) } : x));
-  const py = [{ path: 'py', dir: true }, ...untar('bin/pylib.tar.gz', 'py/'), { path: 'site-packages', dir: true }];
+  const py = [{ path: 'py', dir: true }, ...untar('bin/pylib.tar.gz', 'py/'), { path: 'site-packages', dir: true }, { path: 'usr/bin/python3', data: convert(fs.readFileSync('bin/python_cxx.wasm')) }];   // what run-chrome.mjs's own image has
   const t0 = Date.now(), r = erofsImage([...py, ...more], img); size = r.size;
   console.log(`[ro] EROFS image ${Math.round(size / 1048576)} MB: ${r.files} files, ${r.dirs} folders, ${r.links} links (${Date.now() - t0} ms)`);
   const cp = rootfs('export PYTHONHOME=/py PYTHONPATH=/site-packages/_shims:/py/Lib:/site-packages PYTHONDONTWRITEBYTECODE=1\n' + PRE + 'cd /root\n' + script, []);
