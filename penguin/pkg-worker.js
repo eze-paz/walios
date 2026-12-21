@@ -50,8 +50,8 @@ async function key() { if (!convKey) { const h = new Uint8Array(await crypto.sub
 // converted results kept in Cache Storage, by url and converter
 async function cached(kind, url, make) {
   const k = `https://penguin.invalid/${kind}/${await key()}/${encodeURIComponent(new URL(url, BASE).href)}`; let c = null;
-  if (/[?&]v=|^(tarprog:)?pkg:/.test(url) && typeof caches !== 'undefined') try { c = await caches.open(MINE); const hit = await c.match(k); if (hit) { stats.cacheHits++; return new Uint8Array(await hit.arrayBuffer()); } } catch { c = null; }
-  const b = await make(); if (c) try { await c.put(k, new Response(b)); } catch {} return b;
+  if (/[?&]v=|^(tarprog:)?pkg:/.test(url) && typeof caches !== 'undefined') try { c = await caches.open(MINE); const hit = await c.match(k); if (hit) { stats.cacheHits++; const h = new Uint8Array(await hit.arrayBuffer()); h.inCache = true; return h; } } catch { c = null; }
+  const b = await make(); if (c) try { await c.put(k, new Response(b)); b.inCache = true; } catch {} return b;
 }
 
 // ---- tars: gunzip, give the helper a plain tar. Its libraries (.so) are converted; its programs are not: each becomes a 16-byte stub
@@ -146,8 +146,12 @@ function program(name) {
   let p = progs.get(url);
   if (!p) { const t = performance.now(); p = cached('prog', url, async () => { const isNode = /(^|\/)node-stub\.wasm([?#]|$)/.test(url), d = tp ? await tarEntry(tp) : await bytesOf(url); return isNode ? nodeMark(url, convert(nodeStub(d))) : convert(d); }).then((b) => { stats.progs++; stats.progMs += performance.now() - t; log(`[pkg] loaded ${url} (${Math.round(performance.now() - t)} ms)\n`); return b; });
     progs.set(url, p); p.catch((e) => { progs.delete(url); log(`[pkg] failed to load ${url}: ${e.message || e}\n`); }); }
-  return p.then(async (b) => { await companion(url); return b; }, () => null);
+  return p.then(async (b) => { await companion(url); dropLater(url, p, b); return b; }, () => null);
 }
+// pg-mem-opt4: a program's bytes are not kept here for good once Cache Storage has them: Linux keeps what it read in its page cache, and
+// reads again through the device (pkg-fs.js reads by name) only when it dropped it. 30 s after the last use the copy here goes.
+const drops = new Map();
+function dropLater(url, p, b) { if (!b || !b.inCache) return; clearTimeout(drops.get(url)); drops.set(url, setTimeout(() => { drops.delete(url); if (progs.get(url) === p) progs.delete(url); }, 30000)); }
 // walios's node is node-stub.wasm, whose process runs node's JavaScript in kernel/node/node-proc-worker.js next to it: the adapter finds that
 // worker's url in the custom section penguin.node (wali-adapter.js serveNode)
 // node-stub.wasm made again for the shared memory: its imports in their order (node calls them by name), plus SYS_brk, which the conversion
