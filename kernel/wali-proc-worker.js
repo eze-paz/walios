@@ -1,5 +1,9 @@
 // One walios process, running on its own thread.
 Error.stackTraceLimit = 40;   // traps: enough frames to see past libc (free -> get_meta -> a_crash)
+
+const kWPost = self.postMessage.bind(self);   // captured before duk-v8.js loads: it no-ops globalThis.postMessage/close
+const kPost = (m) => kWPost(m);               // so the worker's own plumbing goes through the captured refs
+importScripts('duk-v8.js?v=pw13');   // netsurf page JS: the Duktape C API on this worker's V8 (added in 228676d, wired here)
 //
 // This is the guest half of the worker-per-process model. The kernel (wali-worker.js)
 // keeps every syscall implementation, the VFS, the process table and the ptys; this file
@@ -230,7 +234,7 @@ function stackHop() {
   const p = (hopP = hopP || WebAssembly.promising(ex.__stackhop_enter))();
   if (ex.__stackhop_done.value) { ex.__stackhop_done.value = 0; return; }
   // the real error, for the log (an inner hop's own HopTrap only repeats it)
-  p.catch((e) => { if (!(e instanceof ProcExit) && !(e instanceof HopTrap)) self.postMessage({ t: 'trap', error: 'on a hopped stack: ' + errText(e).slice(0, 400) }); });
+  p.catch((e) => { if (!(e instanceof ProcExit) && !(e instanceof HopTrap)) kPost({ t: 'trap', error: 'on a hopped stack: ' + errText(e).slice(0, 400) }); });
   if (forkState === 'unwinding') return;
   if (hopThrown) throw hopThrown;
   throw new HopTrap('trap on a hopped stack segment (deep recursion)');
@@ -242,6 +246,7 @@ function stackHop() {
 const dlRecs = [];                 // [{ mod, memBase, tableBase, tlsBase, gotFunc: {name: idx} }]
 const tableLog = new Map();        // idx -> { h: side handle (-1 = main), name }
 let jitImp = null;   // walijit imports (blink.wasm translator), built on first use
+let dukImp = null;   // duk imports (netsurf's Duktape C API via duk-v8.js), reset per process
 let gMemory = null;                // the imported shared memory (init's m.memory)
 
 // Thrown when the kernel says this process is finished; unwinds the guest out of _start.
@@ -494,7 +499,7 @@ let dlDepth = 0;
 function postDlState() {
   try {
     const table = inst.exports.__indirect_function_table;
-    self.postMessage({ t: 'dl-state', tableLen: table ? table.length : 0,
+    kPost({ t: 'dl-state', tableLen: table ? table.length : 0,
       dl: dlRecs.map((r) => ({ mod: r.mod, memBase: r.memBase, memSize: r.memSize, tableBase: r.tableBase, tlsBase: r.tlsBase, tlsSize: r.tlsSize, gotFunc: r.gotFunc })),
       table: [...tableLog] });
   } catch (_) {}
@@ -559,7 +564,7 @@ function relinkForThread(snap) {
   }
 }
 
-function warn(msg) { try { self.postMessage({ t: 'warn', s: msg }); } catch (_) {} }
+function warn(msg) { try { kPost({ t: 'warn', s: msg }); } catch (_) {} }
 const warned = new Set();
 
 // musl's reserved library names: libc.so, libm.so, libpthread.so, librt.so, libdl.so,
@@ -751,6 +756,14 @@ self.onmessage = async (ev) => {
         };
         continue;
       }
+      if (mod === 'duk') {   // netsurf's Duktape C API: answered here so page scripts run on this worker's V8 (JIT and all)
+        if (!dukImp) {
+          try { dukImp = dukV8(() => inst.exports, () => inst.exports.memory || gMemory, (t) => warn(t.trim())); }
+          catch (e) { warn('[duk] bridge construction failed: ' + ((e && e.stack) || e)); dukImp = {}; }
+        }
+        imports[mod][nm] = dukImp[nm] || ((...a) => { warn('[duk] no bridge function ' + nm); return -1; });
+        continue;
+      }
       if (nm === '__proc_exit') {
         imports[mod][nm] = (code) => { hostCall(idx, [code]); throw (hopThrown = new ProcExit(Number(code) & 0xff)); };
       } else if (sig === 1 && (nm === 'SYS_fork' || nm === 'SYS_vfork')) {
@@ -784,21 +797,21 @@ self.onmessage = async (ev) => {
     try {
       inst = await WebAssembly.instantiate(m.mod, imports);
     } catch (e) {
-      self.postMessage({ t: 'ready', ok: false, error: errText(e) });
+      kPost({ t: 'ready', ok: false, error: errText(e) });
       return;
     }
     const memory = inst.exports.memory || m.memory;
     if (!memory || !(memory.buffer instanceof SharedArrayBuffer)) {
       // Without a shared memory the kernel cannot see this process at all, and every
       // pointer argument would be meaningless. Fail loudly rather than corrupt.
-      self.postMessage({ t: 'ready', ok: false,
+      kPost({ t: 'ready', ok: false,
                          error: 'module memory is not shared; the kernel cannot map it' });
       return;
     }
     // A thread of a process with side modules: link them before it runs (see relinkForThread).
     if (m.dl && m.dl.dl && m.dl.dl.length) {
       try { relinkForThread(m.dl); }
-      catch (e) { self.postMessage({ t: 'ready', ok: false, error: 'side modules for this thread: ' + errText(e) }); return; }
+      catch (e) { kPost({ t: 'ready', ok: false, error: 'side modules for this thread: ' + errText(e) }); return; }
     }
     let globals = null;
     try { globals = {};
@@ -810,11 +823,12 @@ self.onmessage = async (ev) => {
       try { for (const g of WebAssembly.Module.exports(m.mod)) if (g.kind === 'global') { try { const x = inst.exports[g.name], v = x.value; x.value = v; globals[g.name] = v; } catch (_) {} } }
       finally { Error.stackTraceLimit = lim; }
     } catch (_) {}
-    self.postMessage({ t: 'ready', ok: true, memory, globals });
+    kPost({ t: 'ready', ok: true, memory, globals });
     return;
   }
 
   if (m.t === 'reincarnate') {
+    dukImp = null;   // a fresh process must not inherit the old one's Duktape heaps
     // Second (or later) life of this worker: same module, same instance. The kernel
     // restores linear memory from the pristine snapshot; here we rebind the control
     // block and reset globals, the dlopen table and fork/asyncify state. Equivalent to a
@@ -834,7 +848,7 @@ self.onmessage = async (ev) => {
     if (m.clearBelow > 0) clearBelow(inst.exports.memory || gMemory, m.clearBelow);
     let restored = false;
     if (m.restore) { try { restoreFromImage(inst.exports.memory || gMemory, m.restore); restored = true; } catch (_) {} }
-    self.postMessage({ t: 'ready', ok: true, memory: inst.exports.memory, restored });
+    kPost({ t: 'ready', ok: true, memory: inst.exports.memory, restored });
     if (m.park) parkForGo();
     return;
   }
@@ -976,7 +990,7 @@ function drive(thread) {
     }
   } catch (e) {
     if (e instanceof ProcExit) code = e.code;
-    else { code = 139; self.postMessage({ t: 'trap', error: errText(e).slice(0, 4000) }); }
+    else { code = 139; kPost({ t: 'trap', error: errText(e).slice(0, 4000) }); }
   }
   finish(code);
 }
@@ -1009,7 +1023,7 @@ function finish(code) {
   Atomics.store(i32, 3, code | 0);
   Atomics.store(i32, 0, ST_DONE);
   Atomics.notify(i32, 0);
-  self.postMessage({ t: 'exit', code, dl: dlHandles.length > 0 });
+  kPost({ t: 'exit', code, dl: dlHandles.length > 0 });
 }
 
 // WebKit's e.stack is only the frames ("instantiate@[native code]") -- the message is not in
