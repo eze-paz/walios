@@ -74,3 +74,12 @@ if (process.env.PROFILE) {   // stage times of every process start, summed on th
   rep('copy: user_memory === UserMemory.Copy,', 'copy: user_memory === UserMemory.Copy, t: T(),');
   fs.writeFileSync('host/dist/worker.bundle.js', b);
 }
+
+// RAM cap (idle-mem round 10): shrink the machine's physical memory so Linux reclaims
+// page cache under pressure instead of growing its wasm memory for ever. Build time:
+//   RAM_PAGES=2560 node patch-host.mjs   (2560 pages = 160 MB; unset = stock 4 GiB)
+let ix = fs.readFileSync('host/dist/index.js', 'utf8');
+const capA = 'const KERNEL_MEMORY_MAXIMUM_PAGES = 0xffff;';
+if (ix.split(capA).length !== 2) throw new Error('index.js cap anchor: ' + (ix.split(capA).length - 1));
+ix = ix.replace(capA, () => 'const KERNEL_MEMORY_MAXIMUM_PAGES = Math.min(0xffff, ' + (+(process.env.RAM_PAGES || 0) || 0xffff) + ');');
+fs.writeFileSync('host/dist/index.js', ix);

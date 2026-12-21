@@ -261,3 +261,38 @@ nothing throws; the failures are semantic. What they need:
   trace shows /proc/self lookups falling through to virtio-fs with ENOENT).
 - `trap` and `subshell-isolated` are process-semantics, not fs: to
   investigate separately.
+
+## Round 10: drop_caches fixed and exhausted; the RAM cap (2026-12-21)
+
+The write now works. Full causal chain, isolated with a numpy-order probe
+(t-mem runs, LAZY=1, headless Chromium on the Mac):
+
+- init2's /proc is healthy at boot: `ls /proc/sys/vm/drop_caches` finds it.
+- Running python3 breaks /proc lookups: after npbench the node is ENOENT and
+  `umount /proc` fails (EBUSY, rc=1). The breakage follows the python run,
+  not the boot path — before numpy the node is there, after numpy it is gone.
+- A fresh `mount -t proc proc /proc` on top succeeds (the broken mount cannot
+  be unmounted, but stacking works) and restores full function: the write
+  returns DROP-OK. Verified on the capped machine end to end.
+- The kernel-level cause (procfs lookups dying after a guest python process
+  runs; umount EBUSY) deserves a source dig in the wasm kernel's procfs and
+  process-teardown path; host-layer fix shipped: remount after the payload.
+
+And the memory truth, finally measured with the write working: it frees
+nothing at the host. 635 / 1053 MB before and after the drop, touched=1777
+flat. wasm memory cannot uncommit pages; freed guest cache is reused by
+Linux inside the same memory. The knob works now — and buys zero. Closed.
+
+The redesign that does bound memory: `RAM_PAGES` (build-time env in
+patch-host.mjs) caps `KERNEL_MEMORY_MAXIMUM_PAGES` in the host, which caps
+the wasm memory maximum and the devicetree's memory size coherently
+(`allocate_shared_memory` returns the cap it is given). Verified at 160 MB
+(RAM_PAGES=2560): boots, numpy at full speed (153.5-159.9 ms against
+153.1-163.0 uncapped), kernel memory flat at 128 MB, 23-24 workers, idle
+596-634 / 1027-1132 MB. The cap is insurance: the lazy kernel never needs
+more than 128 MB for this workload, but a heavy workload can no longer grow
+the machine to 4 GB — Linux reclaims inside the cap instead. A 160 MB cap on
+the non-lazy boot panics at unpack (needs about 690 MB): the cap enforces.
+
+Also fixed: the lazy boot's switch_root left a stale /proc (the tiny init now
+unmounts /proc and /sys before pivoting, and init2 remounts proc at start).

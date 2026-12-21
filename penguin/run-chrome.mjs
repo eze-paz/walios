@@ -15,9 +15,9 @@ const extra = [...(process.env.MINIMAL ? [] : [{ path: 'py', dir: true }, ...unt
 const LAZY = !!process.env.LAZY && which === 'linux';
 let lazyEntries = null;
 const lazyRootfs = (s, x) => {
-  lazyEntries = rootfsEntries(s, x);
+  lazyEntries = rootfsEntries('umount /proc 2>/dev/null; umount /sys 2>/dev/null; mount -t proc proc /proc; mount -t sysfs sys /sys 2>/dev/null\n' + s, x);
   lazyEntries.find((e) => e.path === 'init').path = 'init2';
-  return rootfs('mount -t virtiofs rootfs /newroot\nexec switch_root /newroot /init2\n', [{ path: 'newroot', dir: true }]);
+  return rootfs('umount /proc 2>/dev/null; umount /sys 2>/dev/null\nmount -t virtiofs rootfs /newroot\nexec switch_root /newroot /init2\n', [{ path: 'newroot', dir: true }]);
 };
 const init = which === 'linux' && (hook.init?.(script) || (process.env.LAZY ? lazyRootfs(script0, extra) : rootfs(script0, extra)));
 const H = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' }, T = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json' };
