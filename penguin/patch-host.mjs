@@ -51,6 +51,7 @@ fs.writeFileSync('host/dist/worker.js', s); console.log('host/ ready');
 await import('./patch-blocks.mjs');
 await import('./patch-fast.mjs');
 await import('./patch-trace.mjs');
+await import('./patch-hib.mjs');    // hibernation of idle tasks, with the option hibernate (patch-hib.mjs)
 await import('./patch-caps.mjs');   // bootMachine({ kernelMB }): a ceiling for Linux's memory (patch-caps.mjs)
 await import('./patch-bell.mjs');   // bootMachine({ pool }): interrupts reach a CPU that runs a program at once, not at the next 10 ms tick (irq-bell.js)
 
