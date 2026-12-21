@@ -14,6 +14,10 @@ const F = [...tars, ...demo].map((f) => 'bin/' + f.split('/').pop() + '=.').conc
 // PY=1: also python3, its library in /py and bench.py in /root, for asyncify-xfce.mjs's runs and the owner's demo: the program is
 // /usr/bin/python3.real; /usr/bin/python3 and /usr/bin/python are wrappers that set PYTHONHOME=/py PYTHONPATH=/py/Lib
 if (process.env.PY) F.push('bin/python_cxx.wasm=usr/bin/python3.real', 'bin/pylib.tar.gz=py');
+// WEBKIT=1: a web browser in XFCE's menu and panel: WebKitGTK's MiniBrowser from walios's farm package webkit2gtk-4.1 (bin/webkit2gtk-4.1.pkg.tar.gz,
+// notes/webkitgtk.md), started by /usr/bin/browser (browser/browser.sh) on a local page (browser/pages/)
+const WEBKIT = process.env.WEBKIT === "1";
+if (WEBKIT) F.push("bin/webkit2gtk-4.1.pkg.tar.gz=.");
 const miss = F.map((s) => s.slice(0, s.lastIndexOf('='))).filter((f) => !fs.existsSync(f)); if (miss.length) { console.log('missing (run sh t-x11-desktop.sh chromium once): ' + miss.join(' ')); process.exit(1); }
 // LAZY (default; LAZY=0 for the old way): the image holds only stubs (#!wali-manifest) for the programs; each is fetched and converted in the
 // browser the first time it runs (pkg-host.js, walios's way), and kept in Cache Storage after that. Everything else (data, icons, themes) is in the image.
@@ -58,10 +62,20 @@ const FAST = process.env.FAST !== '0'; if (FAST) { if (!/xfconfd[^\n]*\nsleep 2\
   if (process.env.NOFB) script = script.replace(' -fbdir /tmp', '');
   script = script.replace(/(xfconfd[^\n]*\n)sleep 2\n/, '$1').replace('startxfce4-walios', 'startxfce4-penguin'); }
 const fastFiles = FAST ? [{ path: 'usr/bin/startxfce4-penguin', data: process.env.EXP ? fs.readFileSync('launch-session.sh', 'utf8').split('\n').filter((l) => !/^(xfsettingsd|xfwm4|thunar|xfce4-panel|xfdesktop|until_owned org.xfce.FileManager)/.test(l) || new RegExp(process.env.EXP).test(l)).join('\n').replace('until_owned org.xfce.FileManager', 'say "start"') : fs.readFileSync('launch-session.sh'), mode: 0o755 }] : [];
+// the menu entry, the launcher script, the pages, and the panel: walios's default with the browser's launcher in the top panel, next to the
+// applications menu (the bottom panel hides itself), and NetSurf's left out as launch-session.sh does (plugin 15)
+let browserFiles = [];
+if (WEBKIT) { const { untarAll } = await import("./rootfs.mjs"), pan = untarAll(F.find((f) => /xfce4-panel\.pkg/.test(f)).split("=")[0]).find((e) => e.path === "etc/xdg/xfce4/panel/default.xml");
+  const xml = pan.data.toString().replace('<value type="int" value="15"/>\n', "").replace(/(<property name="plugin-ids" type="array">\s*<value type="int" value="1"\/>\n)/, '$1        <value type="int" value="19"/>\n')
+    .replace('<property name="plugin-16"', '<property name="plugin-19" type="string" value="launcher">\n      <property name="items" type="array">\n        <value type="string" value="browser.desktop"/>\n      </property>\n    </property>\n    <property name="plugin-16"');
+  if (!/plugin-19/.test(xml) || !/value="19"/.test(xml)) throw new Error("xfce4-panel default.xml changed: WEBKIT cannot add its launcher");
+  browserFiles = [{ path: "usr/bin/browser", data: fs.readFileSync("browser/browser.sh"), mode: 0o755 }, { path: "usr/share/applications/browser.desktop", data: fs.readFileSync("browser/browser.desktop") },
+    ...["simple", "heavy"].map((n) => ({ path: "usr/share/walios/browser/" + n + ".html", data: fs.readFileSync("browser/pages/" + n + ".html") })),
+    { path: "root/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml", data: xml }]; }
 const { rootfs } = await import('./rootfs.mjs'); console.log('building the initramfs...');
 // with LAZY the packages device comes first (/.walios, its helper); the desktop starts once the page has given it the program list
 const pkgLines = LAZY ? (await import('./pkg-host.js')).initLines + 'mkdir -p /run; while [ ! -e /run/pkg-ready ]; do sleep 0.1; done\n' : '';
-const init = rootfs(pkgLines + 'cd /root\n' + script, [{ path: 'etc/hosts', data: '127.0.0.1\tlocalhost\n' }, ...lazyExtra, ...fastFiles]); console.log('initramfs ' + Math.round(init.length / 1e6) + ' MB');
+const init = rootfs(pkgLines + 'cd /root\n' + script, [{ path: 'etc/hosts', data: '127.0.0.1\tlocalhost\n' }, ...lazyExtra, ...fastFiles, ...browserFiles]); console.log('initramfs ' + Math.round(init.length / 1e6) + ' MB');
 // served by launch-serve.mjs: gzip, the image and programs immutable by version, the rest with an ETag
 const { sent, sendBytes, sendFile, typeOf, version, gz } = await import('./launch-serve.mjs'), INITV = version(init);
 if (process.env.GZ !== '0') { const t = Date.now(); gz(init, INITV); for (const [u, d] of progs) gz(d); console.log('gzip: image ' + Math.round(gz(init, INITV).length / 1e6) + ' MB, ready in ' + ((Date.now() - t) / 1000).toFixed(1) + ' s'); }
