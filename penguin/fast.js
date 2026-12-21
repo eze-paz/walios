@@ -92,7 +92,7 @@ export class Images {
     Atomics.store(this.x, 16 + s, 0); if (this.buf) return this.write(kernel, from, to, n); this.at = to + n; return 0; }
   miss(old) { if (old < 0) old = this.e(this.cand, 0); this.buf = new Uint8Array(this.size); this.buf.set(new Uint8Array(this.u8().buffer, old, this.at)); this.cand = -1; }
   hit() { if (this.size >= BIG && this.buf) { const f = (this.fp = hash64(this.buf)), n = Atomics.load(this.x, 1); this.fpOf = this.buf;
-      for (let i = 0; i < n; i++) if (this.e(i, 0) === -1 && this.e(i, 1) === this.size && this.e(i, 5) === f[0] && this.e(i, 6) === f[1] && this.mods.has(i)) { this.buf = null; return { module: this.mods.get(i), min: this.e(i, 2), max: this.e(i, 3) }; }
+      for (let i = 0; i < n; i++) if (this.e(i, 0) === -1 && this.e(i, 1) === this.size && this.e(i, 5) === f[0] && this.e(i, 6) === f[1] && this.mods.has(i)) { this.buf = this.fpOf = this.fp = null; return { module: this.mods.get(i), min: this.e(i, 2), max: this.e(i, 3) }; }
       return null; }
     if (this.buf || this.cand < 0 || this.at !== this.size) return null; const i = this.cand; return { module: this.mods.get(i), min: this.e(i, 2), max: this.e(i, 3) }; }
   top(i, v) { const o = 16 + SLOTS + i * 8 + 4; if (v !== undefined) Atomics.store(this.x, o, v + 1); return Atomics.load(this.x, o) - 1; }
