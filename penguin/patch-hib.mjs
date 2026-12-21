@@ -1,11 +1,11 @@
 // Hibernation of idle tasks (hib.js, notes/hibernate.md) in host/: patch-host.mjs runs this before the worker bundle is built.
 // The kernel with the hib_wait import (hib/build.sh, built on the Mac) is bin/vmlinux-hib.wasm (HIBK=<file> another), served as
 // host/vmlinux-hib.wasm; it is loaded only with the option hibernate (bootMachine, or globalThis.PENGUIN_HIBERNATE). Without the option
-// nothing changes: the original vmlinux.wasm, and no import is called.
+// nothing changes: the original vmlinux.wasm, and no import is called. pg-mem-floor: on by default when that kernel is there (HIB=0: off).
 import fs from 'node:fs';
 const sub = (f, a, b) => { let s = fs.readFileSync(f, 'utf8'); if (s.split(a).length !== 2) throw new Error('hib anchor (' + f + ', ' + (s.split(a).length - 1) + '): ' + a); fs.writeFileSync(f, s.replace(a, () => b)); };
 fs.copyFileSync('hib.js', 'host/dist/hib.js');
-const K = process.env.HIBK || 'bin/vmlinux-hib.wasm'; if (fs.existsSync(K)) fs.copyFileSync(K, 'host/vmlinux-hib.wasm'); else console.log('patch-hib: no ' + K + ' (hibernate unavailable)');
+const K = process.env.HIBK || 'bin/vmlinux-hib.wasm'; if (fs.existsSync(K)) { fs.copyFileSync(K, 'host/vmlinux-hib.wasm'); if (process.env.HIB !== '0') sub('host/dist/hib.js', 'export const HIB_DEFAULT = false;', 'export const HIB_DEFAULT = true;'); } else console.log('patch-hib: no ' + K + ' (hibernate unavailable)');
 
 // index.js: which kernel; the option goes to the workers in the fleet's base
 const I = 'host/dist/index.js';

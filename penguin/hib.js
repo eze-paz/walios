@@ -16,7 +16,9 @@ const STEP = 1000, RUNNING = 1, UNWINDING = 1, REWINDING = 2;
 export const HIB_FUNCS = ['__switch_to', '__schedule', 'schedule', 'worker_thread', 'kthread_worker_fn', 'smpboot_thread_fn', 'devtmpfs_work_loop', 'devtmpfsd',
   'kswapd', 'khvcd', 'rcu_gp_kthread', 'kthreadd', 'kthread', 'task_entry_inner', 'task_entry'];
 const FUNCS = new Set(HIB_FUNCS);
-export const hibOptions = (o) => (o === true ? { ms: 5000 } : o && typeof o === 'object' ? { ms: 5000, ...o } : null);
+// On by default when the kernel with hib_wait is served (patch-hib.mjs sets HIB_DEFAULT then); false turns it off.
+export const HIB_DEFAULT = false;
+export const hibOptions = (o) => { if (o === undefined) o = HIB_DEFAULT; return o === true ? { ms: 5000 } : o && typeof o === 'object' ? { ms: 5000, ...o } : null; };
 
 // --- a worker: the import. ctl (fleet workers only): { instance() the kernel instance, kthread() true while it runs a kernel thread,
 // sleep(record) it is unwinding: start_fast posts the record once the entry returned }
