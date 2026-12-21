@@ -221,3 +221,18 @@ worker and `Images.mods` in each worker); the images memory (3.9 MB); the boot c
 The network worker's 34.8 MB is the kernel's memory at the size it had when that worker last looked. No plain copy of Python's bytes is
 held by JavaScript in these workers, so the two copies seen by vmmap are either in the waiting workers or inside V8 (it keeps each
 module's bytes next to its code). Not settled.
+
+## The one yardstick (2026-12-21, 15:50-16:41)
+
+`TIMING=1 IDLE=30 BROWSER=<b> ENGINE=penguin|walios node -r ./pw-159.cjs t-idlemem.mjs`, the "MEM idle" line, in turns, 2 runs each,
+0 FAIL and 11 ok in every run. Footprint MB, RAM in brackets. This is the only memory metric for reports from here on (no PERSIST=1:
+Chromium's off-the-record profile keeps its files in RAM, so these are about 90 MB above the PERSIST=1 numbers earlier in this file).
+
+| | empty | walios | pg-mem-floor | floor + 16 KB pages | idle-mem f45f921 |
+|---|---:|---:|---:|---:|---:|
+| Chromium | 44 (238) | 226 (590), 224 (587) | 721 (1,190), 720 (1,198) | 624 (1,106), 697 (1,154) | 773 (1,237), 778 (1,232) |
+| Firefox | 336-344 (977-986) | 574 (1,248), 575 (1,252) | 1,082 (1,760), 1,070 (1,750) | 968 (1,647), 1,029 (1,708) | 1,101 (1,774), 1,106 (1,781) |
+| WebKit | 78-96 (420-422) | 297 (953), 300 (951) | 1,028 (2,176), 1,020 (2,172) | 963 (1,978), 936 (1,946) | 997 (2,407), 798 (2,239) |
+
+pg-mem-floor: the branch with the 2026-12-20 kernel and hibernation on. Floor + 16 KB: the same with release penguin-kernel-31.
+idle-mem: commit f45f921 with its uniprocessor kernel (release penguin-kernel-28), plus t-idlemem.mjs from 6668ab0, which that branch lacks.
