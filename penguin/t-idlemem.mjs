@@ -5,7 +5,7 @@
 // 15 s later; the same commands again (they must still work). BROWSER=chromium|firefox|webkit. DETAIL=1: each process.
 // NOPY=1: no Python at all. IDLE=<s> how long to rest before measuring (default 10). PENGUIN_OPTS='{"cpus":2}' options for the machine (self.PENGUIN_MACHINE).
 import './queue.mjs';
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { createRequire } from 'node:module'; import { execFileSync } from 'node:child_process'; import { WALIOS } from './walios-dir.mjs';
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { createRequire } from 'node:module'; import { execFileSync } from 'node:child_process'; import os from 'node:os'; import { WALIOS } from './walios-dir.mjs';
 const TMO = +(process.env.TMO || 105) * 1000, WAL = path.resolve(WALIOS), HERE = path.resolve('.'), ENGINE = process.env.ENGINE || 'penguin', IDLE = +(process.env.IDLE || 10);
 setTimeout(() => { console.log('[stuck: stopped a minute after the time limit]'); process.exit(2); }, TMO + 60000).unref();
 if (ENGINE === 'penguin') await import('./kernel/build.mjs');
@@ -95,7 +95,8 @@ const srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.spl
 await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const O = 'http://127.0.0.1:' + srv.address().port;
 const pw = createRequire(import.meta.url)('playwright'), kind = pw[process.env.BROWSER || 'chromium'];
 old = new Set(list().map((p) => p.id));
-const prof = process.env.BROWSER === 'webkit' && mac && fs.mkdtempSync('/tmp/penguin-webkit-'), b = prof ? await kind.launchPersistentContext(prof, { headless: true }) : await kind.launch({ headless: true }), pg = await b.newPage();
+// PERSIST=1 (pg-mem-opts): a profile on disk in every browser, as a person's browser has; without it Playwright's off-the-record profile keeps OPFS and the HTTP cache in RAM (about 93 MB in Chromium)
+const prof = ((process.env.BROWSER === 'webkit' && mac) || process.env.PERSIST) && fs.mkdtempSync((mac ? '/tmp/' : os.tmpdir() + '/') + 'penguin-prof-'), b = prof ? await kind.launchPersistentContext(prof, { headless: true }) : await kind.launch({ headless: true }), pg = await b.newPage();
 if (prof) process.on('exit', () => fs.rmSync(prof, { recursive: true, force: true }));
 pg.on('crash', () => console.log('[page crashed]')); pg.on('pageerror', (e) => console.log('[page error] ' + e.message));
 if (process.env.VERBOSE) pg.on('console', (m) => console.log('[console] ' + m.text().slice(0, 300)));
