@@ -199,3 +199,31 @@ numpy-heavy configuration (a ~130 MB cpio dominating) cannot separate a
 ~150 MB saving from noise; the medians (1860 vs 1405) point the right way and
 the lighter rounds of rounds 4-7 already showed the gap repeatedly with a
 smaller initramfs. B also touched fewer pages at rest in three of four runs.
+
+## Round 8b: walios in the same bench (2026-12-21)
+
+Two rounds of the same bench on the walios engine (its own shell, numpy via
+MULTINP), same Mac, same harness:
+
+| | walios r1 | walios r2 |
+|---|---:|---:|
+| page to prompt, ms | 2136 | 1665 |
+| idle own / RAM, MB | 285 / 568 | 310 / 681 |
+| python start, best of 3, ms | 8 | 10 |
+| numpy import, ms | 2498 | 2003 |
+| np bench total, ms | 127.9 | 127.4 |
+
+**Correction.** An earlier one-off walios reading this session (1060/1656
+idle) does not reproduce: two clean rounds here land at 285-310/568-681. The
+harness counts every browser process started after launch, and that earlier
+run shared the Mac with queued runs — likely contamination. The claim that
+"walios idles three times heavier than penguin" is retracted; the honest
+statement is that a fresh walios boot and the lazy-rootfs penguin idle in the
+same 285-330 MB own range, while penguin with the numpy-heavy initramfs is
+heavier (1087-1722 in round 8).
+
+**Speed.** walios starts Python faster (8-10 vs 15-17 ms best-of-three) and
+computes numpy faster (127.5 vs 158-163 ms; different numpy builds, so end to
+end rather than like-for-like). Penguin imports numpy much faster (0.30-0.37
+vs 2.0-2.5 s) and reaches first output faster (232-294 ms boot-to-output
+against 1665-2136 ms page-to-prompt, different stages, both reported).
