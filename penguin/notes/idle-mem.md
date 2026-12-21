@@ -227,3 +227,37 @@ computes numpy faster (127.5 vs 158-163 ms; different numpy builds, so end to
 end rather than like-for-like). Penguin imports numpy much faster (0.30-0.37
 vs 2.0-2.5 s) and reaches first output faster (232-294 ms boot-to-output
 against 1665-2136 ms page-to-prompt, different stages, both reported).
+
+## Round 9: drop_caches is a dead end; numpy works over the lazy rootfs (2026-12-21)
+
+Step 2 of the plan was testing Linux's own reclaim knob,
+`/proc/sys/vm/drop_caches`, as an idle trigger. Negative, for two different
+reasons:
+
+- **Non-lazy (numpy in the initramfs):** the write succeeds (`DROP-OK`) and
+  frees nothing — 846 / 1262 MB before and after, touched=1760 unchanged.
+  Mechanism: the initramfs rootfs is ramfs; its pages are not page cache, so
+  drop_caches cannot touch them.
+- **Lazy (files served over virtio-fs):** procfs is mounted rw and
+  `ls /proc/sys/vm/drop_caches` finds the node, but the write fails with
+  `nonexistent directory` (ENOENT/ENOTDIR) — reads work, writes to this
+  sysctl do not, after a switch_root onto virtio-fs. Same kernel writes it
+  fine in the non-lazy boot. A kernel-source investigation, out of scope.
+
+**The positive finding: python and numpy ran over the lazy rootfs for the
+first time on this implementation** — np total 154-163 ms (same as
+non-lazy), idle 604-626 / 1027-1132 MB with the pool growing only to 106 MB,
+24 workers. Better than round 3's earlier lazy implementation (736 / 647).
+
+**Step 3 scoping.** t-fork under LAZY=1: 12 of 18 pass, the same 6 fail
+(subshell-isolated, trap, stat, tar, fifo, proc). No `[fs]` error is logged —
+nothing throws; the failures are semantic. What they need:
+
+- `stat` wants nlink 4 / mode 640: the lazy fs hardcodes 755 and nlink 1;
+  real modes and link counts must travel in the manifest.
+- `fifo` / `tar` need mknod to record the node type (FIFO) so the kernel's
+  fifo path engages, not a plain file.
+- `proc` needs /proc/self enumeration to work in the lazy boot (the boot
+  trace shows /proc/self lookups falling through to virtio-fs with ENOENT).
+- `trap` and `subshell-isolated` are process-semantics, not fs: to
+  investigate separately.
