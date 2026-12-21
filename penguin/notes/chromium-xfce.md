@@ -87,5 +87,9 @@ from the browser's Cache Storage. A click before the root is ready waits for it 
 node browser/fetch.mjs                      # once, in penguin/: Blink and Chromium's root from walios's Dropbox
 CHROMIUM=1 node x11-live.mjs 8798           # then open http://127.0.0.1:8798/ (through the SSH tunnel)
 ```
-Click the Chromium icon next to "Applications" in the top panel, or Applications → Internet → Chromium. On the Mac mini the demo runs on
-port 8798 from `~/penguin/demo-chromium`.
+Click the Chromium icon next to "Applications" in the top panel, or Applications → Internet → Chromium.
+The owner's one demo (2026-12-21): `PY=1 CHROMIUM=1 node x11-live.mjs 8795` on the Mac mini from `~/penguin/demo-chromium`, in place of
+`~/penguin/demo-after`'s. This branch has pg-integrate merged again (pg-keylat's interrupt bell, pg-two-bugs' clang and /tmp fixes) and what that
+demo had on top: `PY=1` installs python as `/usr/bin/python3.real` with `/usr/bin/python3` and `/usr/bin/python` wrappers
+(`PYTHONHOME=/py PYTHONPATH=/py/Lib`), and the X connection's `pingTimeout` is 600000. Checked on this code (Mac, not alone in the queue):
+a click shows the simple page 17.0 s later (Chromium host), 35.0 s (Firefox), 39.4 s (WebKit), and `python3` (3.14.7) and `python` run.

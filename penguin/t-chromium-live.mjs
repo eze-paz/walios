@@ -51,5 +51,6 @@ const log = await pg.evaluate(() => (window.__log ? window.__log() : '')).catch(
 console.log('[chromium-live] ' + B + ' ' + which + ': ' + res.join('; '));
 for (const l of log.split('\n').filter((l) => /^@x .*(chromium|desktop started)/.test(l))) console.log('  ' + l.trim());
 for (const l of said) console.log('  ' + l);
+if (process.env.SH) console.log(await Promise.race([pg.evaluate((c) => window.__sh(c), process.env.SH), new Promise((r) => setTimeout(() => r('(no answer)'), 15000))]).catch((e) => String(e)));   // SH='cmd': its output at the end
 if (process.env.LOG) { const t = await Promise.race([pg.evaluate(() => window.__sh('ps -o pid,stat,time,args | tail -25; grep -av \"^[0-9a-f]\\{12\\}-\" /tmp/chromium.log | grep -av \"dbus\" | cut -c1-200 | tail -40; free -m')), new Promise((r) => setTimeout(() => r('(no answer)'), 8000))]).catch((e) => String(e)); console.log(t); }
 await ctx.close().catch(() => {}); stop(); process.exit(ok ? 0 : 1);
