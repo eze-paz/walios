@@ -49,14 +49,15 @@ Each GTK program grows from about 15 MB to about 27 MB (xfce4-panel 22.4 to 38.2
 - **Kept as they are, 2 files:** xfce4-terminal (vte is linked into it) and busybox (the shell, and every small command). Both are already
   asyncified for fork (only the paths to `SYS_fork`). The farm does not keep the originals, and Asyncify cannot be run twice over one module.
   So the terminal and the shell are only partly instrumented in both sets.
-- **Xvfb is instrumented, but forks the normal way.** With Asyncify (also the farm's fork-only kind, tried on its own) Xvfb dies on Penguin
-  at start: through real fork, the keymap it pipes to xkbcomp arrives as `syntax error: line 1 of stdin`, and the server exits. The
-  asyncified xkbcomp with the normal Xvfb works. So in the set, Xvfb's export `asyncify_start_unwind` is renamed (same length), and Penguin forks
-  it as it forks programs without Asyncify (`wali-adapter.js` fork: no `asyncify_start_unwind`, then `vforkBegin`). Its code still pays the full
-  instrumentation. **This is a bug in Penguin's real fork, or in how Xvfb uses it, and needs fixing before Xvfb can be paused.** Not looked into further (the runtime was out of scope).
-  To see it (Git Bash, path conversion off; `try/Xvfb-fork` = `wasm-opt --asyncify --pass-arg=asyncify-imports@wali.SYS_fork -O2 bin/xorg-server.wasm`):
-  `MSYS_NO_PATHCONV=1 MSYS2_ENV_CONV_EXCL='*' FILES="<Mac path>/Xvfb-fork=usr/bin/XvfbF,bin/xkbcomp.wasm=usr/bin/xkbcomp,bin/xsetroot.wasm=usr/bin/xsetroot,bin/xkeyboard-config.mod.tar.gz=.,bin/font-misc-misc.mod.tar.gz=." BROWSER=chromium node -r ./pw-159.cjs run-chrome.mjs linux 'ln -sf /usr/bin/xkbcomp /bin/xkbcomp; XvfbF :1 -screen 0 800x600x24 -listen tcp -ac -nolock >/tmp/x1.log 2>&1 & sleep 6; DISPLAY=:1 xsetroot -solid red; echo xsetroot=$?; cat /tmp/x1.log' 4`
-  prints `xsetroot=2` and xkbcomp's syntax error; the same with `bin/xorg-server.wasm` prints `xsetroot=0`.
+- **Xvfb under Asyncify: fixed (pg-xvfb-asyncify, 2026-12-21).** The cause was not Penguin's real fork. Xvfb, like every program outside
+  `build/workarounds/asyncify-fork.txt`, is built with fork() as walios's macro: the child's branch runs inside the parent until it execs.
+  `wali-adapter.js` took the Asyncify exports alone to mean the real fork, so after `Popen` the parent Xvfb (as well as the child) ran the
+  child's branch (setgid, setuid, dup2, exec of sh): nobody wrote the keymap, and xkbcomp read 0 bytes (the normal Xvfb writes 314).
+  Now a program asyncified after its build carries a `wali.fork` section saying `macro` (`asyncify-xfce.mjs` appends it to every file it
+  converts; `to-block.js` keeps the section, one line), and the adapter keeps the macro's fork for it. The rename of Xvfb's export is gone.
+  Checked in Chromium: Xvfb with fork-only Asyncify and with full Asyncify, both marked: `xsetroot=0`; the same file unmarked: `xsetroot=2`
+  and xkbcomp's syntax error. Full check with the change: 18 / 15 / 13 / 16 ok, 0 FAIL in Chromium and in Firefox. Not run: WebKit, the
+  XFCE demo with a newly converted set (the set on the Mac still has the renamed Xvfb).
 - Every other program was converted: the XFCE programs (xfwm4, xfce4-panel and its wrapper, xfdesktop, thunar, xfsettingsd, xfconfd, the settings
   dialogs, exo), the dbus programs, xkbcomp, xsetroot, xdo, and python3.
 
