@@ -10,3 +10,4 @@ host-*/
 .mac-sync.*
 .run-*
 memloop-logs/
+desk-vmmap.txt
