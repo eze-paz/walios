@@ -20,3 +20,4 @@ ristretto
 xfce4-taskmanager
 atril
 netsurf
+webkit2gtk-4.1

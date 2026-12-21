@@ -141,6 +141,10 @@ build() {
 
 package() {
 	DESTDIR="$pkgdir" cmake --install build
+	# the browser is the package's program (the farm publishes a package by a program in usr/bin);
+	# the two processes it starts stay in usr/libexec, where it looks for them
+	mkdir -p "$pkgdir"/usr/bin
+	mv "$pkgdir"/usr/libexec/webkit2gtk-4.1/MiniBrowser "$pkgdir"/usr/bin/MiniBrowser
 }
 
 sha512sums="
