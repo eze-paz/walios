@@ -296,3 +296,31 @@ the non-lazy boot panics at unpack (needs about 690 MB): the cap enforces.
 
 Also fixed: the lazy boot's switch_root left a stale /proc (the tiny init now
 unmounts /proc and /sys before pivoting, and init2 remounts proc at start).
+
+## Round 11: the recycler (2026-12-21)
+
+Closes the last gap from round 10: memory a finished workload holds can now
+be given back — by tearing the machine down at idle, with the guest's writes
+surviving. `RECYCLE_MS` in run-chrome.mjs. A page-side watchdog watches fs
+activity (window.__lastAct, bumped by every FUSE call); after RECYCLE_MS of
+idle it flushes the overlay (every guest write) to OPFS, closes the machine
+(all workers terminated; a Worker registry sweeps any the close missed), and
+the next start boots machine 2 the same lazy way — tiny initramfs, virtiofs
+rootfs, switch_root to /init2b (script 2, served from the manifest) — after
+__plugins restores the overlay from OPFS.
+
+Verified end-to-end (r345, headless Chromium, Mac, LAZY=1, RECYCLE_MS=12000):
+machine 1 writes /root/state.txt, idles 359/687 MB with 24 workers; at 12 s
+idle the flush writes 7 entries, the machine closes, alive=0, footprint
+269/653 (about 90 MB of the tab's own given back at once); machine 2 restores
+7 entries (state.txt 16 bytes), boots over virtiofs, cat reads
+saved-state-123 — STATE-ROUNDTRIP-OK. Idle2 439/779. t-recycle.mjs is the
+hook, bench-recycle.sh / t-recycle2.sh the two guest scripts.
+
+Bugs on the way, kept as cautions: the device's CREATE handler expects
+{node, handle} — returning a bare node registered undefined as the node and
+the write was silently lost; a boot that bypasses the virtiofs rootfs (a full
+ramfs cpio) never sees the overlay; a manifest script entry must have the
+rootfsEntries shape (shebang) or execve answers ENOEXEC; a Worker wrapper
+must not touch its own `const w` before the declaration (TDZ). close() leaked
+4 workers — the registry proved it and the sweep now terminates everything.
