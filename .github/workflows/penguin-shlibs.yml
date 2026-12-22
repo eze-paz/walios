@@ -6,7 +6,7 @@
 name: penguin-shlibs
 on:
   push:
-    branches: [pg-shared-libs]
+    branches: [penguin]
     paths: ['penguin/shlibs/request', '.github/workflows/penguin-shlibs.yml']
   workflow_dispatch:
 permissions: { contents: write }
@@ -36,11 +36,14 @@ jobs:
           rm -rf penguin/shlibs/out-test; : > penguin/shlibs/report-test.md
           bash penguin/shlibs/build-test.sh "$TC" penguin/shlibs/out-test penguin/shlibs/report-test.md || echo "build-test.sh failed: $?" >> penguin/shlibs/report-test.md
       - if: steps.want.outputs.go
+        uses: actions/upload-artifact@v4   # binaries stay out of the repo (tests/checks/check-pkg-server.mjs)
+        with: { name: shlibs-out-test, path: penguin/shlibs/out-test }
+      - if: steps.want.outputs.go
         name: Commit the result to the branch
         run: |
           git config user.name "penguin-shlibs"; git config user.email "actions@users.noreply.github.com"
           (echo "run ${{ github.run_id }} on $(git rev-parse --short HEAD), $(date -u +%FT%TZ)"; echo; cat penguin/shlibs/report-test.md) > r && mv r penguin/shlibs/report-test.md
-          git add -A penguin/shlibs/out-test penguin/shlibs/report-test.md
+          git add -A penguin/shlibs/report-test.md
           git commit -qm "shlibs: test build (run ${{ github.run_id }})" && for t in 1 2 3 4 5; do git pull -q --rebase && git push -q && break; sleep 10; done
   desktop:
     if: ${{ always() }}

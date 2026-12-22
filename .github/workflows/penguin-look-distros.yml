@@ -3,7 +3,7 @@
 name: penguin-look-distros
 on:
   push:
-    branches: [pg-look]
+    branches: [penguin]
     paths: ['penguin/look/build-distro.sh', 'penguin/look/icons.py', 'penguin/look/neutral.svg', '.github/workflows/penguin-look-distros.yml']
   workflow_dispatch:
 permissions: { contents: write }

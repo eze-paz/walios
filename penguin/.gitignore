@@ -11,3 +11,4 @@ host-*/
 .run-*
 memloop-logs/
 desk-vmmap.txt
+shlibs/out-test/

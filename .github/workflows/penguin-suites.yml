@@ -8,7 +8,7 @@
 name: penguin-suites
 on:
   push:
-    branches: [pg-suites, pg-integrate]
+    branches: [penguin]
     paths: ['penguin/suites/request.json']
   workflow_dispatch:
 permissions: { contents: write }

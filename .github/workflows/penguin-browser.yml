@@ -5,7 +5,7 @@
 name: penguin-browser
 on:
   push:
-    branches: [pg-webkit]
+    branches: [penguin]
     paths: ['penguin/browser/blink-patches/**', 'penguin/browser/build-blink.sh', '.github/workflows/penguin-browser.yml']
   workflow_dispatch:
 permissions: { contents: write }

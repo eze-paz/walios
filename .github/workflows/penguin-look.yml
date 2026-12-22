@@ -4,7 +4,7 @@
 name: penguin-look
 on:
   push:
-    branches: [penguin, pg-look]
+    branches: [penguin]
     paths: ['penguin/look/build.sh', 'penguin/look/wallpaper.svg', 'penguin/look/request', '.github/workflows/penguin-look.yml']
   workflow_dispatch:
 permissions: { contents: write }
