@@ -532,9 +532,11 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
 
   // ---- dlopen: links a wasm side module (.so) into this program, as walios's wali-proc-worker.js does
   const dl = [], LIBC_SELF = 0x7fff0000; let waliBag = null, dlErr = new Set();
-  const readFile = (pathPtr) => { const fd = K(NR.openat, AT_FDCWD, pathPtr, 0, 0, 0, 0); if (fd < 0) return null; const parts = []; let n = 0; const t = alloc(1 << 20); if (t < 0) return null;
-    for (;;) { const r = K(NR.read, fd, t, 1 << 20, 0, 0, 0); if (r <= 0) break; view(); parts.push(u8.slice(t, t + r)); n += r; } K(NR.close, fd, 0, 0, 0, 0, 0); munmap(t, 1 << 20);
-    const b = new Uint8Array(n); let o = 0; for (const p of parts) { b.set(p, o); o += p.length; } return b; };
+  // read straight into one buffer of the file's size: the pieces of a 19 MB library stayed as garbage until the worker next collected
+  const readFile = (pathPtr) => { const fd = K(NR.openat, AT_FDCWD, pathPtr, 0, 0, 0, 0); if (fd < 0) return null; const t = alloc(1 << 18); if (t < 0) { K(NR.close, fd, 0, 0, 0, 0, 0); return null; }
+    let b = new Uint8Array(Math.max(4096, K(NR.lseek, fd, 0, 2, 0, 0, 0) + 1)), n = 0; K(NR.lseek, fd, 0, 0, 0, 0, 0);
+    for (;;) { const r = K(NR.read, fd, t, 1 << 18, 0, 0, 0); if (r <= 0) break; if (n + r > b.length) { const c = new Uint8Array(2 * (n + r)); c.set(b.subarray(0, n)); b = c; } view(); b.set(u8.subarray(t, t + r), n); n += r; } K(NR.close, fd, 0, 0, 0, 0, 0); munmap(t, 1 << 18);
+    return b.subarray(0, n); };
   const dylink = (m) => { const r = { mem: 0, align: 0, table: 0 }, s = WebAssembly.Module.customSections(m, 'dylink.0')[0]; if (!s) return r; const b = new Uint8Array(s); let p = 0; const u = () => { let v = 0, h = 0, x; do { x = b[p++]; v |= (x & 127) << h; h += 7; } while (x & 128); return v >>> 0; };
     while (p < b.length) { const id = b[p++], n = u(), e = p + n; if (id === 1) { r.mem = u(); r.align = u(); r.table = u(); } p = e; } return r; };
   const recs = [], slots = new Map();   // what a later thread or fork needs to link the same modules at the same places
@@ -546,7 +548,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   const room = (n, align) => { let a = (roomAt + align - 1) & ~(align - 1);
     if (!roomEnd || a + n > roomEnd) { const k = Math.ceil((n + align) / PAGE) || 1, raw = growBy(k); if (raw < 0) throw new Error('out of memory');
       if (raw !== roomEnd) roomAt = raw; roomEnd = raw + k * PAGE; a = (roomAt + align - 1) & ~(align - 1); }
-    view(); u8.fill(0, a, a + n); roomAt = a + n; return a; };
+    view(); for (let q = a; q < a + n;) { const e = Math.min(a + n, (q + PG) & -PG); let i = q; while (i < e && u8[i] === 0) i++; if (i < e) u8.fill(0, i, e); q = e; } roomAt = a + n; return a; };   // a page that is zero already is not written: it costs no memory until then
   const tlsSize = (x) => (x.__tls_size ? x.__tls_size.value : 0), tlsRoom = (x) => (tlsSize(x) ? room(tlsSize(x), Math.max(x.__tls_align ? x.__tls_align.value : 16, 16)) : 0);
   function relink({ recs: rs, slots: sl, len, fork }) {
     const exp = inst.exports, table = exp.__indirect_function_table; if (table.length < len) table.grow(len - table.length);
@@ -575,8 +577,14 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     stat: (path) => withStr(path, (p) => { const t = alloc(256); if (t < 0) return null; try { if (K(NR.statx, AT_FDCWD, p, 0, 0x7ff, t, 0) < 0) return null; view(); const d = new DataView(u8.buffer, u8.byteOffset + t, 256), q = (o) => d.getUint32(o, true) + d.getUint32(o + 4, true) * 2 ** 32;
       return [d.getUint32(136, true), d.getUint32(140, true), q(32), q(40), q(112), d.getUint32(120, true), d.getUint16(28, true) & 0o170000].join(':'); } finally { release(t, 256); } }) });
   const ldLookup = (n) => (ld ? ld.lookup(n) : undefined);
+  // ld-once.js: sleep a little; start this program again (it returns only if that failed: then this one compiles the library as well)
+  const nap = () => { const t = alloc(16); if (t < 0) return; view(); dv.setBigInt64(t, 0n, true); dv.setBigInt64(t + 8, 5000000n, true); K(NR.clock_nanosleep64, 1, 0, t, 0, 0, 0); release(t, 16); };
+  function again() { loadArgs(); const list = [Uint8Array.from(argv.flatMap((a) => [...a, 0])), envBytes], n = list.map((b) => b.reduce((c, x) => c + (x === 0), 0)), size = 4096 + list[0].length + list[1].length + 4 * (n[0] + n[1] + 2), at = alloc(size); if (at < 0) return;
+    view(); u8.set(enc.encode('/proc/self/exe\0'), at); const k = K(NR.readlinkat, AT_FDCWD, at, at + 16, 4000, 0, 0); if (k > 0) { view(); u8[at + 16 + k] = 0;
+      let p = at + 4096, q = p + 4 * (n[0] + n[1] + 2); const v = []; for (const b of list) { v.push(p); u8.set(b, q); for (let i = 0, s = 0; i < b.length; i++) if (b[i] === 0) { u32[p >>> 2] = q + s; p += 4; s = i + 1; } u32[p >>> 2] = 0; p += 4; q += b.length; }
+      K(NR.execve, at + 16, v[0], v[1], 0, 0, 0); } release(at, size); }
   function ldLoad() {
-    try { ld.load(inst); if (ldIo.debug()) sysDbg = 1; }
+    try { const once = globalThis.__penguinOnce; if (once && once.claim(module, nap)) again(); ld.load(inst); once?.settle(); if (ldIo.debug()) sysDbg = 1; }
     catch (e) { const m = 'error while loading shared libraries: ' + (e && e.message || e); ldIo.log(m); sys.exit_group(127); throw e; }
   }
   const dlState = (fork) => { const l = ld ? ld.state(fork) : null; return recs.length || l ? { recs, slots: [...slots], len: inst.exports.__indirect_function_table.length, fork, ld: l } : null; };
