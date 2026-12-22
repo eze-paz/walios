@@ -27,7 +27,7 @@ export function createFleet(spawn, base, want) {
   const shared = createShared(), t = new Int32Array(shared.table), all = new Map(), modules = [], libs = []; let closed = false, later = false;
   // for memory reports: the images memory, MB reserved, MB of non-zero 64 KB pages, MB of programs kept, programs kept, workers alive
   globalThis.__penguinImages = () => { const u = new Int32Array(shared.images.buffer), x = new Int32Array(shared.index); let nz = 0; for (let p = 0; p < u.length; p += 16384) for (let i = p; i < p + 16384; i++) if (u[i]) { nz++; break; }
-    return { imagesMB: Math.round(u.length / 262144), imagesNonzeroMB: Math.round(nz / 16), imagesKeptMB: Math.round(x[2] / 1048576), imagesKept: x[1], fleet: all.size, idle: Atomics.load(t, IDLE) }; };
+    return { imagesMB: Math.round(u.length / 262144), imagesNonzeroMB: Math.round(nz / 16), imagesKeptMB: Math.round(x[2] / 1048576), imagesKept: x[1], fleet: all.size, idle: Atomics.load(t, IDLE), libsCompiled: libs.filter(([k]) => !k.startsWith('gen:')).length }; };
   // How many idle workers may hold a memory. WebKit crashes the page when many memories of 2 GB are reserved at once.
   // In the one shared memory: one for every 64 MB of it.
   t[HOLD] = base.pool ? Math.min(KEEP, new Int32Array(base.pool.ctl)[7] >> 10) : globalThis.SPARE_MEMORIES ?? (/AppleWebKit/.test(globalThis.navigator?.userAgent || '') && !/Chrom/.test(navigator.userAgent) ? 2 : KEEP);
@@ -78,7 +78,7 @@ export class Crew {
 // the bytes of the desktop's programs cost 114 MB for good; a fingerprint costs about 0.5 ms per MB when it runs again (a compare about 0.2).
 // index: [0] lock, [1] count, [2] bytes used, [16..] scratch slots in use, then per program: offset (-1: fingerprint only), size, smallest and
 // largest memory, 1 + stack top (0: not known yet), the fingerprint's two words
-export const BIG = 4 << 20;
+export const BIG = 2 << 20;
 export function hash64(u8) { const w = new Int32Array(u8.buffer, u8.byteOffset, u8.length >> 2); let a = 0x9e3779b9 ^ u8.length, c = 0x85ebca6b, d = 0xc2b2ae35, e = 0x27d4eb2f;
   const m = w.length & ~3; let i = 0; for (; i < m; i += 4) { a = Math.imul(a ^ w[i], 0x9e3779b1); c = Math.imul(c ^ w[i + 1], 0x85ebca77); d = Math.imul(d ^ w[i + 2], 0xc2b2ae3d); e = Math.imul(e ^ w[i + 3], 0x27d4eb2f);
     a = (a << 13) | (a >>> 19); c = (c << 15) | (c >>> 17); d = (d << 11) | (d >>> 21); e = (e << 17) | (e >>> 15); }
