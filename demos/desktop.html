@@ -228,7 +228,7 @@
       };
       const manifest = {};
       for (const [prog, file] of Object.entries(list.programs)) manifest[prog] = 'pkg:' + file;
-      manifest.curl = 'pkg:curl.wasm';   // wbrowser fetches with curl: busybox wget has no TLS
+      manifest.curl = 'pkg:' + (idx.packages.curl ? idx.packages.curl.file : 'farm-2026-11-30-130/curl.wasm');   // wbrowser fetches with curl (busybox wget has no TLS); the pkg: key must be the index's FULL file path -- a bare name 404s in the kernel's index copy
       // ?trace: every syscall (kernel strace) into self.__trace, for debugging in a test harness
       if (TRACE) self.__trace = [];
       const msg = await WB.runMessage({ kind: 'terminal', base: '../kernel/', busybox: WB.BUSYBOX, pkgs: pkgIdx, autostart: false,
