@@ -82,8 +82,9 @@ const runMsg = (c) => ({
 });
 
 const require = createRequire(import.meta.url);
+const BR = process.env.X86_BROWSER || 'chromium';   // or firefox, webkit
 let chromium;
-try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(path.join(execSync('npm root -g').toString().trim(), 'playwright'))); }
+try { ({ [BR]: chromium } = require('playwright')); } catch { ({ [BR]: chromium } = require(path.join(execSync('npm root -g').toString().trim(), 'playwright'))); }
 const results = {};
 for (const c of cases) results[c.t] = { kind: c.kind, pkgs: c.pkgs, mb: c.mb, via: c.via, cmd: c.argv ? c.argv.join(' ').slice(0, 100) : undefined, native: c.native ? [c.native.rc, norm(c.native.out).slice(0, 120), !!c.native.broken] : undefined };
 for (const eng of ENGINES) {
