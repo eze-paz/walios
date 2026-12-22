@@ -9991,6 +9991,7 @@ class Process {
     w.onmessage = (ev) => {
       const m = ev.data;
       if (m.t === 'ready') { this._procReady(m); return; }
+      if (m.t === 'wallaby-render') { self.postMessage({ t: 'wallaby-render', id: m.id, html: m.html, base: m.base, sab: m.sab }); return; }   // hybrid renderer: to the tab
       if (m.t === 'dl-state') { this.dlState = m; return; }   // its side modules, for the threads it starts (threadSpawn)
       if (m.t === 'warn') { post('[host] ' + m.s + '\n', 2); return; }
       // (a WASI program's abort() is an `unreachable` in a function named abort: it has said why

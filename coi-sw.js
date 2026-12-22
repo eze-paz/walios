@@ -11,7 +11,7 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(fetch(req).then((res) => {
     if (res.status === 0) return res;                       // opaque: cannot be rewritten
     const h = new Headers(res.headers);
-    h.set('Cross-Origin-Embedder-Policy', 'require-corp');
+    h.set('Cross-Origin-Embedder-Policy', 'credentialless');   // credentialless: SAB isolation without demanding CORP from every cross-origin subresource (require-corp blanked guest-rendered pages' CSS/images)
     h.set('Cross-Origin-Opener-Policy', 'same-origin');
     h.set('Cross-Origin-Resource-Policy', 'same-origin');
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
