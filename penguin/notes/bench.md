@@ -209,3 +209,15 @@ All times on the Mac mini, ms, cold / warm unless said. "Before" is the old code
 
 Full check after these fixes (`sh full.sh`, BLOCKS=4095): t-fork 18 ok, mods 15 ok, stop 13 ok, t-start 16 ok, 0 FAIL, in each of
 Chromium, Firefox and WebKit.
+
+## Peak memory in an Electron window (2026-12-21 and 22)
+
+An Electron window on the Mac mini, a local model driving the terminal (`t-electron-llm.mjs`), the RSS of every Electron process summed each second; the highest sum:
+
+| session | Penguin (app.mjs, idle-mem round 13) | walios |
+|---|---:|---:|
+| bench.py run by the model | 801 MB | 535 MB |
+| `git clone --depth 1` over https | not measured | 920 MB |
+
+The clone did not run in app.mjs: that page has busybox and Python only, and a git staged by hand there did not find its https helper. Programs from the
+package system take another path.

@@ -6,7 +6,7 @@ const blkSo = (l) => (process.env.BLOCKS && !process.env.RAWSO ? convertModules(
 function multi() { const np = process.env.MULTINP ? untar('bin/walios-numpy.tar.gz', '').map((e) => ({ ...e, path: e.path.replace(/^\.\//, '') })).filter((e) => !/\/(tests|__pycache__)(\/|$)|\.pyi$/.test(e.path) && /^(numpy|_shims|[^/]+$)/.test(e.path) && !/(^|\/)\.?$/.test(e.path)) : [];
   return (process.env.MULTI || '').split(',').filter(Boolean).flatMap((v) => [{ path: 'site-' + v, dir: true }, { path: 'usr/bin/py-' + v, data: way(v, 'python', fs.readFileSync('bin/python_cxx.wasm')) }, ...np.map((e) => ({ ...e, path: `site-${v}/${e.path}`, data: /\.so$/.test(e.path) && e.data?.length ? way(v, e.path.split('/').pop(), e.data) : e.data }))]); }
 const [which, script, cpus = '4'] = process.argv.slice(2), TMO = +(process.env.TMO || 100) * 1000, WAL = path.resolve(WALIOS);
-setTimeout(() => { console.log('[stuck: stopped a minute after the time limit]'); process.exit(2); }, TMO + 60000).unref();   // a frozen page never answers evaluate(), and would hold the queue
+if (!process.env.APPSERVE) setTimeout(() => { console.log('[stuck: stopped a minute after the time limit]'); process.exit(2); }, TMO + 60000).unref();   // a frozen page never answers evaluate(), and would hold the queue
 const bench = fs.readFileSync(WAL + '/tests/bench/python/bench.py'), micro = fs.readFileSync('micro.py');
 const NET = process.env.NET && await (await import('./net-hook.mjs')).netHook();
 const hook = process.env.HOOK ? await import(new URL(process.env.HOOK, import.meta.url)) : {};   // optional, see fs-hook.mjs: init(script), page, serve(), launch(), after()

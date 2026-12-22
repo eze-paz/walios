@@ -1,7 +1,7 @@
 // node -r ./pw-159.cjs t-shrun.mjs '<shell>' ['<shell>' ...] (pg-two-bugs): shell commands through the same host as t-tmpmem.mjs
 // (walios-backend.js, PenguinTab.patch(), a 'tool' run each, so cc, strip and the packages are there), one after the other in one tab,
 // REPEAT=n times over (default 1). Prints each run's exit code, time and output. A run that exits with a code other than 0 counts as a
-// failure; STOP=1 ends at the first. KIND=terminal: a terminal's run (its /root is the disk image, as in a host's terminal), not a tool's. BROWSER=chromium|firefox|webkit. ENGINE=walios: walios's own kernel instead of Penguin.
+// failure; STOP=1 ends at the first. KIND=terminal: a terminal's run (its /root is the disk image, as in a host's terminal), not a tool's. BROWSER=chromium|firefox|webkit. ENGINE=walios: walios's own kernel instead of Penguin. PENGUIN_OPTS='{"cpus":4}': machine options.
 // Files the runs need: put them in bin/ (served as /pbin/<name>, used before Dropbox for the package index's files of that name).
 import './queue.mjs';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { createRequire } from 'node:module'; import { WALIOS } from './walios-dir.mjs';
@@ -17,7 +17,7 @@ const host = String.raw`
 self.WALIOS_CONFIG = { packageIndex: '/local-index.json', mirrors: ['local', 'dropbox', 'cloudflare'] };
 importScripts('/walios/kernel/walios-backend.js'); const WB = self.WALIOS_BACKEND;
 const PENGUIN = ${JSON.stringify(ENGINE === 'penguin')}, CMDS = ${JSON.stringify(CMDS)}, REPEAT = ${REPEAT}, STOP = ${!!process.env.STOP};
-if (PENGUIN) { importScripts('/walios/penguin/kernel/tab.js'); PenguinTab.patch(); }
+if (PENGUIN) { importScripts('/walios/penguin/kernel/tab.js'); PenguinTab.options = ${process.env.PENGUIN_OPTS || 'null'}; PenguinTab.patch(); }
 const BASE = '/walios/kernel/', CFG = { t: 'host-cfg', appDir: 'app', sharedDir: 'app-shared', cacheDir: '.app-cache', privateDirs: ['/root/app/secrets'] };
 const log = (s) => postMessage({ t: 'log', s }), now = () => performance.now();
 const OW = new Worker(BASE + 'opfs-worker.js'); OW.postMessage(CFG);
