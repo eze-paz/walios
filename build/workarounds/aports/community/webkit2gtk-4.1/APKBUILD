@@ -157,6 +157,13 @@ package() {
 	local f; for f in "$pkgdir"/usr/libexec/webkit2gtk-4.1/*; do
 		node "$srcdir"/fix-bitcast.mjs "$f" "$f.fixed" >&2 && mv "$f.fixed" "$f" || return 1
 	done
+	# ICU's data file (Alpine: the package icu-data-en, which icu-libs depends on; walios publishes icu as one program,
+	# so nothing brought the data): without it ubrk_open fails and the web process stops at its first text (try 14)
+	local dat; for dat in "$OVERLAY"/usr/share/icu/*/icudt*.dat; do
+		[ -f "$dat" ] || { echo "webkit: no ICU data in the overlay" >&2; return 1; }
+		install -Dm644 "$dat" "$pkgdir/usr/share/icu/$(basename "$(dirname "$dat")")/$(basename "$dat")"
+		echo "webkit: ICU data $(basename "$dat") in the package" >&2
+	done
 	mkdir -p "$pkgdir"/usr/bin
 	mv "$pkgdir"/usr/libexec/webkit2gtk-4.1/MiniBrowser "$pkgdir"/usr/bin/MiniBrowser
 }
