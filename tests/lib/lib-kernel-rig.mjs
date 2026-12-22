@@ -5,6 +5,7 @@
 //   const rig = await startRig({ kernelDir, wisp, cdnCache, phone });   (always cross-origin isolated: SAB is walios's only engine)
 //   const k = await rig.page.evaluate(...)   // or the helpers below
 //   await rig.close();
+//   o.browser / BROWSER = chromium | webkit | firefox; o.userAgent (an iPhone's: the kernel's iOS mode)
 //
 // Page API (window.RIG), all promise-returning:
 //   boot(id, { wisp: url|true|false, fallback, opfs: true|false, base })  a kernel worker (+ bridges);
@@ -88,7 +89,7 @@ export async function startRig(o = {}) {
     if (rel.startsWith('walios/kernel/')) rel = 'walios/' + rel.slice(14);   // the kernel/ folder of the walios repo
     if (rel === 'walios/settings.json') rel = 'settings.json';
     const h = { 'cache-control': 'no-store', 'cross-origin-resource-policy': 'cross-origin',
-      'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'credentialless',
+      'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': (o.browser || process.env.BROWSER) === 'webkit' ? 'require-corp' : 'credentialless',   // (Safari has no credentialless)
       // the Android WebView isolates only an allowlisted origin that also sends this (as a host's server does)
       'document-isolation-policy': 'isolate-and-require-corp' };
     try {
@@ -155,8 +156,9 @@ export async function startRig(o = {}) {
   await new Promise((r) => server.listen(o.port || 0, '127.0.0.1', r));
   const port = server.address().port;
   const require = createRequire(import.meta.url);
-  let chromium;
-  try { ({ chromium } = require('playwright')); } catch (_) { ({ chromium } = require(path.join(execSync('npm root -g').toString().trim(), 'playwright'))); }
+  let pw;   // PLAYWRIGHT: the folder of another copy
+  try { pw = require(process.env.PLAYWRIGHT || 'playwright'); } catch (_) { pw = require(path.join(execSync('npm root -g').toString().trim(), 'playwright')); }
+  const { chromium } = pw;
   // Headless, always: tests never open a window in front of the person using the PC.
   // o.cdp (e.g. 'http://127.0.0.1:9334'): drive a REAL phone's WebView over DevTools instead of a
   // local browser -- an Android debug app whose WebView allowlists http://127.0.0.1:8139,
@@ -178,9 +180,9 @@ export async function startRig(o = {}) {
     const blockRelay = (on) => { relayBlocked = !!on; if (on) dropRelay(); };
     return { browser, page, port, base, logs, close, stats, call, dropRelay, blockRelay, server, index: idx, wispUrl: 'ws://127.0.0.1:' + port + '/wisp' };
   }
-  const browser = await chromium.launch({ headless: true, args: o.args || [] });
+  const browser = await pw[o.browser || process.env.BROWSER || 'chromium'].launch({ headless: true, args: o.args || [] });
   const ctxOpts = o.phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3,
-    userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36' } : {};
+    userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36' } : o.userAgent ? { userAgent: o.userAgent } : {};
   const ctx = await browser.newContext(ctxOpts);
   const page = await ctx.newPage();
   const logs = [];

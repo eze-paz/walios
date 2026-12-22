@@ -1006,7 +1006,7 @@ function dskEvict() {   // resident files' RAM copies, oldest saved first, down 
   if (tot <= dsk.resMax) return;
   for (const [f] of R) {
     if (tot <= dsk.resMax) break;
-    if (f.pages || !f.lz || f.lz.dv !== (f.dv | 0)) continue;   // written since it was saved
+    if (!f.lz || f.lz.dv !== (f.dv | 0)) continue;   // written since it was saved
     const sz = f.size, x = f.lz.x, n = f.lz.n, keep = dskLzN;
     dskLzN = n; dskLzOut(f, x, sz); dskLzN = keep; f.lz.dv = f.dv | 0;
     tot -= sz; dsk.st.evicted++;
@@ -3162,7 +3162,7 @@ function fileRead(f, pos, n, to) {
 // that much memory and failed. Past SPARSE_AT the file switches to 1 MiB pages, holes are
 // never stored (they read as zeros), as on tmpfs. Code that wants f.data whole still gets
 // it (made on demand); assigning f.data turns the file back into one buffer.
-const SPARSE_AT = 256 * 1024 * 1024, PAGE_SZ = 1 << 20;
+const SPARSE_AT = 256 * 1024 * 1024, SPARSE_SOON = 8 << 20, PAGE_SZ = 1 << 20;
 function sparseOn(f) {
   if (f.pages) return;
   if (f.lzOut) dskLzIn(f);
@@ -3179,7 +3179,8 @@ function sparseWrite(f, pos, bytes) {
   sparseOn(f);
   for (let done = 0; done < bytes.length;) {
     const i = Math.floor((pos + done) / PAGE_SZ), o = (pos + done) - i * PAGE_SZ, k = Math.min(PAGE_SZ - o, bytes.length - done);
-    let pg = f.pages.get(i); if (!pg) f.pages.set(i, pg = new Uint8Array(PAGE_SZ));
+    let pg = f.pages.get(i);
+    if (!pg) { if (!fileRoom(PAGE_SZ)) { if (!done) { fileIoError = E.NOSPC; return 0; } bytes = bytes.subarray(0, done); break; } f.pages.set(i, pg = new Uint8Array(PAGE_SZ)); }
     pg.set(bytes.subarray(done, done + k), o); done += k;
   }
   f.size = Math.max(f.size, pos + bytes.length); f.mtimeMs = f.ctimeMs = Date.now();
@@ -3250,11 +3251,16 @@ function fileWrite(f, pos, bytes, app) {
     if (!f.pages && pos === f.size && pos + bytes.length <= SPARSE_AT && dskLzAppend(f, bytes)) { f.mtimeMs = f.ctimeMs = Date.now(); return bytes.length; }
     dskLzIn(f);
   }
-  if (f.pages || pos + bytes.length > SPARSE_AT) return sparseWrite(f, pos, bytes);
+  // Under the tab's budget a file outside the disk image goes to pages early: growing one array
+  // copies it at every doubling, and the old copies stay until the collector runs (300 MB written
+  // to /tmp in WebKit: page process 687 MB at its peak, 464 in pages; 2026-12-22).
+  if (f.pages || pos + bytes.length > (FOOTPRINT_BUDGET && !f.dsk ? SPARSE_SOON : SPARSE_AT)) return sparseWrite(f, pos, bytes);
   if (pos + bytes.length > f.data.length) {
     // (from 64 bytes, not 4 KB: a typed array this small lives on the JS heap, a 4 KB one gets its own
     //  backing store -- ~3 us of every first write to a file, echo x > f: 4.5 -> 1.5 us, 2026-12-14)
-    const nd = new Uint8Array(Math.max(pos + bytes.length, f.data.length * 2, 64));
+    let cap = Math.max(pos + bytes.length, f.data.length * 2, 64);
+    if (!fileRoom(cap - f.data.length)) { cap = pos + bytes.length; if (!fileRoom(cap - f.data.length)) { fileIoError = E.NOSPC; return 0; } }   // near the budget: no doubling
+    const nd = new Uint8Array(cap);
     nd.set(f.data.subarray(0, f.size)); f.data = nd;
   }
   f.data.set(bytes, pos); f.size = Math.max(f.size, pos + bytes.length); f.mtimeMs = f.ctimeMs = Date.now();
@@ -3449,40 +3455,131 @@ let killGen = 0, runSeq = 0;
 const killedGen = (P) => P.gen < killGen && !isDaemon(P);
 const MEM_CEIL_MS = 60000, FORK_RESERVE = 48 << 20;
 function liveProcBytes() { let n = 0; for (const P of procs.values()) { try { n += P.memory ? P.memory.buffer.byteLength : 0; } catch (_) {} } return n; }
+// The most that was alive at once in the last minute. At a failure the memories of programs that just
+// ended still hold their place until the collector runs, so "what is alive now" is not what the
+// device could hold: after a fork bomb it was one shell, and every fork was refused for the next
+// minute with 74 MB held (2026-12-22).
+let livePeak = 0, livePeakN = 0, livePeakAt = 0;
+function noteLive() {
+  const b = liveProcBytes(), c = liveMemCount(), now = Date.now();
+  if (now - livePeakAt > MEM_CEIL_MS) { livePeak = b; livePeakN = c; livePeakAt = now; }
+  if (b > livePeak) { livePeak = b; livePeakAt = now; }
+  if (c > livePeakN) { livePeakN = c; livePeakAt = now; }
+}
 function noteMemCeil() {
-  const n = liveProcBytes();
+  noteLive();
+  const n = livePeak;
   const fresh = !memCeil || Date.now() - memCeilAt > MEM_CEIL_MS;
   if (fresh || n < memCeil) memCeil = n;
-  const c = liveMemCount(); if (fresh || !memCeilN || c < memCeilN) memCeilN = c;
+  const c = livePeakN; if (fresh || !memCeilN || c < memCeilN) memCeilN = c;
   memCeilAt = Date.now();
+  if (fresh) setTimeout(() => { try { relieve(Infinity); } catch (_) {} }, 0);   // really out of memory, on any device: what can be made again goes
 }
 // Room for a new process or thread of `extra` bytes asked by P. The last FORK_RESERVE below the
 // ceiling is for every run but the one holding the most memory (a run = a process the host
 // started, or a daemon, with everything forked or spawned from it: Process.runId, never reused,
 // unlike sids -- pids restart for each run): a fork bomb fills the tab up to the reserve, and
 // the next run's own pipelines (and the kill) still fit.
-// iOS FOOTPRINT BUDGET (2026-12-13). Safari's page process is killed by jetsam, with no warning
-// and no catchable error, when its footprint (memory written to, not reserved) passes the
-// WebContent limit: WebKit's MemoryFootprintMonitor enforces ~1.5 GB soft / 2 GB hard on current
-// iPhones. So on iOS the kernel keeps what it holds -- process memories, pooled and kept
-// memories, in-RAM files -- under 1.5 GB, checked before every fork, spawn, thread and mmap.
-// Elsewhere 0 (none): the limits there are learned (memCeil). Tests: the run message's
-// footprintBudgetMB.
+// THE TAB'S MEMORY BUDGET (2026-12-13; the whole tab since 2026-12-22). Safari's page process is
+// killed by jetsam, with no warning and no catchable error, when its footprint (memory written
+// to, not reserved) passes the WebContent limit: WebKit's MemoryFootprintMonitor enforces ~1.5 GB
+// soft / 2 GB hard on current iPhones. So on iOS everything walios holds is kept under 1.5 GB:
+//   counted    process memories, pooled and kept memories, pristine images, files in RAM, SysV shm
+//   estimated  this kernel itself (KERNEL_EST), a worker (WORKER_EST) and a program's compiled code (CODE_EST x its bytes): no
+//              browser tells a page what these cost, so they are measured (tests/bench/mem-budget)
+//   the other kernels of the tab (one per conversation), through a shared table (tabMem)
+// Checked before every fork, spawn, thread, mmap and before a file in RAM grows. Over it, caches
+// go first (relieve: here, then in the other kernels); only then EAGAIN / ENOMEM / ENOSPC.
+// Not seen from here: the host's own page. Elsewhere 0 (none): the limits there are learned
+// (memCeil). Tests: the run message's footprintBudgetMB.
 let FOOTPRINT_BUDGET = LOWMEM ? 1536 * 1048576 : 0, footRefused = 0;
+const KERNEL_EST = 32 << 20, WORKER_EST = 4 << 20, CODE_EST = 8;
 let fileBytesC = 0, fileBytesAt = 0;
-function fileBytes() {   // in-RAM file data, recounted at most once a second (a walk of every file)
+function fileBytes() {   // in-RAM file data, recounted at most once a second (a walk of every file); fileRoom adds what is written in between
   if (Date.now() - fileBytesAt > 1000) {
-    let n = 0; for (const f of files.values()) { if (!f) continue; const d = czPlain(f); if (d) n += d.byteLength || 0; if (f.cz) n += f.cz.byteLength || 0; }
+    let n = 0; const seen = new Set();   // package files are views into one tar: the tar counts once
+    for (const f of files.values()) { if (!f) continue;
+      if (f.pages) n += f.pages.size * PAGE_SZ;
+      else { const d = czPlain(f); if (d && d.buffer && !seen.has(d.buffer)) { seen.add(d.buffer); n += d.buffer.byteLength; } }
+      if (f.cz) n += f.cz.byteLength || 0;
+      if (f.lzT) n += f.lzT.b.length; }
     fileBytesC = n; fileBytesAt = Date.now();
   }
   return fileBytesC;
 }
-function heldBytes() {
-  let n = liveProcBytes() + recycleBytes;
-  for (const q of spares.values()) for (const sp of q) { try { n += sp.memory ? sp.memory.buffer.byteLength : 0; } catch (_) {} }
-  for (const d of deadMems) { try { n += d.m.buffer.byteLength; } catch (_) {} }
-  return n + fileBytes();
+function heldParts() {
+  const h = { kernel: KERNEL_EST, procs: 0, pools: 0, images: 0, files: fileBytes(), shm: 0, workers: 0, code: 0 };
+  let w = 0;
+  // A memory's stack (below the initial stack pointer in the stack-first builds, 8 MB) is almost
+  // all never touched, so it costs nothing: 256 KB of it is counted.
+  const mem = (m, k) => { try { const L = modLayout.get(k); return m ? m.buffer.byteLength - (L && L.spTop > 0 ? Math.max(0, L.spTop - (256 << 10)) : 0) : 0; } catch (_) { return 0; } };
+  for (const P of procs.values()) { w += 1 + (P._threads ? P._threads.length : 0); h.procs += mem(P.memory, P.modKey); }
+  for (const [k, q] of recycled) for (const e of q) { w++; h.pools += mem(e.memory, k); }
+  for (const [k, q] of spares) for (const sp of q) { w++; h.pools += mem(sp.memory, k); }
+  for (const d of deadMems) { try { h.pools += d.m.buffer.byteLength - d.lo; } catch (_) {} }
+  for (const [k, v] of pristineSnap) { const L = modLayout.get(k); h.images += L ? L.snapRuns.reduce((m, r) => m + r[1] - r[0], 0) : v.byteLength || 0; }
+  for (const g of shmById.values()) h.shm += g.size || 0;
+  for (const k of modCache.keys()) h.code += modBytes.get(k) || 0;
+  h.workers = w * WORKER_EST; h.code *= CODE_EST;
+  return h;
 }
+function heldBytes() { const h = heldParts(); let n = 0; for (const k in h) n += h[k]; tabMemPut(n); return n; }
+// The tab's other kernels. walios-backend.js puts one small shared table in every run message:
+// [TRIM, ACK, then per kernel: taken, KB held]. A kernel's row is guarded by a Web Lock it holds
+// for life, so the row of a terminated kernel is found (its lock is free) and cleared.
+const TM_ROW = 2, TM_ROWS = 64;
+let tabMem = null, tabRow = -1, tabTag = '', tabTrimAt = 0;
+function tabMemJoin(m) {
+  if (tabMem || !m || !(m.sab instanceof SharedArrayBuffer)) return;
+  const t = new Int32Array(m.sab);
+  for (let r = 0; r < TM_ROWS; r++) if (Atomics.compareExchange(t, TM_ROW + r * 2, 0, 1) === 0) { tabRow = r; break; }
+  if (tabRow < 0) return;
+  tabMem = t; tabTag = 'walios-tabmem-' + m.id + '-';
+  // 2: the lock is held, so a free lock now means this kernel is gone
+  try { navigator.locks.request(tabTag + tabRow, () => { Atomics.store(t, TM_ROW + tabRow * 2, 2); return new Promise(() => {}); }).catch(() => {}); } catch (_) {}
+  const listen = (seen) => {   // another kernel is out of room: drop the caches here
+    const now = Atomics.load(t, 0);
+    if (now !== seen) { try { relieve(Infinity); heldBytes(); } catch (_) {} Atomics.add(t, 1, 1); Atomics.notify(t, 1); }
+    const q = Atomics.waitAsync(t, 0, now);
+    if (q.async) q.value.then(() => listen(now)); else setTimeout(() => listen(now), 0);
+  };
+  try { listen(Atomics.load(t, 0)); } catch (_) {}
+  const iv = setInterval(() => { heldBytes(); tabMemSweep(); }, 5000); if (iv && iv.unref) iv.unref();
+}
+function tabMemPut(n) { if (tabMem) Atomics.store(tabMem, TM_ROW + tabRow * 2 + 1, Math.ceil(n / 1024)); }
+function tabOthers() { let kb = 0; if (tabMem) for (let r = 0; r < TM_ROWS; r++) if (r !== tabRow) kb += Atomics.load(tabMem, TM_ROW + r * 2 + 1); return kb * 1024; }
+async function tabMemSweep() {
+  try {
+    const held = new Set((await navigator.locks.query()).held.map((l) => l.name));
+    for (let r = 0; r < TM_ROWS; r++) if (r !== tabRow && Atomics.load(tabMem, TM_ROW + r * 2) === 2 && !held.has(tabTag + r)) {
+      Atomics.store(tabMem, TM_ROW + r * 2 + 1, 0); Atomics.compareExchange(tabMem, TM_ROW + r * 2, 2, 0); }
+  } catch (_) {}
+}
+function tabTrimOthers() {   // ask the other kernels for their caches; at most once a second, 100 ms
+  if (!tabOthers() || Date.now() - tabTrimAt < 1000) return;
+  tabTrimAt = Date.now();
+  const ack = Atomics.load(tabMem, 1); Atomics.add(tabMem, 0, 1); Atomics.notify(tabMem, 0);
+  try { Atomics.wait(tabMem, 1, ack, 100); } catch (_) {}
+  tabMemSweep();
+}
+// Free `need` bytes of what can be made again, cheapest to rebuild first. -> bytes freed
+function relieve(need) {
+  const sum = () => { const h = heldParts(); let n = 0; for (const k in h) n += h[k]; return n; };
+  const was = sum(), enough = () => was - sum() >= need;
+  while (!enough() && dropSpareAny()) {}                          // idle workers and memories
+  if (!enough()) evictIdleModules(RELIEVE_MOD_MS);                // programs that are not running: compiled code, images
+  if (!enough()) {                                                // package files with a copy on disk or deflated
+    for (const f of files.values()) { if (!f || czPlain(f) === undefined) continue;
+      if (f.bz && f.bzM === f.mtimeMs && f.bzS === f.size) bzOut(f);
+      else if (f.cz && !f.bz && f.czM === f.mtimeMs && f.czS === f.size) { Object.defineProperty(f, 'data', CZ_DATA); czOuts++; } }
+    if (dsk && dsk.res && dskLazy() && !dsk.inflight && !dsk.reload) { const max = dsk.resMax; dsk.resMax = 0; try { dskEvict(); } finally { dsk.resMax = max; } }   // files saved in the disk image
+    fileBytesAt = 0;
+  }
+  const got = was - sum(); if (got > 0) { relieved += got; gcNudge(); }
+  return got;
+}
+const RELIEVE_MOD_MS = 3000;   // a program started this recently may still be on its way to a process
+let relieved = 0;
 // true when P's run is not the one holding the most process memory (it may use the reserve)
 function notTopRun(P) {
   const by = new Map();
@@ -3490,20 +3587,37 @@ function notTopRun(P) {
   let top = 0; for (const v of by.values()) if (v > top) top = v;
   return (by.get(P.runId) || 0) < top;
 }
-// room for `extra` more bytes under the footprint budget; `P` (a process asking to fork or
-// start a thread) keeps FORK_RESERVE free unless it is not the biggest run. mmap passes no P:
-// it may use the whole budget.
-function footprintRoom(extra, P, forProc) {
+// room for `extra` more bytes under the tab's budget; `P` (a process asking to fork or start a
+// thread) keeps FORK_RESERVE free unless it is not the biggest run. Files stop FILE_RESERVE short:
+// unlike a process, a file does not go away by itself, and the shell and rm that remove it must
+// still start. mmap may use the whole budget.
+const FILE_RESERVE = 2 * FORK_RESERVE;
+function footprintRoom(extra, P, kind) {
   if (!FOOTPRINT_BUDGET) return true;
-  const want = (extra || 0) + (forProc ? FORK_RESERVE : 0);
-  if (heldBytes() + want > FOOTPRINT_BUDGET) { dropSpareAny(); fileBytesAt = 0; }
-  const left = FOOTPRINT_BUDGET - heldBytes() - (extra || 0);
-  if (left >= (forProc ? FORK_RESERVE : 0) || (forProc && P && left >= 0 && notTopRun(P))) return true;
-  if (!footRefused++) post(`[host] near this device's memory budget (${Math.round(FOOTPRINT_BUDGET / 1048576)} MB, the iOS page limit): ${forProc ? 'new processes and threads get EAGAIN' : 'mmap gets ENOMEM'} until some memory is freed\n`, 2);
+  const want = (extra || 0) + (kind === 'proc' ? FORK_RESERVE + WORKER_EST : kind === 'file' ? FILE_RESERVE : 0);
+  const over = () => heldBytes() + tabOthers() + want - FOOTPRINT_BUDGET;
+  let o = over();
+  if (kind === 'ahead') return o <= 0;                            // only a convenience: nothing is dropped for it
+  if (o > 0) {
+    fileBytesAt = 0; o = over();                                  // on fresh numbers
+    // refused a moment ago and nothing to drop then: do not walk everything again for each call of a fork bomb
+    if (o > 0 && want < FOOTPRINT_BUDGET && Date.now() - relieveAt > 200) { relieve(o); o = over(); if (o > 0) { tabTrimOthers(); o = over(); } if (o > 0) relieveAt = Date.now(); }
+  }
+  if (o <= 0 || (kind === 'proc' && P && o <= FORK_RESERVE && notTopRun(P))) return true;
+  if (!footRefused++) post(`[host] near this device's memory budget (${Math.round(FOOTPRINT_BUDGET / 1048576)} MB, the iOS page limit): ${kind === 'proc' ? 'new processes and threads get EAGAIN' : kind === 'file' ? 'files in memory get ENOSPC' : 'mmap gets ENOMEM'} until some memory is freed\n`, 2);
   return false;
 }
+let relieveAt = 0;
+function fileRoom(n) {   // n more bytes for a file kept in RAM
+  if (!FOOTPRINT_BUDGET || n <= 0) return true;
+  if (n < 65536) { fileBytesC += n; if ((fileSmall += n) < 1 << 20) return true; n = fileSmall; fileSmall = 0; fileBytesC -= n; }   // small ones are checked by the megabyte
+  if (!footprintRoom(n, null, 'file')) return false;
+  fileBytesC += n; return true;
+}
+let fileSmall = 0;
 function forkRoom(extra, P) {
-  if (!footprintRoom(extra, P, true)) return false;
+  noteLive();
+  if (!footprintRoom(extra, P, 'proc')) return false;
   if (!memCeil) return true;
   if (Date.now() - memCeilAt > MEM_CEIL_MS) { memCeil = 0; memCeilN = 0; return true; }
   // near the count ceiling, idle pooled memories go first (they hold address space too)
@@ -3665,6 +3779,7 @@ function memStatText() {
   let sn = 0, sb = 0; for (const q of spares.values()) for (const sp of q) { sn++; try { sb += sp.memory ? sp.memory.buffer.byteLength : 0; } catch (_) {} }
   let rn = 0; for (const q of recycled.values()) rn += q.length;
   let pm = 0; for (const P of procs.values()) { try { pm += P.memory ? P.memory.buffer.byteLength : 0; } catch (_) {} }
+  const hp = heldParts(); let hs = 0; for (const k in hp) hs += hp[k];
   return `files ${fn} ${MB(fb)}
 cz ${zn} ${MB(zb)} out ${zo} ins ${czIns} ${czInMs.toFixed(0)}ms
 mod_evicts ${modEvicts}
@@ -3675,6 +3790,8 @@ recycled ${rn} ${MB(recycleBytes)}
 procs ${procs.size} ${MB(pm)}
 disk_tars ${bzTars} replays ${tarReplays} file_ins ${bzIns} outs ${bzOuts} reads ${bzReads} ${bzReadMs.toFixed(0)}ms ${MB(bzReadBytes)}
 dead_mems ${deadMems.length} kept ${deadMemKept} reused ${deadMemReused} lost ${deadMemLost} why ${JSON.stringify(deadWhy)} nudges ${gcNudges}
+held ${MB(hs)} ${Object.entries(hp).map(([k, v]) => k + ' ' + MB(v)).join(' ')}
+budget ${MB(FOOTPRINT_BUDGET)} other_kernels ${MB(tabOthers())} relieved ${MB(relieved)} refused ${footRefused} ceiling ${(memCeil / 1048576).toFixed(1)} ${memCeilN}
 `;
 }
 function poolStatText() { let n = 0; for (const q of spares.values()) n += q.length; for (const q of recycled.values()) n += q.length; return `pool_workers ${n}\npool_trims ${poolTrims}\n`; }
@@ -3698,11 +3815,11 @@ const MOD_IDLE_MS = 60000, PKG_IDLE_MS = 60000;
 const modUsed = new Map();          // modKey -> last start/compile
 let lastStartAt = Date.now(), modEvicts = 0, czIns = 0, czInMs = 0, czOuts = 0;
 function modTouch(k) { lastStartAt = Date.now(); if (k) modUsed.set(k, lastStartAt); }
-function evictIdleModules() {
+function evictIdleModules(idleMs = MOD_IDLE_MS) {
   const now = Date.now(), live = new Set();
   for (const P of procs.values()) live.add(P.modKey);
   for (const k of [...modCache.keys()]) {
-    if (live.has(k) || now - (modUsed.get(k) || 0) < MOD_IDLE_MS) continue;
+    if (live.has(k) || now - (modUsed.get(k) || 0) < idleMs) continue;
     if (lazyTarsBusy.has(k)) continue;
     modCache.delete(k); modBytes.delete(k);
     pristineSnap.delete(k); pristineGlobals.delete(k);
@@ -4466,7 +4583,7 @@ const fifoEOF = (f) => f.writers <= 0 && !(f.named && !f.hadWriter);       // re
 const fifoNoReader = (f) => f.readers <= 0 && !(f.named && !f.hadReader);  // write() would see EPIPE
 function fifoDrop(h) {                     // one end of h's pipe closed
   const f = h.fifo;
-  if (h.end === 'w') { if (--f.writers <= 0) wakePipe(f); } else if (h.end === 'r') f.readers--;
+  if (h.end === 'w') { if (--f.writers <= 0) wakePipe(f); } else if (h.end === 'r') { if (--f.readers <= 0) wakeWriters(f); }
   // All ends closed: the next open starts afresh -- unless a writer left data no reader has
   // seen yet (on Linux that writer would still sit in open() until a reader came).
   if (f.named && f.readers <= 0 && f.writers <= 0 && f.node && f.node.pipe === f && !(f.chunks.length && !f.hadReader)) f.node.pipe = null;
@@ -6437,6 +6554,37 @@ function signalPgrp(pgid, sig) { let n = 0; for (const P of procs.values()) if (
 function notifyStopped(child) {
   for (const P of procs.values()) if (P !== child && P.childTasks && P.childTasks.has(child.pid)) { postSignal(P, SIG.CHLD); wakeWaiters(P); return; }
 }
+// A pipe's writer waits while more than PIPE_MAX is unread, as on Linux (its limit: 64 KB to 1 MB):
+// without that `fast | slow` queues everything in RAM. Only under the tab's memory budget. The
+// write itself is done (nothing is split); its caller goes on once half has been read. A process
+// that also holds the reading end is let through: nobody else may be there to read.
+const PIPE_MAX = 1 << 20;
+let pipeOver = null;   // set by sys 'write', taken by _sysHandler
+async function pipeDrained(S, f, r) {
+  for (const h of S.fds.values()) if (h && h.fifo === f && (h.end === 'r' || h.alsoW)) return r;
+  while (f.n > PIPE_MAX / 2 && !fifoNoReader(f)) {
+    if (await S.sigRace((res) => (f.writeWaiters = f.writeWaiters || []).push(() => res('ev'))) === 'sig') break;   // delivered at its next call
+  }
+  return r;
+}
+function wakeWriters(f) { if (f.writeWaiters && f.writeWaiters.length) { const w = f.writeWaiters; f.writeWaiters = []; for (const g of w) g(); } }
+// read() of a pipe: straight into the program's memory. Under the tab's budget a chunk's bytes are
+// given back at once (transfer(0)): left to the collector, 300 MB through two pipes stood at
+// 1.3 GB in WebKit (2026-12-22).
+const BUF_FREE = typeof ArrayBuffer.prototype.transfer === 'function';
+function pipeReadTo(S, fifo, p, n) {
+  let t = 0;
+  while (fifo.chunks.length && t < n) {
+    const c = fifo.chunks[0], take = Math.min(c.length, n - t);
+    S.wbytes(p + t, take === c.length ? c : c.subarray(0, take)); t += take;
+    if (take < c.length) { fifo.chunks[0] = c.subarray(take); continue; }
+    fifo.chunks.shift();
+    // (only write()'s own copies, which fill their buffer from its start or are its last part)
+    if (FOOTPRINT_BUDGET && BUF_FREE && fifo.n !== undefined && c.buffer.byteLength >= 4096) { try { c.buffer.transfer(0); } catch (_) {} }
+  }
+  if (fifo.n > 0) { fifo.n = Math.max(0, fifo.n - t); if (fifo.n <= PIPE_MAX / 2) wakeWriters(fifo); }
+  return t;
+}
 function pipeRead(fifo, n) {
   if (!fifo.chunks.length) return new Uint8Array(0);
   let total = 0; const parts = [];
@@ -6448,6 +6596,7 @@ function pipeRead(fifo, n) {
   }
   const out = new Uint8Array(total); let o = 0;
   for (const p of parts) { out.set(p, o); o += p.length; }
+  if (fifo.n > 0) { fifo.n = Math.max(0, fifo.n - total); if (fifo.n <= PIPE_MAX / 2) wakeWriters(fifo); }
   return out;
 }
 
@@ -7198,7 +7347,12 @@ class Process {
       this.mmapLive.set(base, need);
       return base;
     }
-    if (!footprintRoom(need)) return -E.NOMEM;   // iOS footprint budget
+    // Past the program's OWN maximum: malloc gets NULL, and that says nothing about the device. It
+    // used to reach memory.grow, whose failure was learned as the device's ceiling: after one
+    // MemoryError in a python on an iPhone (128 MB a process) no command could start for a minute.
+    this.refresh();
+    if (this.membuf.byteLength + need > this.mmapMaxBytes()) return -E.NOMEM;
+    if (!footprintRoom(need)) return -E.NOMEM;   // the tab's budget
     // GROW AHEAD. memory.grow costs ~80-110 us per call whatever its size (V8, shared memory,
     // 2026-12-14): python3 grew 64 KB at a time, 83-88 times (7.4 ms) per start. Grow by a sixteenth
     // of the memory (256 KB-8 MB: python3 now grows 4-8 times, a busybox memory ends ~0.5 MB bigger) and keep the rest as free mapping space marked zero (fresh pages
@@ -7212,7 +7366,7 @@ class Process {
     const size = this.membuf.byteLength;
     let grow = need, base;
     const ahead = Math.min(8 << 20, Math.max(256 << 10, Math.ceil(size / 16 / PAGE) * PAGE));
-    if (mmapPool && ahead > need && size + ahead <= this.mmapMaxBytes() && footprintRoom(ahead)) grow = ahead;
+    if (mmapPool && ahead > need && size + ahead <= this.mmapMaxBytes() && footprintRoom(ahead, null, 'ahead')) grow = ahead;
     try { base = this.memory.grow(grow / PAGE) * PAGE; }
     catch (e) { if (grow === need) { noteMemCeil(); return -E.NOMEM; } grow = need; try { base = this.memory.grow(need / PAGE) * PAGE; } catch (e2) { noteMemCeil(); return -E.NOMEM; } }   // the tab is out of memory or address space: malloc gets NULL
     this.refresh();
@@ -7244,6 +7398,7 @@ class Process {
     if (this._mmapMax === undefined) {
       let pages = 65536;   // 4 GB: wasm32's ceiling when the module states no maximum
       const lim = modSharedMem.get(this.modKey); if (lim && lim.maximum) pages = lim.maximum;
+      if (LOWMEM) pages = Math.max(Math.min(pages, 2048), (lim && lim.initial) || 0);   // as getSharedMemory makes it
       this._mmapMax = pages * PAGE;
     }
     return this._mmapMax;
@@ -7760,11 +7915,11 @@ class Process {
         if (h.file && h.acc === 1) return err(E.BADF);   // O_WRONLY
         if (h.std !== undefined) { if (h.std !== 0) return err(E.BADF);
           const b = drainStdinAsync(a[2]); if (b === null) return h.nonblock ? err(E.AGAIN) : 0n; S.wbytes(a[1], b); return BigInt(b.length); }
-        if (h.fifo) { if (!h.fifo.chunks.length && h.nonblock && !fifoEOF(h.fifo)) return err(E.AGAIN); const b = pipeRead(h.fifo, a[2]); S.wbytes(a[1], b); return BigInt(b.length); }
+        if (h.fifo) { if (!h.fifo.chunks.length && h.nonblock && !fifoEOF(h.fifo)) return err(E.AGAIN); return BigInt(pipeReadTo(S, h.fifo, a[1], a[2])); }
         if (h.spair) { if (!h.spair.rd.chunks.length && h.nonblock && h.spair.rd.writers > 0) return err(E.AGAIN); const b = pipeRead(h.spair.rd, a[2]); S.wbytes(a[1], b); return BigInt(b.length); }
         if (h.hostcall) { if (!h.hostcall.chunks.length) return err(E.AGAIN); const b = pipeRead(h.hostcall, a[2]); S.wbytes(a[1], b); return BigInt(b.length); }   // a blocking read waits in sysAsync
         if (h.devnull) return 0n;
-        if (h.devzero) { const n = a[2] | 0; S.wbytes(a[1], new Uint8Array(n)); return BigInt(n); }   // endless NULs
+        if (h.devzero) { const n = a[2] | 0; if (n < 0) return err(E.INVAL); S.refresh(); S.u8.fill(0, a[1], a[1] + n); S._csP = -1; return BigInt(n); }   // endless NULs
         if (h.devrandom) { const n = a[2] | 0; let done = 0; while (done < n) { const k = Math.min(n - done, 65536); const b = new Uint8Array(k); crypto.getRandomValues(b); S.wbytes(a[1] + done, b); done += k; } return BigInt(n); }
         if (h.ino) return inoRead(S, h, a[1], a[2] >>> 0);   // inotify events (a blocking read waits in sysAsync)
         if (h.tfd) { const t = h.tfd; // timerfd: 8-byte expiration count (a blocking read waits in sysAsync)
@@ -7803,7 +7958,9 @@ class Process {
           // for EOF -- a writer that probed with write(fd, p, 0) silently killed its
           // own pipeline.
           if (a[2] === 0) return 0n;
-          h.fifo.chunks.push(S.u8.slice(a[1], a[1] + a[2])); wakePipe(h.fifo); return BigInt(a[2]); }
+          h.fifo.chunks.push(S.u8.slice(a[1], a[1] + a[2])); wakePipe(h.fifo);
+          if (FOOTPRINT_BUDGET && (h.fifo.n = (h.fifo.n || 0) + a[2]) > PIPE_MAX && !h.nonblock) pipeOver = h.fifo;
+          return BigInt(a[2]); }
         if (h.spair) { if (h.spair.wr.readers <= 0 || h.spair.wr.shut) { postSignal(S, SIG.PIPE); return err(E.PIPE); } // peer end closed, or we shut down writing
           if (a[2] === 0) return 0n;                                   // same rule as the pipe above
           h.spair.wr.chunks.push(S.u8.slice(a[1], a[1] + a[2])); wakePipe(h.spair.wr); return BigInt(a[2]); }
@@ -9591,7 +9748,9 @@ class Process {
       if (S.shmAt.size) S.syncShm();
       S.sigDelivered = false;
       const dv = S.predeliver(); if (dv !== null) return dv;
-      return S.sys(sysname, map(a2));
+      const r = S.sys(sysname, map(a2));
+      if (pipeOver) { const f = pipeOver; pipeOver = null; if (typeof r === 'bigint' && r > 0n) return pipeDrained(S, f, r); }
+      return r;
     };
   }
   makeImports(mod) {
@@ -11269,6 +11428,7 @@ self.onmessage = async (ev) => {
     STRACE = !!m.strace;
     if (m.packages && m.packages.index) { if (!PKG_CFG || PKG_CFG.index !== m.packages.index) pkgFilesP = null; PKG_CFG = m.packages; }
     if (m.footprintBudgetMB > 0) FOOTPRINT_BUDGET = m.footprintBudgetMB * 1048576;   // tests: the iOS footprint budget on any browser
+    if (FOOTPRINT_BUDGET) tabMemJoin(m.tabMem);
     opfsEpoch = Date.now();   // listings from earlier runs are refreshed on first use (see opfsLoadDir)
     // One engine: a worker per process, blocking on SharedArrayBuffer. A page that is not
     // cross-origin isolated (an Android app before 1.9.1, a WebView without the allowlist) has no SAB.
