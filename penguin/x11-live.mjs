@@ -10,7 +10,13 @@ process.env.BLOCKS ||= '4095';
 const { WALIOS } = await import('./walios-dir.mjs'), WAL = path.resolve(WALIOS);
 const SKIP = /^(atril|ristretto|xfce4-taskmanager|netsurf|mousepad)$/, idx = JSON.parse(fs.readFileSync(WAL + '/package-index.json', 'utf8'));
 const tars = idx.desktop.tars.filter((x) => !SKIP.test(x.name)).map((x) => x.file), demo = Object.keys(idx.files).filter((k) => k.endsWith('desktop-demo.tar.gz'));
-const F = [...tars, ...demo].map((f) => 'bin/' + f.split('/').pop() + '=.').concat(Object.values(idx.desktop.programs).map((f) => { const b = 'bin/' + f.split('/').pop(); let n = b.split('/').pop().replace(/\.wasm$/, ''); if (n === 'xorg-server') n = 'Xvfb'; return b + '=usr/bin/' + n; }));
+// The XFCE programs come in two sets: a static GTK in each, or linked at load time to one shared copy of GTK and its libraries (ld-link.js):
+// the packages of a release in shlibs/published.json (kept in bin/shlibs/) then take the place of the static ones, and the libraries are a tar
+// of the packages device, mounted at /usr/lib/shared (LD_LIBRARY_PATH). SHLIBS=0 static, SHLIBS=1 shared (the newest release), or a release's
+// name. Default: static.
+const SH = process.env.SHLIBS || '0', SHLIBS = SH !== '0', shPkgs = {}; let shTar = null;
+if (SHLIBS) { const { fetchShlibs } = await import('./shlibs/fetch.mjs'); const got = await fetchShlibs(/^pg-/.test(SH) ? SH : ''); shTar = got['walios-shlibs.tar.gz']; Object.assign(shPkgs, got); }
+const F = [...tars, ...demo].map((f) => (shPkgs[f.split('/').pop()] || 'bin/' + f.split('/').pop()) + '=.').concat(Object.values(idx.desktop.programs).map((f) => { const b = 'bin/' + f.split('/').pop(); let n = b.split('/').pop().replace(/\.wasm$/, ''); if (n === 'xorg-server') n = 'Xvfb'; return b + '=usr/bin/' + n; }));
 // PY=1: also python3, its library in /py and bench.py in /root, for asyncify-xfce.mjs's runs and the owner's demo: the program is
 // /usr/bin/python3.real; /usr/bin/python3 and /usr/bin/python are wrappers that set PYTHONHOME=/py PYTHONPATH=/py/Lib
 if (process.env.PY) F.push('bin/python_cxx.wasm=usr/bin/python3.real', 'bin/pylib.tar.gz=py');
@@ -31,7 +37,7 @@ const isWasm = (d) => d && typeof d !== 'string' && d.length > 8 && d[0] === 0 &
 const isSide = (d) => d.subarray(8, 40).includes(Buffer.from('dylink'));
 const vOf = (d) => (d.length.toString(36) + require('node:crypto').createHash('sha1').update(d.subarray(0, 1 << 16)).digest('hex').slice(0, 8));
 import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);
-let lazyExtra = [];
+let lazyExtra = []; const shWasm = [];
 // LAZYDATA (default; LAZYDATA=0 for the old way): the Adwaita icons (about 3,000 small files) are not in the image but a tar of the packages
 // device, mounted at their place while Linux boots (pkg-lazy.js: an overlay of read-only device files and a writable tmpfs). In the image each
 // file took at least one 64 KB page of the kernel's RAM for good (about 184 MB); now Linux keeps only what is read, in its page cache, which it
@@ -50,10 +56,12 @@ if (LAZY) {
     for (const e of ents) { const name = e.path.split('/').pop();
       if (process.env.ASYNC && isWasm(e.data) && fs.existsSync(process.env.ASYNC + '/' + e.path)) e.data = fs.readFileSync(process.env.ASYNC + '/' + e.path);   // ASYNC=<dir>: asyncify-xfce.mjs's set instead
       if (LEAN && LEANOUT.test(e.path)) continue;
+      if (SHLIBS && isWasm(e.data)) shWasm.push(e.data);
       const dm = LAZYDATA && DATA.exec(e.path); if (dm && !isWasm(e.data)) { const k = 'usr/share/' + dm[1]; (dataEnts.get(k) || dataEnts.set(k, []).get(k)).push({ ...e, path: e.path.slice(k.length + 1) }); continue; }
       if (isWasm(e.data) && !isSide(e.data) && !manifest[name] && (LEAN || /(^|\/)(s?bin|libexec)\//.test(e.path))) lazyExtra.push(stub(e, name, e.data));
       else lazyExtra.push(e.data && typeof e.data !== 'string' ? { ...e, data: convert(e.data) } : e); } }
   if (process.env.PY) lazyExtra.push({ path: 'root/bench.py', data: fs.readFileSync(WAL + '/tests/bench/python/bench.py') });
+  if (SHLIBS) { const { neededLibs } = await import('./shlibs/fetch.mjs'); dataEnts.set('usr/lib/shared', neededLibs(untarAll(shTar), shWasm).map((e) => ({ ...e, data: convert(e.data) }))); }
   // a plain ustar of entries (GNU long names); the last entry of a path wins, as when the image is unpacked
   const tarOf = (ents) => { const parts = [], byPath = new Map(); for (const e of ents) if (e.path) byPath.set(e.path, e);
     const hdr = (name, size, type, mode, link = '') => { const h = Buffer.alloc(512); h.write(name.slice(0, 99)); h.write((mode & 0o7777).toString(8).padStart(7, '0'), 100); h.write('0000000', 108); h.write('0000000', 116);
@@ -77,7 +85,7 @@ if (!/-ge 240 \]; do sleep 0\.5;/.test(guest) || !/-ge 30 \]; do sleep 0\.5;/.te
 let script = guest.slice(0, guest.indexOf('nc -l -p 8099')).split('\n').filter((l) => !/nc -l -p 6097/.test(l)).join('\n')
   // the waits for X and for the bus poll every 50 ms, not every 500 (each 500 ms sleep was most of a second lost: X answers ~0.15 s after its start, the bus ~0.05 s)
   .replace('[ $i -ge 240 ]; do sleep 0.5;', '[ $i -ge 2400 ]; do sleep 0.05;').replace('[ $i -ge 30 ]; do sleep 0.5;', '[ $i -ge 300 ]; do sleep 0.05;')
-  .replace('1280x720x24', '$S').replace('-nolock -fbdir', '-nolock -noreset -fbdir')
+  .replace('1280x720x24', '$S').replace('export DISPLAY=:0', (SHLIBS ? 'export LD_LIBRARY_PATH=/usr/lib/shared\n' : '') + 'export DISPLAY=:0').replace('-nolock -fbdir', '-nolock -noreset -fbdir')
   .replace('ln -sf', 'S=$(sed -n "s/.*penguin.screen=\\([0-9x]*\\).*/\\1x24/p" /proc/cmdline); S=${S:-1280x800x24}\nln -sf')
   + '\necho "@x $(now) s: desktop started"\nwhile read -r l; do sh -c "$l" 2>&1; echo @@done; done\nwhile :; do sleep 3600; done\n';
 // FAST (default; FAST=0 for the old way): launch-session.sh instead of startxfce4-walios and the 2 s wait for xfconfd: it waits for bus names, not fixed times

@@ -1,4 +1,4 @@
 # What penguin-shlibs.yml runs on a push that changes this file: test (the two-library test) and/or desktop (the XFCE build).
 # pkgs: <list> overrides build-desktop.sh's default program packages.
-desktop
-# run: 16 (check-links on run 15: 59 problems = cairo-trace in 13 programs, -lz kept in 2, xfconf helpers accepted)
+fuse: pg-shared-libs-16
+# desktop: run 16. fuse: <release>: joins that release's libraries (shlibs/fuse.mjs)

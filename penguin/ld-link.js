@@ -16,7 +16,7 @@
 import { toBlock } from './to-block.js';
 import { ldCache } from './ld-cache.js';
 
-import { parse, pack, unpack, infoOf, I32, I64, F32, F64 } from './ld-parse.js';
+import { parse, pack, unpack, infoOf, forgetInfo, I32, I64, F32, F64 } from './ld-parse.js';
 const enc = new TextEncoder();
 
 // ---- writing small modules
@@ -70,10 +70,10 @@ function thunkModule1(N, sigs) { let m;
 // io: { module, memory, blk, readLib(path) -> {module, ld} | null (ld: the packed info, ld-parse.js pack), envPaths() -> [dirs], room(size, align) -> address,
 //       tlsRoom(exports) -> address, keepTls(exports, at) (fork: keeps the TLS data the parent had there), log(msg), debug() -> LD_DEBUG=1, peek32(address) }
 export function makeLinker(main, io) {
-  const info = infoOf(main);
+  let info = infoOf(main);   // null once linked (slim())
   if (!info) return null; if (info.error) throw new Error('ld: ' + info.error);
   if (!info.dl.needed.length) return null;
-  let inst = null, table = null, loaded = false, ctorsDone = false;
+  let inst = null, table = null, loaded = false, ctorsDone = false, free = Infinity;   // free: the next unused slot of what load() reserved
   const libs = [];        // { name, path, module, ld, info (unpack(ld)), memBase, tableBase, tls, inst, got: {mem, func} }
   const slots = new Map(), slotList = []; // symbol -> table index; [index, symbol] in the order made
   const mainGot = { 'GOT.mem': {}, 'GOT.func': {} }, Gm = (v) => new WebAssembly.Global({ value: 'i32', mutable: true }, v | 0), Gi = (v) => new WebAssembly.Global({ value: 'i32', mutable: false }, v | 0);
@@ -83,8 +83,8 @@ export function makeLinker(main, io) {
   const mainTramp = mainFns.length ? tramps(mainFns.map((x) => x.sig), mainFns.map((x) => x.name), 'the program') : null;
   function tramps(sigs, syms, who) {
     const t = new WebAssembly.Table({ element: 'anyfunc', initial: sigs.length });
-    const i = new WebAssembly.Instance(trampModule(sigs), { t: { t, m: (k) => { throw new Error('unresolved symbol ' + syms[k] + ' (needed by ' + who + ')'); } } });
-    return { t, syms, fn: (k) => i.exports['f' + k] };
+    const none = new Map(), i = new WebAssembly.Instance(trampModule(sigs), { t: { t, m: (k) => { throw new Error('unresolved symbol ' + none.get(k) + ' (needed by ' + who + ')'); } } });
+    return { t, syms, none, fn: (k) => i.exports['f' + k] };
   }
   function importsForMain() {
     const env = {}; mainFns.forEach((x, k) => { env[x.name] = mainTramp.fn(k); });
@@ -92,20 +92,26 @@ export function makeLinker(main, io) {
     return { env, ...mainGot };
   }
   // ---- symbols, in ELF order: the program, then the libraries breadth first
-  const scope = () => [{ info, inst, memBase: 0, main: true }, ...libs];
+  const scope = () => [{ info: (info ||= infoOf(main)), inst, memBase: 0, main: true }, ...libs];
+  // what only linking needs (names, signatures: up to 1 MB in each thread) is given up; a later dlsym reads it again
+  function slim() { info = null; forgetInfo(main); trampMods.clear(); thunkMods.clear(); mainFns.length = 0; }
   function def(name, kind) { for (const m of scope()) { const e = m.info.exports.get(name); if (e && e.kind === kind && !(m.main && /^(__stack_pointer|__tls_base|__memory_base|__table_base|__indirect_function_table|memory)$/.test(name))) return m; } return null; }
-  function fnOf(name) { const m = def(name, 'function'); return m && m.inst ? { f: m.inst.exports[name], sig: m.info.exports.get(name).sig } : null; }
-  function addr(name) { const m = def(name, 'global'); if (!m || !m.inst) return null; return (m.inst.exports[name].value >>> 0) + (m.main ? 0 : m.memBase); }
+  function fnOf(name) { const m = def(name, 'function'); if (!m || !m.inst) return null; const e = m.info.exports.get(name); return { f: e.at === undefined ? m.inst.exports[name] : table.get(m.tableBase + e.at), sig: e.sig }; }
+  function addr(name) { const m = def(name, 'global'); if (!m || !m.inst) return null; return ((m.info.exports.get(name).at ?? m.inst.exports[name].value) >>> 0) + (m.main ? 0 : m.memBase); }
   const fp = info.fpcast;
+  // programs and libraries of shlibs/fuse.mjs are linked to each other already: the program calls its library (home) through the table, from that
+  // library's place on, and has the C library's functions for the libraries in its own table (from libcAt). home[1]: the id both must carry
+  const { libc: libcAt, home } = info;
+  function settle() { if (!home) return; const l = libs.find((x) => x.name === home[0]); if (!l || !l.info.exports.get('#' + home[1])) throw new Error('ld: the program was built for another ' + home[0]); inst.exports.__ld_tb.value = l.tableBase; }
   // fpcast thunks for a batch of functions, one module for the batch
   function thunks(list) { if (!list.length) return []; const i = new WebAssembly.Instance(thunkModule(fp, list.map((x) => x.sig)), { f: Object.fromEntries(list.map((x, k) => [String(k), x.f])) }); return list.map((_, k) => i.exports['t' + k]); }
   function slotsFor(syms) {   // makes the slots of these symbols (those not made yet), in one batch
     const todo = [...new Set(syms)].filter((s) => !slots.has(s)), fns = [];
-    for (const s of todo) { const m = def(s, 'function'), own = m && !m.main ? m.info.exports.get(s).own : undefined;
-      if (own !== undefined) { slots.set(s, m.tableBase + own); slotList.push([m.tableBase + own, s, 1]); continue; }   // the library's own slot: &f is the same everywhere
+    for (const s of todo) { const m = def(s, 'function'), own = m ? m.info.exports.get(s).own : undefined, at = m && (m.main ? 0 : m.tableBase) + own;
+      if (own !== undefined) { slots.set(s, at); slotList.push([at, s, 1]); continue; }   // the library's own slot: &f is the same everywhere
       const x = fnOf(s); if (x) fns.push({ s, ...x }); else missing.add(s); }
     const fs = fp ? thunks(fns) : fns.map((x) => x.f);
-    if (fns.length) { const at = table.length; table.grow(fns.length); fns.forEach((x, k) => { table.set(at + k, fs[k]); slots.set(x.s, at + k); slotList.push([at + k, x.s]); }); }
+    if (fns.length) { let at = free; if (free + fns.length <= table.length) free += fns.length; else { at = table.length; table.grow(fns.length); } fns.forEach((x, k) => { table.set(at + k, fs[k]); slots.set(x.s, at + k); slotList.push([at + k, x.s]); }); }
   }
   // ---- finding and reading the libraries (breadth first, each once)
   function find(name) {
@@ -126,7 +132,7 @@ export function makeLinker(main, io) {
     libs.forEach(visit); return out; }
   // ---- instantiating one library at its place (memBase/tableBase already set)
   function instantiate(l) {
-    const env = { memory: io.memory, __indirect_function_table: table, __stack_pointer: inst.exports.__stack_pointer, __memory_base: Gi(l.memBase), __table_base: Gi(l.tableBase) };
+    const env = { memory: io.memory, __indirect_function_table: table, __stack_pointer: inst.exports.__stack_pointer, __memory_base: Gi(l.memBase), __table_base: Gi(l.tableBase) }; if (libcAt !== undefined) env.__libc_base = Gi(libcAt);
     const late = [], gm = {}, gf = {};
     const imps = l.info.imports; for (const x of imps) {
       if (x.module === 'env') { if (x.name in env) continue;
@@ -147,7 +153,7 @@ export function makeLinker(main, io) {
     const fill = (g, s, l) => { for (const n in g) { const a = addr(n); if (a === null) throw new Error('ld: unresolved data symbol ' + n + ' (needed by ' + l + ')'); g[n].value = a; } };
     for (const l of libs) { fill(l.got.mem, null, l.name); for (const n in l.got.func) if (slots.has(n)) l.got.func[n].value = slots.get(n); }
     fill(mainGot['GOT.mem'], null, 'the program'); for (const n in mainGot['GOT.func']) if (slots.has(n)) mainGot['GOT.func'][n].value = slots.get(n);
-    const fillT = (tr) => { if (!tr) return; tr.syms.forEach((n, k) => { const f = fnOf(n); if (f) tr.t.set(k, f.f); else missing.add(n); }); };
+    const fillT = (tr) => { if (!tr) return; tr.syms.forEach((n, k) => { const f = fnOf(n); if (f) tr.t.set(k, f.f); else { missing.add(n); tr.none.set(k, n); } }); tr.syms = []; };
     fillT(mainTramp); for (const l of libs) fillT(l.tramp);
     if (missing.size && !quiet) io.log('ld: ' + missing.size + ' unresolved functions (they trap when called): ' + [...missing].slice(0, 20).join(' ') + (missing.size > 20 ? ' ...' : ''));
   }
@@ -159,11 +165,13 @@ export function makeLinker(main, io) {
       inst = i; table = i.exports.__indirect_function_table; if (!table) throw new Error('ld: the program exports no table');
       const dbg = io.debug?.() ? (m) => io.log('ld: ' + (performance.now() / 1000).toFixed(3) + ' ' + m) : null;
       gather(); dbg?.(libs.length + ' libraries: ' + order().map((l) => l.name).join(' '));
-      for (const l of order()) { const d = l.info.dl; l.memBase = d.mem ? io.room(d.mem, 2 ** d.align) : 0; l.tableBase = table.length; if (d.table) table.grow(d.table); instantiate(l); dbg?.(l.name + ' at ' + l.memBase + ' (' + d.mem + ' bytes), table ' + l.tableBase + ' (+' + d.table + ')'); }
-      bind(); dbg?.('bound; table ' + table.length);
+      // the table grows once, to what the libraries and the slots bind() makes can need: V8 doubles a table's room when it grows again (24 bytes a place, in every thread)
+      free = table.length; { const got = new Set(Object.keys(mainGot['GOT.func'])); let n = 0; for (const l of libs) { n += l.info.dl.table; for (const x of l.info.imports) if (x.module === 'GOT.func') got.add(x.name); } table.grow(n + [...got].filter((s) => { const m = def(s, 'function'); return m && m.info.exports.get(s).own === undefined; }).length); }
+      for (const l of order()) { const d = l.info.dl; l.memBase = d.mem ? io.room(d.mem, 2 ** d.align) : 0; l.tableBase = free; free += d.table; instantiate(l); dbg?.(l.name + ' at ' + l.memBase + ' (' + d.mem + ' bytes), table ' + l.tableBase + ' (+' + d.table + ')'); }
+      settle(); bind(); dbg?.('bound; table ' + table.length);
       this.dbg = dbg;
       for (const l of order()) { const x = l.inst.exports; if (x.__wasm_apply_data_relocs) x.__wasm_apply_data_relocs(); l.tls = x.__wasm_init_tls ? io.tlsRoom(x) : -1; if (l.tls >= 0) x.__wasm_init_tls(l.tls); }
-      loaded = true; if (!hasHook) this.ctors();
+      slim(); loaded = true; if (!hasHook) this.ctors();
     },
     ctors() { if (ctorsDone || !loaded) return; ctorsDone = true; for (const l of order()) { const c = l.inst.exports.__wasm_call_ctors; this.dbg?.('ctors ' + l.name); if (c) c(); } this.dbg?.('ctors done'); },
     // what a fork or a thread needs to link the same modules at the same places
@@ -171,20 +179,19 @@ export function makeLinker(main, io) {
     // the same, in a new instance of the program (fork: memory copied, so data, relocations and constructors are done; thread: new TLS)
     relink(i, st) {
       inst = i; table = i.exports.__indirect_function_table; libs.length = 0; for (const l of st.libs) libs.push({ ...l, info: unpack(l.ld) });
-      const want = Math.max(...libs.map((l) => l.tableBase + l.info.dl.table), 0); if (table.length < want) table.grow(want - table.length);
+      const want = Math.max(...libs.map((l) => l.tableBase + l.info.dl.table), st.len); if (table.length < want) table.grow(want - table.length);
       // a library's start code (__wasm_init_memory) waits until its flag in the process's memory says 2 (done). A thread that starts while
       // its process exits finds that memory given back (0, or another process's bytes) and would wait forever, holding a CPU: give up instead
       for (const l of libs) if (l.flag >= 0 && io.peek32 && io.peek32(l.flag) !== 2) throw new Error('ld: ' + l.name + ' is not set up in this process any more (it is exiting)');
       for (const l of order()) instantiate(l);
-      if (table.length < st.len) table.grow(st.len - table.length);
       // the slots again, at the same numbers
       const fns = []; for (const [at, s, own] of st.slots) { if (own) { slots.set(s, at); slotList.push([at, s, 1]); continue; } const x = fnOf(s); if (x) fns.push({ at, s, ...x }); }
       const fs = fp ? thunks(fns) : fns.map((x) => x.f); fns.forEach((x, k) => { table.set(x.at, fs[k]); slots.set(x.s, x.at); slotList.push([x.at, x.s]); });
-      bind(true);
+      settle(); bind(true);
       // a fork keeps the TLS it had (memory copied); a thread gets new TLS in threadTls(), once it holds its block: allocating makes a
       // system call, and attach() (where relink runs) comes before the thread worker acquires the block
       for (const l of order()) { const x = l.inst.exports; if (l.tls >= 0 && x.__wasm_init_tls) { if (st.fork) io.keepTls(x, l.tls); else l.tlsDue = true; } }
-      loaded = true; ctorsDone = true;
+      slim(); loaded = true; ctorsDone = true;
     },
     threadTls() { for (const l of order()) if (l.tlsDue) { const x = l.inst.exports; l.tls = io.tlsRoom(x); x.__wasm_init_tls(l.tls); l.tlsDue = false; }
     },
@@ -198,6 +205,8 @@ export function libReader({ K, NR, stat, readAll, blk }) {
   return (path) => { const st = stat(path); if (!st) return null; const k = (blk ? 'b:' : 'm:') + path + ':' + st;
     const hit = ldCache.get(k); if (hit) return hit;
     let bytes = readAll(path); if (!bytes) return null; const info = parse(bytes);
-    if (blk && !info.block) bytes = toBlock(bytes);
-    const r = { module: new WebAssembly.Module(bytes), ld: pack(info) }; ldCache.put(k, r); return r; };
+    const read = bytes; if (blk && !info.block) bytes = toBlock(bytes);
+    const r = { module: new WebAssembly.Module(bytes), ld: pack(info) }; ldCache.put(k, r);
+    for (const b of [read, bytes]) try { if (b.buffer instanceof ArrayBuffer) b.buffer.transfer?.(0); } catch { /* left to the collector */ }   // tens of MB, else kept until this worker next collects
+    return r; };
 }

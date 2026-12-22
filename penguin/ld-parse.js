@@ -43,12 +43,15 @@ export function parse(b) {
   const ex = new Map(); for (const e of exports) { if (e.kind !== 0) { ex.set(e.name, { kind: KIND[e.kind] }); continue; }
     const n = fname.get(e.index), own = kept ? kept[e.name] : (n !== undefined ? posByName.get('byn$fpcast-emu$' + n) : undefined) ?? posOf.get(e.index);
     ex.set(e.name, { kind: 'function', sig: types[fnType(e.index)], ...(own !== undefined ? { own } : {}) }); }
+  // a fused library (shlibs/fuse.mjs) has the functions others may call in the table, behind its own slots, and lists them here with its data symbols' offsets: an engine
+  // makes an object for every export of every instance, but only for those entries of a table that are asked for
+  if (custom['walios.fns']) { const j = JSON.parse(dec.decode(custom['walios.fns'][0])), sg = j.s.map(sh); for (const [n, at, s, own] of j.f) ex.set(n, { kind: 'function', sig: sg[s], at, ...(own !== undefined ? { own } : {}) }); for (const [n, at] of j.g) ex.set(n, { kind: 'global', at }); ex.set('#' + j.id, { kind: 'global', at: 0 }); }   // '#id': see ld-link.js home
   return { dl, fpcast, funcImports: fi.map((x) => ({ module: x.module, name: x.name, sig: types[x.type] })),
     imports: imports.map((x) => ({ module: x.module, name: x.name, kind: KIND[x.kind] })), exports: ex, block: !!custom['walios.block'] };
 }
 
 // walios.ld: what the loader needs of a program, as JSON (signatures as hex strings "7f7f>7f")
-const hx = (a) => a.map((x) => x.toString(16).padStart(2, '0')).join(''), hs = ([p, r]) => hx(p) + '>' + hx(r);
+export const hx = (a) => a.map((x) => x.toString(16).padStart(2, '0')).join(''), hs = ([p, r]) => hx(p) + '>' + hx(r);
 const sh = (s) => { const [p, r] = s.split('>'), h = (x) => (x.match(/../g) || []).map((y) => parseInt(y, 16)); return [h(p), h(r)]; };
 export function ldInfo(bytes) {
   const i = parse(bytes);
@@ -61,18 +64,19 @@ export function infoOf(module) {
   const s = WebAssembly.Module.customSections(module, 'walios.ld')[0];
   const needed = WebAssembly.Module.customSections(module, 'walios.needed').flatMap((x) => dec.decode(x).split('\n')).filter(Boolean);
   if (s) { const j = JSON.parse(dec.decode(s)), ex = new Map(); for (const e of WebAssembly.Module.exports(module)) ex.set(e.name, { kind: e.kind });
-    for (const [n, g] of j.exports) ex.set(n, { kind: 'function', sig: sh(g) });
-    r = { dl: { mem: 0, align: 0, table: 0, needed: [...new Set([...j.needed, ...needed])] }, fpcast: j.fpcast, funcImports: j.imports.map(([n, g]) => ({ module: 'env', name: n, sig: sh(g) })),
+    for (const [n, g] of j.exports) ex.set(n, { kind: 'function', sig: sh(g), own: j.slots?.[n] });
+    r = { libc: j.libc, home: j.home, dl: { mem: 0, align: 0, table: 0, needed: [...new Set([...j.needed, ...needed])] }, fpcast: j.fpcast, funcImports: j.imports.map(([n, g]) => ({ module: 'env', name: n, sig: sh(g) })),
       imports: WebAssembly.Module.imports(module).map((x) => ({ module: x.module, name: x.name, kind: x.kind })), exports: ex, block: WebAssembly.Module.customSections(module, 'walios.block').length > 0 };
   } else if (needed.length || WebAssembly.Module.customSections(module, 'dylink.0').length) r = { error: 'it needs shared libraries but was built without the walios.ld section (penguin/shlibs/ld-tool.mjs ldinfo)' };
   infos.set(module, r); return r;
 }
+export const forgetInfo = (module) => infos.delete(module);   // read again when it is asked for
 
 // ---- a library's info for the loader, packed: pack(parse(bytes)) is one flat buffer (on a SharedArrayBuffer where there is one), so the
 // tab's workers share a single copy (posting it copies nothing; ld-cache.js) instead of each holding its own Map of every export, about
 // 24 MB of objects for walios's 198 libraries. unpack(buf) reads it in place: exports.get(name) probes a hash table in the buffer.
 // Layout (little endian u32 unless said): header H words; needed [off, len]; imports [name off, module off, name len u16, module len u16,
-// kind u8, 3 pad, sig]; exports [name off, hash, name len u16, kind u8, pad, sig, own (-1: none)]; hash table (entry + 1, 0 empty);
+// kind u8, 3 pad, sig]; exports [name off, hash, name len u16, kind u8, pad, sig, own (-1: none), at (a function's place in the table from __table_base, a data symbol's offset; valid when pad is 1)]; hash table (entry + 1, 0 empty);
 // signature offsets; signatures [np, params, nr, results]; strings (UTF-8).
 const H = 16, NOSIG = 0xffffffff, K = { name: null, buf: new Uint8Array(1024), kb: null, n: 0, h: 0 };
 const fnv = (u, o, n) => { let h = 0x811c9dc5; for (let i = 0; i < n; i++) h = Math.imul(h ^ u[o + i], 0x01000193); return h >>> 0; };
@@ -82,15 +86,15 @@ export function pack(i) {
   const sigs = [], sigIx = new Map(); const G = (g) => { if (!g) return NOSIG; const k = g[0].join(',') + '>' + g[1].join(','); let x = sigIx.get(k); if (x === undefined) { x = sigs.length; sigIx.set(k, x); sigs.push(g); } return x; };
   const fsig = new Map(i.funcImports.map((x) => [x.module + '\0' + x.name, x.sig]));
   const need = i.dl.needed.map(S), imps = i.imports.map((x) => [S(x.name), S(x.module), KIND.indexOf(x.kind), x.kind === 'function' ? G(fsig.get(x.module + '\0' + x.name)) : NOSIG]);
-  const exps = [...i.exports].map(([n, e]) => { const s = S(n); return [s, fnv(s[2], 0, s[1]), KIND.indexOf(e.kind), G(e.sig), e.own ?? -1]; });
+  const exps = [...i.exports].map(([n, e]) => { const s = S(n); return [s, fnv(s[2], 0, s[1]), KIND.indexOf(e.kind), G(e.sig), e.own ?? -1, e.at]; });
   let hs = 1; while (hs < exps.length * 2) hs <<= 1;
   const sigB = sigs.reduce((a, [p, r]) => a + 2 + p.length + r.length, 0);
-  const oNeed = H * 4, oImp = oNeed + need.length * 8, oExp = oImp + imps.length * 20, oHash = oExp + exps.length * 20, oSigO = oHash + hs * 4, oSig = oSigO + sigs.length * 4, oStr = oSig + sigB, len = oStr + sLen;
+  const oNeed = H * 4, oImp = oNeed + need.length * 8, oExp = oImp + imps.length * 20, oHash = oExp + exps.length * 24, oSigO = oHash + hs * 4, oSig = oSigO + sigs.length * 4, oStr = oSig + sigB, len = oStr + sLen;
   const buf = typeof SharedArrayBuffer === 'function' ? new SharedArrayBuffer(len) : new ArrayBuffer(len), u = new Uint8Array(buf), d = new DataView(buf), w = (o, v) => d.setUint32(o, v >>> 0, true);
   [1, i.fpcast, i.dl.mem, i.dl.align, i.dl.table, i.block ? 1 : 0, need.length, imps.length, exps.length, hs, sigs.length, oNeed, oImp, oExp, oSig, oStr].forEach((v, k) => w(k * 4, v));
   need.forEach(([o, n], k) => { w(oNeed + k * 8, o); w(oNeed + k * 8 + 4, n); });
   imps.forEach(([n, m, kind, g], k) => { const o = oImp + k * 20; w(o, n[0]); w(o + 4, m[0]); d.setUint16(o + 8, n[1], true); d.setUint16(o + 10, m[1], true); u[o + 12] = kind; w(o + 16, g); });
-  exps.forEach(([n, h, kind, g, own], k) => { const o = oExp + k * 20; w(o, n[0]); w(o + 4, h); d.setUint16(o + 8, n[1], true); u[o + 10] = kind; w(o + 12, g); d.setInt32(o + 16, own, true);
+  exps.forEach(([n, h, kind, g, own, at], k) => { const o = oExp + k * 24; w(o, n[0]); w(o + 4, h); d.setUint16(o + 8, n[1], true); u[o + 10] = kind; w(o + 12, g); d.setInt32(o + 16, own, true); if (at !== undefined) { u[o + 11] = 1; w(o + 20, at); }
     let j = h & (hs - 1); while (d.getUint32(oHash + j * 4, true)) j = (j + 1) & (hs - 1); w(oHash + j * 4, k + 1); });
   let p = oSig; sigs.forEach(([pa, r], k) => { w(oSigO + k * 4, p); u[p++] = pa.length; u.set(pa, p); p += pa.length; u[p++] = r.length; u.set(r, p); p += r.length; });
   p = oStr; for (const b of strs) { u.set(b, p); p += b.length; }
@@ -98,16 +102,16 @@ export function pack(i) {
 }
 export function unpack(u) {
   const d = new DataView(u.buffer, u.byteOffset, u.byteLength), r = (k) => d.getUint32(k * 4, true);
-  const [fpcast, mem, align, table, block, nNeed, nImp, nExp, hs, , oNeed, oImp, oExp, oSig, oStr] = Array.from({ length: 15 }, (_, k) => r(k + 1)), oHash = oExp + nExp * 20, oSigO = oHash + hs * 4;
+  const [fpcast, mem, align, table, block, nNeed, nImp, nExp, hs, , oNeed, oImp, oExp, oSig, oStr] = Array.from({ length: 15 }, (_, k) => r(k + 1)), oHash = oExp + nExp * 24, oSigO = oHash + hs * 4;
   const str = (o, n) => { o += oStr; let s = ''; for (let k = 0; k < n; k++) { const c = u[o + k]; if (c > 127) return dec.decode(u.slice(o, o + n)); s += String.fromCharCode(c); } return s; };
   const sig = (g) => { if (g === NOSIG) return undefined; let p = d.getUint32(oSigO + g * 4, true); const np = u[p++], pa = Array.from(u.subarray(p, p + np)); p += np; const nr = u[p++]; return [pa, Array.from(u.subarray(p, p + nr))]; };
   const exports = { get(name) {
     if (name !== K.name) { let n = name.length, kb = K.buf; if (n > kb.length) { kb = enc.encode(name); n = kb.length; } else for (let k = 0; k < n; k++) { const c = name.charCodeAt(k); if (c > 127) { kb = enc.encode(name); n = kb.length; break; } kb[k] = c; }
       K.name = name; K.kb = kb; K.n = n; K.h = fnv(kb, 0, n); }   // the loader asks every library in turn for the same name: hash it once
     const { kb, n, h } = K;
-    for (let j = h & (hs - 1); ; j = (j + 1) & (hs - 1)) { const e = d.getUint32(oHash + j * 4, true); if (!e) return undefined; const o = oExp + (e - 1) * 20;
+    for (let j = h & (hs - 1); ; j = (j + 1) & (hs - 1)) { const e = d.getUint32(oHash + j * 4, true); if (!e) return undefined; const o = oExp + (e - 1) * 24;
       if (d.getUint32(o + 4, true) !== h || d.getUint16(o + 8, true) !== n) continue; const so = oStr + d.getUint32(o, true); let k = 0; while (k < n && u[so + k] === kb[k]) k++; if (k < n) continue;
-      const own = d.getInt32(o + 16, true); return { kind: KIND[u[o + 10]], sig: sig(d.getUint32(o + 12, true)), ...(own >= 0 ? { own } : {}) }; } } };
+      const own = d.getInt32(o + 16, true); return { kind: KIND[u[o + 10]], sig: sig(d.getUint32(o + 12, true)), ...(own >= 0 ? { own } : {}), ...(u[o + 11] ? { at: d.getUint32(o + 20, true) } : {}) }; } } };
   const imp = (k) => { const o = oImp + k * 20; return { name: str(d.getUint32(o, true), d.getUint16(o + 8, true)), module: str(d.getUint32(o + 4, true), d.getUint16(o + 10, true)), kind: KIND[u[o + 12]], g: d.getUint32(o + 16, true) }; };
   return { fpcast, block: !!block, dl: { mem, align, table, needed: Array.from({ length: nNeed }, (_, k) => str(d.getUint32(oNeed + k * 8, true), d.getUint32(oNeed + k * 8 + 4, true))) }, exports,
     get imports() { return Array.from({ length: nImp }, (_, k) => { return imp(k); }); },   // [{module, name, kind, g}]: g, a function's signature for sig(g)

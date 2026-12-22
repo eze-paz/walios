@@ -107,3 +107,31 @@ jobs:
           (echo "run ${{ github.run_id }} on $(git rev-parse --short HEAD), $(date -u +%FT%TZ)"; echo; cat penguin/shlibs/report-desktop.md) > r && mv r penguin/shlibs/report-desktop.md
           git add penguin/shlibs/report-desktop.md
           git commit -qm "shlibs: desktop build (run ${{ github.run_id }})" && for t in 1 2 3 4 5; do git pull -q --rebase && git push -q && break; sleep 10; done
+  # request line "fuse: pg-shared-libs-N": the libraries of that release joined into a few big ones and its programs linked to them (shlibs/fuse.mjs)
+  fuse:
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - id: want
+        run: echo "of=$(sed -n 's/^fuse: *\(pg-shared-libs-[0-9]*\)$/\1/p' penguin/shlibs/request)" >> "$GITHUB_OUTPUT"
+      - if: steps.want.outputs.of
+        uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - if: steps.want.outputs.of
+        name: Join the libraries and check every link
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/in" "$RUNNER_TEMP/bt" "$RUNNER_TEMP/x"
+          gh release download "${{ steps.want.outputs.of }}" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/in" --pattern '*.tar.gz'
+          curl -fsSL --retry 5 "https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz" | tar xz -C "$RUNNER_TEMP/bt" --strip-components=1
+          node penguin/shlibs/fuse.mjs "$RUNNER_TEMP/in" "$RUNNER_TEMP/out" "$RUNNER_TEMP/bt/bin" | tee "$RUNNER_TEMP/fuse.log"
+          for f in "$RUNNER_TEMP"/out/*.tar.gz; do tar xzf "$f" -C "$RUNNER_TEMP/x"; done
+          node penguin/shlibs/check-links.mjs "$RUNNER_TEMP/x" 2>&1 | tee -a "$RUNNER_TEMP/fuse.log"
+      - if: steps.want.outputs.of
+        name: Release (tag pg-shared-libs-<run>)
+        run: |
+          tag=pg-shared-libs-${{ github.run_number }}
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "${{ github.sha }}" --prerelease --title "$tag" --notes "The XFCE desktop of ${{ steps.want.outputs.of }} with its libraries joined (penguin/shlibs/fuse.mjs, run ${{ github.run_id }})" "$RUNNER_TEMP"/out/*.tar.gz "$RUNNER_TEMP/fuse.log"

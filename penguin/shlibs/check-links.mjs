@@ -60,7 +60,7 @@ for (const f of files) {
       if (!d) add(allow.has(im.name) ? weak : problems, tag('unresolved function ' + im.name), rel);
       else if (sig(d) !== sig(im.sig) && !x.fpcast) add(problems, tag('signature of ' + im.name + ': wants ' + sig(im.sig) + ', defined ' + sig(d)), rel); }
     for (const im of x.imports) {
-      if (im.module === 'env' && (im.kind === 'tag' && !tags.has(im.name) || im.kind === 'global' && !/^__(stack_pointer|memory_base|table_base|tls_base)$/.test(im.name) && !glob.has(im.name))) add(problems, tag('unresolved ' + im.kind + ' ' + im.name), rel);
+      if (im.module === 'env' && (im.kind === 'tag' && !tags.has(im.name) || im.kind === 'global' && !/^__(stack_pointer|memory_base|table_base|tls_base|libc_base)$/.test(im.name) && !glob.has(im.name))) add(problems, tag('unresolved ' + im.kind + ' ' + im.name), rel);
       if (im.module === 'GOT.mem' && !glob.has(im.name) && !fn.has(im.name)) add(allow.has(im.name) ? weak : problems, tag('unresolved data ' + im.name), rel);
       if (im.module === 'GOT.func' && !fn.has(im.name)) add(allow.has(im.name) ? weak : problems, tag('unresolved function address ' + im.name), rel);
     }
