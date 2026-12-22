@@ -1,0 +1,77 @@
+diff --git a/blink/blockcache.h b/blink/blockcache.h
+index 4c96a3c..356e146 100644
+--- a/blink/blockcache.h
++++ b/blink/blockcache.h
+@@ -138,6 +138,7 @@ void JitQueue(struct Machine *, struct BlockCache *, struct Block *);
+ void JitFlushQueue(struct Machine *, struct BlockCache *);
+ void JitResetTlb(struct BlockCache *);
+ bool JitDecodeBlock(struct Machine *, struct BlockCache *, struct Block *, u64);
++bool JitStale(struct Machine *, struct JitEntry *);
+ #endif
+ 
+ #endif /* BLINK_BLOCKCACHE_H_ */
+diff --git a/blink/machine.c b/blink/machine.c
+index 0a237fe..1e7d04e 100644
+--- a/blink/machine.c
++++ b/blink/machine.c
+@@ -2219,6 +2219,10 @@ static dontinline void BlockDispatch(P) {
+         ResetTlb(m);  // generated code trusts bc->tlb: drop it too
+         atomic_store_explicit(&m->invalidated, false, memory_order_relaxed);
+       }
++      if (JitStale(m, j)) {
++        j->pc = -1;  // translated from code that has changed since: interpret, and translate again
++        break;
++      }
+       JITSTAT(bc, JS_JITRUN, 1);
+       bc->jdepth = 0;  // (a handler may have longjmp'd out of nested calls)
+       ((void (*)(struct Machine *))(uintptr_t)j->slot)(m);
+diff --git a/blink/wasmjit.c b/blink/wasmjit.c
+index 2058b50..37bd3ad 100644
+--- a/blink/wasmjit.c
++++ b/blink/wasmjit.c
+@@ -418,6 +418,45 @@ static void JitCheck(struct Machine *m, const char *where) {
+   abort();
+ }
+ 
++// BLINK_WASMJIT_CHECKSTALE: before a region runs, its instructions' bytes are compared with guest
++// memory; a region whose code changed (or is no longer mapped executable) is logged and dropped
++bool JitStale(struct Machine *m, struct JitEntry *j) {
++  static int on = -1, said;
++  struct JitRegion *rg = j->rg;
++  unsigned b, k, n, i;
++  u64 p;
++  u8 *h, *h2, cur[15];
++  const struct XedDecodedInst *x;
++  if (on < 0) on = !!getenv("BLINK_WASMJIT_CHECKSTALE");
++  if (!on || !rg) return false;
++  for (b = 0; b < rg->nb; ++b) {
++    for (p = rg->pc[b], k = rg->start[b]; k < rg->start[b + 1]; ++k, p += n) {
++      x = (const struct XedDecodedInst *)rg->ins[k].xedd;
++      n = x->length;
++      if (!n || n > 15) break;
++      if (!(h = LookupAddress2(m, p & -4096, PAGE_XD, 0))) goto stale;
++      i = 4096 - (p & 4095);
++      if (i >= n) {
++        memcpy(cur, h + (p & 4095), n);
++      } else {
++        if (!(h2 = LookupAddress2(m, (p & -4096) + 4096, PAGE_XD, 0))) goto stale;
++        memcpy(cur, h + (p & 4095), i);
++        memcpy(cur + i, h2, n - i);
++      }
++      if (memcmp(cur, x->bytes, n)) goto stale;
++    }
++  }
++  return false;
++stale:
++  if (said++ < 40) {
++    LOGF("stale translation: region at %#" PRIx64 ", instruction %u at %#" PRIx64
++         " was %02x %02x %02x %02x, now %s%02x %02x %02x %02x",
++         j->pc, k, p, x->bytes[0], x->bytes[1], x->bytes[2], x->bytes[3],
++         LookupAddress2(m, p & -4096, PAGE_XD, 0) ? "" : "(not executable) ", cur[0], cur[1], cur[2], cur[3]);
++  }
++  return true;
++}
++
+ __attribute__((export_name("walijit_op"))) void WalijitOp(P, nexgen32e_f f) {
+   JitCheck(m, "op");
+ #ifdef BLINK_JITSTATS

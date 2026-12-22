@@ -1,0 +1,59 @@
+# A web browser for Penguin's desktop (penguin/browser/, notes in penguin/notes/webkitgtk.md): WebKitGTK compiled to wasm with walios's
+# toolchain, JavaScriptCore as an interpreter (CLoop). Also blink.wasm, walios's x86-64 emulator with penguin/browser/blink-patches.
+# Dropbox publishing happens on the walios server (penguin/browser/publish-box.sh), as for Penguin's kernel. The runs commit their
+# reports back to the branch, so their results can be read without Actions API rights.
+name: penguin-browser
+on:
+  push:
+    branches: [pg-webkit]
+    paths: ['penguin/browser/blink-patches/**', 'penguin/browser/build-blink.sh', '.github/workflows/penguin-browser.yml']
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: 'penguin-browser-${{ github.ref }}', cancel-in-progress: true }
+env:
+  TC: ${{ github.workspace }}/../tc
+jobs:
+  blink:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Room
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /
+      - uses: actions/cache/restore@v4
+        id: tc
+        with: { path: '${{ env.TC }}', key: "pg-browser-tc-${{ hashFiles('build/compiler/toolchain.sh') }}" }
+      - name: Toolchain
+        if: steps.tc.outputs.cache-hit != 'true'
+        run: WALI_FORTRAN_TAG=none bash build/compiler/toolchain.sh "$TC"
+      - if: steps.tc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: '${{ env.TC }}', key: "pg-browser-tc-${{ hashFiles('build/compiler/toolchain.sh') }}" }
+      - name: libc env reader, build tools, wasm through binfmt
+        run: |
+          bash build/compiler/libc-envpatch.sh "$TC"
+          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build gperf ruby unifdef >/dev/null
+          printf '#!/bin/sh\nWALI_HOST_ENV=1 exec timeout -k 5 280 node %s "$@"\n' "$PWD/tests/host/host.js" | sudo tee /usr/local/bin/wali-run >/dev/null
+          sudo chmod +x /usr/local/bin/wali-run
+          [ -e /proc/sys/fs/binfmt_misc/register ] || sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+          echo ':wasm:M::\x00asm::/usr/local/bin/wali-run:' | sudo tee /proc/sys/fs/binfmt_misc/register >/dev/null || true
+      - name: Build blink.wasm
+        shell: bash
+        run: WALI_TC="$TC" bash penguin/browser/build-blink.sh "$RUNNER_TEMP/bl" 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - name: Release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          o="$RUNNER_TEMP/bl"; gzip -9k "$o/blink.wasm"; tag=penguin-blink-${{ github.run_number }}
+          gh release create "$tag" "$o/blink.wasm.gz" --prerelease --target "$GITHUB_SHA" --title "$tag" --notes "blink.wasm with penguin/browser/blink-patches, run ${{ github.run_id }}."
+          echo "- release $tag: blink.wasm.gz, sha256 of blink.wasm $(sha256sum "$o/blink.wasm" | cut -c1-64)" >> "$o/report-blink.md"
+      - name: Report back to the branch
+        if: always()
+        run: |
+          f=penguin/browser/report-blink.md
+          { cat "$RUNNER_TEMP/bl/report-blink.md" 2>/dev/null || echo "# Penguin blink build"; echo; echo "Run ${{ github.run_id }} on ${GITHUB_SHA:0:8}: ${{ job.status }}"
+            if [ "${{ job.status }}" != success ]; then echo; echo '```'; tail -n 80 "$RUNNER_TEMP/build.log" 2>/dev/null | cut -c1-300; echo '```'; fi; } > "$f"
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git add "$f"; git commit -qm "penguin-browser: blink report of run ${{ github.run_id }}" || exit 0
+          for i in 1 2 3 4 5; do git pull -q --rebase origin "${GITHUB_REF_NAME}" && git push -q origin "HEAD:${GITHUB_REF_NAME}" && break; sleep 7; done

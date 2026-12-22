@@ -15,7 +15,7 @@ export const sent = { bytes: 0, files: 0 };
 const RATE = +(process.env.RATE || 0) * 125000; let linkFree = 0;   // bytes per ms... per second here; linkFree: when the link has sent all it was given
 function body(r, b) { if (!RATE) return r.end(b); let o = 0; const next = () => { if (o >= b.length) return r.end(); const n = Math.min(65536, b.length - o), now = Date.now(); linkFree = Math.max(now, linkFree) + n / RATE * 1000;
   const part = b.subarray(o, o + n); o += n; setTimeout(() => { r.write(part); next(); }, Math.max(0, linkFree - now)); }; next(); }
-const wantsGz = (q, type) => GZ && /\bgzip\b/.test(q.headers['accept-encoding'] || '') && !/^image\//.test(type || '');
+const wantsGz = (q, type) => GZ && /\bgzip\b/.test(q.headers['accept-encoding'] || '') && !/^image\/|\/gzip$/.test(type || '');   // images and .gz files are packed already
 // bytes: immutable when the URL has a version (?v=), else an ETag of their content
 export function sendBytes(q, r, b, head, { type = 'application/octet-stream', immutable = /[?&]v=/.test(q.url) } = {}) {
   const v = version(b), h = { ...head, 'Content-Type': type, Vary: 'Accept-Encoding' };

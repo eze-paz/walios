@@ -1,0 +1,58 @@
+diff --git a/blink/machine.c b/blink/machine.c
+index 4fd906b..a6f5428 100644
+--- a/blink/machine.c
++++ b/blink/machine.c
+@@ -2209,7 +2209,9 @@ static dontinline void BlockDispatch(P) {
+ #endif
+ #ifdef BLINK_WASMJIT
+   j = JitEntryFor(bc, pc);
+-  if (j->pc == pc && j->slot > 0 && j->gen == bc->gen && j->jgen == bc->jgen) {
++  static int norun = -1;  // BLINK_WASMJIT_NORUN: translate, but never run the generated code
++  if (norun < 0) norun = !!getenv("BLINK_WASMJIT_NORUN");
++  if (!norun && j->pc == pc && j->slot > 0 && j->gen == bc->gen && j->jgen == bc->jgen) {
+     // run translated blocks back to back while the next one is translated too,
+     // rather than a trip through Actor/ExecuteInstruction per block
+     for (i = 0;;) {
+diff --git a/blink/wasmjit.c b/blink/wasmjit.c
+index 5d21b6b..bd1d529 100644
+--- a/blink/wasmjit.c
++++ b/blink/wasmjit.c
+@@ -340,6 +340,11 @@ static void ClearOplen(struct Em *e) {
+ u64 JitLoad(struct Machine *, i64, u32);
+ void JitStore(struct Machine *, i64, u32, u64);
+ 
++static int JitStep(void) {
++  static int t = -1;
++  if (t < 0) t = !!getenv("BLINK_WASMJIT_STEP");
++  return t;
++}
+ static int JitTrace(void) {
+   static int t = -1;
+   if (t < 0) t = !!getenv("BLINK_WASMJIT_TRACE");
+@@ -2561,7 +2566,11 @@ static void TranslateRegion(struct Machine *m, struct BlockCache *bc,
+       e.uimm0 = x->op.uimm0;
+       e.len = Oplength(e.rde);
+       e.next += e.len;
+-      if ((called = !Native(&e, &ends))) Fallback(&e, k + 1 == rg->start[i + 1]);
++      if ((called = !Native(&e, &ends))) {
++        // BLINK_WASMJIT_STEP: back to the dispatcher after each handler call
++        Fallback(&e, JitStep() || k + 1 == rg->start[i + 1]);
++        if (JitStep()) break;
++      }
+     }
+     if (!ends) {
+       if (called) {
+@@ -2797,6 +2806,13 @@ void JitFlushQueue(struct Machine *m, struct BlockCache *bc) {
+   unsigned i, n;
+   int base, rc;
+   struct JitEntry *q[BLINK_JIT_BATCH];
++  static int nocompile = -1;  // BLINK_WASMJIT_NOCOMPILE: queue regions, never build them
++  if (nocompile < 0) nocompile = !!getenv("BLINK_WASMJIT_NOCOMPILE");
++  if (nocompile) {
++    for (i = 0; i < bc->nqueue; ++i) bc->queue[i]->queued = false, bc->queue[i]->pc = -1;
++    bc->nqueue = 0;
++    return;
++  }
+   for (n = i = 0; i < bc->nqueue; ++i) {
+     if (IsLiveQueued(bc, bc->queue[i]) && IsNoPc(bc->queue[i]->pc)) {
+       bc->queue[i]->queued = false;

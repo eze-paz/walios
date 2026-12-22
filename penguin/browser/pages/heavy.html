@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>heavy</title>
+<style id="css"></style></head>
+<body><div id="done"></div><h1 id="h">heavy</h1><p id="r">not run</p><table id="t"></table>
+<script>
+const t0 = performance.now();
+let css = '';
+for (let i = 0; i < 200; i++) css += `.c${i} { color: rgb(${i}, ${255 - i}, 128); padding: ${i % 7}px; border-bottom: 1px solid #${(i * 4321 % 4096).toString(16).padStart(3, '0')}; }\n`;
+document.getElementById('css').textContent = css;
+const rows = [];
+for (let i = 0; i < 3000; i++) rows.push({ id: i, name: 'item ' + ((i * 7919) % 3000), v: Math.sin(i) * 1000 });
+rows.sort((a, b) => a.v - b.v);
+const tb = document.getElementById('t');
+const frag = document.createDocumentFragment();
+for (const r of rows) {
+  const tr = document.createElement('tr');
+  tr.className = 'c' + (r.id % 200);
+  tr.innerHTML = `<td>${r.id}</td><td>${r.name}</td><td>${r.v.toFixed(2)}</td>`;
+  frag.appendChild(tr);
+}
+tb.appendChild(frag);
+const json = JSON.stringify(rows);
+const back = JSON.parse(json);
+const m = json.match(/"name":"item \d+5"/g).length;
+let primes = 0;
+for (let n = 2; n < 30000; n++) { let p = true; for (let d = 2; d * d <= n; d++) if (n % d === 0) { p = false; break; } if (p) primes++; }
+const h = document.body.getBoundingClientRect().height;
+document.getElementById('r').textContent =
+  `rows ${tb.rows.length} json ${json.length} back ${back.length} match ${m} primes ${primes} layout ${h > 1000} ms ${Math.round(performance.now() - t0)}`;
+document.getElementById('done').style.cssText = 'height: 40px; background: rgb(222, 0, 111)';
+</script></body></html>

@@ -11,8 +11,15 @@ const { WALIOS } = await import('./walios-dir.mjs'), WAL = path.resolve(WALIOS);
 const SKIP = /^(atril|ristretto|xfce4-taskmanager|netsurf|mousepad)$/, idx = JSON.parse(fs.readFileSync(WAL + '/package-index.json', 'utf8'));
 const tars = idx.desktop.tars.filter((x) => !SKIP.test(x.name)).map((x) => x.file), demo = Object.keys(idx.files).filter((k) => k.endsWith('desktop-demo.tar.gz'));
 const F = [...tars, ...demo].map((f) => 'bin/' + f.split('/').pop() + '=.').concat(Object.values(idx.desktop.programs).map((f) => { const b = 'bin/' + f.split('/').pop(); let n = b.split('/').pop().replace(/\.wasm$/, ''); if (n === 'xorg-server') n = 'Xvfb'; return b + '=usr/bin/' + n; }));
-// PY=1: also python3, its library in /py and bench.py in /root (PYTHONHOME=/py PYTHONPATH=/py/Lib python3 bench.py), for asyncify-xfce.mjs's runs
-if (process.env.PY) F.push('bin/python_cxx.wasm=usr/bin/python3', 'bin/pylib.tar.gz=py');
+// PY=1: also python3, its library in /py and bench.py in /root, for asyncify-xfce.mjs's runs and the owner's demo: the program is
+// /usr/bin/python3.real; /usr/bin/python3 and /usr/bin/python are wrappers that set PYTHONHOME=/py PYTHONPATH=/py/Lib
+if (process.env.PY) F.push('bin/python_cxx.wasm=usr/bin/python3.real', 'bin/pylib.tar.gz=py');
+// WEBKIT=1: a web browser in XFCE's menu and panel: WebKitGTK's MiniBrowser from walios's farm package webkit2gtk-4.1 (bin/webkit2gtk-4.1.pkg.tar.gz,
+// notes/webkitgtk.md), started by /usr/bin/browser (browser/browser.sh) on a local page (browser/pages/)
+const WEBKIT = process.env.WEBKIT === "1";
+if (WEBKIT) F.push("bin/webkit2gtk-4.1.pkg.tar.gz=.");
+// ICUDATA=file.tar.gz: ICU's data file as an extra package (a webkit2gtk-4.1 package older than farm run 268 has none)
+if (WEBKIT && process.env.ICUDATA) F.push(process.env.ICUDATA + "=.");
 const miss = F.map((s) => s.slice(0, s.lastIndexOf('='))).filter((f) => !fs.existsSync(f)); if (miss.length) { console.log('missing (run sh t-x11-desktop.sh chromium once): ' + miss.join(' ')); process.exit(1); }
 // LAZY (default; LAZY=0 for the old way): the image holds only stubs (#!wali-manifest) for the programs; each is fetched and converted in the
 // browser the first time it runs (pkg-host.js, walios's way), and kept in Cache Storage after that. Everything else (data, icons, themes) is in the image.
@@ -59,6 +66,7 @@ if (LAZY) {
     parts.push(Buffer.alloc(1024)); return Buffer.concat(parts); };
   for (const [k, ents] of dataEnts) { const b = tarOf(ents), url = '/data/' + k.split('/').pop() + '.tar?v=' + vOf(b) + require('node:crypto').createHash('sha1').update(b).digest('hex').slice(0, 8); progs.set(url.split('?')[0], b); dataTars.push([url, '/' + k]); }
   if (dataTars.length) console.log('data on the packages device: ' + dataTars.map(([u, p]) => p + ' ' + dataEnts.get(p.slice(1)).length + ' files').join(', '));
+  if (process.env.PY) for (const n of ['python3', 'python']) lazyExtra.push({ path: 'usr/bin/' + n, data: '#!/bin/sh\nPYTHONHOME=/py PYTHONPATH=/py/Lib exec /usr/bin/python3.real "$@"\n', mode: 0o755 });
   if (PRECONV) console.log('programs converted in ' + ((Date.now() - t) / 1000).toFixed(1) + ' s');
   console.log('lazy: ' + Object.keys(manifest).length + ' programs fetched on first run, ' + Math.round([...progs.values()].reduce((n, d) => n + d.length, 0) / 1e6) + ' MB of them');
 } else process.env.FILES = F.join(',');
@@ -78,10 +86,20 @@ const FAST = process.env.FAST !== '0'; if (FAST) { if (!/xfconfd[^\n]*\nsleep 2\
   if (process.env.NOFB) script = script.replace(' -fbdir /tmp', '');
   script = script.replace(/(xfconfd[^\n]*\n)sleep 2\n/, '$1').replace('startxfce4-walios', 'startxfce4-penguin'); }
 const fastFiles = FAST ? [{ path: 'usr/bin/startxfce4-penguin', data: process.env.EXP ? fs.readFileSync('launch-session.sh', 'utf8').split('\n').filter((l) => !/^(xfsettingsd|xfwm4|thunar|xfce4-panel|xfdesktop|until_owned org.xfce.FileManager)/.test(l) || new RegExp(process.env.EXP).test(l)).join('\n').replace('until_owned org.xfce.FileManager', 'say "start"') : fs.readFileSync('launch-session.sh'), mode: 0o755 }] : [];
+// the menu entry, the launcher script, the pages, and the panel: walios's default with the browser's launcher in the top panel, next to the
+// applications menu (the bottom panel hides itself), and NetSurf's left out as launch-session.sh does (plugin 15)
+let browserFiles = [];
+if (WEBKIT) { const { untarAll } = await import("./rootfs.mjs"), pan = untarAll(F.find((f) => /xfce4-panel\.pkg/.test(f)).split("=")[0]).find((e) => e.path === "etc/xdg/xfce4/panel/default.xml");
+  const xml = pan.data.toString().replace('<value type="int" value="15"/>\n', "").replace(/(<property name="plugin-ids" type="array">\s*<value type="int" value="1"\/>\n)/, '$1        <value type="int" value="19"/>\n')
+    .replace('<property name="plugin-16"', '<property name="plugin-19" type="string" value="launcher">\n      <property name="items" type="array">\n        <value type="string" value="browser.desktop"/>\n      </property>\n    </property>\n    <property name="plugin-16"');
+  if (!/plugin-19/.test(xml) || !/value="19"/.test(xml)) throw new Error("xfce4-panel default.xml changed: WEBKIT cannot add its launcher");
+  browserFiles = [{ path: "usr/bin/browser", data: fs.readFileSync("browser/browser.sh"), mode: 0o755 }, { path: "usr/share/applications/browser.desktop", data: fs.readFileSync("browser/browser.desktop") },
+    ...["simple", "heavy"].map((n) => ({ path: "usr/share/walios/browser/" + n + ".html", data: fs.readFileSync("browser/pages/" + n + ".html") })),
+    { path: "root/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml", data: xml }]; }
 const { rootfs } = await import('./rootfs.mjs'); console.log('building the initramfs...');
 // with LAZY the packages device comes first (/.walios, its helper); the desktop starts once the page has given it the program list
 const pkgLines = LAZY ? (await import('./pkg-host.js')).initLines + 'mkdir -p /run; while [ ! -e /run/pkg-ready ]; do sleep 0.1; done\n' : '';
-const init = rootfs(pkgLines + 'cd /root\n' + script, [{ path: 'etc/hosts', data: '127.0.0.1\tlocalhost\n' }, ...lazyExtra, ...fastFiles]); console.log('initramfs ' + Math.round(init.length / 1e6) + ' MB');
+const init = rootfs(pkgLines + 'cd /root\n' + script, [{ path: 'etc/hosts', data: '127.0.0.1\tlocalhost\n' }, ...lazyExtra, ...fastFiles, ...browserFiles]); console.log('initramfs ' + Math.round(init.length / 1e6) + ' MB');
 // served by launch-serve.mjs: gzip, the image and programs immutable by version, the rest with an ETag
 const { sent, sendBytes, sendFile, typeOf, version, gz } = await import('./launch-serve.mjs'), INITV = version(init);
 if (process.env.GZ !== '0') { const t = Date.now(); gz(init, INITV); for (const [u, d] of progs) gz(d); console.log('gzip: image ' + Math.round(gz(init, INITV).length / 1e6) + ' MB, ready in ' + ((Date.now() - t) / 1000).toFixed(1) + ' s'); }
@@ -125,6 +143,7 @@ say('starting Linux...');
 const m = await bootMachine({ pool, cpus: ${+(process.env.CPUS || 4)}, args: [...net.args, 'rdinit=/init', 'quiet', 'penguin.screen=' + SW + 'x' + SH], initcpio: init, plugins: [consoleDevice(cin, con), entropyDevice(), net.device, ...(pkg ? [pkg.device] : [])] });
 if (pkg) pkg.run({ manifest: MANIFEST }).then(() => dataP).then(() => pkg.writeFiles({ '/run/pkg-ready': '1' })).then(() => say('Linux up; programs load the first time they run (' + sec() + ')'), (e) => say('packages: ' + e.message));
 window.__m = m; m.closed.then(() => say('Linux stopped (' + sec() + ')'), (e) => say('Linux stopped: ' + e.message));
+let xReady; const xUp = new Promise((r) => { xReady = r; });   // the desktop's own programs come first
 // wait for X (a connection that opens), then attach as walios's page does: tcp-open for the X connection, fbuf-open for the screen
 window.__xstage = 'probing'; let probes = 0;
 for (;;) { probes++; try { (await net.connect(6000)).close(); break; } catch { await new Promise((r) => setTimeout(r, 300)); } }
@@ -133,9 +152,9 @@ const canvas = document.getElementById('c'); canvas.width = SW; canvas.height = 
 // attach(): tcp-open for the X connection, fbuf-open for the screen. walios-x11.js reads the screen's place once; when Xvfb's block moves in the
 // shared memory (it grows and there is no room next to it: seen at 1.9 s, 1 launch in ~20), the page attaches again, so the picture follows.
 const attach = () => { const ch = new MessageChannel(), fb = new MessageChannel(); net.tcpOpen(6000, ch.port2); fbufOpen(fb.port2, pool);
-  const x = WaliosX11.attach(ch.port1, canvas, { fbufPort: fb.port1, log: (t) => console.log('[x11] ' + t) }); x.onclose = (e) => { if (x === s) say('X connection closed: ' + (e?.message || '')); }; return x; };
+  const x = WaliosX11.attach(ch.port1, canvas, { pingTimeout: 600000, fbufPort: fb.port1, log: (t) => console.log('[x11] ' + t) }); x.onclose = (e) => { if (x === s) say('X connection closed: ' + (e?.message || '')); }; return x; };
 let s = attach();
-window.__xstage += ', attaching'; const info = await s.ready; window.__xstage += ', ready'; say('connected to ' + info.vendor + ' ' + info.width + 'x' + info.height + (s.stats.fbuf ? ', screen read in place' : '') + ' (' + sec() + '); the desktop draws in about 10 s more. Click the screen to type into it.');
+window.__xstage += ', attaching'; const info = await s.ready; window.__xstage += ', ready'; xReady(); say('connected to ' + info.vendor + ' ' + info.width + 'x' + info.height + (s.stats.fbuf ? ', screen read in place' : '') + ' (' + sec() + '); the desktop draws in about 10 s more. Click the screen to type into it.');
 canvas.focus(); setTimeout(() => { st.style.display = 'none'; }, 30000);
 window.__x11 = s; window.__net = net; window.__pool = pool;
 window.__reattach = () => { const old = s; s = attach(); window.__x11 = s; try { old.close(); } catch {} };   // also from the console, to test it

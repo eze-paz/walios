@@ -1,0 +1,10 @@
+{
+  "blink": {
+    "file": "blink.wasm.gz",
+    "sha256": "5e7280340c143c0dfd723dcdf9b883279e13b86fb75d99bae637b85847484454",
+    "size": 220976,
+    "dropbox": "https://dl.dropboxusercontent.com/scl/fi/wcz2hywp3clmmq3i9z6f2/blink.wasm.gz?rlkey=607r26c326e7psl9e18p2yesn&v=5e728034",
+    "release": "penguin-blink-39",
+    "built": "2026-12-20"
+  }
+}

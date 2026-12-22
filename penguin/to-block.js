@@ -23,7 +23,7 @@ const RM = [0x7f, 0x7e, 0x7f, 0x7f, 0x7e, 0x7e, 0x7e], RMW = [4, 8, 1, 2, 1, 2, 
 // A program converted in one browser and run in another is still safe, only slower. In Node: BROWSER (the browser the test runs).
 const TRAP = (() => { try { const b = typeof process !== 'undefined' && process.env?.BROWSER; if (b) return b === 'webkit' ? 'pick' : 'if';
   const ua = globalThis.navigator?.userAgent || ''; return /AppleWebKit/.test(ua) && !/Chrom|Android|Node/.test(ua) ? 'pick' : 'if'; } catch { return 'if'; } })();
-export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = true, facts = true, loopFacts = true, fold = true, check = true, trap = TRAP, own = true, names = false, params = 0 } = {}) {
+export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = true, facts = true, loopFacts = true, fold = true, check = true, trap = TRAP, own = true, names = false, params = 0, attn = -1 } = {}) {
   const U = (n) => { n >>>= 0; const r = []; do { let b = n & 127; n >>>= 7; if (n) b |= 128; r.push(b); } while (n); return r; };
   const S = (n) => { n |= 0; const r = []; for (;;) { const b = n & 127; n >>= 7; if ((n === 0 && !(b & 64)) || (n === -1 && b & 64)) { r.push(b); return r; } r.push(b | 128); } }, LOOK = [0x41, ...S(TICK), 0x6b, 0x28, 2, 0];   // an ordinary load is enough: the loop it is in also has the tick call, so no compiler moves it out; an atomic one cost 2 to 12 ms of 250 to 340
   const str = (s) => [...U(s.length), ...enc.encode(s)];
@@ -50,10 +50,12 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = 
   // a program is never smaller than it starts: lower addresses need no check. A .so does not know its program.
   const MINB = side ? SPARE : Math.min(min * SPARE, HI), gg = [0x23, ...U(G)], gl = [0x23, ...U(L)], gm = [0x23, ...U(G + 3), 0x71];   // gm: address & M (trap 'mask'; 'mask1' only measures: there M is always -1)
   // a program calls its own SYS_brk import with -1; a side module reaches that function through the table
-  const tick = side ? [0x23, ...U(TK), 0x11, ...U(types.length + 1), 0] : [0x10, ...U(XL + 1)];
+  // attn >= 0 (blink.wasm's translated code, which has no table): the loop check sets the byte at the first parameter + attn (Blink's
+  // m->attention), so the code goes back to Blink's own converted loop, whose check makes the system call
+  const tick = attn >= 0 ? [0x20, 0, 0x23, ...U(G), 0x6a, 0x41, 1, 0x3a, 0, ...U(attn)] : side ? [0x23, ...U(TK), 0x11, ...U(types.length + 1), 0] : [0x10, ...U(XL + 1)];
   // ...so a .so without a table of its own (no function pointers: perl's Encode::HanExtra) imports the program's
   const nit = ntab; if (sec(4)) { p = sec(4).s; ntab += u(); }
-  const addTab = side && !ntab ? 1 : 0;
+  const addTab = side && !ntab && attn < 0 ? 1 : 0;   // Blink's translated modules (attn) need no table
   // as walios does at load: a program's own table is exported, also when it was linked without --export-table, since a signal handler is a table index
   let expTab = !side && !nit && ntab ? 1 : 0;
   if (expTab) { const [n, b] = body(7); let q = 0; const v = () => { let r = 0, k = 0, c; do { c = b[q++]; r |= (c & 127) << k; k += 7; } while (c & 128); return r >>> 0; };

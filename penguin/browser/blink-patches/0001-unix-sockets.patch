@@ -1,0 +1,58 @@
+diff --git a/blink/linux.h b/blink/linux.h
+index 69554f7..bc79058 100644
+--- a/blink/linux.h
++++ b/blink/linux.h
+@@ -685,6 +685,7 @@
+ #define SO_KEEPALIVE_LINUX         9
+ #define SO_LINGER_LINUX            13
+ #define SO_REUSEPORT_LINUX         15
++#define SO_PASSCRED_LINUX          16
+ #define SO_RCVTIMEO_LINUX          20
+ #define SO_SNDTIMEO_LINUX          21
+ #define SO_RCVLOWAT_LINUX          18
+@@ -721,6 +722,7 @@
+ #define SOCK_STREAM_LINUX 1
+ #define SOCK_DGRAM_LINUX  2
+ #define SOCK_RAW_LINUX    3
++#define SOCK_SEQPACKET_LINUX 5
+ 
+ #define IOV_MAX_LINUX 1024
+ 
+diff --git a/blink/syscall.c b/blink/syscall.c
+index 53a0e78..cc04971 100644
+--- a/blink/syscall.c
++++ b/blink/syscall.c
+@@ -2256,6 +2256,9 @@ static int SysConnect(struct Machine *m, int fd, i64 aa, u32 as) {
+ static int UnXlatSocketType(int x) {
+   if (x == SOCK_STREAM) return SOCK_STREAM_LINUX;
+   if (x == SOCK_DGRAM) return SOCK_DGRAM_LINUX;
++#ifdef SOCK_SEQPACKET
++  if (x == SOCK_SEQPACKET) return SOCK_SEQPACKET_LINUX;
++#endif
+   LOGF("%s %d not supported yet", "socket type", x);
+   return einval();
+ }
+diff --git a/blink/xlat.c b/blink/xlat.c
+index 5c79e5d..63f9526 100644
+--- a/blink/xlat.c
++++ b/blink/xlat.c
+@@ -559,6 +559,9 @@ int XlatSocketType(int x) {
+     XLAT(SOCK_STREAM_LINUX, SOCK_STREAM);
+     XLAT(SOCK_DGRAM_LINUX, SOCK_DGRAM);
+     XLAT(SOCK_RAW_LINUX, SOCK_RAW);
++#ifdef SOCK_SEQPACKET
++    XLAT(SOCK_SEQPACKET_LINUX, SOCK_SEQPACKET);
++#endif
+     default:
+       LOGF("%s %d not supported yet", "socket type", x);
+       return einval();
+@@ -619,6 +622,9 @@ int XlatSocketOptname(int level, int optname) {
+ #ifdef SO_REUSEPORT
+         XLAT(SO_REUSEPORT_LINUX, SO_REUSEPORT);
+ #endif
++#ifdef SO_PASSCRED
++        XLAT(SO_PASSCRED_LINUX, SO_PASSCRED);
++#endif
+ #endif
+         default:
+           break;

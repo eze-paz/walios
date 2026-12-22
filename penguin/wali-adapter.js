@@ -127,14 +127,17 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     if (!p && !must) return 0; if (p % PG) return must ? EINVAL : 0; const e = p + n, miss = e - size(); if (miss > 0 && (must || miss <= 1 << 25)) { const g = Math.ceil(miss / PAGE), r = growBy(g); if (r < 0) return ENOMEM; release(r, g * PAGE); }
     const c = lock(), ok = p >= PG && e <= size() && claim(c, p, e, true); unlock(); if (ok) u8.fill(0, p, e); return ok ? p : must ? -17 : 0; }
   function mmap(addr, len, prot, flags, fd, off) {
-    addr >>>= 0; len >>>= 0; off = Number(off); if (!len || off % PG || len > 0x7ff00000) return len > 0x7ff00000 ? ENOMEM : EINVAL; const anon = flags & 0x20, shared = flags & 1; let p;
-    if (!anon) { const fl = K(NR.fcntl, fd, 3, 0, 0, 0, 0); if (fl < 0) return EBADF; if ((fl & 3) === 1 || (shared && prot & 2 && (fl & 3) !== 2)) return EACCES; }
+    addr >>>= 0; len >>>= 0; off = Number(off); if (!len || off % PG || len > 0x7ff00000) return len > 0x7ff00000 ? ENOMEM : EINVAL; const anon = flags & 0x20, shared = flags & 1; let p, copy = 0;
+    if (!anon) { const fl = K(NR.fcntl, fd, 3, 0, 0, 0, 0); if (fl < 0) return EBADF; if ((fl & 3) === 1 || (shared && prot & 2 && (fl & 3) !== 2)) return EACCES;
+      // a shared map of a file opened read-only, without PROT_WRITE, is never written through: a plain copy, not one of the MMAX kept up to date
+      // (Blink maps a guest's shared file 4 KB at a time: Chromium's .pak files filled the table). Later writes by others to the file are not seen.
+      if (shared && !(prot & 2) && (fl & 3) === 0) copy = 1; }
     if (flags & 0x10) { p = addr; if (p % PG) return EINVAL; const e = p + up(len), miss = e - size(); if (miss > 0 && growBy(Math.ceil(miss / PAGE)) < 0) return ENOMEM; if (nshared()) dropShared(p, up(len)); const c = lock(); claim(c, p, e); unlock(); u8.fill(0, p, e); }
     else if (!(p = place(addr, up(len), flags & 0x100000))) { p = alloc(len); if (p < 0) return p; } else if (p < 0) return p;
     if (!anon) { let at = off, got = 0;
       while (got < len) { const r = K(NR.pread64, fd, p + got, len - got, at >>> 0, Math.floor(at / 4294967296), 0);
         if (r < 0) { release(p, len); return r === -29 ? -19 : r; } if (!r) break; got += r; at += r; } }
-    if (shared) { const r = track(p, len, anon ? -1 : fd, off, prot & 2 ? 1 : 0); if (r < 0) { release(p, len); return r; } }
+    if (shared && !copy) { const r = track(p, len, anon ? -1 : fd, off, prot & 2 ? 1 : 0); if (r < 0) { release(p, len); return r; } }
     if (shared && !anon && blk?.pool) display(fd, p, len);
     return p;
   }
@@ -156,7 +159,9 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   // enough for two processes that meet only through atomic instructions (a spinlock or a mutex in shared memory).
   // Map: [0] start, [1] length, [2] file, [3..4] offset, [5] 1 = writable, [6] twin, [7] System V id + 1, [8..9] the file's change time last seen,
   // [10] 1 = Xvfb's screen, synced less often (see display())
-  const MMAX = 56, ment = (m) => (ctl >> 2) + 16 + 16 * m, nshared = () => { if (!ctl) return 0; view(); return u32[(ctl >> 2) + 3]; };
+  // shared-map table: entries 0-55 in the control area's first 4 KB (thread-spawn slots follow at word 960; the free ranges fill words 1024-4023),
+  // 56-247 in a page of their own, taken when the 57th map comes (its address in word 4090; until then they read as the empty entry at word 4064)
+  const MMAX = 248, ment = (m) => { if (m < 56) return (ctl >> 2) + 16 + 16 * m; const x = u32[(ctl >> 2) + 4090]; return x ? (x >> 2) + 16 * (m - 56) : (ctl >> 2) + 4064; }, nshared = () => { if (!ctl) return 0; view(); return u32[(ctl >> 2) + 3]; };
   const mapAt = (p) => { view(); for (let m = 0; m < MMAX; m++) { const e = ment(m); if (u32[e + 1] && p >= u32[e] && p < u32[e] + u32[e + 1]) return m; } return -1; };
   const STRONG = new Set(['fcntl', 'flock', 'kill', 'tgkill', 'wait4', 'waitid', 'semop', 'semtimedop', 'msgsnd', 'msgrcv', 'execve', 'execveat', 'fsync', 'fdatasync'].map((n) => 'SYS_' + n));
   const WEAK = new Set(['read', 'write', 'readv', 'writev', 'pread64', 'pwrite64', 'preadv', 'pwritev', 'sendmsg', 'recvmsg', 'sendto', 'recvfrom', 'poll', 'ppoll', 'select', 'pselect6', 'epoll_wait', 'epoll_pwait', 'nanosleep', 'clock_nanosleep',
@@ -191,7 +196,8 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   const high = (fd) => { const r = K1(NR.fcntl, fd, 1030 /* F_DUPFD_CLOEXEC */, 800, 0, 0, 0); return r < 0 ? K1(NR.fcntl, fd, 1030, 100, 0, 0, 0) : r; };
   function track(p, len, fd, off, writable, shmid) { // fd < 0: anonymous, needs no file until this process forks
     let h = -1, t = 0; if (fd >= 0) { h = high(fd); if (h < 0) return h; if (writable) { t = alloc(len); if (t < 0) { K1(NR.close, h, 0, 0, 0, 0, 0); return t; } } } view(); if (t) u8.copyWithin(t, p, p + len);
-    const c = lock(); for (let m = 0; m < MMAX; m++) { const e = ment(m); if (u32[e + 1]) continue; u32.set([p, up(len), h, off >>> 0, Math.floor(off / 4294967296), writable, t, shmid ? shmid + 1 : 0, 0, 0, 0], e); Atomics.add(u32, c + 3, 1); if (writable) u32[c + 5] += len; unlock(); return 0; }
+    if (nshared() >= 48 && !u32[(ctl >> 2) + 4090]) { const x = alloc(PAGE); view(); if (x > 0 && Atomics.compareExchange(u32, (ctl >> 2) + 4090, 0, x) !== 0) release(x, PAGE); view(); }
+    const c = lock(); for (let m = 0; m < MMAX; m++) { if (m >= 56 && !u32[c + 4090]) break; const e = ment(m); if (u32[e + 1]) continue; u32.set([p, up(len), h, off >>> 0, Math.floor(off / 4294967296), writable, t, shmid ? shmid + 1 : 0, 0, 0, 0], e); Atomics.add(u32, c + 3, 1); if (writable) u32[c + 5] += len; unlock(); return 0; }
     unlock(); if (h >= 0) K1(NR.close, h, 0, 0, 0, 0, 0); if (t) release(t, len); return ENOMEM;
   }
   function dropShared(p, len) { if (!nshared()) return; sync(true); for (let m = 0; m < MMAX; m++) { view(); const e = ment(m), a = u32[e], n = u32[e + 1], end = a + n; if (!n || a >= p + len || end <= p) continue; const fd = i32[e + 2], t = u32[e + 6], w = u32[e + 5] & 1;
@@ -497,6 +503,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
         if (isStub(ih)) { np = RUN + base(ireal); args = [interp.split('/').pop(), ...(arg ? [arg] : []), path, ...list(argvP).slice(1).map(cstr)]; } }
       else if (h && h.length >= 20 && h[0] === 0x7f && h[1] === 0x45 && h[2] === 0x4c && h[3] === 0x46) {
         if (h[4] !== 2 || h[5] !== 1 || (h[18] | (h[19] << 8)) !== 62) { release(t, 8192); return null; }   // not x86-64: Linux says ENOEXEC
+        if (!head(RUN + 'blink')[0]) { release(t, 8192); return null; }   // no walios blink package: the kernel decides (binfmt_misc, else ENOEXEC)
         const gp = real.startsWith(X86 + '/') ? real.slice(X86.length) : path, av = list(argvP).map(cstr); let a0 = av.length ? av[0] : gp; if (a0.startsWith(X86 + '/')) a0 = a0.slice(X86.length);
         np = RUN + 'blink'; args = ['blink', '-0', gp, a0, ...av.slice(1)];
         env = list(envP).map(cstr).filter((kv) => !(kv.startsWith('PYTHONHOME=') && kv === 'PYTHONHOME=/py') && !(kv.startsWith('PYTHONPATH=') && kv.slice(11).split(':').some((d) => d === '/py/Lib' || d.startsWith('/site-packages'))));
@@ -572,6 +579,29 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
       return dl.push(side) - 1;
     } catch (e) { if (!/^halt/.test(e?.message || '')) console.error('[adapter] dlopen ' + path + ': ' + (e.message || e)); else throw e; return -1; }
   }
+  // ---- blink.wasm's translator (x86-64 code to wasm modules at run time), as walios's kernel does it (wali-proc-worker.js walijitImports):
+  // reserve(n) grows this instance's table, compile(p, len, n, base) puts the module Blink built at p into slots base..base+n-1. In a block
+  // the module is converted first, like a .so (an empty global section and the dylink.0 mark make it one for toBlock), and its loop check
+  // sets Blink's m->attention instead of calling through a table (Blink's modules have none), so Blink's own converted loop makes the call.
+  const JUMP = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 0x0a, 2, 0x60, 1, 0x7f, 0, 0x60, 2, 0x7f, 0x7f, 0, 2, 9, 1, 1, 0x65, 1, 0x74, 1, 0x70, 0, 0,
+    3, 2, 1, 1, 7, 5, 1, 1, 0x6a, 0, 0, 10, 11, 1, 9, 0, 0x20, 0, 0x20, 1, 0x13, 0, 0, 0x0b]);   // e.j(m, slot): return_call_indirect through the table
+  let jitImp = null;
+  const asSide = (b) => { const out = [b.subarray(0, 8), Uint8Array.from([0, 15, 8, ...new TextEncoder().encode('dylink.0'), 1, 4, 0, 0, 0, 0])]; let p = 8, glob = false;
+    while (p < b.length) { const a = p, id = b[p++]; let n = 0, s = 0, x; do { x = b[p++]; n += (x & 127) * 2 ** s; s += 7; } while (x & 128); p += n;
+      if (id === 6) glob = true; if (!glob && id > 6 && id !== 0) { out.push(Uint8Array.from([6, 1, 0])); glob = true; } out.push(b.subarray(a, p)); }
+    const r = new Uint8Array(out.reduce((t, x) => t + x.length, 0)); let q = 0; for (const x of out) { r.set(x, q); q += x.length; } return r; };
+  const jit = () => jitImp || (jitImp = (() => { let jj = null, jjT = null, errs = 0, attn = -1, made = 0, ms = 0;
+    const fail = (w, e) => { if (++errs <= 3) console.error('[adapter] walijit ' + w + ': ' + (e && e.message || e)); return -1; };
+    const jump = (t) => { if (jjT !== t) { jj = new WebAssembly.Instance(new WebAssembly.Module(JUMP), { e: { t } }).exports.j; jjT = t; } return jj; };
+    return {
+      reserve: (n) => { try { return inst.exports.__indirect_function_table.grow(n >>> 0); } catch (e) { return fail('reserve', e); } },
+      compile: (p, len, n, base) => { const t0 = performance.now(); try { const X = inst.exports, t = X.__indirect_function_table; view(); let b = u8.slice(p >>> 0, (p >>> 0) + (len >>> 0));
+        if (blk) { if (attn < 0) attn = X.walijit_attn ? X.walijit_attn() : -2; if (attn < 0) return -1; b = toBlock(asSide(b), { attn }); }
+        const x = new WebAssembly.Instance(new WebAssembly.Module(b), { env: { memory }, e: { m: memory, o: X.walijit_op, l: X.walijit_load, s: X.walijit_store, c: X.walijit_stash, f: X.walijit_touch, j: jump(t) } });
+        if (blk) blk.adopt(x); for (let i = 0; i < n; i++) t.set(base + i, x.exports[i]); made++; ms += performance.now() - t0;
+        if (!(made & (made - 1)) && made >= 64) console.log('[adapter] walijit: ' + made + ' modules translated, ' + Math.round(ms) + ' ms making them');   // the tier is on and warming up
+        return 0; } catch (e) { return fail('compile', e); } },
+      stat: () => {} }; })());
   const dlCache = new Map();
   function dlsym(h, p) { const n = cstr(p), key = h + ':' + n; if (dlCache.has(key)) return dlCache.get(key);
     const at = h === -1 || h === LIBC_SELF ? [inst, ...dl].findIndex((x) => typeof x.exports[n] === 'function') - 1 : h, f = (at < 0 ? (h < 0 || h === LIBC_SELF ? inst : null) : dl[at])?.exports[n];
@@ -615,6 +645,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
         f = NONE.has(n) ? () => ENOSYS : sys[n] || (nr !== undefined ? (a, b, c, d, e, g) => K(nr, Number(a) | 0, Number(b) | 0, Number(c) | 0, Number(d) | 0, Number(e) | 0, Number(g) | 0)
           : (stats.unknown.add('wali.SYS_' + n), () => { const k = 'SYS_' + n; if (!stats.missing.has(k)) console.error('[adapter] not translated: ' + k); stats.missing.set(k, 1); return ENOSYS; })); 
         const ps = PATHS[n]; if (ps) { const g = f; f = (...a) => { for (const k of ps) if ((Number(a[k]) | 0) === 0) return EFAULT; return g(...a); }; } }
+      else if (i.module === 'walijit') f = jit()[i.name] || (() => -1);
       else stats.unknown.add(i.module + '.' + i.name), f = () => { const k = i.module + '.' + i.name; if (!stats.missing.has(k)) console.error('[adapter] no import: ' + k); stats.missing.set(k, 1); return -1; };
       if (threads && CANCEL.has(i.name)) { const g = f, wait = i.name === 'SYS_futex', stop = (op) => { if (wait && (Number(op) & 127) % 9) return false; if (!wait) cancelled = 2; return true; };
         f = (a, b, c, d, e, h) => { if (cancelled === 1 && stop(b)) return EINTR; const r = g(a, b, c, d, e, h); return cancelled === 1 && stop(b) ? EINTR : r; }; }
