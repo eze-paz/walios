@@ -351,3 +351,24 @@ needs Nix on a runner), next.
 
 **Recycler:** verified and shipped in round 11 (STATE-ROUNDTRIP-OK). Not yet
 wired into a production page — the sandpie client's penguin page is next.
+
+## Round 13: python installs lazily on demand (2026-12-21)
+
+The app page no longer pays for python at boot or at server start. The
+manifest's usr/bin/python3 entry carries a precomputed size and a memoized
+getter: the wasm is read and served on the first fetch only (the kernel asks
+for it when the guest first execs python3), and the startup convert() — the
+Webkit-only fewer-locals pass — is gone from app.mjs entirely; it was the
+silent-death cause when the server started non-minimal (process died with no
+output). The APPSH interactive script now exports PYTHONHOME/PYTHONPATH when
+not MINIMAL, so python3 works from the shell prompt.
+
+Verified live on the app page (t-py.mjs): server up in 12 s, `which python3`
+-> /usr/bin/python3 at boot (the entry is metadata; nothing fetched yet),
+first `python3 -c "print(6*7)"` -> 42 in 1 s including the lazy fetch of the
+9.7 MB interpreter, second call 0 s. Recycle roundtrip regression green after
+the edits (t-app.mjs: BOOT-OK, ECHO-OK, RECYCLED, APP-ROUNDTRIP-OK). Also
+t-llm.mjs: the driver that let the Mac mini's qwen4-35b drive the machine —
+it looked at the terminal, typed `echo 'Hello, Penguin!'`, `ls`,
+`cat bench.py`, `python3 benchmark.py` (the python3-not-found turn this
+round fixes) — four turns, no help.
