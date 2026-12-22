@@ -30,7 +30,10 @@ export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT
 t0=$(s)
 /usr/bin/MiniBrowser ${MBFLAGS:-} $U > /tmp/mb.log 2>&1 &
 pid=$!
-end=$(( $(date +%s) + ${WAIT:-60} )); while [ $(date +%s) -lt $end ] && kill -0 $pid 2>/dev/null; do sleep 1; done
+# the page's script sets the title: the time it shows up is the time to a page that ran its script
+end=$(( $(date +%s) + ${WAIT:-60} )); seen=; while [ $(date +%s) -lt $end ] && kill -0 $pid 2>/dev/null; do
+  [ -z "$seen" ] && xwininfo -root -tree 2>/dev/null | grep -q "js ran" && { seen=1; echo "@t $(s) page shown, script ran (MiniBrowser started at $t0)"; [ -n "${SOON:-}" ] && { sleep $SOON; break; }; }
+  sleep 0.5; done
 echo "@t $(s) dump (started at $t0); MiniBrowser $(kill -0 $pid 2>/dev/null && echo running || echo 'has exited')"
 echo "== ps"; ps 2>/dev/null | grep -i "webkit\|minibrowser" | grep -v grep | cut -c1-160
 echo "== title"; xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | cut -c1-100; xwininfo -root -tree 2>/dev/null | grep -i "js ran\|minibrowser\|webkit" | head -5 | cut -c1-160

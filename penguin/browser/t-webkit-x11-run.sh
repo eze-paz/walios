@@ -12,8 +12,10 @@ node fetch-bin.mjs $L >/dev/null || exit 1
 # '=.' is the root: Git Bash on Windows turns a '=/' into '=C:/Program Files/Git/'
 F=; for f in $L; do b=bin/${f##*/}; case $b in *.tar.gz) F="$F,$b=.";; *) n=${b##*/}; n=${n%.wasm}; [ $n = xorg-server ] && n=Xvfb; F="$F,$b=usr/bin/$n";; esac; done
 F="$F,bin/webkit2gtk-4.1.pkg.tar.gz=."
+# ICUDATA=file.tar.gz: ICU's data file as an extra package (a webkit2gtk-4.1 package older than farm run 268 has none)
+[ -n "${ICUDATA:-}" ] && F="$F,$ICUDATA=."
 S="${PRE:-}
-export WAIT=${WAIT:-60} PAGE=${PAGE:-simple} MBFLAGS='${MBFLAGS:-}'
+export SOON=${SOON:-} WAIT=${WAIT:-60} PAGE=${PAGE:-simple} MBFLAGS='${MBFLAGS:-}'
 $(cat browser/t-webkit-x11.sh)"
 FILES=${F#,} OUT=9000000 node run-node.mjs "$S" ${CPUS:-4} 110 >"$LOG" 2>&1
 grep -a "^@t\|FAIL\|MiniBrowser\|WebKit\|ERROR\|trap\|js ran\|xvfb\|screen.xwd" "$LOG" | grep -v "^@@" | cut -c1-260 | head -50
