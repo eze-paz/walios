@@ -1,0 +1,22 @@
+{
+  "vmlinux-hib.wasm": {
+    "sha256": "ca3ae6dbc2c4848dbbe2c77e8691fcb41ba5c2b716ada42440e5be0031ae1567",
+    "size": 5360117,
+    "dropbox": "https://dl.dropboxusercontent.com/scl/fi/qmtx9ybbnug5iaw8sr0mf/vmlinux-hib.wasm.gz?rlkey=atq2tayml15ijotdw5673li9i&v=ca3ae6db"
+  },
+  "vmlinux.wasm": {
+    "sha256": "239ef14a839f293fa0383391718a5ef62c83de8a4eb81923ed31a26e1647d556",
+    "size": 5397188,
+    "dropbox": "https://dl.dropboxusercontent.com/scl/fi/tm3nq7ol0cs97kmo9wpk6/vmlinux.wasm.gz?rlkey=m52wmkjnxpe89oj235glh2y46&v=239ef14a"
+  },
+  "init-webkit.cpio": {
+    "sha256": "f2f75b0f9113c5c273ad4138de61369e2e130cf6d38fa33c5584e1b11bb9e680",
+    "size": 2030732,
+    "dropbox": "https://dl.dropboxusercontent.com/scl/fi/1osabzwecogm056r4prpd/init-webkit.cpio.gz?rlkey=8pkw2gf6iwu05qmuys6iggn15&v=f2f75b0f"
+  },
+  "init.cpio": {
+    "sha256": "d5c561a08967ad0a2aa4cc69033b5e4730499a3ccb6f2a780971f7c5cebd1747",
+    "size": 2049368,
+    "dropbox": "https://dl.dropboxusercontent.com/scl/fi/56zw1oojtgkoiui5p1rnt/init.cpio.gz?rlkey=hnxv30aybnaq9m92w9cr4a6ps&v=d5c561a0"
+  }
+}
