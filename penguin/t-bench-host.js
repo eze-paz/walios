@@ -4,7 +4,7 @@
 // ?engine=penguin first calls PenguinTab.patch(), so that same `new Worker` gets Penguin (the real Linux kernel); ?engine=walios
 // leaves walios's own JS kernel. ?part=cmds|net|git picks the work; it posts {t:'r', ...} per timed run and {t:'done'}.
 const Q = new URLSearchParams(self.location.search), ENGINE = Q.get('engine'), PART = Q.get('part'), WARM = +(Q.get('warm') || 4), CMD_TMO = +(Q.get('cmdtmo') || 60) * 1000;
-self.WALIOS_CONFIG = { packageIndex: '/local-index.json', mirrors: ['local'] };
+self.WALIOS_CONFIG = { packageIndex: '/local-index.json', mirrors: ['local', 'dropbox'] };
 importScripts('/walios/kernel/walios-backend.js'); const WB = self.WALIOS_BACKEND;
 if (ENGINE === 'penguin') { importScripts('/walios/penguin/kernel/tab.js'); PenguinTab.patch(); }
 const BASE = '/walios/kernel/', CFG = { t: 'host-cfg', appDir: 'app', sharedDir: 'app-shared', cacheDir: '.app-cache', privateDirs: [] };
