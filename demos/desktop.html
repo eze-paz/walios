@@ -232,7 +232,7 @@
       if (TRACE) self.__trace = [];
       const msg = await WB.runMessage({ kind: 'terminal', base: '../kernel/', busybox: WB.BUSYBOX, pkgs: pkgIdx, autostart: false,
         manifest,
-        tars: list.tars.map((p) => ['pkg:' + p.file, '/']).concat([[WB.art('desktop-demo.tar.gz'), '/']]),
+        tars: list.tars.map((p) => ['pkg:' + p.file, '/']).concat([[WB.art('desktop-demo.tar.gz'), '/'], ['../demos/wbrowser.tar.gz', '/']]),   // last tar wins: wbrowser overrides the netsurf menu entry (worker-relative: /walios/demos/ on the site, /demos/ on a checkout)
         env: { WALIOS_DESKTOP: '1', PS1: 'walios:$PWD# ' },   // the terminal's shell inherits it (runMessage leaves it empty without a pty)
         argv: ['busybox', 'sh', '-c', SCRIPT] });
       if (TRACE) msg.strace = true;
