@@ -1,0 +1,59 @@
+# Penguin's deployable build (penguin/release.mjs, penguin/release/README.md): made from a clean checkout, tested in Chromium, Firefox and
+# WebKit, and committed to penguin/release/ when every test passes and its binaries are on Dropbox. When a binary is new, it goes to a
+# GitHub release (penguin-release-<run number>) instead, from where penguin/release-publish.sh puts it on Dropbox; pushing the
+# release/files.json that gives starts this again. Pushes made with the job's token start no other workflow.
+name: penguin-release
+on:
+  push:
+    branches: [penguin]
+    paths: ['penguin/*.js', 'penguin/*.mjs', '!penguin/t-*', 'penguin/t-shrun.mjs', 'penguin/kernel/**', 'penguin/hib/**', 'penguin/tools/**', 'penguin/suites/setup.mjs',
+            'penguin/kernel-build/kernel.json', 'penguin/release/files.json', '.github/workflows/penguin-release.yml']
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: 'penguin-release-${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults: { run: { shell: bash, working-directory: penguin } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Tools
+        run: |
+          npm ci --prefix tools --silent
+          curl -fsSL --retry 5 https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz | tar xz -C "$RUNNER_TEMP"
+          mkdir "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm i --no-save playwright@1.63.0 >/dev/null
+          npx playwright install --with-deps chromium firefox webkit >/dev/null
+          echo "PW=$RUNNER_TEMP/pw/node_modules/playwright/index.js" >> "$GITHUB_ENV"
+      - name: Build
+        run: BINARYEN="$RUNNER_TEMP/binaryen-version_132/bin" node release.mjs
+      - id: state
+        run: |
+          echo "new=$(node -p 'Object.values(require("./release/files.json")).some((f) => !f.dropbox)')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with: { name: penguin-release, path: "penguin/release\npenguin/bin/release", retention-days: 14 }
+      # Only release/ is served, and its binaries come from Dropbox (from this build while they are not there yet).
+      - name: Test
+        env: { TMO: '170', ERR: '1', RELEASE: "${{ steps.state.outputs.new == 'true' && 'local' || '1' }}" }
+        run: |
+          bad=0
+          for b in chromium firefox webkit; do echo "== $b"
+            BROWSER=$b node -r ./pw-159.cjs t-shrun.mjs 'uname -a; echo hi | tr a-z A-Z' 'python3 -c "print(sum(range(10)))"' 'git --version' 'node -e "console.log(6*7)"' 2>&1 | tee "$RUNNER_TEMP/$b.log"
+            grep -q '^oks 4, fails 0' "$RUNNER_TEMP/$b.log" && ! grep '^FAIL' "$RUNNER_TEMP/$b.log" | grep -v favicon || bad=1
+          done; exit $bad
+      - name: New binaries to a GitHub release
+        if: steps.state.outputs.new == 'true'
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          tag=penguin-release-${{ github.run_number }}
+          gh release create "$tag" bin/release/* --prerelease --target "$GITHUB_SHA" --title "$tag" --notes "Penguin's binaries, run ${{ github.run_id }}: to be published to Dropbox with penguin/release-publish.sh $tag."
+          echo "New binaries: run \`bash release-publish.sh $tag\` in penguin/, commit release/files.json and push." | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Commit release/
+        if: steps.state.outputs.new != 'true'
+        run: |
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git add -A release; git commit -qm "penguin/release: built from ${GITHUB_SHA:0:8} (run ${{ github.run_id }})" || { echo "release/ is up to date"; exit 0; }
+          (cd .. && node tests/checks/check-pkg-server.mjs && node tests/checks/check-layout.mjs)
+          for i in 1 2 3; do git pull -q --rebase origin "$GITHUB_REF_NAME" && git push -q origin "HEAD:$GITHUB_REF_NAME" && exit 0; sleep 5; done; exit 1

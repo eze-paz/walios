@@ -2,7 +2,7 @@ vendor/
 node_modules/
 bin/
 *.log
-host/
+/host/
 tools/node_modules/
 *.log
 host-*/

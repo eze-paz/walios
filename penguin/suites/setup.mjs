@@ -16,7 +16,10 @@ if (!fs.existsSync('host/dist/index.js') || process.env.FRESH || KURL) {
   const k = KURL ? new URL(KTAR, 'file:///' + process.cwd().replace(/\\/g, '/') + '/') : await fetchOne('kernel' + (process.env.KERNEL ? ':' + process.env.KERNEL : '')); if (!k) throw new Error('kernel-build/kernel.json has no kernel');
   fs.rmSync('vendor/low/static', { recursive: true, force: true });
   for (const e of untar(fileURLToPath(k), 'vendor/low/')) if (e.dir) fs.mkdirSync(e.path, { recursive: true }); else { fs.mkdirSync(path.dirname(e.path), { recursive: true }); fs.writeFileSync(e.path, e.data); }
-  await fetchOne('busybox.wasm'); run('to-block.mjs', 'bin/busybox.wasm', 'bin/busybox.blk.wasm'); run('patch-host.mjs');
+  await fetchOne('busybox.wasm'); run('to-block.mjs', 'bin/busybox.wasm', 'bin/busybox.blk.wasm');
+  // BINARYEN=<its bin folder>: the hibernation kernel, made from this kernel (without it hibernation is off)
+  if (process.env.BINARYEN) execFileSync('bash', ['hib/build.sh', 'vendor/low/static/' + fs.readdirSync('vendor/low/static')[0] + '/vmlinux.wasm', 'bin/vmlinux-hib.wasm', 'hib/funcs.txt'], { stdio: 'inherit', env: { ...process.env, BIN: process.env.BINARYEN, NODE: process.execPath } });
+  run('patch-host.mjs');
 }
 // pengd.wasm is built here from kernel/pengd.c with walios's clang.wasm and sysroot (t-sys-cc.mjs), all from walios's index
 if (!fs.existsSync('kernel/dist/pengd.wasm')) for (const n of ['clang.wasm', 'llvm-resources.tar.gz', 'wali-sysroot.tar.gz', 'wali32-sysroot.tar.gz']) await fetchOne(n);
