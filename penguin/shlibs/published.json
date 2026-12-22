@@ -1,0 +1,64 @@
+{
+  "pg-shared-libs-16": {
+    "exo.pkg.tar.gz": {
+      "sha256": "badc634eb6748bca78ec9ccf78d8ca8e5f61cbd7edf71993e49577e8dbd834ea",
+      "size": 2363674,
+      "dropbox": "https://dl.dropboxusercontent.com/scl/fi/7l42efp8ip3urygc3vpbn/exo.pkg.tar.gz?rlkey=4z0vyunofjhe0k1o5dildgw3z&v=badc634e"
+    },
+    "mousepad.pkg.tar.gz": {
+      "sha256": "8ceb24eb6a9c3361f7059fdd56add528ac83690d41bd71a49eb9754dc15923e0",
+      "size": 2148468,
+      "dropbox": "https://dl.dropboxusercontent.com/scl/fi/feau2cn084kscp6hbhkxc/mousepad.pkg.tar.gz?rlkey=j74ya7j7y5aufoo52sa8bpjzs&v=8ceb24eb"
+    },
+    "ristretto.pkg.tar.gz": {
+      "sha256": "119746a688622947a36a17b01c834a614d9bd0138ae6c6a53e6ed0d44466f5ec",
+      "size": 1520978,
+      "dropbox": "https://dl.dropboxusercontent.com/scl/fi/vw0mhkqj38ulcurzpr28n/ristretto.pkg.tar.gz?rlkey=03f133fz2qoml0hyfd4fstyjt&v=119746a6"
+    },
+    "sizes.json": {
+      "sha256": "2c7078a69ea090dd142713bdb6789430e5c5adef39b6dc36377f03cd980f8bb7",
+      "size": 1800,
+      "dropbox": "https://dl.dropboxusercontent.com/scl/fi/dwx8hxuhqu2bvoalhz6l1/sizes.json?rlkey=wc87gbm4trnvufbsvmy3ma8em&v=2c7078a6"
+    },
+    "thunar.pkg.tar.gz": {
+      "sha256": "a128ac9d3c82bc681a64a3547867ce155f9b16bbdf6d73f16f83722d342c75b5",
+      "size": 2629617,
+      "dropbox": "https://dl.dropboxusercontent.com/scl/fi/l9r6sieb7qkvbeioknyl9/thunar.pkg.tar.gz?rlkey=9tnw5ifbhkamckj17lozh042s&v=a128ac9d"
+    },
+    "walios-shlibs.tar.gz": {
+      "sha256": "0dd7455ce1243241af28aabe1b6970de371ae57144d8b719d2d6d35e7058fbac",
+      "size": 20291088,
+      "dropbox": "https://dl.dropboxusercontent.com/scl/fi/aezhn3c7yg73buop4anzg/walios-shlibs.tar.gz?rlkey=payae2icisuspnc49yp195iow&v=0dd7455c"
+    },
+    "xfce4-panel.pkg.tar.gz": {
+      "sha256": "fd6204de7a273fd3686ad7da70df1c2fcf9b86a9411acc1afc89fe53bb18b48c",
+      "size": 2983570,
+      "dropbox": "https://dl.dropboxusercontent.com/scl/fi/xocbtgosp5sj6zgjag8f0/xfce4-panel.pkg.tar.gz?rlkey=tb6z4ypjadeuzjyvr8hvrd9er&v=fd6204de"
+    },
+    "xfce4-settings.pkg.tar.gz": {
+      "sha256": "d8f6cf236e6a5af5241984d4ac1d53bdde1aeb9929ebb0bba79955347f4f60f3",
+      "size": 13437613,
+      "dropbox": "https://dl.dropboxusercontent.com/scl/fi/jf1n1kyafc0m81td1b36l/xfce4-settings.pkg.tar.gz?rlkey=j9wung89uh392j9tl6ckbix0q&v=d8f6cf23"
+    },
+    "xfce4-taskmanager.pkg.tar.gz": {
+      "sha256": "5191825d477a6e5fc68b45164c91c32e42d250f8a2073c1039ebaf58e7eb179b",
+      "size": 1304690,
+      "dropbox": "https://dl.dropboxusercontent.com/scl/fi/bzoh2tsrqj32nlmxdhinb/xfce4-taskmanager.pkg.tar.gz?rlkey=67t5t88i6hfqh8ggr47ddtum3&v=5191825d"
+    },
+    "xfconf.pkg.tar.gz": {
+      "sha256": "765291cb87542390b459f22e0f8253cebe84b666d6966c4d9964d06a01bf207a",
+      "size": 2367427,
+      "dropbox": "https://dl.dropboxusercontent.com/scl/fi/tlp4dcylgdj0y7430rix9/xfconf.pkg.tar.gz?rlkey=y7d2q4jmynkvah7nkn83zdtyr&v=765291cb"
+    },
+    "xfdesktop.pkg.tar.gz": {
+      "sha256": "6cb0c39bedd045d68cf53db6c3ad28ae4986595d83f3006a9dfaa65697b5a2e7",
+      "size": 6341174,
+      "dropbox": "https://dl.dropboxusercontent.com/scl/fi/75uggerfbeo5fvgamriav/xfdesktop.pkg.tar.gz?rlkey=b3lyyxxnksxqufdnjnhs9rirf&v=6cb0c39b"
+    },
+    "xfwm4.pkg.tar.gz": {
+      "sha256": "793ab202532376e0f09ff67c02dc512dee502f7d8fcbae74e201ddb7a8919e63",
+      "size": 6116811,
+      "dropbox": "https://dl.dropboxusercontent.com/scl/fi/fer50du65vprfagn7j0sm/xfwm4.pkg.tar.gz?rlkey=1sa34r4oi03vo7figu98jdy63&v=793ab202"
+    }
+  }
+}

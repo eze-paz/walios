@@ -24,14 +24,14 @@ export function createFleet(spawn, base, want) {
   const imgDrop = +(globalThis.FLEET_IMG_DROP ?? 15000);
   let lastStart = Date.now(), dropped = false;
   const allIdle = (t) => { const n = Math.min(Atomics.load(t, NEXT), 60000); for (let i = 0; i < n; i++) { const st = Atomics.load(t, ST + i); if (st !== GONE && st !== READY && st !== FULL) return false; } return true; };
-  const shared = createShared(), t = new Int32Array(shared.table), all = new Map(), modules = []; let closed = false, later = false;
+  const shared = createShared(), t = new Int32Array(shared.table), all = new Map(), modules = [], libs = []; let closed = false, later = false;
   // for memory reports: the images memory, MB reserved, MB of non-zero 64 KB pages, MB of programs kept, programs kept, workers alive
   globalThis.__penguinImages = () => { const u = new Int32Array(shared.images.buffer), x = new Int32Array(shared.index); let nz = 0; for (let p = 0; p < u.length; p += 16384) for (let i = p; i < p + 16384; i++) if (u[i]) { nz++; break; }
     return { imagesMB: Math.round(u.length / 262144), imagesNonzeroMB: Math.round(nz / 16), imagesKeptMB: Math.round(x[2] / 1048576), imagesKept: x[1], fleet: all.size, idle: Atomics.load(t, IDLE) }; };
   // How many idle workers may hold a memory. WebKit crashes the page when many memories of 2 GB are reserved at once.
   // In the one shared memory: one for every 64 MB of it.
   t[HOLD] = base.pool ? Math.min(KEEP, new Int32Array(base.pool.ctl)[7] >> 10) : globalThis.SPARE_MEMORIES ?? (/AppleWebKit/.test(globalThis.navigator?.userAgent || '') && !/Chrom/.test(navigator.userAgent) ? 2 : KEEP);
-  const add = (id, idle) => { Atomics.store(t, ST + id, BUSY); const w = spawn((m) => on(id, m)); if (!w) return { post() {} }; all.set(id, w); w.post({ type: 'setup', id, idle, shared, modules, ...base }); return w; };   // an idle one says READY itself
+  const add = (id, idle) => { Atomics.store(t, ST + id, BUSY); const w = spawn((m) => on(id, m)); if (!w) return { post() {} }; all.set(id, w); w.post({ type: 'setup', id, idle, shared, modules, libs, ...base }); return w; };   // an idle one says READY itself
   const refill = () => { if (later || closed || resting) return; later = true; setTimeout(() => { later = false; if (closed) return; for (let n = want - Atomics.load(t, IDLE) - pending; n > 0; n--) { pending++; add(Atomics.add(t, NEXT, 1), true); } }, 0); };
   const REST_MS = globalThis.PENGUIN_REST_MS ?? 5000, REST_KEEP = globalThis.PENGUIN_REST_KEEP ?? 2;
   let pending = 0, resting = false, seen = -1, quiet = Date.now();
@@ -47,6 +47,7 @@ export function createFleet(spawn, base, want) {
     case 'fast_ready': pending--; return true;
     case 'fast_refill': refill(); return true;
     case 'fast_module': modules.push([m.i, m.module]); for (const [k, w] of all) if (k !== id) w.post({ type: 'module', i: m.i, module: m.module }); return true;
+    case 'fast_lib': libs.push([m.k, m.v]); for (const [k, w] of all) if (k !== id) w.post({ type: 'lib', k: m.k, v: m.v }); return true;   // a shared library compiled (ld-cache.js)
     case 'fast_gone': all.delete(id); refill(); return true; } return false; }
   if (imgDrop) { const timer = setInterval(() => { if (closed || dropped) return; if (Date.now() - lastStart < imgDrop || !allIdle(t)) return; dropped = true; modules.length = 0; for (const [, w] of all) w.post({ type: 'module_drop' }); }, Math.min(imgDrop, 5000)).unref?.(); }
   return { open: refill, start(init) { lastStart = Date.now(); dropped = false; Atomics.add(t, init.user ? STARTS : KSTARTS, 1); for (const [id, w] of all) if (Atomics.compareExchange(t, ST + id, READY, BUSY) === READY || Atomics.compareExchange(t, ST + id, FULL, BUSY) === FULL) { Atomics.sub(t, IDLE, 1); w.post(init); refill(); return; } add(Atomics.add(t, NEXT, 1), false).post(init); refill(); },

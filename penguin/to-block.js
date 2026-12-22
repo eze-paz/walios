@@ -292,6 +292,7 @@ export function toBlock(src, { loops = true, every = 1024, hint = true, keepG = 
     if (s.id === 0 && (s === secs[0] ? side : names && dec.decode(raw.subarray(1, 5)) === 'name')) { add(0, [raw]); continue; }
     if (s.id === 0 && dec.decode(raw.subarray(1, 9)) === 'wali.abi') add(0, [raw]);   // says how long a long is
     if (s.id === 0 && dec.decode(raw.subarray(1, 10)) === 'wali.fork') add(0, [raw]);   // says how the program forks (wali-adapter.js)
+    if (s.id === 0 && raw[0] < 128 && /^walios\.(ld|needed|fpcast|slots)$/.test(dec.decode(raw.subarray(1, 1 + raw[0])))) add(0, [raw]);   // what load-time linking needs (ld-link.js)
     if (s.id === 0 || s.id === 5 || s.id === 8) continue;
     if (s.id === 1) { p = s.s; const c = u(); add(1, [U(c + 3), src.subarray(p, s.e), [0x60, 2, 0x7f, 0x7f, 1, 0x7f, 0x60, 0, 0, 0x60, 2, 0x7f, 0x7f, 0]]); }
     else if (s.id === 2) add(2, [U(imps.length + 1 + addTab), ...imps, ...(addTab ? [[...str('env'), ...str('__indirect_function_table'), 1, 0x70, 0, 0]] : []), [...str('env'), ...str('memory'), 2, 3, 1, ...U(65536)]]);
