@@ -182,12 +182,12 @@
                'ssh-keygen': OSSH + 'ssh-keygen.wasm' + OSSH_V, 'ssh-agent': OSSH + 'ssh-agent.wasm' + OSSH_V,
                'ssh-add': OSSH + 'ssh-add.wasm' + OSSH_V, 'ssh-keyscan': OSSH + 'ssh-keyscan.wasm' + OSSH_V,
                make: 'make.wasm', gmake: 'make.wasm',
-               // Blink 1.1 (fork eze-paz/blink@walios 067fc33, walios release blink-wali-69) with the x86-64 -> wasm
+               // Blink 1.1 (fork eze-paz/blink@walios 75d6f81, walios release blink-wali-70) with the x86-64 -> wasm
                // translator (-DBLINK_WASMJIT -DBLINK_JITCHAIN; kernel walijitImports; ?v=68 = interpreter only):
                // the x86-64 emulator. The kernel hands any x86-64 Linux ELF to it, the way
                // binfmt_misc hands one to qemu-user (wali-worker.js x86ExecRewrite); its root
                // /opt/x86_64 is overlaid on "/". Fetched on the first x86 program.
-               blink: art('blink.wasm?v=69'),
+               blink: art('blink.wasm?v=70'),
                // Farm builds (Alpine aports -> WALI ILP32, eze-paz/walios release
                // farm-2026-11-03-29), fetched on first use. ?v= = upstream version. nano reads
                // terminfo from the data bundle below (Alpine's ncurses-terminfo-base at the same

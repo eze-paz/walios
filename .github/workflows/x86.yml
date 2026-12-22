@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BLINK_RELEASE: ${{ inputs.blink || 'blink-wali-68' }}
+  BLINK_RELEASE: ${{ inputs.blink || 'blink-wali-70' }}
   SHARDS: 12
 
 jobs:
