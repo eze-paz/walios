@@ -88,7 +88,7 @@ export async function startRig(o = {}) {
     if (rel.startsWith('walios/kernel/')) rel = 'walios/' + rel.slice(14);   // the kernel/ folder of the walios repo
     if (rel === 'walios/settings.json') rel = 'settings.json';
     const h = { 'cache-control': 'no-store', 'cross-origin-resource-policy': 'cross-origin',
-      'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp',
+      'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'credentialless',
       // the Android WebView isolates only an allowlisted origin that also sends this (as a host's server does)
       'document-isolation-policy': 'isolate-and-require-corp' };
     try {

@@ -14,7 +14,7 @@ __attribute__((import_module("wallaby"), import_name("copy")))
 extern int wb_copy(int id, int dst, int cap);
 
 static char html[4 << 20];
-static unsigned char pix[8 << 20];
+static unsigned char pix[16 << 20];
 
 int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IONBF, 0);
