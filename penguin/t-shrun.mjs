@@ -9,7 +9,7 @@ import http from 'node:http'; import fs from 'node:fs'; import path from 'node:p
 const TMO = +(process.env.TMO || 105) * 1000, WAL = path.resolve(WALIOS), HERE = path.resolve('.'), ENGINE = process.env.ENGINE || 'penguin', REPEAT = +(process.env.REPEAT || 1), RELEASE = process.env.RELEASE;
 const CMDS = process.argv.slice(2); if (!CMDS.length) { console.log('usage: t-shrun.mjs <shell> [<shell> ...]'); process.exit(2); }
 setTimeout(() => { console.log('[stuck: stopped a minute after the time limit]'); process.exit(2); }, TMO + 60000).unref();
-if (ENGINE === 'penguin') await import('./kernel/build.mjs');
+if (ENGINE === 'penguin' && RELEASE !== '1') await import('./kernel/build.mjs');   // a release needs nothing made here
 const idx = JSON.parse(fs.readFileSync(WAL + '/package-index.json', 'utf8'));
 for (const [n, f] of Object.entries(idx.files || {})) if (fs.existsSync('bin/' + path.basename(n))) f.local = '/pbin/' + path.basename(n);
 const H = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' }, T = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.json': 'application/json' };
