@@ -18,6 +18,8 @@ if (process.env.PY) F.push('bin/python_cxx.wasm=usr/bin/python3.real', 'bin/pyli
 // notes/webkitgtk.md), started by /usr/bin/browser (browser/browser.sh) on a local page (browser/pages/)
 const WEBKIT = process.env.WEBKIT === "1";
 if (WEBKIT) F.push("bin/webkit2gtk-4.1.pkg.tar.gz=.");
+// ICUDATA=file.tar.gz: ICU's data file as an extra package (a webkit2gtk-4.1 package older than farm run 268 has none)
+if (WEBKIT && process.env.ICUDATA) F.push(process.env.ICUDATA + "=.");
 const miss = F.map((s) => s.slice(0, s.lastIndexOf('='))).filter((f) => !fs.existsSync(f)); if (miss.length) { console.log('missing (run sh t-x11-desktop.sh chromium once): ' + miss.join(' ')); process.exit(1); }
 // LAZY (default; LAZY=0 for the old way): the image holds only stubs (#!wali-manifest) for the programs; each is fetched and converted in the
 // browser the first time it runs (pkg-host.js, walios's way), and kept in Cache Storage after that. Everything else (data, icons, themes) is in the image.
