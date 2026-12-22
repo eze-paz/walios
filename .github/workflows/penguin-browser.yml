@@ -46,7 +46,7 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           o="$RUNNER_TEMP/bl"; gzip -9k "$o/blink.wasm"; tag=penguin-blink-${{ github.run_number }}
-          gh release create "$tag" "$o/blink.wasm.gz" --prerelease --target "$GITHUB_SHA" --title "$tag" --notes "blink.wasm with penguin/browser/blink-patches, run ${{ github.run_id }}."
+          gh release create "$tag" "$o/blink.wasm.gz" "$o/blink-objs.tar.gz" --prerelease --target "$GITHUB_SHA" --title "$tag" --notes "blink.wasm with penguin/browser/blink-patches, run ${{ github.run_id }}."
           echo "- release $tag: blink.wasm.gz, sha256 of blink.wasm $(sha256sum "$o/blink.wasm" | cut -c1-64)" >> "$o/report-blink.md"
       - name: Report back to the branch
         if: always()
