@@ -1,0 +1,10 @@
+/* Penguin's look: the panel and the desktop on top of adw-gtk3-dark. */
+.xfce4-panel.background { border: none; }
+.xfce4-panel.background button { border-radius: 8px; padding: 2px 8px; margin: 2px 1px; border: none; box-shadow: none; }
+.xfce4-panel.background button:hover { background-color: alpha(white, 0.08); }
+.xfce4-panel.background button:checked, .xfce4-panel.background button:active { background-color: alpha(white, 0.15); }
+#xfce4-panel-2 button, .xfce4-panel.panel-2 button { border-radius: 12px; margin: 4px 2px; padding: 2px; }
+XfdesktopIconView.view, XfdesktopIconView.view:active { color: #ffffff; text-shadow: 0 1px 2px alpha(black, 0.9); background: transparent; }
+XfdesktopIconView.view.rubberband { background-color: alpha(#78aeed, 0.25); border: 1px solid #78aeed; border-radius: 4px; }
+menu, .menu, .context-menu { border-radius: 8px; padding: 4px; }
+menu menuitem, .menu menuitem { border-radius: 6px; padding: 5px 10px; }

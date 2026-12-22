@@ -1,0 +1,29 @@
+# Penguin's desktop look (penguin/look/build.sh): themes, icons rendered to PNG, fonts and wallpaper from Alpine's noarch packages, packed as
+# penguin-look.tar.gz and kept as a pre-release asset. Dropbox publishing happens on the walios server (penguin/look/publish-box.sh), as for
+# Penguin's kernel. The run commits look/report.md back to its branch, so its result can be read without Actions API rights.
+name: penguin-look
+on:
+  push:
+    branches: [penguin, pg-look]
+    paths: ['penguin/look/build.sh', 'penguin/look/wallpaper.svg', 'penguin/look/request', '.github/workflows/penguin-look.yml']
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: 'penguin-look-${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          mkdir -p out; set -o pipefail
+          docker run --rm -v "$PWD:/w" alpine:3.23 sh /w/penguin/look/build.sh /w/out 2>&1 | tee out/build.log
+      - name: Release and report
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cd out; sha=$(sha256sum penguin-look.tar.gz | cut -c1-64); tag=penguin-look-${{ github.run_number }}
+          gh release create "$tag" penguin-look.tar.gz wallpaper-preview.png --prerelease --target "$GITHUB_SHA" --title "$tag" --notes "Penguin's desktop look, run ${{ github.run_id }}: to be published to Dropbox from the server (penguin/look/publish-box.sh)."
+          { echo "# penguin-look run ${{ github.run_id }} ($(date -u +%F))"; echo; echo "- release: $tag"; echo "- penguin-look.tar.gz: $(stat -c %s penguin-look.tar.gz) bytes, sha256 $sha"; echo; echo '```'; grep -v '^skip ' build.log | tail -40; echo "skipped SVGs: $(grep -c '^skip ' build.log || true)"; echo '```'; } > ../penguin/look/report.md
+          cd ..; git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git add penguin/look/report.md; git commit -m "penguin-look: report of run ${{ github.run_id }}" && git push origin HEAD:${{ github.ref_name }}

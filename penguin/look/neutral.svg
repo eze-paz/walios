@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2560" height="1600" viewBox="0 0 2560 1600">
+  <!-- a plain neutral wallpaper for the distro-look comparison: a slate gradient, nothing else -->
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#56606e"/><stop offset="1" stop-color="#2c323b"/></linearGradient></defs>
+  <rect width="2560" height="1600" fill="url(#g)"/>
+</svg>

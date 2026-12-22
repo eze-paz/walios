@@ -96,6 +96,11 @@ if (WEBKIT) { const { untarAll } = await import("./rootfs.mjs"), pan = untarAll(
   browserFiles = [{ path: "usr/bin/browser", data: fs.readFileSync("browser/browser.sh"), mode: 0o755 }, { path: "usr/share/applications/browser.desktop", data: fs.readFileSync("browser/browser.desktop") },
     ...["simple", "heavy"].map((n) => ({ path: "usr/share/walios/browser/" + n + ".html", data: fs.readFileSync("browser/pages/" + n + ".html") })),
     { path: "root/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml", data: xml }]; }
+// Penguin's look (look/, notes/look.md): themes, icons, fonts, wallpaper and the desktop's settings; LOOK=0 leaves walios's own look.
+// LOOK_TAR=<file> takes a local look pack instead of the published one.
+// LOOK_VARIANT=mint|xubuntu|yaru (process.env.LOOK_VARIANT, read by look/look.mjs): a distribution look of the comparison, from a local pack.
+if (process.env.LOOK !== '0') { const L = await import('./look/look.mjs'); if (process.env.LOOK_TAR) console.log('look pack: ' + process.env.LOOK_TAR);
+  try { await L.fetchLook(); lazyExtra.push(...L.lookEntries()); } catch (e) { console.log('look: ' + e.message + '; the desktop keeps walios\'s look'); } }
 const { rootfs } = await import('./rootfs.mjs'); console.log('building the initramfs...');
 // with LAZY the packages device comes first (/.walios, its helper); the desktop starts once the page has given it the program list
 const pkgLines = LAZY ? (await import('./pkg-host.js')).initLines + 'mkdir -p /run; while [ ! -e /run/pkg-ready ]; do sleep 0.1; done\n' : '';
@@ -110,7 +115,10 @@ const page = `<!doctype html><meta charset=utf-8><title>Penguin desktop</title>
 <script src=/walios/kernel/walios-x11.js></script>
 <script type=module>
 // the screen is the window's size, as walios's demos/desktop.html picks it
-const SW = Math.max(800, Math.min(1920, Math.floor(innerWidth / 8) * 8)), SH = Math.max(600, Math.min(1200, Math.floor(innerHeight / 2) * 2));
+// ?scale=2 (or ?scale=auto: the screen's devicePixelRatio): X is that many times larger and GTK draws at that scale, so text is sharp on HiDPI
+// screens (4 times the pixels for Xvfb to draw); ?compositor=1: xfwm4's compositor, shadows under windows and menus (look/guest.sh)
+const Q = new URLSearchParams(location.search), K = Q.get('scale') === 'auto' ? Math.max(1, Math.min(2, Math.round(devicePixelRatio))) : Math.max(1, Math.min(2, +Q.get('scale') || 1));
+const CW = Math.max(800, Math.min(1920, Math.floor(innerWidth / 8) * 8)), CH = Math.max(600, Math.min(1200, Math.floor(innerHeight / 2) * 2)), SW = CW * K, SH = CH * K;
 const st = document.getElementById('s'), say = (t) => { st.textContent = t; console.log(t); }, t0 = performance.now(), sec = () => ((performance.now() - t0) / 1000).toFixed(1) + ' s';
 // the image and the kernel are fetched at once, before the rest of the setup (the kernel's own fetch in bootMachine then finds it in the cache)
 // kept: a Response from Cache Storage, else fetched and put there (WebKit's HTTP cache does not keep the 20 MB image; Cache Storage does in all three)
@@ -140,7 +148,7 @@ say('starting Linux...');
 // PRELOAD: the programs the desktop starts, fetched while Linux boots (two at a time, in the order they run) into the browser's cache, where the
 // packages worker finds them when Linux asks: the Cache Storage it reads first (pkg-worker.js ASSETS, by URL; their URLs are immutable). The image comes first: it is what the boot waits for.
 (async () => { const q = PRELOAD.filter((n) => MANIFEST[n]).map((n) => MANIFEST[n]); const one = async () => { for (let u; (u = q.shift());) try { await (await kept('walios-assets-v1', u)).arrayBuffer(); } catch {} }; await Promise.all([one(), one()]); })();
-const m = await bootMachine({ pool, cpus: ${+(process.env.CPUS || 4)}, args: [...net.args, 'rdinit=/init', 'quiet', 'penguin.screen=' + SW + 'x' + SH], initcpio: init, plugins: [consoleDevice(cin, con), entropyDevice(), net.device, ...(pkg ? [pkg.device] : [])] });
+const m = await bootMachine({ pool, cpus: ${+(process.env.CPUS || 4)}, args: [...net.args, 'rdinit=/init', 'quiet', 'penguin.screen=' + SW + 'x' + SH, 'penguin.scale=' + K, ...(Q.get('compositor') === '1' ? ['penguin.compositor=1'] : [])], initcpio: init, plugins: [consoleDevice(cin, con), entropyDevice(), net.device, ...(pkg ? [pkg.device] : [])] });
 if (pkg) pkg.run({ manifest: MANIFEST }).then(() => dataP).then(() => pkg.writeFiles({ '/run/pkg-ready': '1' })).then(() => say('Linux up; programs load the first time they run (' + sec() + ')'), (e) => say('packages: ' + e.message));
 window.__m = m; m.closed.then(() => say('Linux stopped (' + sec() + ')'), (e) => say('Linux stopped: ' + e.message));
 let xReady; const xUp = new Promise((r) => { xReady = r; });   // the desktop's own programs come first
@@ -148,7 +156,7 @@ let xReady; const xUp = new Promise((r) => { xReady = r; });   // the desktop's 
 window.__xstage = 'probing'; let probes = 0;
 for (;;) { probes++; try { (await net.connect(6000)).close(); break; } catch { await new Promise((r) => setTimeout(r, 300)); } }
 window.__xstage = 'probed after ' + probes + ' tries at ' + sec();
-const canvas = document.getElementById('c'); canvas.width = SW; canvas.height = SH;
+const canvas = document.getElementById('c'); canvas.width = SW; canvas.height = SH; if (K > 1) { canvas.style.width = CW + 'px'; canvas.style.height = CH + 'px'; }
 // attach(): tcp-open for the X connection, fbuf-open for the screen. walios-x11.js reads the screen's place once; when Xvfb's block moves in the
 // shared memory (it grows and there is no room next to it: seen at 1.9 s, 1 launch in ~20), the page attaches again, so the picture follows.
 const attach = () => { const ch = new MessageChannel(), fb = new MessageChannel(); net.tcpOpen(6000, ch.port2); fbufOpen(fb.port2, pool);
