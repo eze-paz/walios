@@ -54,6 +54,9 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
   // Two layouts exist (walios's wali.abi section): a 32-bit long, which is also this kernel's, and a 64-bit long (sections without the mark).
   // Go programs (lp64) also have pointers of 8 bytes inside structs.
   const abi = abiOf(module), L = abi === 'ilp32' ? 4 : 8, LP = abi === 'lp64';
+  // A program built with fork() as walios's macro (the child branch runs inside the parent until it execs) keeps that fork when Asyncify is added
+  // to it later for another reason: the tool that adds it says so in a `wali.fork` section (asyncify-xfce.mjs). Asyncify alone means the real fork.
+  const forkMacro = WebAssembly.Module.customSections(module, 'wali.fork').some((x) => dec.decode(x).includes('macro'));
   let ctl = 0, top = 0, threadPage = false, alt = [0, 2, 0], mask = null;
   let spare = null;   // [start, length] of zeroed memory behind the program that it did not ask for (patch-fast.mjs reuses memories)   // see "control page"
   const view = blk ? () => { const b = blk.base, n = blk.size; if (b !== vb || u8.length !== n || memory.buffer !== buf) { if (memory.buffer.byteLength < b + n) memory.grow(0); vb = b; buf = memory.buffer; dv = new DataView(buf, b, n); u8 = new Uint8Array(buf, b, n); u32 = new Uint32Array(buf, b, n >> 2); i32 = new Int32Array(buf, b, n >> 2); } return dv; } : () => { if (memory.buffer !== buf || buf.byteLength !== u8.length) { buf = memory.buffer; dv = new DataView(buf); u8 = new Uint8Array(buf); u32 = new Uint32Array(buf); i32 = new Int32Array(buf); } return dv; };
@@ -425,7 +428,7 @@ export function makeWali(module, memory, K0, blk, dlFrom) {
     prctl: (o, a, b, c, d) => K(NR.prctl, o, lo(a), lo(b), lo(c), lo(d), 0),
     fork: () => {
       if (state === 'rewinding') { inst.exports.asyncify_stop_rewind(); state = 'none'; return forkRet; }
-      if (!inst.exports.asyncify_start_unwind) return vforkBegin();
+      if (!inst.exports.asyncify_start_unwind || forkMacro) return vforkBegin();
       S(); if (!abuf) abuf = alloc(ASYNC_PAGES * PAGE); if (abuf < 0) { abuf = 0; return ENOMEM; } if (nshared()) { sync(true); backAnon(); }
       // header for the child, whose adapter starts empty: stack pointer, tls base, scratch page
       view(); const h = abuf >> 2, e = inst.exports;

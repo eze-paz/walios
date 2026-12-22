@@ -30,11 +30,10 @@ const one = async (j) => { const src = path.join(tmp, j.h + '.wasm'), res = path
   if (!fs.existsSync(res)) { if (j.f.async) fs.writeFileSync(res, j.f.data);
     else { fs.writeFileSync(src, j.f.data); const code = await new Promise((r) => { const c = spawn('nice', [opt, '--asyncify', '-O2', src, '-o', res + '.part'], { stdio: ['ignore', 'inherit', 'inherit'] }); c.on('exit', r); });
       fs.rmSync(src, { force: true }); if (code !== 0) { console.log('FAILED ' + j.f.path); return; }
-      // Xvfb with Asyncify (also the farm's fork-only kind) breaks on Penguin: through real fork, the keymap it pipes to xkbcomp arrives as
-      // "syntax error: line 1 of stdin" and the server exits. Its instrumentation stays; only the export is renamed (same length), so that
-      // Penguin forks it as it forks the programs without Asyncify (wali-adapter.js fork: no asyncify_start_unwind -> vforkBegin).
-      if (/(^|\/)Xvfb$/.test(j.f.path)) { const d = fs.readFileSync(res + '.part'), a = Buffer.from('asyncify_start_unwind'), i = d.indexOf(a);
-        if (i < 0 || d.indexOf(a, i + 1) >= 0) throw new Error('Xvfb: the export is not there once'); Buffer.from('asyncifx_start_unwind').copy(d, i); fs.writeFileSync(res + '.part', d); }
+      // These programs were built with fork() as walios's macro (the child branch runs inside the parent until it execs). Penguin takes
+      // Asyncify to mean the real fork, where the parent would run the child's branch too (Xvfb then execs sh instead of writing its keymap
+      // to xkbcomp). So each converted file says how it forks, in a `wali.fork` section that wali-adapter.js reads.
+      fs.appendFileSync(res + '.part', Buffer.from([0, 15, 9, ...Buffer.from('wali.fork'), ...Buffer.from('macro')]));
       fs.renameSync(res + '.part', res); } }
   const n = fs.statSync(res).size; for (const d of j.dsts) { fs.rmSync(d, { force: true }); fs.linkSync(res, d); }
   for (const f of files) if (j.dsts.includes(path.join(out, f.path))) sizes[f.path].async = n;
