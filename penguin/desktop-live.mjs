@@ -29,12 +29,19 @@ const page = `<!doctype html><meta charset=utf-8><title>Penguin desktop</title>
 <div id=bx hidden><div id=bxbar><button id=bback title="back">←</button><input id=bu placeholder="https://example.com" spellcheck="false" autocomplete="off"><button id=bgo>Go</button><button id=bx2 title="close, back to the desktop">✕</button></div><iframe id=bf></iframe></div>
 <script>
 // the AnuraOS-style browser: an iframe over the /px/ proxy, next to the Linux desktop
+const WISP = new URLSearchParams(location.search).get('wisp') || 'wss://hurt-agata-liventcord-api-7072e9a6.koyeb.app/';
+const V2 = new URLSearchParams(location.search).get('v2') || '1';
+const swp = navigator.serviceWorker.register('/sw.js?wisp=' + encodeURIComponent(WISP) + '&v2=' + V2, { type: 'module', scope: '/' });
+const swready = swp.then((r) => navigator.serviceWorker.ready).then(async (r) => {
+  if (!navigator.serviceWorker.controller) await new Promise((res) => navigator.serviceWorker.addEventListener('controllerchange', res, { once: true }));
+  console.log('[browser] proxy service worker ready, wisp = ' + WISP);
+}).catch((e) => console.error('[browser] service worker failed: ' + e.message));
 const bid = (i) => document.getElementById(i);
 const bshow = (v) => { bid('bx').hidden = !v; bid('bb').style.display = v ? 'none' : 'block'; if (v) bid('bu').focus(); };
 bid('bb').onclick = () => bshow(true);
 bid('bx2').onclick = () => bshow(false);
 let bhist = [];
-const bnav = (u, push = true) => { if (!/^https?:/i.test(u)) u = 'https://' + u; if (push && bid('bf').src) bhist.push(bid('bf').src); bid('bf').src = '/px/' + encodeURI(u); bid('bu').value = u; };
+const bnav = async (u, push = true) => { if (!/^https?:/i.test(u)) u = 'https://' + u; if (push && bid('bf').src) bhist.push(bid('bf').src); await swready; bid('bf').src = '/px/' + encodeURI(u); bid('bu').value = u; };
 bid('bgo').onclick = () => bnav(bid('bu').value.trim());
 bid('bu').onkeydown = (e) => { if (e.key === 'Enter') bnav(bid('bu').value.trim()); };
 bid('bback').onclick = () => { const h = bhist.pop(); if (h) bid('bf').src = h; };
@@ -93,33 +100,10 @@ window.__check = async () => { const c2 = document.createElement('canvas'); c2.w
   let n = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) { n++; const p = i / 4, x = p % c2.width, y = (p / c2.width) | 0; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
   window.__fresh = c2; return { differ: n, box: n ? [x0, y0, x1, y1] : null }; };
 </script>`;
-const srv = http.createServer(async (q, r) => { const p = decodeURIComponent(q.url.split('?')[0]);
+const srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.split('?')[0]);
   if (p === '/') { r.writeHead(200, { ...HD, 'Content-Type': 'text/html' }); return r.end(page); }
   if (p === '/init.cpio') { r.writeHead(200, HD); return r.end(init); }
-  if (p.startsWith('/px/')) {
-    let u = decodeURIComponent(q.url.slice(4));
-    if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
-    try {
-      const fr = await fetch(u, { redirect: 'follow', headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36', 'accept-language': 'en' } });
-      const ct = fr.headers.get('content-type') || '';
-      const fin = fr.url;
-      const org = new URL(fin).origin;
-      let body = Buffer.from(await fr.arrayBuffer());
-      if (ct.includes('text/html')) {
-        let html = body.toString('utf8').replace(/<meta[^>]+http-equiv=["']?content-security-policy["']?[^>]*>/gi, '');
-        html = html.replace(/(\s(?:href|src|action|poster|formaction)\s*=\s*)(["'])((?:https?:)?\/\/[^"']+|\/(?!px\/)[^"']*)\2/gi, (m, a, q2, u2) => a + q2 + '/px/' + (u2.startsWith('//') ? 'https:' + u2 : u2.startsWith('/') ? org + u2 : u2) + q2);
-        const base = '<base href="/px/' + fin + '">';
-        if (/<head[^>]*>/i.test(html)) html = html.replace(/<head([^>]*)>/i, (m, a) => '<head' + a + '>' + base);
-        else html = base + html;
-        body = Buffer.from(html, 'utf8');
-      } else if (ct.includes('text/css')) {
-        const css = body.toString('utf8').replace(/url\(\s*(["']?)((?:https?:)?\/\/[^"')]+|\/(?!px\/)[^"')]+)\1\s*\)/gi, (m, q2, u2) => 'url(' + q2 + '/px/' + (u2.startsWith('//') ? 'https:' + u2 : u2.startsWith('/') ? org + u2 : u2) + q2 + ')');
-        body = Buffer.from(css, 'utf8');
-      }
-      r.writeHead(200, { ...HD, 'Content-Type': ct || 'application/octet-stream' });
-      return r.end(body);
-    } catch (e) { r.writeHead(502, { ...HD, 'Content-Type': 'text/plain' }); return r.end('proxy error: ' + e.message); }
-  }
+  if (p === '/sw.js' || p.startsWith('/bin/')) { const f = path.resolve('.' + p); if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); } r.writeHead(200, { ...HD, 'Content-Type': p.endsWith('.mjs') ? 'text/javascript' : 'text/javascript' }); return fs.createReadStream(f).pipe(r); }
   const f = p.startsWith('/host/') ? path.resolve('host' + p.slice(5)) : p.startsWith('/walios/') ? path.join(WAL, p.slice(8)) : '';
   if (!f || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { ...HD, 'Content-Type': T[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r); });
