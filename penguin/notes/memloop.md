@@ -184,3 +184,55 @@ hibernation on, none in 4 with it off; passed both runs on 16 KB. Not explained.
 
 Full check on 16 KB (copy of pg-mem-floor with penguin-kernel-31 and its hibernation kernel): t-fork 18, mods 15, stop 13, t-start 16 ok,
 t-idlemem 11, t-pyrw 13, t-tmpmem 13, in Chromium, Firefox and WebKit, 0 FAIL.
+
+## walios and Penguin in one batch, one harness (2026-12-21, 14:50-15:38)
+
+Same Mac, headless, taking turns, 2 rounds. walios = `ENGINE=walios` (its JS kernel, `kernel/wali-worker.js`), same commands as Penguin.
+pg-integrate = 6668ab0 with yesterday's kernel. Now = pg-mem-floor + penguin-kernel-31 (16 KB pages) + its hibernation kernel.
+
+Whole browser, `t-idlemem.mjs PERSIST=1 IDLE=30` (profile on disk; a few commands, then 30 s of rest), footprint MB:
+
+| | Chromium | Firefox | WebKit |
+|---|---|---|---|
+| empty page | 61, 61 | 398-401 | 76-92 |
+| walios | 192, 197 | 613, 607 | 283, 290 |
+| Penguin pg-integrate | 682, 700 | 1,091, 1,094 | 1,085, 1,084 |
+| Penguin now | 545, 567 | 1,083, 1,072 | 888, 948 |
+
+`t-tabmem.mjs` (run-chrome.mjs, 4 CPUs asked, profile in memory, measured 2.5 s after boot), own MB / in RAM MB:
+
+| | Chromium | Firefox | WebKit |
+|---|---|---|---|
+| empty page ("start") | 44 / 237 | 292-296 / 880-884 | 110-112 / 419 |
+| walios | 203 / 481, 205 / 482 | 508 / 1,182, 509 / 1,182 | 256 / 657, 253 / 651 |
+| Penguin pg-integrate | 564 / 866, 554 / 840 (56-59 workers) | 970 / 1,617, 859 / 1,520 | 699 / 1,161, 674 / 1,128 |
+| Penguin now | 383 / 695, 383 / 693 (29 workers) | 802 / 1,454, 829 / 1,470 | 532 / 966, 523 / 964 |
+
+The earlier walios figures (225 / 568 / 310) hold up within about 30-45 MB: 192-197 / 607-613 / 283-290 here.
+
+## Heap snapshots of the idle tab (heapbig.mjs, 2026-12-21)
+
+`HEAPBIG=1 PERSIST=1 IDLE=30 node -r ./pw-159.cjs t-idlemem.mjs` (Chromium): at the idle mark, a V8 heap snapshot of the page and every
+worker at once, and for each object of `HEAPMIN` bytes or more the chain of references that holds it. One run on the floor with 16 KB pages:
+30 targets, 22 answered in 45 s. The 8 that did not are workers waiting inside Linux (5 programs, the bell, the swap worker), which cannot
+answer while they wait. In the 22 that answered, nothing of 2 MB or more is held besides: the pool (128 MB reserved) and the kernel's memory
+(50.8 MB), each seen from every worker; the compiled programs (13.3, 7.6 and 2.5 MB, shared by all workers, held by `modules` in the machine
+worker and `Images.mods` in each worker); the images memory (3.9 MB); the boot cpio (2.0 MB, `options.initcpio` in the machine worker).
+The network worker's 34.8 MB is the kernel's memory at the size it had when that worker last looked. No plain copy of Python's bytes is
+held by JavaScript in these workers, so the two copies seen by vmmap are either in the waiting workers or inside V8 (it keeps each
+module's bytes next to its code). Not settled.
+
+## The one yardstick (2026-12-21, 15:50-16:41)
+
+`TIMING=1 IDLE=30 BROWSER=<b> ENGINE=penguin|walios node -r ./pw-159.cjs t-idlemem.mjs`, the "MEM idle" line, in turns, 2 runs each,
+0 FAIL and 11 ok in every run. Footprint MB, RAM in brackets. This is the only memory metric for reports from here on (no PERSIST=1:
+Chromium's off-the-record profile keeps its files in RAM, so these are about 90 MB above the PERSIST=1 numbers earlier in this file).
+
+| | empty | walios | pg-mem-floor | floor + 16 KB pages | idle-mem f45f921 |
+|---|---:|---:|---:|---:|---:|
+| Chromium | 44 (238) | 226 (590), 224 (587) | 721 (1,190), 720 (1,198) | 624 (1,106), 697 (1,154) | 773 (1,237), 778 (1,232) |
+| Firefox | 336-344 (977-986) | 574 (1,248), 575 (1,252) | 1,082 (1,760), 1,070 (1,750) | 968 (1,647), 1,029 (1,708) | 1,101 (1,774), 1,106 (1,781) |
+| WebKit | 78-96 (420-422) | 297 (953), 300 (951) | 1,028 (2,176), 1,020 (2,172) | 963 (1,978), 936 (1,946) | 997 (2,407), 798 (2,239) |
+
+pg-mem-floor: the branch with the 2026-12-20 kernel and hibernation on. Floor + 16 KB: the same with release penguin-kernel-31.
+idle-mem: commit f45f921 with its uniprocessor kernel (release penguin-kernel-28), plus t-idlemem.mjs from 6668ab0, which that branch lacks.

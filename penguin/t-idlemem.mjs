@@ -93,10 +93,11 @@ const srv = http.createServer((q, r) => { const p = decodeURIComponent(q.url.spl
   if (!f || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404, H); return r.end(); }
   r.writeHead(200, { ...H, 'Content-Type': T[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r); });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const O = 'http://127.0.0.1:' + srv.address().port;
+const HEAPPORT = process.env.HEAPBIG && (process.env.BROWSER || 'chromium') === 'chromium' ? 9300 + (process.pid % 400) : 0;   // HEAPBIG=1 (Chromium, PERSIST=1): at the idle mark, what holds each big buffer (heapbig.mjs)
 const pw = createRequire(import.meta.url)('playwright'), kind = pw[process.env.BROWSER || 'chromium'];
 old = new Set(list().map((p) => p.id));
 // PERSIST=1 (pg-mem-opts): a profile on disk in every browser, as a person's browser has; without it Playwright's off-the-record profile keeps OPFS and the HTTP cache in RAM (about 93 MB in Chromium)
-const prof = ((process.env.BROWSER === 'webkit' && mac) || process.env.PERSIST) && fs.mkdtempSync((mac ? '/tmp/' : os.tmpdir() + '/') + 'penguin-prof-'), b = prof ? await kind.launchPersistentContext(prof, { headless: true }) : await kind.launch({ headless: true }), pg = await b.newPage();
+const prof = ((process.env.BROWSER === 'webkit' && mac) || process.env.PERSIST) && fs.mkdtempSync((mac ? '/tmp/' : os.tmpdir() + '/') + 'penguin-prof-'), b = prof ? await kind.launchPersistentContext(prof, { headless: true, args: HEAPPORT ? ['--remote-debugging-port=' + HEAPPORT] : [] }) : await kind.launch({ headless: true }), pg = await b.newPage();
 if (prof) process.on('exit', () => fs.rmSync(prof, { recursive: true, force: true }));
 pg.on('crash', () => console.log('[page crashed]')); pg.on('pageerror', (e) => console.log('[page error] ' + e.message));
 if (process.env.VERBOSE) pg.on('console', (m) => console.log('[console] ' + m.text().slice(0, 300)));
@@ -104,7 +105,7 @@ await new Promise((r) => setTimeout(r, 1500)); { const u = used(); console.log(`
 const t0 = Date.now(); let last = '';
 try { await pg.goto(O + '/'); const end = Date.now() + TMO;
   while (Date.now() < end) { const o = await pg.evaluate(() => window.__out); if (o.length > last.length) { process.stdout.write(o.slice(last.length)); last = o; }
-    const m = await pg.evaluate(() => window.__marks.shift()); if (m) { await new Promise((r) => setTimeout(r, 1000)); const u = used(); console.log(`MEM ${m.label} ${u.own} MB (ram ${u.ram})  [${((Date.now() - t0) / 1000).toFixed(1)} s]${process.env.DETAIL ? ' | ' + u.detail : ''}${m.parts ? '\n    ' + m.parts : ''}`); await pg.evaluate(() => window.__ack()); }
+    const m = await pg.evaluate(() => window.__marks.shift()); if (m) { await new Promise((r) => setTimeout(r, 1000)); const u = used(); console.log(`MEM ${m.label} ${u.own} MB (ram ${u.ram})  [${((Date.now() - t0) / 1000).toFixed(1)} s]${process.env.DETAIL ? ' | ' + u.detail : ''}${m.parts ? '\n    ' + m.parts : ''}`); if (HEAPPORT && m.label === 'idle') { try { console.log(await (await import('./heapbig.mjs')).heapBig(HEAPPORT)); } catch (e) { console.log('[heapbig] ' + e.message); } } await pg.evaluate(() => window.__ack()); }
     if (await pg.evaluate(() => window.__done)) break; await new Promise((r) => setTimeout(r, 250)); }
   const o = await pg.evaluate(() => window.__out); if (o.length > last.length) process.stdout.write(o.slice(last.length));
   if (!(await pg.evaluate(() => window.__done))) console.log('FAIL: not done in ' + TMO / 1000 + ' s');
