@@ -247,6 +247,41 @@ const dlRecs = [];                 // [{ mod, memBase, tableBase, tlsBase, gotFu
 const tableLog = new Map();        // idx -> { h: side handle (-1 = main), name }
 let jitImp = null;   // walijit imports (blink.wasm translator), built on first use
 let dukImp = null;   // duk imports (netsurf's Duktape C API via duk-v8.js), reset per process
+// wallaby: the hybrid renderer. submit posts the page to the tab (via the kernel), whose
+// real engine renders it in a sandboxed iframe; the page paints the pixels into a SAB and
+// the guest polls + copies them. Guest networking (wisp) + host rendering: one browser, two engines.
+const wallabyJobs = new Map();     // id -> { sab }
+let wallabyN = 0;
+function wallabySubmit(hp, hlen, bp, blen) {
+  const id = ++wallabyN;
+  const sab = new SharedArrayBuffer(64 + 1280 * 2400 * 4);
+  const mem = inst.exports.memory;
+  const html = new TextDecoder().decode(new Uint8Array(mem.buffer, hp, hlen).slice());   // .slice: TextDecoder rejects shared views
+  const base = new TextDecoder().decode(new Uint8Array(mem.buffer, bp, blen).slice());
+  wallabyJobs.set(id, { sab });
+  kPost({ t: 'wallaby-render', id, html, base, sab });
+  return id;
+}
+function wallabyPoll(id, metaP) {
+  const j = wallabyJobs.get(id);
+  if (!j) return -1;
+  const i32 = new Int32Array(j.sab);
+  const st = Atomics.load(i32, 0);
+  if (st === 1 && metaP) {
+    const m32 = new Int32Array(inst.exports.memory.buffer, metaP, 2);
+    m32[0] = i32[1]; m32[1] = i32[2];              // w, h
+  }
+  return st;
+}
+function wallabyCopy(id, dst, cap) {
+  const j = wallabyJobs.get(id);
+  if (!j || Atomics.load(new Int32Array(j.sab), 0) !== 1) return -1;
+  const n = Atomics.load(new Int32Array(j.sab), 3);
+  const take = Math.min(n, cap);
+  new Uint8Array(inst.exports.memory.buffer).set(new Uint8Array(j.sab, 64, take), dst);
+  return take;
+}
+
 let gMemory = null;                // the imported shared memory (init's m.memory)
 
 // Thrown when the kernel says this process is finished; unwinds the guest out of _start.
@@ -762,6 +797,13 @@ self.onmessage = async (ev) => {
           catch (e) { warn('[duk] bridge construction failed: ' + ((e && e.stack) || e)); dukImp = {}; }
         }
         imports[mod][nm] = dukImp[nm] || ((...a) => { warn('[duk] no bridge function ' + nm); return -1; });
+        continue;
+      }
+      if (mod === 'wallaby') {   // hybrid renderer: guest networking, tab-side rendering (duk-v8 pattern)
+        imports[mod][nm] = nm === 'submit' ? wallabySubmit
+          : nm === 'poll' ? wallabyPoll
+          : nm === 'copy' ? wallabyCopy
+          : () => -1;
         continue;
       }
       if (nm === '__proc_exit') {

@@ -238,7 +238,39 @@ const RIG_PAGE_JS = String.raw`
     k.chan = B.hostChannel({ worker: w, pkgs, onScreen: (s) => { if (k.cur) k.cur.out += s; } });
     w.addEventListener('message', (ev) => {
       const d = ev.data; if (!d) return;
-      if (d.t === 'out') { if (!k.cur) { k.events.push({ t: 'stray-out', fd: d.fd, s: String(d.s).slice(0, 300) }); return; } if (d.fd === 2) k.cur.err += d.s; else k.chan.feed(d.s); return; }
+const wallabyRender = (d) => {
+  try {
+    console.log('[wallaby] render request ' + d.id + ', html ' + d.html.length + 'B');
+    const i32 = new Int32Array(d.sab);
+    const frame = document.createElement('iframe');
+    frame.sandbox = 'allow-same-origin allow-scripts';
+    frame.style.cssText = 'position:fixed;right:8px;bottom:8px;width:1280px;height:820px;border:3px solid #0f0;background:#fff;z-index:99999;box-shadow:0 0 24px #0008';
+    document.body.appendChild(frame);
+    let html = d.html;
+    if (d.base && !/<base\s/i.test(html)) html = html.replace(/<head([^>]*)>/i, '<head$1><base href="' + d.base + '">');
+    frame.srcdoc = html;
+    frame.onload = () => {
+      setTimeout(() => {
+        const done = (w, h, px) => { try { i32[1] = w; i32[2] = h; i32[3] = px ? px.length : 0; if (px) new Uint8Array(d.sab, 64, px.length).set(px); Atomics.store(i32, 0, 1); Atomics.notify(i32, 0); } catch (e) { i32[0] = -1; Atomics.notify(i32, 0); } };
+        try {
+          const doc = frame.contentDocument;
+          if (!doc || !doc.documentElement) return done(0, 0, null);
+          let wbCss = ''; try { for (const sh of [...doc.styleSheets]) { try { wbCss += [...sh.cssRules].map(r => r.cssText).join('\n') + '\n'; } catch (_) {} } } catch (_) {}
+          const W = Math.min(1280, Math.max(320, doc.documentElement.scrollWidth || 1280));
+          const H = Math.min(2400, Math.max(200, doc.documentElement.scrollHeight || 800));
+          const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="width:' + W + 'px"><style>' + wbCss + '</style>' + new XMLSerializer().serializeToString(doc.body) + '</div></foreignObject></svg>';   // body-only: nesting <html> inside foreignObject failed the SVG parse
+          const img = new Image();
+          img.onload = () => { console.log('[wallaby] SVG image loaded, drawing'); const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, H); cx.drawImage(img, 0, 0); done(W, H, cx.getImageData(0, 0, W, H).data); };
+          img.onerror = (e) => { console.log('[wallaby] SVG image failed'); done(0, 0, null); };
+          img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);   // data URL: a blob-URL SVG taints the canvas in Chrome (getImageData throws); the data-URL form does not
+        } catch (e) { done(0, 0, null); }
+        console.log('[wallaby] iframe settled, rasterizing');
+      }, 3000);
+    };
+  } catch (e) { const i32 = new Int32Array(d.sab); i32[0] = -1; Atomics.notify(i32, 0); }
+};
+
+      if (d.t === 'wallaby-render') { wallabyRender(d); return; } if (d.t === 'out') { if (!k.cur) { k.events.push({ t: 'stray-out', fd: d.fd, s: String(d.s).slice(0, 300) }); return; } if (d.fd === 2) k.cur.err += d.s; else k.chan.feed(d.s); return; }
       if (d.t === 'kstats') { const r = k.kq.get(d.id); if (r) { k.kq.delete(d.id); r(d); } return; }
       if (d.t === 'hostcall') { k.chan.hostcall(d); return; }
       if (d.t === 'tar-mounted') { k.chan.mounted(d); return; }
