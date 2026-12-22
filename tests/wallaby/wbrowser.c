@@ -28,9 +28,22 @@ static int load(int argc, char **argv) {
     return n;
   }
   char cmd[4096];
-  snprintf(cmd, sizeof cmd, "wget -q -O /tmp/.wb.html '%s' && echo WB_FETCH_OK", url);
+  snprintf(cmd, sizeof cmd, "curl -s -L -o /tmp/.wb.html '%s' && echo WB_FETCH_OK", url);
   int rc = system(cmd);
-  if (rc != 0) { printf("wbrowser: fetch failed (%s)\n", url); return -1; }
+  if (rc != 0) {   /* no curl in this disk? busybox wget (no TLS: http only) as the fallback */
+    snprintf(cmd, sizeof cmd, "wget -q -O /tmp/.wb.html '%s' && echo WB_FETCH_OK", url);
+    rc = system(cmd);
+  }
+  if (rc != 0) {   /* never silent: show the failure in the panel itself */
+    const char *fmt = "<html><body style=\"font-family:sans-serif;background:#2b2f36;color:#eee;padding:40px\">"
+                      "<h2>wbrowser could not fetch this page</h2><p>%s</p>"
+                      "<p style=\"color:#9ab\">The guest's fetch failed (curl + wget). Networking needs a working wisp relay.</p></body></html>";
+    char err[6400];
+    int n = snprintf(err, sizeof err, fmt, url);
+    printf("wbrowser: fetch failed (%s) -- showing the error in the panel\n", url);
+    wb_submit((int)(long)err, n, (int)(long)"", 0);   /* the error page is now in the panel */
+    return -2;
+  }
   FILE *f = fopen("/tmp/.wb.html", "r");
   if (!f) { printf("wbrowser: no /tmp/.wb.html\n"); return -1; }
   int n = (int)fread(html, 1, sizeof html - 1, f);
@@ -41,7 +54,8 @@ static int load(int argc, char **argv) {
 int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IONBF, 0);
   int hl = load(argc, argv);
-  if (hl < 0) return 1;
+  if (hl == -1) return 1;           /* nothing shown */
+  if (hl < 0) return 0;             /* -2-n: the error page is already in the panel */
   const char *base = argc > 2 ? argv[2] : "";
   printf("wbrowser: %d bytes, rendering in the tab engine\n", hl);
   int id = wb_submit((int)(long)html, hl, (int)(long)base, (int)strlen(base));

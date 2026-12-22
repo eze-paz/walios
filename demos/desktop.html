@@ -228,6 +228,7 @@
       };
       const manifest = {};
       for (const [prog, file] of Object.entries(list.programs)) manifest[prog] = 'pkg:' + file;
+      manifest.curl = 'pkg:curl.wasm';   // wbrowser fetches with curl: busybox wget has no TLS
       // ?trace: every syscall (kernel strace) into self.__trace, for debugging in a test harness
       if (TRACE) self.__trace = [];
       const msg = await WB.runMessage({ kind: 'terminal', base: '../kernel/', busybox: WB.BUSYBOX, pkgs: pkgIdx, autostart: false,
