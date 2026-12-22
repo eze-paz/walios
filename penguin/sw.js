@@ -2,7 +2,7 @@
 // (TCP through the relay, TLS done in wasm by @mercuryworkshop/epoxy-tls), and the HTML/CSS
 // is rewritten client-side so the page's links stay in the proxy. The Node server does
 // nothing for the browser but serve this file.
-import init, { EpoxyClient, EpoxyClientOptions } from './bin/epoxy-min.mjs';
+import init, { EpoxyClient, EpoxyClientOptions } from 'https://cdn.jsdelivr.net/npm/@mercuryworkshop/epoxy-tls@2.1.20-1/minimal/epoxy-bundled.js';
 
 const WISP = new URL(self.location.href).searchParams.get('wisp') || 'wss://hurt-agata-liventcord-api-7072e9a6.koyeb.app/';
 
