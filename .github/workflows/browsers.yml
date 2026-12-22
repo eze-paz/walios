@@ -5,7 +5,7 @@ name: browsers
 on:
   push:
     branches: [main]
-    paths: [kernel/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, .github/workflows/browsers.yml]
+    paths: [kernel/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, tests/e2e/e2e-node-rerun.mjs, .github/workflows/browsers.yml]
   workflow_dispatch:
 permissions: { contents: read }
 concurrency: { group: 'browsers-${{ github.ref }}', cancel-in-progress: true }
@@ -30,6 +30,9 @@ jobs:
         with: { node-version: 22 }
       - name: Playwright
         run: npm i --no-save playwright && npx playwright install --with-deps ${{ matrix.browser }}
+      - name: node, ten runs in one kernel
+        env: { BROWSER: '${{ matrix.browser }}' }
+        run: node tests/e2e/e2e-node-rerun.mjs
       - name: Site smoke
         env: { DEVICE: '${{ matrix.device }}' }
         run: |

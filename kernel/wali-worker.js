@@ -3656,6 +3656,10 @@ function takeRecycled(modKey) {
 }
 function offerRecycled(modKey, w, memory, bulk) {
   poolUsed = Date.now();
+  // A node worker is never pooled: it closes itself at exit and has no 'reincarnate', so the next
+  // node process got no 'ready' from it and hung. WebKit delivers 'exit' before the serve loop sees
+  // DONE, so there every node process came here, and every second `node` hung (2026-12-22).
+  if (NODE_STUB_RE.test(modKey)) { try { w.terminate(); } catch (_) {} keepDeadMem(modKey, memory, true); return; }
   let bytes = 0; try { bytes = memory ? memory.buffer.byteLength : 0; } catch (_) {}
   const snap = pristineSnap.get(modKey);
   if (bytes > (snap ? snap.length : 0) + (128 << 20)) { try { w.terminate(); } catch (_) {} return; }
