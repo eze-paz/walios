@@ -1,0 +1,84 @@
+# walios override of Alpine's main/libgpg-error: its lock object gets the size of walios's pthread_mutex_t.
+# configure makes src/lock-obj-pub.native.h by reading an ELF object with objdump and awk; for wasm that
+# fails quietly ("test: -lt: argument expected") and every program that uses the library stopped at start
+# with "gpgrt fatal: sizeof lock obj" (gpg-error itself, farm-2026-11-30-130; WebKit's processes).
+pkgname=libgpg-error
+pkgver=1.62
+pkgrel=1
+pkgdesc="Support library for libgcrypt"
+url="https://www.gnupg.org/"
+arch="all"
+license="GPL-2.0-or-later AND LGPL-2.1-or-later"
+subpackages="$pkgname-static $pkgname-dev $pkgname-doc $pkgname-lisp:lisp:noarch"
+source="https://gnupg.org/ftp/gcrypt/libgpg-error/libgpg-error-$pkgver.tar.bz2"
+
+build() {
+	./configure \
+		--build=$CBUILD \
+		--host=$CHOST \
+		--prefix=/usr \
+		--sysconfdir=/etc \
+		--mandir=/usr/share/man \
+		--localstatedir=/var \
+		--enable-install-gpg-error-config \
+		--enable-static \
+		--disable-nls
+	# the size is asked of the compiler, not assumed
+	local n=0 size=
+	while [ $n -le 128 ]; do
+		if printf '#include <pthread.h>\n_Static_assert(sizeof(pthread_mutex_t) == %s, "size");\n' $n |
+			${CC:-cc} $CFLAGS -x c -c - -o /dev/null 2>/dev/null; then size=$n; break; fi
+		n=$((n + 4))
+	done
+	[ -n "$size" ] || { echo "libgpg-error: sizeof(pthread_mutex_t) not found" >&2; return 1; }
+	echo "libgpg-error: lock object of $size bytes" >&2
+	local zeros; zeros=$(printf '0,%.0s' $(seq 1 $size)); zeros=${zeros%,}
+	cat > src/lock-obj-pub.native.h <<-H
+	## lock-obj-pub.native.h
+	## Written by walios's recipe (sizeof(pthread_mutex_t) = $size) - DO NOT EDIT
+	## To be included by mkheader into gpg-error.h
+
+	typedef struct
+	{
+	  long _vers;
+	  union {
+	    volatile char _priv[$size];
+	    long _x_align;
+	    long *_xp_align;
+	  } u;
+	} gpgrt_lock_t;
+
+	#define GPGRT_LOCK_INITIALIZER {1,{{$zeros}}}
+	##
+	H
+	make
+}
+
+check() {
+	make check
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+}
+
+dev() {
+	default_dev
+
+	amove usr/bin/yat2m
+}
+
+lisp() {
+	mkdir -p "$subpkgdir"/usr/
+	mv "$pkgdir"/usr/share "$subpkgdir"/usr/share/
+}
+
+static() {
+	pkgdesc="$pkgname static libraries"
+	mkdir -p "$subpkgdir"/usr/lib
+	mv "$pkgdir"/usr/lib/*.a "$subpkgdir"/usr/lib/
+}
+
+sha512sums="
+4af42ce0f63883cb3ce235562d9a360ed71528473ff2ae6efddffe61ee4cbb7954c55909b4b770243971b9e3eef8eed363fcd326320a929b6fc447baa61375e4  libgpg-error-1.62.tar.bz2
+"

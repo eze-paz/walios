@@ -1,0 +1,5 @@
+# tar --exclude patterns: what walios cannot use. The libraries are linked into the programs
+usr/lib/libwebkit2gtk-4.1*
+usr/lib/libjavascriptcoregtk-4.1*
+usr/lib/webkit2gtk-4.1
+usr/share/locale

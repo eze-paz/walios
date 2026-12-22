@@ -1,0 +1,176 @@
+# walios farm override of Alpine's community/webkit2gtk-4.1: WebKitGTK for GTK 3 on X11, static, for
+# wasm32. JavaScriptCore runs as an interpreter (CLoop): wasm cannot run machine code made at run
+# time, so there is no JIT and no WebAssembly. Left out, each because walios has no use or no
+# library for it yet: video and audio (gstreamer), WebGL, the bubblewrap sandbox, spell checking,
+# speech, gamepads, geolocation, libsecret, AVIF, JPEG XL, WOFF2, hyphenation, Wayland,
+# introspection, WebDriver. The programs: MiniBrowser, WebKitWebProcess, WebKitNetworkProcess.
+pkgname=webkit2gtk-4.1
+pkgver=2.54.4
+pkgrel=0
+pkgdesc="WebKit for GTK 3 (libsoup 3), interpreter only, for walios"
+url="https://webkitgtk.org/"
+arch="all"
+license="LGPL-2.0-or-later AND BSD-2-Clause"
+options="!check"
+# ruby and unifdef, which the build runs on the build machine, come from build/farm/apt-tools.sh
+makedepends="
+	cmake
+	gnutls-dev
+	gperf
+	gtk+3.0-dev
+	harfbuzz-dev
+	icu-dev
+	lcms2-dev
+	libepoxy-dev
+	libgcrypt-dev
+	libjpeg-turbo-dev
+	libpng-dev
+	libsoup3-dev
+	libtasn1-dev
+	libwebp-dev
+	libxml2-dev
+	libxslt-dev
+	libxt-dev
+	pango-dev
+	python3
+	samurai
+	sqlite-dev
+	"
+source="https://webkitgtk.org/releases/webkitgtk-$pkgver.tar.xz
+	cloopfix.patch
+	x11-include-order.patch
+	fix-bitcast.mjs
+	"
+builddir="$srcdir/webkitgtk-$pkgver"
+
+# edit <file> <perl expression> <grep -E that must match afterwards>: a port edit by pattern, checked,
+# so a new WebKit version fails here instead of building something else
+_edit() {
+	[ -f "$1" ] || { echo "webkit: no $1" >&2; return 1; }
+	perl -0pi -e "$2" "$1"
+	grep -qE "$3" "$1" || { echo "webkit: $1 did not change" >&2; return 1; }
+	echo "webkit: edited $1" >&2
+}
+
+prepare() {
+	default_prepare
+	# double-conversion: wasm has IEEE doubles with correct rounding (WebKit's copy does not know wasm)
+	_edit Source/WTF/wtf/dtoa/utils.h 's/#if (defined\(_M_X64\) \|\| defined\(__x86_64__\))/#if defined(__wasm__) || $1/' '__wasm__'
+	# RawHex has no constructor that `unsigned int` matches exactly on wasm32: two debug prints
+	_edit Source/JavaScriptCore/bytecode/ExpressionInfo.cpp 's/RawHex\(value\)/RawHex(static_cast<uint64_t>(value))/g' 'RawHex\(static_cast<uint64_t>\(value\)\)'
+	# an option of type `unsigned long` (size_t on wasm32) has no parse<> of its own
+	_edit Source/JavaScriptCore/runtime/Options.cpp 's/(template<>\s*\nstd::optional<OptionsStorage::Double> parse)/#if defined(__wasm32__)\ntemplate<>\nstd::optional<unsigned long> parse(const char* string)\n{\n    auto v = parse<OptionsStorage::Size>(string);\n    if (!v)\n        return std::nullopt;\n    return static_cast<unsigned long>(*v);\n}\n#endif\n\n$1/' 'std::optional<unsigned long> parse'
+	# JSC's GLib options API has converters for `unsigned` only where size_t is another type, which it
+	# takes to mean 64-bit; on wasm32 size_t is `unsigned long`, another type too
+	_edit Source/JavaScriptCore/API/glib/JSCOptions.cpp 's/#if CPU\(ADDRESS64\)/#if CPU(ADDRESS64) || defined(__wasm32__)/g' 'CPU\(ADDRESS64\) \|\| defined\(__wasm32__\)'
+	# webkit://gpu names a function that exists only with libdrm (an upstream slip in the no-libdrm build)
+	_edit Source/WebKit/UIProcess/API/glib/WebKitProtocolHandler.cpp 's/(\} else \{\n)#if PLATFORM\(GTK\)(\n\s+addTableRow\(hardwareAccelerationObject, "Buffer format"_s, renderBufferDescription\(request\)\);)/$1#if PLATFORM(GTK) && USE(LIBDRM)$2/' 'PLATFORM\(GTK\) && USE\(LIBDRM\)'
+	# DMABufBuffer::createEGLImage exists only with GBM; the UI process names it without (upstream slip): no image there
+	_edit Source/WebKit/UIProcess/gtk/AcceleratedBackingStore.cpp 's/(\n\s+)auto\* image = DMABufBuffer::createEGLImage\(\*glDisplay, dmaBufAttributes\);/\n#if USE(GBM)$1auto* image = DMABufBuffer::createEGLImage(*glDisplay, dmaBufAttributes);\n#else$1void* image = nullptr;\n#endif/' 'void\* image = nullptr'
+	# A message handler's address is taken (generated *MessageReceiver.cpp) before the types of its arguments are complete
+	# in six cases; clang then declares the handler as void(), which on wasm is another function type: wasm-ld warned
+	# "function signature mismatch" and bound the call to a stub that traps (the network process stopped on its first
+	# resource load, try 12). The generated code now completes a message's argument types first.
+	_edit Source/WebKit/Scripts/webkit/messages.py 's/\x27        IPC::%s<Messages::%s::%s>\(%s%%s\);\\n\x27 % \(dispatch_function, receiver\.name, message\.name, connection\)/\x27        static_assert(sizeof(Messages::%s::%s::Arguments) > 0); IPC::%s<Messages::%s::%s>(%s%%s);\\n\x27 % (receiver.name, message.name, dispatch_function, receiver.name, message.name, connection)/g; s/\x27        IPC::%s<Messages::%s::%s>\(connection, decoder%s, %s, &%s\);\\n\x27 % \(dispatch_function, receiver\.name, message\.name, maybe_reply_encoder,/\x27        static_assert(sizeof(Messages::%s::%s::Arguments) > 0); IPC::%s<Messages::%s::%s>(connection, decoder%s, %s, &%s);\\n\x27 % (receiver.name, message.name, dispatch_function, receiver.name, message.name, maybe_reply_encoder,/g' 'static_assert\(sizeof\(Messages::%s::%s::Arguments'
+	# A failed RELEASE_ASSERT is std::abort() in a build without DEVELOPER_MODE: the process ends with "Aborted" and nothing
+	# says where. On wasm it is WTFCrash(), a trap, and the host prints the trap with the names of the functions on the stack.
+	_edit Source/WTF/wtf/Assertions.h 's/#elif !ENABLE\(DEVELOPER_MODE\) && !OS\(DARWIN\)\n/#elif !ENABLE(DEVELOPER_MODE) && !OS(DARWIN) && !defined(__wasm__)\n/' '!OS\(DARWIN\) && !defined\(__wasm__\)'
+	# walios's <unistd.h> has fork() as a macro (fork is done with setjmp in the calling function), which
+	# takes Skia's SkStream::fork() for the system call: that method gets another name
+	local n=0 f2; for f2 in $(grep -rlE '\bfork\(\)' Source/ThirdParty/skia Source/WebCore/platform/graphics/skia 2>/dev/null); do
+		sed -i -E 's/\bfork\(\)/forkStream()/g' "$f2"; n=$((n + 1)); done
+	echo "webkit: SkStream::fork() renamed in $n files" >&2; [ $n -gt 0 ] || return 1
+	# WebKit's own libraries stay "shared" in its cmake files: the farm's compiler turns a -shared link into an
+	# archive that records what it needs, as for every package. (Switching them to STATIC in cmake broke
+	# WebKit's own wiring: its process programs then linked without WTF and WebCore, try 7.)
+}
+
+build() {
+	# unified sources need up to 2 GB per compile job
+	local mem_kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+	local compile_max=$(( mem_kb / (2 * 1024 * 1024) ))
+	[ "$compile_max" -lt 1 ] && compile_max=1
+	[ "$compile_max" -gt "${JOBS:-$compile_max}" ] && compile_max=$JOBS
+	export WEBKIT_NINJA_COMPILE_MAX=$compile_max
+	msg "WEBKIT_NINJA_COMPILE_MAX=$WEBKIT_NINJA_COMPILE_MAX"
+	# no debug information: it doubles the build's time and disk use. SIMDe takes clang's
+	# __FLT16_MIN__ as "_Float16 works", which is not so on wasm32.
+	export CFLAGS="$CFLAGS -g0 -U_FORTIFY_SOURCE -DSIMDE_FLOAT16_API=1 -Wno-error"
+	export CXXFLAGS="$CXXFLAGS -g0 -U_FORTIFY_SOURCE -DSIMDE_FLOAT16_API=1 -Wno-error"
+
+	# WebKit finds the overlay's ccache, a wasm program: run through the build host it loses the environment
+	# wali-cc takes the overlay's include path from ("zlib.h file not found" in Skia)
+	export WK_USE_CCACHE=NO
+	# The farm's glib names gsize "unsigned int"; size_t and uintptr_t are "unsigned long" on wasm32 (same
+	# size). C does not mind, C++ does: WebKit declares g_malloc(size_t) and passes size_t* for gsize*
+	# ("conflicting types for g_malloc"). For this build the overlay's glibconfig.h says long. The cure
+	# belongs in walios's glib (its configure should pick long, as size_t is), not here.
+	local gc="$OVERLAY/usr/lib/glib-2.0/include/glibconfig.h"
+	sed -i -e 's/^typedef signed int gssize;/typedef signed long gssize;/' -e 's/^typedef unsigned int gsize;/typedef unsigned long gsize;/' \
+		-e 's/^typedef signed int gintptr;/typedef signed long gintptr;/' -e 's/^typedef unsigned int guintptr;/typedef unsigned long guintptr;/' \
+		-e 's/^#define G_GSIZE_MODIFIER ""/#define G_GSIZE_MODIFIER "l"/' -e 's/^#define G_GSSIZE_MODIFIER ""/#define G_GSSIZE_MODIFIER "l"/' \
+		-e 's/^#define G_GSIZE_FORMAT "u"/#define G_GSIZE_FORMAT "lu"/' -e 's/^#define G_GSSIZE_FORMAT "i"/#define G_GSSIZE_FORMAT "li"/' \
+		-e 's/^#define G_GINTPTR_MODIFIER      ""/#define G_GINTPTR_MODIFIER      "l"/' -e 's/^#define G_GINTPTR_FORMAT        "i"/#define G_GINTPTR_FORMAT        "li"/' \
+		-e 's/^#define G_GUINTPTR_FORMAT       "u"/#define G_GUINTPTR_FORMAT       "lu"/' "$gc"
+	grep -q "typedef unsigned long gsize;" "$gc" || { echo "webkit: glibconfig.h did not change" >&2; return 1; }
+	echo "webkit: $(grep -cE "typedef (un)?signed long g(s?size|u?intptr);" "$gc") glib size types are long for this build" >&2
+
+	# at-spi2's .pc carries -DG_LOG_DOMAIN=atspi in its Cflags, which every WebKit file that logs through
+	# GLib then takes as its own domain ("use of undeclared identifier atspi"): dropped from the
+	# overlay's .pc files for this build, as the gtk+3.0 recipe does
+	local pcf; for pcf in $(grep -l G_LOG_DOMAIN "$OVERLAY"/usr/lib/pkgconfig/*.pc "$OVERLAY"/usr/share/pkgconfig/*.pc 2>/dev/null); do
+		sed -i 's/ *-DG_LOG_DOMAIN=[^ ]*//g' "$pcf" && echo "webkit: G_LOG_DOMAIN dropped from $pcf" >&2
+	done
+
+	cmake -B build -G Ninja \
+		-DPORT=GTK \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_SYSTEM_PROCESSOR=wasm32 \
+		-DCMAKE_SKIP_RPATH=ON \
+		-DCMAKE_INSTALL_PREFIX=/usr \
+		-DCMAKE_INSTALL_LIBDIR=lib \
+		-DUSE_GTK4=OFF \
+		-DENABLE_JIT=OFF -DENABLE_C_LOOP=ON -DENABLE_DFG_JIT=OFF -DENABLE_FTL_JIT=OFF \
+		-DENABLE_WEBASSEMBLY=OFF -DENABLE_SAMPLING_PROFILER=OFF \
+		-DUSE_SYSTEM_MALLOC=ON -DUSE_LIBBACKTRACE=OFF -DDEVELOPER_MODE=OFF \
+		-DENABLE_X11_TARGET=ON -DENABLE_WAYLAND_TARGET=OFF \
+		-DENABLE_MINIBROWSER=ON \
+		-DENABLE_DOCUMENTATION=OFF -DENABLE_INTROSPECTION=OFF -DENABLE_JOURNALD_LOG=OFF \
+		-DENABLE_API_TESTS=OFF -DENABLE_LAYOUT_TESTS=OFF -DENABLE_WEBDRIVER=OFF \
+		-DENABLE_VIDEO=OFF -DENABLE_WEB_AUDIO=OFF -DENABLE_MEDIA_STREAM=OFF -DENABLE_MEDIA_SOURCE=OFF \
+		-DENABLE_ENCRYPTED_MEDIA=OFF -DENABLE_WEB_CODECS=OFF -DENABLE_MEDIA_RECORDER=OFF \
+		-DENABLE_WEBGL=OFF -DENABLE_GAMEPAD=OFF -DENABLE_GEOLOCATION=OFF -DENABLE_PDFJS=OFF \
+		-DENABLE_SPELLCHECK=OFF -DENABLE_SPEECH_SYNTHESIS=OFF -DENABLE_BUBBLEWRAP_SANDBOX=OFF \
+		-DUSE_GSTREAMER=OFF -DUSE_GSTREAMER_WEBRTC=OFF -DUSE_GSTREAMER_TRANSCODER=OFF -DUSE_FLITE=OFF \
+		-DUSE_LIBSECRET=OFF -DUSE_AVIF=OFF -DUSE_JPEGXL=OFF -DUSE_WOFF2=OFF -DUSE_LIBHYPHEN=OFF \
+		-DUSE_LIBDRM=OFF -DUSE_GBM=OFF -DUSE_SYSPROF_CAPTURE=OFF -DUSE_SYSTEM_SYSPROF_CAPTURE=NO
+	# -k 0: one run lists every file that does not compile, not only the first
+	cmake --build build -- -k 0
+}
+
+package() {
+	DESTDIR="$pkgdir" cmake --install build
+	# the browser is the package's program (the farm publishes a package by a program in usr/bin);
+	# the two processes it starts stay in usr/libexec, where it looks for them
+	# wasm-ld left two of LLVM's "_bitcast" wrappers in WebKitWebProcess calling the real function without its
+	# arguments (it warns "function signature mismatch"; the program is then no valid wasm, try 9): they pass them on
+	local f; for f in "$pkgdir"/usr/libexec/webkit2gtk-4.1/*; do
+		node "$srcdir"/fix-bitcast.mjs "$f" "$f.fixed" >&2 && mv "$f.fixed" "$f" || return 1
+	done
+	# ICU's data file (Alpine: the package icu-data-en, which icu-libs depends on; walios publishes icu as one program,
+	# so nothing brought the data): without it ubrk_open fails and the web process stops at its first text (try 14)
+	local dat; for dat in "$OVERLAY"/usr/share/icu/*/icudt*.dat; do
+		[ -f "$dat" ] || { echo "webkit: no ICU data in the overlay" >&2; return 1; }
+		install -Dm644 "$dat" "$pkgdir/usr/share/icu/$(basename "$(dirname "$dat")")/$(basename "$dat")"
+		echo "webkit: ICU data $(basename "$dat") in the package" >&2
+	done
+	mkdir -p "$pkgdir"/usr/bin
+	mv "$pkgdir"/usr/libexec/webkit2gtk-4.1/MiniBrowser "$pkgdir"/usr/bin/MiniBrowser
+}
+
+sha512sums="
+9bb45ba392f3e714ed9c340cafa02f4d373868577058038a1420aa929a7af88aabc5e00d33b68e7691d1235bfb5ed24e3a54e2f339d81e3168b01d4c162f5818  webkitgtk-2.54.4.tar.xz
+49acf07095abb3c6114790b676f1fe4c1f6c4c4d66d2aed525e61291bd9857386749cc31a521e3f739758ed6d6b0e176a45543e7c58ca16c9c1b266222d362ed  cloopfix.patch
+0491cf01c9fcb4cc874374ab5a41592dd737285c3ca0d821c0de38b82be66e785a977ffc1dd547e48592961dde940c8e0133e927c8d5307b41b29984eb413b52  x11-include-order.patch
+3d64e4bececbc6a03508496d90075164d6adce3bcb84837b7a71c396c8dbae05b3a3c8606619824b2782fb8033f40015df021ab592f9717c7c64081ca78f30b1  fix-bitcast.mjs
+"

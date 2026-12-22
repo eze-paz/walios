@@ -20,7 +20,8 @@ env:
 jobs:
   build:
     runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
-    timeout-minutes: 120
+    # 120 for every wave but one that builds a package of build/workarounds/slow.txt needing more (webkit2gtk-4.1)
+    timeout-minutes: ${{ contains(inputs.chunks, 'webkit2gtk') && 350 || 120 }}
     strategy:
       fail-fast: false
       max-parallel: 20
