@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1';
 const ps = () => execFileSync('ps', ['-axo', 'pid=,comm=']).toString().split('\n').filter((l) => /WebContent/.test(l)).map((l) => parseInt(l, 10));
 const old = new Set(ps());
-const rig = await startRig({ browser: 'webkit', userAgent: UA });
+const rig = await startRig({ browser: 'webkit', userAgent: UA, persist: true });
 const foot = () => { let n = 0; for (const p of ps()) if (!old.has(p)) { try { const m = /Footprint: ([\d.]+) (\w)B/.exec(execFileSync('footprint', ['-p', String(p)], { stdio: ['ignore', 'pipe', 'ignore'] }).toString()); n += m[1] * { K: 1 / 1024, M: 1, G: 1024 }[m[2]]; } catch (_) {} } return Math.round(n); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hog = (n, s) => `python3 -c "

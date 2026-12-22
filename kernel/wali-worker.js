@@ -838,7 +838,7 @@ const DSK_LZ_DATA = { configurable: true, enumerable: true, get() { return dskLz
   set(v) { dskLzDrop(this); Object.defineProperty(this, 'data', { configurable: true, enumerable: true, writable: true, value: v }); } };
 function dskLzOut(f, x, size) {   // f's bytes are the extents x (of dskLzN); none in RAM
   if (dsk.res) dsk.res.delete(f);
-  delete f.pages; delete f.lzT; f.size = size; f.lz = { x, n: dskLzN, dv: f.dv | 0 }; f.lzOut = true;
+  pagesDrop(f.pages); delete f.pages; delete f.lzT; f.size = size; f.lz = { x, n: dskLzN, dv: f.dv | 0 }; f.lzOut = true;
   Object.defineProperty(f, 'data', DSK_LZ_DATA);
 }
 function dskLzDrop(f) { delete f.lz; delete f.lzOut; delete f.lzT; if (dsk && dsk.res) dsk.res.delete(f); }
@@ -1299,7 +1299,7 @@ function dskPlace(p) {   // parent directories exist, nothing of another kind is
 function dskInsert(f, at, add) {   // add goes in at offset at (the bytes from at move up)
   const old = dskFileBytes(f), nd = new Uint8Array(old.length + add.length);
   nd.set(old.subarray(0, at), 0); nd.set(add, at); nd.set(old.subarray(at), at + add.length);
-  delete f.pages; f.data = nd; f.size = nd.length; f.dv = (f.dv | 0) + 1;
+  pagesDrop(f.pages); delete f.pages; f.data = nd; f.size = nd.length; f.dv = (f.dv | 0) + 1;
 }
 // mine: this kernel's own records, put back on top after other kernels' were replayed
 // base (shared mode): u8[0] is at this offset of the image file dskLzN, and file contents become
@@ -1348,7 +1348,7 @@ function dskReplay(u8, from, to, mine, base, dm, trust, seen) {
       if (old && isF && old.sym === undefined && !old.fnode && !old.dev && !old.sock && old.br === undefined) {
         // in place: a descriptor open on this file sees the new bytes
         old.dv = (old.dv | 0) + 1;
-        if (x) dskLzOut(old, x, k); else { if (old.lz) dskLzDrop(old); delete old.pages; old.data = data; old.size = data.length; }
+        if (x) dskLzOut(old, x, k); else { if (old.lz) dskLzDrop(old); pagesDrop(old.pages); delete old.pages; old.data = data; old.size = data.length; }
         setF(old, m); old.dskBase = old.size; old.dskAO = true;
       } else {
         if (dirs.has(p)) dskRmTree(p);
@@ -3163,25 +3163,92 @@ function fileRead(f, pos, n, to) {
 // never stored (they read as zeros), as on tmpfs. Code that wants f.data whole still gets
 // it (made on demand); assigning f.data turns the file back into one buffer.
 const SPARSE_AT = 256 * 1024 * 1024, SPARSE_SOON = 8 << 20, PAGE_SZ = 1 << 20;
+// SCRATCH FILES GO TO DISK (2026-12-22). Under the tab's memory budget a file outside /root (/tmp,
+// /var/tmp ...) keeps at most DSK_RES_MAX of its pages in RAM, the same as the disk image's files;
+// the rest, and near the limit all of them (relieve), go to a private file in the browser's storage.
+// In f.pages a page is then a number, its place there. It stays out: reads and writes go to the disk
+// directly. The file belongs to this kernel alone and ends with it: a kernel holds a Web Lock on its
+// own, and removes those whose lock is free. No storage, or it is full: pages stay in RAM, as before.
+const SWAP_MIN = 256 << 10;        // a smaller file stays in RAM: a page takes 1 MB of the disk
+let swap = null, swapAsked = false, swapOut = 0;
+async function swapOpen() {
+  if (swapAsked) return; swapAsked = true;
+  try {
+    if (!navigator.locks || !navigator.storage || !navigator.storage.getDirectory) return;
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('walios-pkgtar', { create: true });
+    const lockOf = (n) => 'walios-pkgtar-use-' + n;             // (diskSweep's: it leaves a held one alone)
+    const name = 'swap-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => x.toString(16).padStart(2, '0')).join('') + '.bin';
+    await new Promise((res, rej) => { navigator.locks.request(lockOf(name), () => { res(); return new Promise(() => {}); }).catch(rej); });
+    const h = await (await dir.getFileHandle(name, { create: true })).createSyncAccessHandle();
+    swap = { h, end: 0, free: [], full: false, gone: new FinalizationRegistry((held) => { for (const at of held) swapFree(at); }) };
+    for await (const [n, e] of dir.entries()) if (e.kind === 'file' && n !== name && n.startsWith('swap-')) {
+      await navigator.locks.request(lockOf(n), { ifAvailable: true }, async (l) => { if (l) { try { await dir.removeEntry(n); } catch (_) {} } }); }
+  } catch (_) {}
+}
+function swapFree(at) { swap.free.push(at); swapOut--; swap.full = false;
+  if (!swapOut) { swap.free = []; swap.end = 0; try { swap.h.truncate(0); } catch (_) {} } }
+function swapPut(pg) {   // a page's bytes to the disk -> its place, or -1
+  if (!swap || swap.full) return -1;
+  const at = swap.free.length ? swap.free.pop() : swap.end;
+  let ok = false; try { ok = swap.h.write(pg, { at }) === PAGE_SZ; } catch (_) {}
+  if (!ok) { if (at !== swap.end) swap.free.push(at); swap.full = true; gcNudge(); return -1; }   // the browser's quota (a removed file gives its places back when it is collected)
+  if (at === swap.end) swap.end += PAGE_SZ;
+  swapOut++; return at;
+}
+// f.pages: a Map, i -> the page (or its place on disk). ram: the pages in RAM, oldest first. held: its places
+function newPages() { const m = new Map(); m.ram = []; m.held = null; return m; }
+function pageOut(m, i) {   // -> its buffer, free for another page, or null
+  const pg = m.get(i), at = swapPut(pg); if (at < 0) return null;
+  if (!m.held) { m.held = new Set(); swap.gone.register(m, m.held, m.held); }
+  m.held.add(at); m.set(i, at); return pg;
+}
+function pageDrop(m, i) { const pg = m.get(i); m.delete(i); if (typeof pg === 'number') { m.held.delete(pg); swapFree(pg); } else { const k = m.ram.indexOf(i); if (k >= 0) m.ram.splice(k, 1); } }
+function pagesDrop(m) { if (m && m.held) { swap.gone.unregister(m.held); for (const at of m.held) swapFree(at); m.held = null; } }
+function pagesOut(m) { while (m.ram.length) { if (!pageOut(m, m.ram[0])) return false; m.ram.shift(); } return true; }
+const NO_PAGE = new Uint8Array(PAGE_SZ);
+function pageNew(m, i) {   // a page of zeros at i -> false: no room anywhere
+  let pg = null;
+  if (FOOTPRINT_BUDGET && swap && m.ram.length * PAGE_SZ >= DSK_RES_MAX) { pg = pageOut(m, m.ram[0]); if (pg) { m.ram.shift(); pg.fill(0); } }
+  if (!pg) {
+    if (fileRoom(PAGE_SZ)) pg = new Uint8Array(PAGE_SZ);
+    else { m.set(i, NO_PAGE); if (pageOut(m, i)) return true; m.delete(i); return false; }
+  }
+  m.set(i, pg); m.ram.push(i); return true;
+}
+function pageRead(pg, out, o) {   // out.length bytes at o of the page
+  if (typeof pg !== 'number') { out.set(pg.subarray(o, o + out.length)); return; }
+  let n = -1; try { n = swap.h.read(out, { at: pg + o }); } catch (_) {}
+  if (n !== out.length) fileIoError = E.IO;
+}
+function pageWrite(pg, bytes, o) {   // (bytes may be a view of the program's shared memory: copied for the disk)
+  if (typeof pg !== 'number') { pg.set(bytes, o); return true; }
+  try { return swap.h.write(bytes.slice(), { at: pg + o }) === bytes.length; } catch (_) { return false; }
+}
+function fileOut(f) {   // a file's bytes from RAM to the disk, if it is one of those
+  if (f.pages) { if (f.pages.ram.length) pagesOut(f.pages); return; }
+  if (f.br !== undefined || f.dsk || f.pkg || f.bz || f.cz || f.lzOut || f.sym !== undefined || !(f.size >= SWAP_MIN)) return;
+  const d = czPlain(f); if (!d || d.byteLength !== d.buffer.byteLength) return;   // (a view: its buffer would stay)
+  sparseOn(f); pagesOut(f.pages);
+}
 function sparseOn(f) {
   if (f.pages) return;
   if (f.lzOut) dskLzIn(f);
   if (f.lz) dskLzDrop(f);
-  const pages = new Map(), d = f.data || new Uint8Array(0), n = Math.min(d.length, f.size);
-  for (let o = 0; o < n; o += PAGE_SZ) { const c = d.subarray(o, Math.min(n, o + PAGE_SZ)); if (c.some((x) => x)) { const pg = new Uint8Array(PAGE_SZ); pg.set(c); pages.set(o / PAGE_SZ, pg); } }
+  const pages = newPages(), d = f.data || new Uint8Array(0), n = Math.min(d.length, f.size);
+  for (let o = 0; o < n; o += PAGE_SZ) { const c = d.subarray(o, Math.min(n, o + PAGE_SZ)); if (c.some((x) => x)) { const pg = new Uint8Array(PAGE_SZ); pg.set(c); pages.set(o / PAGE_SZ, pg); pages.ram.push(o / PAGE_SZ); } }
   f.pages = pages;
   Object.defineProperty(f, 'data', { configurable: true, enumerable: true,
-    get() { const out = new Uint8Array(this.size); for (const [i, pg] of this.pages) out.set(pg.subarray(0, Math.max(0, Math.min(PAGE_SZ, this.size - i * PAGE_SZ))), i * PAGE_SZ); return out; },
-    set(v) { delete this.pages; Object.defineProperty(this, 'data', { configurable: true, enumerable: true, writable: true, value: v }); } });
+    get() { return sparseRead(this, 0, this.size); },
+    set(v) { pagesDrop(this.pages); delete this.pages; Object.defineProperty(this, 'data', { configurable: true, enumerable: true, writable: true, value: v }); } });
 }
 function sparseWrite(f, pos, bytes) {
   f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; if (!(pos >= f.dskBase)) f.dskAO = false;
   sparseOn(f);
   for (let done = 0; done < bytes.length;) {
     const i = Math.floor((pos + done) / PAGE_SZ), o = (pos + done) - i * PAGE_SZ, k = Math.min(PAGE_SZ - o, bytes.length - done);
-    let pg = f.pages.get(i);
-    if (!pg) { if (!fileRoom(PAGE_SZ)) { if (!done) { fileIoError = E.NOSPC; return 0; } bytes = bytes.subarray(0, done); break; } f.pages.set(i, pg = new Uint8Array(PAGE_SZ)); }
-    pg.set(bytes.subarray(done, done + k), o); done += k;
+    if (!(f.pages.has(i) || pageNew(f.pages, i)) || !pageWrite(f.pages.get(i), bytes.subarray(done, done + k), o)) {
+      if (!done) { fileIoError = E.NOSPC; return 0; } bytes = bytes.subarray(0, done); break; }
+    done += k;
   }
   f.size = Math.max(f.size, pos + bytes.length); f.mtimeMs = f.ctimeMs = Date.now();
   return bytes.length;
@@ -3191,12 +3258,12 @@ function sparseRead(f, pos, n) {
   const out = new Uint8Array(end - pos);
   for (let at = pos; at < end;) {
     const i = Math.floor(at / PAGE_SZ), o = at - i * PAGE_SZ, k = Math.min(PAGE_SZ - o, end - at);
-    const pg = f.pages.get(i); if (pg) out.set(pg.subarray(o, o + k), at - pos); at += k;
+    const pg = f.pages.get(i); if (pg !== undefined) pageRead(pg, out.subarray(at - pos, at - pos + k), o); at += k;
   }
   return out;
 }
 function sparseTrunc(f, n) {
-  for (const i of [...f.pages.keys()]) { if (i * PAGE_SZ >= n) f.pages.delete(i); else if ((i + 1) * PAGE_SZ > n) f.pages.get(i).fill(0, n - i * PAGE_SZ); }
+  for (const i of [...f.pages.keys()]) { if (i * PAGE_SZ >= n) pageDrop(f.pages, i); else if ((i + 1) * PAGE_SZ > n) pageWrite(f.pages.get(i), NO_PAGE.subarray(n - i * PAGE_SZ), n - i * PAGE_SZ); }
 }
 // app: an O_APPEND write. On the OPFS bridge it goes at the file's real end (OFS.APPEND), which
 // another kernel may have moved; pos (this kernel's f.size) is only a guess there.
@@ -3499,7 +3566,7 @@ function fileBytes() {   // in-RAM file data, recounted at most once a second (a
   if (Date.now() - fileBytesAt > 1000) {
     let n = 0; const seen = new Set();   // package files are views into one tar: the tar counts once
     for (const f of files.values()) { if (!f) continue;
-      if (f.pages) n += f.pages.size * PAGE_SZ;
+      if (f.pages) n += f.pages.ram.length * PAGE_SZ;
       else { const d = czPlain(f); if (d && d.buffer && !seen.has(d.buffer)) { seen.add(d.buffer); n += d.buffer.byteLength; } }
       if (f.cz) n += f.cz.byteLength || 0;
       if (f.lzT) n += f.lzT.b.length; }
@@ -3567,6 +3634,7 @@ function relieve(need) {
   const sum = () => { const h = heldParts(); let n = 0; for (const k in h) n += h[k]; return n; };
   const was = sum(), enough = () => was - sum() >= need;
   while (!enough() && dropSpareAny()) {}                          // idle workers and memories
+  if (!enough() && swap) { for (const f of files.values()) if (f) fileOut(f); fileBytesAt = 0; }   // scratch files, to the disk
   if (!enough()) evictIdleModules(RELIEVE_MOD_MS);                // programs that are not running: compiled code, images
   if (!enough()) {                                                // package files with a copy on disk or deflated
     for (const f of files.values()) { if (!f || czPlain(f) === undefined) continue;
@@ -3795,7 +3863,7 @@ procs ${procs.size} ${MB(pm)}
 disk_tars ${bzTars} replays ${tarReplays} file_ins ${bzIns} outs ${bzOuts} reads ${bzReads} ${bzReadMs.toFixed(0)}ms ${MB(bzReadBytes)}
 dead_mems ${deadMems.length} kept ${deadMemKept} reused ${deadMemReused} lost ${deadMemLost} why ${JSON.stringify(deadWhy)} nudges ${gcNudges}
 held ${MB(hs)} ${Object.entries(hp).map(([k, v]) => k + ' ' + MB(v)).join(' ')}
-budget ${MB(FOOTPRINT_BUDGET)} other_kernels ${MB(tabOthers())} relieved ${MB(relieved)} refused ${footRefused} ceiling ${(memCeil / 1048576).toFixed(1)} ${memCeilN}
+budget ${MB(FOOTPRINT_BUDGET)} other_kernels ${MB(tabOthers())} relieved ${MB(relieved)} refused ${footRefused} ceiling ${(memCeil / 1048576).toFixed(1)} ${memCeilN} swap ${swapOut} of ${swap ? swap.end / PAGE_SZ : -1}
 `;
 }
 function poolStatText() { let n = 0; for (const q of spares.values()) n += q.length; for (const q of recycled.values()) n += q.length; return `pool_workers ${n}\npool_trims ${poolTrims}\n`; }
@@ -10020,7 +10088,7 @@ class Process {
         const np = norm(nn, nh && nh.preopen ? nh.preopen : S.cwd.p);
         opfsFault(op); const f = files.get(op); if (!f) return NOENT;
         if (!isAppPath(np) && protectedDelete(S, op)) return 63;   // moving out of the workspace == deleting it
-        const bytes = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+        const bytes = (f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
         addFile(np, bytes.slice(), f.mode || 0o100644); rmEntry(op); return OK; },
       path_link: (odfd, oflags, optr, olen, ndfd, nptr, nlen) => { S.refresh();
         const on = td.decode(S.u8.slice(optr, optr + olen)), nn = td.decode(S.u8.slice(nptr, nptr + nlen));
@@ -10028,7 +10096,7 @@ class Process {
         const op = norm(on, oh && oh.preopen ? oh.preopen : S.cwd.p);
         const np = norm(nn, nh && nh.preopen ? nh.preopen : S.cwd.p);
         opfsFault(op); const f = files.get(op); if (!f) return NOENT;
-        const bytes = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+        const bytes = (f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
         addFile(np, bytes.slice(), f.mode || 0o100644); return OK; },
       // LLVM (yowasp's clang, run as a guest) needs these three as well.
       path_symlink: (optr, olen, dirfd, nptr, nlen) => { S.refresh();
@@ -10957,7 +11025,7 @@ function resolveExecKey(p, cwd, selfKey) {
     opfsFault(vp);
     const f = files.get(vp);
     if (f) {
-      const bytes = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+      const bytes = (f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
       if (bytes[0] === 0 && bytes[1] === 0x61 && bytes[2] === 0x73 && bytes[3] === 0x6d) {
         // Keyed by content identity too: `cc` rewrites /root/hello and the next `./hello`
         // must run the NEW binary, not the cached compile of the old one.
@@ -11050,7 +11118,7 @@ function x86ExecRewrite(p, argv, cwd) {
   opfsFault(vp);
   const f = files.get(vp);
   if (!f || f.sym !== undefined || (!f.lzOut && f.data === undefined && f.br === undefined) || f.size < 64) return null;
-  const h = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, 20) : f.data.subarray(0, 20);   // (lzOut: f.data would read the whole program from the disk image)
+  const h = (f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, 20) : f.data.subarray(0, 20);   // (lzOut: f.data would read the whole program from the disk image)
   if (!(h[0] === 0x7f && h[1] === 0x45 && h[2] === 0x4c && h[3] === 0x46)) return null;
   if (h[4] !== 2 || h[5] !== 1 || (h[18] | (h[19] << 8)) !== 62) {
     return { enoexec: true, why: `${vp0}: not an x86-64 program (ELF class ${h[4]}, machine ${h[18] | (h[19] << 8)})` };
@@ -11077,7 +11145,7 @@ function scriptExecRewrite(p, argv, cwd, given) {
   opfsFault(vp);
   const f = files.get(vp);
   if (!f || f.sym !== undefined || !f.lzOut && f.data === undefined && f.br === undefined) return null;
-  const head = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, 256) : f.data.subarray(0, Math.min(256, f.size));
+  const head = (f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, 256) : f.data.subarray(0, Math.min(256, f.size));
   if (head.length >= 4 && head[0] === 0 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d) return null; // wasm
   if (head.length >= 2 && head[0] === 0x23 && head[1] === 0x21) { // '#!'
     let nl = head.indexOf(0x0a); if (nl < 0) nl = head.length;
@@ -11153,13 +11221,13 @@ function vfsWasmKey(p, cwd) {
   opfsFault(vp);
   const f = files.get(vp);
   if (!f || f.sym !== undefined || (!f.lzOut && f.data === undefined && f.br === undefined) || f.size < 8) return null;
-  const head = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, 4) : f.data.subarray(0, 4);
+  const head = (f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, 4) : f.data.subarray(0, 4);
   if (!(head[0] === 0 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d)) return null;
   if (!((f.mode ?? 0o100755) & 0o111)) return null;   // not executable: the EACCES path below
   const key = 'vfs:' + vp + '@' + f.size + ':' + Math.floor(f.mtimeMs || 0);
   { const k = vfsAlias.get(key); if (k && modCache.has(k)) return k; }
   if (!modCache.has(key)) {
-    const bytes = ((f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size)).slice();
+    const bytes = ((f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size)).slice();
     const same = printKey.get(contentPrint(bytes));
     if (same && same !== key && modCache.has(same)) { vfsAlias.set(key, same); return same; }
     try { compileGuest(key, bytes); }
@@ -11404,7 +11472,7 @@ self.onmessage = async (ev) => {
   if (m.t === 'stdin-eof') { stdinEOF = true; const w = stdinWaiters; stdinWaiters = []; for (const f of w) f(); return; }
   if (m.t === 'dumpfile') { try { const p = norm(m.path, '/'); const f = files.get(p);
     if (!f) { self.postMessage({ t: 'dumpfile', path: m.path, b64: null }); return; }
-    const bytes = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+    const bytes = (f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
     let s = ''; for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
     self.postMessage({ t: 'dumpfile', path: m.path, b64: btoa(s) }); } catch (e) { self.postMessage({ t: 'dumpfile', path: m.path, b64: null, err: String(e) }); } return; }
   if (m.t === 'readfile') { try { const p = norm(m.path, '/'); const f = files.get(p); const isdir = dirs.has(p);
@@ -11432,7 +11500,7 @@ self.onmessage = async (ev) => {
     STRACE = !!m.strace;
     if (m.packages && m.packages.index) { if (!PKG_CFG || PKG_CFG.index !== m.packages.index) pkgFilesP = null; PKG_CFG = m.packages; }
     if (m.footprintBudgetMB > 0) FOOTPRINT_BUDGET = m.footprintBudgetMB * 1048576;   // tests: the iOS footprint budget on any browser
-    if (FOOTPRINT_BUDGET) tabMemJoin(m.tabMem);
+    if (FOOTPRINT_BUDGET) { tabMemJoin(m.tabMem); swapOpen(); }
     opfsEpoch = Date.now();   // listings from earlier runs are refreshed on first use (see opfsLoadDir)
     // One engine: a worker per process, blocking on SharedArrayBuffer. A page that is not
     // cross-origin isolated (an Android app before 1.9.1, a WebView without the allowlist) has no SAB.
@@ -11549,7 +11617,7 @@ self.onmessage = async (ev) => {
       const vp = norm(m.vfsMain, '/'); const f = files.get(vp);
       if (!f) throw new Error('vfsMain not found: ' + vp);
       rootKey = 'vfs:' + vp;
-      const bytes = (f.br !== undefined || f.lzOut) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+      const bytes = (f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
       if (!modCache.has(rootKey)) compileGuest(rootKey, bytes.slice());
     }
     let rootFds;

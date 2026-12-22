@@ -180,10 +180,13 @@ export async function startRig(o = {}) {
     const blockRelay = (on) => { relayBlocked = !!on; if (on) dropRelay(); };
     return { browser, page, port, base, logs, close, stats, call, dropRelay, blockRelay, server, index: idx, wispUrl: 'ws://127.0.0.1:' + port + '/wisp' };
   }
-  const browser = await pw[o.browser || process.env.BROWSER || 'chromium'].launch({ headless: true, args: o.args || [] });
+  // o.persist: a profile on disk (a new one, removed at close): WebKit gives a private window no OPFS
+  const type = pw[o.browser || process.env.BROWSER || 'chromium'], profile = o.persist ? fs.mkdtempSync(path.join(os.tmpdir(), 'walios-rig-')) : null;
+  let browser = profile ? null : await type.launch({ headless: true, args: o.args || [] });
   const ctxOpts = o.phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3,
     userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36' } : o.userAgent ? { userAgent: o.userAgent } : {};
-  const ctx = await browser.newContext(ctxOpts);
+  const ctx = profile ? await type.launchPersistentContext(profile, { headless: true, args: o.args || [], ...ctxOpts }) : await browser.newContext(ctxOpts);
+  if (profile) browser = { close: async () => { await ctx.close(); fs.rmSync(profile, { recursive: true, force: true }); } };
   const page = await ctx.newPage();
   const logs = [];
   page.on('console', (m) => { logs.push(m.type() + ': ' + m.text()); if (logs.length > 2000) logs.shift(); });
