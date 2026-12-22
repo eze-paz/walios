@@ -116,7 +116,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: want
-        run: echo "of=$(sed -n 's/^fuse: *\(pg-shared-libs-[0-9]*\)$/\1/p' penguin/shlibs/request)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "of=$(sed -n 's/^fuse: *\(pg-shared-libs-[0-9]*\)$/\1/p' penguin/shlibs/request)" >> "$GITHUB_OUTPUT"
       - if: steps.want.outputs.of
         uses: actions/setup-node@v4
         with: { node-version: '24' }
