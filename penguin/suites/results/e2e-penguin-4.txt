@@ -110,8 +110,8 @@ coi unixodbc pass
 coi vanessa_socket pass 
 coi xapian-core pass 
 coi xtrans pass 
-coi zmap differs Dec 20 17:57:15.506 [INFO] zmap: By default, ZMap will output the unique IP addresses of hosts that respond successfully (e.g., SYN-ACK packet). This is equivalent to running ZMap with the following f  [node host: [32mNov 27 00:07:12.145 [INFO] zmap: By default, ZMap will output the uniq]
-coi: 114 cases in 320s, 0 retried after an address-space failure
+coi zmap differs Dec 22 01:35:08.327 [INFO] zmap: By default, ZMap will output the unique IP addresses of hosts that respond successfully (e.g., SYN-ACK packet). This is equivalent to running ZMap with the following f  [node host: [32mNov 27 00:07:12.145 [INFO] zmap: By default, ZMap will output the uniq]
+coi: 114 cases in 370s, 0 retried after an address-space failure
 works in coi: 109/114 {"coi:pass":109,"coi:differs":2,"coi:fail":2,"coi:timeout":1} shadowed by a busybox applet: 2
 coi perl-parse-syslog pass 
 coi perl-probe-perl pass 
@@ -150,6 +150,6 @@ coi unixodbc pass
 coi vanessa_socket pass 
 coi xapian-core pass 
 coi xtrans pass 
-coi zmap differs Dec 20 17:57:15.506 [INFO] zmap: By default, ZMap will output the unique IP addresses of hosts that respond successfully (e.g., SYN-ACK packet). This is equivalent to running ZMap with the following f  [node host: [32mNov 27 00:07:12.145 [INFO] zmap: By default, ZMap will output the uniq]
-coi: 114 cases in 320s, 0 retried after an address-space failure
+coi zmap differs Dec 22 01:35:08.327 [INFO] zmap: By default, ZMap will output the unique IP addresses of hosts that respond successfully (e.g., SYN-ACK packet). This is equivalent to running ZMap with the following f  [node host: [32mNov 27 00:07:12.145 [INFO] zmap: By default, ZMap will output the uniq]
+coi: 114 cases in 370s, 0 retried after an address-space failure
 works in coi: 109/114 {"coi:pass":109,"coi:differs":2,"coi:fail":2,"coi:timeout":1} shadowed by a busybox applet: 2

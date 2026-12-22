@@ -49,7 +49,7 @@ coi lua-sql pass
 coi lua-xctrl pass 
 coi lzo pass 
 coi mdev-conf pass 
-coi mrtg differs 2026-12-20 17:51:41, /bin/rateup for MRTG 2.17.10 Usage: /bin/rateup -f <parameter file> /bin/rateup directory basename [sampletime] [t sampletime] [-(t)ransparent] [-(b)order][u|a|g|h|m in out abs_ma  [node host: 2026-11-27 02:05:42, mrtg for MRTG 2.17.10]
+coi mrtg differs 2026-12-22 01:29:30, /bin/rateup for MRTG 2.17.10 Usage: /bin/rateup -f <parameter file> /bin/rateup directory basename [sampletime] [t sampletime] [-(t)ransparent] [-(b)order][u|a|g|h|m in out abs_ma  [node host: 2026-11-27 02:05:42, mrtg for MRTG 2.17.10]
 coi nasm pass 
 coi ngtcp2 pass 
 coi oniguruma pass 
@@ -113,7 +113,7 @@ coi vanessa_adt pass
 coi wireless-tools pass 
 coi xorgproto pass 
 coi zlib pass 
-coi: 114 cases in 330s, 0 retried after an address-space failure
+coi: 114 cases in 227s, 0 retried after an address-space failure
 works in coi: 108/114 {"coi:pass":108,"coi:differs":5,"coi:fail":1} shadowed by a busybox applet: 3
 coi perl-pod-parser pass 
 coi perl-set-intspan pass 
@@ -153,5 +153,5 @@ coi vanessa_adt pass
 coi wireless-tools pass 
 coi xorgproto pass 
 coi zlib pass 
-coi: 114 cases in 330s, 0 retried after an address-space failure
+coi: 114 cases in 227s, 0 retried after an address-space failure
 works in coi: 108/114 {"coi:pass":108,"coi:differs":5,"coi:fail":1} shadowed by a busybox applet: 3

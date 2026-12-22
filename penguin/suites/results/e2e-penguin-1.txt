@@ -112,7 +112,7 @@ coi valkey pass
 coi wireless-regdb pass 
 coi xmltoman fail rc=2 Couldn't open --version: No such file or directory at /usr/bin/xmltoman line 220.
 coi zip differs Copyright (c) 1990-2008 Info-ZIP - Type 'zip "-L"' for software license. This is Zip 3.0 (July 5th 2008), by Info-ZIP. Currently maintained by E. Gordon. Please send bug reports to the authors using t  [node host: Copyright (c) 1990-2008 Info-ZIP - Type 'zip -L' for software license.]
-coi: 114 cases in 354s, 0 retried after an address-space failure
+coi: 114 cases in 235s, 0 retried after an address-space failure
 works in coi: 108/114 {"coi:pass":108,"coi:fail":4,"coi:differs":2} shadowed by a busybox applet: 1
 coi perl-params-validate pass 
 coi perl-pod-eventual pass 
@@ -152,5 +152,5 @@ coi valkey pass
 coi wireless-regdb pass 
 coi xmltoman fail rc=2 Couldn't open --version: No such file or directory at /usr/bin/xmltoman line 220.
 coi zip differs Copyright (c) 1990-2008 Info-ZIP - Type 'zip "-L"' for software license. This is Zip 3.0 (July 5th 2008), by Info-ZIP. Currently maintained by E. Gordon. Please send bug reports to the authors using t  [node host: Copyright (c) 1990-2008 Info-ZIP - Type 'zip -L' for software license.]
-coi: 114 cases in 354s, 0 retried after an address-space failure
+coi: 114 cases in 235s, 0 retried after an address-space failure
 works in coi: 108/114 {"coi:pass":108,"coi:fail":4,"coi:differs":2} shadowed by a busybox applet: 1

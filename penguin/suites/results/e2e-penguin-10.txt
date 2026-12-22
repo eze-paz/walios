@@ -37,7 +37,7 @@ coi libmd pass
 coi libnfnetlink pass 
 coi libresample pass 
 coi libtheora pass 
-coi libwebsockets differs [2026/12/20 17:52:58:0911] N: libwebsockets test client - license MIT [2026/12/20 17:52:58:0939] N: (C) Copyright 2010-2018 Andy Green <andy@warmcat.com> /bin/libwebsockets-test-client: option require  [node host: [35;1m[2026/11/30 10:09:42:4370] N: libwebsockets tes]
+coi libwebsockets differs [2026/12/22 01:30:25:1325] N: libwebsockets test client - license MIT [2026/12/22 01:30:25:1351] N: (C) Copyright 2010-2018 Andy Green <andy@warmcat.com> /bin/libwebsockets-test-client: option require  [node host: [35;1m[2026/11/30 10:09:42:4370] N: libwebsockets tes]
 coi libxi pass 
 coi libxv pass 
 coi log4cplus pass 
@@ -112,7 +112,7 @@ coi utmps pass
 coi wget pass 
 coi xmlindent pass 
 coi yx pass 
-coi: 113 cases in 276s, 0 retried after an address-space failure
+coi: 113 cases in 315s, 0 retried after an address-space failure
 works in coi: 107/113 {"coi:pass":107,"coi:differs":2,"coi:fail":3,"coi:timeout":1} shadowed by a busybox applet: 3
 coi perl-php-serialization pass 
 coi perl-role-tiny pass 
@@ -152,5 +152,5 @@ coi utmps pass
 coi wget pass 
 coi xmlindent pass 
 coi yx pass 
-coi: 113 cases in 276s, 0 retried after an address-space failure
+coi: 113 cases in 315s, 0 retried after an address-space failure
 works in coi: 107/113 {"coi:pass":107,"coi:differs":2,"coi:fail":3,"coi:timeout":1} shadowed by a busybox applet: 3

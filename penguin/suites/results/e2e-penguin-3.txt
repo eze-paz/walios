@@ -113,7 +113,7 @@ coi vanessa_logger pass
 coi x265 pass 
 coi xtables-addons pass 
 coi zlib-ng pass 
-coi: 114 cases in 225s, 0 retried after an address-space failure
+coi: 114 cases in 239s, 0 retried after an address-space failure
 works in coi: 110/114 {"coi:differs":2,"coi:pass":110,"coi:fail":2} shadowed by a busybox applet: 1
 coi perl-posix-strftime-compiler pass 
 coi perl-snmp-session pass 
@@ -153,5 +153,5 @@ coi vanessa_logger pass
 coi x265 pass 
 coi xtables-addons pass 
 coi zlib-ng pass 
-coi: 114 cases in 225s, 0 retried after an address-space failure
+coi: 114 cases in 239s, 0 retried after an address-space failure
 works in coi: 110/114 {"coi:differs":2,"coi:pass":110,"coi:fail":2} shadowed by a busybox applet: 1

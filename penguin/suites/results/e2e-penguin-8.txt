@@ -112,7 +112,7 @@ coi util-linux pass
 coi vulkan-loader pass 
 coi xkeyboard-config pass 
 coi yaml pass 
-coi: 113 cases in 221s, 0 retried after an address-space failure
+coi: 113 cases in 341s, 0 retried after an address-space failure
 works in coi: 108/113 {"coi:pass":108,"coi:differs":1,"coi:fail":4} shadowed by a busybox applet: 3
 coi perl-pathtools pass 
 coi perl-regexp-ipv6 pass 
@@ -152,5 +152,5 @@ coi util-linux pass
 coi vulkan-loader pass 
 coi xkeyboard-config pass 
 coi yaml pass 
-coi: 113 cases in 221s, 0 retried after an address-space failure
+coi: 113 cases in 341s, 0 retried after an address-space failure
 works in coi: 108/113 {"coi:pass":108,"coi:differs":1,"coi:fail":4} shadowed by a busybox applet: 3
