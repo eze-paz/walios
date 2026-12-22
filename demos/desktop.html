@@ -35,6 +35,7 @@
   #tools{position:fixed;bottom:8px;left:8px;display:none;gap:6px;z-index:5;opacity:.35;transition:opacity .2s}
   #tools:hover{opacity:1}
   #tools button{padding:6px 10px;font-size:12px}
+  #note{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);display:none;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 16px}
   #log{position:fixed;left:8px;bottom:44px;width:min(720px,calc(100vw - 16px));height:min(60vh,520px);display:none;z-index:6;
     margin:0;padding:10px;box-sizing:border-box;overflow:auto;background:rgba(8,11,14,.94);border:1px solid var(--line);border-radius:10px;
     font:12px/1.45 var(--mono);color:#b9c6cf;white-space:pre-wrap;word-break:break-all}
@@ -46,8 +47,9 @@
   <h1><b>walios</b> desktop</h1>
   <p>XFCE running inside this browser tab. The X server, window manager, panel, file manager and apps
     (terminal, text editor, PDF viewer, image viewer, task manager) are Linux programs compiled to WebAssembly,
-    running on walios's kernel. Nothing runs on a server.</p>
-  <p id="size">The first start downloads about 195 MB of packages. After that, they load from your browser's cache.</p>
+    running on walios's kernel. Chromium, in the dock, is Alpine Linux's own x86-64 build, run by an emulator. Nothing runs on a server.</p>
+  <p id="size">The first start downloads about 195 MB of packages. After that, they load from your browser's cache.
+    Chromium is another 240 MB, the first time you open it.</p>
   <div class="row">
     <button id="go">Start the desktop</button>
     <a href="terminal.html" class="ghost" style="text-decoration:none"><button class="ghost" type="button">Back to the terminal</button></a>
@@ -61,6 +63,7 @@
     Startup takes a minute or two. <a href="https://github.com/eze-paz/walios">Source</a></p>
 </div></div>
 <div id="tools"><button class="ghost" id="logbtn" type="button">Log</button><button class="ghost" id="fsbtn" type="button">Full screen</button></div>
+<div id="note" role="status"></div>
 <pre id="log"></pre>
 
 <script src="../kernel/walios-backend.js?v=cfg1"></script>
@@ -133,7 +136,41 @@
   }
 
   // What runs in walios: the X server at the window's size, then the XFCE session.
-  const SCRIPT = [
+  const CHROMIUM_ICON = 'iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAFu0lEQVRo3s2aTUgcZxjHfzOzu7qzfq67ietHTGOMNSamEJe2lNiChxJShG4aCEFPgkIOITkUoZ5TsJeEHlJc8BRvRQtSCCHYg9BeqiSYWJuGJOomrOkatcZdjeusPczM1uiqM7Or9YG57Mw88/8/X+/zvPsKZEB87aM+oBE4rV0eoGbDY+PADDCiXXfD3XWRdL8tpAHaAzRr12mLakaAXqA33F03sycENOCdQBsgkxmJAUHgulkiggngMnBVA58p4KmIXAduhLvrljJGwNc+WgP0pYjr3ZIHwKVwd934Tg+KBsAHgOE9BA/wATCsfds6AV/7aJtmeZm9Fxno0zCYDyHtxW72h7SHu+uChglorutjf8n5cHdd/44EtIQd/p/CZqcKVb8xscUUpbJvH4LXc+JHDeOWSXx1j6uNWanVMG4OobaemOfF9Ozk/alZy9Y/V+HgQkMhRw/J+LxOnNkSAPFVWFhaY3YxwcTMGotv19INpYqA3zEDYFt3o7PkQKE8+fcbZpfjpoFfCRRzsjo/5X27DYpyBYpyJap8EJ5L8OhFwioRWesGriU90NYT8wCTgDw7v8ivf00b1vbdOTcXz/qw2dRoXIgqjD19y8uIwsNJ1RAnK+yUeiVqK7PIc6leURLwKKTwLJJIywu6B5r1xHUX5FBR4GRyfudW5Psvi/jq85Ik8IGhKB2DKd77Q/foG7oanTQ1uMhzSZyqkJBEePIqYcULzcBNcR2BpFSVewxZXgcfmo7T1PU6NfgN0jG4RFPXa0LTKqkT5RJHvKIVLzQDCG09sXJgauPdZ6EIY+F/toz5H76uwmYTCU3Habk1x5OYuXiukgVuXy6kvNiOkoBfxlat5MRhEfg01Z1DJW6ypNSWuRIoxmYTWYgqlsADPImt0XJrjoWogiTCiTJLXjgjbjVN2SSJUxVFKa2vV5uBoagl8OtJDAxF1UW0UCQny/R8dVrcbhz0uvM46HK889uFhsJk0hqJeSM5sRBV1HjwWCOwZcaKosCx8ne9cPSQus6NPX2bseVV1+XOMR1GHnGn1qEgz8URt+u/fsnrBOBlRMkYAV1XntO0B2oMUa5cV1b19kBfpDIhui67zfy7hghkZ9k5VVq4L7s7w0FXUlxArkNiaVlJtgeZEl1XfNUagXEjD9okieNlbsKRZQBKvVLGCOi6FpZMl+RxUdvuMyQHPPk8D6vxWluZlbkmX9M1u2i6J5oRte09w/LbczXT8lwSXY3OtMF3NTqTHerEjGkPjJgm8CIq8eeUGqxNDS6qZMvbq1TJAk0NaokOz1maD0ZE4J7Zt34aXmVVUb1w+3KhJRJ6M5fnklAS8DBkaS4YFIOt8iuzXpiYX+PO8AoA5cV20yTWd6IAI09Xia6Yt37A7wjrZbTX7Ns/jyncHYknSQx0FBnKia5GJwMdRUnwgw/ihOYsNYS9KUdKs1q+qJU4W+/AplVVoyPlqgJ3hlcIL4I333QIJkfK9bsSNzZuWRieKgoEAn471eXG1obHIYX+3+O8iYO/0tJ6cjPgd1zbtK1i1QvriTRUSxzySngLBLIdqvrllTUi82tMRRSGHitMzKshc+aYhCvbuvU3bS229cS+Qf2DYdflsFvg/TJL1u8M+B3fbtUL3QRGdxu8TYSjPkvgH2gYUzdzwVY5BlzU3LRrUl0sJpPeZOhcCvgdsW270WCrPA607Bb4HAeUui0N8C0Bv2PcUDsdbJX7gfbdIHC8VEI0j7894Hf0m5oHgq1yMNMkDuQKuHMFK+CDlgYajcT5TOVETaloNubPbwfe0ESmhVM98Cgd8JUeEafDsPXvA/VbhY3pkVJL7A9Rt7VNe8MuwnsHRaNW7wQ+SZWwqcR0QGortqmjBnVlIiXbV57kUQN9hTUqlqcRjciOhz3yswU+PrZl0U8e9jALPG0CG8iUAZ+R4rjNR5USBS4BNh+3uRfwO16l++1/AZmD5yWUSwoMAAAAAElFTkSuQmCC';
+  // What the launcher asks for (hostChannel's onCall): its download, with progress, into the cache the kernel reads; and a word while it starts.
+  let noteTimer = 0;
+  const note = (t, ms) => { clearTimeout(noteTimer); $('note').textContent = t; $('note').style.display = t ? 'block' : 'none'; if (ms) noteTimer = setTimeout(() => note(''), ms); };
+  async function chromiumCall(f) {
+    const st = f.op === 'chromium' && f.args && f.args.stage;
+    if (!st) return { ok_call: false, error: 'unknown host op ' + f.op };
+    if (st === 'start') note('Starting Chromium…', 12000);
+    else if (st === 'failed') note('Chromium could not be downloaded. Click it again to retry.', 10000);
+    else try {
+      const [url] = await WB.links('chromium.tar.gz', '../kernel/'), size = (await WB.packageIndex('../kernel/')).files['chromium.tar.gz'].size;
+      const cache = await caches.open(ASSET_CACHE);
+      if (!await cache.match(url)) {
+        const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status);
+        let got = 0; const tell = () => note('Downloading Chromium: ' + mb(got) + ' of ' + mb(size) + ' (first time only)'); tell();
+        await cache.put(url, new Response(r.body.pipeThrough(new TransformStream({ transform(b, c) { got += b.length; tell(); c.enqueue(b); } })), { headers: { 'content-type': 'application/gzip' } }));
+      }
+      note('Unpacking Chromium…');
+    } catch (e) { log('[desktop] Chromium download: ' + ((e && e.message) || e) + '\n'); note(''); }   // the kernel's own fetch tries again
+    return { ok_call: true };
+  }
+
+  // Chromium: a launcher (chromium.sh) and its icon; the browser itself is fetched on the first launch.
+  const CHROMIUM_DESKTOP = ['[Desktop Entry]', 'Type=Application', 'Name=Chromium', 'GenericName=Web Browser', "Comment=Alpine's x86-64 Chromium, run by walios's x86-64 emulator",
+    'Exec=chromium %U', 'Icon=/usr/share/pixmaps/chromium.png', 'Categories=Network;WebBrowser;', 'StartupNotify=false'].join('\n');
+  const file = (path, text) => `cat > ${path} <<'__EOF'\n${text.replace(/\r/g, '').replace(/\n$/, '')}\n__EOF`;
+  const script = (launcher, icon) => { const chromium = [
+    'mkdir -p /usr/share/pixmaps /usr/share/applications',
+    file('/usr/bin/chromium', launcher),
+    file('/usr/share/applications/chromium.desktop', CHROMIUM_DESKTOP),
+    // in the dock's web browser place (and the Applications menu); not an icon on the desktop: GLib's spawn in thunar reports a failure for those
+    'c=/root/.config/xfce4/xfconf/xfce-perchannel-xml; mkdir -p $c; sed s/xfce4-web-browser.desktop/chromium.desktop/ /etc/xdg/xfce4/panel/default.xml > $c/xfce4-panel.xml',   // (startxfce4-walios writes it without that place)
+    'chmod 755 /usr/bin/chromium',
+    `echo ${icon} | base64 -d > /usr/share/pixmaps/chromium.png`,
+  ]; return [
     'for p in xkbcomp Xvfb; do [ -e /usr/bin/$p ] || ln -s /bin/$p /usr/bin/$p 2>/dev/null; done',
     'echo __STAGE starting the X server',
     `Xvfb :0 -screen 0 ${SW}x${SH}x24 -listen tcp -ac -nolock -fbdir /tmp >/tmp/xvfb.log 2>&1 &`,
@@ -141,6 +178,7 @@
     'i=0; until xsetroot -solid "#2b3a44" 2>/dev/null || [ $i -ge 240 ]; do sleep 0.5; i=$((i+1)); done',
     'echo __XREADY',
     'cd /root',
+    ...chromium,
     'echo __STAGE starting XFCE',
     'startxfce4-walios >/tmp/session.log 2>&1 &',
     'S=$!',
@@ -149,11 +187,11 @@
     'deskenv() { export XDG_RUNTIME_DIR=/run/user/0 XDG_CURRENT_DESKTOP=XFCE XDG_MENU_PREFIX=xfce- DBUS_SESSION_BUS_ADDRESS="$(head -1 /run/user/0/dbus-addr 2>/dev/null)"; s=$(ls -d /usr/share/walios-schemas/*/ 2>/dev/null | tr "\\n" :); export GSETTINGS_SCHEMA_DIR="${s%:}"; }',
     /[?&]noreadme\b/.test(location.search) ? '' : '( sleep 30; deskenv; mousepad /root/Desktop/README.txt >/tmp/mousepad.log 2>&1; echo "__mousepad exited $?"; tail -c 1500 /tmp/mousepad.log ) &',
     // ?debug: what the session's programs said, a minute in (the Log button shows it)
-    /[?&]debug\b/.test(location.search) ? '( sleep 100; deskenv; echo __DEBUG; ps; for f in /tmp/thunar-daemon.log /tmp/xfdesktop.log; do echo "== $f"; tail -c 2000 $f; done ) &' : '',
+    /[?&]debug\b/.test(location.search) ? '( sleep 100; deskenv; echo __DEBUG; ps; for f in /tmp/thunar-daemon.log /tmp/xfdesktop.log; do echo "== $f"; tail -c 2000 $f; done ) & ( while sleep 5; do s=$(wc -c < /tmp/chromium.log 2>/dev/null); [ "$s" = "$o" ] || { tail -c +$((${o:-0}+1)) /tmp/chromium.log | cut -c1-300; o=$s; }; done ) &' : '',
     'wait $S',
     'echo "__STAGE the XFCE session ended"; tail -c 2000 /tmp/session.log',
     'sleep 100000',
-  ].join('\n');
+  ].join('\n'); };
 
   let worker = null, sess = null;
   function connect() {
@@ -201,7 +239,7 @@
       // The host channel terminal.html uses: `apk add`, `apk search` (the shared package
       // index) and the other /dev/hostcall ops the guest's tools send.
       const pkgIdx = WB.pkgIndex('../kernel/', WB.manifest(WB.BUSYBOX));
-      const chan = WB.hostChannel({ worker, onScreen: onText, pkgs: pkgIdx });
+      const chan = WB.hostChannel({ worker, onScreen: onText, pkgs: pkgIdx, onCall: chromiumCall });
       worker.onmessage = (ev) => {
         const m = ev.data;
         if (m.t === 'tar-mounted') { chan.mounted(m); return; }
@@ -235,7 +273,7 @@
         manifest,
         tars: list.tars.map((p) => ['pkg:' + p.file, '/']).concat([[WB.art('desktop-demo.tar.gz'), '/'], ['../demos/wbrowser.tar.gz', '/']]),   // last tar wins: wbrowser overrides the netsurf menu entry (worker-relative: /walios/demos/ on the site, /demos/ on a checkout)
         env: { WALIOS_DESKTOP: '1', PS1: 'walios:$PWD# ' },   // the terminal's shell inherits it (runMessage leaves it empty without a pty)
-        argv: ['busybox', 'sh', '-c', SCRIPT] });
+        argv: ['busybox', 'sh', '-c', script(await (await fetch('chromium.sh')).text(), CHROMIUM_ICON)] });
       if (TRACE) msg.strace = true;
       delete msg.opfs;   // a demo: the guest's /root lives in memory, not in this site's storage
       msg.cwd = '/root';

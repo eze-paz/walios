@@ -3112,6 +3112,7 @@ function opfsMaybeRelease(f) {
 // A /root read used to gather into a fresh buffer first and copy that over: one dead buffer the
 // size of every read, waiting for the GC (a git clone left ~150 MB of them in the kernel).
 function fileRead(f, pos, n, to) {
+  if (f.sm && !smBusy) smPull(f, pos, n);   // what shared maps of it hold (see smPull)
   if (to && f.br === undefined) { const b = fileRead(f, pos, n); to.S.wbytes(to.ptr, b); return b.length; }
   if (f.br !== undefined) {
     fileIoError = 0;   // only THIS call's failure: a caller that never checks (exec, mmap) must not leak one into the next read()
@@ -3267,7 +3268,74 @@ function sparseTrunc(f, n) {
 }
 // app: an O_APPEND write. On the OPFS bridge it goes at the file's real end (OFS.APPEND), which
 // another kernel may have moved; pos (this kernel's f.size) is only a guess there.
+// MAP_SHARED FILE MAPS ARE THE FILE (2026-12-23). A map was a copy taken at mmap(): a later write()
+// never reached it (Chromium's SQLite maps a new database, writes its pages with pwrite and reads
+// them back through the map: "SELECT max(id) FROM downloads" found no row), and what a program
+// stored into it never reached the file. f.sm lists a file's live shared maps: every write and
+// truncate goes into them at once, and what a writable one holds is put in the file before anyone
+// reads the file or maps it again, at msync(MS_SYNC), fsync, munmap, exec and exit. As every other
+// write is already in the map, a byte that differs from the file is the program's own store.
+// (Two processes writing one map see each other's stores at those points, not at once.)
+let smBusy = false;
+const smMem = (m) => { if (m.S.memory !== m.mem) return null; m.S.refresh(); return m.S.u8; };
+function smAdd(S, f, base, off, len, w) {
+  const m = { S, mem: S.memory, f, base, off, len, w };
+  (f.sm || (f.sm = new Set())).add(m); (S.smaps || (S.smaps = new Set())).add(m); return m;
+}
+function smDel(m) { m.S.smaps.delete(m); if (m.f.sm) { m.f.sm.delete(m); if (!m.f.sm.size) m.f.sm = null; } }
+// bytes just written to f at pos -> its maps
+function smPush(f, pos, bytes, from) {
+  for (const m of f.sm) {
+    if (m === from) continue;
+    const a = Math.max(pos, m.off), b = Math.min(pos + bytes.length, m.off + m.len); if (a >= b) continue;
+    const u = smMem(m); if (u) u.set(bytes.subarray(a - pos, b - pos), m.base + (a - m.off));
+  }
+}
+// what the writable maps hold of [pos, pos + n) -> the file
+function smPull(f, pos, n, only) {
+  if (smBusy) return;
+  smBusy = true; const ioe = fileIoError;
+  try {
+    for (const m of [...f.sm]) {
+      if (!m.w || (only && m !== only)) continue;
+      const end = Math.min(pos + n, m.off + m.len, f.size);
+      for (let a = Math.max(pos, m.off); a < end;) {
+        const k = Math.min(65536, end - a), u = smMem(m); if (!u) break;
+        const at = m.base + (a - m.off), mine = u.slice(at, at + k), old = fileRead(f, a, k);
+        let i = 0;
+        while (i < k) {
+          while (i < k && mine[i] === (old[i] | 0)) i++;
+          if (i >= k) break;
+          let j = i + 1, last = i;   // a run of changes, across gaps of up to 32 equal bytes
+          for (; j < k && j - last <= 32; j++) if (mine[j] !== (old[j] | 0)) last = j;
+          const part = mine.subarray(i, last + 1);
+          if (fileWrite0(f, a + i, part) > 0) smPush(f, a + i, part, m);
+          i = last + 1;
+        }
+        a += k;
+      }
+    }
+  } finally { smBusy = false; fileIoError = ioe; }
+}
+// [base, base + len) of S is unmapped or mapped over: its stores go to the file, the maps are trimmed
+function smUnmap(S, base, len) {
+  if (!S.smaps || !S.smaps.size) return;
+  const end = base + len;
+  for (const m of [...S.smaps]) {
+    const a = Math.max(base, m.base), b = Math.min(end, m.base + m.len); if (a >= b) continue;
+    if (m.w) smPull(m.f, m.off + (a - m.base), b - a, m);
+    smDel(m);
+    if (a > m.base) smAdd(S, m.f, m.base, m.off, a - m.base, m.w);
+    if (b < m.base + m.len) smAdd(S, m.f, b, m.off + (b - m.base), m.base + m.len - b, m.w);
+  }
+}
+function smExit(S) { if (S.smaps) for (const m of [...S.smaps]) { try { if (m.w) smPull(m.f, m.off, m.len, m); } catch (_) {} smDel(m); } }
 function fileWrite(f, pos, bytes, app) {
+  const n = fileWrite0(f, pos, bytes, app);
+  if (f.sm && n > 0) smPush(f, app ? f.size - n : pos, bytes.subarray(0, n), null);
+  return n;
+}
+function fileWrite0(f, pos, bytes, app) {
   if (f.br !== undefined) {
     fileIoError = 0;
     { const late = wbTake(f); if (late < 0) { fileIoError = ioErrno(late); return 0; } }   // an earlier held write failed
@@ -6373,6 +6441,10 @@ function truncFile(f, n) {
   else if (f.pages) sparseTrunc(f, n);
   else if (f.data && n < f.size) f.data.fill(0, n, Math.min(f.size, f.data.length));
   f.mtimeMs = f.ctimeMs = Date.now();
+  if (f.sm) for (const m of f.sm) {   // shared maps read zeros past the new end
+    const a = Math.max(Math.min(n, f.size), m.off), b = Math.min(f.size, m.off + m.len);
+    if (a < b) { const u = smMem(m); if (u) u.fill(0, m.base + (a - m.off), m.base + (b - m.off)); }
+  }
   f.size = n; return 0n;
 }
 // ---- AF_UNIX sockets (stream), served inside this kernel ----
@@ -6777,7 +6849,22 @@ function initWisp() {
     }
     return null;
   };
+  // MSG_PEEK: the bytes stay queued here for the next RECV (a datagram whole, in rxu). It used to take them:
+  // Chromium peeks one byte to see whether an idle connection is still up, and lost the first byte of the next TLS record.
+  const rxu = new Map();   // UDP socket id -> the datagram peeked at
+  const peek = (op, a0, a1) => {
+    const m = op === 8 ? rxu : rx;
+    if (!m.has(a0)) {
+      const r = callRaw(op, a0, wdata.length, 0); if (r.res <= 0) return r;
+      m.set(a0, op === 8 ? wdata.slice(0, r.res) : { buf: wdata.slice(0, r.res), off: 0 });
+    }
+    const x = m.get(a0), b = op === 8 ? x : x.buf.subarray(x.off), k = Math.min(a1, b.length);
+    return { res: k, aux: 0, data: b.subarray(0, k) };
+  };
   const call = (op, a0, a1, a2, bytes) => {
+    if (op === 8 && rxu.has(a0)) { const r = peek(8, a0, a1); rxu.delete(a0); return r; }
+    if (op === 5 && rxu.has(a0)) return { res: 1, aux: 0, data: wdata };
+    if (op === 4) rxu.delete(a0);
     if (op === 3) {
       if (a1 <= 0) return rx.has(a0) ? { res: 0, aux: 0, data: wdata } : callRaw(op, a0, a1, a2, bytes);
       const hit = rxRecv(a0, a1); if (hit) return hit;
@@ -6803,7 +6890,7 @@ function initWisp() {
     wispStatAdd(op, performance.now() - t0);
     return { res: ctl[6], aux: ctl[7], data: wdata };
   };
-  wisp = { call, OP: { CONNECT: 1, SEND: 2, RECV: 3, CLOSE: 4, POLL: 5, UDP: 6, SENDTO: 7, RECVFROM: 8, LISTEN: 10, ACCEPT: 11, PING: 9, PINGPOLL: 12, SERIALCFG: 13, SIGNALS: 14, SERIALLIST: 15, CONNSTATE: 16 } };
+  wisp = { call, peek, OP: { CONNECT: 1, SEND: 2, RECV: 3, CLOSE: 4, POLL: 5, UDP: 6, SENDTO: 7, RECVFROM: 8, LISTEN: 10, ACCEPT: 11, PING: 9, PINGPOLL: 12, SERIALCFG: 13, SIGNALS: 14, SERIALLIST: 15, CONNSTATE: 16 } };
   return wisp;
 }
 function readSockaddr(S, p) { S.refresh();
@@ -6971,6 +7058,7 @@ class Process {
     procs.set(this.pid, this);
   }
   retire() {
+    if (this.smaps) smExit(this);
     // 8, not 16: with less garbage per process start V8 collects less often by itself. Only when a
     // memory was really let go since the last nudge (or every 64th): with workers and memories
     // recycled there is nothing for the collector to find, and the 8 x 32 MB buffers were ~0.2 ms
@@ -8487,6 +8575,7 @@ class Process {
         // here too. RAM files have nothing to make durable.
         const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         const f = h.file;
+        if (f && f.sm) smPull(f, 0, f.size);
         if (!f || f.br === undefined || !f.brId) { if (dsk && h.path && underPath(h.path, dsk.mount)) dskSync('fsync', 'always'); return 0n; }
         const br = initOpfs(); if (!br) return err(E.IO);
         { wbFlush(f); const held = wbTake(f); if (held < 0) return err(ioErrno(held)); }   // held writes first (write-behind)
@@ -8624,15 +8713,25 @@ class Process {
         if (!(a[1] >>> 0)) return err(E.INVAL);
         if (!(a[3] & 0x20)) { const h = S.fds.get(a[4]); if (!h || !h.file) return err(E.BADF); }
         const base = S.mmapDo(a[0] >>> 0, a[1] >>> 0, a[3] | 0);
+        if (base >= 0 && (a[3] & 0x10)) smUnmap(S, base, a[1] >>> 0);   // MAP_FIXED over a shared map
         if (base < 0) return BigInt(base);
         if (!(a[3] & 0x20)) {
           const h = S.fds.get(a[4]); if (!h || !h.file) return err(E.BADF);
           fileRead(h.file, Number(a[5]), a[1], { S, ptr: base });   // straight in: git maps whole packs this way
-          if (a[3] & 1) fbMaps.set(h.path, { pid: S.pid, sab: S.membuf, base, len: a[1] >>> 0 });   // MAP_SHARED: see fbMaps
+          if (a[3] & 1) {   // MAP_SHARED (and MAP_SHARED_VALIDATE): see fbMaps, smPull
+            fbMaps.set(h.path, { pid: S.pid, sab: S.membuf, base, len: a[1] >>> 0 });
+            if (!h.file.dev && !h.file.fnode) smAdd(S, h.file, base, Number(a[5]), a[1] >>> 0, !!(a[2] & 2) && h.acc !== 0);
+          }
         }
         return BigInt(base); }
-      case 'munmap': { S.mmapRelease(a[0] >>> 0, a[1]); return 0n; }
-      case 'mprotect': case 'madvise': case 'msync': return 0n;   // msync: Xvfb's -fbdir block handler calls it every cycle; the framebuffer lives in process memory anyway
+      case 'munmap': { smUnmap(S, a[0] >>> 0, a[1] >>> 0); S.mmapRelease(a[0] >>> 0, a[1]); return 0n; }
+      case 'mprotect':   // a shared map opened for writing later
+        if (S.smaps && (a[2] & 2)) for (const m of S.smaps) if (m.base < (a[0] >>> 0) + (a[1] >>> 0) && m.base + m.len > (a[0] >>> 0)) m.w = true;
+        return 0n;
+      case 'madvise': return 0n;
+      case 'msync':   // MS_ASYNC only schedules the write (Xvfb's -fbdir block handler calls it every cycle); a reader of the file sees the stores anyway (fileRead)
+        if ((a[2] & 4) && S.smaps) for (const m of [...S.smaps]) if (m.w) { const b = Math.max(m.base, a[0] >>> 0), e = Math.min(m.base + m.len, (a[0] >>> 0) + (a[1] >>> 0)); if (b < e) smPull(m.f, m.off + (b - m.base), e - b, m); }
+        return 0n;
       case 'mremap': {
         // As Linux: the old range must be mapped (EFAULT), a mapping moves only with
         // MREMAP_MAYMOVE (without it, growing answers ENOMEM: Linux cannot grow it in place
@@ -8642,6 +8741,17 @@ class Process {
         // pthread_getattr_np, "succeeded" on address -8192).
         const old = a[0] >>> 0, olen = a[1] >>> 0, nlen = a[2] >>> 0, fl = a[3] | 0;
         S.refresh();
+        if (S.smaps && S.smaps.size && !a.smDone) {   // a shared file map: it stays one at its new place and size
+          let sm = null; for (const m of S.smaps) if (m.base === old && m.len <= Math.ceil(olen / 4096) * 4096) { sm = m; break; }
+          if (sm) {
+            if (sm.w) smPull(sm.f, sm.off, sm.len, sm);
+            smDel(sm); a.smDone = true;
+            const r = S.sys('mremap', a), at = Number(r);
+            if (at < 0) { smAdd(S, sm.f, sm.base, sm.off, sm.len, sm.w); return r; }
+            if (nlen > sm.len) fileRead(sm.f, sm.off + sm.len, nlen - sm.len, { S, ptr: at + sm.len });
+            smAdd(S, sm.f, at, sm.off, nlen, sm.w); return r;
+          }
+        }
         if ((old & 4095) || !nlen || (fl & ~3) || ((fl & 2) && !(fl & 1))) return err(E.INVAL);   // MREMAP_FIXED needs MAYMOVE
         if (!olen || old < 4096 || old + olen > S.membuf.byteLength) return err(E2.FAULT);
         let live = false;
@@ -9336,7 +9446,13 @@ class Process {
         const r = br.call(br.OP.SEND, h.sock.id, payload.length, 0, payload); return BigInt(r.res); }
       case 'recvmsg': case 'recvfrom': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         if (h.spair) { S.refresh();
-          if (!h.spair.rd.chunks.length && (!h.spair.rd.fds || !h.spair.rd.fds.length)) { if (h.spair.rd.writers <= 0) return 0n; if (h.nonblock) return err(E.AGAIN); }
+          const mfl = Number(name === 'recvfrom' ? a[3] : a[2]) >>> 0;
+          if (!h.spair.rd.chunks.length && (!h.spair.rd.fds || !h.spair.rd.fds.length)) { if (h.spair.rd.writers <= 0) return 0n; if (h.nonblock || mfl & 0x40) return err(E.AGAIN); }
+          if (mfl & 2) {   // MSG_PEEK: nothing is taken
+            const all = concatU8(h.spair.rd.chunks), bufs = []; let done = 0;
+            if (name === 'recvfrom') bufs.push([a[1], a[2]]); else { const iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); for (let i = 0; i < iovn; i++) bufs.push(S.iovAt(iov, i)); if (S.rP(a[1] + S.msgCtl.ctl)) S.wP(a[1] + S.msgCtl.ctllen, 0); }
+            for (const [p, l] of bufs) { if (done >= all.length) break; const k = Math.min(l, all.length - done); S.wbytes(p, all.subarray(done, done + k)); done += k; }
+            return BigInt(done); }
           // recvfrom is NOT recvmsg: its a[1] is a plain buffer and a[2] its length, while
           // recvmsg's a[1] is a msghdr. The code below reads a[1]+8 as an iov pointer, so a
           // recvfrom landed on a wild address -- and the exception that followed came back
@@ -9400,15 +9516,18 @@ class Process {
             const k = Math.min(l, d.data.length - off); S.wbytes(pp, d.data.subarray(off, off + k)); off += k; }
           return BigInt(off); }
         const br = initWisp(); const op = h.sock.udp ? br.OP.RECVFROM : br.OP.RECV;
-        if (h.sock.nonblock) { const pk = br.call(br.OP.POLL, h.sock.id, 0, 0); if (pk.res <= 0) return err(E.AGAIN); }
-        if (name === 'recvfrom') { const r = br.call(op, h.sock.id, a[2], 0); if (r.res <= 0) return BigInt(r.res); S.wbytes(a[1], r.data.subarray(0, r.res));
+        const mfl = Number(name === 'recvfrom' ? a[3] : a[2]) >>> 0, take = (n) => mfl & 2 ? br.peek(op, h.sock.id, n) : br.call(op, h.sock.id, n, 0);   // MSG_PEEK
+        if (h.sock.nonblock || mfl & 0x40) { const pk = br.call(br.OP.POLL, h.sock.id, 0, 0); if (pk.res <= 0) return err(E.AGAIN); }
+        if (name === 'recvfrom') { const r = take(a[2]); if (r.res <= 0) return BigInt(r.res); S.wbytes(a[1], r.data.subarray(0, r.res));
           if (a[4] && h.sock.lastDest) { const n = writeSockaddr(S, a[4], h.sock.lastDest); if (a[5]) S.i32(a[5], n); } return BigInt(r.res); }
         const np = S.rP(a[1] + S.msg.name); if (np && h.sock.lastDest) { const n = writeSockaddr(S, np, h.sock.lastDest); S.i32(a[1] + S.msg.namelen, n); }
-        const iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); let total = 0;
-        for (let i = 0; i < iovn; i++) { const [p, l] = S.iovAt(iov, i); if (!l) continue;
-          const r = br.call(op, h.sock.id, l, 0); if (r.res < 0) return total || BigInt(r.res); if (r.res === 0) break; S.wbytes(p, r.data.subarray(0, r.res)); total += r.res;
-          if (r.res < l) break; }
-        return BigInt(total); }
+        // one receive for all the buffers, then scattered (as readv)
+        const iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen), bufs = []; let total = 0;
+        for (let i = 0; i < iovn; i++) { const [p, l] = S.iovAt(iov, i); if (l) { bufs.push([p, l]); total += l; } }
+        if (!total) return 0n;
+        const r = take(total); if (r.res <= 0) return BigInt(r.res);
+        let done = 0; for (const [p, l] of bufs) { if (done >= r.res) break; const k = Math.min(l, r.res - done); S.wbytes(p, r.data.subarray(done, done + k)); done += k; }
+        return BigInt(r.res); }
       case 'getsockname': case 'getpeername': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         S.refresh();
         // netlink: a sockaddr_nl (family 16, port id = pid, no groups; 12 bytes) -- kea's interface
@@ -9512,6 +9631,7 @@ class Process {
       }
       case 'recvmsg': case 'recvfrom': {
         const h = S.fds.get(a[0]);
+        if (Number(name === 'recvfrom' ? a[3] : a[2]) & 0x40) return (back(), S).sys(name, a);   // MSG_DONTWAIT
         if (h && h.spair && !h.nonblock) { while (!h.spair.rd.chunks.length && (!h.spair.rd.fds || !h.spair.rd.fds.length) && h.spair.rd.writers > 0) {           const w = await S.sigRace(res => h.spair.rd.readWaiters.push(() => res('ev')));
           if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } } }
         if (udpLocalOnly(h) && !h.nonblock && !h.sock.nonblock) { while (!h.sock.lq.pkts.length) { const w = await S.sigRace(res => h.sock.lq.readWaiters.push(() => res('ev')));
@@ -10862,6 +10982,7 @@ class Process {
           reply(CHILD_DONE);
           continue;
         }
+        if (this.smaps) smExit(this);
         Atomics.store(i32, 3, 0);
         Atomics.store(i32, 0, KCTL.DIE);
         Atomics.notify(i32, 0);
@@ -10922,6 +11043,7 @@ class Process {
                           260: 'could not get its environment filename', 261: 'out of memory building its environment' };
       post(`[host] pid ${this.pid} died before main: ${WALI_FAIL[code] || 'wali startup code ' + code}\n`, 2);
     }
+    if (isMain && this.smaps) smExit(this);   // before this memory can be another process's
     try { w.__waliMemBytes = this.memory ? this.memory.buffer.byteLength : 0; } catch (_) {}
     // Only a MAIN worker whose guest posted its own 'exit' is idle and reusable. One ended from
     // outside -- groupExit (killall at a tool deadline, the OOM killer, a thread's exit_group)

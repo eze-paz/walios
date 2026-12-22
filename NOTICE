@@ -29,6 +29,8 @@ Programs and files built or bundled outside the farm
 - Go: BSD-3-Clause (the runtime inside every Go program). Changed:
   build/compiler/go/go-walios.patch. rclone: MIT.
 - Blink: ISC (blink.wasm), from the fork https://github.com/eze-paz/blink.
+- Chromium: BSD-3-Clause and the licenses listed in its chrome://credits (chromium.tar.gz: Alpine Linux's
+  unmodified x86-64 packages of Chromium and the libraries it uses).
 - OpenSSL 3: Apache-2.0 (in the sysroots and in the programs that use TLS).
 - OpenSSH: BSD-style licenses, see its LICENCE file (openssh/*, ssh*.wasm).
 - curl: curl license. jq: MIT. oniguruma: BSD-2-Clause. file: BSD-2-Clause.
