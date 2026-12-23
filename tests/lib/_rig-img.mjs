@@ -282,7 +282,7 @@ const RIG_PAGE_JS = String.raw`
     const msg = await B.runMessage(Object.assign({ kind: 'tool', argv: ['sh', '-c', sh], pkgs, autostart: false }, extra || {}));
     if (extra && extra.disk) msg.disk = extra.disk;
     if (extra && extra.opfs !== undefined) msg.opfs = extra.opfs;   // null: no OPFS mount (a kernel whose /root is something else)
-    if (extra) for (const key of ['diskPrefix', 'diskWritable', 'diskMigrate', 'diskStore', 'diskVerify', 'cwd', 'binds', 'diskAs', 'diskCache', 'diskShare', 'diskBlob', 'diskFailReload']) if (extra[key] !== undefined) msg[key] = extra[key];
+    if (extra) for (const key of ['diskPrefix', 'diskWritable', 'opfsWritable', 'diskMigrate', 'diskStore', 'diskVerify', 'cwd', 'binds', 'diskAs', 'diskCache', 'diskShare', 'diskBlob', 'diskFailReload']) if (extra[key] !== undefined) msg[key] = extra[key];
     if (k.runs++) msg.tars = [];   // a kernel installs a run's tars on EVERY run: first run only (as a host does)
     return new Promise((resolve) => {
       const c = { out: '', err: '', t0: performance.now(), resolve };

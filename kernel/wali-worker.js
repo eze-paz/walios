@@ -6699,6 +6699,7 @@ let opfsWritable = null;
 const WRITE_SYSCALLS = new Set(['creat', 'unlink', 'unlinkat', 'rmdir', 'mknod', 'mknodat', 'mkdir', 'mkdirat', 'chmod', 'fchmodat',
   'chown', 'lchown', 'fchownat', 'truncate', 'truncate64', 'utimes', 'futimesat', 'utimensat', 'symlink', 'symlinkat',
   'rename', 'renameat', 'renameat2', 'link', 'linkat']);
+const MAKE_SYSCALLS = new Set(['mkdir', 'mkdirat', 'mknod', 'mknodat', 'symlink', 'symlinkat', 'link', 'linkat']);
 function opfsRO(p) {
   if (!opfsWritable || !inOpfs(p)) return false;
   const r = opfsRel(p);
@@ -6751,7 +6752,13 @@ function sysPathCheck(S, name, a) {
       let w = WRITE_SYSCALLS.has(name);
       if (fl === 'open' || fl === 'openat') w = !!(a[fl === 'open' ? 1 : 2] & (0o3 | 0o100 | 0o1000));
       if ((name === 'link' || name === 'linkat') && pi === spec[0][1]) w = false;
-      if (w) { let p = S.atPath(di === null ? -100 : a[di], raw); if (follow) p = S.follow(p); if (pathRO(p)) return E2.ROFS; }
+      if (w) { let p = S.atPath(di === null ? -100 : a[di], raw); if (follow) p = S.follow(p);
+        if (pathRO(p)) {
+          // Linux looks the name up first: making what is already there is EEXIST even on a read-only
+          // filesystem (`mkdir -p /ro/there/new` goes on from it, and stops at EROFS)
+          if (MAKE_SYSCALLS.has(name)) { opfsFault(p); if (dirs.has(p) || files.has(p)) return E.EXIST; }
+          return E2.ROFS;
+        } }
     }
   }
   return 0;
