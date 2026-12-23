@@ -1,0 +1,22 @@
+A thread that only starts other threads, so that they inherit its scheduler settings. walios has none, and a thread there is a
+web worker of about 8 MB: every GLib program kept one for nothing.
+--- a/glib/gthreadpool.c
++++ b/glib/gthreadpool.c
+@@ -437,7 +437,7 @@
+       GThread *thread;
+ 
+       /* No thread was found, we have to start a new one */
+-      if (pool->pool.exclusive)
++      if (pool->pool.exclusive || spawn_thread_queue == NULL)
+         {
+           /* For exclusive thread-pools this is directly called from new() and
+            * we simply start new threads that inherit the scheduler settings
+@@ -624,7 +624,7 @@
+    * created immediately below and are running forever, so they will
+    * automatically inherit the scheduler settings from this very thread.
+    */
+-  if (!exclusive && !spawn_thread_queue)
++  if (FALSE)   /* walios: no scheduler settings to inherit, the pool starts its threads itself */
+     {
+       GThread *pool_spawner = NULL;
+ 

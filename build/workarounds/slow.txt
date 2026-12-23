@@ -5,3 +5,5 @@
 # eudev...) in every configure check, and Alpine builds it three times (pam, kerberos5, plain).
 # farm-2026-12-14-235 and -236 were killed at 1500 s in the second configure.
 openssh 4500
+# four configures and builds, then the link and binaryen on the result
+xfce-one 3600

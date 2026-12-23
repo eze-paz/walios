@@ -1,0 +1,93 @@
+--- a/pango/pangofc-fontmap.c
++++ b/pango/pangofc-fontmap.c
+@@ -988,6 +988,34 @@
+   return NULL;
+ }
+ 
++/* walios: a thread is a web worker of about 8 MB, so this one ends once it has had nothing to do for as long as GLib keeps an
++ * idle pool thread; the next request starts it again. fc_push_mutex guards the list of the queues without a thread. */
++#define FC_THREAD_IDLE (15 * G_USEC_PER_SEC)
++static GMutex fc_push_mutex;
++static GSList *fc_stopped = NULL;
++static gpointer fc_thread_func (gpointer data);
++
++static void
++fc_push (GAsyncQueue *queue,
++         ThreadData  *td)
++{
++  gboolean stopped;
++
++  g_mutex_lock (&fc_push_mutex);
++  stopped = g_slist_find (fc_stopped, queue) != NULL;
++  if (stopped)
++    fc_stopped = g_slist_remove (fc_stopped, queue);
++  if (stopped && td->op == FC_END)
++    thread_data_free (td);
++  else
++    {
++      g_async_queue_push (queue, td);
++      if (stopped)
++        g_thread_unref (g_thread_new ("[pango] fontconfig", fc_thread_func, g_async_queue_ref (queue)));
++    }
++  g_mutex_unlock (&fc_push_mutex);
++}
++
+ static gpointer
+ fc_thread_func (gpointer data)
+ {
+@@ -996,7 +1024,18 @@
+ 
+   while (!done)
+     {
+-      ThreadData *td = g_async_queue_pop (queue);
++      ThreadData *td = g_async_queue_timeout_pop (queue, FC_THREAD_IDLE);
++
++      if (td == NULL)
++        {
++          g_mutex_lock (&fc_push_mutex);
++          td = g_async_queue_try_pop (queue);
++          if (td == NULL)
++            fc_stopped = g_slist_prepend (fc_stopped, queue);
++          g_mutex_unlock (&fc_push_mutex);
++          if (td == NULL)
++            break;
++        }
+ 
+       switch (td->op)
+         {
+@@ -1049,7 +1088,7 @@
+   g_mutex_init (&pats->mutex);
+   g_cond_init (&pats->cond);
+ 
+-  g_async_queue_push (fontmap->priv->queue, thread_data_new (FC_MATCH, pats));
++  fc_push (fontmap->priv->queue, thread_data_new (FC_MATCH, pats));
+ 
+   g_hash_table_insert (fontmap->priv->patterns_hash, pats->pattern, pats);
+ 
+@@ -1225,7 +1264,7 @@
+       before = PANGO_TRACE_CURRENT_TIME;
+ 
+       if (!pats->fontset)
+-        g_async_queue_push (pats->fontmap->priv->queue, thread_data_new (FC_SORT, pats));
++        fc_push (pats->fontmap->priv->queue, thread_data_new (FC_SORT, pats));
+ 
+       g_mutex_lock (&pats->mutex);
+ 
+@@ -1537,7 +1576,7 @@
+     {
+       fc_initialized = DEFAULT_CONFIG_INITIALIZING;
+ 
+-      g_async_queue_push (fcfontmap->priv->queue, thread_data_new (FC_INIT, NULL));
++      fc_push (fcfontmap->priv->queue, thread_data_new (FC_INIT, NULL));
+     }
+ 
+   g_mutex_unlock (&fc_init_mutex);
+@@ -1631,7 +1670,7 @@
+   priv->n_families = -1;
+   priv->families = NULL;
+ 
+-  g_async_queue_push (fcfontmap->priv->queue, thread_data_new (FC_END, NULL));
++  fc_push (fcfontmap->priv->queue, thread_data_new (FC_END, NULL));
+ 
+   g_async_queue_unref (priv->queue);
+   priv->queue = NULL;

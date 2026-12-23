@@ -536,6 +536,9 @@ source ./APKBUILD
 # cd "$builddir"/build: "No such file or directory" when prepare ran in $srcdir)
 ( cd "$builddir" 2>/dev/null; if type prepare >/dev/null 2>&1; then prepare; else default_prepare; fi )
 cd "$builddir" 2>/dev/null || cd "$SRC"
+# build/workarounds/patches/<pkg>/*.patch: walios' own changes to a package that keeps Alpine's recipe
+for p in "$HERE/../workarounds/patches/$pkgname"/*.patch; do
+  [ -f "$p" ] && { echo "farm: applying ${p##*/}"; patch -p1 < "$p" || exit 1; }; done
 # Samba's waf (talloc, tdb, tevent, ldb) refuses --build != --host without its own cross options;
 # the build host runs wasm (binfmt wali-run), so it configures as a native build and runs its
 # test programs through that, as autoconf could not be trusted to (R43) but waf's few checks can.
