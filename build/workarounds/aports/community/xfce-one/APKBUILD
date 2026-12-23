@@ -29,6 +29,7 @@ build() {
 	cd "$srcdir/xfdesktop-4.20.2" && ./configure --build=$CBUILD --host=$CHOST --prefix=/usr --sysconfdir=/etc --libexecdir=/usr/lib --localstatedir=/var --enable-static --disable-shared --disable-nls --disable-wayland --enable-x11 --disable-thunarx --disable-notifications --disable-tests --with-default-backdrop-filename=/usr/share/backgrounds/xfce/xfce-x.png && make || return 1
 	cd "$srcdir/thunar-4.20.8" && ./configure --build=$CBUILD --host=$CHOST --prefix=/usr --sysconfdir=/etc --libexecdir=/usr/lib --localstatedir=/var --enable-static --disable-shared --disable-nls --disable-introspection --disable-gtk-doc --enable-gio-unix --disable-gudev --disable-notifications --disable-exif --enable-pcre2 --disable-apr-plugin --disable-sbr-plugin --disable-tpa-plugin --disable-uca-plugin --disable-wallpaper-plugin && make || return 1
 	cd "$srcdir"; ls -l parts
+	local r; for r in $(grep -ho "undefined=.*" parts/*.libs | sort -u); do echo "kept: $r"; done; grep -q libwnck_get_resource parts/xfdesktop.libs || return 1
 	python3 localize.py parts/xfwm4.o xfcemain_xfwm4__ && python3 localize.py parts/xfsettingsd.o xfcemain_xfsetd_ &&
 		python3 localize.py parts/xfdesktop.o xfcemain_xfdeskt && python3 localize.py parts/thunar.o xfcemain_thunar_ || return 1
 	"$PARTCC_REAL" $CFLAGS main.c parts/*.o $(cat parts/*.libs | awk '!seen[$0]++') -o xfce-one
@@ -46,7 +47,7 @@ sha512sums="
 396b22246b18cf15a3eea19e6dfe469fa2cb0397164c6bc2bc61b6db8289bfc6e6613cfb0193198efc091c7098370ec7d99f79b183a2c087311349c147eaf982  xfdesktop-4.20.2.tar.bz2
 b9e45bacaf01bc60b20e5a1a0a20367f6bbf8b6ab6c8bdb54fd84014e70cb57313c8c0e3f1e11375ee20cd7ca9a4e5d52d9dcb950b66f14a82764819f1369f49  thunar-4.20.8.tar.bz2
 a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
-c56d9845f98852c1acb23d998df296d5a47c10951dc1bdcbdbcd3809a1f4c69c3c6bbae9dacb248beee7701715a0984a0b42c084f31d79604b71db330bdfcbfd  partcc.sh
+1a1730c2fa568e60a2f5e7e96e21b1e780a3c7da8101834929803c2965b1e30d5334534b3d69bb620a2d52a9535f4ff34b8342c6cc9445a72d95c5205139b7b2  partcc.sh
 95a9c0b1a2dab472a6e0d6a8bf45999713cdf86cb2762fdcbf72bad3980555f0c03991d627fa67b46bc37e27f00f49c74b3c0885df2a061e10b375ae069bc876  localize.py
 9667cb243b2ba0a38ebe05108b8f3a83fbc939df73e580ed0f1498ddbddb8c093d09f1dc6391f98472fd309c3687aca49d6c6ec3a8a77fe54695ce0162031f23  main.c
 "

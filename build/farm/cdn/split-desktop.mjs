@@ -7,8 +7,8 @@
 // For each package in desktop.tars that holds such programs:
 //   desktop/<package>.tar.gz    the package with a '#!wali-manifest' stub in each one's place (menus, icons, $PATH find it)
 //   desktop/<program>.wasm.gz   the program: desktop.programs[<program>], which the kernel fetches when it is first run
-// desktop.tars entry with shared: true (xfce-one: four of the session's programs in one file, one copy of GTK in memory): a path it
-// holds is left out of the other packages.
+// desktop.tars entry with shared: [names] (xfce-one: four of the session's programs in one file, one copy of GTK in memory): its package is
+// made here, from the program and a link to it per name, and the other packages leave those names out.
 // desktop.tars[].from keeps the package's own file, so this can be run again after a farm build: set `file` to the new
 // package and drop `from`. desktop.soon: programs the page fetches once the desktop is up, so the first click does not wait.
 import crypto from 'node:crypto';
@@ -36,10 +36,17 @@ async function get(name) {
   return b;
 }
 const tarPath = (h) => h.toString('utf8', 0, 100).replace(/\0[^]*$/, '').replace(/^\.\//, ''), tarSize = (h) => parseInt(h.toString('latin1', 124, 136).replace(/\0/g, '').trim() || '0', 8);
+const header = (name, size, type, to = '') => {
+  const h = Buffer.alloc(512); h.write(name, 0); h.write('0000755\0', 100); h.write('0000000\0', 108); h.write('0000000\0', 116);
+  h.write(size.toString(8).padStart(11, '0') + '\0', 124); h.write('00000000000\0', 136); h.fill(32, 148, 156); h.write(type, 156); h.write(to, 157); h.write('ustar\x0000', 257, 'latin1');
+  h.write(h.reduce((a, b) => a + b, 0).toString(8).padStart(6, '0') + '\0 ', 148, 'latin1'); return h;
+};
 const shared = new Set();
 for (const t of idx.desktop.tars) if (t.shared) {
-  const tar = zlib.gunzipSync(await got.get(t.file));
-  for (let o = 0; o + 512 <= tar.length && tar[o];) { const h = tar.subarray(o, o + 512), n = tarSize(h); if (h[156] !== 53) shared.add(tarPath(h)); o += 512 + n + (512 - n % 512) % 512; }
+  const b = await got.get(t.from), links = t.shared.map((n) => header('usr/bin/' + n, 0, '2', t.name));
+  for (const n of t.shared) shared.add('usr/bin/' + n);
+  t.file = `desktop/${t.name}.tar.gz`;
+  out(t.file, gz(Buffer.concat([header('usr/bin/' + t.name, b.length, '0'), b, pad(b.length), ...links, Buffer.alloc(1024)])));
 }
 for (const t of idx.desktop.tars) {
   if (t.shared) continue;

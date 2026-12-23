@@ -10,6 +10,7 @@ for a in "$@"; do case "$a" in
   *.o) objs+=("$a");;
   /*.a|-l*) libs+=("$a");;
   -L/*) libs+=("$a");;
+  -Wl,--undefined=*|-Wl,--export-if-defined=*) libs+=("$a");;   # keeps a static library's resources (icons, dialogs) in the program
   *.a) objs+=("$a");;   # the package's own convenience libraries
 esac; done
 [ ${#objs[@]} -gt 0 ] || exit 0
