@@ -3599,7 +3599,7 @@ function prepareSpare(modKey, plan) {
       try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
       catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw13');
+      const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw14');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
@@ -3855,7 +3855,10 @@ function offerRecycled(modKey, w, memory, bulk) {
   if (NODE_STUB_RE.test(modKey)) { try { w.terminate(); } catch (_) {} keepDeadMem(modKey, memory, true); return; }
   let bytes = 0; try { bytes = memory ? memory.buffer.byteLength : 0; } catch (_) {}
   const snap = pristineSnap.get(modKey);
-  if (bytes > (snap ? snap.length : 0) + (128 << 20)) { try { w.terminate(); } catch (_) {} return; }
+  // Its start image was dropped while it ran (dropImagesIfIdle): there is nothing to reset it to, and the
+  // next start would take this used memory for the program's start image (a shell's fork child then trapped).
+  if (!snap) { try { w.terminate(); } catch (_) {} return; }
+  if (bytes > snap.length + (128 << 20)) { try { w.terminate(); } catch (_) {} return; }
   if (!memory.__waliKey) { try { memory.__waliKey = modKey; } catch (_) {} }
   while (recycleBytes + bytes > RECYCLE_MAX_BYTES) {
     let q0 = null;
@@ -10388,7 +10391,7 @@ class Process {
     this._bulk = bulk;
     const pre = !!(recw && recw.ctl && recw.names === plan.names);   // reset ahead by preReincarnate
     const ctl = spare ? spare.ctl : pre ? recw.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw13');
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw14');
     this.procWorker = w;
     // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
     // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
@@ -10612,7 +10615,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw13');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw14');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
