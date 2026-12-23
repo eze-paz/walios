@@ -7,6 +7,8 @@
 // For each package in desktop.tars that holds such programs:
 //   desktop/<package>.tar.gz    the package with a '#!wali-manifest' stub in each one's place (menus, icons, $PATH find it)
 //   desktop/<program>.wasm.gz   the program: desktop.programs[<program>], which the kernel fetches when it is first run
+// desktop.tars entry with shared: true (xfce-one: four of the session's programs in one file, one copy of GTK in memory): a path it
+// holds is left out of the other packages.
 // desktop.tars[].from keeps the package's own file, so this can be run again after a farm build: set `file` to the new
 // package and drop `from`. desktop.soon: programs the page fetches once the desktop is up, so the first click does not wait.
 import crypto from 'node:crypto';
@@ -27,15 +29,27 @@ if (!dir) { console.error('usage: node build/farm/cdn/split-desktop.mjs <dir>');
 fs.mkdirSync(path.join(dir, 'desktop'), { recursive: true });
 const idx = readIndex(), names = [], pad = (n) => Buffer.alloc((512 - n % 512) % 512), gz = (b) => zlib.gzipSync(b, { level: 9 });
 const out = (name, b) => { fs.writeFileSync(path.join(dir, name), b); names.push(name); };
+const got = new Map(idx.desktop.tars.map((t) => t.from || t.file).map((n) => [n, get(n)]));   // all at once
+async function get(name) {
+  const f = idx.files[name], b = Buffer.from(await (await fetch(f.dropbox)).arrayBuffer());
+  if (crypto.createHash('sha256').update(b).digest('hex') !== f.sha256) throw new Error(name + ': not the bytes the index names');
+  return b;
+}
+const tarPath = (h) => h.toString('utf8', 0, 100).replace(/\0[^]*$/, '').replace(/^\.\//, ''), tarSize = (h) => parseInt(h.toString('latin1', 124, 136).replace(/\0/g, '').trim() || '0', 8);
+const shared = new Set();
+for (const t of idx.desktop.tars) if (t.shared) {
+  const tar = zlib.gunzipSync(await got.get(t.file));
+  for (let o = 0; o + 512 <= tar.length && tar[o];) { const h = tar.subarray(o, o + 512), n = tarSize(h); if (h[156] !== 53) shared.add(tarPath(h)); o += 512 + n + (512 - n % 512) % 512; }
+}
 for (const t of idx.desktop.tars) {
-  const from = t.from || t.file, f = idx.files[from];
-  const packed = Buffer.from(await (await fetch(f.dropbox)).arrayBuffer());
-  if (crypto.createHash('sha256').update(packed).digest('hex') !== f.sha256) throw new Error(from + ': not the bytes the index names');
-  const tar = zlib.gunzipSync(packed), parts = [], taken = [];
+  if (t.shared) continue;
+  const from = t.from || t.file, packed = await got.get(from);
+  const tar = zlib.gunzipSync(packed), parts = [], taken = [], dropped = [];
   for (let o = 0; o + 512 <= tar.length && tar[o];) {
-    const h = Buffer.from(tar.subarray(o, o + 512)), size = parseInt(h.toString('latin1', 124, 136).replace(/\0/g, '').trim() || '0', 8), end = o + 512 + size;
-    const base = h.toString('utf8', 0, 100).replace(/\0[^]*$/, '').split('/').pop(), body = tar.subarray(o + 512, end);
-    if ((h[156] === 48 || h[156] === 0) && size > MIN && body.readUInt32BE(0) === 0x0061736d && !SESSION.has(base)) {
+    const h = Buffer.from(tar.subarray(o, o + 512)), size = tarSize(h), end = o + 512 + size;
+    const base = tarPath(h).split('/').pop(), body = tar.subarray(o + 512, end);
+    if (shared.has(tarPath(h))) dropped.push(base);
+    else if ((h[156] === 48 || h[156] === 0) && size > MIN && body.readUInt32BE(0) === 0x0061736d && !SESSION.has(base)) {
       if (taken.includes(base) || (idx.desktop.programs[base] || 'desktop/').indexOf('desktop/')) throw new Error(base + ': two programs of that name');
       out(`desktop/${base}.wasm.gz`, gz(body)); taken.push(base);
       idx.desktop.programs[base] = `desktop/${base}.wasm.gz`;
@@ -45,10 +59,10 @@ for (const t of idx.desktop.tars) {
     } else parts.push(h, body, pad(size));
     o = end + pad(size).length;
   }
-  if (!taken.length) continue;
+  if (!taken.length && !dropped.length) continue;
   t.from = from; t.file = `desktop/${t.name}.tar.gz`;
   out(t.file, gz(Buffer.concat([...parts, Buffer.alloc(1024)])));
-  console.log(`${t.name}: ${(packed.length / 1e6).toFixed(1)} -> ${(fs.statSync(path.join(dir, t.file)).size / 1e6).toFixed(1)} MB, without ${taken.join(' ')}`);
+  console.log(`${t.name}: ${(packed.length / 1e6).toFixed(1)} -> ${(fs.statSync(path.join(dir, t.file)).size / 1e6).toFixed(1)} MB, without ${[...taken, ...dropped].join(' ')}`);
 }
 idx.desktop.soon = SOON;
 for (const p of SOON) if (!idx.desktop.programs[p]) throw new Error('soon: no program ' + p);
