@@ -5,14 +5,14 @@
 // A farm run (.github/workflows/farm.yml) leaves its build as a GitHub Release of this repo:
 // index.json + one file per package. This copies every file the release's index names to
 // Dropbox (/walios-pkgs/<release>/<file>, checked against the index's sha256) and writes
-// package-index.json: files["<release>/<file>"] = { sha256, size, dropbox, cloudflare } (the
-// Cloudflare link is that release asset itself), packages = the release's packages, farm = the tag.
+// package-index.json: files["<release>/<file>"] = { sha256, size, dropbox },
+// packages = the release's packages, farm = the tag.
 // Files already in package-index.json with the same sha256 are not copied again; a re-run resumes.
 // The packages switch only when every file is on Dropbox. Then commit and push
-// package-index.json (.github/workflows/mirrors.yml checks both mirrors' bytes).
+// package-index.json (.github/workflows/mirrors.yml checks every link's bytes).
 // Run it where a long job may run (a full index is ~2 GB), with a copy of the credential.
 import crypto from 'node:crypto';
-import { readIndex, writeIndex, cloudflareUrl } from './package-index.mjs';
+import { readIndex, writeIndex } from './package-index.mjs';
 import { upload, link } from './dropbox.mjs';
 
 const REL = 'https://github.com/eze-paz/walios/releases/download/';
@@ -37,8 +37,7 @@ await Promise.all(Array.from({ length: CONC }, async () => {
       const sha = crypto.createHash('sha256').update(buf).digest('hex');
       if (e.sha256 && sha !== e.sha256) throw new Error('sha256 differs from the index');
       await upload(buf, '/walios-pkgs/' + k);
-      const [rel, file] = k.split('/');
-      idx.files[k] = { sha256: sha, size: buf.length, dropbox: await link('/walios-pkgs/' + k, sha), cloudflare: cloudflareUrl(rel, file, sha) };
+      idx.files[k] = { sha256: sha, size: buf.length, dropbox: await link('/walios-pkgs/' + k, sha) };
       bytes += buf.length;
     } catch (err) { fails++; console.log('FAIL', k, err.message); }
     if (++n % 50 === 0) console.log(`  ${n}/${todo.size} ${(bytes / 1e6).toFixed(0)} MB ${((Date.now() - t0) / 1000).toFixed(0)} s, ${fails} failed`);

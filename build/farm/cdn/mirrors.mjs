@@ -49,7 +49,8 @@ const entries = Object.entries(idx.files);
 if (cmd === 'sync') {
   if (!TOKEN) { console.error('GITHUB_TOKEN is required'); process.exit(2); }
   const byRelease = new Map();
-  for (const [k, f] of entries) { const a = cloudflareAsset(f.cloudflare); (byRelease.get(a.release) || byRelease.set(a.release, []).get(a.release)).push({ k, f, a }); }
+  for (const [k, f] of entries) { if (!f.cloudflare) continue;   // on Dropbox only
+    const a = cloudflareAsset(f.cloudflare); (byRelease.get(a.release) || byRelease.set(a.release, []).get(a.release)).push({ k, f, a }); }
   let up = 0;
   for (const [tag, list] of byRelease) {
     let rel = await gh('GET', `/repos/${REPO}/releases/tags/${tag}`);
@@ -66,13 +67,14 @@ if (cmd === 'sync') {
       up++; console.log(`  up ${k} -> ${tag}/${a.asset} (${(b.length / 1e6).toFixed(1)} MB)`);
     });
   }
-  console.log(`sync: ${up} uploaded; every file is on every mirror`);
+  console.log(`sync: ${up} uploaded; every file with a Cloudflare link is there`);
 } else if (cmd === 'verify') {
   const only = opt === '--only' ? new Set(fs.readFileSync(optVal, 'utf8').split('\n').map((s) => s.trim()).filter(Boolean)) : null;
   const list = only ? entries.filter(([k]) => only.has(k)) : entries;
   const fails = []; let bytes = 0, n = 0; const t0 = Date.now();
   await pool(list, 12, async ([k, f]) => {
     for (const m of mirrors) {
+      if (!f[m]) continue;   // on Dropbox only (package-index.mjs requires that link)
       try { const b = await get(f[m]); bytes += b.length; if (b.length !== f.size || sha(b) !== f.sha256) fails.push(`${k}: ${m} serves different bytes (${b.length} B, sha256 ${sha(b).slice(0, 8)})`); }
       catch (e) { fails.push(`${k}: ${m}: ${e.message}`); }
     }
