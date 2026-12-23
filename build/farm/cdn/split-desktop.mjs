@@ -21,7 +21,7 @@ import { readIndex, writeIndex } from './package-index.mjs';
 const SESSION = new Set(['xfsettingsd', 'xfwm4', 'xfdesktop', 'xfce4-panel', 'wrapper-2.0', 'thunar', 'xfconfd', 'xfconf-query']);
 const MIN = 5e6;
 // In this order. A dock click runs exo-open -> xfce4-mime-helper -> the program.
-const SOON = ['mousepad', 'exo-open', 'xfce4-mime-helper', 'xfce4-terminal', 'atril', 'ristretto', 'xfce4-taskmanager'];
+const SOON = ['mousepad', 'xfce4-appfinder', 'exo-open', 'xfce4-mime-helper', 'xfce4-terminal', 'atril', 'ristretto', 'xfce4-taskmanager'];
 const STUB = Buffer.from('#!wali-manifest\n');
 
 const dir = process.argv[2];

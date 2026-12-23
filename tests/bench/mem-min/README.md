@@ -15,9 +15,11 @@ Whole browser, MB, at 20 s / 60 s (peak):
 | 3: blink 74 (instructions kept to size, file pages read on first touch, one entry for an untouched 2 MB reservation: page tables were 400 MB); parts of big package files read from disk; Chromium's low-memory settings | 225 / 185 (316) | 1,176 / 775 (1,196) | 2,139 / 2,186 (2,760) |
 | 4: blink 75 (translates a block after 2,000 runs, not 1,000) | | | 1,935 / 1,875 (2,920); 2,085 / 1,931 (2,429) |
 | 5: start images taken without reading the empty stack | 220 / 197 (287) | 1,100 / 780 (1,133) | 1,896 / 1,947 (2,217) |
+| with main's desktop work merged (before round 6) | 220 / 184 (314) | 1,280 / 859 (1,382) | 1,829 / - (2,453); 1,828 / - (2,498) |
+| 6: xfwm4, xfsettingsd, xfdesktop and Thunar are one program file (xfce-one); GLib without its spawner thread, Pango's font thread ends when idle | | 940 / 672 (1,032); 903 / 646 (1,030); 967 / 694 (1,075) | 1,657 / - (2,279); 1,702 / - (2,306) |
 
-Rounds 3 and 4 were measured with the blink.wasm of releases blink-wali-74 and -75 in place of the packaged one: `package-index.json`
-still names blink 71, and gets the new one when the emulator work is done. x86 suite: 357 of 364 with 75, as on main (74: 356, snmpd hung).
+Rounds 3 to 5 were measured with the blink.wasm of releases blink-wali-74 and -75 in place of the packaged one; 75 is packaged since.
+x86 suite: 357 of 364 with 75, as on main (74: 356, snmpd hung).
 
 The other browsers, at 20 s / 60 s (`BROWSER=firefox`, `BROWSER=webkit`):
 
@@ -26,6 +28,8 @@ The other browsers, at 20 s / 60 s (`BROWSER=firefox`, `BROWSER=webkit`):
 | Firefox, main | 565 / 532 | 3,198 / 2,688 | 6,312 / 6,168 |
 | Firefox, round 4 | 567 / 534 | 2,141 / 1,534 | 3,773 / 3,786 |
 | Firefox, round 5 | 522 / 488 | 1,993 / 1,421 | |
+| Firefox, before round 6 | | 1,404 / 1,303 | |
+| Firefox, round 6 | | 1,183 / 1,174; 1,196 / 1,096 | |
 | WebKit, main | no answer in the terminal | not drawn | |
 | WebKit, round 4 | 1,602 / 302 | not drawn | |
 
@@ -38,3 +42,7 @@ the 8 MB stack of every program that does not export __stack_pointer to take its
 Next largest on the desktop: the bytes of the GTK programs' modules, which V8 keeps (xfwm4, xfsettingsd, thunar, xfdesktop and the panel hold
 GTK five times: about 82 MB, before their compiled code), then the workers' JS heaps (123 MB for 33 workers).
 mm.mjs counts only the processes of the browser it started: numbers taken while another test ran on the Mac before this were too high.
+
+Round 6: V8 keeps every module's bytes, per file, and a thread is a worker. An empty worker takes 2.7 MB in Chromium and 1.7 in Firefox;
+one that made and dropped many objects 10.9 and 2.2: Chromium does not give a worker's garbage back soon. The panel is not in
+xfce-one (it loads plugins). Next: what a process worker allocates while it starts; Blink's translated code, which every thread makes for itself.

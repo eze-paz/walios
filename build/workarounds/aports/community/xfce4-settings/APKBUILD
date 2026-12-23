@@ -14,6 +14,18 @@ _glibver=2.90.2
 source="https://archive.xfce.org/src/xfce/xfce4-settings/${pkgver%.*}/xfce4-settings-$pkgver.tar.bz2
 	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
 
+# The display and keyboard dialogs never name XfceTitledDialog's type, only their .glade does, and GTK
+# finds such a type with dlsym, which a static program does not have: "Invalid object type
+# 'XfceTitledDialog'" and an abort at startup. The other dialogs call its get_type() themselves.
+prepare() {
+	default_prepare
+	local f
+	for f in dialogs/display-settings/main.c dialogs/keyboard-settings/main.c; do
+		sed -i '/^ *xfce_textdomain (GETTEXT_PACKAGE, LOCALEDIR, "UTF-8");/a g_type_ensure (xfce_titled_dialog_get_type ());' $f
+		[ "$(grep -c '^g_type_ensure (xfce_titled' $f)" = 1 ] || return 1
+	done
+}
+
 build() {
 	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
 	./configure --build=$CBUILD --host=$CHOST --prefix=/usr --sysconfdir=/etc --libexecdir=/usr/lib 		--localstatedir=/var --enable-static --disable-shared --disable-nls 		--enable-x11 --disable-wayland --enable-xrandr --enable-xcursor --disable-xorg-libinput 		--disable-libxklavier --disable-libnotify --disable-gtk-layer-shell --disable-upower-glib 		--disable-colord --disable-sound-settings
