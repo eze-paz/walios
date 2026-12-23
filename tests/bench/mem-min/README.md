@@ -46,3 +46,15 @@ mm.mjs counts only the processes of the browser it started: numbers taken while 
 Round 6: V8 keeps every module's bytes, per file, and a thread is a worker. An empty worker takes 2.7 MB in Chromium and 1.7 in Firefox;
 one that made and dropped many objects 10.9 and 2.2: Chromium does not give a worker's garbage back soon. The panel is not in
 xfce-one (it loads plugins). Next: what a process worker allocates while it starts; Blink's translated code, which every thread makes for itself.
+
+Round 7 (nothing changed): should threads share Blink's translated code? Desktop + Chromium at 20 s: 1,663-1,755 MB, page 13.8-14.4 s. With no
+translation at all: 1,305 MB, page 23.3 s, so translated code costs about 400 MB; that is all sharing could touch. 20 threads hold about
+1,000 modules, 13,700 functions, 46 MB of bytecode; none of it is dead (functions replaced by a grown region: under 1 MB). Counted by the
+guest addresses in each function, one copy per process would be 32 MB instead of 46 (6 MB is the same function exactly): at most about
+115 MB saved, less in practice, for making every generated function independent of its thread. Not done. Fewer, larger modules do not help
+either: a module costs 0.03 MB, the rest goes with the code (56 MB of bytecode takes 322-334 MB as 50, 200 or 1,000 modules).
+What is left is code size: fewer bytes per translated x86 instruction.
+
+Blink 75 against 71 (all else as on main, three runs each, taking turns): desktop + Chromium at 20 s 1,705, 1,713, 1,716 MB against 2,704, 2,682,
+2,784; example.com appears after 14.3, 14.6, 14.3 s against 13.3, 13.6, 13.6. A script loop on a loaded page, fourth time round: 118, 130, 116 ms
+against 146, 137, 142: about 1 s later to the page, no slower after that.
