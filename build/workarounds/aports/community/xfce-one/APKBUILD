@@ -35,9 +35,9 @@ build() {
 }
 
 package() {
-	install -Dm755 "$srcdir"/xfce-one "$pkgdir"/usr/lib/xfce-one
-	local n; mkdir -p "$pkgdir"/usr/bin
-	for n in xfwm4 xfsettingsd xfdesktop thunar; do ln -s ../lib/xfce-one "$pkgdir"/usr/bin/$n; done
+	install -Dm755 "$srcdir"/xfce-one "$pkgdir"/usr/bin/xfce-one
+	local n
+	for n in xfwm4 xfsettingsd xfdesktop thunar; do ln -s xfce-one "$pkgdir"/usr/bin/$n; done
 }
 
 sha512sums="
