@@ -19,16 +19,22 @@ c="${HOME:-/root}/.config/xfce4/xfconf/xfce-perchannel-xml"
 if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
 	a="$XDG_RUNTIME_DIR/dbus-addr"; rm -f "$a"
 	{ dbus-daemon --session --nofork --print-address=1 --address="unix:path=$XDG_RUNTIME_DIR/bus" >"$a" 2>/tmp/xfce-dbus.log; echo "dbus-daemon exited $?" >>/tmp/xfce-dbus.log; } &
-	i=0; until [ -s "$a" ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
+	i=0; until [ -s "$a" ] || [ $i -ge 600 ]; do sleep 0.05; i=$((i+1)); done
 	export DBUS_SESSION_BUS_ADDRESS="$(head -1 "$a")"
 fi
 command -v xfsettingsd >/dev/null && { xfsettingsd >/tmp/xfsettingsd.log 2>&1 & }   # XSETTINGS: fonts, theme, icons
 xfwm4 --compositor=off >/tmp/xfwm4.log 2>&1 &
-sleep 2
 # Thunar's daemon owns org.xfce.FileManager before xfdesktop asks for it (as XFCE's autostart
 # does). Left to D-Bus activation, two thunar --daemon start at once (FileManager and
 # FileManager1), one fails to register, and the session bus died in ~1 of 4 runs (walios bug,
-# open: dbus-daemon's babysitter children run in the in-worker fork path).
-command -v thunar >/dev/null && { thunar --daemon >/tmp/thunar-daemon.log 2>&1 & sleep 3; }
-command -v xfdesktop >/dev/null && { xfdesktop >/tmp/xfdesktop.log 2>&1 & }
+# open: dbus-daemon's babysitter children run in the in-worker fork path). So xfdesktop waits for
+# the name itself (30 s at most: then it starts anyway); nothing else waits.
+owned() { dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner "string:$1" 2>/dev/null | grep -q true; }
+command -v thunar >/dev/null && { thunar --daemon >/tmp/thunar-daemon.log 2>&1 & }
+command -v xfdesktop >/dev/null && {
+	(
+		command -v thunar >/dev/null && { i=0; until owned org.xfce.FileManager || [ $i -ge 300 ]; do sleep 0.1; i=$((i+1)); done; }
+		exec xfdesktop >/tmp/xfdesktop.log 2>&1
+	) &
+}
 exec xfce4-panel --disable-wm-check >/tmp/xfce4-panel.log 2>&1

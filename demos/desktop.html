@@ -162,7 +162,7 @@
   const CHROMIUM_DESKTOP = ['[Desktop Entry]', 'Type=Application', 'Name=Chromium', 'GenericName=Web Browser', "Comment=Alpine's x86-64 Chromium, run by walios's x86-64 emulator",
     'Exec=chromium %U', 'Icon=/usr/share/pixmaps/chromium.png', 'Categories=Network;WebBrowser;', 'StartupNotify=false'].join('\n');
   const file = (path, text) => `cat > ${path} <<'__EOF'\n${text.replace(/\r/g, '').replace(/\n$/, '')}\n__EOF`;
-  const script = (launcher, icon) => { const chromium = [
+  const script = (launcher, icon, session) => { const chromium = [
     'mkdir -p /usr/share/pixmaps /usr/share/applications',
     file('/usr/bin/chromium', launcher),
     file('/usr/share/applications/chromium.desktop', CHROMIUM_DESKTOP),
@@ -175,11 +175,12 @@
     'echo __STAGE starting the X server',
     `Xvfb :0 -screen 0 ${SW}x${SH}x24 -listen tcp -ac -nolock -fbdir /tmp >/tmp/xvfb.log 2>&1 &`,
     'export DISPLAY=:0 HOME=/root',
-    'i=0; until xsetroot -solid "#2b3a44" 2>/dev/null || [ $i -ge 240 ]; do sleep 0.5; i=$((i+1)); done',
+    'i=0; until xsetroot -solid "#2b3a44" 2>/dev/null || [ $i -ge 2400 ]; do sleep 0.05; i=$((i+1)); done',
     'echo __XREADY',
     'cd /root',
     ...chromium,
     'echo __STAGE starting XFCE',
+    file('/usr/bin/startxfce4-walios', session),   // the repo's own copy: the packaged one is as old as the package's last build
     'startxfce4-walios >/tmp/session.log 2>&1 &',
     'S=$!',
     // a first window to look at, once the panel has come up
@@ -192,6 +193,12 @@
     'echo "__STAGE the XFCE session ended"; tail -c 2000 /tmp/session.log',
     'sleep 100000',
   ].join('\n'); };
+
+  async function sessionScript() {
+    const r = await fetch('../build/workarounds/pkg/xfce4-panel/root/usr/bin/startxfce4-walios');
+    if (!r.ok) throw new Error('startxfce4-walios: HTTP ' + r.status);
+    return r.text();
+  }
 
   let worker = null, sess = null;
   function connect() {
@@ -273,7 +280,7 @@
         manifest,
         tars: list.tars.map((p) => ['pkg:' + p.file, '/']).concat([[WB.art('desktop-demo.tar.gz'), '/'], ['../demos/wbrowser.tar.gz', '/']]),   // last tar wins: wbrowser overrides the netsurf menu entry (worker-relative: /walios/demos/ on the site, /demos/ on a checkout)
         env: { WALIOS_DESKTOP: '1', PS1: 'walios:$PWD# ' },   // the terminal's shell inherits it (runMessage leaves it empty without a pty)
-        argv: ['busybox', 'sh', '-c', script(await (await fetch('chromium.sh')).text(), CHROMIUM_ICON)] });
+        argv: ['busybox', 'sh', '-c', script(await (await fetch('chromium.sh')).text(), CHROMIUM_ICON, await sessionScript())] });
       if (TRACE) msg.strace = true;
       delete msg.opfs;   // a demo: the guest's /root lives in memory, not in this site's storage
       msg.cwd = '/root';
