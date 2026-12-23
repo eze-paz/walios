@@ -20,8 +20,8 @@ and no server doing the work: every command is a wasm module, every syscall a JS
 > `pip`, `npm`, `ssh`) needs a WISP relay of your own, see [Networking](#networking-wisp).
 >
 > **Try the desktop:** <https://eze-paz.github.io/walios/demos/desktop.html>. A full XFCE
-> desktop in the tab: terminal, text editor, PDF viewer, task manager and the NetSurf web
-> browser, all Linux programs compiled to wasm, and Chromium (Alpine's x86-64 build, run by
+> desktop in the tab: terminal, text editor, PDF viewer and task manager,
+> all Linux programs compiled to wasm, and Chromium (Alpine's x86-64 build, run by
 > Blink). The first start downloads about 65 MB; other apps follow when needed; Chromium is 240 MB
 > more, the first time it is opened. Browsing the web needs a WISP relay too (`?wisp=`).
 
@@ -94,7 +94,7 @@ allows publishing the results.
 | **node** | node v22: node's own `lib/*.js` runs on the browser's V8 over walios syscalls, with crypto, zlib and TLS compiled to wasm. **2,324 of node v22's 3,856 `test/parallel` tests pass.** `npm-lite` installs packages from the npm registry. |
 | **C/C++** | clang 22 and wasm-ld in the tab (one 75 MB module). `./configure && make` works for autotools packages, and `build-pkg <aport>` builds an Alpine APKBUILD in the tab. |
 | **Go** | A `GOOS=linux GOARCH=wasm` port that targets WALI (`build/compiler/go/`): goroutines, files, DNS/TCP and Go's own TLS. rclone and other Go programs are in the package index. |
-| **X11** | Xvfb, jwm/twm, xterm, xeyes, Tk and a GTK 3 demo are in the index. The [desktop demo](https://eze-paz.github.io/walios/demos/desktop.html) runs XFCE and the NetSurf browser in the tab; on the shell page, `xshot` writes the display to a PNG. |
+| **X11** | Xvfb, jwm/twm, xterm, xeyes, Tk and a GTK 3 demo are in the index. The [desktop demo](https://eze-paz.github.io/walios/demos/desktop.html) runs XFCE in the tab; on the shell page, `xshot` writes the display to a PNG. |
 | **Rust** | `rustc hello.rs && ./hello` works in the tab, with the Rust standard library (`rustc` is a 126 MB module). There is no cargo yet, and `rustc --test` fails because the test crate is not included. |
 
 ## How it compares

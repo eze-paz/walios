@@ -1,9 +1,8 @@
 // One walios process, running on its own thread.
 Error.stackTraceLimit = 40;   // traps: enough frames to see past libc (free -> get_meta -> a_crash)
 
-const kWPost = self.postMessage.bind(self);   // captured before duk-v8.js loads: it no-ops globalThis.postMessage/close
-const kPost = (m) => kWPost(m);               // so the worker's own plumbing goes through the captured refs
-importScripts('duk-v8.js?v=pw13');   // netsurf page JS: the Duktape C API on this worker's V8 (added in 228676d, wired here)
+const kWPost = self.postMessage.bind(self);
+const kPost = (m) => kWPost(m);
 //
 // This is the guest half of the worker-per-process model. The kernel (wali-worker.js)
 // keeps every syscall implementation, the VFS, the process table and the ptys; this file
@@ -248,7 +247,6 @@ function stackHop() {
 const dlRecs = [];                 // [{ mod, memBase, tableBase, tlsBase, gotFunc: {name: idx} }]
 const tableLog = new Map();        // idx -> { h: side handle (-1 = main), name }
 let jitImp = null;   // walijit imports (blink.wasm translator), built on first use
-let dukImp = null;   // duk imports (netsurf's Duktape C API via duk-v8.js), reset per process
 // wallaby: the hybrid renderer. submit posts the page to the tab (via the kernel), whose
 // real engine renders it in a sandboxed iframe; the page paints the pixels into a SAB and
 // the guest polls + copies them. Guest networking (wisp) + host rendering: one browser, two engines.
@@ -793,15 +791,7 @@ self.onmessage = async (ev) => {
         };
         continue;
       }
-      if (mod === 'duk') {   // netsurf's Duktape C API: answered here so page scripts run on this worker's V8 (JIT and all)
-        if (!dukImp) {
-          try { dukImp = dukV8(() => inst.exports, () => inst.exports.memory || gMemory, (t) => warn(t.trim())); }
-          catch (e) { warn('[duk] bridge construction failed: ' + ((e && e.stack) || e)); dukImp = {}; }
-        }
-        imports[mod][nm] = dukImp[nm] || ((...a) => { warn('[duk] no bridge function ' + nm); return -1; });
-        continue;
-      }
-      if (mod === 'wallaby') {   // hybrid renderer: guest networking, tab-side rendering (duk-v8 pattern)
+      if (mod === 'wallaby') {   // hybrid renderer: guest networking, tab-side rendering
         imports[mod][nm] = nm === 'submit' ? wallabySubmit
           : nm === 'poll' ? wallabyPoll
           : nm === 'copy' ? wallabyCopy
@@ -872,7 +862,6 @@ self.onmessage = async (ev) => {
   }
 
   if (m.t === 'reincarnate') {
-    dukImp = null;   // a fresh process must not inherit the old one's Duktape heaps
     // Second (or later) life of this worker: same module, same instance. The kernel
     // restores linear memory from the pristine snapshot; here we rebind the control
     // block and reset globals, the dlopen table and fork/asyncify state. Equivalent to a

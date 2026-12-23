@@ -299,14 +299,14 @@
       if (TRACE) self.__trace = [];
       const msg = await WB.runMessage({ kind: 'terminal', base: '../kernel/', busybox: WB.BUSYBOX, pkgs: pkgIdx, autostart: false,
         manifest,
-        tars: list.tars.map((p) => ['pkg:' + p.file, '/']).concat([[WB.art('desktop-demo.tar.gz'), '/'], ['../demos/wbrowser.tar.gz', '/']]),   // last tar wins: wbrowser overrides the netsurf menu entry (worker-relative: /walios/demos/ on the site, /demos/ on a checkout)
+        tars: list.tars.map((p) => ['pkg:' + p.file, '/']).concat([[WB.art('desktop-demo.tar.gz'), '/'], ['../demos/wbrowser.tar.gz', '/']]),   // last tar wins: wbrowser adds its menu entry (worker-relative: /walios/demos/ on the site, /demos/ on a checkout)
         env: { WALIOS_DESKTOP: '1', PS1: 'walios:$PWD# ' },   // the terminal's shell inherits it (runMessage leaves it empty without a pty)
         argv: ['busybox', 'sh', '-c', script(await (await fetch('chromium.sh')).text(), CHROMIUM_ICON, await sessionScript())] });
       if (TRACE) msg.strace = true;
       delete msg.opfs;   // a demo: the guest's /root lives in memory, not in this site's storage
       msg.cwd = '/root';
       stage('Unpacking ' + list.tars.length + ' packages into walios…');
-      // Networking (NetSurf, curl, apk from the web) needs a WISP relay, as on terminal.html:
+      // Networking (Chromium, curl, apk from the web) needs a WISP relay, as on terminal.html:
       // ?wisp=wss://your-relay/wisp once (shared localStorage key); default is a public relay.
       const RELAY_URL = (() => {
         const q = new URLSearchParams(location.search).get('wisp');

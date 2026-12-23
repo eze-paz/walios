@@ -41,7 +41,7 @@ const walFile = (name) => { for (const d of WAL_DIRS) { const f = path.join(d, n
 const served = (f) => [repoRoot, ...WAL_DIRS].some((d) => f.startsWith(d));
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.css': 'text/css',
   '.wasm': 'application/wasm', '.gz': 'application/gzip', '.pem': 'text/plain', '.py': 'text/x-python', '.svg': 'image/svg+xml' };
-const KERNEL_FILES = new Set(['wali-worker.js', 'wali-proc-worker.js', 'opfs-worker.js', 'wisp-worker.js', 'duk-v8.js']);
+const KERNEL_FILES = new Set(['wali-worker.js', 'wali-proc-worker.js', 'opfs-worker.js', 'wisp-worker.js']);
 
 function fetchBuf(url) {
   return new Promise((resolve, reject) => {
