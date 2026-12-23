@@ -8,7 +8,10 @@ const [mode = 'desk', name = 'run'] = process.argv.slice(2), PORT = process.env.
 const pw = createRequire(import.meta.url)(process.env.PW || os.homedir() + '/memmin/pw/node_modules/playwright/index.js'), B = process.env.BROWSER || 'chromium';
 const NAMES = /webkit|webcontent|playwright|minibrowser|firefox|plugin-container|chrom|headless_shell|networking/i, U = { B: 1, KB: 1024, MB: 1048576, GB: 2 ** 30 }, mb = (x) => Math.round(x / 1048576);
 const run = (c, a) => { try { return execFileSync(c, a, { maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }).toString(); } catch { return ''; } };
-const list = () => run('ps', ['-axo', 'pid=,comm=']).trim().split('\n').map((l) => { const m = l.trim().match(/^(\d+)\s+(.*)/); return { id: +m[1], name: m[2] }; }).filter((p) => NAMES.test(p.name));
+// (only the browser this run started, others may be running: its processes descend from this one, but WebKit's belong to launchd, so there it goes by the build's folder)
+const list = () => { const all = run('ps', ['-axo', 'pid=,ppid=,comm=']).trim().split('\n').map((l) => { const m = l.trim().match(/^(\d+)\s+(\d+)\s+(.*)/); return { id: +m[1], up: +m[2], name: m[3] }; });
+  const up = new Map(all.map((p) => [p.id, p.up])), mine = (p) => { for (let i = p.id, n = 0; i > 1 && n < 20; i = up.get(i), n++) if (i === process.pid) return true; return B === 'webkit' && /ms-playwright\/webkit/.test(p.name); };
+  return all.filter((p) => NAMES.test(p.name) && mine(p)); };
 const old = new Set(list().map((p) => p.id));
 const used = () => { const l = list().filter((p) => !old.has(p.id)); for (const p of l) { const m = run('footprint', ['-p', String(p.id)]).match(/Footprint: ([\d.]+) (\w?B)/); p.own = m ? m[1] * U[m[2]] : 0; } l.sort((a, b) => b.own - a.own); return { l, mb: mb(l.reduce((s, p) => s + p.own, 0)) }; };
 const prof = process.env.PROF || path.join(os.homedir(), 'memmin/prof-' + B), wait = (s) => new Promise((r) => setTimeout(r, s * 1000)), t0 = Date.now(), T = () => +((Date.now() - t0) / 1000).toFixed(1);

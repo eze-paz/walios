@@ -4324,6 +4324,22 @@ function dlSelfThunks(bytes, names) {
   } catch (e) { post('[host] dlopen: own functions stay on the JS binding (' + (e.message || e) + ')\n', 2); return null; }
 }
 
+// Where the stack starts in a program that does not export __stack_pointer: wasm-ld makes it the first
+// global, a mutable i32 set to a constant. takePristine checks that nothing sits below it. 0 = not found.
+const modStackTop = new Map();   // modKey -> address
+function parseStackTop(b) {
+  try {
+    let p = 8;
+    const leb = () => { let v = 0, sh = 0, c; do { c = b[p++]; v += (c & 127) * 2 ** sh; sh += 7; } while (c & 128); return v; };
+    while (p < b.length) {
+      const id = b[p++], n = leb(), end = p + n;
+      if (id === 10) return 0;
+      if (id === 6) { if (!leb() || b[p++] !== 0x7f || b[p++] !== 1 || b[p++] !== 0x41) return 0; const v = leb(); return b[p] === 0x0b && v < 2 ** 26 ? v : 0; }
+      p = end;
+    }
+  } catch (_) {}
+  return 0;
+}
 function parseSharedMemImport(bytes) {
   try {
     let p = 8; // magic + version
@@ -4466,6 +4482,7 @@ function compileGuest(key, bytes) {
   modTouch(key);
   modSigs.set(key, parseImportSigs(b));
   const sm = parseSharedMemImport(b); if (sm) modSharedMem.set(key, sm);
+  modStackTop.set(key, parseStackTop(b));
 }
 
 // ---- process model ----
@@ -5053,7 +5070,8 @@ const PROC_PID_FILES = ['cmdline', 'comm', 'environ', 'mountinfo', 'mounts', 'st
 function takePristine(modKey, buf, g) {
   const src = new Uint8Array(buf), len = src.length;
   const sp = g && typeof g.__stack_pointer === 'number' ? g.__stack_pointer : -1;
-  let lo = sp > 0 ? Math.floor(sp / PAGE) * PAGE : -1;
+  const top = sp > 0 ? sp : modStackTop.get(modKey) || -1;   // (reading a never-used page makes it real: 8 MB of RAM for each such program)
+  let lo = top > 0 ? Math.floor(top / PAGE) * PAGE : -1;
   const s32 = new Int32Array(buf, 0, len >>> 2), W = PAGE >>> 2;
   const nz = (a) => { const e = Math.min((a >>> 2) + W, s32.length); for (let i = a >>> 2; i < e; i++) if (s32[i]) return true; return false; };
   let stackFirst = lo >= 32 * PAGE && lo < len;
@@ -5067,7 +5085,7 @@ function takePristine(modKey, buf, g) {
   const runs = []; let hw = 0;
   for (let a = lo; a < len; a += PAGE) { if (!nz(a)) continue; const e = Math.min(a + PAGE, len); snap.set(src.subarray(a, e), a); hw = e;
     if (runs.length && runs[runs.length - 1][1] === a) runs[runs.length - 1][1] = e; else runs.push([a, e]); }
-  if (runs.length) modLayout.set(modKey, { spTop: stackFirst ? sp : -1, snapRuns: runs, snapHW: hw });
+  if (runs.length) modLayout.set(modKey, { spTop: stackFirst && sp > 0 ? sp : -1, snapRuns: runs, snapHW: hw });
   return snap;
 }
 const modLayout = new Map();   // modKey -> { spTop, snapRuns: [[from, to)...], snapHW } | null
