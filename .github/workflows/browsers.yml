@@ -5,11 +5,25 @@ name: browsers
 on:
   push:
     branches: [main]
-    paths: [kernel/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, tests/e2e/e2e-node-rerun.mjs, .github/workflows/browsers.yml]
+    paths: [kernel/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, tests/checks/isolation.mjs, tests/e2e/e2e-node-rerun.mjs, .github/workflows/browsers.yml]
   workflow_dispatch:
 permissions: { contents: read }
 concurrency: { group: 'browsers-${{ github.ref }}', cancel-in-progress: true }
 jobs:
+  # SharedArrayBuffer in all three engines, or walios does not start there (coi-sw.js)
+  isolation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm i --no-save playwright && npx playwright install --with-deps chromium firefox webkit
+      - run: |
+          set -o pipefail
+          node tests/checks/isolation.mjs 2>&1 | tee isolation.log
+      - if: always()
+        run: echo "::notice title=isolation::$(cut -c1-200 isolation.log | head -20 | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')"
   smoke:
     strategy:
       fail-fast: false

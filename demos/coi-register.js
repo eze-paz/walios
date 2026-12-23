@@ -26,6 +26,9 @@
       location.reload();
       return;
     }
+    // Not isolated, with a service worker already there: an older coi-sw.js. register() does not look for a new
+    // one when the URL is the same, and Safari then keeps the old one (tests/checks/isolation.mjs, "returning").
+    if (r.active && sw.controller) r.update().catch(() => {});
     if (sessionStorage.getItem('coi-reloaded')) return;           // one reload only
     sessionStorage.setItem('coi-reloaded', '1');
     if (r.active && !sw.controller) location.reload();
