@@ -1,14 +1,15 @@
 # mem-min: how much memory a walios tab takes
 
 `bash remote.sh "idle desk chromium" <name>` runs `mm.mjs` on the Mac mini: the footprint of every browser process
-(Chromium, headless), 20 s after the last step. `DETAIL=1` says where it is, `FRESH=1` starts with nothing unpacked.
-A desktop run counts only with `"drawn":true`.
+(Chromium, headless), 20 s and 60 s after the last step (the browser frees garbage in between). `DETAIL=1` says where it
+is, `SNAP=1` what holds each wasm memory, `FRESH=1` starts with nothing unpacked. A desktop run counts only with `"drawn":true`.
 
-Whole browser, MB (peak):
+Whole browser, MB, at 20 s / 60 s (peak):
 
-| Round | Idle terminal | XFCE desktop, first visit | XFCE desktop, again | Desktop + Chromium |
-|---|---|---|---|---|
-| main 1001a2c | 299 (460) | | 2,189 (2,217) | 4,057 (4,325) |
-| 1: bundles unpacked straight to disk, for boot bundles too | | 1,175 (1,183) | 1,154 (1,189) | 2,941 and 3,027 (3,508 and 3,464) |
+| Round | Idle terminal | XFCE desktop | Desktop + Chromium |
+|---|---|---|---|
+| main 1001a2c | 361 / 191 (417) | 2,171 / 1,937 (2,206) | 4,029 / 4,222 (4,413) |
+| 1: bundles unpacked straight to disk, for boot bundles too | | 1,154 / - (1,189) | 2,941 / - (3,508) |
+| 2: ended threaded programs are let go (their threads' serve loops kept them); start images dropped after 15 s | 230 / 184 (401) | 1,172 / 793 (1,184) | 2,975 / 3,145 (3,537) |
 
-Firefox desktop, round 1: 2,119. WebKit's desktop does not start (on main neither): "start OOM" at 21 wasm memories.
+Firefox desktop, round 1, at 20 s: 2,119. WebKit's desktop does not start (on main neither): "start OOM" at 21 wasm memories.

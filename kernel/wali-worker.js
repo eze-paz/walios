@@ -4025,6 +4025,13 @@ function evictIdleModules(idleMs = MOD_IDLE_MS) {
     modEvicts++;
   }
 }
+// A program's start image (pristineSnap) only makes its next start faster: once no program has started for
+// POOL_IDLE_MS they all go, those of running programs too. The next start of one is a first start, which takes it again.
+function dropImagesIfIdle() {
+  if (!pristineSnap.size || Date.now() - lastStartAt < POOL_IDLE_MS) return;
+  for (const q of [spares, recycled]) for (const v of q.values()) if (v.length) return;   // (a pooled worker is reset from it: the pool goes first)
+  pristineSnap.clear(); pristineGlobals.clear(); modLayout.clear(); gcNudge();
+}
 const czInflate = (() => {
   const LB = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
   const LE = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
@@ -4143,7 +4150,7 @@ async function czSweep() {
     }
   } finally { czBusy = false; }
 }
-{ const t = setInterval(() => { try { evictIdleModules(); } catch (_) {} try { bzSweep(); } catch (_) {} czSweep(); }, 5000); if (t && t.unref) t.unref(); }
+{ const t = setInterval(() => { try { evictIdleModules(); } catch (_) {} try { dropImagesIfIdle(); } catch (_) {} try { bzSweep(); } catch (_) {} czSweep(); }, 5000); if (t && t.unref) t.unref(); }
 function waitForMemRoom(ms) {             // resolve early when a process exits, else at ms
   const before = procs.size;
   return new Promise((res) => { if (procs.size < before) return res();
@@ -10572,6 +10579,9 @@ class Process {
     }
     const res = await this._serve(w, ctl, plan, bulk, st, true, this.pid);
     for (const t of this._threads || []) { try { t.terminate(); } catch (_) {} }
+    // Its other threads' serve loops end too: nothing else would wake them, and each kept this Process
+    // and its memory alive for good (every threaded program that ended, 2026-12-23).
+    if (this._goneRes) this._goneRes();
     if (res.replaced !== undefined) return res.replaced;   // execve: the new image owns this pid; it retires itself
     this.retire();
     return res.code;
