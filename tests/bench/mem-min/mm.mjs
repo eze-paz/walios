@@ -31,6 +31,9 @@ if (mode === 'idle') {
 await wait(SETTLE); R.at20 = used().mb; await wait(process.env.LONG === '0' ? 0 : 40); const u = used(); on = false; await watch; if (process.env.LOG) { await pg.getByText('Log', { exact: true }).click(); await wait(1); } if (process.env.LOG) console.log((await pg.evaluate(() => (document.getElementById('log') || {}).textContent || '')).slice(-1500)); R.mb = u.mb; R.peak = peak; R.procs = u.l.map((p) => p.name.split('/').pop().slice(0, 28) + ' ' + mb(p.own)).join(', ');
 const shot = await pg.screenshot({ path: name + '.png' });
 if (mode !== 'idle') R.drawn = shot.length > 60000;   // a desktop that never drew is a black PNG of a few KB: its memory reading means nothing
+// Chromium: its own window must be there (the tab strip's light pixels), not only the desktop behind it.
+if (mode === 'chromium') { R.window = await pg.evaluate(async (b64) => { const im = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob()), c = new OffscreenCanvas(im.width, im.height).getContext('2d'); c.drawImage(im, 0, 0);
+  const d = c.getImageData(200, 100, 700, 400).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] > 200 && d[i + 2] > 200) n++; return n / (d.length / 4) > 0.5; }, shot.toString('base64')); if (!R.window) R.drawn = false; }
 console.log(JSON.stringify(R));
 // EXP='js;;js': each evaluated in the page (k: in the kernel's worker is not reachable from here), the footprint after it
 for (const x of (process.env.EXP || '').split(';;').filter(Boolean)) { const t = Date.now(); const r = await pg.evaluate(x).catch((e) => e.message); const dt = Date.now() - t; await wait(4); const y = used(); console.log(`[exp] ${x.slice(0, 90)} -> ${JSON.stringify(r)?.slice(0, 200)} in ${dt} ms: ${y.mb} MB, renderer ${mb(y.l[0].own)}`); }

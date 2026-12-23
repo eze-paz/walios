@@ -472,7 +472,7 @@ function tarReplay(ix, onPath) {
 // BZ_IDLE_MS, unless the file was written to. No OPFS or no FileReaderSync: in RAM as before.
 // The store is content-addressed, so kernels share a bundle and never rewrite one in place (a
 // rewrite would break another kernel's snapshot); the write itself is under a Web Lock.
-const DISK_QUIET_MS = 6000, DISK_CHUNK = 4 << 20, BZ_MIN_TAR = 1 << 20, BZ_MIN_FILE = 4096, BZ_IDLE_MS = 10000;
+const DISK_QUIET_MS = 6000, DISK_CHUNK = 4 << 20, BZ_MIN_TAR = 1 << 20, BZ_MIN_FILE = 4096, BZ_IDLE_MS = 10000, BZ_PART = 1 << 20;
 let bzIns = 0, bzOuts = 0, bzTars = 0, bzReads = 0, bzReadMs = 0, bzReadBytes = 0;
 async function diskBacking(u8) {
   if (LOWMEM || typeof FileReaderSync !== 'function' || !u8 || u8.length < BZ_MIN_TAR) return null;
@@ -566,6 +566,19 @@ function bzIn(f) {
   Object.defineProperty(f, 'data', { configurable: true, enumerable: true, writable: true, value: d });
   bzIns++;
   return d;
+}
+// A part of a big package file, straight from the disk. Any read used to bring the whole file into
+// RAM: 283 MB for the few pages a browser's program file is asked for. null = read f.data (a small
+// file, one already in RAM or written to, or no handle).
+function bzPart(f, pos, n) {
+  const b = f.bz;
+  if (!b || !b.F.__h || f.size <= BZ_PART || f.bzM !== f.mtimeMs || f.bzS !== f.size) return null;
+  const d = Object.getOwnPropertyDescriptor(f, 'data'); if (!d || 'value' in d) return null;
+  const len = Math.min(n, f.size - pos); if (len <= 0) return EMPTY_U8;
+  const w = new Uint8Array(len), t = performance.now();
+  try { if (b.F.__h.read(w, { at: b.o + pos }) !== len) return null; } catch (_) { return null; }
+  bzReads++; bzReadBytes += len; bzReadMs += performance.now() - t;
+  return w;
 }
 function bzOut(f) { f.bzM = f.mtimeMs; f.bzS = f.size; Object.defineProperty(f, 'data', BZ_DATA); bzOuts++; }
 function bzSweep() {
@@ -3212,6 +3225,7 @@ function fileRead(f, pos, n, to) {
   if (f.pages) return sparseRead(f, pos, n);
   // (a file grown by truncate holds fewer bytes than its size: the rest reads as zeros)
   const end = Math.min(pos + n, f.size);
+  if (f.bz) { const p = bzPart(f, pos, n); if (p) return p; }
   if (end <= f.data.length || end <= pos) return f.data.subarray(pos, end);
   const out = new Uint8Array(end - pos); if (pos < f.data.length) out.set(f.data.subarray(pos, f.data.length)); return out;
 }
@@ -10275,7 +10289,7 @@ class Process {
         const np = norm(nn, nh && nh.preopen ? nh.preopen : S.cwd.p);
         opfsFault(op); const f = files.get(op); if (!f) return NOENT;
         if (!isAppPath(np) && protectedDelete(S, op)) return 63;   // moving out of the workspace == deleting it
-        const bytes = (f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+        const bytes = (f.br !== undefined || f.lzOut || f.pages || f.bz) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
         addFile(np, bytes.slice(), f.mode || 0o100644); rmEntry(op); return OK; },
       path_link: (odfd, oflags, optr, olen, ndfd, nptr, nlen) => { S.refresh();
         const on = td.decode(S.u8.slice(optr, optr + olen)), nn = td.decode(S.u8.slice(nptr, nptr + nlen));
@@ -10283,7 +10297,7 @@ class Process {
         const op = norm(on, oh && oh.preopen ? oh.preopen : S.cwd.p);
         const np = norm(nn, nh && nh.preopen ? nh.preopen : S.cwd.p);
         opfsFault(op); const f = files.get(op); if (!f) return NOENT;
-        const bytes = (f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+        const bytes = (f.br !== undefined || f.lzOut || f.pages || f.bz) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
         addFile(np, bytes.slice(), f.mode || 0o100644); return OK; },
       // LLVM (yowasp's clang, run as a guest) needs these three as well.
       path_symlink: (optr, olen, dirfd, nptr, nlen) => { S.refresh();
@@ -11217,7 +11231,7 @@ function resolveExecKey(p, cwd, selfKey) {
     opfsFault(vp);
     const f = files.get(vp);
     if (f) {
-      const bytes = (f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+      const bytes = (f.br !== undefined || f.lzOut || f.pages || f.bz) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
       if (bytes[0] === 0 && bytes[1] === 0x61 && bytes[2] === 0x73 && bytes[3] === 0x6d) {
         // Keyed by content identity too: `cc` rewrites /root/hello and the next `./hello`
         // must run the NEW binary, not the cached compile of the old one.
@@ -11310,7 +11324,7 @@ function x86ExecRewrite(p, argv, cwd) {
   opfsFault(vp);
   const f = files.get(vp);
   if (!f || f.sym !== undefined || (!f.lzOut && f.data === undefined && f.br === undefined) || f.size < 64) return null;
-  const h = (f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, 20) : f.data.subarray(0, 20);   // (lzOut: f.data would read the whole program from the disk image)
+  const h = (f.br !== undefined || f.lzOut || f.pages || f.bz) ? fileRead(f, 0, 20) : f.data.subarray(0, 20);   // (lzOut: f.data would read the whole program from the disk image)
   if (!(h[0] === 0x7f && h[1] === 0x45 && h[2] === 0x4c && h[3] === 0x46)) return null;
   if (h[4] !== 2 || h[5] !== 1 || (h[18] | (h[19] << 8)) !== 62) {
     return { enoexec: true, why: `${vp0}: not an x86-64 program (ELF class ${h[4]}, machine ${h[18] | (h[19] << 8)})` };
@@ -11337,7 +11351,7 @@ function scriptExecRewrite(p, argv, cwd, given) {
   opfsFault(vp);
   const f = files.get(vp);
   if (!f || f.sym !== undefined || !f.lzOut && f.data === undefined && f.br === undefined) return null;
-  const head = (f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, 256) : f.data.subarray(0, Math.min(256, f.size));
+  const head = (f.br !== undefined || f.lzOut || f.pages || f.bz) ? fileRead(f, 0, 256) : f.data.subarray(0, Math.min(256, f.size));
   if (head.length >= 4 && head[0] === 0 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d) return null; // wasm
   if (head.length >= 2 && head[0] === 0x23 && head[1] === 0x21) { // '#!'
     let nl = head.indexOf(0x0a); if (nl < 0) nl = head.length;
@@ -11413,13 +11427,13 @@ function vfsWasmKey(p, cwd) {
   opfsFault(vp);
   const f = files.get(vp);
   if (!f || f.sym !== undefined || (!f.lzOut && f.data === undefined && f.br === undefined) || f.size < 8) return null;
-  const head = (f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, 4) : f.data.subarray(0, 4);
+  const head = (f.br !== undefined || f.lzOut || f.pages || f.bz) ? fileRead(f, 0, 4) : f.data.subarray(0, 4);
   if (!(head[0] === 0 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d)) return null;
   if (!((f.mode ?? 0o100755) & 0o111)) return null;   // not executable: the EACCES path below
   const key = 'vfs:' + vp + '@' + f.size + ':' + Math.floor(f.mtimeMs || 0);
   { const k = vfsAlias.get(key); if (k && modCache.has(k)) return k; }
   if (!modCache.has(key)) {
-    const bytes = ((f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size)).slice();
+    const bytes = ((f.br !== undefined || f.lzOut || f.pages || f.bz) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size)).slice();
     const same = printKey.get(contentPrint(bytes));
     if (same && same !== key && modCache.has(same)) { vfsAlias.set(key, same); return same; }
     try { compileGuest(key, bytes); }
@@ -11664,7 +11678,7 @@ self.onmessage = async (ev) => {
   if (m.t === 'stdin-eof') { stdinEOF = true; const w = stdinWaiters; stdinWaiters = []; for (const f of w) f(); return; }
   if (m.t === 'dumpfile') { try { const p = norm(m.path, '/'); const f = files.get(p);
     if (!f) { self.postMessage({ t: 'dumpfile', path: m.path, b64: null }); return; }
-    const bytes = (f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+    const bytes = (f.br !== undefined || f.lzOut || f.pages || f.bz) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
     let s = ''; for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
     self.postMessage({ t: 'dumpfile', path: m.path, b64: btoa(s) }); } catch (e) { self.postMessage({ t: 'dumpfile', path: m.path, b64: null, err: String(e) }); } return; }
   if (m.t === 'readfile') { try { const p = norm(m.path, '/'); const f = files.get(p); const isdir = dirs.has(p);
@@ -11803,7 +11817,7 @@ self.onmessage = async (ev) => {
       const vp = norm(m.vfsMain, '/'); const f = files.get(vp);
       if (!f) throw new Error('vfsMain not found: ' + vp);
       rootKey = 'vfs:' + vp;
-      const bytes = (f.br !== undefined || f.lzOut || f.pages) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
+      const bytes = (f.br !== undefined || f.lzOut || f.pages || f.bz) ? fileRead(f, 0, f.size) : f.data.subarray(0, f.size);
       if (!modCache.has(rootKey)) compileGuest(rootKey, bytes.slice());
     }
     let rootFds;
