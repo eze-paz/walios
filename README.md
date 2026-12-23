@@ -22,7 +22,7 @@ and no server doing the work: every command is a wasm module, every syscall a JS
 > **Try the desktop:** <https://eze-paz.github.io/walios/demos/desktop.html>. A full XFCE
 > desktop in the tab: terminal, text editor, PDF viewer, task manager and the NetSurf web
 > browser, all Linux programs compiled to wasm, and Chromium (Alpine's x86-64 build, run by
-> Blink). The first start downloads about 195 MB and takes a minute or two; Chromium is 240 MB
+> Blink). The first start downloads about 65 MB; other apps follow when needed; Chromium is 240 MB
 > more, the first time it is opened. Browsing the web needs a WISP relay too (`?wisp=`).
 
 ```

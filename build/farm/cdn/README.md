@@ -41,5 +41,6 @@ git commit package-index.json && git push
 
 - `package-index.mjs`: read/write/check `package-index.json`; `--url <file> [mirror]` prints a link (CI).
 - `publish.mjs`, `dropbox-mirror.mjs`, `dropbox.mjs`: put files on Dropbox and in the index.
+- `split-desktop.mjs`: takes the programs the XFCE session does not start out of the desktop demo's packages; the kernel fetches each when it is first run.
 - `mirrors.mjs`: `sync` (fill Cloudflare from Dropbox) and `verify` (every file, every mirror).
 - `worker.js`, `wrangler.toml`: the Cloudflare Worker (`npx wrangler deploy` here).

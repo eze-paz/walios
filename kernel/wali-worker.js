@@ -11162,10 +11162,15 @@ async function ensureModule(key) {
       const t0 = performance.now();
       // Fetch bytes (not compileStreaming) so we can parse a shared env.memory import
       // (wasi-threads binaries like rustc.wasm) and record its limits for the memory the kernel creates.
-      const resp = await fetchArt(key);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${(await resp.text()).slice(0, 200)}`);   // not the error text compiled as wasm
-      const buf = new Uint8Array(await resp.arrayBuffer());
-      compileGuest(key, buf);
+      // The host hears of it, to say so when the download takes a while.
+      self.postMessage({ t: 'program-load', key, on: true });
+      try {
+        const resp = await fetchArt(key);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${(await resp.text()).slice(0, 200)}`);   // not the error text compiled as wasm
+        let buf = new Uint8Array(await resp.arrayBuffer());
+        if (buf[0] === 0x1f && buf[1] === 0x8b) buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());   // a .wasm.gz
+        compileGuest(key, buf);
+      } finally { self.postMessage({ t: 'program-load', key, on: false }); }
       post(`[host] loaded ${key} (${(performance.now() - t0).toFixed(0)}ms)\n`, 2);
     } catch (e) { post(`[host] failed to load ${key}: ${e.message || e}\n`, 2); return false; }
   }
