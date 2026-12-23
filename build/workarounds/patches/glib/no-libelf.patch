@@ -1,0 +1,13 @@
+Only the gresource tool reads ELF files, which walios does not have; the farm's static libelf needs zstd, its link failed and with it
+the whole install (no headers, no .pc files).
+--- a/meson.options
++++ b/meson.options
+@@ -134,7 +134,7 @@
+ 
+ option('libelf',
+        type : 'feature',
+-       value : 'auto',
++       value : 'disabled',
+        description : 'Enable support for listing and extracting from ELF resource files with gresource tool')
+ 
+ option('multiarch',
