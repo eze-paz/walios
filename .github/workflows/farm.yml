@@ -17,6 +17,7 @@ on:
       max:    { description: 'Cap on packages incl. dependency closure', required: false, default: '400' }
       chunk:  { description: 'Packages per job', required: false, default: '4' }
       publish: { description: 'Publish a release', type: boolean, default: true }
+      base:   { description: 'Releases whose libraries to build on (space separated); set max to the number of pkgs', required: false, default: '' }
 
 permissions:
   contents: write

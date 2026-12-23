@@ -1,0 +1,52 @@
+# walios's own: xfwm4, xfsettingsd, xfdesktop and thunar as ONE program (main.c says why), started by their names. Same
+# versions and options as their own recipes here, which still ship the rest of each package (data, settings dialogs).
+pkgname=xfce-one
+pkgver=1
+pkgrel=0
+pkgdesc="The XFCE session's programs in one file"
+url="https://github.com/eze-paz/walios"
+arch="all"
+license="GPL-2.0-or-later"
+options="!check"
+makedepends="gtk+3.0-dev exo-dev garcon-dev libwnck3-dev libxfce4ui-dev libxfce4util-dev libxfce4windowing-dev xfconf-dev yaml-dev pcre2-dev libxcomposite-dev libxcursor-dev libxdamage-dev libxfixes-dev libxrandr-dev libxrender-dev libxinerama-dev startup-notification-dev"
+_glibver=2.90.2
+source="https://archive.xfce.org/src/xfce/xfwm4/4.20/xfwm4-4.20.0.tar.bz2
+	https://archive.xfce.org/src/xfce/xfce4-settings/4.20/xfce4-settings-4.20.5.tar.bz2
+	https://archive.xfce.org/src/xfce/xfdesktop/4.20/xfdesktop-4.20.2.tar.bz2
+	https://archive.xfce.org/src/xfce/thunar/4.20/thunar-4.20.8.tar.bz2
+	https://download.gnome.org/sources/glib/2.90/glib-$_glibver.tar.xz
+	partcc.sh
+	localize.py
+	main.c"
+builddir="$srcdir"
+
+build() {
+	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
+	export PARTCC_REAL="$CC" PARTS_OUT="$srcdir/parts" PARTS="xfwm4 xfsettingsd xfdesktop thunar"
+	mkdir -p "$PARTS_OUT"; chmod +x "$srcdir/partcc.sh"; export CC="$srcdir/partcc.sh"
+	cd "$srcdir/xfwm4-4.20.0" && ./configure --build=$CBUILD --host=$CHOST --prefix=/usr --sysconfdir=/etc --libexecdir=/usr/lib --localstatedir=/var --enable-static --disable-shared --disable-nls --enable-compositor --disable-epoxy --disable-xpresent --enable-xsync --enable-render --enable-randr --enable-startup-notification --enable-poswin && make || return 1
+	cd "$srcdir/xfce4-settings-4.20.5" && ./configure --build=$CBUILD --host=$CHOST --prefix=/usr --sysconfdir=/etc --libexecdir=/usr/lib --localstatedir=/var --enable-static --disable-shared --disable-nls --enable-x11 --disable-wayland --enable-xrandr --enable-xcursor --disable-xorg-libinput --disable-libxklavier --disable-libnotify --disable-gtk-layer-shell --disable-upower-glib --disable-colord --disable-sound-settings && make || return 1
+	cd "$srcdir/xfdesktop-4.20.2" && ./configure --build=$CBUILD --host=$CHOST --prefix=/usr --sysconfdir=/etc --libexecdir=/usr/lib --localstatedir=/var --enable-static --disable-shared --disable-nls --disable-wayland --enable-x11 --disable-thunarx --disable-notifications --disable-tests --with-default-backdrop-filename=/usr/share/backgrounds/xfce/xfce-x.png && make || return 1
+	cd "$srcdir/thunar-4.20.8" && ./configure --build=$CBUILD --host=$CHOST --prefix=/usr --sysconfdir=/etc --libexecdir=/usr/lib --localstatedir=/var --enable-static --disable-shared --disable-nls --disable-introspection --disable-gtk-doc --enable-gio-unix --disable-gudev --disable-notifications --disable-exif --enable-pcre2 --disable-apr-plugin --disable-sbr-plugin --disable-tpa-plugin --disable-uca-plugin --disable-wallpaper-plugin && make || return 1
+	cd "$srcdir"; ls -l parts
+	python3 localize.py parts/xfwm4.o xfcemain_xfwm4__ && python3 localize.py parts/xfsettingsd.o xfcemain_xfsetd_ &&
+		python3 localize.py parts/xfdesktop.o xfcemain_xfdeskt && python3 localize.py parts/thunar.o xfcemain_thunar_ || return 1
+	"$PARTCC_REAL" $CFLAGS main.c parts/*.o $(cat parts/*.libs | awk '!seen[$0]++') -o xfce-one
+}
+
+package() {
+	install -Dm755 "$srcdir"/xfce-one "$pkgdir"/usr/lib/xfce-one
+	local n; mkdir -p "$pkgdir"/usr/bin
+	for n in xfwm4 xfsettingsd xfdesktop thunar; do ln -s ../lib/xfce-one "$pkgdir"/usr/bin/$n; done
+}
+
+sha512sums="
+1fa22d5bdf44d5907cbe362d20b7a99a610cfd38954a6cb5b7efad3481de5b450deb4fbf14ae2c1642ab5f7a39179016bb0f1558fe2941997cd931e9f8cc8dc8  xfwm4-4.20.0.tar.bz2
+99ec7f585029f10d90d462b7dc57376786952b6c92ff80a174195cbc4b89989191c8363fd4f359a99eb5bfc2e10dc411961ab331f1f8c6911c6b3e32d7ab448e  xfce4-settings-4.20.5.tar.bz2
+396b22246b18cf15a3eea19e6dfe469fa2cb0397164c6bc2bc61b6db8289bfc6e6613cfb0193198efc091c7098370ec7d99f79b183a2c087311349c147eaf982  xfdesktop-4.20.2.tar.bz2
+b9e45bacaf01bc60b20e5a1a0a20367f6bbf8b6ab6c8bdb54fd84014e70cb57313c8c0e3f1e11375ee20cd7ca9a4e5d52d9dcb950b66f14a82764819f1369f49  thunar-4.20.8.tar.bz2
+a696dff41555d67fba4dd9f9105253886394852b2f4f654e016da87d3c0986592c6994dee3ba6c788c73769814dc5a22fec507145d54612298215144f3397dbf  glib-2.90.2.tar.xz
+c56d9845f98852c1acb23d998df296d5a47c10951dc1bdcbdbcd3809a1f4c69c3c6bbae9dacb248beee7701715a0984a0b42c084f31d79604b71db330bdfcbfd  partcc.sh
+95a9c0b1a2dab472a6e0d6a8bf45999713cdf86cb2762fdcbf72bad3980555f0c03991d627fa67b46bc37e27f00f49c74b3c0885df2a061e10b375ae069bc876  localize.py
+9667cb243b2ba0a38ebe05108b8f3a83fbc939df73e580ed0f1498ddbddb8c093d09f1dc6391f98472fd309c3687aca49d6c6ec3a8a77fe54695ce0162031f23  main.c
+"
