@@ -5,7 +5,7 @@
 // DETAIL=1: after the reading, the renderer's regions (vmmap), each worker's heap and buffers, the kernel's own report.
 import { createRequire } from 'node:module'; import os from 'node:os'; import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
 const [mode = 'desk', name = 'run'] = process.argv.slice(2), PORT = process.env.PORT || 8797, SETTLE = +(process.env.SETTLE || 20);
-const pw = createRequire(import.meta.url)(process.env.PW || os.homedir() + '/penguin/pw/node_modules/playwright/index.js'), B = process.env.BROWSER || 'chromium';
+const pw = createRequire(import.meta.url)(process.env.PW || os.homedir() + '/memmin/pw/node_modules/playwright/index.js'), B = process.env.BROWSER || 'chromium';
 const NAMES = /webkit|webcontent|playwright|minibrowser|firefox|plugin-container|chrom|headless_shell|networking/i, U = { B: 1, KB: 1024, MB: 1048576, GB: 2 ** 30 }, mb = (x) => Math.round(x / 1048576);
 const run = (c, a) => { try { return execFileSync(c, a, { maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }).toString(); } catch { return ''; } };
 const list = () => run('ps', ['-axo', 'pid=,comm=']).trim().split('\n').map((l) => { const m = l.trim().match(/^(\d+)\s+(.*)/); return { id: +m[1], name: m[2] }; }).filter((p) => NAMES.test(p.name));
@@ -14,6 +14,9 @@ const used = () => { const l = list().filter((p) => !old.has(p.id)); for (const 
 const prof = process.env.PROF || path.join(os.homedir(), 'memmin/prof-' + B), wait = (s) => new Promise((r) => setTimeout(r, s * 1000)), t0 = Date.now(), T = () => +((Date.now() - t0) / 1000).toFixed(1);
 if (process.env.FRESH) fs.rmSync(path.join(prof, 'Default/File System'), { recursive: true, force: true });   // FRESH=1: nothing unpacked yet (the downloads stay)
 const c = await pw[B].launchPersistentContext(prof, { headless: true, viewport: { width: 1280, height: 800 } }), pg = c.pages()[0] || await c.newPage(), R = { name, mode };
+// what is in the Chromium window's page area: the share of light pixels, and how many dark ones (text)
+const look = (png) => pg.evaluate(async (b64) => { const im = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob()), c = new OffscreenCanvas(im.width, im.height).getContext('2d'); c.drawImage(im, 0, 0);
+  const d = c.getImageData(200, 130, 700, 370).data; let n = 0, k = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] > 200 && d[i + 1] > 200 && d[i + 2] > 200) n++; else if (d[i] < 60 && d[i + 1] < 60 && d[i + 2] < 60) k++; } return { light: n / (d.length / 4), dark: k }; }, png.toString('base64'));
 let peak = 0, on = true; const watch = (async () => { while (on) { peak = Math.max(peak, used().mb); await wait(1); } })();
 pg.on('crash', () => { console.log('[page crashed]'); });
 const Q = process.env.QUERY ? '&' + process.env.QUERY : '';
@@ -26,14 +29,16 @@ if (mode === 'idle') {
 } else {
   await pg.goto(`http://127.0.0.1:${PORT}/demos/desktop.html?noreadme&autostart${Q}`);
   await pg.waitForFunction(() => !!(self.__desktop && self.__desktop.stats), null, { timeout: 90000 }); R.ready = T();
-  if (mode === 'chromium') { await wait(12); await pg.mouse.click(664, 776); await pg.waitForFunction(() => /^Starting/.test(document.getElementById('note').textContent), null, { timeout: 90000 }); R.starting = T(); await wait(+(process.env.LOAD || 25)); }
+  if (mode === 'chromium') { await wait(12); await pg.mouse.click(664, 776); await pg.waitForFunction(() => /^Starting/.test(document.getElementById('note').textContent), null, { timeout: 90000 }); R.starting = T();
+    // page: seconds from Chromium's start to its page's text on the screen
+    for (const t1 = Date.now(), end = t1 + 1000 * (process.env.LOAD || 25); Date.now() < end; await wait(0.25)) if (!R.page) { const l = await look(await pg.screenshot()); if (l.light > 0.5 && l.dark > 500) { R.page = +((Date.now() - t1) / 1000).toFixed(1); if (process.env.QUICK) break; } } }
 }
+if (process.env.QUICK) { console.log(JSON.stringify(R)); await Promise.race([c.close(), wait(5)]); process.exit(0); }
 await wait(SETTLE); R.at20 = used().mb; await wait(process.env.LONG === '0' ? 0 : 40); const u = used(); on = false; await watch; if (process.env.LOG) { await pg.getByText('Log', { exact: true }).click(); await wait(1); } if (process.env.LOG) console.log((await pg.evaluate(() => (document.getElementById('log') || {}).textContent || '')).slice(-1500)); R.mb = u.mb; R.peak = peak; R.procs = u.l.map((p) => p.name.split('/').pop().slice(0, 28) + ' ' + mb(p.own)).join(', ');
 const shot = await pg.screenshot({ path: name + '.png' });
 if (mode !== 'idle') R.drawn = shot.length > 60000;   // a desktop that never drew is a black PNG of a few KB: its memory reading means nothing
 // Chromium: its own window must be there (the tab strip's light pixels), not only the desktop behind it.
-if (mode === 'chromium') { R.window = await pg.evaluate(async (b64) => { const im = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob()), c = new OffscreenCanvas(im.width, im.height).getContext('2d'); c.drawImage(im, 0, 0);
-  const d = c.getImageData(200, 100, 700, 400).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] > 200 && d[i + 2] > 200) n++; return n / (d.length / 4) > 0.5; }, shot.toString('base64')); if (!R.window) R.drawn = false; }
+if (mode === 'chromium') { R.window = (await look(shot)).light > 0.5; if (!R.window) R.drawn = false; }
 console.log(JSON.stringify(R));
 // EXP='js;;js': each evaluated in the page (k: in the kernel's worker is not reachable from here), the footprint after it
 for (const x of (process.env.EXP || '').split(';;').filter(Boolean)) { const t = Date.now(); const r = await pg.evaluate(x).catch((e) => e.message); const dt = Date.now() - t; await wait(4); const y = used(); console.log(`[exp] ${x.slice(0, 90)} -> ${JSON.stringify(r)?.slice(0, 200)} in ${dt} ms: ${y.mb} MB, renderer ${mb(y.l[0].own)}`); }
