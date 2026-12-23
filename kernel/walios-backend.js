@@ -182,7 +182,7 @@
                'ssh-keygen': OSSH + 'ssh-keygen.wasm' + OSSH_V, 'ssh-agent': OSSH + 'ssh-agent.wasm' + OSSH_V,
                'ssh-add': OSSH + 'ssh-add.wasm' + OSSH_V, 'ssh-keyscan': OSSH + 'ssh-keyscan.wasm' + OSSH_V,
                make: 'make.wasm', gmake: 'make.wasm',
-               // Blink 1.1 (fork eze-paz/blink@mem-min 66b96c5, walios release blink-wali-75) with the x86-64 -> wasm
+               // Blink 1.1 (fork eze-paz/blink@walios 66b96c5, walios release blink-wali-75) with the x86-64 -> wasm
                // translator (-DBLINK_WASMJIT -DBLINK_JITCHAIN; kernel walijitImports; ?v=68 = interpreter only):
                // the x86-64 emulator. The kernel hands any x86-64 Linux ELF to it, the way
                // binfmt_misc hands one to qemu-user (wali-worker.js x86ExecRewrite); its root
