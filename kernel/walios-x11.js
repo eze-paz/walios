@@ -135,6 +135,7 @@
       b[4] = type; b[5] = detail; v.setUint32(8, 0, true); v.setUint32(12, type === 6 ? rootWin : 0, true);
       v.setInt16(24, x | 0, true); v.setInt16(26, y | 0, true);
       req(b, false); stats.inputs++;
+      if (type === 6) findPointer();
     }
     const symToKey = new Map();          // keysym -> { code, shift }
     let shiftCode = 0;
@@ -183,15 +184,19 @@
     // ---- picture ----
     let fmt = null;                      // { bpp, rs, gs, bs, rm, gm, bm, msb }
     let dirty = null, frameQueued = false, inFlight = false, damageId = 0, damageMajor = 0;
-    let fb = null;                       // live Xvfb -fbdir mmap (see fbPaint): once set, DAMAGE is ignored
+    let fb = null;                       // live Xvfb -fbdir mmap (see fbPaint): read instead of GetImage
     const shiftOf = (m) => { let s = 0; while (m && !(m & 1)) { m >>>= 1; s++; } return s; };
     function addDirty(x, y, w, h) {
-      if (fb || w <= 0 || h <= 0) return;
+      if (w <= 0 || h <= 0) return;
       if (!dirty) dirty = { x0: x, y0: y, x1: x + w, y1: y + h };
       else { dirty.x0 = Math.min(dirty.x0, x); dirty.y0 = Math.min(dirty.y0, y); dirty.x1 = Math.max(dirty.x1, x + w); dirty.y1 = Math.max(dirty.y1, y + h); }
       queueFrame();
     }
+    // Clears the damage reported so far: the next change is a new event.
+    function repair() { if (!damageId) return; const { b, v } = mk(4); b[0] = damageMajor; b[1] = 3; v.setUint16(2, 4, true); v.setUint32(4, damageId, true); req(b, false); }
+    function sync() { const { b, v } = mk(1); b[0] = 43; v.setUint16(2, 1, true); return req(b, true); }   // GetInputFocus: answered once all sent before it is done
     function queueFrame() {
+      if (fb) { fbFrames(); return; }
       if (frameQueued || inFlight || closed) return;
       frameQueued = true;
       (root.requestAnimationFrame && opts.raf !== false ? root.requestAnimationFrame : (f) => setTimeout(f, 16))(frame);
@@ -205,7 +210,7 @@
       inFlight = true;
       try {
         // Repair first, then read: damage that lands after this arrives as a new event.
-        if (damageId) { const { b, v } = mk(4); b[0] = damageMajor; b[1] = 3; v.setUint16(2, 4, true); v.setUint32(4, damageId, true); req(b, false); }
+        repair();
         const r = await getImage(rootWin, x0, y0, x1 - x0, y1 - y0);
         paint(r, x0, y0, x1 - x0, y1 - y0);
       } catch (e) { if (!closed && opts.log) opts.log('frame: ' + e.message); }
@@ -237,27 +242,70 @@
     // server's memory, no GetImage round trips. The mmap starts with a big-endian XWD header
     // (Xvfb writes it: hw/vfb vfbWriteXWDFileHeader): width, height, bpp, stride and the
     // colormap size (field 19 -- field 18 is colormap_entries, which Xvfb never writes) say
-    // where the pixels start. While it is live, DAMAGE is ignored and a timer paints all.
-    function fbPaint() {
-      if (!fb || closed) return;
-      const { u32, u8, off, stride, w, h, bpp } = fb;
-      const img = ctx2d.createImageData(w, h);
-      const px = new Uint32Array(img.data.buffer);
-      if (bpp === 32) {
-        for (let j = 0; j < h; j++) {
-          let o = (off >> 2) + j * (stride >> 2), d = j * w;
-          for (let i = 0; i < w; i++, o++, d++) { const v = u32[o]; px[d] = 0xff000000 | ((v & 0xff) << 16) | (v & 0xff00) | ((v >>> 16) & 0xff); }
+    // where the pixels start. DAMAGE says which part to paint: a still screen costs nothing.
+    // The server reports a change inside damage it has already reported only after a repair, so
+    // the last paint of a round comes after the repair is done (sync): a change made between an
+    // earlier paint and the repair would be neither painted nor reported.
+    async function fbFrames() {
+      if (inFlight || closed) return;
+      inFlight = true;
+      try {
+        while (dirty && !closed) {
+          const d = dirty; dirty = null;
+          let repaired = false, last;
+          repair(); sync().then(() => { repaired = true; }, () => { repaired = true; });
+          do { last = repaired; fbPaint(d.x0, d.y0, d.x1, d.y1); if (!last || dirty) await new Promise((f) => setTimeout(f, 16)); } while (!last && !closed);
+          findPointer();
         }
-      } else {
-        const d8 = img.data;
-        for (let j = 0; j < h; j++) {
-          let o = off + j * stride, d = j * w * 4;
-          for (let i = 0; i < w; i++, o += 3, d += 4) { d8[d] = u8[o + 2]; d8[d + 1] = u8[o + 1]; d8[d + 2] = u8[o]; d8[d + 3] = 255; }
-        }
+      } catch (e) { if (!closed && opts.log) opts.log('frame: ' + e.message); }
+      inFlight = false;
+    }
+    // The screen's pixels in [x0,x1) x [y0,y1) as canvas RGBA words, into out.
+    function fbRead(x0, y0, x1, y1, out) {
+      const { u32, u8, off, stride, bpp } = fb;
+      let d = 0;
+      for (let y = y0; y < y1; y++) {
+        if (bpp === 32) for (let x = x0, o = (off + y * stride) / 4 + x0; x < x1; x++) { const v = u32[o++]; out[d++] = 0xff000000 | ((v & 0xff) << 16) | (v & 0xff00) | ((v >>> 16) & 0xff); }
+        else for (let x = x0, o = off + y * stride + x0 * 3; x < x1; x++, o += 3) out[d++] = 0xff000000 | (u8[o] << 16) | (u8[o + 1] << 8) | u8[o + 2];
       }
-      ctx2d.putImageData(img, 0, 0);
+    }
+    function fbPaint(x0, y0, x1, y1) {
+      x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(W, x1); y1 = Math.min(H, y1);
+      const w = x1 - x0, h = y1 - y0;
+      if (!fb || closed || w <= 0 || h <= 0) return;
+      const img = ctx2d.createImageData(w, h), px = new Uint32Array(img.data.buffer);
+      fbRead(x0, y0, x1, y1, px);
+      for (let j = 0; j < h; j++) fb.shown.set(px.subarray(j * w, j * w + w), (y0 + j) * W + x0);
+      ctx2d.putImageData(img, x0, y0);
       stats.frames++; stats.pixels += w * h; stats.fbuf = true;
-      if (opts.onframe) { try { opts.onframe({ x: 0, y: 0, w, h }); } catch (_) {} }
+      if (opts.onframe) { try { opts.onframe({ x: x0, y: y0, w, h }); } catch (_) {} }
+    }
+    // The server draws the mouse pointer into the screen without reporting damage. So the small
+    // area around it is compared with what the canvas shows; when it differs the pointer moved,
+    // changed shape or was drawn again, and the server is asked where it is now.
+    const NEAR = 64;                     // pixels to each side: larger than any pointer image
+    const around = new Uint32Array(4 * NEAR * NEAR);
+    let ptr = null, finding = false;
+    function checkPointer() {
+      if (!ptr) return false;
+      const x0 = Math.max(0, ptr.x - NEAR), y0 = Math.max(0, ptr.y - NEAR), x1 = Math.min(W, ptr.x + NEAR), y1 = Math.min(H, ptr.y + NEAR);
+      fbRead(x0, y0, x1, y1, around);
+      for (let y = y0, d = 0; y < y1; y++) for (let x = x0, o = y * W + x0; x < x1; x++) if (around[d++] !== fb.shown[o++]) { fbPaint(x0, y0, x1, y1); return true; }
+      return false;
+    }
+    async function findPointer() {
+      if (!fb || finding || closed) return;
+      finding = true;
+      try {
+        for (;;) {                       // until it is where it was when that place was last painted
+          const { b, v } = mk(2); b[0] = 38; v.setUint16(2, 2, true); v.setUint32(4, rootWin, true);   // QueryPointer
+          const a = new DataView((await req(b, true)).buffer), x = a.getInt16(16, true), y = a.getInt16(18, true);
+          checkPointer();
+          if (ptr && ptr.x === x && ptr.y === y) break;
+          ptr = { x, y }; checkPointer();
+        }
+      } catch (_) {}
+      finding = false;
     }
     function fbStart(fp) {
       if (!fp || typeof SharedArrayBuffer === 'undefined') return;
@@ -274,8 +322,9 @@
               for (let f = 0; f < 25; f++) hex += f + ':' + dv.getUint32(f * 4, false).toString(16) + '/' + dv.getUint32(f * 4, true).toString(16) + ' ';
               throw new Error('unexpected screen ' + w + 'x' + h + 'x' + bpp + ' from ' + d.path + ' base ' + d.base + ': ' + hex);
             }
-            fb = { u8: new Uint8Array(d.buf), u32: new Uint32Array(d.buf), off: d.base + hs + ncolors * 12, stride, w, h, bpp };
-            setInterval(fbPaint, opts.fbufMs || 16);
+            fb = { u8: new Uint8Array(d.buf), u32: new Uint32Array(d.buf), off: d.base + hs + ncolors * 12, stride, w, h, bpp, shown: new Uint32Array(W * H) };
+            addDirty(0, 0, W, H); findPointer();
+            const t = setInterval(() => { if (closed) clearInterval(t); else if (!damageId) fbPaint(0, 0, W, H); else if (checkPointer()) findPointer(); }, opts.fbufMs || 16);
             if (session.info) session.info.fbuf = true;
             if (opts.log) opts.log('zero-copy framebuffer: ' + d.path);
             if (opts.onfbuf) { try { opts.onfbuf(true); } catch (_) {} }
@@ -337,7 +386,7 @@
         });
       } else if (opts.log) opts.log('no DAMAGE extension: refreshing the whole screen twice a second');
       addDirty(0, 0, W, H);   // the first full picture
-      if (!dmg.present) { const t = setInterval(() => { if (closed) clearInterval(t); else addDirty(0, 0, W, H); }, 500); }
+      if (!dmg.present) { const t = setInterval(() => { if (closed || fb) clearInterval(t); else addDirty(0, 0, W, H); }, 500); }
       session.info = { width: W, height: H, vendor, release: dv.getUint32(8, true), damage: dmg.present, xtest: xt.present };
       fbStart(opts.fbufPort);
       readyResolve(session.info);
@@ -348,11 +397,14 @@
         if (closed) { clearInterval(pinger); return; }
         if (pingAt) { if (Date.now() - pingAt > (opts.pingTimeout || 20000)) { clearInterval(pinger); shut(new Error('the X server stopped answering')); } return; }
         pingAt = Date.now();
-        const { b, v } = mk(1); b[0] = 43; v.setUint16(2, 1, true);
-        req(b, true).then(() => { pingAt = 0; }, () => {});
+        sync().then(() => { pingAt = 0; }, () => {});
       }, 3000);
     })().catch(shut);
 
+    // tests: how many pixels of the canvas differ from the server's own screen, and where
+    session.stale = () => { if (!fb) return null; const c = ctx2d.getImageData(0, 0, W, H).data, B = fb.bpp >> 3; let n = 0, x0 = W, y0 = H, x1 = 0, y1 = 0;
+      for (let y = 0, d = 0; y < H; y++) for (let x = 0, o = fb.off + y * fb.stride; x < W; x++, o += B, d += 4) if (c[d] !== fb.u8[o + 2] || c[d + 1] !== fb.u8[o + 1] || c[d + 2] !== fb.u8[o]) { n++; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+      return { n, x0, y0, x1, y1 }; };
     session.fake = fake;            // tests: inject input without a real mouse
     session.keysym = (sym) => symToKey.get(sym);
     return session;
