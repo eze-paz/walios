@@ -67,7 +67,7 @@ export function problems(idx, mirrors) {
   for (const [k, f] of Object.entries(idx.files || {})) {
     if (!/^[0-9a-f]{64}$/.test(f.sha256 || '')) bad.push(`${k}: no sha256`);
     if (!(f.size > 0)) bad.push(`${k}: no size`);
-    if (!f.dropbox) bad.push(`${k}: no dropbox link`);   // the package server; files published before 2026-12-23 also have a cloudflare link
+    for (const m of mirrors) if (!f[m]) bad.push(`${k}: no ${m} link`);
     if (f.dropbox && !DBX.test(f.dropbox)) bad.push(`${k}: dropbox link is not on dl.dropboxusercontent.com`);
     if (f.cloudflare) { const a = cloudflareAsset(f.cloudflare);
       if (!a) bad.push(`${k}: cloudflare link is not ${CLOUDFLARE}<release>/<asset>?v=<sha8>`);
