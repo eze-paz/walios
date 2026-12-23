@@ -54,3 +54,7 @@ guest addresses in each function, one copy per process would be 32 MB instead of
 115 MB saved, less in practice, for making every generated function independent of its thread. Not done. Fewer, larger modules do not help
 either: a module costs 0.03 MB, the rest goes with the code (56 MB of bytecode takes 322-334 MB as 50, 200 or 1,000 modules).
 What is left is code size: fewer bytes per translated x86 instruction.
+
+Blink 75 against 71 (all else as on main, three runs each, taking turns): desktop + Chromium at 20 s 1,705, 1,713, 1,716 MB against 2,704, 2,682,
+2,784; example.com appears after 14.3, 14.6, 14.3 s against 13.3, 13.6, 13.6. A script loop on a loaded page, fourth time round: 118, 130, 116 ms
+against 146, 137, 142: about 1 s later to the page, no slower after that.
