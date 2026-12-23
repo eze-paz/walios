@@ -48,7 +48,7 @@
   <p>XFCE running inside this browser tab. The X server, window manager, panel, file manager and apps
     (terminal, text editor, PDF viewer, image viewer, task manager) are Linux programs compiled to WebAssembly,
     running on walios's kernel. Chromium, in the dock, is Alpine Linux's own x86-64 build, run by an emulator. Nothing runs on a server.</p>
-  <p id="size">The first start downloads about 195 MB of packages. After that, they load from your browser's cache.
+  <p id="size">The first start downloads about 65 MB of packages, and the everyday apps (45 MB) while you use the desktop. After that, they load from your browser's cache.
     Chromium is another 240 MB, the first time you open it.</p>
   <div class="row">
     <button id="go">Start the desktop</button>
@@ -158,6 +158,25 @@
     return { ok_call: true };
   }
 
+  // Programs the desktop does not start are not in the first download (package-index.json desktop.programs, desktop/*): the kernel
+  // fetches one when it is first run. The everyday ones are fetched here once the desktop is up, one at a time, so a click on them does not wait.
+  let loading = 0;
+  function programLoad(m) {
+    const n = /desktop\/(.+)\.wasm/.exec(m.key); if (!n) return;
+    clearTimeout(loading);
+    if (m.on) loading = setTimeout(() => { note('Downloading ' + n[1] + '… (first time only)'); loading = -1; }, 400);
+    else { if (loading === -1) note(''); loading = 0; }
+  }
+  async function fetchSoon(idx) {
+    const cache = await caches.open(ASSET_CACHE).catch(() => null); if (!cache) return;
+    for (const p of idx.desktop.soon || []) try {
+      const [url] = await WB.links(idx.desktop.programs[p], '../kernel/');
+      if (await cache.match(url)) continue;
+      const r = await fetch(url, { priority: 'low' }); if (r.ok) await cache.put(url, r);
+    } catch (_) {}   // the kernel fetches it itself when it runs
+    self.__soon = true;   // tests: all fetched
+  }
+
   // Chromium: a launcher (chromium.sh) and its icon; the browser itself is fetched on the first launch.
   const CHROMIUM_DESKTOP = ['[Desktop Entry]', 'Type=Application', 'Name=Chromium', 'GenericName=Web Browser', "Comment=Alpine's x86-64 Chromium, run by walios's x86-64 emulator",
     'Exec=chromium %U', 'Icon=/usr/share/pixmaps/chromium.png', 'Categories=Network;WebBrowser;', 'StartupNotify=false'].join('\n');
@@ -200,7 +219,7 @@
     return r.text();
   }
 
-  let worker = null, sess = null;
+  let worker = null, sess = null, onUp = null;
   function connect() {
     const X = self.WaliosX11, canvas = $('x');
     canvas.width = SW; canvas.height = SH;
@@ -210,6 +229,7 @@
     worker.postMessage({ t: 'fbuf-open', mp: fch.port2 }, [fch.port2]);
     s.ready.then((info) => {
       sess = s; self.__desktop = s;
+      if (onUp) { onUp(); onUp = null; }
       log('[desktop] display ' + info.width + 'x' + info.height + (s.stats.fbuf ? ', zero-copy framebuffer' : '') + '\n');
       canvas.style.display = 'block';
       $('intro').style.display = 'none';
@@ -251,6 +271,7 @@
         const m = ev.data;
         if (m.t === 'tar-mounted') { chan.mounted(m); return; }
         if (m.t === 'hostcall') { chan.hostcall(m); return; }
+        if (m.t === 'program-load') { programLoad(m); return; }
         if (m.t === 'out') { if (m.fd === 1) chan.feed(m.s); else if (TRACE && m.s.startsWith('[strace')) self.__trace.push(m.s); else onText(m.s); }
         else if (m.t === 'wallaby-render') {   // hybrid renderer: the tab's engine paints, the guest keeps networking
           try {
@@ -300,6 +321,7 @@
         new Worker('../kernel/wisp-worker.js?v=3').postMessage({ t: 'sab', sab: wispSab, url: RELAY_URL });
         worker.postMessage({ t: 'wisp-sab', sab: wispSab });
       }
+      onUp = () => setTimeout(() => fetchSoon(idx), 5000);   // once the session has its own programs
       worker.postMessage(msg);
     } catch (e) {
       stage('Could not start: ' + ((e && e.message) || e));
