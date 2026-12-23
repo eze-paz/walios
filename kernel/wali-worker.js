@@ -333,27 +333,75 @@ async function fetchArt(url) {
   }
   return resp;
 }
-async function loadTar(url, prefix, onPath) {
-  const resp = await fetchArt(url);
+// In two steps, so that a boot can fetch its bundles at the same time and install them in order:
+// tarFetch(url, prefix) -> a function that installs it.
+async function loadTar(url, prefix, onPath) { (await tarFetch(url, prefix))(onPath); }
+async function tarFetch(url, prefix) {
+  // A bundle this device already unpacked (a package: same sha256 in the index; anything else: same
+  // ETag / Last-Modified / length): its plain tar and the list of what it holds are on disk, so
+  // nothing is downloaded or unpacked.
+  let tag = diskUsable() ? await tarTagPkg(url) : null, ix = null;
+  if (tag) { try { ix = await tarIndexGet(url, prefix, tag); } catch (_) {} if (ix) return (onPath) => tarReplay(ix, onPath); }
+  let resp = await fetchArt(url);
   if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
-  // A bundle this device already unpacked (same URL, same ETag / Last-Modified / length): its
-  // stored tar and the list of what it held are on disk, so nothing is downloaded or unpacked.
-  const tag = tarTag(resp);
-  if (tag) {
-    let ix = null; try { ix = await tarIndexGet(url, prefix, tag); } catch (_) {}
-    if (ix) { try { resp.body.cancel(); } catch (_) {} tarReplay(ix, onPath); return; }
+  if (!tag && (tag = tarTag(resp))) {
+    try { ix = await tarIndexGet(url, prefix, tag); } catch (_) {}
+    if (ix) { try { resp.body.cancel(); } catch (_) {} return (onPath) => tarReplay(ix, onPath); }
+  }
+  // First time here: unpacked straight into the file on disk, never whole in RAM (2026-12-23: the
+  // desktop's bundles were 557 MB of RAM). A disk that is full or refuses: fetched again, into RAM.
+  if (tag && diskUsable()) {
+    try { ix = await tarToDisk(resp, url, prefix, tag); } catch (e) { ix = null; post(`[host] ${url}: not kept on disk (${(e && e.message) || e}), unpacked in memory\n`, 2); }
+    if (ix) return (onPath) => tarReplay(ix, onPath);
+    resp = await fetchArt(url); if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
   }
   const ds = new DecompressionStream('gzip');
   const tar = new Uint8Array(await new Response(resp.body.pipeThrough(ds)).arrayBuffer());
   // The first unpack on a device must not wait for the disk (hashing and writing 55 MB made the
   // first python3 9.1 s instead of 2.4 s): the files start as views into the tar, in RAM, and
   // diskLater moves them to disk behind the program that asked for them.
-  if (!diskUsable() || tar.length < BZ_MIN_TAR) { installTar(tar, prefix, onPath); return; }
-  const rec = [];
-  installTar(tar, prefix, onPath, null, rec, true);
-  // not while programs are starting: the hash and the write share this thread with their syscalls
-  const go = () => { if (Date.now() - lastStartAt < DISK_QUIET_MS) { setTimeout(go, 2000); return; } diskLater(tar, url, prefix, tag, rec).catch(() => {}); };
-  setTimeout(go, 2000);
+  if (!diskUsable() || tar.length < BZ_MIN_TAR) return (onPath) => installTar(tar, prefix, onPath);
+  return (onPath) => {
+    const rec = [];
+    installTar(tar, prefix, onPath, null, rec, true);
+    // not while programs are starting: the hash and the write share this thread with their syscalls
+    const go = () => { if (Date.now() - lastStartAt < DISK_QUIET_MS) { setTimeout(go, 2000); return; } diskLater(tar, url, prefix, tag, rec).catch(() => {}); };
+    setTimeout(go, 2000);
+  };
+}
+async function tarTagPkg(url) {
+  if (typeof url !== 'string' || !url.startsWith('pkg:') || !PKG_CFG) return null;
+  try { const f = (await pkgFiles())[url.slice(4).replace(/\?.*$/, '')]; return f && f.sha256 ? 'sha256:' + f.sha256 : null; } catch (_) { return null; }
+}
+// gunzip -> a file on disk, then its table of contents read back from there. -> { F, ops } as tarIndexGet's
+async function tarToDisk(resp, url, prefix, tag) {
+  const dir = await tarIndexDir(); if (!dir) return null;
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-1', te.encode(tag + '\n' + url + '\n' + prefix)));
+  const name = 't-' + [...d].map((x) => x.toString(16).padStart(2, '0')).join('') + '.bin';
+  const put = async () => {
+    const had = await tarIndexGet(url, prefix, tag); if (had) { try { resp.body.cancel(); } catch (_) {} return had; }   // another kernel was first
+    const h = await (await dir.getFileHandle(name, { create: true })).createSyncAccessHandle();
+    const ops = []; let len = 0;
+    try {
+      h.truncate(0);
+      const rd = resp.body.pipeThrough(new DecompressionStream('gzip')).getReader();
+      for (;;) { const { done, value } = await rd.read(); if (done) break; for (let o = 0; o < value.length;) { const n = h.write(o ? value.subarray(o) : value, { at: len }); if (!(n > 0)) throw new Error('disk full'); o += n; len += n; } }
+      h.flush();
+      // what installTar reads of it: headers, a window at a time; the data is skipped
+      const win = new Uint8Array(256 << 10); let wo = 0, wl = 0;
+      const sub = (a, b) => { b = Math.min(b, len); if (b - a > win.length) { const x = new Uint8Array(b - a); h.read(x, { at: a }); return x; }
+        if (a < wo || b > wo + wl) { wo = a; wl = h.read(win, { at: a }); } return win.slice(a - wo, b - wo); };
+      installTar({ length: len, subarray: sub }, prefix, null, null, ops, false, true);
+    } catch (e) { try { h.truncate(0); } catch (_) {} h.close(); try { await dir.removeEntry(name); } catch (_) {} throw e; }
+    h.close();
+    if (ops.bad) return null;
+    const F = await (await dir.getFileHandle(name)).getFile(); if (F.size !== len) return null;
+    await diskHandle(dir, name, F); diskHold(name); bzTars++;
+    await tarIndexPut(url, prefix, tag, F, ops);
+    if (!diskSwept) { diskSwept = true; diskSweep(dir).catch(() => {}); }
+    return { F, ops };
+  };
+  return navigator.locks && navigator.locks.request ? navigator.locks.request('walios-pkgtar-' + name, put) : put();
 }
 const diskUsable = () => !LOWMEM && typeof FileReaderSync === 'function' && !!(self.navigator && navigator.storage && navigator.storage.getDirectory && self.crypto && crypto.subtle);
 async function diskLater(tar, url, prefix, tag, rec) {
@@ -533,7 +581,8 @@ function bzSweep() {
 // message handler and the fetch half can never happen here -- the host does fetch+gunzip on
 // its thread and hands the plain tar bytes over a SAB; the guest parses them with this,
 // rather than a second copy of the parser.
-function installTar(buf, prefix, onPath, back, rec, view) {
+// dry: only record what it holds in rec (tarReplay's operations), install nothing.
+function installTar(buf, prefix, onPath, back, rec, view, dry) {
   // ustar, plus the long-path forms GNU tar and pax writers use for paths over 100 bytes:
   // GNU 'L'/'K' (the next entry's name / link target in this entry's data) and pax 'x'
   // (path=, linkpath=, size= records for the next entry). Before this, a long path was cut
@@ -576,6 +625,14 @@ function installTar(buf, prefix, onPath, back, rec, view) {
     if (longName !== null) { name = longName; longName = null; }
     if (longLink !== null) { link = longLink; longLink = null; }
     if (paxSize >= 0) { size = paxSize; paxSize = -1; }
+    if (dry) {
+      const fp = norm(prefix + '/' + name, '/');
+      if (type === '0' || type === '\0' || type === '7') { const op = ['f', fp, off, size, 0o100000 | (tmode & 0o7777)]; rec.push(op); (rec.byPath ||= new Map()).set(fp, op); }
+      else if (type === '5') rec.push(['d', fp]);
+      else if (type === '2') rec.push(['s', fp, link]);
+      else if (type === '1') { const t = rec.byPath && rec.byPath.get(norm(prefix + '/' + link, '/')); if (t) { const op = ['f', fp, t[2], t[3], t[4]]; rec.push(op); rec.byPath.set(fp, op); } else rec.bad = true; }   // a hard link: the same bytes again
+      off += Math.ceil(size / 512) * 512; continue;
+    }
     if (type === '0' || type === '\0' || type === '7') { const fp = norm(prefix + '/' + name, '/'); if (view && size >= BZ_MIN_FILE) { addFile(fp, buf.subarray(off, off + size), 0o100000 | (tmode & 0o7777)); const nf = files.get(fp); nf.pkg = 1; nf.bzT = nf.mtimeMs; }
       else { addFile(fp, buf.slice(off, off + size), 0o100000 | (tmode & 0o7777)); files.get(fp).pkg = 1; }
       if (rec) rec.push(['f', fp, off, size, 0o100000 | (tmode & 0o7777)]);
@@ -11639,17 +11696,11 @@ self.onmessage = async (ev) => {
     const _bootTars = [], _bootBlobs = [];
     for (const t of m.tars || []) (/^blob:/.test(t[0]) ? _bootBlobs : _bootTars).push(t);
     let _bootErr = null;
-    const _bootBytes = await Promise.all(_bootTars.map(async ([url]) => {
-      try {
-        const resp = await fetchArt(url);
-        if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
-        return new Uint8Array(await new Response(resp.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
-      } catch (e) { return e; }
-    }));
+    const _bootBytes = await Promise.all(_bootTars.map(([url, prefix]) => tarFetch(url, prefix).catch((e) => (e instanceof Error ? e : new Error(String(e))))));
     _bootTars.forEach(([url, prefix], i) => {
       const b = _bootBytes[i];
       if (b instanceof Error) { post(`[host] bundle ${url} failed: ${b.message || b}\n`, 2); if (!_bootErr) _bootErr = b; return; }
-      installTar(b, prefix);
+      b();
     });
     if (_bootErr) throw _bootErr;
     for (const [url, prefix] of _bootBlobs) {
