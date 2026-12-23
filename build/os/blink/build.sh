@@ -26,7 +26,7 @@ mkdir -p "$R" && cd "$R"
 # Our fork (github.com/eze-paz/blink, branch walios = upstream jart/blink + walios fixes).
 # BLINK_REF may be overridden with a branch name or commit to try unpinned work.
 BLINK_REPO=https://github.com/eze-paz/blink.git
-BLINK_REF=6792be501a717cce5999993b5e49ba10598b80f4
+BLINK_REF=dee6e1cc191192e3debd2d230679456778ed0866
 WALIOS_REF=main
 
 # ---- toolchain ----
@@ -53,9 +53,9 @@ git reset -q --hard && git clean -qfdx
 # uname -m on the runner says x86_64, which makes configure think the host JIT is possible:
 # --disable-jit settles it. Probe programs run through binfmt (wali-run).
 # Speed (bench 2026-12-04, CoolProp import on the runner): lock-free 64-bit atomics 753 -> 696 s,
-# 8192-slot decoded-instruction cache -> 521 s, block cache (decoded straight-line runs) -> 344 s.
+# 8192-slot decoded-instruction cache -> 521 s (1024 now: with the block cache only decoding uses it, 320 KB per thread), block cache (decoded straight-line runs) -> 344 s.
 # The TLB at 1024 entries is a small extra. Block cache caveat: stores into code pages go unseen.
-BLINK_SPEED="-DBLINK_ICACHE_ENTRIES=8192 -DBLINK_BLOCKCACHE -DBLINK_TLB_ENTRIES=1024"
+BLINK_SPEED="-DBLINK_ICACHE_ENTRIES=1024 -DBLINK_BLOCKCACHE -DBLINK_TLB_ENTRIES=1024"
 # The translator (fork blink/wasmjit.c): hot blocks become wasm, compiled by the host (walios kernel
 # walijitImports, tests/host/host.js jit*); chained exits. CoolProp import on the runner ~40 s vs ~300 s
 # interpreted. Not BLINK_WINDOW: its 1 GB guest window is in every x86 process, and an asyncify fork

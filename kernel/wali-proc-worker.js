@@ -72,6 +72,7 @@ let ffiImp = null;                 // libffi calls/closures, run here where the 
 //  compile(ptr, len, n, base): the guest-built module at ptr (imports e.m = the memory, e.o/l/s/c/f =
 //    blink.wasm's walijit_* exports and e.j below -- never the table: V8 keeps every table-importing
 //    instance alive) goes into slots base..base+n-1. 0, or -1 (Blink keeps interpreting them).
+//    n | 0x10000: base points to a list of the n slots.
 // e.j(m, slot) = return_call_indirect through the table: ONE small module per table imports it.
 const WALIJIT_JUMP = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
   1, 0x0a, 2, 0x60, 1, 0x7f, 0, 0x60, 2, 0x7f, 0x7f, 0,
@@ -89,9 +90,10 @@ function walijitImports(getInst, getMem, warn) {
       try {
         const X = getInst().exports, t = X.__indirect_function_table, mem = getMem();
         const bytes = new Uint8Array(mem.buffer, p >>> 0, len >>> 0).slice();
+        const at = n & 0x10000 ? new Int32Array(mem.buffer, base >>> 0, n &= 0xffff) : null;
         const x = new WebAssembly.Instance(new WebAssembly.Module(bytes),
           { e: { m: mem, o: X.walijit_op, l: X.walijit_load, s: X.walijit_store, c: X.walijit_stash, f: X.walijit_touch, j: jump(t) } }).exports;
-        for (let i = 0; i < n; i++) t.set(base + i, x[i]);
+        for (let i = 0; i < n; i++) t.set(at ? at[i] : base + i, x[i]);
         return 0;
       } catch (e) { return fail('compile', e); }
     },

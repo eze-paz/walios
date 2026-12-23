@@ -1684,9 +1684,10 @@ class Process {
       const t0 = performance.now();
       const bytes = new Uint8Array(this.memory.buffer, p >>> 0, len >>> 0).slice();
       const X = this.inst.exports, t = X.__indirect_function_table;
+      const at = n & 0x10000 ? new Int32Array(this.memory.buffer, base >>> 0, n &= 0xffff) : null;   // a list of slots
       const x = new WebAssembly.Instance(new WebAssembly.Module(bytes),
         { e: { m: this.memory, o: X.walijit_op, l: X.walijit_load, s: X.walijit_store, c: X.walijit_stash, f: X.walijit_touch, j: this.jitJump() } }).exports;
-      for (let i = 0; i < n; i++) t.set(base + i, x[i]);
+      for (let i = 0; i < n; i++) t.set(at ? at[i] : base + i, x[i]);
       this._jitN = (this._jitN || 0) + n;
       this._jitMods = (this._jitMods || 0) + 1;
       this._jitBytes = (this._jitBytes || 0) + len;
