@@ -318,7 +318,7 @@
       })();
       if (RELAY_URL) {
         const wispSab = new SharedArrayBuffer(32 + 65536 + 4104);
-        new Worker('../kernel/wisp-worker.js?v=3').postMessage({ t: 'sab', sab: wispSab, url: RELAY_URL });
+        new Worker('../kernel/wisp-worker.js?v=4').postMessage({ t: 'sab', sab: wispSab, url: RELAY_URL });
         worker.postMessage({ t: 'wisp-sab', sab: wispSab });
       }
       onUp = () => setTimeout(() => fetchSoon(idx), 5000);   // once the session has its own programs

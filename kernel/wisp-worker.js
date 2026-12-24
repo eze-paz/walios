@@ -482,7 +482,9 @@ async function handle(op) {
     // stream per destination. Elsewhere it is dropped, as before.
     const addr = new TextDecoder().decode(data.slice(a1, a1 + a2)); const [dip, portStr] = addr.split('|');
     const st = udpSocks.get(a0); if (!st) return finish(EBADF);
-    if (+portStr === 53) { try { const resp = await answerDns(data.slice(0, a1)); st.rxq.push(resp); rset(a0, 1); } catch {} }
+    // Not awaited: the kernel thread waits for this op, and with it every program. A relay that does not answer
+    // 0xf6 (any but network/wisp.js) froze them all for ~0.9 s per name. The program polls for the answer.
+    if (+portStr === 53) answerDns(data.slice(0, a1)).then((resp) => { if (udpSocks.get(a0) === st) { st.rxq.push(resp); rset(a0, 1); } }, () => {});
     else if (FALLBACK && !/^127\./.test(dip)) {   // 127.x is the guest's own loopback, never the PC's
       const host = ipToName.get(dip) || dip;
       if (!allowedHost(host)) return finish(ECONNREFUSED);
