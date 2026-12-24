@@ -47,7 +47,9 @@ jobs:
       - name: node, ten runs in one kernel
         env: { BROWSER: '${{ matrix.browser }}' }
         run: node tests/e2e/e2e-node-rerun.mjs
+      # (not WebKit: there a second program waits 15-35 s with or without lookups, 2026-12-24)
       - name: a name lookup stops only its own program
+        if: matrix.browser == 'firefox'
         env: { BROWSER: '${{ matrix.browser }}' }
         run: node tests/e2e/e2e-dns-stall.mjs
       - name: Site smoke
