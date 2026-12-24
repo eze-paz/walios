@@ -101,7 +101,7 @@
   async function fetchAll(list) {
     const cache = await caches.open(ASSET_CACHE).catch(() => null);
     const total = list.reduce((n, p) => n + (p.size || 0), 0);
-    let got = 0, i = 0;
+    let got = 0;
     const rows = {};
     $('pkgs').innerHTML = '';
     for (const p of list) { const d = document.createElement('div'); d.textContent = '· ' + p.name + ' ' + (p.ver || '') + (p.size ? '  ' + mb(p.size) : ''); $('pkgs').appendChild(d); rows[p.name] = d; }
@@ -120,8 +120,8 @@
           if (!r.ok) throw new Error('HTTP ' + r.status);
           const chunks = [], rd = r.body.getReader();
           for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); mine += value.length; got += value.length; upd(); }
-          const blob = new Blob(chunks, { type: 'application/gzip' });
-          if (cache) await cache.put(url, new Response(blob, { headers: { 'content-type': 'application/gzip' } }));
+          const type = r.headers.get('content-type') || 'application/octet-stream', blob = new Blob(chunks, { type });
+          if (cache) await cache.put(url, new Response(blob, { headers: { 'content-type': type } }));
           rows[p.name].className = 'done'; rows[p.name].textContent = '✓ ' + p.name;
           if (p.size && mine !== p.size) got += p.size - mine;
           upd(); return;
@@ -130,12 +130,19 @@
       rows[p.name].className = 'err'; rows[p.name].textContent = '✗ ' + p.name + ': ' + ((last && last.message) || last);
       throw new Error(p.name + ': ' + ((last && last.message) || last));
     }
-    const queue = list.slice();
-    await Promise.all([0, 1, 2, 3].map(async () => { while (queue.length) await one(queue.shift()); }));
-    void i;
+    // all at once: a file takes the package host about 0.6 s however small it is, and the browser shares out the connection
+    await Promise.all(list.map(one));
+    // older versions of these files (the same link with another ?v=) go, as the kernel does for what it fetches (fetchArt)
+    const bare = (u) => u.replace(/\?.*$/, ''), now = new Map(list.flatMap((p) => p.urls).map((u) => [bare(u), u]));
+    if (cache) cache.keys().then((ks) => ks.forEach((q) => { const u = now.get(bare(q.url)); if (u && u !== q.url) cache.delete(q); })).catch(() => {});
   }
 
   // What runs in walios: the X server at the window's size, then the XFCE session.
+  // The programs it runs before the desktop is up (xkbcomp: Xvfb runs it), and the files every kernel starts from: in the first
+  // download with the packages. Left to the kernel, each was fetched when it was reached, one after the other (3.6 s of a first start).
+  const START_PROGRAMS = ['Xvfb', 'xkbcomp', 'xsetroot'];
+  const DEMO_TARS = ['desktop-demo.tar.gz', 'wbrowser.tar.gz'].map((f) => WB.art(f));   // last tar wins: wbrowser adds its menu entry
+  const BOOT_FILES = [WB.BUSYBOX, WB.art('rootfs.tar.gz?v=2'), ...DEMO_TARS];
   const CHROMIUM_ICON = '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';
   // What the launcher asks for (hostChannel's onCall): its download, with progress, into the cache the kernel reads; and a word while it starts.
   let noteTimer = 0;
@@ -248,7 +255,8 @@
       if (!idx || !idx.desktop) throw new Error('the package index is unreachable');
       const list = { programs: idx.desktop.programs,
         tars: await Promise.all(idx.desktop.tars.map(async (t) => Object.assign({}, t, { size: idx.files[t.file].size, urls: await WB.links(t.file, '../kernel/') }))) };
-      await fetchAll(list.tars);
+      const boot = [...START_PROGRAMS.map((p) => [p, idx.desktop.programs[p]]), ...BOOT_FILES.map((f) => f.replace(/^pkg:|\?.*$/g, '')).map((f) => [f.replace(/\..*$/, ''), f])];
+      await fetchAll(list.tars.concat(await Promise.all(boot.filter(([, f]) => idx.files[f]).map(async ([name, f]) => ({ name, size: idx.files[f].size, urls: await WB.links(f, '../kernel/') })))));
       bar(1);
       stage('Booting the walios kernel…');
       worker = new Worker('../kernel/wali-worker.js?v=' + KERNEL_V);
@@ -299,7 +307,7 @@
       if (TRACE) self.__trace = [];
       const msg = await WB.runMessage({ kind: 'terminal', base: '../kernel/', busybox: WB.BUSYBOX, pkgs: pkgIdx, autostart: false,
         manifest,
-        tars: list.tars.map((p) => ['pkg:' + p.file, '/']).concat([[WB.art('desktop-demo.tar.gz'), '/'], [WB.art('wbrowser.tar.gz'), '/']]),   // last tar wins: wbrowser adds its menu entry
+        tars: list.tars.map((p) => ['pkg:' + p.file, '/']).concat(DEMO_TARS.map((t) => [t, '/'])),
         env: { WALIOS_DESKTOP: '1', PS1: 'walios:$PWD# ' },   // the terminal's shell inherits it (runMessage leaves it empty without a pty)
         argv: ['busybox', 'sh', '-c', script(await (await fetch('chromium.sh')).text(), CHROMIUM_ICON, await sessionScript())] });
       if (TRACE) msg.strace = true;
