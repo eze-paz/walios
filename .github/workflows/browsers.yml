@@ -47,7 +47,7 @@ jobs:
       - name: node, ten runs in one kernel
         env: { BROWSER: '${{ matrix.browser }}' }
         run: node tests/e2e/e2e-node-rerun.mjs
-      # (not WebKit: there a second program waits 15-35 s with or without lookups, 2026-12-24)
+      # (not WebKit: Playwright's build stalls 0.6-5 s when several programs start; Safari on a Mac does not, 2026-12-25)
       - name: a name lookup stops only its own program
         if: matrix.browser == 'firefox'
         env: { BROWSER: '${{ matrix.browser }}' }

@@ -266,7 +266,7 @@ The fastest way in is a package that fails. The farm's `failed` list in each
 - **Go:** carry the Go port forward and get more Go programs passing.
 - **node:** 1,532 of node's `test/parallel` tests still fail. The worst modules are fs,
   worker, vm, cluster and http.
-- **Browsers:** desktop Safari runs out of memory on `cc` (see Known limits).
+- **Browsers:** Chromium in the desktop is slower to start in Safari than in Chrome.
 - **Shared libraries (pending):** the farm links every program statically, so each GTK
   program carries its own copy of GTK, GLib, cairo and pango (`gtk3-hello` is 14.6 MB).
   Linux installs `libgtk-3.so` once and every program maps the same copy. The walios
@@ -283,8 +283,8 @@ The fastest way in is a package that fails. The farm's `failed` list in each
 - **Browsers.** Chrome and Edge, on desktop and Android, are what this is developed
   against. CI also runs the terminal in Firefox and in WebKit, Safari's engine
   (`.github/workflows/browsers.yml`): the shell, Python with numpy, node, `apk`, ssh and `cc`
-  pass in Firefox and as an iPhone; as a desktop Safari, `cc` fails for want of memory.
-  Not tested on a real iPhone or Mac there, nor the XFCE desktop.
+  pass in Firefox and as an iPhone. On a Mac's own WebKit (macOS 27.2) `cc`, the XFCE desktop and
+  its Chromium work too (tried by hand, 2026-12-25). Not tested on a real iPhone.
 
 ## Credits
 

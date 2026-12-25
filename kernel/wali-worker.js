@@ -3602,16 +3602,16 @@ function prepareSpare(modKey, plan) {
   if (!mod) return;
   const lim = plan.memory ? (modSharedMem.get(modKey) || { initial: 256, maximum: LOWMEM ? 2048 : 16384 }) : null;
   if (lim && lim.initial > SPARE_MAX_PAGES) return;
+  if (RESERVE_POOL && lim && reserved > RESERVE_POOL / 4) return;   // Safari: a spare holds address space a program may need
   const list = spares.get(modKey) || [];
   spares.set(modKey, list);
   // node: two -- back-to-back node starts took the one spare before it had warmed (2026-12-14)
   const want = isNode ? (LOWMEM ? 0 : 2) : SPARE_POOL(lim);
   while (list.length < want) {
     try {
-      const memory = lim ? (takeDeadMem(lim) || (deadWhy.newSpare++, new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true }))) : null;
+      const memory = lim ? (takeDeadMem(lim) || (deadWhy.newSpare++, newProcMemory(lim))) : null;
       let bulk;
-      try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
-      catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
+      bulk = newBulk();
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
       const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw14');
       let settle;
@@ -3825,6 +3825,7 @@ let fileSmall = 0;
 function forkRoom(extra, P) {
   noteLive();
   if (!footprintRoom(extra, P, 'proc')) return false;
+  if (RESERVE_POOL && reserved > RESERVE_POOL * 5 / 6) { gcNudge(); if (!P || !notTopRun(P)) return false; }   // Safari's address space: the last of it is for the other runs
   if (!memCeil) return true;
   if (Date.now() - memCeilAt > MEM_CEIL_MS) { memCeil = 0; memCeilN = 0; return true; }
   // near the count ceiling, idle pooled memories go first (they hold address space too)
@@ -3908,8 +3909,7 @@ function preReincarnate(modKey, e) {
   // the previous life's dlopen staging buffer: only a carrier, its contents never matter (a new
   // growable 1 MB SAB per process was the second biggest item of the kernel profile)
   let bulk = e.bulk0; e.bulk0 = null;
-  if (!bulk) { try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
-               catch (_) { bulk = new SharedArrayBuffer(32 << 20); } }
+  if (!bulk) { bulk = newBulk(); }
   const ctl = new SharedArrayBuffer(KCTL.BYTES), L = layoutOf(modKey);
   let settle; const ready = new Promise((res) => { settle = res; });
   Object.assign(e, { ctl, bulk, ready, settle: (m) => settle(m), names: PM.names });
@@ -4502,8 +4502,29 @@ const KDIE_SPIN_MS = 0.3;   // _serve: after an exit (DIE), poll this long for t
 // process's control block while anything happened in the last KPOLL_IDLE_MS, and lets the event
 // loop run every KPOLL_SLICE_MS; past that the waits fall back to waitAsync, as before.
 const KPOLL_IDLE_MS = 1, KPOLL_SLICE_MS = 2;
+const WEBKIT = typeof navigator === 'object' && /AppleWebKit\//.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent);
+// A turn of the event loop, then fn: a message to ourselves (microseconds; setTimeout(0) has a floor).
+// WebKit runs a worker's timers only when no message is waiting, so a busy program's stream of these
+// held every sleep and poll timeout back (15-35 s, 2026-12-25; tests/e2e/e2e-dns-stall.mjs). There, once a
+// timer is due, the turn is a timer itself: the messages run out and the due ones go first.
+const turnMC = new MessageChannel(), turnQ = [];
+turnMC.port1.onmessage = () => turnQ.shift()();
+if (turnMC.port1.unref) turnMC.port1.unref();
+let timerDue = null, turnTimer = null;   // WebKit: is a timer overdue? fn as a timer
+if (WEBKIT) {
+  const set = self.setTimeout, clear = self.clearTimeout, setI = self.setInterval, clearI = self.clearInterval, due = new Map();   // id -> when
+  let next = Infinity;
+  const add = (id, ms) => { const t = performance.now() + (ms > 0 ? +ms : 0); due.set(id, t); if (t < next) next = t; };
+  self.setTimeout = (f, ms, ...a) => { const id = set.call(self, () => { due.delete(id); f(...a); }, ms); add(id, ms); return id; };
+  self.setInterval = (f, ms, ...a) => { const id = setI.call(self, () => { add(id, ms); f(...a); }, ms); add(id, ms); return id; };
+  self.clearTimeout = (id) => { due.delete(id); clear.call(self, id); };
+  self.clearInterval = (id) => { due.delete(id); clearI.call(self, id); };
+  timerDue = () => { const t = performance.now(); if (t < next) return false; next = Infinity; for (const d of due.values()) if (d < next) next = d; return t >= next; };
+  turnTimer = (f) => set.call(self, f, 0);
+}
+function eventTurn(fn) { if (timerDue && timerDue()) turnTimer(fn); else { turnQ.push(fn); turnMC.port2.postMessage(0); } }
 const KW = [];   // waiting serve loops: { i32, state, res, done }
-let kPollOn = false, kPollLast = 0, kPollSlice = 0, kPollMC = null;
+let kPollOn = false, kPollLast = 0, kPollSlice = 0;
 function kWake(e) { if (e.done) return; e.done = true; const i = KW.indexOf(e); if (i >= 0) { KW[i] = KW[KW.length - 1]; KW.pop(); } e.res(); }
 function kArm(e) {   // the fallback: waitAsync, exactly the old wait
   if (e.done || e.armed) return; e.armed = true;
@@ -4534,7 +4555,7 @@ function kPoll() {
     if (hit) { gap = 0; if (++run < KPOLL_RUN) continue; }
     if (run && (hit || ++gap >= KPOLL_GAP)) {   // what those calls woke (a pipe's reader) runs now -- and past the slice, the event loop too
       kPollLast = performance.now();
-      if (kPollLast - kPollSlice > KPOLL_SLICE_MS) { kPollSlice = 0; if (!kPollMC) { kPollMC = new MessageChannel(); kPollMC.port1.onmessage = () => kPoll(); } kPollMC.port2.postMessage(0); }
+      if (kPollLast - kPollSlice > KPOLL_SLICE_MS) { kPollSlice = 0; eventTurn(kPoll); }
       else queueMicrotask(kPoll);
       return; }
     if (!KW.length) { kPollOn = false; kPollSlice = 0; return; }
@@ -4543,8 +4564,7 @@ function kPoll() {
       if (!run && t - kPollLast > KPOLL_IDLE_MS) { for (const e of KW.slice()) kArm(e); kPollOn = false; kPollSlice = 0; return; }
       if (t - kPollSlice > KPOLL_SLICE_MS) {   // a turn for the event loop (workers' messages, timers), then on
         kPollSlice = 0;
-        if (!kPollMC) { kPollMC = new MessageChannel(); kPollMC.port1.onmessage = () => kPoll(); }
-        kPollMC.port2.postMessage(0); return;
+        eventTurn(kPoll); return;
       }
     }
   }
@@ -4678,6 +4698,30 @@ function takeDeadMem(lim) {
   }
   return null;
 }
+// SAFARI'S ADDRESS SPACE (2026-12-25). JavaScriptCore reserves a shared memory's whole maximum when it is made, out of
+// one 32 GB pool per page that every ArrayBuffer comes from too (128 memories of 256 MB, 37 of 1 GB). Programs declare
+// 2 GB: the XFCE desktop's first dozen used the pool up in 0.3 s, and then not even a small array could be made. So there a
+// memory gets a share of what is left as its maximum: a lone program nearly all it declares, a full desktop less each.
+// A quarter of the pool stays free for everything else: with none left the page dies. A start past that is out of memory (EAGAIN).
+const RESERVE_POOL = WEBKIT ? 24 * 2 ** 30 : 0, RESERVE_SHARE = 16;
+let reserved = 0;
+const memMax = new WeakMap();   // memory -> its maximum in pages, where it is not the one its module declares
+const reserveGone = RESERVE_POOL && typeof FinalizationRegistry === 'function' ? new FinalizationRegistry((n) => { reserved -= n; }) : null;
+function reserve(o, bytes) { if (!RESERVE_POOL) return; reserved += bytes; if (reserveGone) reserveGone.register(o, bytes); if (reserved > RESERVE_POOL / 2) gcNudge(); }
+function newProcMemory(lim, need) {   // need: pages it must be able to hold (a fork child: its parent's)
+  if (!RESERVE_POOL) return new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true });
+  const least = Math.max(lim.initial, need || 0);
+  let max = Math.min(lim.maximum, Math.max(least + 256, Math.floor((RESERVE_POOL - reserved) / RESERVE_SHARE / PAGE)));
+  if (reserved + max * PAGE > RESERVE_POOL) { gcNudge(); throw new RangeError('Out of memory'); }
+  for (;;) {
+    try { const m = new WebAssembly.Memory({ initial: lim.initial, maximum: max, shared: true }); memMax.set(m, max); reserve(m, max * PAGE); return m; }
+    catch (e) { if (max <= least) throw e; max = Math.max(least, max >> 1); }
+  }
+}
+function newBulk() {
+  try { const b = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); reserve(b, 64 << 20); return b; }
+  catch (_) { return new SharedArrayBuffer(32 << 20); }
+}
 const planMeta = new WeakMap();   // WebAssembly.Module -> { sigs, names, sigv, parms, table, split } (_workerPlan)
 // Yield to the event loop without the setTimeout(0) timer floor: the serve loops hit a
 // waitAsync race in which the state already changed and the await must merely reschedule.
@@ -4703,10 +4747,8 @@ function memZero(memory, u8, base, len) {
   if (f) f(base, 0, len); else u8.fill(0, base, base + len);
 }
 const yieldNow = (typeof setImmediate === 'function') ? () => new Promise((res) => setImmediate(res))
-  : (() => { const ch = new MessageChannel(); const waiters = [];
-      ch.port1.onmessage = () => { const ws = waiters.splice(0); for (const r of ws) r(); };
-      ch.port1.start();
-      return () => new Promise((res) => { waiters.push(res); ch.port2.postMessage(0); });
+  : (() => { const waiters = [], run = () => { const ws = waiters.splice(0); for (const r of ws) r(); };
+      return () => new Promise((res) => { waiters.push(res); if (waiters.length === 1) eventTurn(run); });
     })();
 const ASYNC_PAGES = 16;  // 1MB Asyncify unwind buffer, as in wali-proc-worker.js
 // stdin: the page posts {t:'stdin'} chunks; a blocked read waits in sysAsync
@@ -7661,6 +7703,7 @@ class Process {
     return true;
   }
   mmapMaxBytes() {
+    const got = memMax.get(this.memory); if (got) return got * PAGE;
     if (this._mmapMax === undefined) {
       let pages = 65536;   // 4 GB: wasm32's ceiling when the module states no maximum
       const lim = modSharedMem.get(this.modKey); if (lim && lim.maximum) pages = lim.maximum;
@@ -10377,7 +10420,7 @@ class Process {
   getSharedMemory() {
     if (!this.sharedMem) {
       let lim = modSharedMem.get(this.modKey) || { initial: 256, maximum: LOWMEM ? 2048 : 16384 }; if (LOWMEM && lim.maximum > 2048) lim = { initial: lim.initial, maximum: Math.max(2048, lim.initial) };   // vfs29: cpython is built with --max-memory=2GB and the binary's own declared plan wins over the fallback cap, so iOS python still reserved the 2GB memory and jetsam killed the tab - clamp the declared plan too (import matching allows provided.max <= import.max)
-      this.sharedMem = takeDeadMem(lim) || (deadWhy.newProc++, new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true }));
+      this.sharedMem = takeDeadMem(lim) || (deadWhy.newProc++, newProcMemory(lim));
     }
     return this.sharedMem;
   }
@@ -10483,6 +10526,10 @@ class Process {
     // spare lost the spawn-loop gain (each exec then waited for a new spare). 2026-12-06.
     const rq = recycled.get(this.modKey), snapLen = (pristineSnap.get(this.modKey) || { length: 0 }).length;
     const cheapRecycled = !!(rq && rq.length && rq[0].memBytes <= snapLen + RECYCLE_CHEAP_BYTES);
+    if (RESERVE_POOL && opts && opts.forkFrom && !this.sharedMem) {   // a child of a program that grew: a memory that can hold it
+      const lim = modSharedMem.get(this.modKey), n = opts.forkFrom.memory.buffer.byteLength / PAGE;
+      if (lim && n > lim.initial + 256) try { this.sharedMem = newProcMemory(lim, n); } catch (_) {}
+    }
     const readySpare = (this.sharedMem || cheapRecycled) ? null : takeSpare(this.modKey, true);
     const recw = (readySpare || this.sharedMem) ? null : takeRecycled(this.modKey);
     if (recw && recw.memory) this.sharedMem = recw.memory;
@@ -10521,8 +10568,7 @@ class Process {
     if (spare) { bulk = spare.bulk; }
     else if (recw && recw.ctl && recw.bulk && recw.names === plan.names) { bulk = recw.bulk; }
     else {
-      try { bulk = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); }
-      catch (_) { bulk = new SharedArrayBuffer(32 << 20); }
+      bulk = newBulk();
     }
     this._bulk = bulk;
     const st = { exit: null };

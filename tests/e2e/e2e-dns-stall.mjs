@@ -2,7 +2,7 @@
 // answer walios's lookup message (0xf6: any relay but network/wisp.js), every program stood still ~0.9 s per name
 // (Chromium in the desktop demo looks up three before its first page, 2026-12-24).
 //   BROWSER=chromium|firefox  node tests/e2e/e2e-dns-stall.mjs      (headless; KERNEL_DIR: another kernel/)
-// In WebKit the last check fails without any lookup too: a second program waits 15-35 s there.
+// Playwright's WebKit on Windows fails the last check: 0.6-5 s when several programs start (Safari on a Mac: under 100 ms, 2026-12-25).
 import dns from 'node:dns';
 import { startRig, checker } from '../lib/lib-kernel-rig.mjs';
 
