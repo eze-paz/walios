@@ -5,7 +5,7 @@ name: browsers
 on:
   push:
     branches: [main]
-    paths: [kernel/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, tests/checks/isolation.mjs, tests/e2e/e2e-node-rerun.mjs, tests/e2e/e2e-dns-stall.mjs, .github/workflows/browsers.yml]
+    paths: [kernel/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, tests/checks/isolation.mjs, tests/e2e/e2e-node-rerun.mjs, tests/e2e/e2e-dns-stall.mjs, tests/e2e/e2e-clock.mjs, .github/workflows/browsers.yml]
   workflow_dispatch:
 permissions: { contents: read }
 concurrency: { group: 'browsers-${{ github.ref }}', cancel-in-progress: true }
@@ -47,6 +47,9 @@ jobs:
       - name: node, ten runs in one kernel
         env: { BROWSER: '${{ matrix.browser }}' }
         run: node tests/e2e/e2e-node-rerun.mjs
+      - name: a program reads the clock in its own worker
+        env: { BROWSER: '${{ matrix.browser }}' }
+        run: node tests/e2e/e2e-clock.mjs
       # (not WebKit: Playwright's build stalls 0.6-5 s when several programs start; Safari on a Mac does not, 2026-12-25)
       - name: a name lookup stops only its own program
         if: matrix.browser == 'firefox'

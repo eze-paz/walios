@@ -412,6 +412,22 @@ function futexCall(idx, a) {
   }
   return r === 'ok' ? 0n : r === 'not-equal' ? -11n : -110n;
 }
+// Reading the clock (real time or monotonic) needs nothing from the kernel but its time origin: a
+// threaded program reads it thousands of times a second, and each read queued behind every other
+// process's calls. With a signal waiting the call goes to the kernel, which delivers it.
+let ckBuf = null, ck64 = null;
+function clockCall(idx, a, div) {   // div: ns per unit of the second word (1: timespec, 1000: timeval)
+  const id = div === 1 ? Number(a[0]) : 0, p = Number(a[div === 1 ? 1 : 0]) >>> 0;
+  const m = gMemory || (inst && inst.exports.memory);
+  if (!m || !p || (p & 7) || (id !== 0 && id !== 1 && id !== 4)) return hostCall(idx, a);
+  if (Atomics.load(i32, FX_KICK)) { Atomics.store(i32, FX_KICK, 0); return hostCall(idx, a); }
+  const b = m.buffer;
+  if (b !== ckBuf) { ckBuf = b; ck64 = new BigInt64Array(b, 0, b.byteLength >>> 3); }
+  if (p + 16 > b.byteLength) return hostCall(idx, a);
+  const ms = id === 0 ? nowE() : T_ORIGIN - kTO + performance.now(), s = Math.floor(ms / 1000);
+  ck64[p >> 3] = BigInt(s); ck64[(p >> 3) + 1] = BigInt(Math.floor((ms - s * 1000) * 1e6 / div));
+  return 0n;
+}
 function hostCall(idx, args) {
   if (anonCache.length && anonFlushIdx.has(idx)) anonFlush();
   if (anonFlushIdx && anonFlushIdx.has(idx) && names[idx] === 'wali.SYS_mremap') anonForget(Number(args[0]) >>> 0, anonNeed(Number(args[1]) >>> 0));
@@ -768,6 +784,8 @@ self.onmessage = async (ev) => {
       if (mod === 'wali' && sig === 1 && nm === 'SYS_mmap') { imports[mod][nm] = (...a) => anonMmap(idx, a); continue; }
       if (mod === 'wali' && sig === 1 && nm === 'SYS_munmap') { imports[mod][nm] = (...a) => anonMunmap(idx, a); continue; }
       if (mod === 'wali' && sig === 1 && nm === 'SYS_futex') { imports[mod][nm] = (...a) => futexCall(idx, a); continue; }
+      if (mod === 'wali' && sig === 1 && nm === 'SYS_clock_gettime') { imports[mod][nm] = (...a) => clockCall(idx, a, 1); continue; }
+      if (mod === 'wali' && sig === 1 && nm === 'SYS_gettimeofday') { imports[mod][nm] = (...a) => clockCall(idx, a, 1000); continue; }
       if (nm === 'SYS_fork' && WebAssembly.Module.exports(m.mod).some((e) => e.name === 'asyncify_start_unwind')) {
         // fork() has to unwind the calling stack, and the stack lives here now -- so the
         // Asyncify half runs locally and the kernel is only asked for a pid once the
