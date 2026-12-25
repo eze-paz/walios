@@ -26,7 +26,7 @@ mkdir -p "$R" && cd "$R"
 # Our fork (github.com/eze-paz/blink, branch walios = upstream jart/blink + walios fixes).
 # BLINK_REF may be overridden with a branch name or commit to try unpinned work.
 BLINK_REPO=https://github.com/eze-paz/blink.git
-BLINK_REF=66b96c5d828b81be2bb4b29c009b8be6647b464d
+BLINK_REF=9f5666f76c50afd56f14da8d450f250b7a95bd07
 WALIOS_REF=main
 
 # ---- toolchain ----

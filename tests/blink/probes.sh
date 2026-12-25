@@ -13,6 +13,9 @@ timeout -k 5 900 node "$H" "$B" ./sse > sse.wasm 2>&1; echo "== sse: blink.wasm 
 echo "   differing ops (blink.wasm):"; diff sse.native sse.wasm | grep '^<' | awk '{print $2}' | sort | uniq -c | sort -rn | head -40 | sed 's/^/   /'
 diff sse.native sse.wasm | grep '^[<>]' | head -n 40 | sed 's/^/   | /'
 
+gcc -O1 -static -pthread -o smc "$HERE/smc.c"
+echo "== self-modifying code: native: $(./smc 2>&1 | tr '\n' ' ')"; echo "== self-modifying code: blink.wasm: $(timeout -k 5 300 node "$H" "$B" ./smc nothreads 2>&1 | tail -n 12 | tr '\n' ' ')"
+
 gcc -O1 -static -o static "$HERE/static.c"
 for mode in native "blink-jit" "blink-jit -m" "blink.wasm"; do
   echo "== static probe: $mode"
