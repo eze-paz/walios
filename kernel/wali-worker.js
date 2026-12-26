@@ -4811,6 +4811,11 @@ function serialSendCfg(sock) {   // termios -> 0xF7 [baud:u32][bits][parity][sto
 }
 function newPty() { const id = nextPtyId++; ptys.set(id, { toSlave: [], toMaster: [], line: [], termios: defaultTermios(), rows: winRows, cols: winCols, pgrp: 0, slaveWaiters: [], masterWaiters: [] }); return id; }
 function wakePty(list) { if (list && list.length) { const w = list.splice(0); for (const f of w) f(); } }
+// The character devices open() knows, as stat says them on Linux. By every road: fstatat with
+// AT_SYMLINK_NOFOLLOW (how glibc's lstat asks) said /dev/null does not exist. Each has its own
+// inode: a program compares st_dev and st_ino with /dev/null's to know where its output goes.
+const DEV_STAT = new Map([['null', 1, 3], ['zero', 1, 5], ['full', 1, 7], ['random', 1, 8], ['urandom', 1, 9], ['tty', 5, 0], ['stdin', 5, 0], ['stdout', 5, 0], ['stderr', 5, 0]]
+  .map(([n, major, minor], i) => ['/dev/' + n, { size: 0, mode: 0o020666, uid: 0, gid: 0, dev: 6, ino: 10 + i, rdev: (major << 8) | minor }]));
 function ptyStatObj(id, master) { return { size: 0, mode: 0o020620, nlink: 1, uid: 1000, gid: 5, dev: 6, ino: master ? 2 : 1000 + id, rdev: master ? ((5 << 8) | 2) : ((136 << 8) | id) }; }
 const tflag = (p, off) => new DataView(p.termios.buffer).getUint32(off, true);
 let termPty = null; // pty-terminal mode: the root shell runs on this pty; master <-> page
@@ -8013,6 +8018,7 @@ class Process {
     if (path2 === '/proc/self/exe') { this.putStat(sp, { size: 1, mode: 0o100755 }); return 0n; }
     if (path2 === '/dev/hostcall') { this.putStat(sp, { size: 0, mode: 0o020666 }); return 0n; }   // so `[ -e /dev/hostcall ]` and os.path.exists() say yes
     if (path2 === '/dev/fuse') { this.putStat(sp, { size: 0, mode: 0o020666, rdev: (10 << 8) | 229 }); return 0n; }
+    if (DEV_STAT.has(path2)) { this.putStat(sp, DEV_STAT.get(path2)); return 0n; }
     { const com = serialDevOf(path2); if (com) { if (!serialHas(com)) return err(E.NOENT); this.putStat(sp, { size: 0, mode: 0o020660 }); return 0n; } }
     if (isProcPath(path2)) {
       const n = procNode(this, path2, followLinks);
@@ -8373,10 +8379,10 @@ class Process {
         return BigInt(o.v); }
       case 'fstat': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         if (h.pty !== undefined) { S.putStat(a[1], ptyStatObj(h.pty, h.master)); return 0n; }
-        if (h.devnull) { S.putStat(a[1], { size: 0, mode: 0o020620 }); return 0n; }
+        if (h.devnull) { S.putStat(a[1], DEV_STAT.get('/dev/null')); return 0n; }
         if (h.fusedev) { S.putStat(a[1], { size: 0, mode: 0o020666, rdev: (10 << 8) | 229 }); return 0n; }
-        if (h.devzero) { S.putStat(a[1], { size: 0, mode: 0o020666 }); return 0n; }
-        if (h.devrandom) { S.putStat(a[1], { size: 0, mode: 0o020666 }); return 0n; }
+        if (h.devzero) { S.putStat(a[1], DEV_STAT.get(h.devfull ? '/dev/full' : '/dev/zero')); return 0n; }
+        if (h.devrandom) { S.putStat(a[1], DEV_STAT.get('/dev/urandom')); return 0n; }
         if (h.sock && h.sock.serial) { S.putStat(a[1], { size: 0, mode: 0o020660 }); return 0n; }   // serial port: a character device
         if (h.std !== undefined || h.fifo || h.sock || h.spair) { S.putStat(a[1], { size: 0, mode: (h.fifo || h.sock || h.spair) ? 0o010600 : 0o020620 }); return 0n; }
         if (h.exe) { S.putStat(a[1], { size: 1, mode: 0o100755 }); return 0n; }
@@ -8409,9 +8415,6 @@ class Process {
       case 'stat': case 'lstat': { const p = S.atPath(-100, S.cstr(a[0])); let m;
         if (p === '/dev/ptmx') { S.putStat(a[1], ptyStatObj(0, true)); return 0n; }
         if ((m = p.match(/^\/dev\/pts\/(\d+)$/))) { if (!ptys.has(+m[1])) return err(E.NOENT); S.putStat(a[1], ptyStatObj(+m[1], false)); return 0n; }
-        if (p === '/dev/null' || p === '/dev/tty' || p === '/dev/urandom' || p === '/dev/random'
-            || p === '/dev/zero' || p === '/dev/full' || p === '/dev/stdin' || p === '/dev/stdout' || p === '/dev/stderr')
-          { S.putStat(a[1], { size: 0, mode: 0o020666 }); return 0n; }
         return S.statPath(p, a[1], name === 'stat'); }
       // flags (a[3]) & AT_SYMLINK_NOFOLLOW (0x100) is lstat: musl's lstat() is fstatat(AT_FDCWD,
       // path, st, AT_SYMLINK_NOFOLLOW). This followed links regardless, so an rsync'd symlink

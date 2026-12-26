@@ -18,7 +18,7 @@ const probe = (id) => ({ ...deb(id, 'gcc libc6-dev', ['/t/a'], `mkdir /t && cat 
 const GH = 'https://github.com/';
 
 export default [
-  probe('sigfd'), probe('flagcall'), probe('sysvshm'),
+  probe('sigfd'), probe('flagcall'), probe('sysvshm'), probe('splice'),
   // ---- Python wheels ----
   py('plain', 'pip', 'import json,re,hashlib,sqlite3; c=sqlite3.connect(":memory:"); print(c.execute("select 6*7").fetchone(), hashlib.sha256(b"x").hexdigest()[:16], re.findall(r"\\d+", "a1b22"), json.dumps({"a":[1,2.5]}))'),
   py('numpy', 'numpy', 'import numpy as np; a=np.arange(3600.).reshape(60,60)%7; print((a@a.T).trace(), np.sort(a.ravel())[-3:], np.round(np.linalg.solve(np.eye(4)*3+1,[1,2,3,4]),6), np.round(abs(np.fft.fft(np.arange(8.))),6))'),
