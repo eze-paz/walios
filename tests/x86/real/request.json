@@ -1,1 +1,1 @@
-{"blink":["blink-wali-88"],"only":"gh","env":{"X86_RAW":"1","X86_TAIL":"1500","X86_TO":"600 env BLINK_WASMJIT_MAX=1024"}}
+{"blink":["blink-wali-76","blink-wali-79","blink-wali-89"],"only":"gh","env":{"X86_RAW":"1","X86_TAIL":"1500","X86_TO":"100 env A=1","X86_REPEAT":"30","X86_DIS":"gh t/bin/gh 0x45b5e0 0x45b780"}}
