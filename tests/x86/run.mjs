@@ -30,7 +30,10 @@ function cmdOf(c) {
   // X86_ARGV: {id: [another command line]}, for debugging one case
   const [p, ...a] = JSON.parse(process.env.X86_ARGV || '{}')[c.t] || c.argv;
   // X86_BLINK: extra blink flags when debugging (e.g. -s for an strace), X86_TAIL: show the end of the output
-  if (c.kind === 'exact') return `${process.env.X86_TO ? 'timeout ' + process.env.X86_TO + ' ' : ''}blink ${process.env.X86_BLINK || ''} -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>/tmp/e </dev/null; echo "__rc=$?"; head -c 3000 /tmp/o; echo; echo __err; head -c 1500 /tmp/e; echo; echo ...; tail -c ${process.env.X86_TAIL || 1500} /tmp/e${process.env.X86_GREP ? `; echo; echo __grep; grep -E ${q(process.env.X86_GREP)} /tmp/l | cut -c1-240 | sort | uniq -c | sort -rn | head -60` : ''}`;
+  // X86_REPEAT: run it that many more times and say how many failed (a failure that comes and goes)
+  const rep = Number(process.env.X86_REPEAT || 0);
+  const again = rep ? `n=0; i=0; while [ $i -lt ${rep} ]; do ${process.env.X86_TO ? 'timeout ' + process.env.X86_TO + ' ' : ''}blink -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/dev/null 2>/tmp/r </dev/null || { n=$((n+1)); head -c 90 /tmp/r | head -n 1; }; i=$((i+1)); done; echo "__failed $n of ${rep}"; ` : '';
+  if (c.kind === 'exact') return again + `${process.env.X86_TO ? 'timeout ' + process.env.X86_TO + ' ' : ''}blink ${process.env.X86_BLINK || ''} -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>/tmp/e </dev/null; echo "__rc=$?"; head -c 3000 /tmp/o; echo; echo __err; head -c 1500 /tmp/e; echo; echo ...; tail -c ${process.env.X86_TAIL || 1500} /tmp/e${process.env.X86_GREP ? `; echo; echo __grep; grep -E ${q(process.env.X86_GREP)} /tmp/l | cut -c1-240 | sort | uniq -c | sort -rn | head -60` : ''}`;
   const show = process.env.X86_TAIL ? `tail -c ${process.env.X86_TAIL} /tmp/o` : 'head -c 3000 /tmp/o';
   return `${process.env.X86_TO ? "timeout " + process.env.X86_TO + " " : ""}blink ${process.env.X86_BLINK || ''} -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>&1 </dev/null; echo "__rc=$?"; ${show}`;
 }

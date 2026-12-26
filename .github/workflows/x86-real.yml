@@ -51,6 +51,12 @@ jobs:
       - name: Plan (images and native runs)
         if: steps.images.outputs.cache-hit != 'true'
         run: node tests/x86/real/plan.mjs --shard ${{ matrix.shard }}/12 --only "$(node -p "require('./tests/x86/real/request.json').only")" --out "$RUNNER_TEMP/real"
+      # X86_DIS "<id> <file in its image> <from> <to>": the code a failure points at
+      - name: Disassemble
+        if: env.X86_DIS != ''
+        run: |
+          set -- $X86_DIS; T="$RUNNER_TEMP/real/x/$1.tar.gz"
+          [ ! -f "$T" ] || { tar xzOf "$T" "./$2" > /tmp/dis; objdump -d -M intel --start-address=$3 --stop-address=$4 /tmp/dis; }
       - name: Run under Blink in walios
         env: { X86_FRESH: '1', X86_MS: '600000' }
         run: |
