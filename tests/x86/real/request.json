@@ -1,1 +1,1 @@
-{"blink":["blink-wali-100"],"only":"sigeintr,mremap,splice,sigfd","env":{"X86_RAW":"1","X86_TAIL":"1500","X86_TO":"100 env B=2","X86_REPEAT":"2","X86_DIS":""}}
+{"blink":["blink-wali-100","blink-wali-100","blink-wali-100"],"only":""}
