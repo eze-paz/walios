@@ -11,7 +11,7 @@ static char *map(long n) { return mmap(0, n * P, PROT_READ | PROT_WRITE, MAP_PRI
 static int bad(char *p, long from, long to, int k) { int b = 0; for (long i = from; i < to; i++) b += *(long *)(p + i * P + 8 * k) != i * 31 + 7; return b; }
 static void fill(char *p, long n) { for (long i = 0; i < n; i++) for (int k = 0; k < 3; k++) *(long *)(p + i * P + 8 * k) = i * 31 + 7; }
 static long zero(char *p, long from, long to) { long b = 0; for (long i = from; i < to; i++) b += p[i * P] != 0; return b; }
-static void *thr(void *a) { volatile long *v = a; long n = 0; while (!__atomic_load_n(v, __ATOMIC_SEQ_CST)) n++; return (void *)(n != 0); }
+static void *thr(void *a) { volatile long *v = a; long n = 0; do n++; while (!__atomic_load_n(v, __ATOMIC_SEQ_CST)); return (void *)(size_t)(n != 0); }
 int main(void) {
   char *a = map(64), *q; errno = 0;
   fill(a, 64);
