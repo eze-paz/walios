@@ -38,7 +38,18 @@ jobs:
           for f in busybox.wasm busybox.links; do curl -fsSL --retry 5 -o dl/rt/$f "$R/$bb/$f"; done
           curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node build/farm/cdn/package-index.mjs --url rootfs.tar.gz)"
           cp -r kernel/. dl/kernel/
+      - id: pick
+        run: |
+          node -e 'const r=require("./tests/x86/real/request.json"); console.log("only=" + r.only)' >> "$GITHUB_OUTPUT"
+          # "env": the runner's debugging switches (X86_BLINK, X86_TO, X86_TAIL, X86_GREP, X86_RAW, X86_ARGV)
+          node -e 'const r=require("./tests/x86/real/request.json"); for (const [k,v] of Object.entries(r.env||{})) console.log(k + "=" + (typeof v === "string" ? v : JSON.stringify(v)))' >> "$GITHUB_ENV"
+      # a few entries picked in "only" (debugging): their packed images are kept between runs
+      - uses: actions/cache@v4
+        id: images
+        if: steps.pick.outputs.only != ''
+        with: { path: '${{ runner.temp }}/real', key: "x86-real-${{ steps.pick.outputs.only }}-${{ matrix.shard }}-${{ hashFiles('tests/x86/real/list.mjs', 'tests/x86/real/plan.mjs') }}" }
       - name: Plan (images and native runs)
+        if: steps.images.outputs.cache-hit != 'true'
         run: node tests/x86/real/plan.mjs --shard ${{ matrix.shard }}/12 --only "$(node -p "require('./tests/x86/real/request.json').only")" --out "$RUNNER_TEMP/real"
       - name: Run under Blink in walios
         env: { X86_FRESH: '1', X86_MS: '600000' }

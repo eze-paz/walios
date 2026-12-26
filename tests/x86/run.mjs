@@ -27,9 +27,10 @@ const NOSTART = /not found|No such file or directory|can't open|Can't locate|Mod
 
 function cmdOf(c) {
   if (c.kind === 'data') return c.probe.map((f) => `test -e ${q('/opt/x86_64/' + f)} || echo "MISSING /${f}"`).join('; ') + '; echo __checked';
-  const [p, ...a] = c.argv;
+  // X86_ARGV: {id: [another command line]}, for debugging one case
+  const [p, ...a] = JSON.parse(process.env.X86_ARGV || '{}')[c.t] || c.argv;
   // X86_BLINK: extra blink flags when debugging (e.g. -s for an strace), X86_TAIL: show the end of the output
-  if (c.kind === 'exact') return `blink ${process.env.X86_BLINK || ''} -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>/tmp/e </dev/null; echo "__rc=$?"; head -c 3000 /tmp/o; echo; echo __err; head -c 1500 /tmp/e; echo; echo ...; tail -c 1500 /tmp/e`;
+  if (c.kind === 'exact') return `${process.env.X86_TO ? 'timeout ' + process.env.X86_TO + ' ' : ''}blink ${process.env.X86_BLINK || ''} -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>/tmp/e </dev/null; echo "__rc=$?"; head -c 3000 /tmp/o; echo; echo __err; head -c 1500 /tmp/e; echo; echo ...; tail -c ${process.env.X86_TAIL || 1500} /tmp/e${process.env.X86_GREP ? `; echo; echo __grep; grep -E ${q(process.env.X86_GREP)} /tmp/e | cut -c1-240 | sort | uniq -c | sort -rn | head -60` : ''}`;
   const show = process.env.X86_TAIL ? `tail -c ${process.env.X86_TAIL} /tmp/o` : 'head -c 3000 /tmp/o';
   return `${process.env.X86_TO ? "timeout " + process.env.X86_TO + " " : ""}blink ${process.env.X86_BLINK || ''} -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>&1 </dev/null; echo "__rc=$?"; ${show}`;
 }

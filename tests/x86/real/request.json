@@ -1,1 +1,20 @@
-{ "blink": ["blink-wali-76", "blink-wali-79"], "only": "" }
+{
+ "blink": [
+  "blink-wali-79"
+ ],
+ "only": "py-opencv,node-esbuild,java,dotnet,go-build,rustc,postgres,redis,julia,pandoc",
+ "env": {
+  "X86_BLINK": "-s -L /tmp/e",
+  "X86_TO": "90",
+  "X86_RAW": "1",
+  "X86_TAIL": "14000",
+  "X86_GREP": "unsupported|missing|ENOSYS|Function not impl|clone|fork|exec|wait4|exit",
+  "X86_ARGV": {
+   "redis": [
+    "/bin/sh",
+    "-c",
+    "(timeout 15 redis-server --save \"\" 2>&1)"
+   ]
+  }
+ }
+}
