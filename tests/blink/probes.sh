@@ -25,6 +25,8 @@ echo "== flags across a call: native: $(./flagcall)"; echo "== flags across a ca
 gcc -O1 -static -o sigfd "$HERE/sigfd.c"
 echo "== signalfd: native: $(timeout 20 ./sigfd)"   # (blink.wasm: tests/x86/real, "sigfd"; the node harness has no eventfd; the native build is without epoll and so without signalfd)
 gcc -O1 -static -o splice "$HERE/splice.c"; ./splice > spl.n; timeout 60 "$J" ./splice > spl.j 2>&1; echo "== splice: blink-jit differing=$(diff spl.n spl.j | grep -c "^[<>]")"; diff spl.n spl.j | head -20
+gcc -O1 -static -pthread -o mremap "$HERE/mremap.c"; ./mremap > mr.n; timeout 60 "$J" -m ./mremap > mr.j 2>&1; echo "== mremap: blink-jit differing=$(diff mr.n mr.j | grep -c "^[<>]")"; diff mr.n mr.j | head -20
+timeout 60 node "$H" "$B" ./mremap > mr.w 2>&1; echo "== mremap: blink.wasm differing=$(diff mr.n mr.w | grep -c "^[<>]")"; diff mr.n mr.w | head -20
 gcc -O1 -static -o sysvshm "$HERE/sysvshm.c"
 echo "== sysv shm: native: $(timeout 20 ./sysvshm)"; echo "== sysv shm: blink-jit: $(timeout 60 "$J" -m ./sysvshm 2>&1 | head -c 1500; echo " rc=${PIPESTATUS[0]}")"; echo "== sysv shm: blink-jit, linear: $(timeout 60 "$J" -e ./sysvshm 2>&1 | head -c 2500; echo " rc=${PIPESTATUS[0]}")"
 [ -z "${PROBES_QUICK:-}" ] || exit 0
