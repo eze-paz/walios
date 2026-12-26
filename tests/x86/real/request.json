@@ -1,1 +1,1 @@
-{"blink":["blink-wali-94"],"only":"postgres","env":{"X86_RAW":"1","X86_TAIL":"60000","X86_TO":"60","X86_BLINK":"-s -L /tmp/e"}}
+{"blink":["blink-wali-94"],"only":"postgres,sysvshm,sigfd","env":{"X86_RAW":"1","X86_TAIL":"1500","X86_TO":"100 env A=1","X86_REPEAT":"1","X86_DIS":""}}
