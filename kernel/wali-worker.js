@@ -9147,14 +9147,16 @@ class Process {
                        nonblock: !!(fl & 0x800), cloexec: !!(fl & 0x80000) });
         return BigInt(g); }
       case 'timerfd_create': { const g = S.allocFd();
-        S.fds.set(g, { tfd: { count: 0, deadline: 0, intervalMs: 0, to: null, waiters: [] }, nonblock: !!(a[1] & 0x800) });
+        S.fds.set(g, { tfd: { count: 0, deadline: 0, intervalMs: 0, to: null, waiters: [], mono: a[0] === 1 || a[0] === 7 }, nonblock: !!(a[1] & 0x800), cloexec: !!(a[1] & 0x80000) });
         return BigInt(g); }
       case 'timerfd_settime': { const h = S.fds.get(a[0]); if (!h || !h.tfd) return err(E.BADF);
         S.refresh(); const t = h.tfd;
         if (a[3]) { S.wrTs(a[3], t.intervalMs); S.wrTs(a[3] + 16, t.deadline ? Math.max(0, t.deadline - Date.now()) : 0); }
         const ivMs = Number(S.r64(a[2])) * 1000 + S.tsNs(a[2]) / 1e6;
         let vMs = Number(S.r64(a[2] + 16)) * 1000 + S.tsNs(a[2] + 16) / 1e6;
-        if ((a[1] & 1) && vMs > 0) vMs -= Date.now();
+        // TFD_TIMER_ABSTIME: a time on the timer's own clock (a monotonic one was read as a date, so
+        // it fired at once). A time already past fires now; only 0 disarms.
+        if ((a[1] & 1) && vMs > 0) vMs = Math.max(1e-3, vMs - (t.mono ? performance.now() : nowEpoch()));
         if (t.to) { clearTimeout(t.to); t.to = null; }
         t.deadline = 0; t.intervalMs = ivMs; t.count = 0;
         if (vMs > 0) { t.deadline = Date.now() + vMs;
