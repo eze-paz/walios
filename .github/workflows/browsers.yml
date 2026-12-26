@@ -7,11 +7,28 @@ on:
     branches: [main]
     paths: [kernel/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, tests/checks/isolation.mjs, tests/e2e/e2e-node-rerun.mjs, tests/e2e/e2e-dns-stall.mjs, tests/e2e/e2e-clock.mjs, .github/workflows/browsers.yml]
   workflow_dispatch:
+    inputs:
+      rerun: { description: 'only this: node in WebKit, 30 times over, with kernel/ of this commit', required: false, default: '' }
 permissions: { contents: read }
-concurrency: { group: 'browsers-${{ github.ref }}', cancel-in-progress: true }
+concurrency: { group: 'browsers-${{ github.ref }}-${{ inputs.rerun }}', cancel-in-progress: true }
 jobs:
   # SharedArrayBuffer in all three engines, or walios does not start there (coi-sw.js)
+  rerun:
+    if: inputs.rerun
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4, 5, 6] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 300 }
+      - run: git checkout -q ${{ inputs.rerun }} -- kernel
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm i --no-save playwright && npx playwright install --with-deps webkit
+      - env: { BROWSER: webkit }
+        run: for i in 1 2 3 4 5; do timeout 260 node tests/e2e/e2e-node-rerun.mjs > r.log 2>&1 && echo "__rerun ok" || { echo "__rerun FAILED"; grep FAIL r.log | head -3; }; done
   isolation:
+    if: ${{ !inputs.rerun }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -25,6 +42,7 @@ jobs:
       - if: always()
         run: echo "::notice title=isolation::$(cut -c1-200 isolation.log | head -20 | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')"
   smoke:
+    if: ${{ !inputs.rerun }}
     strategy:
       fail-fast: false
       matrix:
