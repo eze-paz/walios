@@ -1,1 +1,1 @@
-{"blink":["blink-wali-91"],"only":"gh,postgres","env":{"X86_RAW":"1","X86_TAIL":"1500","X86_TO":"100 env A=1","X86_REPEAT":"30","X86_DIS":""}}
+{"blink":["blink-wali-91"],"only":"gh,postgres","env":{"X86_RAW":"1","X86_TAIL":"1500","X86_TO":"100 env BLINK_FASTINT=0","X86_REPEAT":"30","X86_DIS":""}}
