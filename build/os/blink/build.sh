@@ -84,7 +84,11 @@ make -j"$(nproc)" o//blink/blink > ../build.log 2>&1 || { tail -n 80 ../build.lo
 # main are added by propagation. Every other instruction handler stays uninstrumented.
 # -DBLINK_BLOCKCACHE dispatches through BlockDispatch (also an indirect caller of OpSyscall).
 ASYNC_EXTRA=; case " $BLINK_SPEED ${BLINK_XCFLAGS:-} " in *BLINK_BLOCKCACHE*) ASYNC_EXTRA=,BlockDispatch ;; esac
-for f in JitlessDispatch OpSyscall Fork ${ASYNC_EXTRA#,}; do
+# A guest thread may fork too (Go and Rust start every program from one): the unwind has to go
+# through musl's thread entry, which calls OnSpawn through a pointer. Uninstrumented, it went on
+# as if OnSpawn had returned: the thread ended and the program waited for it forever.
+ASYNC_EXTRA=$ASYNC_EXTRA,__wasm_thread_start_libc_C
+for f in JitlessDispatch OpSyscall Fork ${ASYNC_EXTRA//,/ }; do
   "$WALI_TC/binaryen/bin/wasm-opt" o//blink/blink --print 2>/dev/null | grep -q "^ *(func \$$f " || echo "warning: $f not found by name (inlined?)" >&2
 done
 ASYNC=(--asyncify --pass-arg=asyncify-imports@wali.SYS_fork
