@@ -7,17 +7,20 @@ on:
   workflow_dispatch:
     inputs:
       blink: { description: 'blink.wasm release (an A/B runs this once per build)', required: false, default: '' }
+      only: { description: 'just these packages (space separated), one shard', required: false, default: '' }
+      kernel: { description: 'kernel/ of this commit instead', required: false, default: '' }
+      flags: { description: 'blink flags (-s ...): a debugging run of 40 s each', required: false, default: '' }
 
 permissions:
   contents: write
 
 concurrency:
-  group: x86-${{ inputs.blink || 'default' }}
+  group: x86-${{ inputs.blink || 'default' }}-${{ inputs.only }}-${{ inputs.kernel }}-${{ inputs.flags }}
   cancel-in-progress: true
 
 env:
   BLINK_RELEASE: ${{ inputs.blink || 'blink-wali-76' }}
-  SHARDS: 12
+  SHARDS: ${{ inputs.only && 1 || 12 }}
 
 jobs:
   shard:
@@ -26,9 +29,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: ${{ fromJSON(inputs.only && '[0]' || '[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]') }}
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: "${{ inputs.kernel && 200 || 1 }}" }
+      - name: Debugging inputs
+        if: inputs.only || inputs.kernel
+        env: { ONLY: "${{ inputs.only }}", K: "${{ inputs.kernel }}", F: "${{ inputs.flags }}" }
+        run: |
+          [ -z "$K" ] || git checkout -q "$K" -- kernel
+          [ -z "$ONLY" ] || { for p in $ONLY; do grep -E "^$p([[:space:]]|\$)" tests/x86/targets.txt; done > /tmp/t; cp /tmp/t tests/x86/targets.txt; cat tests/x86/targets.txt; }
+          [ -z "$F" ] || { echo "X86_BLINK=$F"; echo X86_TO=40; echo X86_TAIL=40000; echo X86_RAW=1; } >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Playwright
