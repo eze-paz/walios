@@ -7202,7 +7202,7 @@ class Process {
     // and Ctrl-C / SIGCHLD went quiet in every threaded program. Unknown tids read the main
     // thread's mask; threadSpawn gives a new thread its creator's.
     const masks = new Map([[0, 0n]]), P = this;
-    this.sig = { handlers: new Map(), pending: new Set(), waiters: [], masks,
+    this.sig = { handlers: new Map(), pending: new Set(), waiters: [], masks, intr: new Set(),   // intr: see tkill
       get mask() { const t = P.curTid || 0; return masks.has(t) ? masks.get(t) : masks.get(0); },
       set mask(v) { masks.set(P.curTid || 0, v); } };
     this.timers = new Map();         // which(0=ITIMER_REAL) -> {deadline, intervalMs, to}
@@ -7373,6 +7373,7 @@ class Process {
     return null;
   }
   async onSigWakeAsync(restartable) {   // deliver pending signals (handlers run in the guest worker), then EINTR or restart
+    if (this.sig.intr.size && this.sig.intr.delete(this.curTid)) return err(E.INTR);
     this.sigDelivered = false; this.sigAllRestart = true;
     const dv = await this.predeliverAsync(); if (dv !== null) return dv;
     if (!this.sigDelivered) return null;
@@ -8855,7 +8856,7 @@ class Process {
         // and signal table; pending signals and their waiters stay the process's.
         const psig = S.sig;
         const csig = { handlers: new Map(psig.handlers), mask: psig.mask,
-                       get pending() { return psig.pending; }, get waiters() { return psig.waiters; }, set waiters(v) { psig.waiters = v; } };
+                       get pending() { return psig.pending; }, get intr() { return psig.intr; }, get waiters() { return psig.waiters; }, set waiters(v) { psig.waiters = v; } };
         S.childStack.push({ pid, fds: cfds, tid: S.curTid || 0, cwd: { p: S.cwd.p }, umask: S.umask, sig: csig, pgid: S.pgid, sid: S.sid });
         return BigInt(pid); }
       // execve is served by the worker loop (a new image on a fresh worker under the same
@@ -9265,8 +9266,12 @@ class Process {
           return 0n;
         } else if (name !== 'kill' && pid >= 2 && pid <= (S._nextTid || 1) && !procs.has(pid)) {
           // tkill/tgkill of one of this process's own threads (threadSpawn's tids 2..N): the
-          // signal goes to the process (no per-thread delivery here). It was ESRCH, and Blink,
-          // which interrupts its other threads with tkill at exit, aborted (minio: trap)
+          // signal goes to the process (its handler runs on the main thread). It was ESRCH, and Blink,
+          // which interrupts its other threads with tkill at exit, aborted (minio: trap).
+          // What that thread is blocked in ends with EINTR (onSigWakeAsync), unless the handler is
+          // SA_RESTART: a read() of a pipe went on waiting, and ECL never exited.
+          const h = S.sig.handlers.get(sig);
+          if (h && isSigHandler(h.ptr) && !(h.flags & 0x10000000)) S.sig.intr.add(pid);
           targets.push(S);
         } else {
           const T = procs.get(pid) || (isSelf(pid) ? S : null);
@@ -10860,6 +10865,7 @@ class Process {
         // cannot re-enter the guest, and with it disabled a SIGPIPE queued by write()
         // was simply never delivered -- `yes` kept writing to a pipe with no reader
         // forever, so the pipeline printed the right answer and then hung.
+        if (this.sig.intr.size) this.sig.intr.delete(tid);   // came while it was in no call: nothing to interrupt
         this.curTid = tid;      // before predeliver: a fatal signal parks the CHILD only if the window check sees the right thread
         if (isMain) {
           this.sigDelivered = false;
