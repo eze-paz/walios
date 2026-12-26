@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: blink
+  group: blink-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
