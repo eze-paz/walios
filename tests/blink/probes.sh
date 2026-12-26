@@ -20,6 +20,8 @@ g++ -std=c++20 -O1 -msse4.2 -mno-red-zone -o sse4 "$HERE/sse4.cc"
 timeout -k 5 900 node "$H" "$B" ./sse4 > sse4.wasm 2>&1; echo "== sse4: blink.wasm differing=$(diff sse4.native sse4.wasm | grep -c '^[<>]')"
 echo "   differing (blink.wasm):"; diff sse4.native sse4.wasm | grep '^[<>]' | awk '{print $1, $2}' | sort | uniq -c | sort -rn | head -40 | sed 's/^/   /'
 diff sse4.native sse4.wasm | grep '^[<>]' | head -n 30 | sed 's/^/   | /'
+gcc -O1 -static -mno-red-zone -o flagcall "$HERE/flagcall.c"
+echo "== flags across a call: native: $(./flagcall)"; echo "== flags across a call: blink.wasm: $(timeout -k 5 300 node "$H" "$B" ./flagcall 2>&1 | tail -n 1)"
 [ -z "${PROBES_QUICK:-}" ] || exit 0
 
 gcc -O1 -static -pthread -o smc "$HERE/smc.c"
