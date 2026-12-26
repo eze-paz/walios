@@ -44,6 +44,8 @@ function judge(c, r) {
   // numbers out (times, pids, addresses, durations): the same binary prints the same version
   const nn = (x) => norm(x).replace(/0x[0-9a-f]+/gi, '0x#').replace(/\d+/g, '#');
   const same = () => nn(body).slice(0, 200) === nn(c.native.out).slice(0, 200);
+  // real/list.mjs: the very output of the native run
+  if (c.kind === 'exact') return rc === 0 && norm(body) === norm(c.native.out) ? ['pass', ''] : ['fail', `rc=${rc} ` + norm(body).slice(-600) + '  [native: ' + norm(c.native.out).slice(0, 120) + ']'];
   const tag = c.native && c.native.broken ? ' [native rc=' + c.native.rc + ' too: ' + norm(c.native.out).slice(0, 80) + ']' : '';
   // 'same': what the native run printed, a native run that did not work either (farm e2e
   // counts printing what the host printed as a pass; kept apart here)
@@ -78,7 +80,7 @@ const runMsg = (c) => ({
   t: 'run', wasm: '/rt/busybox.wasm',
   manifest: { busybox: '/rt/busybox.wasm', sh: '/rt/busybox.wasm', hush: '/rt/busybox.wasm', blink: '/rt/blink.wasm' },
   tars: [['/rt/rootfs.tar.gz', '/'], ['/x/' + c.t + '.tar.gz', '/opt/x86_64']],
-  env: ENV, cwd: '/', argv: ['busybox', 'hush', '-c', cmdOf(c)], appletLinks: LINKS, strace: !!process.env.X86_STRACE,
+  env: { ...ENV, ...c.env }, cwd: '/', argv: ['busybox', 'hush', '-c', cmdOf(c)], appletLinks: LINKS, strace: !!process.env.X86_STRACE,
 });
 
 const require = createRequire(import.meta.url);
@@ -102,7 +104,7 @@ for (const eng of ENGINES) {
     const row = results[c.t];
     if (c.fail) { row[eng] = ['fail', c.fail, 0]; continue; }
     if (c.kind === 'empty') { row[eng] = ['empty', "Alpine's package has no files: it installs, nothing to run", 0]; continue; }
-    if (used >= 10) await fresh();
+    if (used >= (process.env.X86_FRESH || 10)) await fresh();
     const t = Date.now();
     let r;
     try { r = await page.evaluate(([m, ms]) => window.walRun(m, ms), [runMsg(c), c.kind === 'lang' ? 420000 : Number(process.env.X86_MS || 300000)]); }

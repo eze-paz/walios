@@ -4,6 +4,8 @@
 name: blink
 on:
   workflow_dispatch:
+    inputs:
+      quick: { description: 'only the build and the instruction probes', type: boolean, default: false }
 
 permissions:
   contents: write
@@ -39,6 +41,7 @@ jobs:
           make -j"$(nproc)" o//blink/blink >/tmp/nat.log 2>&1 || { grep -E "error|Error" /tmp/nat.log | head -20 | sed "s/^/::error::/"; exit 1; }
           cp o//blink/blink "$RUNNER_TEMP/out/blink-native"
           git clean -qfdx && ./configure >/dev/null 2>&1 && make -j"$(nproc)" o//blink/blink >/dev/null 2>&1 && cp o//blink/blink "$RUNNER_TEMP/out/blink-native-jit"
+          [ "${{ inputs.quick }}" != true ] || exit 0
           # ASAN build (blink.wasm's flags): where Blink corrupts its own heap (Alpine ruby: glibc abort natively, wasm trap "unreachable")
           git clean -qfdx && CFLAGS="-g -O1 -fsanitize=address -fno-omit-frame-pointer" LDFLAGS="-fsanitize=address" ./configure --disable-jit --disable-fork --disable-metal --disable-bmi2 >/dev/null 2>&1             && make -j"$(nproc)" o//blink/blink >/dev/null 2>&1 && cp o//blink/blink "$RUNNER_TEMP/out/blink-native-asan" || echo "::warning::ASAN build failed"
       - name: x86-64 programs under blink.wasm (on the runner, through host.js)
@@ -46,8 +49,10 @@ jobs:
         run: bash tests/blink/smoke.sh "$RUNNER_TEMP/out/blink.wasm" "$PWD/tests/host/host.js" "$RUNNER_TEMP/out/blink-native" 2>&1 | tee "$RUNNER_TEMP/out/smoke.log"
       - name: Correctness probes (SSE bits, CoolProp step by step)
         continue-on-error: true
+        env: { PROBES_QUICK: "${{ inputs.quick && '1' || '' }}" }
         run: bash tests/blink/probes.sh "$RUNNER_TEMP/out/blink.wasm" "$PWD/tests/host/host.js" "$RUNNER_TEMP/out/blink-native-jit" 2>&1 | tee "$RUNNER_TEMP/out/probes.log"
       - name: Alpine (musl) programs from the x86 pilot under every Blink mode
+        if: ${{ !inputs.quick }}
         continue-on-error: true
         timeout-minutes: 40
         run: bash tests/blink/alpineprobe.sh "$RUNNER_TEMP/out/blink.wasm" "$PWD/tests/host/host.js" "$RUNNER_TEMP/out/blink-native" "$RUNNER_TEMP/out/blink-native-jit" "$RUNNER_TEMP/out/blink-native-asan" 2>&1 | tee "$RUNNER_TEMP/out/alpineprobe.log"

@@ -1,0 +1,62 @@
+# The real-software list (tests/x86/real/list.mjs): unmodified x86-64 programs as their makers
+# ship them, run through Blink in the real walios kernel and compared with a native run.
+# Committing tests/x86/real/request.json starts it: "blink" = the blink.wasm releases to compare.
+name: x86-real
+on:
+  push:
+    paths: [tests/x86/real/request.json]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: x86-real-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Playwright
+        run: |
+          cd tests/x86 && npm init -y >/dev/null && npm i --no-save playwright@1.63.0 >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+      - name: Inputs (busybox, rootfs, kernel)
+        run: |
+          mkdir -p dl/rt dl/kernel
+          R="https://github.com/${{ github.repository }}/releases/download"
+          bb=$(node -e "console.log(require('./tests/farm/request.json').busybox)")
+          for f in busybox.wasm busybox.links; do curl -fsSL --retry 5 -o dl/rt/$f "$R/$bb/$f"; done
+          curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node build/farm/cdn/package-index.mjs --url rootfs.tar.gz)"
+          cp -r kernel/. dl/kernel/
+      - name: Plan (images and native runs)
+        run: node tests/x86/real/plan.mjs --shard ${{ matrix.shard }}/12 --only "$(node -p "require('./tests/x86/real/request.json').only")" --out "$RUNNER_TEMP/real"
+      - name: Run under Blink in walios
+        env: { X86_FRESH: '1', X86_TAIL: '3000', X86_MS: '600000' }
+        run: |
+          for b in $(node -p "require('./tests/x86/real/request.json').blink.join(' ')"); do
+            curl -fsSL --retry 5 -o dl/rt/blink.wasm "https://github.com/${{ github.repository }}/releases/download/$b/blink.wasm"
+            echo "== $b"; node tests/x86/run.mjs --cases "$RUNNER_TEMP/real" --rt dl/rt --kernel dl/kernel --out "real-$b-${{ matrix.shard }}.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'real-${{ matrix.shard }}', path: 'real-*.json', if-no-files-found: ignore, retention-days: 30 }
+
+  merge:
+    needs: shard
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'real-*', path: res, merge-multiple: true }
+      - run: node tests/x86/real/merge.mjs res | tee summary.txt; { echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

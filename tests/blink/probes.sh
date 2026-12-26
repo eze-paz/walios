@@ -13,6 +13,14 @@ timeout -k 5 900 node "$H" "$B" ./sse > sse.wasm 2>&1; echo "== sse: blink.wasm 
 echo "   differing ops (blink.wasm):"; diff sse.native sse.wasm | grep '^<' | awk '{print $2}' | sort | uniq -c | sort -rn | head -40 | sed 's/^/   /'
 diff sse.native sse.wasm | grep '^[<>]' | head -n 40 | sed 's/^/   | /'
 
+g++ -std=c++20 -O1 -msse4.2 -mno-red-zone -o sse4 "$HERE/sse4.cc"
+./sse4 > sse4.native
+"$J" ./sse4 > sse4.jit 2>&1; echo "== sse4: native lines=$(wc -l < sse4.native) blink-jit differing=$(diff sse4.native sse4.jit | grep -c '^[<>]')"
+timeout -k 5 900 node "$H" "$B" ./sse4 > sse4.wasm 2>&1; echo "== sse4: blink.wasm differing=$(diff sse4.native sse4.wasm | grep -c '^[<>]')"
+echo "   differing (blink.wasm):"; diff sse4.native sse4.wasm | grep '^[<>]' | awk '{print $1, $2}' | sort | uniq -c | sort -rn | head -40 | sed 's/^/   /'
+diff sse4.native sse4.wasm | grep '^[<>]' | head -n 30 | sed 's/^/   | /'
+[ -z "${PROBES_QUICK:-}" ] || exit 0
+
 gcc -O1 -static -pthread -o smc "$HERE/smc.c"
 echo "== self-modifying code: native: $(./smc 2>&1 | tr '\n' ' ')"; echo "== self-modifying code: blink.wasm: $(timeout -k 5 300 node "$H" "$B" ./smc nothreads 2>&1 | tail -n 12 | tr '\n' ' ')"
 
