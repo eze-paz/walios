@@ -1,1 +1,1 @@
-{"blink":["blink-wali-88"],"only":"gh","env":{"X86_RAW":"1","X86_TAIL":"1500","X86_TO":"600 env BLINK_FASTINT=0"}}
+{"blink":["blink-wali-88"],"only":"gh","env":{"X86_RAW":"1","X86_TAIL":"1500","X86_TO":"600 env BLINK_NOWASMJIT=1 BLINK_FASTINT=0"}}
