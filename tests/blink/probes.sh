@@ -26,7 +26,7 @@ gcc -O1 -static -o sigfd "$HERE/sigfd.c"
 echo "== signalfd: native: $(timeout 20 ./sigfd)"; echo "== signalfd: blink-jit: $(timeout 60 "$J" ./sigfd 2>&1 | tail -c 900; echo " rc=${PIPESTATUS[0]}")"   # (blink.wasm: tests/x86/real, "sigfd"; the node harness has no eventfd)
 gcc -O1 -static -o splice "$HERE/splice.c"; ./splice > spl.n; timeout 60 "$J" ./splice > spl.j 2>&1; echo "== splice: blink-jit differing=$(diff spl.n spl.j | grep -c "^[<>]")"; diff spl.n spl.j | head -20
 gcc -O1 -static -o sysvshm "$HERE/sysvshm.c"
-echo "== sysv shm: native: $(timeout 20 ./sysvshm)"; echo "== sysv shm: blink-jit: $(timeout 60 "$J" ./sysvshm 2>&1 | tail -c 900; echo " rc=${PIPESTATUS[0]}")"
+echo "== sysv shm: native: $(timeout 20 ./sysvshm)"; echo "== sysv shm: blink-jit: $(timeout 60 "$J" -m ./sysvshm 2>&1 | head -c 1500; echo " rc=${PIPESTATUS[0]}")"; echo "== sysv shm: blink-jit, linear: $(timeout 60 "$J" -e ./sysvshm 2>&1 | head -c 2500; echo " rc=${PIPESTATUS[0]}")"
 [ -z "${PROBES_QUICK:-}" ] || exit 0
 
 gcc -O1 -static -pthread -o smc "$HERE/smc.c"
