@@ -1252,7 +1252,7 @@ function dskLinkGroups(cur) {   // object -> its names in cur, for objects with 
 }
 function dskEmitLink(W, p, first, f) { W.begin(DSK_T.META, p); dskMeta(W, dskFileMeta(f)); W.u32(DSK_LINK); W.str(dskOut(first)); W.end(); }
 function dskFileMeta(f) { return { mode: f.mode >>> 0, uid: f.uid | 0, gid: f.gid | 0, mtime: f.mtimeMs, ctime: f.ctimeMs, atime: f.atimeMs, flags: f.flags | 0 }; }
-function dskDirMeta(p) { const o = dirOwners.get(p); return { mode: dirModes.has(p) ? dirModes.get(p) : 0o755, uid: o ? o.uid | 0 : 0, gid: o ? o.gid | 0 : 0, mtime: dirMtimes.get(p) || 0, ctime: dirCtimes.get(p) || 0, atime: dirAtimes.get(p) || 0, flags: 0 }; }
+function dskDirMeta(p) { const o = dirOwners.get(p); return { mode: dirAttr(p).mode & 0o7777, uid: o ? o.uid | 0 : 0, gid: o ? o.gid | 0 : 0, mtime: dirMtimes.get(p) || 0, ctime: dirCtimes.get(p) || 0, atime: dirAtimes.get(p) || 0, flags: 0 }; }
 // The RAM tree under the mount: path -> { k: 'd'|'f'|'s', f, oid, dv, size, mt, ct, mode, uid, gid, fl, sym }
 // (plain fields, compared by dskSame: a signature string per entry was ~a third of a kernel's heap)
 function dskSame(a, b) {
@@ -5356,6 +5356,7 @@ function mountRemove(m) { const i = mountTab.indexOf(m); if (i >= 0) mountTab.sp
 function mountOf(p) { for (const m of mountTab) if (underPath(p, m.path)) return m; return null; }
 mountAdd({ path: '/', type: 'ram', source: 'rootfs', fstype: 'rootfs', opts: 'rw' });
 mountAdd({ path: '/proc', type: 'proc', source: 'proc', fstype: 'proc', opts: 'rw,nosuid,nodev,noexec' });
+mkdirp('/dev/shm');   // shm_open()
 mountAdd({ path: '/dev', type: 'dev', source: 'devtmpfs', fstype: 'devtmpfs', opts: 'rw,nosuid' });
 let opfsMountEnt = null;
 function opfsAlsoSet(list) {          // the run message's other bridge folders (opfsAlso)
@@ -10636,6 +10637,8 @@ class Process {
       // work at all. The parent is parked unwound while we do it, so the snapshot is
       // consistent. Skip a trailing run of zero pages: the child's memory is already zero
       // there.
+      const pmaps = opts.forkFrom.smaps ? [...opts.forkFrom.smaps] : [];
+      for (const m of pmaps) if (m.w) smPull(m.f, m.off, m.len, m);   // so that a byte of the child's that differs from the file is the child's own store
       const src = new Uint8Array(opts.forkFrom.memory.buffer);
       const need = src.length - this.memory.buffer.byteLength;
       if (need > 0) {
@@ -10659,6 +10662,7 @@ class Process {
       const dst8 = new Uint8Array(this.memory.buffer);
       forkCopyPages(dst8, src, hw, deadBelow(this.modKey, opts.sp));
       }
+      for (const m of pmaps) smAdd(this, m.f, m.base, m.off, m.len, m.w);   // the child has its parent's shared file maps
       if (opts.onForkReady) opts.onForkReady();
       if (this._parked) { const th = opts.thread;
         parkGo(ctl, KPARK_REWIND, [opts.asyncifyBuf, opts.sp, opts.tls, th ? (th.entry === 'wasi_thread_start' ? 1 : 2) : 0, th ? th.tid : 0, th ? th.startArg : 0]); }
