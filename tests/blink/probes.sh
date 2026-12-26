@@ -23,7 +23,7 @@ diff sse4.native sse4.wasm | grep '^[<>]' | head -n 30 | sed 's/^/   | /'
 gcc -O1 -static -mno-red-zone -o flagcall "$HERE/flagcall.c"
 echo "== flags across a call: native: $(./flagcall)"; echo "== flags across a call: blink.wasm: $(timeout -k 5 300 node "$H" "$B" ./flagcall 2>&1 | tail -n 1)"
 gcc -O1 -static -o sigfd "$HERE/sigfd.c"
-echo "== signalfd: native: $(timeout 20 ./sigfd)"; echo "== signalfd: blink-jit: $(timeout 60 "$J" ./sigfd 2>&1 | tail -c 900; echo " rc=${PIPESTATUS[0]}")"   # (blink.wasm: tests/x86/real, "sigfd"; the node harness has no eventfd)
+echo "== signalfd: native: $(timeout 20 ./sigfd)"   # (blink.wasm: tests/x86/real, "sigfd"; the node harness has no eventfd; the native build is without epoll and so without signalfd)
 gcc -O1 -static -o splice "$HERE/splice.c"; ./splice > spl.n; timeout 60 "$J" ./splice > spl.j 2>&1; echo "== splice: blink-jit differing=$(diff spl.n spl.j | grep -c "^[<>]")"; diff spl.n spl.j | head -20
 gcc -O1 -static -o sysvshm "$HERE/sysvshm.c"
 echo "== sysv shm: native: $(timeout 20 ./sysvshm)"; echo "== sysv shm: blink-jit: $(timeout 60 "$J" -m ./sysvshm 2>&1 | head -c 1500; echo " rc=${PIPESTATUS[0]}")"; echo "== sysv shm: blink-jit, linear: $(timeout 60 "$J" -e ./sysvshm 2>&1 | head -c 2500; echo " rc=${PIPESTATUS[0]}")"
