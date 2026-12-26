@@ -1,12 +1,1 @@
-{
- "blink": [
-  "blink-wali-87"
- ],
- "only": "dotnet,go-build,postgres,redis,pandoc",
- "env": {
-  "X86_BLINK": "-L /tmp/l",
-  "X86_RAW": "1",
-  "X86_TAIL": "3000",
-  "X86_GREP": "unsupported|missing|not supported"
- }
-}
+{"blink":["blink-wali-88"],"only":""}
