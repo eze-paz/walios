@@ -16,7 +16,7 @@ const sh = (c) => execFileSync('bash', ['-c', c], { stdio: ['ignore', 'pipe', 'p
 fs.mkdirSync(OUT + '/x', { recursive: true });
 
 const cases = [];
-for (const c of (only.length ? list.filter((c) => only.includes(c.id)) : list).filter((_, i) => i % N === SHARD)) {
+for (const c of (only.length ? list.filter((c) => only.includes(c.id)) : list.filter((c) => !c.probe)).filter((_, i) => i % N === SHARD)) {
   const base = { t: c.id, kind: 'exact', argv: c.argv, env: c.env };
   const D = `${OUT}/img`;
   fs.rmSync(D, { recursive: true, force: true }); fs.mkdirSync(D);

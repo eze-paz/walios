@@ -23,7 +23,7 @@ diff sse4.native sse4.wasm | grep '^[<>]' | head -n 30 | sed 's/^/   | /'
 gcc -O1 -static -mno-red-zone -o flagcall "$HERE/flagcall.c"
 echo "== flags across a call: native: $(./flagcall)"; echo "== flags across a call: blink.wasm: $(timeout -k 5 300 node "$H" "$B" ./flagcall 2>&1 | tail -n 1)"
 gcc -O1 -static -o sigfd "$HERE/sigfd.c"
-echo "== signalfd: native: $(timeout 20 ./sigfd)"; echo "== signalfd: blink-jit: $(timeout 60 "$J" ./sigfd 2>&1 | tail -n 1)"; echo "== signalfd: blink.wasm: $(timeout -k 5 300 node "$H" "$B" ./sigfd 2>&1 | tail -n 1)"
+echo "== signalfd: native: $(timeout 20 ./sigfd)"; echo "== signalfd: blink-jit: $(timeout 60 "$J" ./sigfd 2>&1 | tail -c 900; echo " rc=${PIPESTATUS[0]}")"   # (blink.wasm: tests/x86/real, "sigfd"; the node harness has no eventfd)
 [ -z "${PROBES_QUICK:-}" ] || exit 0
 
 gcc -O1 -static -pthread -o smc "$HERE/smc.c"

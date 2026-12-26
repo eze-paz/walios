@@ -4,6 +4,7 @@
 // machine. plan.mjs runs it natively for the expected output; ../run.mjs runs it in walios.
 // A failure is fixed in Blink or the kernel, never by changing the program.
 //   { id, from, run?: shell lines for the image, argv, env?, dockerfile?: instead of from/run }
+import fs from 'node:fs';
 const py = (id, pkgs, code, x = {}) => ({ id: 'py-' + id, from: 'python:3.13-slim', run: `pip install --no-cache-dir ${pkgs}`,
   argv: ['/usr/local/bin/python3', '-c', code], ...x });
 const js = (id, pkgs, code) => ({ id: 'node-' + id, from: 'node:22-slim', run: `mkdir /t && cd /t && npm init -y >/dev/null && ${pkgs ? 'npm i --no-audit --no-fund ' + pkgs : 'true'}`,
@@ -12,9 +13,12 @@ const deb = (id, pkgs, argv, more = '') => ({ id, from: 'debian:13-slim', run: `
 const rel = (id, url, unpack, argv, setup = 'true') => deb(id, 'curl ca-certificates xz-utils', argv,
   `mkdir -p /t && cd /t && curl -fsSL --retry 5 -o dl '${url}' && ${unpack} && rm -f dl && ${setup}`);
 const sh = (s) => ['/bin/sh', '-c', s];
+// our own small tests (../../blink/<id>.c), run in walios only when picked by name
+const probe = (id) => ({ ...deb(id, 'gcc libc6-dev', ['/t/a'], `mkdir /t && cat > /t/a.c <<'EOF_C'\n${fs.readFileSync(new URL(`../../blink/${id}.c`, import.meta.url), 'utf8')}\nEOF_C\ngcc -O1 -mno-red-zone -o /t/a /t/a.c`), probe: true });
 const GH = 'https://github.com/';
 
 export default [
+  probe('sigfd'), probe('flagcall'),
   // ---- Python wheels ----
   py('plain', 'pip', 'import json,re,hashlib,sqlite3; c=sqlite3.connect(":memory:"); print(c.execute("select 6*7").fetchone(), hashlib.sha256(b"x").hexdigest()[:16], re.findall(r"\\d+", "a1b22"), json.dumps({"a":[1,2.5]}))'),
   py('numpy', 'numpy', 'import numpy as np; a=np.arange(3600.).reshape(60,60)%7; print((a@a.T).trace(), np.sort(a.ravel())[-3:], np.round(np.linalg.solve(np.eye(4)*3+1,[1,2,3,4]),6), np.round(abs(np.fft.fft(np.arange(8.))),6))'),
