@@ -35,6 +35,18 @@ for (const c of (only.length ? list.filter((c) => only.includes(c.id)) : list.fi
   // absolute links -> relative: they must stay inside /opt/x86_64 (see ../plan.mjs)
   sh(`sudo sh -c 'cd ${R} && find . -type l -lname "/*" | while IFS= read -r l; do t=$(readlink "$l"); ln -sfn "$(realpath -ms --relative-to="$(dirname "$l")" ".$t")" "$l"; done'`);
   sh(`sudo mkdir -p ${R}/proc && printf '/dev/root / ext4 rw 0 0\\nproc /proc proc rw 0 0\\ntmpfs /tmp tmpfs rw 0 0\\n' | sudo tee ${R}/proc/mounts >/dev/null`);
+  // a boot tar is unpacked as root's, directories 0755: a script puts back the rest (postgres's
+  // data directory), which run.mjs runs first
+  const own = {}, X = '/opt/x86_64/';
+  for (const l of sh(`cd ${R} && sudo find . -mindepth 1 -not -path './proc/*' -not -path './dev/*' \\( -not -user 0 -o -not -group 0 -o -type d -not -perm 755 \\) -printf '%U:%G %m %y %P\\n'`).split('\n').filter(Boolean)) {
+    const [, o, m, y, p] = /^(\S+) (\d+) (.) (.*)$/.exec(l); const f = "'" + (X + p).replace(/'/g, "'\\''") + "'";
+    if (o !== '0:0') (own['chown -h ' + o] ||= []).push(f);
+    if (y === 'd' && m !== '755') (own['chmod ' + m] ||= []).push(f);
+  }
+  let osh = '';
+  for (const k of Object.keys(own).sort().reverse()) for (let i = 0; i < own[k].length; i += 100) osh += k + ' ' + own[k].slice(i, i + 100).join(' ') + '\n';   // chown, then chmod
+  fs.writeFileSync(OUT + '/own.sh', osh);
+  sh(`sudo cp ${OUT}/own.sh ${R}/.own.sh && rm ${OUT}/own.sh`);
   sh(`sudo tar --format=gnu -czf ${OUT}/x/${c.id}.tar.gz --exclude=./dev --exclude=./usr/share/doc --exclude=./usr/share/man --exclude=./usr/share/locale --exclude=./var/lib/apt --exclude=./var/cache -C ${R} . && sudo chown $(id -u) ${OUT}/x/${c.id}.tar.gz; docker rmi -f real >/dev/null; docker system prune -af >/dev/null`);
   const mb = +(fs.statSync(`${OUT}/x/${c.id}.tar.gz`).size / 1048576).toFixed(1);
   cases.push({ ...base, mb, native: { rc: 0, out: n1.out } });
