@@ -6476,7 +6476,9 @@ function fileStatObj(f) {
   return { mtimeMs: f.mtimeMs, atimeMs: f.atimeMs, ctimeMs: f.ctimeMs, atimeX: x && f.atimeMs === x.a ? x.ax : undefined, mtimeX: x ? x.mx : undefined, size: f.fnode || f.dev !== undefined || f.sock ? 0 : f.size, mode: f.mode, uid: f.uid ?? 0, gid: f.gid ?? 0, ino: inoOf(f),
            nlink: f.unlinked ? 0 : f.nlinkRef ? f.nlinkRef.n : 1, rdev: f.rdev || 0 };
 }
-function dirAttr(p) { const ow = dirOwners.get(p); return { uid: ow ? ow.uid : 0, gid: ow ? ow.gid : 0, mode: 0o040000 | (dirModes.has(p) ? dirModes.get(p) : 0o755) }; }
+// anyone may create files in these, as on Linux (a server that drops root: PostgreSQL's shared memory)
+const OPEN_DIRS = new Set(['/tmp', '/var/tmp', '/dev/shm']);
+function dirAttr(p) { const ow = dirOwners.get(p); return { uid: ow ? ow.uid : 0, gid: ow ? ow.gid : 0, mode: 0o040000 | (dirModes.has(p) ? dirModes.get(p) : OPEN_DIRS.has(p) ? 0o1777 : 0o755) }; }
 // rwx for this process (want: r4 w2 x1). Root passes r/w always and x on a directory; x on
 // a file needs some x bit (Linux's CAP_DAC_OVERRIDE rule).
 function credMay(S, o, want) {
