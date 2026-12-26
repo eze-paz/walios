@@ -26,14 +26,14 @@ for (const c of (only.length ? list.filter((c) => only.includes(c.id)) : list).f
   const b = spawnSync('docker', ['build', '-q', '-t', 'real', D], { encoding: 'utf8', maxBuffer: 1 << 28 });
   if (b.status) { cases.push({ ...base, fail: 'image: ' + (b.stderr || '').trim().slice(-300) }); console.log(c.id, 'IMAGE FAILED', (b.stderr || '').slice(-1500)); continue; }
   const env = Object.entries({ ...ENV, ...c.env }).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
-  const native = () => { const r = spawnSync('docker', ['run', '--rm', '--network', 'none', '-u', '0', '-w', '/', ...env, '--entrypoint', c.argv[0], 'real', ...c.argv.slice(1)], { encoding: 'utf8', input: '', maxBuffer: 1 << 26, timeout: 120000 }); return { rc: r.status, out: (r.stdout || '') + (r.stderr || '') }; };
+  const native = () => { const r = spawnSync('docker', ['run', '--rm', '--network', 'none', '-u', '0', '-w', '/', ...env, '--entrypoint', c.argv[0], 'real', ...c.argv.slice(1)], { encoding: 'utf8', input: '', maxBuffer: 1 << 26, timeout: 120000 }); return { rc: r.status, out: r.stdout || '', err: r.stderr || '' }; };   // stderr: warnings may differ
   const n1 = native(), n2 = native();
   if (n1.rc !== n2.rc || n1.out !== n2.out) { cases.push({ ...base, fail: 'the native output changes from run to run: ' + n1.out.slice(0, 150) }); console.log(c.id, 'UNSTABLE', n1, n2); continue; }
-  if (n1.rc !== 0) { cases.push({ ...base, fail: 'fails natively: ' + n1.out.slice(-200) }); console.log(c.id, 'NATIVE FAILS', n1); continue; }
+  if (n1.rc !== 0) { cases.push({ ...base, fail: 'fails natively: ' + (n1.out + n1.err).slice(-300) }); console.log(c.id, 'NATIVE FAILS', n1); continue; }
   const R = `${OUT}/root`;
   sh(`sudo rm -rf ${R}; mkdir ${R}; docker rm -f real1 >/dev/null 2>&1; docker create --name real1 real x >/dev/null; docker export real1 | sudo tar xf - -C ${R}; docker rm real1 >/dev/null`);
   // absolute links -> relative: they must stay inside /opt/x86_64 (see ../plan.mjs)
-  sh(`sudo sh -c 'cd ${R} && find . -type l -lname "/*" | while IFS= read -r l; do t=$(readlink "$l"); ln -sfn "$(realpath -m --relative-to="$(dirname "$l")" ".$t")" "$l"; done'`);
+  sh(`sudo sh -c 'cd ${R} && find . -type l -lname "/*" | while IFS= read -r l; do t=$(readlink "$l"); ln -sfn "$(realpath -ms --relative-to="$(dirname "$l")" ".$t")" "$l"; done'`);
   sh(`sudo mkdir -p ${R}/proc && printf '/dev/root / ext4 rw 0 0\\nproc /proc proc rw 0 0\\ntmpfs /tmp tmpfs rw 0 0\\n' | sudo tee ${R}/proc/mounts >/dev/null`);
   sh(`sudo tar --format=gnu -czf ${OUT}/x/${c.id}.tar.gz --exclude=./dev --exclude=./usr/share/doc --exclude=./usr/share/man --exclude=./usr/share/locale --exclude=./var/lib/apt --exclude=./var/cache -C ${R} . && sudo chown $(id -u) ${OUT}/x/${c.id}.tar.gz; docker rmi -f real >/dev/null; docker system prune -af >/dev/null`);
   const mb = +(fs.statSync(`${OUT}/x/${c.id}.tar.gz`).size / 1048576).toFixed(1);

@@ -29,6 +29,7 @@ function cmdOf(c) {
   if (c.kind === 'data') return c.probe.map((f) => `test -e ${q('/opt/x86_64/' + f)} || echo "MISSING /${f}"`).join('; ') + '; echo __checked';
   const [p, ...a] = c.argv;
   // X86_BLINK: extra blink flags when debugging (e.g. -s for an strace), X86_TAIL: show the end of the output
+  if (c.kind === 'exact') return `blink ${process.env.X86_BLINK || ''} -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>/tmp/e </dev/null; echo "__rc=$?"; head -c 3000 /tmp/o; echo; echo __err; head -c 1500 /tmp/e; echo; echo ...; tail -c 1500 /tmp/e`;
   const show = process.env.X86_TAIL ? `tail -c ${process.env.X86_TAIL} /tmp/o` : 'head -c 3000 /tmp/o';
   return `${process.env.X86_TO ? "timeout " + process.env.X86_TO + " " : ""}blink ${process.env.X86_BLINK || ''} -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>&1 </dev/null; echo "__rc=$?"; ${show}`;
 }
@@ -45,7 +46,10 @@ function judge(c, r) {
   const nn = (x) => norm(x).replace(/0x[0-9a-f]+/gi, '0x#').replace(/\d+/g, '#');
   const same = () => nn(body).slice(0, 200) === nn(c.native.out).slice(0, 200);
   // real/list.mjs: the very output of the native run
-  if (c.kind === 'exact') return rc === 0 && norm(body) === norm(c.native.out) ? ['pass', ''] : ['fail', `rc=${rc} ` + norm(body).slice(-600) + '  [native: ' + norm(c.native.out).slice(0, 120) + ']'];
+  if (c.kind === 'exact') {
+    const [o, err = ''] = body.split(/^__err$/m);
+    return rc === 0 && norm(o) === norm(c.native.out) ? ['pass', ''] : ['fail', `rc=${rc} out: ${norm(o).slice(0, 200)} err: ${norm(err).slice(0, 1200)}  [native: ${norm(c.native.out).slice(0, 120)}]`];
+  }
   const tag = c.native && c.native.broken ? ' [native rc=' + c.native.rc + ' too: ' + norm(c.native.out).slice(0, 80) + ']' : '';
   // 'same': what the native run printed, a native run that did not work either (farm e2e
   // counts printing what the host printed as a pass; kept apart here)

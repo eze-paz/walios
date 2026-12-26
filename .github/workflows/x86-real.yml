@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: x86-real-${{ github.ref }}
+  group: x86-real-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -41,7 +41,7 @@ jobs:
       - name: Plan (images and native runs)
         run: node tests/x86/real/plan.mjs --shard ${{ matrix.shard }}/12 --only "$(node -p "require('./tests/x86/real/request.json').only")" --out "$RUNNER_TEMP/real"
       - name: Run under Blink in walios
-        env: { X86_FRESH: '1', X86_TAIL: '3000', X86_MS: '600000' }
+        env: { X86_FRESH: '1', X86_MS: '600000' }
         run: |
           for b in $(node -p "require('./tests/x86/real/request.json').blink.join(' ')"); do
             curl -fsSL --retry 5 -o dl/rt/blink.wasm "https://github.com/${{ github.repository }}/releases/download/$b/blink.wasm"
