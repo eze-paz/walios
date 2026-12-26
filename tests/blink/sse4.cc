@@ -64,11 +64,18 @@ static void fill() {
 #define OPI(name, X, Y, I) do { Hash h; for (int i = 0; i < N; i++) { __m128i x = X[i]; \
   asm(name " %2,%1,%0" : "+x"(x) : "x"(Y[i]), "i"(I)); h.v(x); x = X[i]; asm(name " %2,%1,%0" : "+x"(x) : "m"(Y[i]), "i"(I)); h.v(x); } line(name, I, h); } while (0)
 
+// dpps/dppd add in an order, and pick among several NaNs, that differ from one CPU model to the
+// next (GitHub's runners have both kinds): any NaN counts as the same one.
+static __m128i nan4(__m128i x) { uint32_t w[4]; memcpy(w, &x, 16); for (auto &v : w) if ((v & 0x7fffffff) > 0x7f800000) v = 0x7fc00000; memcpy(&x, w, 16); return x; }
+static __m128i nan2(__m128i x) { uint64_t w[2]; memcpy(w, &x, 16); for (auto &v : w) if ((v & ~(1ull << 63)) > 0x7ffull << 52) v = 0x7ff8ull << 48; memcpy(&x, w, 16); return x; }
+#define OPN(name, X, Y, I, F) do { Hash h; for (int i = 0; i < N; i++) { __m128i x = X[i]; \
+  asm(name " %2,%1,%0" : "+x"(x) : "x"(Y[i]), "i"(I)); h.v(F(x)); x = X[i]; asm(name " %2,%1,%0" : "+x"(x) : "m"(Y[i]), "i"(I)); h.v(F(x)); } line(name, I, h); } while (0)
+
 template <int I> static void round_() {
   OPI("roundps", FA, FB, I); OPI("roundpd", DA, DB, I); OPI("roundss", FA, FB, I); OPI("roundsd", DA, DB, I);
 }
 template <int I> static void imm256() {
-  OPI("dpps", FA, FB, I); OPI("insertps", A, B, I); OPI("pblendw", A, B, I);
+  OPN("dpps", FA, FB, I, nan4); OPI("insertps", A, B, I); OPI("pblendw", A, B, I);
 }
 template <int I> static void imm16() {
   OPI("blendps", A, B, I); 
@@ -92,7 +99,7 @@ template <int I> static void imm16() {
 }
 template <int I> static void imm8() { OPI("mpsadbw", A, B, I); }
 template <int I> static void imm4() { OPI("blendpd", A, B, I); }
-template <int I> static void dppd() { OPI("dppd", DA, DB, I * 17); OPI("dppd", DA, DB, 0x30 | I); OPI("dppd", DA, DB, I << 4 | 3); }
+template <int I> static void dppd() { OPN("dppd", DA, DB, I * 17, nan2); OPN("dppd", DA, DB, 0x30 | I, nan2); OPN("dppd", DA, DB, I << 4 | 3, nan2); }
 template <int I> static void imm2() {
   Hash h;
   for (int i = 0; i < N; i++) {
@@ -164,7 +171,7 @@ int main() {
   OP2("pminsb", A, B); OP2("pminsd", A, B); OP2("pminuw", A, B); OP2("pminud", A, B);
   OP2("pmaxsb", A, B); OP2("pmaxsd", A, B); OP2("pmaxuw", A, B); OP2("pmaxud", A, B);
   ptest(); crc(); edge();
-  for (int rc = 0; rc < 4; rc++) { _mm_setcsr((_mm_getcsr() & ~0x6000) | rc << 13); printf("rc%d\n", rc); ALL(round_, 16); OPI("dpps", FA, FB, 0xf1); }
+  for (int rc = 0; rc < 4; rc++) { _mm_setcsr((_mm_getcsr() & ~0x6000) | rc << 13); printf("rc%d\n", rc); ALL(round_, 16); OPN("dpps", FA, FB, 0xf1, nan4); }
   _mm_setcsr(_mm_getcsr() & ~0x6000);
   ALL(imm256, 256); ALL(imm16, 16); ALL(imm8, 8); ALL(imm4, 4); ALL(dppd, 4); ALL(imm2, 2); ALL(str, 128);
   return 0;

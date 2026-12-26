@@ -26,7 +26,7 @@ mkdir -p "$R" && cd "$R"
 # Our fork (github.com/eze-paz/blink, branch walios = upstream jart/blink + walios fixes).
 # BLINK_REF may be overridden with a branch name or commit to try unpinned work.
 BLINK_REPO=https://github.com/eze-paz/blink.git
-BLINK_REF=4ad6adbad01570af9eee36c453753c8efb841fe8
+BLINK_REF=e4e5cf3d7e46110cf9d853dc45175c49ddfdd049
 WALIOS_REF=main
 
 # ---- toolchain ----
@@ -39,6 +39,11 @@ if [ -z "${WALI_TC:-}" ]; then
   WALI_TC=$R/tc
 fi
 source "$WALI_TC/env.sh"
+
+# This sysroot's libc prints "== Detached Thread End: unmapself TBD" on stdout whenever a detached
+# thread ends (wali-musl pthread_create.c). Every guest thread is one, so the line landed in the
+# guest's own output (go build shows whatever its compiler prints). An empty string instead.
+perl -0777 -pi -e 's/== (Detached Thread End: unmapself TBD)/\0= $1/' "$WALI_SYSROOT/lib/libc.a"
 
 # ---- source ----
 if [ ! -d blink ]; then

@@ -13,6 +13,7 @@ timeout -k 5 900 node "$H" "$B" ./sse > sse.wasm 2>&1; echo "== sse: blink.wasm 
 echo "   differing ops (blink.wasm):"; diff sse.native sse.wasm | grep '^<' | awk '{print $2}' | sort | uniq -c | sort -rn | head -40 | sed 's/^/   /'
 diff sse.native sse.wasm | grep '^[<>]' | head -n 40 | sed 's/^/   | /'
 
+echo "== cpu: $(grep -m1 "model name" /proc/cpuinfo | cut -d: -f2)"
 g++ -std=c++20 -O1 -msse4.2 -mno-red-zone -o sse4 "$HERE/sse4.cc"
 ./sse4 > sse4.native
 "$J" ./sse4 > sse4.jit 2>&1; echo "== sse4: native lines=$(wc -l < sse4.native) blink-jit differing=$(diff sse4.native sse4.jit | grep -c '^[<>]')"

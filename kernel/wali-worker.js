@@ -33,6 +33,7 @@ const E = { PERM:1, NOENT:2, SRCH:3, INTR:4, IO:5, NXIO:6, BADF:9, CHILD:10, AGA
 // there is no route by which an outside connection could arrive, so local is the only
 // meaning it can have -- and it is what makes a plain `nc -l -p N` work.
 const localListeners = new Map();          // port -> { port, backlog: [] }
+const localListeners6 = new Map();         // the same for IPV6_V6ONLY sockets: they share a port with an IPv4 one (redis, nginx)
 // Port 0 means "any free port", as on Linux: bind()/listen() on a local address with port 0
 // get one from the ephemeral range (net.ipv4.ip_local_port_range, 32768-60999), and
 // getsockname() reports it. `server.listen(0)` -- what nearly every test suite and dev server
@@ -70,7 +71,7 @@ function allocEphemeralPort() {
   for (let i = 0; i < 28232; i++) {
     const p = ephemeralNext;
     ephemeralNext = ephemeralNext >= 60999 ? 32768 : ephemeralNext + 1;
-    if (!localListeners.has(p)) return p;
+    if (!localListeners.has(p) && !localListeners6.has(p)) return p;
   }
   return 0;
 }
@@ -4976,7 +4977,7 @@ function hostFbufOpen(mp, t0) {
 }
 function hostTcpOpen(mp, dport, t0) {
   if (!mp) return;
-  const L = localListeners.get(dport);
+  const L = localListeners.get(dport) || localListeners6.get(dport);
   if (!L && autostartKick(autostartFor(dport))) {   // e.g. the display pane opened before any X client ran
     if (!t0) { try { mp.postMessage({ t: 'starting', dport }); } catch (_) {} }
     setTimeout(() => hostTcpOpen(mp, dport, t0 || Date.now()), 100);
@@ -5017,7 +5018,7 @@ function hostTcpOpen(mp, dport, t0) {
 // Deferred a turn, so the exiting process has left `procs` by then.
 let listenerSweepQueued = false;
 function listenerSweepSoon() {
-  if (listenerSweepQueued || (!localListeners.size && !unixListeners.size)) return;
+  if (listenerSweepQueued || (!localListeners.size && !localListeners6.size && !unixListeners.size)) return;
   listenerSweepQueued = true;
   setTimeout(() => {
     listenerSweepQueued = false;
@@ -5026,7 +5027,7 @@ function listenerSweepSoon() {
       if (P._dead !== undefined) continue;
       try { for (const h of P.fds.values()) if (h && h.sock && h.sock.local) held.add(h.sock.local); } catch (_) {}
     }
-    for (const [port, L] of [...localListeners]) if (!held.has(L)) localListeners.delete(port);
+    for (const LM of [localListeners, localListeners6]) for (const [port, L] of [...LM]) if (!held.has(L)) LM.delete(port);
     for (const [path, L] of [...unixListeners]) if (!held.has(L)) unixListeners.delete(path);
   }, 0);
 }
@@ -8348,7 +8349,7 @@ class Process {
         // (this time genuine) EADDRINUSE from a listener nobody can reach any more.
         if (h.sock && h.sock.unix && h.sock.listener && !h.shared && h.sock.unixNode && h.sock.unixNode.sockL === h.sock.local) h.sock.unixNode.sockL = null;
         if (h.sock && h.sock.local && h.sock.listener && !h.shared
-            && localListeners.get(h.sock.local.port) === h.sock.local) localListeners.delete(h.sock.local.port);
+            && (h.sock.local.v6 ? localListeners6 : localListeners).get(h.sock.local.port) === h.sock.local) (h.sock.local.v6 ? localListeners6 : localListeners).delete(h.sock.local.port);
         else if (h.sock && h.sock.listener) { S.fds.delete(a[0]); listenerSweepSoon(); }   // shared: free it once nobody holds it
         if (h.sock && h.sock.lq && !h.shared && localUdp.get(h.sock.lqPort) === h.sock.lq) localUdp.delete(h.sock.lqPort);
         if (h.sock && h.sock.id && !h.shared) initWisp().call(initWisp().OP.CLOSE, h.sock.id, 0, 0);
@@ -9483,10 +9484,11 @@ class Process {
           if (!ba.port) {                                          // listen() without bind(): Linux autobinds
             const ep = allocEphemeralPort(); if (!ep) return err(E.ADDRINUSE);
             ba.port = ep; h.sock.bindAddr = ba; }
-          const prev = localListeners.get(ba.port);
+          const v6 = h.sock.dom === 10 && !!h.sock.v6only, LM = v6 ? localListeners6 : localListeners;
+          const prev = LM.get(ba.port);
           if (prev && prev !== h.sock.local) return err(E.ADDRINUSE);   // a REAL collision, unlike before
-          const L = h.sock.local || { port: ba.port, backlog: [] };
-          localListeners.set(ba.port, L);
+          const L = h.sock.local || { port: ba.port, backlog: [], v6 };
+          LM.set(ba.port, L);
           h.sock.listener = true; h.sock.local = L; h.sock.boundPort = ba.port;
           return 0n; }
         const br = initWisp(); if (!br.OP.LISTEN) return err(E.NOSYS);
@@ -9531,7 +9533,7 @@ class Process {
         // connected socket (read/write/poll/close all go through the spair paths, which are
         // checked BEFORE h.sock everywhere).
         if (dst.ip && (dst.ip === '127.0.0.1' || dst.ip.startsWith('127.') || dst.ip === '::1')) {
-          const L = localListeners.get(dst.port);
+          const L = (dst.ip === '::1' && localListeners6.get(dst.port)) || localListeners.get(dst.port);
           if (!L) {
             if (autostartKick(autostartFor(dst.port))) { S.autoWait = true; return err(E.AGAIN); }   // its server is starting: sysAsync waits
             return err(E.CONNREFUSED); }          // nothing listening: the honest answer
@@ -9695,7 +9697,9 @@ class Process {
         const n = writeSockaddr(S, a[1], { ip: ba.ip === '::' ? '0.0.0.0' : ba.ip, port: (name === 'getsockname' && h.sock.boundPort) || ba.port });
         if (a[2]) S.i32(a[2], n); return 0n; }
       case 'setsockopt': { // private: level 0x5457 ('WT') marks this socket TLS -> WISP relay terminates (wisp.js conntype 3)
-        const h = S.fds.get(a[0]); if (h && h.sock && (a[1]|0) === 0x5457) h.sock.tls = true; return 0n; }
+        const h = S.fds.get(a[0]); if (h && h.sock && (a[1]|0) === 0x5457) h.sock.tls = true;
+        if (h && h.sock && (a[1]|0) === 41 && (a[2]|0) === 26 && a[3]) { S.refresh(); h.sock.v6only = S.r32(a[3]) !== 0; }   // IPV6_V6ONLY
+        return 0n; }
       // shutdown(2) on a local (socketpair) connection: SHUT_WR / SHUT_RDWR end this side's
       // writing, so the peer reads EOF -- what node's socket.end(), `nc -N` and every HTTP
       // client closing its request side rely on. It was a no-op, so a loopback server that
@@ -9771,8 +9775,7 @@ class Process {
         if (h && h.tfd && !h.nonblock) { while (!h.tfd.count) {
             const w = await S.sigRace(res => h.tfd.waiters.push(res));
             if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } }
-          S.refresh(); if (a[2] < 8) return err(E.INVAL);
-          S.i64(a[1], BigInt(h.tfd.sem ? 1 : h.tfd.count)); h.tfd.count = h.tfd.sem ? h.tfd.count - 1 : 0; return 8n; }
+          return (back(), S).sys(name, a); }   // (readv too: its a[2] counts buffers, not bytes)
         if (udpLocalOnly(h) && !h.nonblock && !h.sock.nonblock) { while (!h.sock.lq.pkts.length) { const w = await S.sigRace(res => h.sock.lq.readWaiters.push(() => res('ev')));
           if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } } return (back(), S).sys(name, a); }
         // Blocking socket read: poll the WISP bridge with a signal race instead of a
@@ -11679,7 +11682,7 @@ self.onmessage = async (ev) => {
     return; }
   // Which loopback ports have a guest server listening (the X display pane asks before it
   // hands over a port: an X server is 127.0.0.1:6000+N).
-  if (m.t === 'listening') { self.postMessage({ t: 'listening', id: m.id, ports: [...localListeners.keys()], auto: autostarts.filter(autostartReady).flatMap((A) => A.ports) }); return; }
+  if (m.t === 'listening') { self.postMessage({ t: 'listening', id: m.id, ports: [...new Set([...localListeners.keys(), ...localListeners6.keys()])], auto: autostarts.filter(autostartReady).flatMap((A) => A.ports) }); return; }
   // Servers started on their first client (see autostarts): [{ ports, paths, need, argv, env }].
   if (m.t === 'autostart') { autostartSet(m.list); return; }
   // A HOST-side client of a guest loopback server: m.mp is a MessagePort whose other end the
