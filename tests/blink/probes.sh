@@ -24,6 +24,8 @@ gcc -O1 -static -mno-red-zone -o flagcall "$HERE/flagcall.c"
 echo "== flags across a call: native: $(./flagcall)"; echo "== flags across a call: blink.wasm: $(timeout -k 5 300 node "$H" "$B" ./flagcall 2>&1 | tail -n 1)"
 gcc -O1 -static -o sigfd "$HERE/sigfd.c"
 echo "== signalfd: native: $(timeout 20 ./sigfd)"; echo "== signalfd: blink-jit: $(timeout 60 "$J" ./sigfd 2>&1 | tail -c 900; echo " rc=${PIPESTATUS[0]}")"   # (blink.wasm: tests/x86/real, "sigfd"; the node harness has no eventfd)
+gcc -O1 -static -o sysvshm "$HERE/sysvshm.c"
+echo "== sysv shm: native: $(timeout 20 ./sysvshm)"; echo "== sysv shm: blink-jit: $(timeout 60 "$J" ./sysvshm 2>&1 | tail -c 900; echo " rc=${PIPESTATUS[0]}")"
 [ -z "${PROBES_QUICK:-}" ] || exit 0
 
 gcc -O1 -static -pthread -o smc "$HERE/smc.c"
