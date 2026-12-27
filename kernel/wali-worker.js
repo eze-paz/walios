@@ -33,6 +33,7 @@ const E = { PERM:1, NOENT:2, SRCH:3, INTR:4, IO:5, NXIO:6, BADF:9, CHILD:10, AGA
 // there is no route by which an outside connection could arrive, so local is the only
 // meaning it can have -- and it is what makes a plain `nc -l -p N` work.
 const localListeners = new Map();          // port -> { port, backlog: [] }
+const localListeners6 = new Map();         // the same for IPV6_V6ONLY sockets: they share a port with an IPv4 one (redis, nginx)
 // Port 0 means "any free port", as on Linux: bind()/listen() on a local address with port 0
 // get one from the ephemeral range (net.ipv4.ip_local_port_range, 32768-60999), and
 // getsockname() reports it. `server.listen(0)` -- what nearly every test suite and dev server
@@ -70,7 +71,7 @@ function allocEphemeralPort() {
   for (let i = 0; i < 28232; i++) {
     const p = ephemeralNext;
     ephemeralNext = ephemeralNext >= 60999 ? 32768 : ephemeralNext + 1;
-    if (!localListeners.has(p)) return p;
+    if (!localListeners.has(p) && !localListeners6.has(p)) return p;
   }
   return 0;
 }
@@ -1251,7 +1252,7 @@ function dskLinkGroups(cur) {   // object -> its names in cur, for objects with 
 }
 function dskEmitLink(W, p, first, f) { W.begin(DSK_T.META, p); dskMeta(W, dskFileMeta(f)); W.u32(DSK_LINK); W.str(dskOut(first)); W.end(); }
 function dskFileMeta(f) { return { mode: f.mode >>> 0, uid: f.uid | 0, gid: f.gid | 0, mtime: f.mtimeMs, ctime: f.ctimeMs, atime: f.atimeMs, flags: f.flags | 0 }; }
-function dskDirMeta(p) { const o = dirOwners.get(p); return { mode: dirModes.has(p) ? dirModes.get(p) : 0o755, uid: o ? o.uid | 0 : 0, gid: o ? o.gid | 0 : 0, mtime: dirMtimes.get(p) || 0, ctime: dirCtimes.get(p) || 0, atime: dirAtimes.get(p) || 0, flags: 0 }; }
+function dskDirMeta(p) { const o = dirOwners.get(p); return { mode: dirAttr(p).mode & 0o7777, uid: o ? o.uid | 0 : 0, gid: o ? o.gid | 0 : 0, mtime: dirMtimes.get(p) || 0, ctime: dirCtimes.get(p) || 0, atime: dirAtimes.get(p) || 0, flags: 0 }; }
 // The RAM tree under the mount: path -> { k: 'd'|'f'|'s', f, oid, dv, size, mt, ct, mode, uid, gid, fl, sym }
 // (plain fields, compared by dskSame: a signature string per entry was ~a third of a kernel's heap)
 function dskSame(a, b) {
@@ -4810,6 +4811,11 @@ function serialSendCfg(sock) {   // termios -> 0xF7 [baud:u32][bits][parity][sto
 }
 function newPty() { const id = nextPtyId++; ptys.set(id, { toSlave: [], toMaster: [], line: [], termios: defaultTermios(), rows: winRows, cols: winCols, pgrp: 0, slaveWaiters: [], masterWaiters: [] }); return id; }
 function wakePty(list) { if (list && list.length) { const w = list.splice(0); for (const f of w) f(); } }
+// The character devices open() knows, as stat says them on Linux. By every road: fstatat with
+// AT_SYMLINK_NOFOLLOW (how glibc's lstat asks) said /dev/null does not exist. Each has its own
+// inode: a program compares st_dev and st_ino with /dev/null's to know where its output goes.
+const DEV_STAT = new Map([['null', 1, 3], ['zero', 1, 5], ['full', 1, 7], ['random', 1, 8], ['urandom', 1, 9], ['tty', 5, 0], ['stdin', 5, 0], ['stdout', 5, 0], ['stderr', 5, 0]]
+  .map(([n, major, minor], i) => ['/dev/' + n, { size: 0, mode: 0o020666, uid: 0, gid: 0, dev: 6, ino: 10 + i, rdev: (major << 8) | minor }]));
 function ptyStatObj(id, master) { return { size: 0, mode: 0o020620, nlink: 1, uid: 1000, gid: 5, dev: 6, ino: master ? 2 : 1000 + id, rdev: master ? ((5 << 8) | 2) : ((136 << 8) | id) }; }
 const tflag = (p, off) => new DataView(p.termios.buffer).getUint32(off, true);
 let termPty = null; // pty-terminal mode: the root shell runs on this pty; master <-> page
@@ -4976,7 +4982,7 @@ function hostFbufOpen(mp, t0) {
 }
 function hostTcpOpen(mp, dport, t0) {
   if (!mp) return;
-  const L = localListeners.get(dport);
+  const L = localListeners.get(dport) || localListeners6.get(dport);
   if (!L && autostartKick(autostartFor(dport))) {   // e.g. the display pane opened before any X client ran
     if (!t0) { try { mp.postMessage({ t: 'starting', dport }); } catch (_) {} }
     setTimeout(() => hostTcpOpen(mp, dport, t0 || Date.now()), 100);
@@ -5017,7 +5023,7 @@ function hostTcpOpen(mp, dport, t0) {
 // Deferred a turn, so the exiting process has left `procs` by then.
 let listenerSweepQueued = false;
 function listenerSweepSoon() {
-  if (listenerSweepQueued || (!localListeners.size && !unixListeners.size)) return;
+  if (listenerSweepQueued || (!localListeners.size && !localListeners6.size && !unixListeners.size)) return;
   listenerSweepQueued = true;
   setTimeout(() => {
     listenerSweepQueued = false;
@@ -5026,7 +5032,7 @@ function listenerSweepSoon() {
       if (P._dead !== undefined) continue;
       try { for (const h of P.fds.values()) if (h && h.sock && h.sock.local) held.add(h.sock.local); } catch (_) {}
     }
-    for (const [port, L] of [...localListeners]) if (!held.has(L)) localListeners.delete(port);
+    for (const LM of [localListeners, localListeners6]) for (const [port, L] of [...LM]) if (!held.has(L)) LM.delete(port);
     for (const [path, L] of [...unixListeners]) if (!held.has(L)) unixListeners.delete(path);
   }, 0);
 }
@@ -5355,6 +5361,7 @@ function mountRemove(m) { const i = mountTab.indexOf(m); if (i >= 0) mountTab.sp
 function mountOf(p) { for (const m of mountTab) if (underPath(p, m.path)) return m; return null; }
 mountAdd({ path: '/', type: 'ram', source: 'rootfs', fstype: 'rootfs', opts: 'rw' });
 mountAdd({ path: '/proc', type: 'proc', source: 'proc', fstype: 'proc', opts: 'rw,nosuid,nodev,noexec' });
+mkdirp('/dev/shm');   // shm_open()
 mountAdd({ path: '/dev', type: 'dev', source: 'devtmpfs', fstype: 'devtmpfs', opts: 'rw,nosuid' });
 let opfsMountEnt = null;
 function opfsAlsoSet(list) {          // the run message's other bridge folders (opfsAlso)
@@ -6475,7 +6482,9 @@ function fileStatObj(f) {
   return { mtimeMs: f.mtimeMs, atimeMs: f.atimeMs, ctimeMs: f.ctimeMs, atimeX: x && f.atimeMs === x.a ? x.ax : undefined, mtimeX: x ? x.mx : undefined, size: f.fnode || f.dev !== undefined || f.sock ? 0 : f.size, mode: f.mode, uid: f.uid ?? 0, gid: f.gid ?? 0, ino: inoOf(f),
            nlink: f.unlinked ? 0 : f.nlinkRef ? f.nlinkRef.n : 1, rdev: f.rdev || 0 };
 }
-function dirAttr(p) { const ow = dirOwners.get(p); return { uid: ow ? ow.uid : 0, gid: ow ? ow.gid : 0, mode: 0o040000 | (dirModes.has(p) ? dirModes.get(p) : 0o755) }; }
+// anyone may create files in these, as on Linux (a server that drops root: PostgreSQL's shared memory)
+const OPEN_DIRS = new Set(['/tmp', '/var/tmp', '/dev/shm']);
+function dirAttr(p) { const ow = dirOwners.get(p); return { uid: ow ? ow.uid : 0, gid: ow ? ow.gid : 0, mode: 0o040000 | (dirModes.has(p) ? dirModes.get(p) : OPEN_DIRS.has(p) ? 0o1777 : 0o755) }; }
 // rwx for this process (want: r4 w2 x1). Root passes r/w always and x on a directory; x on
 // a file needs some x bit (Linux's CAP_DAC_OVERRIDE rule).
 function credMay(S, o, want) {
@@ -7193,7 +7202,7 @@ class Process {
     // and Ctrl-C / SIGCHLD went quiet in every threaded program. Unknown tids read the main
     // thread's mask; threadSpawn gives a new thread its creator's.
     const masks = new Map([[0, 0n]]), P = this;
-    this.sig = { handlers: new Map(), pending: new Set(), waiters: [], masks,
+    this.sig = { handlers: new Map(), pending: new Set(), waiters: [], masks, intr: new Set(),   // intr: see tkill
       get mask() { const t = P.curTid || 0; return masks.has(t) ? masks.get(t) : masks.get(0); },
       set mask(v) { masks.set(P.curTid || 0, v); } };
     this.timers = new Map();         // which(0=ITIMER_REAL) -> {deadline, intervalMs, to}
@@ -7364,6 +7373,7 @@ class Process {
     return null;
   }
   async onSigWakeAsync(restartable) {   // deliver pending signals (handlers run in the guest worker), then EINTR or restart
+    if (this.sig.intr.size && this.sig.intr.delete(this.curTid)) return err(E.INTR);
     this.sigDelivered = false; this.sigAllRestart = true;
     const dv = await this.predeliverAsync(); if (dv !== null) return dv;
     if (!this.sigDelivered) return null;
@@ -8009,6 +8019,7 @@ class Process {
     if (path2 === '/proc/self/exe') { this.putStat(sp, { size: 1, mode: 0o100755 }); return 0n; }
     if (path2 === '/dev/hostcall') { this.putStat(sp, { size: 0, mode: 0o020666 }); return 0n; }   // so `[ -e /dev/hostcall ]` and os.path.exists() say yes
     if (path2 === '/dev/fuse') { this.putStat(sp, { size: 0, mode: 0o020666, rdev: (10 << 8) | 229 }); return 0n; }
+    if (DEV_STAT.has(path2)) { this.putStat(sp, DEV_STAT.get(path2)); return 0n; }
     { const com = serialDevOf(path2); if (com) { if (!serialHas(com)) return err(E.NOENT); this.putStat(sp, { size: 0, mode: 0o020660 }); return 0n; } }
     if (isProcPath(path2)) {
       const n = procNode(this, path2, followLinks);
@@ -8348,7 +8359,7 @@ class Process {
         // (this time genuine) EADDRINUSE from a listener nobody can reach any more.
         if (h.sock && h.sock.unix && h.sock.listener && !h.shared && h.sock.unixNode && h.sock.unixNode.sockL === h.sock.local) h.sock.unixNode.sockL = null;
         if (h.sock && h.sock.local && h.sock.listener && !h.shared
-            && localListeners.get(h.sock.local.port) === h.sock.local) localListeners.delete(h.sock.local.port);
+            && (h.sock.local.v6 ? localListeners6 : localListeners).get(h.sock.local.port) === h.sock.local) (h.sock.local.v6 ? localListeners6 : localListeners).delete(h.sock.local.port);
         else if (h.sock && h.sock.listener) { S.fds.delete(a[0]); listenerSweepSoon(); }   // shared: free it once nobody holds it
         if (h.sock && h.sock.lq && !h.shared && localUdp.get(h.sock.lqPort) === h.sock.lq) localUdp.delete(h.sock.lqPort);
         if (h.sock && h.sock.id && !h.shared) initWisp().call(initWisp().OP.CLOSE, h.sock.id, 0, 0);
@@ -8369,10 +8380,10 @@ class Process {
         return BigInt(o.v); }
       case 'fstat': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         if (h.pty !== undefined) { S.putStat(a[1], ptyStatObj(h.pty, h.master)); return 0n; }
-        if (h.devnull) { S.putStat(a[1], { size: 0, mode: 0o020620 }); return 0n; }
+        if (h.devnull) { S.putStat(a[1], DEV_STAT.get('/dev/null')); return 0n; }
         if (h.fusedev) { S.putStat(a[1], { size: 0, mode: 0o020666, rdev: (10 << 8) | 229 }); return 0n; }
-        if (h.devzero) { S.putStat(a[1], { size: 0, mode: 0o020666 }); return 0n; }
-        if (h.devrandom) { S.putStat(a[1], { size: 0, mode: 0o020666 }); return 0n; }
+        if (h.devzero) { S.putStat(a[1], DEV_STAT.get(h.devfull ? '/dev/full' : '/dev/zero')); return 0n; }
+        if (h.devrandom) { S.putStat(a[1], DEV_STAT.get('/dev/urandom')); return 0n; }
         if (h.sock && h.sock.serial) { S.putStat(a[1], { size: 0, mode: 0o020660 }); return 0n; }   // serial port: a character device
         if (h.std !== undefined || h.fifo || h.sock || h.spair) { S.putStat(a[1], { size: 0, mode: (h.fifo || h.sock || h.spair) ? 0o010600 : 0o020620 }); return 0n; }
         if (h.exe) { S.putStat(a[1], { size: 1, mode: 0o100755 }); return 0n; }
@@ -8405,9 +8416,6 @@ class Process {
       case 'stat': case 'lstat': { const p = S.atPath(-100, S.cstr(a[0])); let m;
         if (p === '/dev/ptmx') { S.putStat(a[1], ptyStatObj(0, true)); return 0n; }
         if ((m = p.match(/^\/dev\/pts\/(\d+)$/))) { if (!ptys.has(+m[1])) return err(E.NOENT); S.putStat(a[1], ptyStatObj(+m[1], false)); return 0n; }
-        if (p === '/dev/null' || p === '/dev/tty' || p === '/dev/urandom' || p === '/dev/random'
-            || p === '/dev/zero' || p === '/dev/full' || p === '/dev/stdin' || p === '/dev/stdout' || p === '/dev/stderr')
-          { S.putStat(a[1], { size: 0, mode: 0o020666 }); return 0n; }
         return S.statPath(p, a[1], name === 'stat'); }
       // flags (a[3]) & AT_SYMLINK_NOFOLLOW (0x100) is lstat: musl's lstat() is fstatat(AT_FDCWD,
       // path, st, AT_SYMLINK_NOFOLLOW). This followed links regardless, so an rsync'd symlink
@@ -8848,7 +8856,7 @@ class Process {
         // and signal table; pending signals and their waiters stay the process's.
         const psig = S.sig;
         const csig = { handlers: new Map(psig.handlers), mask: psig.mask,
-                       get pending() { return psig.pending; }, get waiters() { return psig.waiters; }, set waiters(v) { psig.waiters = v; } };
+                       get pending() { return psig.pending; }, get intr() { return psig.intr; }, get waiters() { return psig.waiters; }, set waiters(v) { psig.waiters = v; } };
         S.childStack.push({ pid, fds: cfds, tid: S.curTid || 0, cwd: { p: S.cwd.p }, umask: S.umask, sig: csig, pgid: S.pgid, sid: S.sid });
         return BigInt(pid); }
       // execve is served by the worker loop (a new image on a fresh worker under the same
@@ -9147,14 +9155,16 @@ class Process {
                        nonblock: !!(fl & 0x800), cloexec: !!(fl & 0x80000) });
         return BigInt(g); }
       case 'timerfd_create': { const g = S.allocFd();
-        S.fds.set(g, { tfd: { count: 0, deadline: 0, intervalMs: 0, to: null, waiters: [] }, nonblock: !!(a[1] & 0x800) });
+        S.fds.set(g, { tfd: { count: 0, deadline: 0, intervalMs: 0, to: null, waiters: [], mono: a[0] === 1 || a[0] === 7 }, nonblock: !!(a[1] & 0x800), cloexec: !!(a[1] & 0x80000) });
         return BigInt(g); }
       case 'timerfd_settime': { const h = S.fds.get(a[0]); if (!h || !h.tfd) return err(E.BADF);
         S.refresh(); const t = h.tfd;
         if (a[3]) { S.wrTs(a[3], t.intervalMs); S.wrTs(a[3] + 16, t.deadline ? Math.max(0, t.deadline - Date.now()) : 0); }
         const ivMs = Number(S.r64(a[2])) * 1000 + S.tsNs(a[2]) / 1e6;
         let vMs = Number(S.r64(a[2] + 16)) * 1000 + S.tsNs(a[2] + 16) / 1e6;
-        if ((a[1] & 1) && vMs > 0) vMs -= Date.now();
+        // TFD_TIMER_ABSTIME: a time on the timer's own clock (a monotonic one was read as a date, so
+        // it fired at once). A time already past fires now; only 0 disarms.
+        if ((a[1] & 1) && vMs > 0) vMs = Math.max(1e-3, vMs - (t.mono ? performance.now() : nowEpoch()));
         if (t.to) { clearTimeout(t.to); t.to = null; }
         t.deadline = 0; t.intervalMs = ivMs; t.count = 0;
         if (vMs > 0) { t.deadline = Date.now() + vMs;
@@ -9256,8 +9266,12 @@ class Process {
           return 0n;
         } else if (name !== 'kill' && pid >= 2 && pid <= (S._nextTid || 1) && !procs.has(pid)) {
           // tkill/tgkill of one of this process's own threads (threadSpawn's tids 2..N): the
-          // signal goes to the process (no per-thread delivery here). It was ESRCH, and Blink,
-          // which interrupts its other threads with tkill at exit, aborted (minio: trap)
+          // signal goes to the process (its handler runs on the main thread). It was ESRCH, and Blink,
+          // which interrupts its other threads with tkill at exit, aborted (minio: trap).
+          // What that thread is blocked in ends with EINTR (onSigWakeAsync), unless the handler is
+          // SA_RESTART: a read() of a pipe went on waiting, and ECL never exited.
+          const h = S.sig.handlers.get(sig);
+          if (h && isSigHandler(h.ptr) && !(h.flags & 0x10000000)) S.sig.intr.add(pid);
           targets.push(S);
         } else {
           const T = procs.get(pid) || (isSelf(pid) ? S : null);
@@ -9481,10 +9495,11 @@ class Process {
           if (!ba.port) {                                          // listen() without bind(): Linux autobinds
             const ep = allocEphemeralPort(); if (!ep) return err(E.ADDRINUSE);
             ba.port = ep; h.sock.bindAddr = ba; }
-          const prev = localListeners.get(ba.port);
+          const v6 = h.sock.dom === 10 && !!h.sock.v6only, LM = v6 ? localListeners6 : localListeners;
+          const prev = LM.get(ba.port);
           if (prev && prev !== h.sock.local) return err(E.ADDRINUSE);   // a REAL collision, unlike before
-          const L = h.sock.local || { port: ba.port, backlog: [] };
-          localListeners.set(ba.port, L);
+          const L = h.sock.local || { port: ba.port, backlog: [], v6 };
+          LM.set(ba.port, L);
           h.sock.listener = true; h.sock.local = L; h.sock.boundPort = ba.port;
           return 0n; }
         const br = initWisp(); if (!br.OP.LISTEN) return err(E.NOSYS);
@@ -9529,7 +9544,7 @@ class Process {
         // connected socket (read/write/poll/close all go through the spair paths, which are
         // checked BEFORE h.sock everywhere).
         if (dst.ip && (dst.ip === '127.0.0.1' || dst.ip.startsWith('127.') || dst.ip === '::1')) {
-          const L = localListeners.get(dst.port);
+          const L = (dst.ip === '::1' && localListeners6.get(dst.port)) || localListeners.get(dst.port);
           if (!L) {
             if (autostartKick(autostartFor(dst.port))) { S.autoWait = true; return err(E.AGAIN); }   // its server is starting: sysAsync waits
             return err(E.CONNREFUSED); }          // nothing listening: the honest answer
@@ -9693,7 +9708,9 @@ class Process {
         const n = writeSockaddr(S, a[1], { ip: ba.ip === '::' ? '0.0.0.0' : ba.ip, port: (name === 'getsockname' && h.sock.boundPort) || ba.port });
         if (a[2]) S.i32(a[2], n); return 0n; }
       case 'setsockopt': { // private: level 0x5457 ('WT') marks this socket TLS -> WISP relay terminates (wisp.js conntype 3)
-        const h = S.fds.get(a[0]); if (h && h.sock && (a[1]|0) === 0x5457) h.sock.tls = true; return 0n; }
+        const h = S.fds.get(a[0]); if (h && h.sock && (a[1]|0) === 0x5457) h.sock.tls = true;
+        if (h && h.sock && (a[1]|0) === 41 && (a[2]|0) === 26 && a[3]) { S.refresh(); h.sock.v6only = S.r32(a[3]) !== 0; }   // IPV6_V6ONLY
+        return 0n; }
       // shutdown(2) on a local (socketpair) connection: SHUT_WR / SHUT_RDWR end this side's
       // writing, so the peer reads EOF -- what node's socket.end(), `nc -N` and every HTTP
       // client closing its request side rely on. It was a no-op, so a loopback server that
@@ -9769,8 +9786,7 @@ class Process {
         if (h && h.tfd && !h.nonblock) { while (!h.tfd.count) {
             const w = await S.sigRace(res => h.tfd.waiters.push(res));
             if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } }
-          S.refresh(); if (a[2] < 8) return err(E.INVAL);
-          S.i64(a[1], BigInt(h.tfd.sem ? 1 : h.tfd.count)); h.tfd.count = h.tfd.sem ? h.tfd.count - 1 : 0; return 8n; }
+          return (back(), S).sys(name, a); }   // (readv too: its a[2] counts buffers, not bytes)
         if (udpLocalOnly(h) && !h.nonblock && !h.sock.nonblock) { while (!h.sock.lq.pkts.length) { const w = await S.sigRace(res => h.sock.lq.readWaiters.push(() => res('ev')));
           if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } } return (back(), S).sys(name, a); }
         // Blocking socket read: poll the WISP bridge with a signal race instead of a
@@ -10629,6 +10645,8 @@ class Process {
       // work at all. The parent is parked unwound while we do it, so the snapshot is
       // consistent. Skip a trailing run of zero pages: the child's memory is already zero
       // there.
+      const pmaps = opts.forkFrom.smaps ? [...opts.forkFrom.smaps] : [];
+      for (const m of pmaps) if (m.w) smPull(m.f, m.off, m.len, m);   // so that a byte of the child's that differs from the file is the child's own store
       const src = new Uint8Array(opts.forkFrom.memory.buffer);
       const need = src.length - this.memory.buffer.byteLength;
       if (need > 0) {
@@ -10652,6 +10670,7 @@ class Process {
       const dst8 = new Uint8Array(this.memory.buffer);
       forkCopyPages(dst8, src, hw, deadBelow(this.modKey, opts.sp));
       }
+      for (const m of pmaps) smAdd(this, m.f, m.base, m.off, m.len, m.w);   // the child has its parent's shared file maps
       if (opts.onForkReady) opts.onForkReady();
       if (this._parked) { const th = opts.thread;
         parkGo(ctl, KPARK_REWIND, [opts.asyncifyBuf, opts.sp, opts.tls, th ? (th.entry === 'wasi_thread_start' ? 1 : 2) : 0, th ? th.tid : 0, th ? th.startArg : 0]); }
@@ -10846,6 +10865,7 @@ class Process {
         // cannot re-enter the guest, and with it disabled a SIGPIPE queued by write()
         // was simply never delivered -- `yes` kept writing to a pipe with no reader
         // forever, so the pipeline printed the right answer and then hung.
+        if (this.sig.intr.size) this.sig.intr.delete(tid);   // came while it was in no call: nothing to interrupt
         this.curTid = tid;      // before predeliver: a fatal signal parks the CHILD only if the window check sees the right thread
         if (isMain) {
           this.sigDelivered = false;
@@ -11677,7 +11697,7 @@ self.onmessage = async (ev) => {
     return; }
   // Which loopback ports have a guest server listening (the X display pane asks before it
   // hands over a port: an X server is 127.0.0.1:6000+N).
-  if (m.t === 'listening') { self.postMessage({ t: 'listening', id: m.id, ports: [...localListeners.keys()], auto: autostarts.filter(autostartReady).flatMap((A) => A.ports) }); return; }
+  if (m.t === 'listening') { self.postMessage({ t: 'listening', id: m.id, ports: [...new Set([...localListeners.keys(), ...localListeners6.keys()])], auto: autostarts.filter(autostartReady).flatMap((A) => A.ports) }); return; }
   // Servers started on their first client (see autostarts): [{ ports, paths, need, argv, env }].
   if (m.t === 'autostart') { autostartSet(m.list); return; }
   // A HOST-side client of a guest loopback server: m.mp is a MessagePort whose other end the

@@ -27,8 +27,13 @@ const NOSTART = /not found|No such file or directory|can't open|Can't locate|Mod
 
 function cmdOf(c) {
   if (c.kind === 'data') return c.probe.map((f) => `test -e ${q('/opt/x86_64/' + f)} || echo "MISSING /${f}"`).join('; ') + '; echo __checked';
-  const [p, ...a] = c.argv;
+  // X86_ARGV: {id: [another command line]}, for debugging one case
+  const [p, ...a] = JSON.parse(process.env.X86_ARGV || '{}')[c.t] || c.argv;
   // X86_BLINK: extra blink flags when debugging (e.g. -s for an strace), X86_TAIL: show the end of the output
+  // X86_REPEAT: run it that many more times and say how many failed (a failure that comes and goes)
+  const rep = Number(process.env.X86_REPEAT || 0);
+  const again = rep ? `n=0; i=0; while [ $i -lt ${rep} ]; do ${process.env.X86_TO ? 'timeout ' + process.env.X86_TO + ' ' : ''}blink -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/dev/null 2>/tmp/r </dev/null || { n=$((n+1)); head -c 90 /tmp/r | head -n 1; }; i=$((i+1)); done; echo "__failed $n of ${rep}"; ` : '';
+  if (c.kind === 'exact') return 'sh /opt/x86_64/.own.sh; ' + again + `${process.env.X86_TO ? 'timeout ' + process.env.X86_TO + ' ' : ''}blink ${process.env.X86_BLINK || ''} -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>/tmp/e </dev/null; echo "__rc=$?"; head -c 3000 /tmp/o; echo; echo __err; head -c 1500 /tmp/e; echo; echo ...; tail -c ${process.env.X86_TAIL || 1500} /tmp/e${process.env.X86_GREP ? `; echo; echo __grep; grep -E ${q(process.env.X86_GREP)} /tmp/l | cut -c1-240 | sort | uniq -c | sort -rn | head -60` : ''}`;
   const show = process.env.X86_TAIL ? `tail -c ${process.env.X86_TAIL} /tmp/o` : 'head -c 3000 /tmp/o';
   return `${process.env.X86_TO ? "timeout " + process.env.X86_TO + " " : ""}blink ${process.env.X86_BLINK || ''} -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>&1 </dev/null; echo "__rc=$?"; ${show}`;
 }
@@ -44,6 +49,11 @@ function judge(c, r) {
   // numbers out (times, pids, addresses, durations): the same binary prints the same version
   const nn = (x) => norm(x).replace(/0x[0-9a-f]+/gi, '0x#').replace(/\d+/g, '#');
   const same = () => nn(body).slice(0, 200) === nn(c.native.out).slice(0, 200);
+  // real/list.mjs: the very output of the native run
+  if (c.kind === 'exact') {
+    const [o, err = ''] = body.split(/^__err$/m);
+    return rc === 0 && norm(o) === norm(c.native.out) ? ['pass', ''] : ['fail', `rc=${rc} out: ${norm(o).slice(0, 200)} err: ${norm(err).slice(0, 1200)}  [native: ${norm(c.native.out).slice(0, 120)}]`];
+  }
   const tag = c.native && c.native.broken ? ' [native rc=' + c.native.rc + ' too: ' + norm(c.native.out).slice(0, 80) + ']' : '';
   // 'same': what the native run printed, a native run that did not work either (farm e2e
   // counts printing what the host printed as a pass; kept apart here)
@@ -78,7 +88,7 @@ const runMsg = (c) => ({
   t: 'run', wasm: '/rt/busybox.wasm',
   manifest: { busybox: '/rt/busybox.wasm', sh: '/rt/busybox.wasm', hush: '/rt/busybox.wasm', blink: '/rt/blink.wasm' },
   tars: [['/rt/rootfs.tar.gz', '/'], ['/x/' + c.t + '.tar.gz', '/opt/x86_64']],
-  env: ENV, cwd: '/', argv: ['busybox', 'hush', '-c', cmdOf(c)], appletLinks: LINKS, strace: !!process.env.X86_STRACE,
+  env: { ...ENV, ...c.env }, cwd: '/', argv: ['busybox', 'hush', '-c', cmdOf(c)], appletLinks: LINKS, strace: !!process.env.X86_STRACE,
 });
 
 const require = createRequire(import.meta.url);
@@ -102,7 +112,7 @@ for (const eng of ENGINES) {
     const row = results[c.t];
     if (c.fail) { row[eng] = ['fail', c.fail, 0]; continue; }
     if (c.kind === 'empty') { row[eng] = ['empty', "Alpine's package has no files: it installs, nothing to run", 0]; continue; }
-    if (used >= 10) await fresh();
+    if (used >= (process.env.X86_FRESH || 10)) await fresh();
     const t = Date.now();
     let r;
     try { r = await page.evaluate(([m, ms]) => window.walRun(m, ms), [runMsg(c), c.kind === 'lang' ? 420000 : Number(process.env.X86_MS || 300000)]); }

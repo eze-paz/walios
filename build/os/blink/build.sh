@@ -26,7 +26,7 @@ mkdir -p "$R" && cd "$R"
 # Our fork (github.com/eze-paz/blink, branch walios = upstream jart/blink + walios fixes).
 # BLINK_REF may be overridden with a branch name or commit to try unpinned work.
 BLINK_REPO=https://github.com/eze-paz/blink.git
-BLINK_REF=9f5666f76c50afd56f14da8d450f250b7a95bd07
+BLINK_REF=6a93c6d2e63129d64c015342110dea0bc8d2827e
 WALIOS_REF=main
 
 # ---- toolchain ----
@@ -39,6 +39,11 @@ if [ -z "${WALI_TC:-}" ]; then
   WALI_TC=$R/tc
 fi
 source "$WALI_TC/env.sh"
+
+# This sysroot's libc prints "== Detached Thread End: unmapself TBD" on stdout whenever a detached
+# thread ends (wali-musl pthread_create.c). Every guest thread is one, so the line landed in the
+# guest's own output (go build shows whatever its compiler prints). An empty string instead.
+perl -0777 -pi -e 's/== (Detached Thread End: unmapself TBD)/\0= $1/' "$WALI_SYSROOT/lib/libc.a"
 
 # ---- source ----
 if [ ! -d blink ]; then
@@ -66,7 +71,7 @@ case " ${BLINK_XCFLAGS:-} " in *BLINK_NOJIT*) ;; *) BLINK_SPEED="$BLINK_SPEED -D
 # perl and the shells (build/workarounds/asyncify-fork.txt). The libc default, a vfork-protocol macro,
 # cannot work here: Blink's Fork() returns into the emulator loop before the child execs.
 CC="$CC" AR="$AR" CFLAGS="-O2 -D__WALI_ASYNCIFY_FORK $BLINK_SPEED ${BLINK_XCFLAGS:-}" UOPFLAGS="-O2 -D__WALI_ASYNCIFY_FORK $BLINK_SPEED ${BLINK_XCFLAGS:-}" \
-  ./configure --disable-jit --disable-metal --disable-bmi2 \
+  ./configure --disable-jit --disable-metal \
   > ../configure.log 2>&1 || { tail -n 80 ../configure.log; cat config.log 2>/dev/null | tail -n 120; exit 1; }
 cp config.log ../blink-config.log 2>/dev/null || true
 # Probes that fail only because the build host (node host.js) lacks them, not walios:
@@ -84,7 +89,11 @@ make -j"$(nproc)" o//blink/blink > ../build.log 2>&1 || { tail -n 80 ../build.lo
 # main are added by propagation. Every other instruction handler stays uninstrumented.
 # -DBLINK_BLOCKCACHE dispatches through BlockDispatch (also an indirect caller of OpSyscall).
 ASYNC_EXTRA=; case " $BLINK_SPEED ${BLINK_XCFLAGS:-} " in *BLINK_BLOCKCACHE*) ASYNC_EXTRA=,BlockDispatch ;; esac
-for f in JitlessDispatch OpSyscall Fork ${ASYNC_EXTRA#,}; do
+# A guest thread may fork too (Go and Rust start every program from one): the unwind has to go
+# through musl's thread entry, which calls OnSpawn through a pointer. Uninstrumented, it went on
+# as if OnSpawn had returned: the thread ended and the program waited for it forever.
+ASYNC_EXTRA=$ASYNC_EXTRA,__wasm_thread_start_libc_C
+for f in JitlessDispatch OpSyscall Fork ${ASYNC_EXTRA//,/ }; do
   "$WALI_TC/binaryen/bin/wasm-opt" o//blink/blink --print 2>/dev/null | grep -q "^ *(func \$$f " || echo "warning: $f not found by name (inlined?)" >&2
 done
 ASYNC=(--asyncify --pass-arg=asyncify-imports@wali.SYS_fork

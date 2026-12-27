@@ -229,7 +229,7 @@ for (const line of plan) {
     // absolute symlinks -> relative: Blink's overlay hands /opt/x86_64/<path> to the kernel, which
     // follows an absolute target ("/bin/sh -> /bin/busybox") into walios's own / -- a walios applet
     // marker Blink cannot run ("unsupported executable"); a relative one stays in the x86 root
-    sh(`sudo sh -c 'cd ${R} && find . -type l -lname "/*" | while IFS= read -r l; do t=$(readlink "$l"); ln -sfn "$(realpath -m --relative-to="$(dirname "$l")" ".$t")" "$l"; done'`);
+    sh(`sudo sh -c 'cd ${R} && find . -type l -lname "/*" | while IFS= read -r l; do t=$(readlink "$l"); ln -sfn "$(realpath -ms --relative-to="$(dirname "$l")" ".$t")" "$l"; done'`);
     // a /proc/mounts that lists sysfs (dmraid looks for its mount point) and an empty /sys
     fs.writeFileSync(`${OUT}/mounts`, '/dev/root / ext4 rw 0 0\nproc /proc proc rw 0 0\nsysfs /sys sysfs rw 0 0\ndevtmpfs /dev devtmpfs rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n');
     sh(`sudo mkdir -p ${R}/proc ${R}/sys/block ${R}/sys/class ${R}/sys/devices && sudo cp ${OUT}/mounts ${R}/proc/mounts`);

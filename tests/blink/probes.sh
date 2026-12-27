@@ -13,6 +13,34 @@ timeout -k 5 900 node "$H" "$B" ./sse > sse.wasm 2>&1; echo "== sse: blink.wasm 
 echo "   differing ops (blink.wasm):"; diff sse.native sse.wasm | grep '^<' | awk '{print $2}' | sort | uniq -c | sort -rn | head -40 | sed 's/^/   /'
 diff sse.native sse.wasm | grep '^[<>]' | head -n 40 | sed 's/^/   | /'
 
+echo "== cpu: $(grep -m1 "model name" /proc/cpuinfo | cut -d: -f2)"
+g++ -std=c++20 -O1 -msse4.2 -mno-red-zone -o sse4 "$HERE/sse4.cc"
+./sse4 > sse4.native
+"$J" ./sse4 > sse4.jit 2>&1; echo "== sse4: native lines=$(wc -l < sse4.native) blink-jit differing=$(diff sse4.native sse4.jit | grep -c '^[<>]')"
+timeout -k 5 900 node "$H" "$B" ./sse4 > sse4.wasm 2>&1; echo "== sse4: blink.wasm differing=$(diff sse4.native sse4.wasm | grep -c '^[<>]')"
+echo "   differing (blink.wasm):"; diff sse4.native sse4.wasm | grep '^[<>]' | awk '{print $1, $2}' | sort | uniq -c | sort -rn | head -40 | sed 's/^/   /'
+diff sse4.native sse4.wasm | grep '^[<>]' | head -n 30 | sed 's/^/   | /'
+g++ -std=c++20 -O1 -march=haswell -mno-red-zone -o avx "$HERE/avx.cc" 2> avx.err || { echo "== avx: doesn't compile"; head -40 avx.err; }
+./avx > avx.native; echo "== avx: native rc=$? lines=$(wc -l < avx.native)"
+timeout 900 "$J" ./avx > avx.jit 2>&1; echo "== avx: blink-jit rc=$? differing=$(diff avx.native avx.jit | grep -c '^>')"
+timeout -k 5 1500 node "$H" "$B" ./avx > avx.wasm 2>&1; echo "== avx: blink.wasm rc=$? differing=$(diff avx.native avx.wasm | grep -c '^>')"
+# (the translator waits for 2000 runs of a block, more than most loops of these have: once more translating at once)
+for p in sse sse4 avx; do
+  WALIENV_BLINK_WASMJIT_HOT=1 WALI_JIT_STATS=1 timeout -k 5 900 node "$H" "$B" ./$p > $p.hot 2> $p.err; echo "== $p: blink.wasm, translated, rc=$? differing=$(diff $p.native $p.hot | grep -c '^>') $(grep -h -o '[0-9]* blocks in.*' $p.err | tail -n 1 | cut -c1-160)"
+done
+diff avx.native avx.hot | grep '^[<>]' | head -n 12
+for x in jit wasm hot; do echo "== mavx $x"; diff avx.native avx.$x | grep '^>' | awk '{print $2, $3}' | sort | uniq -c | sort -rn | head -60 | awk '{printf "%s  ", $0}'; echo; done; tail -n 2 avx.wasm | cut -c1-300
+gcc -O1 -static -mno-red-zone -o flagcall "$HERE/flagcall.c"
+echo "== flags across a call: native: $(./flagcall)"; echo "== flags across a call: blink.wasm: $(timeout -k 5 300 node "$H" "$B" ./flagcall 2>&1 | tail -n 1)"
+gcc -O1 -static -o sigfd "$HERE/sigfd.c"
+echo "== signalfd: native: $(timeout 20 ./sigfd)"   # (blink.wasm: tests/x86/real, "sigfd"; the node harness has no eventfd; the native build is without epoll and so without signalfd)
+gcc -O1 -static -o splice "$HERE/splice.c"; ./splice > spl.n; timeout 60 "$J" ./splice > spl.j 2>&1; echo "== splice: blink-jit differing=$(diff spl.n spl.j | grep -c "^[<>]")"; diff spl.n spl.j | head -20
+gcc -O1 -static -pthread -o mremap "$HERE/mremap.c"; ./mremap > mr.n; timeout 60 "$J" -m ./mremap > mr.j 2>&1; echo "== mremap: blink-jit differing=$(diff mr.n mr.j | grep -c "^[<>]")"; diff mr.n mr.j | head -20
+timeout 60 node "$H" "$B" ./mremap > mr.w 2>&1; echo "== mremap: blink.wasm differing=$(diff mr.n mr.w | grep -c "^[<>]")"; diff mr.n mr.w | head -20
+gcc -O1 -static -o sysvshm "$HERE/sysvshm.c"
+echo "== sysv shm: native: $(timeout 20 ./sysvshm)"; echo "== sysv shm: blink-jit: $(timeout 60 "$J" -m ./sysvshm 2>&1 | head -c 1500; echo " rc=${PIPESTATUS[0]}")"; echo "== sysv shm: blink-jit, linear: $(timeout 60 "$J" -e ./sysvshm 2>&1 | head -c 2500; echo " rc=${PIPESTATUS[0]}")"
+[ -z "${PROBES_QUICK:-}" ] || exit 0
+
 gcc -O1 -static -pthread -o smc "$HERE/smc.c"
 echo "== self-modifying code: native: $(./smc 2>&1 | tr '\n' ' ')"; echo "== self-modifying code: blink.wasm: $(timeout -k 5 300 node "$H" "$B" ./smc nothreads 2>&1 | tail -n 12 | tr '\n' ' ')"
 
