@@ -26,7 +26,7 @@ timeout 900 "$J" ./avx > avx.jit 2>&1; echo "== avx: blink-jit rc=$? differing=$
 timeout -k 5 1500 node "$H" "$B" ./avx > avx.wasm 2>&1; echo "== avx: blink.wasm rc=$? differing=$(diff avx.native avx.wasm | grep -c '^>')"
 # (the translator waits for 2000 runs of a block, more than most loops of these have: once more translating at once)
 for p in sse sse4 avx; do
-  BLINK_WASMJIT_HOT=1 WALI_JIT_STATS=1 timeout -k 5 900 node "$H" "$B" ./$p > $p.hot 2> $p.err; echo "== $p: blink.wasm, translated, rc=$? differing=$(diff $p.native $p.hot | grep -c '^>') $(grep -h -o '[0-9]* blocks in.*' $p.err | tail -n 1 | cut -c1-160)"
+  WALIENV_BLINK_WASMJIT_HOT=1 WALI_JIT_STATS=1 timeout -k 5 900 node "$H" "$B" ./$p > $p.hot 2> $p.err; echo "== $p: blink.wasm, translated, rc=$? differing=$(diff $p.native $p.hot | grep -c '^>') $(grep -h -o '[0-9]* blocks in.*' $p.err | tail -n 1 | cut -c1-160)"
 done
 diff avx.native avx.hot | grep '^[<>]' | head -n 12
 for x in jit wasm hot; do echo "== mavx $x"; diff avx.native avx.$x | grep '^>' | awk '{print $2, $3}' | sort | uniq -c | sort -rn | head -60 | awk '{printf "%s  ", $0}'; echo; done; tail -n 2 avx.wasm | cut -c1-300
