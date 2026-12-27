@@ -71,7 +71,7 @@ case " ${BLINK_XCFLAGS:-} " in *BLINK_NOJIT*) ;; *) BLINK_SPEED="$BLINK_SPEED -D
 # perl and the shells (build/workarounds/asyncify-fork.txt). The libc default, a vfork-protocol macro,
 # cannot work here: Blink's Fork() returns into the emulator loop before the child execs.
 CC="$CC" AR="$AR" CFLAGS="-O2 -D__WALI_ASYNCIFY_FORK $BLINK_SPEED ${BLINK_XCFLAGS:-}" UOPFLAGS="-O2 -D__WALI_ASYNCIFY_FORK $BLINK_SPEED ${BLINK_XCFLAGS:-}" \
-  ./configure --disable-jit --disable-metal --disable-bmi2 \
+  ./configure --disable-jit --disable-metal \
   > ../configure.log 2>&1 || { tail -n 80 ../configure.log; cat config.log 2>/dev/null | tail -n 120; exit 1; }
 cp config.log ../blink-config.log 2>/dev/null || true
 # Probes that fail only because the build host (node host.js) lacks them, not walios:

@@ -218,6 +218,10 @@ static void ints() {
   Hash h;
   for (int i = 0; i < N; i++) {
     uint64_t a = rnd(), r = ~0ull, m = 0;
+    uint64_t hi = 0, lo = 0, b = rnd(), f; uint32_t hl = 0, ll = 0;
+    asm("mulxq %3,%1,%0" : "=r"(hi), "=r"(lo) : "d"(a), "r"(b)); h.u(hi); h.u(lo); asm("mulxl %3,%1,%0" : "=r"(hl), "=r"(ll) : "d"((uint32_t)a), "m"(b)); h.u(hl); h.u(ll);
+    asm("rorxq $13,%1,%0" : "=r"(r) : "r"(a)); h.u(r); asm("rorxl $7,%1,%k0" : "=r"(r) : "m"(a)); h.u(r);
+    r = a; asm("addq %2,%0; adcxq %3,%0; adoxq %2,%0; adcxl %k3,%k0; adoxl %k2,%k0; pushfq; popq %1" : "+r"(r), "=r"(f) : "r"(b), "r"(a) : "cc"); h.u(r); h.u(f & 0x801); r = ~0ull;
     asm("movbew %1,%w0" : "+r"(r) : "m"(*(uint16_t *)&a)); h.u(r); asm("movbel %1,%k0" : "+r"(r) : "m"(*(uint32_t *)&a)); h.u(r);
     asm("movbeq %1,%0" : "+r"(r) : "m"(a)); h.u(r); asm("movbew %w1,%0" : "+m"(*(uint16_t *)&m) : "r"(a)); h.u(m);
     asm("movbel %k1,%0" : "+m"(*(uint32_t *)&m) : "r"(a)); h.u(m); asm("movbeq %1,%0" : "+m"(m) : "r"(a)); h.u(m);
