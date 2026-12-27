@@ -1,1 +1,1 @@
-{"blink":["blink-wali-100","blink-wali-108","blink-wali-100","blink-wali-108"],"only":"go-build,py-pillow,hugo,node-better-sqlite3,py-pydantic,postgres,py-sklearn,py-onnxruntime,py-plain,ffmpeg,ruby,py-numpy"}
+{"blink":["blink-wali-108"],"only":""}
