@@ -24,7 +24,12 @@ g++ -std=c++20 -O1 -march=haswell -mno-red-zone -o avx "$HERE/avx.cc" 2> avx.err
 ./avx > avx.native; echo "== avx: native rc=$? lines=$(wc -l < avx.native)"
 timeout 900 "$J" ./avx > avx.jit 2>&1; echo "== avx: blink-jit rc=$? differing=$(diff avx.native avx.jit | grep -c '^>')"
 timeout -k 5 1500 node "$H" "$B" ./avx > avx.wasm 2>&1; echo "== avx: blink.wasm rc=$? differing=$(diff avx.native avx.wasm | grep -c '^>')"
-for x in jit wasm; do echo "== mavx $x"; diff avx.native avx.$x | grep '^>' | awk '{print $2, $3}' | sort | uniq -c | sort -rn | head -60 | awk '{printf "%s  ", $0}'; echo; done; tail -n 2 avx.wasm | cut -c1-300
+# (the translator waits for 2000 runs of a block, more than most loops of these have: once more translating at once)
+for p in sse sse4 avx; do
+  BLINK_WASMJIT_HOT=1 WALI_JIT_STATS=1 timeout -k 5 900 node "$H" "$B" ./$p > $p.hot 2> $p.err; echo "== $p: blink.wasm, translated, rc=$? differing=$(diff $p.native $p.hot | grep -c '^>') $(grep -h -o '[0-9]* blocks in.*' $p.err | tail -n 1 | cut -c1-160)"
+done
+diff avx.native avx.hot | grep '^[<>]' | head -n 12
+for x in jit wasm hot; do echo "== mavx $x"; diff avx.native avx.$x | grep '^>' | awk '{print $2, $3}' | sort | uniq -c | sort -rn | head -60 | awk '{printf "%s  ", $0}'; echo; done; tail -n 2 avx.wasm | cut -c1-300
 gcc -O1 -static -mno-red-zone -o flagcall "$HERE/flagcall.c"
 echo "== flags across a call: native: $(./flagcall)"; echo "== flags across a call: blink.wasm: $(timeout -k 5 300 node "$H" "$B" ./flagcall 2>&1 | tail -n 1)"
 gcc -O1 -static -o sigfd "$HERE/sigfd.c"
