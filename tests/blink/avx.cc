@@ -270,7 +270,7 @@ static void onsig(int, siginfo_t *, void *u) {
 static void state() {
   Hash h; struct sigaction s = {}; s.sa_sigaction = onsig; s.sa_flags = SA_SIGINFO; sigaction(SIGILL, &s, 0); 
   struct sigaction t = s; sigaction(SIGUSR1, &t, 0);
-  V a, b; int pid = __builtin_ia32_rdtscp ? 0 : 0; (void)pid;
+  V a, b;
   long me; asm volatile("syscall" : "=a"(me) : "a"(39) : "rcx", "r11", "memory");
   asm volatile("vmovdqa %2,%%ymm7; vmovdqa %3,%%ymm6; movl $62,%%eax; syscall; vmovdqa %%ymm7,%0; vmovdqa %%ymm6,%1"
                : "=m"(a), "=m"(b) : "m"(A[3]), "m"(A[4]), "D"(me), "S"((long)SIGUSR1) : "rax", "rcx", "r11", "xmm6", "xmm7", "memory");
