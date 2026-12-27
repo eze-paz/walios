@@ -4177,6 +4177,21 @@ function waitForMemRoom(ms) {             // resolve early when a process exits,
   });
 }
 
+// A TAB FULL OF THE PAGE BEFORE IT (2026-12-27). After a reload the old page's programs still hold their memories: the
+// browser gives their workers 2 s to stop, and then the memories stay until the page's own thread collects its garbage,
+// which nothing makes it do. A desktop with Chromium holds about 60 of the 125 a Chrome tab has room for, so after two quick
+// reloads the next desktop could not start (black screen), and the ceiling learned from that (one program) refused every
+// fork for a minute. So a start that finds no memory first asks the page to collect ({t:'gc'}, hostChannel) and tries again
+// for a while. Only when that brings nothing is it this tab's real limit (noteMemCeil); from then on starts fail at once.
+const MEM_WAIT_MS = 6000;
+async function memWait(since) {   // true: try again
+  if ((memCeil && Date.now() - memCeilAt <= MEM_CEIL_MS) || Date.now() - since > MEM_WAIT_MS) return false;
+  try { self.postMessage({ t: 'gc' }); } catch (_) {}
+  gcNudge();
+  await new Promise((r) => setTimeout(r, 400));
+  return true;
+}
+
 const modSharedMem = new Map(); // key -> {initial, maximum} for a shared env.memory import (wasi-threads)
 // walios-node: a process whose USERSPACE is JavaScript on the page's own V8 rather
 // than a wasm guest. Everything else is identical -- same control block, same
@@ -10560,9 +10575,10 @@ class Process {
       // fatal unhandled rejection that killed the WHOLE session (exit 127, 2026-11-29 OOM-repro
       // validation). Treat it like the worker-side OOM: free one pinned spare, wait for a live
       // process to exit, retry; then fail THIS process with 137, naming the real cause.
-      const s = String((e && e.message) || e);
-      if (OOM_RE.test(s)) noteMemCeil();
-      if (OOM_RE.test(s) && !(opts && opts.forkFrom)) {   // a fork child fails fast: fork gets EAGAIN
+      const s = String((e && e.message) || e), t0 = Date.now();
+      while (!plan && OOM_RE.test(s) && await memWait(t0)) try { plan = this._workerPlan(mod); } catch (_) {}
+      if (!plan && OOM_RE.test(s)) noteMemCeil();
+      if (!plan && OOM_RE.test(s) && !(opts && opts.forkFrom)) {   // a fork child fails fast: fork gets EAGAIN
         wasmMemPressure = true;
         for (let attempt = 1; attempt <= 3 && !plan; attempt++) {
           dropSpareAny();
@@ -10593,6 +10609,11 @@ class Process {
     // [oom-lab] An instantiate OOM is TRANSIENT: the tab's wasm budget is exhausted
     // right now, not this binary broken. Free one pinned spare memory, wait for a
     // live process to exit, and retry on a fresh cold worker (bounded retries).
+    for (const t0 = Date.now(); !r.ok && OOM_RE.test(r.error || '') && await memWait(t0);) {
+      try { w.terminate(); } catch (_) {}
+      const b = await this._bootProcWorker(mod, plan, bulk, null, st, null);
+      w = b.w; r = b.r; ctl = b.ctl;
+    }
     if (!r.ok && OOM_RE.test(r.error || '')) noteMemCeil();
     if (!r.ok && OOM_RE.test(r.error || '') && !(opts && opts.forkFrom)) {   // a fork child fails fast: fork gets EAGAIN
       wasmMemPressure = true;

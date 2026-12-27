@@ -44,6 +44,7 @@ const walRun1 = (msg, ms) => new Promise((resolve) => {
   w.onmessage = (ev) => {
     const m = ev.data;
     if (m.t === 'stats') stats = m;
+    else if (m.t === 'gc') { try { for (let i = 0; i < 8; i++) new ArrayBuffer(32 << 20); } catch (_) {} }   // as hostChannel does: the kernels before this one held the tab's memory
     else if (m.t === 'out') { out += m.s; window.walOutText += m.s; }
     else if (m.t === 'exit') { clearTimeout(timer); w.terminate(); resolve({ out, code: m.code }); }
   };
