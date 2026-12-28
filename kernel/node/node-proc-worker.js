@@ -21,6 +21,16 @@ const require = self.__pocRequire;
 // ---- control block, mirrored from wali-proc-worker.js -----------------------
 const ARGS = 64, RET = 192, MAXARGS = 16;
 const ST_IDLE = 0, ST_REQ = 1, ST_REPLY = 2, ST_DONE = 3, ST_DIE = 4;
+// Atomics.wait in slices in WebKit: see wali-proc-worker.js
+const SLICED = /AppleWebKit\//.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent);
+function park(v, i, val, ms = Infinity) {   // Atomics.wait
+  if (!SLICED) return Atomics.wait(v, i, val, ms);
+  for (let t0 = performance.now(), slice = 4; ; slice = Math.min(slice * 2, 500)) {
+    const left = ms - (performance.now() - t0), r = Atomics.wait(v, i, val, Math.min(left, slice));
+    if (r !== 'timed-out' || left <= slice) return r;
+    new ArrayBuffer(8);
+  }
+}
 const SPIN_MS = 0.05;   // hostCall: poll this long for the reply before Atomics.wait
 
 let ctl = null, i32 = null, i64 = null, names = null, sigv = null, memory = null;
@@ -86,7 +96,7 @@ function hostCall(idx, args) {
       Atomics.notify(i32, 0);
       continue;
     }
-    Atomics.wait(i32, 0, st);
+    park(i32, 0, st);
   }
   const ret = i64[RET >> 3];
   Atomics.store(i32, 0, ST_IDLE);

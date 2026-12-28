@@ -3622,7 +3622,7 @@ function prepareSpare(modKey, plan) {
       let bulk;
       bulk = newBulk();
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw14');
+      const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw15');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
@@ -3918,7 +3918,7 @@ function preReincarnate(modKey, e) {
   // the previous life's dlopen staging buffer: only a carrier, its contents never matter (a new
   // growable 1 MB SAB per process was the second biggest item of the kernel profile)
   let bulk = e.bulk0; e.bulk0 = null;
-  if (!bulk) { bulk = newBulk(); }
+  if (!bulk) try { bulk = newBulk(); } catch (_) { return; }   // no room now: it starts cold
   const ctl = new SharedArrayBuffer(KCTL.BYTES), L = layoutOf(modKey);
   let settle; const ready = new Promise((res) => { settle = res; });
   Object.assign(e, { ctl, bulk, ready, settle: (m) => settle(m), names: PM.names });
@@ -4192,6 +4192,21 @@ function waitForMemRoom(ms) {             // resolve early when a process exits,
 // fork for a minute. So a start that finds no memory first asks the page to collect ({t:'gc'}, hostChannel) and tries again
 // for a while. Only when that brings nothing is it this tab's real limit (noteMemCeil); from then on starts fail at once.
 const MEM_WAIT_MS = 6000;
+// Safari: a memory smaller than its share is made only after a wait for room brought nothing (poolGave). Taking it at once left
+// the next desktop with 31 MB programs and then without a transfer buffer, while the page before still held the pool.
+let poolGave = -1e15;
+const poolWaits = () => RESERVE_POOL > 0 && Date.now() - poolGave > MEM_CEIL_MS;
+async function waitRoom(make) {   // make() once there is room; its error when there is none to be had
+  for (const t0 = Date.now(); ;) {
+    try { return make(); }
+    catch (e) {
+      if (!OOM_RE.test(String((e && e.message) || e))) throw e;
+      if (await memWait(t0)) continue;
+      if (!poolWaits()) throw e;
+      poolGave = Date.now();
+    }
+  }
+}
 async function memWait(since) {   // true: try again
   if ((memCeil && Date.now() - memCeilAt <= MEM_CEIL_MS) || Date.now() - since > MEM_WAIT_MS) return false;
   try { self.postMessage({ t: 'gc' }); } catch (_) {}
@@ -4208,7 +4223,7 @@ const modSharedMem = new Map(); // key -> {initial, maximum} for a shared env.me
 // env.memory, purely so _workerPlan() can derive names/sigs/memory the way it does
 // for any guest; the node worker never instantiates it. See node/.
 const NODE_STUB_RE = /node-stub\.wasm/;
-const NODE_WORKER_URL = new URL('node/node-proc-worker.js?v=nl3', self.location.href).href;
+const NODE_WORKER_URL = new URL('node/node-proc-worker.js?v=nl4', self.location.href).href;
 // node's lib/ (4.3 MB of sources): the first node worker fetches, inflates and parses
 // node-lib.json.gz and hands it back as one SharedArrayBuffer of UTF-8 sources + an index
 // ({t:'node-lib'}); every later node worker gets that in 'init' and decodes only the modules it
@@ -4739,12 +4754,12 @@ function newProcMemory(lim, need) {   // need: pages it must be able to hold (a 
   if (reserved + max * PAGE > RESERVE_POOL) { gcNudge(); throw new RangeError('Out of memory'); }
   for (;;) {
     try { const m = new WebAssembly.Memory({ initial: lim.initial, maximum: max, shared: true }); memMax.set(m, max); reserve(m, max * PAGE); return m; }
-    catch (e) { if (max <= least) throw e; max = Math.max(least, max >> 1); }
+    catch (e) { if (max <= least) throw e; if (poolWaits()) throw e; max = Math.max(least, max >> 1); }
   }
 }
 function newBulk() {
   try { const b = new SharedArrayBuffer(1 << 20, { maxByteLength: 64 << 20 }); reserve(b, 64 << 20); return b; }
-  catch (_) { return new SharedArrayBuffer(32 << 20); }
+  catch (_) { if (poolWaits() && OOM_RE.test(String(_))) throw _; return new SharedArrayBuffer(32 << 20); }
 }
 const planMeta = new WeakMap();   // WebAssembly.Module -> { sigs, names, sigv, parms, table, split } (_workerPlan)
 // Yield to the event loop without the setTimeout(0) timer floor: the serve loops hit a
@@ -7066,7 +7081,7 @@ function initWisp() {
     ctl[2] = op; ctl[3] = a0 | 0; ctl[4] = a1 | 0; ctl[5] = a2 | 0;
     const prev = Atomics.load(ctl, 1), t0 = performance.now();
     Atomics.add(ctl, 0, 1); Atomics.notify(ctl, 0);
-    while (Atomics.load(ctl, 1) === prev) Atomics.wait(ctl, 1, prev);
+    while (Atomics.load(ctl, 1) === prev) Atomics.wait(ctl, 1, prev, 500);   // (not endless: see park in wali-proc-worker.js)
     wispStatAdd(op, performance.now() - t0);
     return { res: ctl[6], aux: ctl[7], data: wdata };
   };
@@ -10515,7 +10530,7 @@ class Process {
     this._bulk = bulk;
     const pre = !!(recw && recw.ctl && recw.names === plan.names);   // reset ahead by preReincarnate
     const ctl = spare ? spare.ctl : pre ? recw.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw14');
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw15');
     this.procWorker = w;
     // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
     // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
@@ -10570,7 +10585,7 @@ class Process {
     const cheapRecycled = !!(rq && rq.length && rq[0].memBytes <= snapLen + RECYCLE_CHEAP_BYTES);
     if (RESERVE_POOL && opts && opts.forkFrom && !this.sharedMem) {   // a child of a program that grew: a memory that can hold it
       const lim = modSharedMem.get(this.modKey), n = opts.forkFrom.memory.buffer.byteLength / PAGE;
-      if (lim && n > lim.initial + 256) try { this.sharedMem = newProcMemory(lim, n); } catch (_) {}
+      if (lim && n > lim.initial + 256) try { this.sharedMem = newProcMemory(lim, n); } catch (_) { try { this.sharedMem = await waitRoom(() => newProcMemory(lim, n)); } catch (_) {} }
     }
     const readySpare = (this.sharedMem || cheapRecycled) ? null : takeSpare(this.modKey, true);
     const recw = (readySpare || this.sharedMem) ? null : takeRecycled(this.modKey);
@@ -10586,8 +10601,8 @@ class Process {
       // fatal unhandled rejection that killed the WHOLE session (exit 127, 2026-11-29 OOM-repro
       // validation). Treat it like the worker-side OOM: free one pinned spare, wait for a live
       // process to exit, retry; then fail THIS process with 137, naming the real cause.
-      const s = String((e && e.message) || e), t0 = Date.now();
-      while (!plan && OOM_RE.test(s) && await memWait(t0)) try { plan = this._workerPlan(mod); } catch (_) {}
+      const s = String((e && e.message) || e);
+      if (OOM_RE.test(s)) try { plan = await waitRoom(() => this._workerPlan(mod)); } catch (_) {}
       if (!plan && OOM_RE.test(s)) noteMemCeil();
       if (!plan && OOM_RE.test(s) && !(opts && opts.forkFrom)) {   // a fork child fails fast: fork gets EAGAIN
         wasmMemPressure = true;
@@ -10611,7 +10626,11 @@ class Process {
     if (spare) { bulk = spare.bulk; }
     else if (recw && recw.ctl && recw.bulk && recw.names === plan.names) { bulk = recw.bulk; }
     else {
-      bulk = newBulk();
+      try { bulk = newBulk(); }
+      catch (e) {   // unhandled, the program neither ran nor ended
+        try { bulk = await waitRoom(newBulk); } catch (_) {}
+        if (!bulk) { noteMemCeil(); this._startFailed = true; if (recw) try { recw.w.terminate(); } catch (_) {} if (!(opts && opts.forkFrom)) post(`[host] pid ${this.pid} failed to start: ${e.message}${oomNote(String(e.message))}\n`, 2); this.retire(); return 137; }
+      }
     }
     this._bulk = bulk;
     const st = { exit: null };
@@ -10751,7 +10770,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw14');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw15');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);

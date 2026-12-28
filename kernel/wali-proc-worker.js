@@ -289,6 +289,20 @@ class ProcExit { constructor(code) { this.code = code; } }
 
 // A host call. The kernel is on another thread with its own event loop, so it can serve
 // this while other processes run; we just block until the reply lands.
+// PARKING IN WEBKIT (2026-12-28). A thread in Atomics.wait never gets to a point where its garbage collector can go on, and
+// cannot be ended. So one that paused in the middle of a collection held the collector threads the whole page shares (the
+// kernel's next `new WebAssembly.Memory` waited for them for good: the desktop froze), and one ended while it waited (a
+// reload, a kill) was never freed, nor its memory. There the wait is cut in slices, short ones first; the ArrayBuffer
+// between two of them is a point where the collection goes on.
+const SLICED = /AppleWebKit\//.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent);
+function park(v, i, val, ms = Infinity, kick = 0) {   // Atomics.wait; kick: a word of i32 that ends it too (a signal between two slices)
+  if (!SLICED) return Atomics.wait(v, i, val, ms);
+  for (let t0 = performance.now(), slice = 4; ; slice = Math.min(slice * 2, 500)) {
+    const left = ms - (performance.now() - t0), r = Atomics.wait(v, i, val, Math.min(left, slice));
+    if (r !== 'timed-out' || left <= slice || (kick && Atomics.load(i32, kick))) return r;
+    new ArrayBuffer(8);
+  }
+}
 const SPIN_MS = 0.05;   // hostCall: poll this long for the reply before Atomics.wait (see below)
 // Anonymous mappings, reused here. git's index-pack maps and unmaps a buffer per object (about
 // 25,000 mmap+munmap pairs for a large repo's pack): each was two round trips to the kernel thread,
@@ -400,7 +414,7 @@ function futexCall(idx, a) {
     if (Atomics.load(v, addr >> 2) !== val) { Atomics.store(i32, FX_ADDR, 0); return 0n; } }
   if (!Atomics.load(i32, FX_KICK)) {
     if (f64) { const s0 = f64[CPU_SINCE]; if (s0 > 0) { f64[CPU_ACC] += nowE() - s0; f64[CPU_SINCE] = 0; } }   // cpuPark
-    r = Atomics.wait(v, addr >> 2, val, ms);
+    r = park(v, addr >> 2, val, ms, FX_KICK);
     if (f64) f64[CPU_SINCE] = nowE();   // cpuGo
     if (Atomics.load(i32, FX_KICK)) r = 'kick';
   }
@@ -498,7 +512,7 @@ function hostCallRaw(idx, args) {
       }
       continue;
     }
-    Atomics.wait(i32, 0, st);
+    park(i32, 0, st);
   }
   const ret = i64[RET >> 3];
   Atomics.store(i32, 0, ST_IDLE);
@@ -981,7 +995,7 @@ function parkForGo() {
       Atomics.store(i32, 0, ST_IDLE); self.onmessage({ data: m }); return;
     }
     if (st === ST_PARK_BYE) { Atomics.store(i32, 0, ST_IDLE); return; }
-    Atomics.wait(i32, 0, st);
+    park(i32, 0, st);
   }
 }
 
@@ -1032,7 +1046,7 @@ function drive(thread) {
       for (;;) { const st = Atomics.load(i32, 0);
         if (st === ST_REPLY) break;
         if (st === ST_DIE) { code = Atomics.load(i32, 3) & 0xff; Atomics.store(i32, 0, ST_IDLE); return finish(code); }
-        Atomics.wait(i32, 0, st); }
+        park(i32, 0, st); }
       forkRet = i64[RET >> 3];
       Atomics.store(i32, 0, ST_IDLE);
       cpuGo();
