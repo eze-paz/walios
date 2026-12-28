@@ -11144,7 +11144,7 @@ class Process {
         try { childFds = spawnFdTable(this.fds, spec); }
         catch (e) { reply(BigInt(-(e && e.badf ? E.BADF : E.INVAL))); continue; }
         if (killedGen(this) || !forkRoom(0, this)) { releaseFds(childFds); reply(BigInt(-E.AGAIN)); continue; }   // being killed, or near the learned memory ceiling
-        const proc = new Process(target.key, target.argv, ev || this.env, childFds, this.cwd.p);
+        const proc = new Process(target.key, target.argv, target.x86 ? x86Env(ev || this.env) : ev || this.env, childFds, this.cwd.p);
         if (this.cred) proc.cred = { ...this.cred };
         proc.umask = this.umask;   // POSIX: inherited (every child started with 022: git's shared-repo dirs came out 755 under umask 002)
         proc.ppid = this.pid; proc.pgid = this.pgid; proc.sid = this.sid; proc.gen = this.gen; proc.runId = this.runId;
