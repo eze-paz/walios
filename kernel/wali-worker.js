@@ -3281,6 +3281,7 @@ function pagesOut(m) { while (m.ram.length) { if (!pageOut(m, m.ram[0])) return 
 const NO_PAGE = new Uint8Array(PAGE_SZ);
 function pageNew(m, i) {   // a page of zeros at i -> false: no room anywhere
   let pg = null;
+  if (m.cold && swap) { m.set(i, NO_PAGE); if (pageOut(m, i)) return true; m.delete(i); return false; }
   if (FOOTPRINT_BUDGET && swap && m.ram.length * PAGE_SZ >= DSK_RES_MAX) { pg = pageOut(m, m.ram[0]); if (pg) { m.ram.shift(); pg.fill(0); } }
   if (!pg) {
     if (fileRoom(PAGE_SZ)) pg = new Uint8Array(PAGE_SZ);
@@ -3302,6 +3303,13 @@ function fileOut(f) {   // a file's bytes from RAM to the disk, if it is one of 
   if (f.br !== undefined || f.dsk || f.pkg || f.bz || f.cz || f.lzOut || f.sym !== undefined || !(f.size >= SWAP_MIN)) return;
   const d = czPlain(f); if (!d || d.byteLength !== d.buffer.byteLength) return;   // (a view: its buffer would stay)
   sparseOn(f); pagesOut(f.pages);
+}
+// posix_fadvise(DONTNEED) on a whole scratch file: its bytes, and those written to it from here on, are
+// for the disk, budget or not (Blink's swap file: an x86-64 program's memory past what wasm32 can hold)
+let swapReady = null;
+function fileCold(f) {
+  if (!swapReady) swapReady = swapOpen().then(() => { swapReady = true; });
+  fileOut(f); if (f.pages) f.pages.cold = true;
 }
 function sparseOn(f) {
   if (f.pages) return;
@@ -9328,7 +9336,10 @@ class Process {
       // posix_fadvise / readahead: ADVICE about the page cache, which this kernel does not
       // have. Success without doing anything is what Linux returns for advice it ignores (xz
       // calls fadvise(SEQUENTIAL) on every input; it printed "unimplemented syscall").
-      case 'fadvise': case 'fadvise64': case 'readahead': return 0n;
+      case 'readahead': return 0n;
+      case 'fadvise': case 'fadvise64': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
+        if ((a[3] | 0) === 4 && h.file && !Number(a[1]) && !Number(a[2])) fileCold(h.file);
+        return 0n; }
       // Extended attributes: this VFS has none, so EOPNOTSUPP (95), what Linux answers on a
       // filesystem mounted without xattr support. rsync probes lgetxattr at startup; as an
       // unknown syscall it printed "unimplemented syscall" on every run.

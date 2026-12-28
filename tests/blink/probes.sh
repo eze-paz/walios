@@ -4,7 +4,7 @@
 # per operation and the first differing lines.
 #   probes.sh <blink.wasm> <host.js> <blink-native-jit>
 set -uo pipefail
-HERE=$(cd "$(dirname "$0")" && pwd); B=$(realpath "$1"); H=$(realpath "$2"); J=$(realpath "$3")
+HERE=$(cd "$(dirname "$0")" && pwd); B=$(realpath "$1"); H=$(realpath "$2"); J=$(realpath "$3"); N=$(dirname "$J")/blink-native
 W=$(mktemp -d); cd "$W"
 gcc -O1 -msse3 -mssse3 -o sse "$HERE/sse.c" -lm
 ./sse > sse.native
@@ -39,6 +39,15 @@ gcc -O1 -static -pthread -o mremap "$HERE/mremap.c"; ./mremap > mr.n; timeout 60
 timeout 60 node "$H" "$B" ./mremap > mr.w 2>&1; echo "== mremap: blink.wasm differing=$(diff mr.n mr.w | grep -c "^[<>]")"; diff mr.n mr.w | head -20
 gcc -O1 -static -o sysvshm "$HERE/sysvshm.c"
 echo "== sysv shm: native: $(timeout 20 ./sysvshm)"; echo "== sysv shm: blink-jit: $(timeout 60 "$J" -m ./sysvshm 2>&1 | head -c 1500; echo " rc=${PIPESTATUS[0]}")"; echo "== sysv shm: blink-jit, linear: $(timeout 60 "$J" -e ./sysvshm 2>&1 | head -c 2500; echo " rc=${PIPESTATUS[0]}")"
+# memory that doesn't fit: pages go to a file and come back. As if the host had 64 or 128 MB; with threads
+# natively (the node harness has none, and neither has fork)
+gcc -O1 -static -pthread -o swap "$HERE/swap.c"
+NOFORK=1 ./swap 200 > sw.n; NOFORK=1 ./swap 300 8 > sw.t; cat sw.t
+for at in 64 128; do
+  s=$(date +%s%N); WALIENV_NOFORK=1 WALIENV_BLINK_SWAP_AT=$at timeout -k 5 300 node "$H" "$B" ./swap 200 > sw.w 2>&1; echo "== swap at $at MB: blink.wasm rc=$? differing=$(diff sw.n sw.w | grep -c "^[<>]") $(( ($(date +%s%N) - s) / 1000000 )) ms"; diff sw.n sw.w | head -12
+  WALIENV_BLINK_WASMJIT_HOT=1 WALIENV_NOFORK=1 WALIENV_BLINK_SWAP_AT=$at timeout -k 5 300 node "$H" "$B" ./swap 200 > sw.w 2>&1; echo "== swap at $at MB: blink.wasm, translated, rc=$? differing=$(diff sw.n sw.w | grep -c "^[<>]")"; diff sw.n sw.w | head -12
+  for i in 1 2 3; do NOFORK=1 BLINK_SWAP_AT=$at timeout -k 5 300 "$N" -m ./swap 300 8 > sw.j 2>&1; echo "== swap at $at MB: native Blink, 8 threads, rc=$? differing=$(diff sw.t sw.j | grep -c "^[<>]")"; diff sw.t sw.j | head -12; done
+done
 [ -z "${PROBES_QUICK:-}" ] || exit 0
 
 gcc -O1 -static -pthread -o smc "$HERE/smc.c"
