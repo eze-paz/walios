@@ -108,3 +108,4 @@ jobs:
           gh release create "$tag" -R "${{ github.repository }}" --prerelease --title "$tag" \
             --notes "blink.wasm from ${{ github.sha }} (build/os/blink)" \
             blink.wasm smoke.log probes.log configure.log $( [ -f alpineprobe.log ] && echo alpineprobe.log ) x86root.tar.gz pyroot.tar.gz $( [ -f cpdiag.log ] && echo cpdiag.log ) $( [ -f cpytest.log ] && echo cpytest.log ) $(ls cpytest-*.log 2>/dev/null) $( [ -f pipprobe.log ] && echo pipprobe.log ) $( [ -f bench.log ] && echo bench.log ) $(ls pipprobe-*.log 2>/dev/null)
+# run 2
