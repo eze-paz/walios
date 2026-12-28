@@ -6,7 +6,7 @@ import { startRig, checker } from '../lib/lib-kernel-rig.mjs';
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const boot = (rig, id) => rig.call('boot', id, { wisp: false, opfs: false });
-const run = (rig, id, sh, mb, ms = 40000) => rig.call('run', id, sh, ms, { footprintBudgetMB: mb });
+const run = (rig, id, sh, mb, ms = +process.env.RUN_MS || 40000) => rig.call('run', id, sh, ms, { footprintBudgetMB: mb });
 // n files of 200 KB: too small for the disk, so they stay in RAM
 const SMALL = (dir, n) => `mkdir -p ${dir}; i=0; c=0; while [ $i -lt ${n} ]; do i=$((i+1)); head -c 200000 /dev/zero > ${dir}/$i || { c=1; break; }; done; echo "code $c"`;
 const S = (r) => JSON.stringify(r).slice(0, 700);
