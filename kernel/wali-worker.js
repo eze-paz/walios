@@ -3367,6 +3367,7 @@ function smDel(m) { m.S.smaps.delete(m); if (m.f.sm) { m.f.sm.delete(m); if (!m.
 function smPush(f, pos, bytes, from) {
   for (const m of f.sm) {
     if (m === from) continue;
+    if (m.seg) { shmEach(m, pos, pos + bytes.length, (at, a, n) => shmView().set(bytes.subarray(a - pos, a - pos + n), at)); continue; }
     const a = Math.max(pos, m.off), b = Math.min(pos + bytes.length, m.off + m.len); if (a >= b) continue;
     const u = smMem(m); if (u) u.set(bytes.subarray(a - pos, b - pos), m.base + (a - m.off));
   }
@@ -3379,9 +3380,8 @@ function smPull(f, pos, n, only) {
     for (const m of [...f.sm]) {
       if (!m.w || (only && m !== only)) continue;
       const end = Math.min(pos + n, m.off + m.len, f.size);
-      for (let a = Math.max(pos, m.off); a < end;) {
-        const k = Math.min(65536, end - a), u = smMem(m); if (!u) break;
-        const at = m.base + (a - m.off), mine = u.slice(at, at + k), old = fileRead(f, a, k);
+      const back = (u, at, a, k) => {
+        const mine = u.slice(at, at + k), old = fileRead(f, a, k);
         let i = 0;
         while (i < k) {
           while (i < k && mine[i] === (old[i] | 0)) i++;
@@ -3392,6 +3392,11 @@ function smPull(f, pos, n, only) {
           if (fileWrite0(f, a + i, part) > 0) smPush(f, a + i, part, m);
           i = last + 1;
         }
+      };
+      if (m.seg) { shmEach(m, pos, end, (at, a, k) => back(shmView(), at, a, k)); continue; }
+      for (let a = Math.max(pos, m.off); a < end;) {
+        const k = Math.min(65536, end - a), u = smMem(m); if (!u) break;
+        back(u, m.base + (a - m.off), a, k);
         a += k;
       }
     }
@@ -3407,6 +3412,93 @@ function smUnmap(S, base, len) {
     smDel(m);
     if (a > m.base) smAdd(S, m.f, m.base, m.off, a - m.base, m.w);
     if (b < m.base + m.len) smAdd(S, m.f, b, m.off + (b - m.base), m.base + m.len - b, m.w);
+  }
+}
+// LIVE SHARED MEMORY (2026-12-28). The maps above are copies, merged at system calls: enough for a
+// file, not for programs that wait for each other in shared memory (a lock, a ring buffer, Wine's
+// server). An x86-64 program's shared pages can be the same memory in every process, because Blink
+// looks every address up in its own page tables: such a page is in ONE memory of the kernel
+// (shmMem), which every Blink worker gets when it starts and reaches through a small wasm module
+// (wali-proc-worker.js walishm). A program compiled to wasm has only its own memory: its shared maps
+// stay copies.
+// A segment is a file's (f.sm holds it like one more map, so reads and writes of the file see it),
+// or an anonymous map's. Its pages get their place at the first touch. S.live: segment -> pages mapped.
+const SHM_PG = 4096, SHM_IDS = 1 << 14, SHM_IDX = 1 << 22;   // Blink's page entry has 14 bits for the segment, 22 for the page
+let shmMem = null, shmOff = false, shmU = null, shmTop = 1;  // page 0 is not given out: its first word is the lock of unaligned locked instructions
+const shmFreePg = [], liveSegs = new Map();
+let liveNext = 1;
+function shmMemory(names) {   // for a worker's init message: only if its module asks for it
+  if (names.shm === undefined) names.shm = names.some((n) => n.startsWith('walishm.'));
+  if (!names.shm || shmOff) return undefined;
+  if (!shmMem) {
+    const max = (LOWMEM ? 256 : 1024) << 4;
+    try { shmMem = new WebAssembly.Memory({ initial: 1, maximum: max, shared: true }); reserve(shmMem, max * PAGE); }
+    catch (_) { shmOff = true; return undefined; }
+  }
+  return shmMem;
+}
+const shmView = () => (shmU && shmU.length === shmMem.buffer.byteLength ? shmU : (shmU = new Uint8Array(shmMem.buffer)));
+function shmPage() {   // a zeroed page's number, or 0
+  let p = shmFreePg.pop();
+  if (p) { shmView().fill(0, p * SHM_PG, (p + 1) * SHM_PG); return p; }
+  if ((shmTop + 1) * SHM_PG > shmMem.buffer.byteLength) {
+    if (!footprintRoom(16 * PAGE)) return 0;
+    try { shmMem.grow(16); } catch (_) { try { shmMem.grow(1); } catch (_) { return 0; } }
+  }
+  return shmTop++;
+}
+function shmLive(S, h, off, len, prot) {   // the segment this shared map of h (null: anonymous) belongs to, 0: it stays a copy
+  if (!shmMem || (off + len) / SHM_PG > SHM_IDX) return 0;
+  const f = h ? h.file : null; let g = null;
+  if (f) {
+    if (f.dev || f.fnode || f.sock) return 0;
+    if (f.sm) for (const m of f.sm) if (m.seg) { g = m; break; }
+    if (!g && (prot & 16 || !(prot & 2) && !f.memfd && !/^\/dev\/shm\//.test(h.path || ''))) return 0;   // read only or (16) private, and nobody writes it through a map
+  }
+  if (!g) {
+    if (liveSegs.size >= SHM_IDS - 2) return 0;
+    while (liveSegs.has(liveNext)) liveNext = liveNext % (SHM_IDS - 1) + 1;
+    g = { seg: liveNext, pages: new Map(), procs: 0, f, w: true, off: 0, len: Infinity };
+    liveNext = liveNext % (SHM_IDS - 1) + 1;
+    liveSegs.set(g.seg, g);
+    if (f) (f.sm || (f.sm = new Set())).add(g);
+  }
+  const n = Math.ceil(len / SHM_PG);
+  if (!S.live) S.live = new Map();
+  if (!S.live.has(g)) { g.procs++; S.live.set(g, n); } else S.live.set(g, S.live.get(g) + n);
+  return g.seg;
+}
+function shmTouch(S, id, i) {   // where page i of the segment is: its number in shmMem
+  const g = liveSegs.get(id); if (!g || !S.live || !S.live.has(g)) return -E2.FAULT;
+  let p = g.pages.get(i);
+  if (p === undefined) {
+    if (!(p = shmPage())) return -E.NOMEM;
+    if (g.f && i * SHM_PG < g.f.size) { const b = fileRead(g.f, i * SHM_PG, SHM_PG); shmView().set(b, p * SHM_PG); }
+    g.pages.set(i, p);
+  }
+  return p;
+}
+function shmDrop(S, g, n) {   // n pages of it unmapped
+  const left = S.live.get(g) - n; if (left > 0) { S.live.set(g, left); return; }
+  S.live.delete(g);
+  if (--g.procs > 0) return;
+  if (g.f) { try { smPull(g.f, 0, g.f.size, g); } catch (_) {} if (g.f.sm) { g.f.sm.delete(g); if (!g.f.sm.size) g.f.sm = null; } }
+  for (const p of g.pages.values()) shmFreePg.push(p);
+  liveSegs.delete(g.seg);
+}
+// fn(place in shmMem, position in the file, bytes) for what a segment holds of the file's [pos, end)
+function shmEach(g, pos, end, fn) {
+  const one = (i, p) => { const a = Math.max(pos, i * SHM_PG), b = Math.min(end, (i + 1) * SHM_PG); if (a < b) fn(p * SHM_PG + a - i * SHM_PG, a, b - a); };
+  const i0 = Math.floor(pos / SHM_PG), i1 = Math.ceil(end / SHM_PG);
+  if (i1 - i0 > g.pages.size) for (const [i, p] of [...g.pages]) one(i, p);
+  else for (let i = i0; i < i1; i++) { const p = g.pages.get(i); if (p !== undefined) one(i, p); }
+}
+const smGone = (S) => { if (S.smaps) smExit(S); if (S.live) for (const g of [...S.live.keys()]) shmDrop(S, g, Infinity); };
+function smTrunc(f, n) {   // shared maps read zeros past the new end
+  for (const m of f.sm) {
+    if (m.seg) { shmEach(m, n, f.size, (at, a, k) => shmView().fill(0, at, at + k)); continue; }
+    const a = Math.max(Math.min(n, f.size), m.off), b = Math.min(f.size, m.off + m.len);
+    if (a < b) { const u = smMem(m); if (u) u.fill(0, m.base + (a - m.off), m.base + (b - m.off)); }
   }
 }
 function smExit(S) { if (S.smaps) for (const m of [...S.smaps]) { try { if (m.w) smPull(m.f, m.off, m.len, m); } catch (_) {} smDel(m); } }
@@ -3622,7 +3714,7 @@ function prepareSpare(modKey, plan) {
       let bulk;
       bulk = newBulk();
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw15');
+      const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw16');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
@@ -3630,7 +3722,7 @@ function prepareSpare(modKey, plan) {
       w.onmessage = (ev) => { if (ev.data && ev.data.t === 'ready') { sp.isReady = !!ev.data.ok; settle(ev.data); } };
       w.onerror = () => { settle({ ok: false, error: 'spare worker failed' }); const i = list.indexOf(sp); if (i >= 0) list.splice(i, 1); };
       w.postMessage(isNode ? { t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory, nodeLib: nodeLibShared, spare: true, nodeWarm: nodeWarmIds || undefined }
-                           : { t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory });
+                           : { t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory, shm: shmMemory(plan.names) });
       list.push(sp);
     } catch (_) { return; }
   }
@@ -3734,6 +3826,7 @@ function heldParts() {
   for (const d of deadMems) { try { h.pools += d.m.buffer.byteLength - d.lo; } catch (_) {} }
   for (const [k, v] of pristineSnap) { const L = modLayout.get(k); h.images += L ? L.snapRuns.reduce((m, r) => m + r[1] - r[0], 0) : v.byteLength || 0; }
   for (const g of shmById.values()) h.shm += g.size || 0;
+  if (shmMem) h.shm += shmMem.buffer.byteLength;
   for (const k of modCache.keys()) h.code += modBytes.get(k) || 0;
   h.workers = w * WORKER_EST; h.code *= CODE_EST;
   return h;
@@ -6629,10 +6722,7 @@ function truncFile(f, n) {
   else if (f.pages) sparseTrunc(f, n);
   else if (f.data && n < f.size) f.data.fill(0, n, Math.min(f.size, f.data.length));
   f.mtimeMs = f.ctimeMs = Date.now();
-  if (f.sm) for (const m of f.sm) {   // shared maps read zeros past the new end
-    const a = Math.max(Math.min(n, f.size), m.off), b = Math.min(f.size, m.off + m.len);
-    if (a < b) { const u = smMem(m); if (u) u.fill(0, m.base + (a - m.off), m.base + (b - m.off)); }
-  }
+  if (f.sm) smTrunc(f, n);
   f.size = n; return 0n;
 }
 // ---- AF_UNIX sockets (stream), served inside this kernel ----
@@ -7253,7 +7343,7 @@ class Process {
     procs.set(this.pid, this);
   }
   retire() {
-    if (this.smaps) smExit(this);
+    smGone(this);
     // 8, not 16: with less garbage per process start V8 collects less often by itself. Only when a
     // memory was really let go since the last nudge (or every 64th): with workers and memories
     // recycled there is nothing for the collector to find, and the 8 x 32 MB buffers were ~0.2 ms
@@ -8216,6 +8306,7 @@ class Process {
       if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, 0, 0, null); f.ownWrite = true; f.mtimeMs = f.ctimeMs = Date.now();
         linkMirror(f, (g, gid) => { initOpfs().call(OFS.TRUNC, gid, 0, 0, null); g.size = 0; g.mtimeMs = g.ctimeMs = f.mtimeMs; g.ownWrite = true; }); }   // a hard link's other names
       else { f.data = new Uint8Array(0); f.mtimeMs = f.ctimeMs = Date.now(); }
+      if (f.sm) smTrunc(f, 0);
       f.size = 0; f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; f.dskAO = false;
     }
     const g = this.allocFd();
@@ -9352,6 +9443,13 @@ class Process {
       // have. Success without doing anything is what Linux returns for advice it ignores (xz
       // calls fadvise(SEQUENTIAL) on every input; it printed "unimplemented syscall").
       case 'readahead': return 0n;
+      // Blink's live shared maps (see shmLive): none of these is a Linux system call.
+      case 'shm_live': { const h = (a[0] | 0) < 0 ? null : S.fds.get(a[0]); if (!h && (a[0] | 0) >= 0) return 0n;   // fd, offset, length, protection
+        return BigInt(shmLive(S, h, Number(a[1]), Number(a[2]), a[3] | 0)); }
+      case 'shm_page': return BigInt(shmTouch(S, a[0] | 0, a[1] >>> 0));                                          // segment, page
+      case 'shm_drop': { const g = liveSegs.get(a[0] | 0); if (g && S.live && S.live.has(g)) shmDrop(S, g, Number(a[1])); return 0n; }   // segment, pages
+      case 'shm_sync': { const g = liveSegs.get(a[0] | 0);                                                        // segment, first page, pages
+        if (g && g.f && g.f.sm && S.live && S.live.has(g)) smPull(g.f, Number(a[1]) * SHM_PG, Number(a[2]) * SHM_PG, g); return 0n; }
       case 'fadvise': case 'fadvise64': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         if ((a[3] | 0) === 4 && h.file && !Number(a[1]) && !Number(a[2])) fileCold(h.file);
         return 0n; }
@@ -10532,7 +10630,7 @@ class Process {
     this._bulk = bulk;
     const pre = !!(recw && recw.ctl && recw.names === plan.names);   // reset ahead by preReincarnate
     const ctl = spare ? spare.ctl : pre ? recw.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw15');
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw16');
     this.procWorker = w;
     // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
     // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
@@ -10565,7 +10663,7 @@ class Process {
     w.onerror = (ev) => {
                           post(`[host] process worker for pid ${this.pid} failed: ${ev.message || ev}\n`, 2);
                           if (st.exit === null) st.exit = 139; Atomics.store(new Int32Array(ctl), 0, KCTL.DONE); Atomics.notify(new Int32Array(ctl), 0); };
-    if (!spare && !recw) w.postMessage({ t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory, nodeLib: NODE_STUB_RE.test(this.modKey) ? nodeLibShared : undefined });
+    if (!spare && !recw) w.postMessage({ t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk, memory: plan.memory, shm: shmMemory(plan.names), nodeLib: NODE_STUB_RE.test(this.modKey) ? nodeLibShared : undefined });
     const r = await ready;
     return { w, ctl, st, r, recw };
   }
@@ -10772,7 +10870,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw15');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw16');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
@@ -10794,7 +10892,7 @@ class Process {
     // thread's start function can live in one -- Tcl's notifier thread, started from inside
     // _tkinter.so -- and a new instance of the main module alone has no such table slot: the
     // thread never ran and its creator waited for it forever (tkinter's first update()).
-    w.postMessage({ t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk: this._bulk, memory: this.memory, dl: this.dlState || undefined, nodeLib: isNode ? nodeLibShared : undefined });
+    w.postMessage({ t: 'init', kto: performance.timeOrigin, mod, ctl, names: plan.names, sigs: plan.sigv, bulk: this._bulk, memory: this.memory, shm: shmMemory(plan.names), dl: this.dlState || undefined, nodeLib: isNode ? nodeLibShared : undefined });
     ready.then((r) => {
       if (!r.ok) { post(`[host] thread ${tid} of pid ${this.pid} failed to start: ${r.error}\n`, 2); return; }
       w._ph = 'run'; w.postMessage({ t: 'run', mode: 'thread', entry, tid, startArg: Number(startArg) });
@@ -11210,7 +11308,7 @@ class Process {
           reply(CHILD_DONE);
           continue;
         }
-        if (this.smaps) smExit(this);
+        smGone(this);
         Atomics.store(i32, 3, 0);
         Atomics.store(i32, 0, KCTL.DIE);
         Atomics.notify(i32, 0);
@@ -11271,7 +11369,7 @@ class Process {
                           260: 'could not get its environment filename', 261: 'out of memory building its environment' };
       post(`[host] pid ${this.pid} died before main: ${WALI_FAIL[code] || 'wali startup code ' + code}\n`, 2);
     }
-    if (isMain && this.smaps) smExit(this);   // before this memory can be another process's
+    if (isMain) smGone(this);   // before this memory can be another process's
     try { w.__waliMemBytes = this.memory ? this.memory.buffer.byteLength : 0; } catch (_) {}
     // Only a MAIN worker whose guest posted its own 'exit' is idle and reusable. One ended from
     // outside -- groupExit (killall at a tool deadline, the OOM killer, a thread's exit_group)
@@ -11307,6 +11405,7 @@ class Process {
     child.gen = this.gen; child.runId = this.runId;
     child.pid = childPid; child.pgid = this.pgid; child.sid = this.sid; child.ppid = this.pid; child.cred = { ...this.cred }; child.umask = this.umask;
     for (const [b, at] of this.shmAt) child.shmAt.set(b, { seg: at.seg, shadow: at.shadow.slice() });
+    if (this.live) { child.live = new Map(this.live); for (const g of child.live.keys()) g.procs++; }
     procs.set(childPid, child);
     child.fds = new Map([...this.fds].map(([k, v]) => { v.shared = true; return [k, { ...v }]; }));
     for (const v of child.fds.values()) child.bumpFifo(v);

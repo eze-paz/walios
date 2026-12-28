@@ -56,6 +56,7 @@ let inst = null, ctl = null, i32 = null, i64 = null, names = null, sigs = null;
 let forkIdx = -1;                  // index of wali.SYS_fork, handled entirely in here
 let bulk = null, bulkOp = -1;      // staging buffer + kernel op for reading a .so
 let waliBag = null;                // the proxy imports, re-offered to side modules
+let shmImp = null;                 // live shared memory
 let ffiImp = null;                 // libffi calls/closures, run here where the instance is
 
 // libffi for walios guests (walios/build/libffi/ffi.c): calls by a signature only known at
@@ -98,6 +99,44 @@ function walijitImports(getInst, getMem, warn) {
     },
     stat() {},
   };
+}
+
+// blink.wasm's live shared memory (blink/live.c; the kernel's side is shmLive in wali-worker.js): mem is
+// one memory for all processes. Its loads, stores, compare-and-swaps, wait and wake are a module of
+// their own, which blink.wasm's calls reach without going through JS. get and put copy (own: the memory of
+// the process).
+function walishmImports(mem, own) {
+  const L = [0x7f], Q = [0x7e], T = [], F = [], C = [], X = [];
+  const f = (name, p, r, op, lg) => {
+    F.push(T.length); T.push([0x60, p.length, ...p, r.length, ...r]);
+    const b = [0]; for (let i = 0; i < p.length; i++) b.push(0x20, i);
+    b.push(0xfe, op, lg, 0, 0x0b); C.push([b.length, ...b]);
+    X.push([name.length, ...[...name].map((c) => c.charCodeAt(0)), 0, F.length - 1]);
+  };
+  for (const [n, lg, ld, st, cx] of [[1, 0, 0x12, 0x19, 0x4a], [2, 1, 0x13, 0x1a, 0x4b], [4, 2, 0x10, 0x17, 0x48], [8, 3, 0x11, 0x18, 0x49]]) {
+    const v = n === 8 ? Q : L;
+    f('l' + n, L, v, ld, lg); f('s' + n, [0x7f, ...v], [], st, lg); f('c' + n, [0x7f, ...v, ...v], v, cx, lg);
+  }
+  f('wait', [0x7f, 0x7f, 0x7e], L, 1, 2); f('wake', [0x7f, 0x7f], L, 0, 2);
+  const leb = (n) => { const b = []; do { const x = n & 0x7f; n >>>= 7; b.push(n ? x | 0x80 : x); } while (n); return b; };
+  const sec = (id, n, a) => { const b = [n, ...a.flat()]; return [id, ...leb(b.length), ...b]; };
+  const bytes = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...sec(1, T.length, T), ...sec(2, 1, [1, 0x65, 1, 0x6d, 2, 3, 1, ...leb(65536)]),
+    ...sec(3, F.length, F), ...sec(7, X.length, X), ...sec(10, C.length, C)]);
+  // memory.copy from one memory to the other (a page: 0.1 us in Chrome, 1.2 in Safari). A browser without
+  // several memories in a module goes through bytes of its own: set() from shared to shared memory is 20 us.
+  const lim = [3, 0, ...leb(65536)], imp = (n) => [1, 0x65, 1, n, 2, ...lim], cp = (to, from) => [12, 0, 0x20, 0, 0x20, 1, 0x20, 2, 0xfc, 10, to, from, 0x0b];
+  const two = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...sec(1, 1, [0x60, 3, 0x7f, 0x7f, 0x7f, 0]), ...sec(2, 2, [imp(0x61), imp(0x62)]),
+    ...sec(3, 2, [0, 0]), ...sec(7, 2, [[1, 0x67, 0, 0], [1, 0x70, 0, 1]]), ...sec(10, 2, [cp(0, 1), cp(1, 0)])]);
+  let ofMem = null, copy = null, tmp = null;
+  const direct = () => { const m = own(); if (m !== ofMem) { ofMem = m; o = null; copy = null;
+    try { copy = new WebAssembly.Instance(new WebAssembly.Module(two), { e: { a: m, b: mem } }).exports; } catch { tmp = tmp || new Uint8Array(65536); } } return copy; };
+  const via = (to, from) => { for (let i = 0; i < from.length; i += 65536) { const x = from.subarray(i, i + 65536); tmp.set(x); to.set(tmp.subarray(0, x.length), i); } };
+  let a = new Uint8Array(mem.buffer), o = null;
+  const at = (p, n) => { if (p + n > a.length) { mem.grow(0); a = new Uint8Array(mem.buffer); } return a.subarray(p, p + n); };   // (it grew)
+  const mine = (p, n) => { if (!o || p + n > o.length) { const m = own(); m.grow(0); o = new Uint8Array(m.buffer); } return o.subarray(p, p + n); };
+  return { ...new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { m: mem } }).exports,
+    get(d, s, n) { const c = direct(); if (c) c.g(d, s, n); else via(mine(d >>> 0, n >>> 0), at(s >>> 0, n >>> 0)); },
+    put(d, s, n) { const c = direct(); if (c) c.p(d, s, n); else via(at(d >>> 0, n >>> 0), mine(s >>> 0, n >>> 0)); } };
 }
 
 function waliFfiImports(exp) {
@@ -789,6 +828,10 @@ self.onmessage = async (ev) => {
       if (full === 'env.__wali_dlsym') { imports[mod][nm] = (h, sp) => dlsym(Number(h), Number(sp)); continue; }
       if (full.startsWith('env.__wali_ffi_')) { ffiImp = ffiImp || waliFfiImports(() => inst.exports); imports[mod][nm] = ffiImp[nm]; continue; }   // libffi (walios/build/libffi)
       if (full === 'wali.__stackhop') { imports[mod][nm] = stackHop; continue; }
+      if (mod === 'walishm') {
+        shmImp = shmImp || walishmImports(m.shm || new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }), () => inst.exports.memory || gMemory);
+        imports[mod][nm] = shmImp[nm]; continue;
+      }
       if (mod === 'walijit') {   // blink.wasm's translator: works on this instance's own table, never the kernel
         jitImp = jitImp || walijitImports(() => inst, () => inst.exports.memory || gMemory, (t) => console.warn(t.trim()));
         imports[mod][nm] = jitImp[nm] || (() => -1);
