@@ -9443,6 +9443,21 @@ class Process {
       // have. Success without doing anything is what Linux returns for advice it ignores (xz
       // calls fadvise(SEQUENTIAL) on every input; it printed "unimplemented syscall").
       case 'readahead': return 0n;
+      // tgkill of a thread in ANOTHER process, for Blink (neither is a Linux system call). Its threads say
+      // where their pending-signal bits and their "look here" flag are; a sender's signal is set there, and
+      // what the thread is blocked in ends with EINTR, as for a tkill inside the process. (Wine's server
+      // suspends the threads of its clients this way; .NET does it at every garbage collection.)
+      case 'thread_reg': { const T = S.guestThreads || (S.guestThreads = new Map());                              // guest tid, bits, flag
+        if (a[1]) T.set(a[0] | 0, { tid: S.curTid || S.pid, sigs: a[1] >>> 0, flag: a[2] >>> 0 }); else T.delete(a[0] | 0);
+        return 0n; }
+      case 'thread_kill': { const T = procs.get(a[0] | 0), t = T && T.guestThreads && T.guestThreads.get(a[1] | 0), sig = a[2] | 0;   // pid, guest tid, signal
+        if (!t) return err(E.SRCH);
+        if (!sig) return 0n;
+        const b = T.memory.buffer;
+        Atomics.or(new Int32Array(b), (t.sigs >>> 2) + (sig > 32 ? 1 : 0), 1 << ((sig - 1) & 31));
+        Atomics.store(new Uint8Array(b), t.flag, 1);
+        T.sig.intr.add(t.tid); postSignal(T, 31);   // SIGSYS, Blink's own nudge
+        return 0n; }
       // Blink's live shared maps (see shmLive): none of these is a Linux system call.
       case 'shm_live': { const h = (a[0] | 0) < 0 ? null : S.fds.get(a[0]); if (!h && (a[0] | 0) >= 0) return 0n;   // fd, offset, length, protection
         return BigInt(shmLive(S, h, Number(a[1]), Number(a[2]), a[3] | 0)); }

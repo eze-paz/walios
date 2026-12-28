@@ -1385,7 +1385,8 @@ class Process {
         const ba = (name === 'getpeername' ? (h.sock.dest || h.sock.lastDest) : null) || h.sock.bindAddr || { ip: '0.0.0.0', port: 0 };
         const n = writeSockaddr(S, a[1], { ip: ba.ip === '::' ? '0.0.0.0' : ba.ip, port: (name === 'getsockname' && h.sock.boundPort) || ba.port });
         if (a[2]) S.i32(a[2], n); return 0n; }
-      case 'shm_live': return 0n;
+      case 'shm_live': case 'thread_reg': return 0n;
+      case 'thread_kill': return err(E.SRCH);
       case 'setsockopt': case 'shutdown': return 0n;
       case 'getsockopt': { // enough for ssh/curl: SO_ERROR=0 (connect succeeded), SO_TYPE by socket, else 0
         const level = a[1] | 0, opt = a[2] | 0, optval = a[3], optlen = a[4];
