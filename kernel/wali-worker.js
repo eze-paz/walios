@@ -3494,6 +3494,13 @@ function shmEach(g, pos, end, fn) {
   else for (let i = i0; i < i1; i++) { const p = g.pages.get(i); if (p !== undefined) one(i, p); }
 }
 const smGone = (S) => { if (S.smaps) smExit(S); if (S.live) for (const g of [...S.live.keys()]) shmDrop(S, g, Infinity); };
+function smTrunc(f, n) {   // shared maps read zeros past the new end
+  for (const m of f.sm) {
+    if (m.seg) { shmEach(m, n, f.size, (at, a, k) => shmView().fill(0, at, at + k)); continue; }
+    const a = Math.max(Math.min(n, f.size), m.off), b = Math.min(f.size, m.off + m.len);
+    if (a < b) { const u = smMem(m); if (u) u.fill(0, m.base + (a - m.off), m.base + (b - m.off)); }
+  }
+}
 function smExit(S) { if (S.smaps) for (const m of [...S.smaps]) { try { if (m.w) smPull(m.f, m.off, m.len, m); } catch (_) {} smDel(m); } }
 function fileWrite(f, pos, bytes, app) {
   const n = fileWrite0(f, pos, bytes, app);
@@ -6715,11 +6722,7 @@ function truncFile(f, n) {
   else if (f.pages) sparseTrunc(f, n);
   else if (f.data && n < f.size) f.data.fill(0, n, Math.min(f.size, f.data.length));
   f.mtimeMs = f.ctimeMs = Date.now();
-  if (f.sm) for (const m of f.sm) {   // shared maps read zeros past the new end
-    if (m.seg) { shmEach(m, n, f.size, (at, a, k) => shmView().fill(0, at, at + k)); continue; }
-    const a = Math.max(Math.min(n, f.size), m.off), b = Math.min(f.size, m.off + m.len);
-    if (a < b) { const u = smMem(m); if (u) u.fill(0, m.base + (a - m.off), m.base + (b - m.off)); }
-  }
+  if (f.sm) smTrunc(f, n);
   f.size = n; return 0n;
 }
 // ---- AF_UNIX sockets (stream), served inside this kernel ----
@@ -8303,6 +8306,7 @@ class Process {
       if (f.br !== undefined) { const id = opfsHandle(f, true); if (id) initOpfs().call(OFS.TRUNC, id, 0, 0, null); f.ownWrite = true; f.mtimeMs = f.ctimeMs = Date.now();
         linkMirror(f, (g, gid) => { initOpfs().call(OFS.TRUNC, gid, 0, 0, null); g.size = 0; g.mtimeMs = g.ctimeMs = f.mtimeMs; g.ownWrite = true; }); }   // a hard link's other names
       else { f.data = new Uint8Array(0); f.mtimeMs = f.ctimeMs = Date.now(); }
+      if (f.sm) smTrunc(f, 0);
       f.size = 0; f.dv = (f.dv | 0) + 1; if (f.dsk) dskDirty++; f.dskAO = false;
     }
     const g = this.allocFd();
