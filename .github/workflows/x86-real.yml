@@ -29,7 +29,7 @@ jobs:
       - name: Playwright
         run: |
           cd tests/x86 && npm init -y >/dev/null && npm i --no-save playwright@1.63.0 >/dev/null
-          npx playwright install --with-deps chromium >/dev/null
+          npx playwright install --with-deps $(node -p "(require('./real/request.json').env||{}).X86_BROWSER || 'chromium'") >/dev/null
       - name: Inputs (busybox, rootfs, kernel)
         run: |
           mkdir -p dl/rt dl/kernel

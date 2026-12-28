@@ -44,8 +44,8 @@ echo "== sysv shm: native: $(timeout 20 ./sysvshm)"; echo "== sysv shm: blink-ji
 gcc -O1 -static -pthread -o swap "$HERE/swap.c"
 NOFORK=1 ./swap 200 > sw.n; NOFORK=1 ./swap 300 8 > sw.t; cat sw.t
 for at in 64 128; do
-  s=$(date +%s%N); WALIENV_NOFORK=1 WALIENV_BLINK_SWAP_AT=$at timeout -k 5 300 node "$H" "$B" ./swap 200 > sw.w 2>&1; echo "== swap at $at MB: blink.wasm rc=$? differing=$(diff sw.n sw.w | grep -c "^[<>]") $(( ($(date +%s%N) - s) / 1000000 )) ms"; diff sw.n sw.w | head -12
-  WALIENV_BLINK_WASMJIT_HOT=1 WALIENV_NOFORK=1 WALIENV_BLINK_SWAP_AT=$at timeout -k 5 300 node "$H" "$B" ./swap 200 > sw.w 2>&1; echo "== swap at $at MB: blink.wasm, translated, rc=$? differing=$(diff sw.n sw.w | grep -c "^[<>]")"; diff sw.n sw.w | head -12
+  s=$(date +%s%N); WALIENV_NOFORK=1 WALIENV_BLINK_SWAP_AT=$at timeout -k 5 300 node "$H" "$B" ./swap 200 2>&1 | grep -v "ENOSYS SYS_" > sw.w; echo "== swap at $at MB: blink.wasm rc=${PIPESTATUS[0]} differing=$(diff sw.n sw.w | grep -c "^[<>]") $(( ($(date +%s%N) - s) / 1000000 )) ms"; diff sw.n sw.w | head -12
+  WALIENV_BLINK_WASMJIT_HOT=1 WALIENV_NOFORK=1 WALIENV_BLINK_SWAP_AT=$at timeout -k 5 300 node "$H" "$B" ./swap 200 2>&1 | grep -v "ENOSYS SYS_" > sw.w; echo "== swap at $at MB: blink.wasm, translated, rc=${PIPESTATUS[0]} differing=$(diff sw.n sw.w | grep -c "^[<>]")"; diff sw.n sw.w | head -12
   for i in 1 2 3; do NOFORK=1 BLINK_SWAP_AT=$at timeout -k 5 300 "$N" -m ./swap 300 8 > sw.j 2>&1; echo "== swap at $at MB: native Blink, 8 threads, rc=$? differing=$(diff sw.t sw.j | grep -c "^[<>]")"; diff sw.t sw.j | head -12; done
 done
 [ -z "${PROBES_QUICK:-}" ] || exit 0
