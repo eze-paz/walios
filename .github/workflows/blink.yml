@@ -34,7 +34,9 @@ jobs:
           [ -e /proc/sys/fs/binfmt_misc/register ] || sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
           echo ':wasm:M::\x00asm::/usr/local/bin/wali-run:' | sudo tee /proc/sys/fs/binfmt_misc/register >/dev/null || true
       - name: Build blink.wasm
-        run: WALI_TC="$RUNNER_TEMP/tc" bash build/os/blink/build.sh "$RUNNER_TEMP/out"
+        run: |
+          set -o pipefail
+          WALI_TC="$RUNNER_TEMP/tc" bash build/os/blink/build.sh "$RUNNER_TEMP/out" 2>&1 | tee /tmp/bl.log || { grep -hE "error|undefined" -A2 /tmp/bl.log "$RUNNER_TEMP"/out/*.log | head -40 | cut -c1-200 | sed "s/%/%25/g" | sed ':a;N;$!ba;s/\n/%0A/g' | sed "s/^/::error::/"; exit 1; }
       - name: Native Blink (control, same configure flags)
         run: |
           cd "$RUNNER_TEMP/out/blink" && git clean -qfdx
