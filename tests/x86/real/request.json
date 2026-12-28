@@ -1,1 +1,1 @@
-{"blink":["blink-wali-108","blink-wali-115","blink-wali-108","blink-wali-115"],"only":"go-build,py-pillow,hugo,node-better-sqlite3,py-pydantic,postgres,py-sklearn,py-onnxruntime,py-plain,ffmpeg,ruby,py-numpy","env":{"X86_RAW":"1","X86_TAIL":"2500"}}
+{"blink":["blink-wali-115"],"only":"swap","env":{"X86_RAW":"1","X86_TAIL":"2500","X86_BROWSER":"firefox"}}
