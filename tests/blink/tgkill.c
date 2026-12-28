@@ -11,7 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 
-static int up[2], never[2], mode;
+static int up[2], never[2], mode, tomain;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static volatile int stop;
 static __thread int mine;
@@ -33,11 +33,15 @@ static void *run(void *arg) {
   if (mode == 4) { sigset_t s; sigfillset(&s); sigdelset(&s, SIGUSR1); for (;;) sigsuspend(&s); }
   return 0;
 }
+static void *idle(void *arg) {
+  for (;;) pause();
+}
 int main(void) {
   static const char *name[] = {"sleep", "lock", "read", "compute", "sigsuspend"};
-  int i, k, pid, tid, got[2], bad = 0;
+  int i, j, k, pid, tid, got[2], bad = 0;
   signal(SIGALRM, SIG_DFL);
-  for (mode = 0; mode < 5; ++mode) {
+  for (i = 0; i < 10; ++i) {
+    mode = i % 5; tomain = i > 4;   // the thread is the process's second, then its first
     pipe(up); pipe(never);
     if (!(pid = fork())) {
       pthread_t t;
@@ -45,19 +49,23 @@ int main(void) {
       memset(&a, 0, sizeof a);
       a.sa_handler = on; a.sa_flags = SA_RESTART;
       sigaction(SIGUSR1, &a, 0);
-      pthread_mutex_lock(&lock);
-      pthread_create(&t, 0, run, 0);
       alarm(20);
+      if (!tomain) pthread_mutex_lock(&lock);
+      pthread_create(&t, 0, tomain ? idle : run, 0);
+      if (tomain) {
+        if (mode == 1) { pthread_mutex_lock(&lock); }
+        run(0);
+      }
       for (;;) pause();
     }
     alarm(20);
     read(up[0], &tid, sizeof tid);
-    for (i = k = 0; i < 20; ++i) {
-      if (i < 3) usleep(100000);
-      if (syscall(SYS_tgkill, pid, tid, SIGUSR1)) { printf("%s: %s\n", name[mode], strerror(errno)); break; }
+    for (j = k = 0; j < 20; ++j) {
+      if (j < 3) usleep(100000);
+      if (syscall(SYS_tgkill, pid, tid, SIGUSR1)) { printf("%s%s: %s\n", tomain ? "main " : "", name[mode], strerror(errno)); break; }
       if (read(up[0], got, sizeof got) == sizeof got && got[0] == tid && got[1]) ++k;
     }
-    printf("%s %s", name[mode], k == 20 ? "ok" : "WRONG");
+    printf("%s%s %s", tomain ? "main " : "", name[mode], k == 20 ? "ok" : "WRONG");
     printf(", probe %d", (int)syscall(SYS_tgkill, pid, tid, 0));
     printf(", none %d\n", syscall(SYS_tgkill, pid, tid + 12345, 0) == -1 && errno == ESRCH);
     fflush(stdout);
