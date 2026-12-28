@@ -47,7 +47,7 @@ jobs:
       - uses: actions/cache@v4
         id: images
         if: steps.pick.outputs.only != ''
-        with: { path: '${{ runner.temp }}/real', key: "x86-real-${{ steps.pick.outputs.key }}-${{ matrix.shard }}-${{ hashFiles('tests/x86/real/list.mjs', 'tests/x86/real/plan.mjs') }}" }
+        with: { path: '${{ runner.temp }}/real', key: "x86-real-${{ steps.pick.outputs.key }}-${{ matrix.shard }}-${{ hashFiles('tests/x86/real/list.mjs', 'tests/x86/real/plan.mjs', 'tests/blink/*.c') }}" }
       - name: Plan (images and native runs)
         if: steps.images.outputs.cache-hit != 'true'
         run: node tests/x86/real/plan.mjs --shard ${{ matrix.shard }}/12 --only "$(node -p "require('./tests/x86/real/request.json').only")" --out "$RUNNER_TEMP/real"
