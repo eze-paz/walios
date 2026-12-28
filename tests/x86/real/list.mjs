@@ -77,4 +77,5 @@ COPY --from=b /t/out /t/out`, argv: ['/usr/bin/dotnet', '/t/out/a.dll'] },
   rel('pandoc', GH + 'jgm/pandoc/releases/download/3.5/pandoc-3.5-linux-amd64.tar.gz', 'tar xzf dl --strip 1 && printf "# Hi\\n\\n*a* b\\n" > a.md', ['/t/bin/pandoc', '/t/a.md', '-t', 'html']),
   // ---- more memory than wasm32 can address ----
   deb('mem-5gb', 'gcc libc6-dev', ['/t/a'], `mkdir /t && printf '#include <stdio.h>\\n#include <stdlib.h>\\nint main(){size_t n=5ull<<30;char*p=malloc(n);if(!p){puts("no memory");return 1;}for(size_t i=0;i<n;i+=4096)p[i]=i>>12;long s=0;for(size_t i=0;i<n;i+=4096)s+=p[i];printf("%%ld\\\\n",s);}\\n' > /t/a.c && gcc -O1 /t/a.c -o /t/a`),
+  py('numpy-3gb', 'numpy', 'import numpy as np; a=np.ones(400_000_000); a[::1000]=3; b=np.random.default_rng(1).integers(0,a.size,200000); print(a.sum(), a[b].sum())'),
 ];
