@@ -3453,7 +3453,7 @@ function shmLive(S, h, off, len, prot) {   // the segment this shared map of h (
   if (f) {
     if (f.dev || f.fnode || f.sock) return 0;
     if (f.sm) for (const m of f.sm) if (m.seg) { g = m; break; }
-    if (!g && !(prot & 2) && !f.memfd && !/^\/dev\/shm\//.test(h.path || '')) return 0;   // read only, and nobody writes it through a map
+    if (!g && (prot & 16 || !(prot & 2) && !f.memfd && !/^\/dev\/shm\//.test(h.path || ''))) return 0;   // read only or (16) private, and nobody writes it through a map
   }
   if (!g) {
     if (liveSegs.size >= SHM_IDS - 2) return 0;

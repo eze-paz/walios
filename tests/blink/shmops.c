@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
@@ -124,6 +125,58 @@ int main(void) {
   cow[1] = 1; if (r[1] != 42) bad |= 512;
   unlink("/tmp/shmops");
   say("file", bad);
+
+  // as Wine's server shares its objects: a deleted file sent over a socket, read-only on the other side
+  // and put over reserved memory, then a longer file and new maps of it on both sides
+  bad = 0;
+  { int sv[2], at[2]; char buf[1]; pipe(at); socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+    char cb[CMSG_SPACE(sizeof(int))]; struct iovec v = {buf, 1};
+    struct msghdr h = {.msg_iov = &v, .msg_iovlen = 1, .msg_control = cb, .msg_controllen = sizeof(cb)};
+    if (!fork()) {
+      int got = -1, e = 0; recvmsg(sv[1], &h, 0); memcpy(&got, CMSG_DATA(CMSG_FIRSTHDR(&h)), sizeof(int));
+      u8 *w = mmap(0, 1 << 20, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+      volatile u8 *a = mmap(w, 65536, PROT_READ, MAP_SHARED | MAP_FIXED, got, 0);
+      if (a[100] != 1) e |= 1;
+      write(sv[1], "x", 1); read(sv[1], buf, 1);
+      if (a[100] != 2) e |= 2;
+      volatile u8 *b = mmap(w + 65536, 131072, PROT_READ, MAP_SHARED | MAP_FIXED, got, 0);
+      if (b[100] != 2) e |= 4;
+      if (b[70000] != 3) e |= 8;
+      write(sv[1], "x", 1); read(sv[1], buf, 1);
+      if (b[70000] != 4 || a[200] != 5 || b[200] != 5) e |= 16;
+      _exit(e);
+    }
+    int g = open("/tmp/shmops2", O_RDWR | O_CREAT | O_EXCL, 0600); unlink("/tmp/shmops2"); ftruncate(g, 65536);
+    u8 *a = mmap(0, 65536, PROT_READ | PROT_WRITE, MAP_SHARED, g, 0); a[100] = 1;
+    h.msg_controllen = sizeof(cb); struct cmsghdr *c = CMSG_FIRSTHDR(&h); c->cmsg_level = SOL_SOCKET; c->cmsg_type = SCM_RIGHTS; c->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(c), &g, sizeof(int)); sendmsg(sv[0], &h, 0); read(sv[0], buf, 1);
+    a[100] = 2; ftruncate(g, 131072); u8 *b = mmap(0, 131072, PROT_READ | PROT_WRITE, MAP_SHARED, g, 0); b[70000] = 3;
+    write(sv[0], "x", 1); read(sv[0], buf, 1); b[70000] = 4; b[200] = 5; write(sv[0], "x", 1);
+    wait(&st); bad = WEXITSTATUS(st); }
+  say("sent", bad);
+
+  // a private map shows what others store through theirs until it is written to; then only that page is its own
+  bad = 0;
+  { int at[2], bk[2], e = 0; char x; pipe(at); pipe(bk);
+    int g = open("/tmp/shmops3", O_RDWR | O_CREAT | O_TRUNC, 0600); ftruncate(g, 16384);
+    volatile u8 *a = mmap(0, 16384, PROT_READ | PROT_WRITE, MAP_SHARED, g, 0); a[10] = 1;
+    if (!fork()) {
+      int h = open("/tmp/shmops3", O_RDONLY);
+      volatile u8 *p = mmap(0, 16384, PROT_READ | PROT_WRITE, MAP_PRIVATE, h, 0);
+      if (p[10] != 1 || p[4106] != 0) e |= 1;
+      write(bk[1], "x", 1); read(at[0], &x, 1);
+      if (p[10] != 2 || p[4106] != 2) e |= 2;
+      p[11] = 9; p[8192] += 3;
+      if (pread(h, (void *)(p + 12300), 5, 0) != 5) e |= 4;   // a system call's store
+      write(bk[1], "x", 1); read(at[0], &x, 1);
+      if (p[10] != 2 || p[11] != 9 || p[4106] != 3 || p[8192] != 3) e |= 8;
+      mprotect((void *)p, 16384, PROT_READ); if (p[4106] != 3 || p[11] != 9) e |= 16;
+      _exit(e);
+    }
+    read(bk[0], &x, 1); a[10] = a[4106] = 2; write(at[1], "x", 1); read(bk[0], &x, 1);
+    if (a[11] || a[8192] || a[12300]) bad |= 32;
+    a[10] = a[4106] = 3; a[8192] = 7; write(at[1], "x", 1); wait(&st); bad |= WEXITSTATUS(st) | !WIFEXITED(st) << 7; unlink("/tmp/shmops3"); }
+  say("private", bad);
 
   // code written through one map and run through another
   bad = 0;
