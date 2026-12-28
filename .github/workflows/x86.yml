@@ -16,11 +16,11 @@ permissions:
   contents: write
 
 concurrency:
-  group: x86-${{ inputs.blink || 'default' }}-shm121-${{ inputs.only }}-${{ inputs.kernel }}-${{ inputs.flags }}
+  group: x86-${{ inputs.blink || 'default' }}-shm123-${{ inputs.only }}-${{ inputs.kernel }}-${{ inputs.flags }}
   cancel-in-progress: true
 
 env:
-  BLINK_RELEASE: ${{ inputs.blink || 'blink-wali-121' }}
+  BLINK_RELEASE: ${{ inputs.blink || 'blink-wali-123' }}
   SHARDS: ${{ inputs.only && 1 || 12 }}
 
 jobs:
