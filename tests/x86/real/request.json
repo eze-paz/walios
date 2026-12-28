@@ -1,1 +1,1 @@
-{"blink":["blink-wali-112"],"only":"mem-5gb","env":{"X86_RAW":"1","X86_TAIL":"300"}}
+{"blink":["blink-wali-113"],"only":"swap","env":{"X86_RAW":"1","X86_TAIL":"2500","X86_BROWSER":"firefox"}}
