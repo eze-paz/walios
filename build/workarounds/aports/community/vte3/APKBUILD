@@ -1,5 +1,5 @@
 # walios farm override of Alpine's community/vte3: static GTK3 only (no GTK4, GIR, vala, docs,
-# gnutls, ICU, systemd, terminfo, sysprof). vte declares shared_library(): made library() so the
+# ICU, systemd, terminfo, sysprof). vte declares shared_library(): made library() so the
 # farm's static default applies. fast_float is header-only and not in the farm: its source tarball
 # goes on the include path so vte's "system fast_float" check passes (no wrap download).
 # Static GResource: wasm-ld keeps an archive member's constructor only when the member is live,
@@ -13,7 +13,7 @@ url="https://gitlab.gnome.org/GNOME/vte"
 arch="all"
 license="LGPL-2.0-or-later"
 options="!check"
-makedepends="fmt-dev fribidi-dev gtk+3.0-dev lz4-dev meson pango-dev pcre2-dev simdutf-dev"
+makedepends="fmt-dev fribidi-dev gnutls-dev gtk+3.0-dev lz4-dev meson pango-dev pcre2-dev simdutf-dev"
 _glibver=2.90.2
 source="https://gitlab.gnome.org/GNOME/vte/-/archive/$pkgver/vte-$pkgver.tar.gz
 	fast_float-$_ffver.tar.gz::https://github.com/fastfloat/fast_float/archive/refs/tags/v$_ffver.tar.gz
@@ -41,7 +41,7 @@ build() {
 	  echo '#undef __GLIB_H_INSIDE__'; echo '#endif'; } > "$srcdir/glibcfg/glibconfig.h" || return 1
 	grep -n "gsize;" "$srcdir/glibcfg/glibconfig.h" >&2
 	export CXXFLAGS="$CXXFLAGS -I$srcdir/fast_float-$_ffver/include -DFE_INVALID=0 -include $srcdir/glibcfg/glibconfig.h"
-	abuild-meson -Dgtk3=true -Dgtk4=false -Dgir=false -Dvapi=false -Ddocs=false -Dglade=false 		-Dgnutls=false -Dicu=false -D_systemd=false -Dterminfo=false -Dsysprof=disabled 		-Dapp=false -D_b_symbolic_functions=false --wrap-mode=nodownload . output
+	abuild-meson -Dgtk3=true -Dgtk4=false -Dgir=false -Dvapi=false -Ddocs=false -Dglade=false 		-Dgnutls=true -Dicu=false -D_systemd=false -Dterminfo=false -Dsysprof=disabled 		-Dapp=false -D_b_symbolic_functions=false --wrap-mode=nodownload . output
 	meson compile -C output
 }
 
