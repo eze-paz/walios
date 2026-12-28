@@ -105,6 +105,34 @@ const unknownSyscalls = new Set();
 // call or closure goes through WebAssembly.promising and may suspend inside (a syscall).
 // Signatures: sig[0] = result ('v' none, 'i' i32, 'j' i64, 'f' f32, 'd' f64), then the
 // parameters; values travel in 8-byte slots.
+// blink.wasm's live shared memory (blink/live.c; the kernel's side is shmLive in wali-worker.js): mem is
+// one memory for all processes. Its loads, stores, compare-and-swaps, wait and wake are a module of
+// their own, which blink.wasm's calls reach without going through JS. Copies are JS's (own: the
+// memory of the process).
+function walishmImports(mem, own) {
+  const L = [0x7f], Q = [0x7e], T = [], F = [], C = [], X = [];
+  const f = (name, p, r, op, lg) => {
+    F.push(T.length); T.push([0x60, p.length, ...p, r.length, ...r]);
+    const b = [0]; for (let i = 0; i < p.length; i++) b.push(0x20, i);
+    b.push(0xfe, op, lg, 0, 0x0b); C.push([b.length, ...b]);
+    X.push([name.length, ...[...name].map((c) => c.charCodeAt(0)), 0, F.length - 1]);
+  };
+  for (const [n, lg, ld, st, cx] of [[1, 0, 0x12, 0x19, 0x4a], [2, 1, 0x13, 0x1a, 0x4b], [4, 2, 0x10, 0x17, 0x48], [8, 3, 0x11, 0x18, 0x49]]) {
+    const v = n === 8 ? Q : L;
+    f('l' + n, L, v, ld, lg); f('s' + n, [0x7f, ...v], [], st, lg); f('c' + n, [0x7f, ...v, ...v], v, cx, lg);
+  }
+  f('wait', [0x7f, 0x7f, 0x7e], L, 1, 2); f('wake', [0x7f, 0x7f], L, 0, 2);
+  const leb = (n) => { const b = []; do { const x = n & 0x7f; n >>>= 7; b.push(n ? x | 0x80 : x); } while (n); return b; };
+  const sec = (id, n, a) => { const b = [n, ...a.flat()]; return [id, ...leb(b.length), ...b]; };
+  const bytes = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...sec(1, T.length, T), ...sec(2, 1, [1, 0x65, 1, 0x6d, 2, 3, 1, ...leb(65536)]),
+    ...sec(3, F.length, F), ...sec(7, X.length, X), ...sec(10, C.length, C)]);
+  let a = new Uint8Array(mem.buffer), o = null;
+  const at = (p, n) => { if (p + n > a.length) { mem.grow(0); a = new Uint8Array(mem.buffer); } return a.subarray(p, p + n); };   // (it grew)
+  const mine = (p, n) => { if (!o || p + n > o.length) { const m = own(); m.grow(0); o = new Uint8Array(m.buffer); } return o.subarray(p, p + n); };
+  return { ...new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { m: mem } }).exports,
+    get(d, s, n) { mine(d >>> 0, n >>> 0).set(at(s >>> 0, n >>> 0)); },
+    put(d, s, n) { at(d >>> 0, n >>> 0).set(mine(s >>> 0, n >>> 0)); } };
+}
 function waliFfiImports(exp, jspi) {
   const VT = { i: 0x7f, j: 0x7e, f: 0x7d, d: 0x7c };
   const freeIdx = [];
@@ -1357,6 +1385,7 @@ class Process {
         const ba = (name === 'getpeername' ? (h.sock.dest || h.sock.lastDest) : null) || h.sock.bindAddr || { ip: '0.0.0.0', port: 0 };
         const n = writeSockaddr(S, a[1], { ip: ba.ip === '::' ? '0.0.0.0' : ba.ip, port: (name === 'getsockname' && h.sock.boundPort) || ba.port });
         if (a[2]) S.i32(a[2], n); return 0n; }
+      case 'shm_live': return 0n;
       case 'setsockopt': case 'shutdown': return 0n;
       case 'getsockopt': { // enough for ssh/curl: SO_ERROR=0 (connect succeeded), SO_TYPE by socket, else 0
         const level = a[1] | 0, opt = a[2] | 0, optval = a[3], optlen = a[4];
@@ -1724,6 +1753,11 @@ class Process {
       if (im.module === 'env' && im.name.startsWith('__wali_ffi_')) {   // libffi (walios/build/libffi)
         S._ffi = S._ffi || waliFfiImports(() => S.inst.exports, JSPI);
         (extra.env = extra.env || {})[im.name] = S._ffi[im.name];
+        continue;
+      }
+      if (im.module === 'walishm') {   // blink.wasm's live shared memory: here no map is live (shm_live says 0)
+        S._shm = S._shm || walishmImports(new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }), () => S.memory);
+        (extra.walishm = extra.walishm || {})[im.name] = S._shm[im.name];
         continue;
       }
       if (im.module === 'walijit') {   // blink.wasm -DBLINK_WASMJIT
