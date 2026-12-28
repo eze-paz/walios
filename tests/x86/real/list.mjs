@@ -18,7 +18,7 @@ const probe = (id, x = {}) => ({ ...deb(id, 'gcc libc6-dev', ['/t/a'], `mkdir /t
 const GH = 'https://github.com/';
 
 export default [
-  probe('sigfd'), probe('flagcall'), probe('sysvshm'), probe('splice'), probe('mremap'), probe('sigeintr'),
+  probe('sigfd'), probe('flagcall'), probe('sysvshm'), probe('splice'), probe('mremap'), probe('sigeintr'), probe('segtrap'), probe('scmeof'),
   probe('swap', { argv: ['/t/a', '300', '8'], env: { BLINK_SWAP_AT: '64' } }),   // as if a program could have 64 MB
   // ---- Python wheels ----
   py('plain', 'pip', 'import json,re,hashlib,sqlite3; c=sqlite3.connect(":memory:"); print(c.execute("select 6*7").fetchone(), hashlib.sha256(b"x").hexdigest()[:16], re.findall(r"\\d+", "a1b22"), json.dumps({"a":[1,2.5]}))'),

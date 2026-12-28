@@ -9652,7 +9652,9 @@ class Process {
       case 'recvmsg': case 'recvfrom': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         if (h.spair) { S.refresh();
           const mfl = Number(name === 'recvfrom' ? a[3] : a[2]) >>> 0;
-          if (!h.spair.rd.chunks.length && (!h.spair.rd.fds || !h.spair.rd.fds.length)) { if (h.spair.rd.writers <= 0) return 0n; if (h.nonblock || mfl & 0x40) return err(E.AGAIN); }
+          if (!h.spair.rd.chunks.length && (!h.spair.rd.fds || !h.spair.rd.fds.length)) { if (h.spair.rd.writers <= 0) {   // end of file: also says that no control data came (Wine's server read what was left in its buffer as a message)
+              if (name === 'recvmsg') { S.wP(a[1] + S.msgCtl.ctllen, 0); S.i32(a[1] + S.msgCtl.flags, 0); } return 0n; }
+            if (h.nonblock || mfl & 0x40) return err(E.AGAIN); }
           if (mfl & 2) {   // MSG_PEEK: nothing is taken
             const all = concatU8(h.spair.rd.chunks), bufs = []; let done = 0;
             if (name === 'recvfrom') bufs.push([a[1], a[2]]); else { const iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); for (let i = 0; i < iovn; i++) bufs.push(S.iovAt(iov, i)); if (S.rP(a[1] + S.msgCtl.ctl)) S.wP(a[1] + S.msgCtl.ctllen, 0); }
@@ -9702,7 +9704,7 @@ class Process {
           const iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); let off = 0, tot = 0;
           for (let i = 0; i < iovn && off < pkt.length; i++) { const [p, l] = S.iovAt(iov, i); if (!l) continue;
             const k = Math.min(l, pkt.length - off); S.wbytes(p, pkt.subarray(off, off + k)); off += k; tot += k; }
-          return BigInt(tot); }
+          if (S.rP(a[1] + S.msgCtl.ctl)) S.wP(a[1] + S.msgCtl.ctllen, 0); return BigInt(tot); }
         // a datagram from the local queue: one per call, source address included; a short
         // buffer truncates it (the rest is lost, as on Linux)
         if (h.sock.udp && h.sock.lq && (h.sock.lq.pkts.length || !h.sock.wispUsed)) {
@@ -9719,7 +9721,7 @@ class Process {
           const iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); let off = 0;
           for (let i = 0; i < iovn && off < d.data.length; i++) { const [pp, l] = S.iovAt(iov, i); if (!l) continue;
             const k = Math.min(l, d.data.length - off); S.wbytes(pp, d.data.subarray(off, off + k)); off += k; }
-          return BigInt(off); }
+          if (S.rP(a[1] + S.msgCtl.ctl)) S.wP(a[1] + S.msgCtl.ctllen, 0); return BigInt(off); }
         const br = initWisp(); const op = h.sock.udp ? br.OP.RECVFROM : br.OP.RECV;
         const mfl = Number(name === 'recvfrom' ? a[3] : a[2]) >>> 0, take = (n) => mfl & 2 ? br.peek(op, h.sock.id, n) : br.call(op, h.sock.id, n, 0);   // MSG_PEEK
         if (h.sock.nonblock || mfl & 0x40) { const pk = br.call(br.OP.POLL, h.sock.id, 0, 0); if (pk.res <= 0) return err(E.AGAIN); }

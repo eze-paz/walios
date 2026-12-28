@@ -37,6 +37,10 @@ echo "== signalfd: native: $(timeout 20 ./sigfd)"   # (blink.wasm: tests/x86/rea
 gcc -O1 -static -o splice "$HERE/splice.c"; ./splice > spl.n; timeout 60 "$J" ./splice > spl.j 2>&1; echo "== splice: blink-jit differing=$(diff spl.n spl.j | grep -c "^[<>]")"; diff spl.n spl.j | head -20
 gcc -O1 -static -pthread -o mremap "$HERE/mremap.c"; ./mremap > mr.n; timeout 60 "$J" -m ./mremap > mr.j 2>&1; echo "== mremap: blink-jit differing=$(diff mr.n mr.j | grep -c "^[<>]")"; diff mr.n mr.j | head -20
 timeout 60 node "$H" "$B" ./mremap > mr.w 2>&1; echo "== mremap: blink.wasm differing=$(diff mr.n mr.w | grep -c "^[<>]")"; diff mr.n mr.w | head -20
+gcc -O1 -static -mno-red-zone -o segtrap "$HERE/segtrap.c"; ./segtrap > seg.n; echo "== segtrap: native rc=$? lines=$(wc -l < seg.n)"; cat seg.n
+timeout 60 "$J" -m ./segtrap > seg.j 2>&1; echo "== segtrap: blink-jit differing=$(diff seg.n seg.j | grep -c "^[<>]")"; diff seg.n seg.j | head -40
+timeout 60 node "$H" "$B" ./segtrap > seg.w 2>&1; echo "== segtrap: blink.wasm differing=$(diff seg.n seg.w | grep -c "^[<>]")"; diff seg.n seg.w | head -40
+WALIENV_BLINK_WASMJIT_HOT=1 timeout 60 node "$H" "$B" ./segtrap > seg.h 2>&1; echo "== segtrap: blink.wasm, translated, differing=$(diff seg.n seg.h | grep -c "^[<>]")"; diff seg.n seg.h | head -10
 gcc -O1 -static -o sysvshm "$HERE/sysvshm.c"
 echo "== sysv shm: native: $(timeout 20 ./sysvshm)"; echo "== sysv shm: blink-jit: $(timeout 60 "$J" -m ./sysvshm 2>&1 | head -c 1500; echo " rc=${PIPESTATUS[0]}")"; echo "== sysv shm: blink-jit, linear: $(timeout 60 "$J" -e ./sysvshm 2>&1 | head -c 2500; echo " rc=${PIPESTATUS[0]}")"
 # memory that doesn't fit: pages go to a file and come back. As if the host had 64 or 128 MB; with threads
