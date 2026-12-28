@@ -1,1 +1,1 @@
-{"blink":["blink-wali-108"],"only":""}
+{"blink":["blink-wali-112"],"only":"mem-5gb,swap","env":{"X86_RAW":"1","X86_TAIL":"2500"}}
