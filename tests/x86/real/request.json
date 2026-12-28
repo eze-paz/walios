@@ -1,1 +1,1 @@
-{"blink":["blink-wali-117"],"only":"sigfd,flagcall,sysvshm,splice,mremap,sigeintr,swap","env":{"X86_RAW":"1","X86_TAIL":"2500"}}
+{"blink":["blink-wali-117"],"only":"swap","env":{"X86_RAW":"1","X86_TAIL":"2500","X86_BROWSER":"firefox"}}
