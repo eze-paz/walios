@@ -4,6 +4,7 @@
 # Results: release x86-<run> (summary.txt, x86.json) and the job summary.
 name: x86
 on:
+  push: { branches: ['wine-fixes-t*'], paths: ['.github/workflows/x86.yml'] }
   workflow_dispatch:
     inputs:
       blink: { description: 'blink.wasm release (an A/B runs this once per build)', required: false, default: '' }
@@ -15,7 +16,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: x86-${{ inputs.blink || 'default' }}-${{ inputs.only }}-${{ inputs.kernel }}-${{ inputs.flags }}
+  group: x86-${{ inputs.blink || 'default' }}-t119-${{ inputs.only }}-${{ inputs.kernel }}-${{ inputs.flags }}
   cancel-in-progress: true
 
 env:
