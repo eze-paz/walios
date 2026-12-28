@@ -1,1 +1,1 @@
-{"blink":["blink-wali-108","blink-wali-117","blink-wali-108","blink-wali-117"],"only":"go-build,py-pillow,hugo,node-better-sqlite3,py-pydantic,postgres,py-sklearn,py-onnxruntime,py-plain,ffmpeg,ruby,py-numpy","env":{"X86_RAW":"1","X86_TAIL":"2500"}}
+{"blink":["blink-wali-117"],"only":"sigfd,flagcall,sysvshm,splice,mremap,sigeintr,swap","env":{"X86_RAW":"1","X86_TAIL":"2500"}}
