@@ -1,0 +1,19 @@
+# TEMPORARY (branch shared-memory): results of x86-real runs as annotations
+name: real-notes
+on:
+  push: { branches: [shared-memory], paths: ['.github/workflows/real-notes.yml'] }
+permissions: { contents: read, actions: read }
+jobs:
+  notes:
+
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy: { fail-fast: false, matrix: { run: [52348958666] } }
+    env: { GH_TOKEN: '${{ github.token }}', RUN: '${{ matrix.run }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          until [ "$(gh run view $RUN --json status -q .status)" = completed ]; do sleep 20; done
+          mkdir d; gh run download $RUN -p 'real-*' -D d; mkdir res; find d -name '*.json' -exec cp {} res/ \;
+          node tests/x86/real/merge.mjs res | tee sum.txt; node -e 'const fs=require("fs");for(const f of fs.readdirSync("res")){const t=fs.readFileSync("res/"+f,"utf8");if(t.length>60)console.log(f,t.slice(0,9000))}' >> sum.txt
+          node -e 'const s=require("fs").readFileSync("sum.txt","utf8").replace(/\x1b\[[0-9;]*m/g,"");for(let i=0;i<s.length&&i<27000;i+=3000)console.log("::notice title=part"+i/3000+"::"+s.slice(i,i+3000).replace(/%/g,"%25").replace(/\r/g,"").replace(/\n/g,"%0A"))'
