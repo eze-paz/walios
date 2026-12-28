@@ -9,6 +9,7 @@
 //        rootfs.tar.gz blink.wasm> --kernel <dir> [--out res.json]
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -99,10 +100,14 @@ const results = {};
 for (const c of cases) results[c.t] = { kind: c.kind, pkgs: c.pkgs, mb: c.mb, via: c.via, cmd: c.argv ? c.argv.join(' ').slice(0, 100) : undefined, native: c.native ? [c.native.rc, norm(c.native.out).slice(0, 120), !!c.native.broken] : undefined };
 for (const eng of ENGINES) {
   const server = serve(); await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  let browser = null, page = null, used = 0;
+  let browser = null, page = null, used = 0, dir = null;
   const fresh = async () => {
     if (browser) await browser.close().catch(() => {});
-    browser = await chromium.launch({ headless: true }); page = await browser.newPage(); used = 0;
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    // a profile on the disk, as people have: a private window's storage is a share of the RAM, and what
+    // doesn't fit in memory goes there (mem-5gb)
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'x86-'));
+    browser = await chromium.launchPersistentContext(dir, { headless: true }); page = await browser.newPage(); used = 0;
     await page.goto(`http://127.0.0.1:${server.address().port}/harness.html`);
     if (await page.evaluate(() => window.walEngine) !== eng) throw new Error('wrong engine');
   };
