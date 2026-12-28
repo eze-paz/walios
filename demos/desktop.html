@@ -32,11 +32,11 @@
   #pkgs{margin-top:10px;max-height:180px;overflow:auto;font:12px/1.6 var(--mono);color:var(--dim)}
   #pkgs .done{color:var(--mint)}
   #pkgs .err{color:var(--red)}
-  #tools{position:fixed;bottom:8px;left:8px;display:none;gap:6px;z-index:5;opacity:.35;transition:opacity .2s}
+  #tools{position:fixed;bottom:8px;right:8px;display:none;gap:6px;z-index:5;opacity:.35;transition:opacity .2s}
   #tools:hover{opacity:1}
   #tools button{padding:6px 10px;font-size:12px}
   #note{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);display:none;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 16px}
-  #log{position:fixed;left:8px;bottom:44px;width:min(720px,calc(100vw - 16px));height:min(60vh,520px);display:none;z-index:6;
+  #log{position:fixed;right:8px;bottom:44px;width:min(720px,calc(100vw - 16px));height:min(60vh,520px);display:none;z-index:6;
     margin:0;padding:10px;box-sizing:border-box;overflow:auto;background:rgba(8,11,14,.94);border:1px solid var(--line);border-radius:10px;
     font:12px/1.45 var(--mono);color:#b9c6cf;white-space:pre-wrap;word-break:break-all}
 </style>
@@ -48,7 +48,7 @@
   <p>XFCE running inside this browser tab. The X server, window manager, panel, file manager and apps
     (terminal, text editor, PDF viewer, image viewer, task manager) are Linux programs compiled to WebAssembly,
     running on walios's kernel. Chromium, in the dock, is Alpine Linux's own x86-64 build, run by an emulator. Nothing runs on a server.</p>
-  <p id="size">The first start downloads about 55 MB of packages, and the everyday apps (50 MB) while you use the desktop. After that, they load from your browser's cache.
+  <p id="size">The first start downloads about 60 MB of packages, and the everyday apps (50 MB) while you use the desktop. After that, they load from your browser's cache.
     Chromium is another 240 MB, the first time you open it.</p>
   <div class="row">
     <button id="go">Start the desktop</button>
@@ -193,7 +193,7 @@
     file('/usr/bin/chromium', launcher),
     file('/usr/share/applications/chromium.desktop', CHROMIUM_DESKTOP),
     // in the dock's web browser place (and the Applications menu); not an icon on the desktop: GLib's spawn in thunar reports a failure for those
-    'c=/root/.config/xfce4/xfconf/xfce-perchannel-xml; mkdir -p $c; sed s/xfce4-web-browser.desktop/chromium.desktop/ /etc/xdg/xfce4/panel/default.xml > $c/xfce4-panel.xml',   // (startxfce4-walios writes it without that place)
+    'c=/root/.config/xfce4/xfconf/xfce-perchannel-xml; mkdir -p $c; sed -e s/xfce4-web-browser.desktop/chromium.desktop/ -e \'s|<value type="int" value="10"/>|&<value type="int" value="19"/>|\' -e \'s|<property name="plugin-11"|<property name="plugin-19" type="string" value="separator"><property name="style" type="uint" value="0"/></property>&|\' /etc/xdg/xfce4/panel/default.xml > $c/xfce4-panel.xml',   // (startxfce4-walios writes it without that place)
     'chmod 755 /usr/bin/chromium',
     `echo ${icon} | base64 -d > /usr/share/pixmaps/chromium.png`,
   ]; return [

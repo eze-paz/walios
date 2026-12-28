@@ -4,15 +4,18 @@
 agents to actually use.**
 
 Linux in your browser used to take 11 seconds to run a Python test. Ours takes half a
-second. Everyone else emulates a PC in your browser. We don't. That's why it's 20 times
-faster ([benchmark](#why-walios-exists): v86 10,956.7 ms, walios 486.4 ms).
+second. PC emulators run every instruction through an emulated CPU. walios compiles the
+programs to WebAssembly instead. That's why it's 20 times faster than v86
+([benchmark](#why-walios-exists): v86 10,956.7 ms, walios 486.4 ms).
 
 **A Linux userland that runs as native WebAssembly in your browser tab.** busybox, bash,
 CPython 3.14 with numpy/pandas/matplotlib, node 22, clang 22, git, OpenSSH 10, Go programs,
 X11 apps and ~1,300 Alpine packages are ordinary Linux programs compiled for the
 [WALI](https://github.com/arjunr2/WALI) ABI (`wasm32-unknown-linux-muslwali`). A
-JavaScript kernel in a Web Worker answers their Linux syscalls. There is no CPU emulator
-and no server doing the work: every command is a wasm module, every syscall a JS function.
+JavaScript kernel in a Web Worker answers their Linux syscalls. No server does the work, and
+these programs need no CPU emulator: each command is a wasm module, each syscall a JS function.
+Programs that exist only as x86-64 binaries, such as the desktop's Chromium, run too, more
+slowly, in an emulator ([Blink](https://github.com/eze-paz/blink)).
 
 > **Try it live:** <https://eze-paz.github.io/walios/>. You get a shell with a persistent
 > home directory (OPFS), Python with C extensions, node with npm, an in-tab C compiler and
@@ -22,7 +25,7 @@ and no server doing the work: every command is a wasm module, every syscall a JS
 > **Try the desktop:** <https://eze-paz.github.io/walios/demos/desktop.html>. A full XFCE
 > desktop in the tab: terminal, text editor, PDF viewer and task manager,
 > all Linux programs compiled to wasm, and Chromium (Alpine's x86-64 build, run by
-> Blink). The first start downloads about 55 MB; other apps follow when needed; Chromium is 240 MB
+> Blink). The first start downloads about 60 MB; other apps follow when needed; Chromium is 240 MB
 > more, the first time it is opened. Browsing the web needs a WISP relay too (`?wisp=`).
 
 ```
@@ -275,7 +278,7 @@ The fastest way in is a package that fails. The farm's `failed` list in each
   only loaded by `dlopen`, as Python loads tkinter), apply fpcast-emu consistently across
   the program and its modules, and keep relinking them for each new thread. The kernel's
   compiled-module cache then compiles each library once for every process. Until then the
-  XFCE port (branch `farm/xfce`) uses static programs.
+  XFCE desktop uses static programs.
 
 ## Known limits
 

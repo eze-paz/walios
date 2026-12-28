@@ -13,6 +13,8 @@ if [ ! -e $B ]; then
     [ -e $B ] || { ask chromium '{"stage":"failed"}'; exit 1; }
   else exit 0; fi   # a second click while it downloads
 fi
+# Its own font folder hides the desktop's: the fonts for Chinese, Japanese, Korean, Hindi, Thai... are linked in.
+F=/usr/share/fonts/droid-nonlatin; [ ! -d $F ] || [ -e $R$F ] || ln -s $F $R$F
 ask chromium '{"stage":"start"}'
 [ $# = 0 ] && set -- https://example.com/
 mkdir -p /tmp/chromium
