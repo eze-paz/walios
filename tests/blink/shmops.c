@@ -17,6 +17,11 @@
 #define N 20000
 typedef unsigned char u8;
 static u8 *map(int fd) { return mmap(0, PAGES * 4096, PROT_READ | PROT_WRITE, MAP_SHARED | (fd < 0 ? MAP_ANONYMOUS : 0), fd, 0); }
+// (as bytes: tcc has no SSE) xmm1 = *src unaligned; *dst = xmm1 unaligned / aligned; xmm1 = *src aligned
+static void move16(void *dst, const void *src, int aligned) {
+  if (aligned & 1) __asm__ volatile(".byte 0x66,0x0f,0x6f,0x08" : : "a"(src)); else __asm__ volatile(".byte 0xf3,0x0f,0x6f,0x08" : : "a"(src));
+  if (aligned & 2) __asm__ volatile(".byte 0x66,0x0f,0x7f,0x0a" : : "d"(dst) : "memory"); else __asm__ volatile(".byte 0xf3,0x0f,0x7f,0x0a" : : "d"(dst) : "memory");
+}
 static void say(const char *what, int bad) { if (bad) printf("%s: WRONG %d\n", what, bad); else printf("%s: ok\n", what); }
 
 // value 0..15 add, xadd, inc, or/and bit, xchg lock, cmpxchg loop, sub
@@ -59,14 +64,13 @@ int main(void) {
   for (int off = 0; off < 24; ++off) {
     u8 *p = t + 4096 - 12 + off;   // some across the page
     memset(t + 4096 - 32, 0xEE, 64);
-    __asm__ volatile("movdqu (%0),%%xmm1; movdqu %%xmm1,(%1)" : : "r"(x16), "r"(p) : "memory");
-    __asm__ volatile("movdqu (%0),%%xmm2; movdqu %%xmm2,(%1)" : : "r"(p), "r"(y16) : "memory");
+    move16(p, x16, 0); move16(y16, p, 0);
     if (memcmp(x16, y16, 16) || p[-1] != 0xEE || p[16] != 0xEE) bad |= 1;
     *(volatile uint64_t *)p = 0x1122334455667788u + off; if (*(volatile uint64_t *)p != 0x1122334455667788u + off || p[8] != x16[8]) bad |= 2;
     *(volatile uint32_t *)(p + 1) = 0xAABBCCDD; if (p[1] != 0xDD || p[4] != 0xAA || *(volatile uint32_t *)(p + 1) != 0xAABBCCDD) bad |= 4;
     *(volatile uint16_t *)(p + 3) = 0x1234; if (p[3] != 0x34 || p[4] != 0x12) bad |= 8;
   }
-  __asm__ volatile("movdqu (%0),%%xmm1; movdqa %%xmm1,(%1); movdqa (%1),%%xmm3; movdqu %%xmm3,(%2)" : : "r"(x16), "r"(t + 64), "r"(y16) : "memory");
+  move16(t + 64, x16, 2); move16(y16, t + 64, 1);
   if (memcmp(x16, y16, 16) || memcmp(t + 64, x16, 16)) bad |= 16;
   say("plain", bad);
 

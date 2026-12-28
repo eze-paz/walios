@@ -46,7 +46,7 @@ static int setup(int kind) {
 static int child(struct S *s, int adds) {
   int seen = see(&s->go, 1);
   s->back = seen ? 7 : 8;
-  for (int i = 0; i < adds; ++i) s->count++;
+  for (int i = 0; i < adds; ++i) __asm__ volatile("lock incl %0" : "+m"(s->count));
   return seen;
 }
 
@@ -64,7 +64,7 @@ int main(void) {
     usleep(100000);
     s->go = 1;
     int back = see(&s->back, 7);
-    for (int i = 0; i < adds; ++i) s->count++;
+    for (int i = 0; i < adds; ++i) __asm__ volatile("lock incl %0" : "+m"(s->count));
     waitpid(pid, &st, 0);
     printf("%s %d%d%s\n", names[kind], WEXITSTATUS(st), back, s->count == 2 * adds ? "+" : "-");
     if (kind == SYSV) shmctl(id, IPC_RMID, 0);

@@ -103,8 +103,8 @@ function walijitImports(getInst, getMem, warn) {
 
 // blink.wasm's live shared memory (blink/live.c; the kernel's side is shmLive in wali-worker.js): mem is
 // one memory for all processes. Its loads, stores, compare-and-swaps, wait and wake are a module of
-// their own, which blink.wasm's calls reach without going through JS. Copies are JS's (own: the
-// memory of the process).
+// their own, which blink.wasm's calls reach without going through JS. get and put copy (own: the memory of
+// the process).
 function walishmImports(mem, own) {
   const L = [0x7f], Q = [0x7e], T = [], F = [], C = [], X = [];
   const f = (name, p, r, op, lg) => {
@@ -122,12 +122,21 @@ function walishmImports(mem, own) {
   const sec = (id, n, a) => { const b = [n, ...a.flat()]; return [id, ...leb(b.length), ...b]; };
   const bytes = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...sec(1, T.length, T), ...sec(2, 1, [1, 0x65, 1, 0x6d, 2, 3, 1, ...leb(65536)]),
     ...sec(3, F.length, F), ...sec(7, X.length, X), ...sec(10, C.length, C)]);
+  // memory.copy from one memory to the other (a page: 0.1 us in Chrome, 1.2 in Safari). A browser without
+  // several memories in a module goes through bytes of its own: set() from shared to shared memory is 20 us.
+  const lim = [3, 0, ...leb(65536)], imp = (n) => [1, 0x65, 1, n, 2, ...lim], cp = (to, from) => [12, 0, 0x20, 0, 0x20, 1, 0x20, 2, 0xfc, 10, to, from, 0x0b];
+  const two = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...sec(1, 1, [0x60, 3, 0x7f, 0x7f, 0x7f, 0]), ...sec(2, 2, [imp(0x61), imp(0x62)]),
+    ...sec(3, 2, [0, 0]), ...sec(7, 2, [[1, 0x67, 0, 0], [1, 0x70, 0, 1]]), ...sec(10, 2, [cp(0, 1), cp(1, 0)])]);
+  let ofMem = null, copy = null, tmp = null;
+  const direct = () => { const m = own(); if (m !== ofMem) { ofMem = m; o = null; copy = null;
+    try { copy = new WebAssembly.Instance(new WebAssembly.Module(two), { e: { a: m, b: mem } }).exports; } catch { tmp = tmp || new Uint8Array(65536); } } return copy; };
+  const via = (to, from) => { for (let i = 0; i < from.length; i += 65536) { const x = from.subarray(i, i + 65536); tmp.set(x); to.set(tmp.subarray(0, x.length), i); } };
   let a = new Uint8Array(mem.buffer), o = null;
   const at = (p, n) => { if (p + n > a.length) { mem.grow(0); a = new Uint8Array(mem.buffer); } return a.subarray(p, p + n); };   // (it grew)
   const mine = (p, n) => { if (!o || p + n > o.length) { const m = own(); m.grow(0); o = new Uint8Array(m.buffer); } return o.subarray(p, p + n); };
   return { ...new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { m: mem } }).exports,
-    get(d, s, n) { mine(d >>> 0, n >>> 0).set(at(s >>> 0, n >>> 0)); },
-    put(d, s, n) { at(d >>> 0, n >>> 0).set(mine(s >>> 0, n >>> 0)); } };
+    get(d, s, n) { const c = direct(); if (c) c.g(d, s, n); else via(mine(d >>> 0, n >>> 0), at(s >>> 0, n >>> 0)); },
+    put(d, s, n) { const c = direct(); if (c) c.p(d, s, n); else via(at(d >>> 0, n >>> 0), mine(s >>> 0, n >>> 0)); } };
 }
 
 function waliFfiImports(exp) {
