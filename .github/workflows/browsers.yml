@@ -4,8 +4,7 @@
 name: browsers
 on:
   push:
-    branches: [main]
-    paths: [kernel/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, tests/checks/isolation.mjs, tests/e2e/e2e-node-rerun.mjs, tests/e2e/e2e-dns-stall.mjs, tests/e2e/e2e-clock.mjs, tests/e2e/e2e-reload-memory.mjs, .github/workflows/browsers.yml]
+    paths: [kernel/**, network/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, tests/checks/isolation.mjs, tests/e2e/e2e-node-rerun.mjs, tests/e2e/e2e-dns-stall.mjs, tests/e2e/e2e-clock.mjs, tests/e2e/e2e-msg-peek.mjs, tests/e2e/e2e-shared-map.mjs, tests/e2e/e2e-reload-memory.mjs, tests/checks/relay-close.mjs, tests/lib/lib-kernel-rig.mjs, .github/workflows/browsers.yml]
   workflow_dispatch:
     inputs:
       rerun: { description: 'only this: node in WebKit, 30 times over, with kernel/ of this commit', required: false, default: '' }
@@ -80,11 +79,17 @@ jobs:
       - name: a program reads the clock in its own worker
         env: { BROWSER: '${{ matrix.browser }}' }
         run: node tests/e2e/e2e-clock.mjs
-      # (not WebKit: Playwright's build stalls 0.6-5 s when several programs start; Safari on a Mac does not, 2026-12-25)
       - name: a name lookup stops only its own program
-        if: matrix.browser == 'firefox'
         env: { BROWSER: '${{ matrix.browser }}' }
-        run: node tests/e2e/e2e-dns-stall.mjs
+        run: timeout 180 node tests/e2e/e2e-dns-stall.mjs
+      - name: peeking at a connection leaves its bytes
+        env: { BROWSER: '${{ matrix.browser }}' }
+        run: timeout 180 node tests/e2e/e2e-msg-peek.mjs
+      - name: programs share memory
+        env: { BROWSER: '${{ matrix.browser }}' }
+        run: timeout 180 node tests/e2e/e2e-shared-map.mjs
+      - name: the relay lets go of a client that is gone
+        run: timeout 60 node tests/checks/relay-close.mjs
       - name: Site smoke
         env: { DEVICE: '${{ matrix.device }}' }
         run: |
