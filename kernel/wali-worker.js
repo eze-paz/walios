@@ -7565,6 +7565,25 @@ class Process {
       arm(fin); if (!done) { this.sig.waiters.push(fin); listed = true; }
     });
   }
+  // poll, select and epoll_wait: wait for any of these waiter lists, a signal ('sig') or ms (false).
+  // The waiter leaves every list when the wait ends, however it ends: only a list that fired was
+  // emptied, so a server left one waiter per call on each of its quiet connections (wineserver:
+  // thousands of them, all run and collected when one did speak; 2026-12-29).
+  async waitAny(lists, ms) {
+    let cb, t = 0;
+    try { return await this.sigRace((fin) => { cb = () => fin(true); for (const l of lists) l.push(cb);
+      if (Number.isFinite(ms)) t = setTimeout(() => fin(false), ms); }); }
+    finally { if (t) clearTimeout(t); for (const l of lists) { const i = l.lastIndexOf(cb); if (i >= 0) l.splice(i, 1); } }
+  }
+  // the waiter list of what reading this fd waits for; null: a socket (polled), or nothing to wait for
+  waitList(h) {
+    if (h.fifo) return h.fifo.readWaiters;
+    if (h.spair) return h.spair.rd.readWaiters;
+    if (h.pty !== undefined) { const p = ptys.get(h.pty); return h.master ? p.masterWaiters : p.slaveWaiters; }
+    if (h.tfd) return h.tfd.waiters;
+    if (h.fusedev) return h.fusedev.readWaiters;
+    return h.std === 0 ? stdinWaiters : null;
+  }
   nextTimerDeadline() {
     let d = 0;
     for (const t of this.timers.values()) if (t.deadline && (!d || t.deadline < d)) d = t.deadline;
@@ -10093,21 +10112,10 @@ class Process {
           if (unmask && S.sig.pending.size) { const v = await S.onSigWakeAsync(false); if (v !== null) return v; back(); }
           const remaining = end - Date.now();
           if (remaining <= 0) { commit(); return 0n; }
-          const woke = await S.sigRace((fin) => {
-            let hasSock = false, hasOther = false;
-            for (const fd of rd) { const h = S.fds.get(fd); if (!h) continue;
-              if (h.fifo) { h.fifo.readWaiters.push(() => fin(true)); hasOther = true; }
-              else if (h.spair) { h.spair.rd.readWaiters.push(() => fin(true)); hasOther = true; }
-              else if (h.pty !== undefined) { const p = ptys.get(h.pty); (h.master ? p.masterWaiters : p.slaveWaiters).push(() => fin(true)); hasOther = true; }
-              else if (h.tfd) { h.tfd.waiters.push(() => fin(true)); hasOther = true; }
-              else if (h.fusedev) { h.fusedev.readWaiters.push(() => fin(true)); hasOther = true; }
-              else if (h.std === 0) { stdinWaiters.push(() => fin(true)); hasOther = true; }
-              else if (h.sock) hasSock = true; }
-            for (const fd of wr) { const h = S.fds.get(fd); if (h && h.sock && h.sock.connecting) hasSock = true; }
-            let ms = hasSock ? 15 : (hasOther ? Infinity : 50);
-            ms = Math.min(ms, remaining);
-            if (Number.isFinite(ms)) setTimeout(() => fin(false), ms);
-          });
+          let hasSock = false; const lists = [];
+          for (const fd of rd) { const h = S.fds.get(fd), l = h && S.waitList(h); if (l) lists.push(l); else if (h && h.sock) hasSock = true; }
+          for (const fd of wr) { const h = S.fds.get(fd); if (h && h.sock && h.sock.connecting) hasSock = true; }
+          const woke = await S.waitAny(lists, Math.min(hasSock ? 15 : (lists.length ? Infinity : 50), remaining));
           if (woke === 'sig') { const v = await (back(), S).onSigWakeAsync(false); if (v !== null) return v; }
         } } finally { if (unmask) unmask(); } }
       case 'epoll_wait': case 'epoll_pwait': { // suspend-capable epoll: waiters for fifos/ptys/stdin, ticker for sockets
@@ -10125,20 +10133,9 @@ class Process {
           const fconns = [];   // FUSE daemons waiting here count as able to serve (fuseRequest's EDEADLK guard)
           for (const [fd, it] of h.ep) { const hh = (it.events & 1) && S.fds.get(fd); if (hh && hh.fusedev) { fconns.push(hh.fusedev); hh.fusedev.parked++; } }
           let woke;
-          try { woke = await S.sigRace((fin) => {
-            let hasSock = false, hasOther = false;
-            for (const [fd, it] of h.ep) { if (!(it.events & 1)) continue; const hh = S.fds.get(fd); if (!hh) continue;
-              if (hh.fifo) { hh.fifo.readWaiters.push(() => fin(true)); hasOther = true; }
-              else if (hh.spair) { hh.spair.rd.readWaiters.push(() => fin(true)); hasOther = true; }
-              else if (hh.pty !== undefined) { const p = ptys.get(hh.pty); (hh.master ? p.masterWaiters : p.slaveWaiters).push(() => fin(true)); hasOther = true; }
-              else if (hh.tfd) { hh.tfd.waiters.push(() => fin(true)); hasOther = true; }
-              else if (hh.fusedev) { hh.fusedev.readWaiters.push(() => fin(true)); hasOther = true; }
-              else if (hh.std === 0) { stdinWaiters.push(() => fin(true)); hasOther = true; }
-              else if (hh.sock) hasSock = true; }
-            let ms = hasSock ? 15 : (hasOther ? Infinity : 50);
-            ms = Math.min(ms, remaining);
-            if (Number.isFinite(ms)) setTimeout(() => fin(false), ms);
-          }); } finally { for (const c of fconns) c.parked--; }
+          let hasSock = false; const lists = [];
+          for (const [fd, it] of h.ep) { const hh = (it.events & 1) && S.fds.get(fd), l = hh && S.waitList(hh); if (l) lists.push(l); else if (hh && hh.sock) hasSock = true; }
+          try { woke = await S.waitAny(lists, Math.min(hasSock ? 15 : (lists.length ? Infinity : 50), remaining)); } finally { for (const c of fconns) c.parked--; }
           if (woke === 'sig') { const v = await (back(), S).onSigWakeAsync(false); if (v !== null) return v; }
         } } finally { if (unmask) unmask(); } }
       default: return (back(), S).sys(name, a);
@@ -10238,18 +10235,12 @@ class Process {
       const fconns = r.waitFifos.filter((f) => f instanceof FuseConn);
       for (const c of fconns) c.parked++;
       let woke;
-      try { woke = await S.sigRace((fin) => {
-        for (const f of r.waitFifos) f.readWaiters.push(() => fin(true));
-        for (const wl of r.waitPtys) wl.push(() => fin(true));
-        if (r.waitStdin) stdinWaiters.push(() => fin(true));
-        // A WISP socket has no event-driven waiter â€” its readiness must be re-polled on
-        // a short ticker, ALWAYS, even when a pty/stdin/fifo waiter is also armed. Without
-        // this, poll([socket, stdin]) blocks on stdin and never notices socket data (the
-        // ssh handshake deadlock). Also tick when there's nothing else to wake us.
-        let ms = r.waitSock ? 15 : ((!r.waitFifos.length && !r.waitPtys.length && !r.waitStdin) ? 50 : Infinity);
-        ms = Math.min(ms, remaining);
-        if (Number.isFinite(ms)) setTimeout(() => fin(false), ms);
-      }); } finally { for (const c of fconns) c.parked--; }
+      // A WISP socket has no event-driven waiter â€” its readiness must be re-polled on
+      // a short ticker, ALWAYS, even when a pty/stdin/fifo waiter is also armed. Without
+      // this, poll([socket, stdin]) blocks on stdin and never notices socket data (the
+      // ssh handshake deadlock). Also tick when there's nothing else to wake us.
+      const lists = [...r.waitFifos.map((f) => f.readWaiters), ...r.waitPtys]; if (r.waitStdin) lists.push(stdinWaiters);
+      try { woke = await S.waitAny(lists, Math.min(r.waitSock ? 15 : (lists.length ? Infinity : 50), remaining)); } finally { for (const c of fconns) c.parked--; }
       if (woke === 'sig') { S.curTid = tid; const v = await S.onSigWakeAsync(false); if (v !== null) return v; }
     } } finally { if (unmask) unmask(); }
   }
