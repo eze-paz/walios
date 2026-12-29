@@ -14,6 +14,12 @@ _glibver=2.90.2
 source="https://archive.xfce.org/src/xfce/thunar/${pkgver%.*}/thunar-$pkgver.tar.bz2
 	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
 
+prepare() {
+	default_prepare
+	# "Warning: you are using the root account" is not true here: root is only root of this browser tab, and the desktop has no other user
+	sed -i 's/G_UNLIKELY (geteuid () == 0)/FALSE/' thunar/thunar-window.c && ! grep -q 'G_UNLIKELY (geteuid () == 0)' thunar/thunar-window.c || return 1
+}
+
 build() {
 	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
 	./configure --build=$CBUILD --host=$CHOST --prefix=/usr --sysconfdir=/etc --libexecdir=/usr/lib --localstatedir=/var --enable-static --disable-shared --disable-nls --disable-introspection --disable-gtk-doc --enable-gio-unix --disable-gudev 		--disable-notifications --disable-exif --enable-pcre2 		--disable-apr-plugin --disable-sbr-plugin --disable-tpa-plugin --disable-uca-plugin --disable-wallpaper-plugin

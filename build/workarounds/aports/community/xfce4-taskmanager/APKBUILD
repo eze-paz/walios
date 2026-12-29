@@ -13,6 +13,12 @@ _glibver=2.90.2
 source="https://archive.xfce.org/src/apps/xfce4-taskmanager/${pkgver%.*}/xfce4-taskmanager-$pkgver.tar.xz
 	https://download.gnome.org/sources/glib/${_glibver%.*}/glib-$_glibver.tar.xz"
 
+prepare() {
+	default_prepare
+	# "Warning: you are using the root account" is not true here: root is only root of this browser tab, and the desktop has no other user
+	sed -i 's/geteuid () == 0/FALSE/' src/process-window.c && ! grep -q 'geteuid () == 0' src/process-window.c || return 1
+}
+
 build() {
 	. "${FARM_CI_DIR:?}"/glib-tools.sh && glib_tools "$srcdir/glib-$_glibver" "$srcdir/glibtools" || return 1
 	abuild-meson -Dx11=enabled -Dwnck=enabled -Dskel=false . output
