@@ -608,7 +608,6 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
       }
     });
     socket.on('error', shutdown);
-    socket.on('end', shutdown);   // the client is gone without a close frame (Safari's engine when it quits): node leaves an upgraded socket half open, for good
     socket.on('close', shutdown);
     socket.on('end', shutdown);   // http's sockets may stay half open: without this a dropped client is kept for good
   });
