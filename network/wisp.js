@@ -137,7 +137,16 @@ function usage() {
     if (m !== minute) { minute = m; for (const u of ips.values()) u.reqs = 0; }
     if (d !== day) { day = d; all.bytes = 0; for (const [k, u] of ips) { u.bytes = 0; if (!u.conns) ips.delete(k); } }
   };
-  return { all, get(k) { roll(); let u = ips.get(k); if (!u) ips.set(k, u = { conns: 0, bytes: 0, reqs: 0 }); return u; } };
+  // Which limits were reached, first time per UTC day (today and yesterday): a host can report them.
+  const reached = new Map();
+  const hit = (limit) => {
+    const at = new Date().toISOString(), key = at.slice(0, 10) + ' ' + limit;
+    if (reached.has(key)) return;
+    const old = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+    for (const k of reached.keys()) if (k.slice(0, 10) < old) reached.delete(k);
+    reached.set(key, { limit, value: envNum(limit), at });
+  };
+  return { all, hit, reached: () => [...reached.values()], get(k) { roll(); let u = ips.get(k); if (!u) ips.set(k, u = { conns: 0, bytes: 0, reqs: 0 }); return u; } };
 }
 
 function hostAllowed(host, allow) {
@@ -249,6 +258,8 @@ function connectFailReason(e) {
  *                      separately-managed shared secret.
  * @param onOpen        optional `(socket, user) => void`, called once per accepted
  *                      connection (a host can meter its bytes).
+ * @returns {{ limitsReached: () => { limit: string, value: number, at: string }[] }}
+ *                      the WISP_MAX_* limits reached today and yesterday (UTC).
  */
 function attachWisp(server, log = console, verifySession = null, onOpen = null) {
   const used = usage();
@@ -304,10 +315,11 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
     }
 
     const who = clientKey(req), mine = used.get(who);
-    const over = () => (cfg.dayBytes && used.all.bytes >= cfg.dayBytes ? 'daily total used up'
-      : cfg.dayBytesPerIp && mine.bytes >= cfg.dayBytesPerIp ? `${who} used up its day` : '');
-    const full = over() || (cfg.maxConns && used.all.conns >= cfg.maxConns ? 'too many connections'
-      : cfg.maxConnsPerIp && mine.conns >= cfg.maxConnsPerIp ? `too many connections from ${who}` : '');
+    const hit = (limit, why) => { used.hit(limit); return why; };
+    const over = () => (cfg.dayBytes && used.all.bytes >= cfg.dayBytes ? hit('WISP_MAX_MB_PER_DAY', 'daily total used up')
+      : cfg.dayBytesPerIp && mine.bytes >= cfg.dayBytesPerIp ? hit('WISP_MAX_MB_PER_DAY_PER_IP', `${who} used up its day`) : '');
+    const full = over() || (cfg.maxConns && used.all.conns >= cfg.maxConns ? hit('WISP_MAX_CONNS', 'too many connections')
+      : cfg.maxConnsPerIp && mine.conns >= cfg.maxConnsPerIp ? hit('WISP_MAX_CONNS_PER_IP', `too many connections from ${who}`) : '');
     if (full) { log.warn?.(`[wisp] refused: ${full}`); return socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n'); }
     used.all.conns++; mine.conns++;
     socket.once('close', () => { used.all.conns--; mine.conns--; });
@@ -350,7 +362,7 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
       used.get(who); mine.bytes += n; used.all.bytes += n;
       const why = over(); if (why && !closed) { log.warn?.(`[wisp] cut off: ${why}`); shutdown(); }
     };
-    const tooFast = () => { used.get(who); return ++mine.reqs > cfg.perMinute && cfg.perMinute > 0; };
+    const tooFast = () => { used.get(who); return ++mine.reqs > cfg.perMinute && cfg.perMinute > 0 && !!hit('WISP_MAX_REQUESTS_PER_MIN_PER_IP', 'throttled'); };
     // The browser reads slowly: its streams' sockets wait, instead of the bytes piling up here.
     socket.on('drain', () => { for (const e of streams.values()) if (e.held) { e.held = false; if (!e.rxPaused) e.sock?.resume(); } });
 
@@ -599,6 +611,7 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
     socket.on('close', shutdown);
     socket.on('end', shutdown);   // http's sockets may stay half open: without this a dropped client is kept for good
   });
+  return { limitsReached: used.reached };
 }
 
 module.exports = { attachWisp, decodeFrames, encodeFrame, acceptKey, hostAllowed, clientKey };
