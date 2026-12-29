@@ -1,0 +1,145 @@
+--- a/mono/metadata/loader.c
++++ b/mono/metadata/loader.c
+@@ -62,7 +62,6 @@
+ static MonoCoopMutex loader_mutex;
+ static mono_mutex_t global_loader_data_mutex;
+ static gboolean loader_lock_inited;
+-static gboolean loader_lock_track_ownership;
+ 
+ /*
+  * This TLS variable holds how many times the current thread has acquired the loader 
+@@ -70,7 +69,19 @@
+  */
+ static MonoNativeTlsKey loader_lock_nest_id;
+ 
++/*
++ * Assemblies this thread loaded while it held the loader lock. Their AssemblyLoad event runs
++ * managed code, which may wait for a thread that needs the lock: it fires after the last unlock.
++ */
++static MonoNativeTlsKey loader_lock_loaded_id;
++
+ MonoDefaults mono_defaults;
++
++void
++mono_domain_fire_assembly_load_deferred (MonoAssembly *assembly);
++
++gboolean
++mono_loader_defer_assembly_load (MonoAssembly *assembly);
+ 
+ /* Statistics */
+ static gint32 inflated_signatures_size;
+@@ -92,6 +103,7 @@
+ 		mono_global_loader_cache_init ();
+ 
+ 		mono_native_tls_alloc (&loader_lock_nest_id, NULL);
++		mono_native_tls_alloc (&loader_lock_loaded_id, NULL);
+ 
+ 		mono_counters_init ();
+ 		mono_counters_register ("Inflated signatures size",
+@@ -116,6 +128,7 @@
+ 	mono_global_loader_cache_cleanup ();
+ 
+ 	mono_native_tls_free (loader_lock_nest_id);
++	mono_native_tls_free (loader_lock_loaded_id);
+ 
+ 	mono_coop_mutex_destroy (&loader_mutex);
+ 	mono_os_mutex_destroy (&global_loader_data_mutex);
+@@ -143,9 +156,7 @@
+ mono_loader_lock (void)
+ {
+ 	mono_locks_coop_acquire (&loader_mutex, LoaderLock);
+-	if (G_UNLIKELY (loader_lock_track_ownership)) {
+-		mono_native_tls_set_value (loader_lock_nest_id, GUINT_TO_POINTER (GPOINTER_TO_UINT (mono_native_tls_get_value (loader_lock_nest_id)) + 1));
+-	}
++	mono_native_tls_set_value (loader_lock_nest_id, GUINT_TO_POINTER (GPOINTER_TO_UINT (mono_native_tls_get_value (loader_lock_nest_id)) + 1));
+ }
+ 
+ /**
+@@ -154,10 +165,33 @@
+ void
+ mono_loader_unlock (void)
+ {
++	guint nest = GPOINTER_TO_UINT (mono_native_tls_get_value (loader_lock_nest_id)) - 1;
++	GSList *loaded;
++
++	mono_native_tls_set_value (loader_lock_nest_id, GUINT_TO_POINTER (nest));
+ 	mono_locks_coop_release (&loader_mutex, LoaderLock);
+-	if (G_UNLIKELY (loader_lock_track_ownership)) {
+-		mono_native_tls_set_value (loader_lock_nest_id, GUINT_TO_POINTER (GPOINTER_TO_UINT (mono_native_tls_get_value (loader_lock_nest_id)) - 1));
+-	}
++
++	if (nest == 0 && G_UNLIKELY ((loaded = (GSList *)mono_native_tls_get_value (loader_lock_loaded_id)))) {
++		mono_native_tls_set_value (loader_lock_loaded_id, NULL);
++		for (GSList *l = loaded; l; l = l->next)
++			mono_domain_fire_assembly_load_deferred ((MonoAssembly *)l->data);
++		g_slist_free (loaded);
++	}
++}
++
++/*
++ * mono_loader_defer_assembly_load:
++ *
++ *   If the current thread holds the loader lock, keep ASSEMBLY's AssemblyLoad event until it
++ * lets go of the lock, and return TRUE.
++ */
++gboolean
++mono_loader_defer_assembly_load (MonoAssembly *assembly)
++{
++	if (!mono_loader_lock_is_owned_by_self ())
++		return FALSE;
++	mono_native_tls_set_value (loader_lock_loaded_id, g_slist_append ((GSList *)mono_native_tls_get_value (loader_lock_loaded_id), assembly));
++	return TRUE;
+ }
+ 
+ /*
+@@ -170,7 +204,7 @@
+ void
+ mono_loader_lock_track_ownership (gboolean track)
+ {
+-	loader_lock_track_ownership = track;
++	/* always tracked, see mono_loader_defer_assembly_load () */
+ }
+ 
+ /*
+@@ -182,8 +216,6 @@
+ gboolean
+ mono_loader_lock_is_owned_by_self (void)
+ {
+-	g_assert (loader_lock_track_ownership);
+-
+ 	return GPOINTER_TO_UINT (mono_native_tls_get_value (loader_lock_nest_id)) > 0;
+ }
+ 
+--- a/mono/metadata/appdomain.c
++++ b/mono/metadata/appdomain.c
+@@ -1511,6 +1511,21 @@
+ 	HANDLE_FUNCTION_RETURN ();
+ }
+ 
++gboolean
++mono_loader_defer_assembly_load (MonoAssembly *assembly);
++
++void
++mono_domain_fire_assembly_load_deferred (MonoAssembly *assembly);
++
++/* The event of an assembly loaded under the loader lock, now that the lock is free */
++void
++mono_domain_fire_assembly_load_deferred (MonoAssembly *assembly)
++{
++	ERROR_DECL (error);
++	mono_domain_fire_assembly_load_event (mono_domain_get (), assembly, error);
++	mono_error_cleanup (error);
++}
++
+ static void
+ mono_domain_fire_assembly_load (MonoAssemblyLoadContext *alc, MonoAssembly *assembly, gpointer user_data, MonoError *error_out)
+ {
+@@ -1532,7 +1547,7 @@
+ 	add_assemblies_to_domain (domain, assembly, NULL);
+ 	mono_domain_assemblies_unlock (domain);
+ 
+-	if (assembly->context.kind != MONO_ASMCTX_INTERNAL)
++	if (assembly->context.kind != MONO_ASMCTX_INTERNAL && !mono_loader_defer_assembly_load (assembly))
+ 		mono_domain_fire_assembly_load_event (domain, assembly, error_out);
+ 
+ leave:

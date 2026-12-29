@@ -1,0 +1,27 @@
+# TEMPORARY: Wine Mono's runtime (libmono-2.0-x86_64.dll) with build/os/wine-mono/*.patch
+name: wine-mono
+on:
+  push: { branches: [mono-loader-lock], paths: [".github/workflows/wine-mono.yml", "build/os/wine-mono/**"] }
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Source
+        run: |
+          cd "$RUNNER_TEMP"; git clone -q --depth 1 -b wine-mono-11.3.0 https://github.com/wine-mono/wine-mono.git src; cd src
+          git submodule update -q --init --depth 1 mono; cd mono; git submodule update -q --init --recursive --depth 1
+          for p in "$GITHUB_WORKSPACE"/build/os/wine-mono/*.patch; do git apply --verbose "$p"; done
+      - name: Tools
+        run: sudo apt-get update -qq; sudo apt-get install -y -qq libtool-bin gettext cmake automake autoconf g++ python3 wget >/dev/null
+      - name: Runtime
+        run: |
+          cd "$RUNNER_TEMP/src"; make -j"$(nproc)" libmono-2.0-x86_64.dll >/tmp/m.log 2>&1 || { grep -nE "error|Error|not found" /tmp/m.log | head -20 | cut -c1-250 | sed "s/^/::error::/"; tail -30 /tmp/m.log; exit 1; }
+          ls -l image/bin
+      - name: Release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create wine-mono-rt-${{ github.run_number }} "$RUNNER_TEMP/src/image/bin/libmono-2.0-x86_64.dll" --prerelease --target "$GITHUB_SHA" -t "Wine Mono 11.3.0 runtime, test build ${{ github.run_number }}" -n "build/os/wine-mono patches on wine-mono 11.3.0 (test build)"
+# run 1
