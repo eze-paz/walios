@@ -1,0 +1,7 @@
+{
+  // walios has no logo among fastfetch's own; the lines a browser tab has no answer for (GPU, battery, disks...) are left out
+  "logo": { "source": "/usr/share/fastfetch/walios.txt", "type": "file", "padding": { "top": 1, "left": 1, "right": 3 } },
+  "display": { "color": { "keys": "light_cyan", "title": "light_blue" } },
+  "modules": ["break", { "type": "title", "format": "{user-name-colored}@{#light_blue}walios" }, "separator", "os", { "type": "custom", "key": "Host", "format": "this browser tab" }, "kernel", "uptime", "shell",
+    { "type": "de", "key": "Desktop" }, { "type": "cpu", "format": "WebAssembly, {cores-logical} threads" }, "break", "colors"]
+}

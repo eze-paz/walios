@@ -17,6 +17,8 @@ source="https://archive.xfce.org/src/apps/mousepad/${pkgver%.*}/mousepad-$pkgver
 
 prepare() {
 	default_prepare
+	# "Warning: you are using the root account" is not true here: root is only root of this browser tab, and the desktop has no other user
+	sed -i 's/G_UNLIKELY (geteuid () == 0)/FALSE/' mousepad/mousepad-window.c && ! grep -q 'G_UNLIKELY (geteuid () == 0)' mousepad/mousepad-window.c || return 1
 	# the GResource object lives in static libmousepad: keep it in the mousepad executable
 	sed -i "s/^  link_with: \[\$/  link_args: ['-Wl,--undefined=mousepad_get_resource', '-Wl,--export-if-defined=mousepad_get_resource'], link_with: [/" mousepad/meson.build
 	grep -n "link_args" mousepad/meson.build >&2

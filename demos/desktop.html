@@ -10,28 +10,24 @@
      keyboard back over XTEST. Packages come from the farm's releases on the package CDN and are
      kept in Cache Storage, so only the first visit downloads them. -->
 <style>
-  :root{--bg:#0b1014;--panel:#121a20;--line:#24323a;--text:#d6e1e8;--dim:#7d8e99;--mint:#34e5a0;--red:#ff6b6b;
+  :root{--bg:#0b1014;--panel:#121a20;--line:#24323a;--text:#d6e1e8;--mint:#34e5a0;
     --mono:"IBM Plex Mono",Menlo,Consolas,monospace;--sans:system-ui,-apple-system,"Segoe UI",sans-serif}
   html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.5 var(--sans);overflow:hidden}
   #screen{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#000}
   #screen canvas{display:none;max-width:100%;max-height:100%;outline:none;cursor:default}
-  #intro{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
-  #card{width:min(560px,100%);background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:26px 28px;box-sizing:border-box}
-  h1{margin:0 0 6px;font:600 22px/1.3 var(--sans)}
-  h1 b{color:var(--mint)}
-  p{margin:8px 0;color:var(--dim)}
-  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:18px}
+  #intro{position:fixed;inset:0;z-index:4;background:#050a1a;transition:opacity .9s ease,transform .9s ease}
+  #intro.out{opacity:0;transform:scale(1.015);pointer-events:none}
+  #intro canvas{position:absolute;inset:0;width:100%;height:100%}
+  #cap{position:absolute;left:0;right:0;top:79%;padding:0 20px;text-align:center}
+  h1{margin:0;font:500 clamp(20px,3.4vh,34px)/1.25 var(--sans);color:#eef6fb;text-wrap:balance}
+  #stage{margin:8px auto 0;max-width:640px;font-size:15px;color:#a9c3d8;font-variant-numeric:tabular-nums}
+  #go{display:none;margin:14px auto 0}
+  #links{position:absolute;left:16px;bottom:12px;display:flex;gap:18px;font-size:13px}
+  #links a{color:#8fabc2;text-decoration:none}
+  #links a:hover{color:#eef6fb}
   button{font:600 14px/1 var(--sans);border-radius:9px;padding:11px 16px;cursor:pointer;border:1px solid var(--mint);background:var(--mint);color:#06281a}
   button.ghost{background:transparent;color:var(--text);border-color:var(--line)}
-  button:disabled{opacity:.5;cursor:default}
-  a{color:var(--mint)}
-  #prog{display:none;margin-top:18px}
-  #bar{height:8px;border-radius:5px;background:#1b252c;overflow:hidden}
-  #bar i{display:block;height:100%;width:0;background:var(--mint);transition:width .2s}
-  #stage{margin-top:10px;font:13px/1.4 var(--mono);color:var(--text)}
-  #pkgs{margin-top:10px;max-height:180px;overflow:auto;font:12px/1.6 var(--mono);color:var(--dim)}
-  #pkgs .done{color:var(--mint)}
-  #pkgs .err{color:var(--red)}
+  @media (prefers-reduced-motion:reduce){#intro,#intro.out{transform:none}}
   #tools{position:fixed;bottom:8px;right:8px;display:none;gap:6px;z-index:5;opacity:.35;transition:opacity .2s}
   #tools:hover{opacity:1}
   #tools button{padding:6px 10px;font-size:12px}
@@ -43,29 +39,17 @@
 </head>
 <body>
 <div id="screen"><canvas id="x" width="1280" height="800" tabindex="0"></canvas></div>
-<div id="intro"><div id="card">
-  <h1><b>walios</b> desktop</h1>
-  <p>XFCE running inside this browser tab. The X server, window manager, panel, file manager and apps
-    (terminal, text editor, PDF viewer, image viewer, task manager) are Linux programs compiled to WebAssembly,
-    running on walios's kernel. Chromium, in the dock, is Alpine Linux's own x86-64 build, run by an emulator. Nothing runs on a server.</p>
-  <p id="size">The first start downloads about 60 MB of packages, and the everyday apps (50 MB) while you use the desktop. After that, they load from your browser's cache.
-    Chromium is another 240 MB, the first time you open it.</p>
-  <div class="row">
-    <button id="go">Start the desktop</button>
-    <a href="terminal.html" class="ghost" style="text-decoration:none"><button class="ghost" type="button">Back to the terminal</button></a>
-  </div>
-  <div id="prog">
-    <div id="bar"><i></i></div>
-    <div id="stage"></div>
-    <div id="pkgs"></div>
-  </div>
-  <p style="margin-top:18px;font-size:12px">Experimental: a desktop computer's browser with about 4 GB of free memory works best.
-    Startup takes a minute or two. <a href="https://github.com/eze-paz/walios">Source</a></p>
-</div></div>
+<!-- The splash (splash.js): up from the first moment until XFCE has drawn its desktop. -->
+<div id="intro">
+  <canvas id="sky" role="progressbar" aria-label="Starting the desktop" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></canvas>
+  <div id="cap"><h1 id="head">Linux is starting in this tab</h1><div id="stage"></div><button id="go" type="button">Try again</button></div>
+  <div id="links"><a href="terminal.html">Terminal</a><a href="https://github.com/eze-paz/walios">Source</a></div>
+</div>
 <div id="tools"><button class="ghost" id="logbtn" type="button">Log</button><button class="ghost" id="fsbtn" type="button">Full screen</button></div>
 <div id="note" role="status"></div>
 <pre id="log"></pre>
 
+<script src="splash.js?v=1"></script>
 <script src="../kernel/walios-backend.js?v=cfg1"></script>
 <script src="../kernel/walios-x11.js?v=3"></script>
 <!-- Cross-origin isolation (SharedArrayBuffer): the same service-worker shim terminal.html uses. -->
@@ -82,13 +66,19 @@
   const logEl = $('log');
   let logText = '';
   const log = (s) => { if (TRACE && self.__trace) self.__trace.push("[log] " + s); logText += s; if (logText.length > 200000) logText = logText.slice(-150000); if (logEl.style.display === 'block') { logEl.textContent = logText; logEl.scrollTop = logEl.scrollHeight; } };
-  const stage = (s, quiet) => { $('stage').textContent = s; if (!quiet) log('[desktop] ' + s + '\n'); };
-  const bar = (f) => { $('bar').firstChild.style.width = Math.round(Math.max(0, Math.min(1, f)) * 100) + '%'; };
+  let splash = self.WaliosSplash($('sky'));
+  const stage = (s, quiet) => { if (splash) $('stage').textContent = s; if (!quiet) log('[desktop] ' + s + '\n'); };
+  const bar = (f) => { if (splash) { splash.progress(f); $('sky').setAttribute('aria-valuenow', Math.round(f * 100)); } };
+  // The download is three quarters of the penguin; the rest is these steps.
+  const STEPS = { Booting: 0.8, Unpacking: 0.85, 'Starting the X': 0.92, 'Starting XFCE': 1 };
+  const step = (s) => { stage(s); for (const k in STEPS) if (s.startsWith(k)) bar(STEPS[k]); };
+  const fail = (s) => { stage(s); if (splash) { $('head').textContent = 'Linux could not start'; $('go').style.display = 'block'; $('tools').style.display = 'flex'; } };
   const mb = (n) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB';
 
   if (typeof SharedArrayBuffer !== 'function') {
-    $('go').disabled = true;
-    $('size').textContent = 'This page needs cross-origin isolation (SharedArrayBuffer). Reload it once; if that does not help, this browser cannot run walios.';
+    // coi-register.js gets it with a reload, on a first visit: only a page still here after that has a problem
+    setTimeout(() => fail('This browser does not give the page shared memory (SharedArrayBuffer), which walios needs.'), 8000);
+    $('go').onclick = () => location.reload();
     return;
   }
 
@@ -102,15 +92,13 @@
     const cache = await caches.open(ASSET_CACHE).catch(() => null);
     const total = list.reduce((n, p) => n + (p.size || 0), 0);
     let got = 0;
-    const rows = {};
-    $('pkgs').innerHTML = '';
-    for (const p of list) { const d = document.createElement('div'); d.textContent = '· ' + p.name + ' ' + (p.ver || '') + (p.size ? '  ' + mb(p.size) : ''); $('pkgs').appendChild(d); rows[p.name] = d; }
-    const upd = () => { bar(total ? got / total : 0); stage('Downloading packages: ' + mb(got) + ' of ' + mb(total), true); };
+    splash.words(list.map((p) => p.name));
+    const upd = () => { bar(0.75 * got / total); stage(mb(got) + ' of ' + mb(total), true); };
     async function one(p) {
       // p.urls: the file's links in mirror order; the kernel's Cache Storage keys on the link
       let url = p.urls[0];
       for (const u of p.urls) if (cache && await cache.match(u)) { url = u; break; }
-      if (cache && await cache.match(url)) { got += p.size || 0; rows[p.name].className = 'done'; rows[p.name].textContent = '✓ ' + p.name + ' (cached)'; upd(); return; }
+      if (cache && await cache.match(url)) { got += p.size || 0; upd(); return; }
       let last = null;
       for (let t = 0; t < 3; t++) {
         let mine = 0;
@@ -122,12 +110,10 @@
           for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); mine += value.length; got += value.length; upd(); }
           const type = r.headers.get('content-type') || 'application/octet-stream', blob = new Blob(chunks, { type });
           if (cache) await cache.put(url, new Response(blob, { headers: { 'content-type': type } }));
-          rows[p.name].className = 'done'; rows[p.name].textContent = '✓ ' + p.name;
           if (p.size && mine !== p.size) got += p.size - mine;
           upd(); return;
         } catch (e) { got -= mine; last = e; await new Promise((r) => setTimeout(r, 1500)); }
       }
-      rows[p.name].className = 'err'; rows[p.name].textContent = '✗ ' + p.name + ': ' + ((last && last.message) || last);
       throw new Error(p.name + ': ' + ((last && last.message) || last));
     }
     // all at once: a file takes the package host about 0.6 s however small it is, and the browser shares out the connection
@@ -174,19 +160,20 @@
     if (m.on) loading = setTimeout(() => { note('Downloading ' + n[1] + '… (first time only)'); loading = -1; }, 400);
     else { if (loading === -1) note(''); loading = 0; }
   }
-  async function fetchSoon(idx) {
+  async function fetchSoon(idx, progs = idx.desktop.soon || []) {
     const cache = await caches.open(ASSET_CACHE).catch(() => null); if (!cache) return;
-    for (const p of idx.desktop.soon || []) try {
+    for (const p of progs) try {
       const [url] = await WB.links(idx.desktop.programs[p], '../kernel/');
       if (await cache.match(url)) continue;
       const r = await fetch(url, { priority: 'low' }); if (r.ok) await cache.put(url, r);
     } catch (_) {}   // the kernel fetches it itself when it runs
-    self.__soon = true;   // tests: all fetched
   }
 
   // Chromium: a launcher (chromium.sh) and its icon; the browser itself is fetched on the first launch.
   const CHROMIUM_DESKTOP = ['[Desktop Entry]', 'Type=Application', 'Name=Chromium', 'GenericName=Web Browser', "Comment=Alpine's x86-64 Chromium, run by walios's x86-64 emulator",
     'Exec=chromium %U', 'Icon=/usr/share/pixmaps/chromium.png', 'Categories=Network;WebBrowser;', 'StartupNotify=false'].join('\n');
+  const WELCOME = ['#!/bin/sh', 'cd /root/Desktop', 'fastfetch', "printf '\\n  Try:  \\033[1;36mpython3 hello.py\\033[0m   \\033[1;36mls /\\033[0m   \\033[1;36mapk add git\\033[0m\\n\\n'", 'exec sh'].join('\n');
+  const WELCOME_AT = Math.min(80, Math.floor((SW - 40) / 10)) + 'x22+' + Math.max(0, Math.round((SW - 830) / 2)) + '+' + Math.round((SH - 480) / 3);   // clear of the icons where there is room
   const file = (path, text) => `cat > ${path} <<'__EOF'\n${text.replace(/\r/g, '').replace(/\n$/, '')}\n__EOF`;
   const script = (launcher, icon, session) => { const chromium = [
     'mkdir -p /usr/share/pixmaps /usr/share/applications',
@@ -209,10 +196,11 @@
     file('/usr/bin/startxfce4-walios', session),   // the repo's own copy: the packaged one is as old as the package's last build
     'startxfce4-walios >/tmp/session.log 2>&1 &',
     'S=$!',
-    // a first window to look at, once the panel has come up
+    // a first window to look at: a terminal that says what this is (fastfetch). reveal() sends the line it waits for, so it does not slow the start
     // with the session's environment (startxfce4-walios exports it to its own children only)
     'deskenv() { export XDG_RUNTIME_DIR=/run/user/0 XDG_CURRENT_DESKTOP=XFCE XDG_MENU_PREFIX=xfce- DBUS_SESSION_BUS_ADDRESS="$(head -1 /run/user/0/dbus-addr 2>/dev/null)"; s=$(ls -d /usr/share/walios-schemas/*/ 2>/dev/null | tr "\\n" :); export GSETTINGS_SCHEMA_DIR="${s%:}"; }',
-    /[?&]noreadme\b/.test(location.search) ? '' : '( sleep 30; deskenv; mousepad /root/Desktop/README.txt >/tmp/mousepad.log 2>&1; echo "__mousepad exited $?"; tail -c 1500 /tmp/mousepad.log ) &',
+    file('/usr/bin/walios-welcome', WELCOME), 'chmod 755 /usr/bin/walios-welcome',
+    /[?&]noreadme\b/.test(location.search) ? '' : 'exec 3<&0; ( read go <&3; deskenv; exec xfce4-terminal --geometry=' + WELCOME_AT + ' --title=Terminal -x walios-welcome >/tmp/terminal.log 2>&1 ) &',
     // ?debug: what the session's programs said, a minute in (the Log button shows it)
     /[?&]debug\b/.test(location.search) ? '( sleep 100; deskenv; echo __DEBUG; ps; for f in /tmp/thunar-daemon.log /tmp/xfdesktop.log; do echo "== $f"; tail -c 2000 $f; done ) & ( while sleep 5; do s=$(wc -c < /tmp/chromium.log 2>/dev/null); [ "$s" = "$o" ] || { tail -c +$((${o:-0}+1)) /tmp/chromium.log | cut -c1-300; o=$s; }; done ) &' : '',
     'wait $S',
@@ -226,7 +214,25 @@
     return r.text();
   }
 
-  let worker = null, sess = null, onUp = null;
+  // The splash goes when the desktop is there: the X server's screen is bare for seconds after it answers, then the panel, the
+  // wallpaper, the icons and the dock come one by one. Drawn = many colours (220 and more; 73 at most before the wallpaper), and the same picture for 0.6 s. After two minutes, whatever is there.
+  function reveal(canvas) {
+    const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }), t0 = Date.now(); c.width = 64; c.height = 40;
+    let was = '', same = 0;
+    const look = setInterval(() => {
+      g.drawImage(canvas, 0, 0, 64, 40);
+      const px = new Uint32Array(g.getImageData(0, 0, 64, 40).data.buffer), now = px.join();
+      same = now === was ? same + 1 : 0; was = now;
+      if (!(same >= 3 && new Set(px).size > 120) && Date.now() - t0 < 120000) return;
+      clearInterval(look);
+      worker.postMessage({ t: 'stdin', data: '\n' });
+      $('intro').classList.add('out'); $('tools').style.display = 'flex';
+      try { canvas.focus({ preventScroll: true }); } catch (_) {}
+      setTimeout(() => { splash.stop(); splash = null; $('intro').remove(); }, 1000);
+    }, 200);
+  }
+
+  let worker = null, sess = null, onUp = null, revealing = false;
   function connect() {
     const X = self.WaliosX11, canvas = $('x');
     canvas.width = SW; canvas.height = SH;
@@ -239,15 +245,13 @@
       if (onUp) { onUp(); onUp = null; }
       log('[desktop] display ' + info.width + 'x' + info.height + (s.stats.fbuf ? ', zero-copy framebuffer' : '') + '\n');
       canvas.style.display = 'block';
-      $('intro').style.display = 'none';
-      $('tools').style.display = 'flex';
-      try { canvas.focus({ preventScroll: true }); } catch (_) {}
+      if (splash && !revealing) { revealing = true; reveal(canvas); }
     }, (e) => { log('[desktop] display connect failed: ' + ((e && e.message) || e) + ', retrying\n'); setTimeout(connect, 1500); });
     s.onclose = (e) => { if (sess === s) { sess = null; log('[desktop] display closed: ' + ((e && e.message) || '') + '\n'); setTimeout(connect, 1500); } };
   }
 
   async function start() {
-    $('go').disabled = true; $('prog').style.display = 'block';
+    $('go').style.display = 'none'; $('head').textContent = 'Linux is starting in this tab';
     try {
       stage('Reading the package list…');
       // The desktop's programs and tarballs: package-index.json's desktop section
@@ -257,8 +261,8 @@
         tars: await Promise.all(idx.desktop.tars.map(async (t) => Object.assign({}, t, { size: idx.files[t.file].size, urls: await WB.links(t.file, '../kernel/') }))) };
       const boot = [...START_PROGRAMS.map((p) => [p, idx.desktop.programs[p]]), ...BOOT_FILES.map((f) => f.replace(/^pkg:|\?.*$/g, '')).map((f) => [f.replace(/\..*$/, ''), f])];
       await fetchAll(list.tars.concat(await Promise.all(boot.filter(([, f]) => idx.files[f]).map(async ([name, f]) => ({ name, size: idx.files[f].size, urls: await WB.links(f, '../kernel/') })))));
-      bar(1);
-      stage('Booting the walios kernel…');
+      fetchSoon(idx, ['xfce4-terminal']);   // the first window: here by the time XFCE has started
+      step('Booting the walios kernel…');
       worker = new Worker('../kernel/wali-worker.js?v=' + KERNEL_V);
       self.__desktopWorker = worker;
       let lineBuf = '';
@@ -267,7 +271,7 @@
         lineBuf += s; let k;
         while ((k = lineBuf.indexOf('\n')) >= 0) {
           const line = lineBuf.slice(0, k); lineBuf = lineBuf.slice(k + 1);
-          if (line.startsWith('__STAGE ')) stage(line.slice(8).replace(/^./, (c) => c.toUpperCase()) + '…');
+          if (line.startsWith('__STAGE ')) step(line.slice(8).replace(/^./, (c) => c.toUpperCase()) + '…');
           else if (line === '__XREADY') connect();
         }
       };
@@ -298,7 +302,7 @@
             }, 4000);
           } catch (e) { const i32 = new Int32Array(m.sab); i32[0] = -1; Atomics.notify(i32, 0); }
         }
-        else if (m.t === 'exit') { stage('walios exited (' + m.code + ')'); }
+        else if (m.t === 'exit') { fail('walios exited (' + m.code + ')'); }
       };
       const manifest = {};
       for (const [prog, file] of Object.entries(list.programs)) manifest[prog] = 'pkg:' + file;
@@ -313,14 +317,15 @@
       if (TRACE) msg.strace = true;
       delete msg.opfs;   // a demo: the guest's /root lives in memory, not in this site's storage
       msg.cwd = '/root';
-      stage('Unpacking ' + list.tars.length + ' packages into walios…');
+      step('Unpacking ' + list.tars.length + ' packages into walios…');
       // Networking (Chromium, curl, apk from the web) needs a WISP relay, as on terminal.html:
-      // ?wisp=wss://your-relay/wisp once (shared localStorage key); default is a public relay.
+      // ?wisp=wss://your-relay/wisp once (shared localStorage key); default is the demo's own.
       const RELAY_URL = (() => {
         const q = new URLSearchParams(location.search).get('wisp');
         try { if (q !== null) { if (q) localStorage.setItem('walios-wisp', q); else localStorage.removeItem('walios-wisp'); } } catch (_) {}
-        // Default: Mercury Workshop's public relay (the WISP authors'); ?wisp=off turns networking off.
-        const DEF = 'wss://wisp.mercurywork.shop/';
+        // Default: a small relay for this demo (network/, with its limits on: web ports only, a daily
+        // allowance per visitor, this site only); ?wisp=off turns networking off.
+        const DEF = 'wss://15-188-122-16.sslip.io/wisp';
         let v; try { v = q || localStorage.getItem('walios-wisp') || DEF; } catch (_) { v = q || DEF; }
         return v === 'off' ? '' : v;
       })();
@@ -329,19 +334,17 @@
         new Worker('../kernel/wisp-worker.js?v=4').postMessage({ t: 'sab', sab: wispSab, url: RELAY_URL });
         worker.postMessage({ t: 'wisp-sab', sab: wispSab });
       }
-      onUp = () => setTimeout(() => fetchSoon(idx), 5000);   // once the session has its own programs
+      onUp = () => setTimeout(() => fetchSoon(idx).then(() => { self.__soon = true; }), 5000);   // once the session has its own programs
       worker.postMessage(msg);
     } catch (e) {
-      stage('Could not start: ' + ((e && e.message) || e));
-      $('go').disabled = false; $('go').textContent = 'Try again';
+      fail((e && e.message) || String(e));
     }
   }
 
-  $('go').onclick = start;
+  $('go').onclick = () => { if (worker) location.reload(); else start(); };
   $('logbtn').onclick = () => { const on = logEl.style.display !== 'block'; logEl.style.display = on ? 'block' : 'none'; if (on) { logEl.textContent = logText; logEl.scrollTop = logEl.scrollHeight; } };
   $('fsbtn').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); };
-  $('size').textContent += ' Screen: ' + SW + '×' + SH + '.';
-  if (/[?&]autostart\b/.test(location.search)) start();
+  start();
 })();
 </script>
 </body>

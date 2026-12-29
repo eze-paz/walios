@@ -9,7 +9,8 @@
 //   WISP_ENABLED=1 node network/wisp-standalone.mjs [port]
 //
 // Same env vars as the real thing: WISP_ALLOW_HOSTS, WISP_ALLOW_PORTS,
-// WISP_ALLOW_ORIGINS, WISP_TOKEN.
+// WISP_ALLOW_ORIGINS, WISP_TOKEN. GET /limits lists the WISP_MAX_* limits reached today and
+// yesterday, as JSON, for a monitor (behind a proxy, keep that path to the monitor's address).
 
 import http from "node:http";
 import { createRequire } from "node:module";
@@ -18,11 +19,12 @@ const require = createRequire(import.meta.url);
 const { attachWisp } = require("./wisp.js");
 
 const port = Number(process.argv[2] || process.env.PORT || 6970);
-const server = http.createServer((_req, res) => {
+const server = http.createServer((req, res) => {
+    if (req.url === "/limits") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(relay.limitsReached()));
     res.writeHead(200, { "content-type": "text/plain" });
     res.end("wisp relay: connect a WebSocket to /wisp\n");
 });
-attachWisp(server, console);
+const relay = attachWisp(server, console);
 server.listen(port, "127.0.0.1", () => {
     console.log(`wisp relay on ws://127.0.0.1:${port}/wisp`);
     console.log(`  enabled: ${process.env.WISP_ENABLED === "1"}`);
