@@ -20,8 +20,8 @@ jobs:
       - name: Runtime
         run: |
           cd "$RUNNER_TEMP/src"; make -j"$(nproc)" libmono-2.0-x86_64.dll >/tmp/m.log 2>&1 || { grep -nE "error|Error|not found" /tmp/m.log | head -20 | cut -c1-250 | sed "s/^/::error::/"; tail -30 /tmp/m.log; exit 1; }
-          ls -l image/bin
+          ls -l image/bin; F=$(find . -name "libmono*2.0*.dll" -size +4M | xargs ls -S | head -1); ls -l $F; x86_64-w64-mingw32-nm -n $F 2>/dev/null | grep -i " t " > /tmp/syms.txt || true; wc -l /tmp/syms.txt
       - name: Release
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create wine-mono-rt-${{ github.run_number }} "$RUNNER_TEMP/src/image/bin/libmono-2.0-x86_64.dll" --prerelease --target "$GITHUB_SHA" -t "Wine Mono 11.3.0 runtime, test build ${{ github.run_number }}" -n "build/os/wine-mono patches on wine-mono 11.3.0 (test build)"
-# run 4
+        run: gh release create wine-mono-rt-${{ github.run_number }} "$RUNNER_TEMP/src/image/bin/libmono-2.0-x86_64.dll" /tmp/syms.txt --prerelease --target "$GITHUB_SHA" -t "Wine Mono 11.3.0 runtime, test build ${{ github.run_number }}" -n "build/os/wine-mono patches on wine-mono 11.3.0 (test build)"
+# run 5
