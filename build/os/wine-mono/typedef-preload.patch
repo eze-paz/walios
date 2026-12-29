@@ -1,0 +1,155 @@
+diff --git a/mono/metadata/class-init.c b/mono/metadata/class-init.c
+index 72a3fab..80ae477 100644
+--- a/mono/metadata/class-init.c
++++ b/mono/metadata/class-init.c
+@@ -397,6 +397,125 @@ mono_class_set_failure_and_error (MonoClass *klass, MonoError *error, const char
+ 	mono_error_set_type_load_class (error, klass, "%s", msg);
+ }
+ 
++/* The typedefs whose references are being loaded, innermost first */
++typedef struct _PreloadChain {
++	guint32 idx;
++	const struct _PreloadChain *outer;
++} PreloadChain;
++
++static void
++preload_typedef_references (MonoImage *image, guint32 type_token, const PreloadChain *chain);
++
++/* The class of a typeref, made while the loader lock is free. Failures are reported when it is used. */
++static void
++preload_token (MonoImage *image, guint32 token, const PreloadChain *chain)
++{
++	if (mono_metadata_token_table (token) == MONO_TABLE_TYPEREF) {
++		ERROR_DECL (error);
++		mono_class_from_typeref_checked (image, token, error);
++		mono_error_cleanup (error);
++	} else if (mono_metadata_token_table (token) == MONO_TABLE_TYPEDEF) {
++		ERROR_DECL (error);
++		preload_typedef_references (image, token, chain);
++		/* make it too, so that it is gone through once: under the lock, its libraries are here */
++		mono_loader_lock ();
++		mono_class_create_from_typedef (image, token, error);
++		mono_loader_unlock ();
++		mono_error_cleanup (error);
++	}
++}
++
++/* The classes named in a type signature. Returns where it ends, NULL for the kinds a parent or interface seldom has. */
++static const char *
++preload_signature (MonoImage *image, const char *p, const PreloadChain *chain, gboolean argument)
++{
++	int kind = *p++;
++
++	while (kind == MONO_TYPE_SZARRAY)
++		kind = *p++;
++	if (kind == MONO_TYPE_CLASS || kind == MONO_TYPE_VALUETYPE) {
++		guint32 token = mono_metadata_token_from_dor (mono_metadata_decode_value (p, &p));
++		/* an argument may be the class itself, as in A : IEquatable<A> */
++		if (!argument || mono_metadata_token_table (token) == MONO_TABLE_TYPEREF)
++			preload_token (image, token, chain);
++	} else if (kind == MONO_TYPE_GENERICINST) {
++		if (!(p = preload_signature (image, p, chain, argument)))
++			return NULL;
++		for (int count = mono_metadata_decode_value (p, &p); count > 0 && p; --count)
++			p = preload_signature (image, p, chain, TRUE);
++	} else if (kind == MONO_TYPE_VAR || kind == MONO_TYPE_MVAR) {
++		mono_metadata_decode_value (p, &p);
++	} else if (!(kind >= MONO_TYPE_BOOLEAN && kind <= MONO_TYPE_STRING) && kind != MONO_TYPE_I && kind != MONO_TYPE_U && kind != MONO_TYPE_OBJECT) {
++		return NULL;
++	}
++	return p;
++}
++
++static void
++preload_typedef_or_ref (MonoImage *image, guint32 coded, const PreloadChain *chain)
++{
++	guint32 token = mono_metadata_token_from_dor (coded);
++	guint32 idx = mono_metadata_token_index (token);
++
++	if (!idx)
++		return;
++	if (mono_metadata_token_table (token) == MONO_TABLE_TYPESPEC) {
++		MonoTableInfo *t = &image->tables [MONO_TABLE_TYPESPEC];
++		if (idx <= t->rows) {
++			const char *p = mono_metadata_blob_heap (image, mono_metadata_decode_row_col (t, idx - 1, MONO_TYPESPEC_SIGNATURE));
++			mono_metadata_decode_value (p, &p);
++			preload_signature (image, p, chain, FALSE);
++		}
++	} else {
++		preload_token (image, token, chain);
++	}
++}
++
++/*
++ * preload_typedef_references:
++ *
++ *   Load the libraries that hold the parents and interfaces of a class, and of the classes around it.
++ * An application can find its libraries itself (AppDomain.AssemblyResolve): that is managed code, which
++ * may wait for a thread that needs the loader lock, so it must run before the lock is taken.
++ */
++static void
++preload_typedef_references (MonoImage *image, guint32 type_token, const PreloadChain *chain)
++{
++	MonoTableInfo *tt = &image->tables [MONO_TABLE_TYPEDEF];
++	MonoTableInfo *it = &image->tables [MONO_TABLE_INTERFACEIMPL];
++	guint32 idx = mono_metadata_token_index (type_token), outer, lo = 0, hi = it->rows;
++	PreloadChain self = { idx, chain };
++	gboolean made;
++
++	if (idx == 0 || idx > tt->rows)
++		return;
++	/* A : A.I, or a broken library */
++	for (; chain; chain = chain->outer) {
++		if (chain->idx == idx)
++			return;
++	}
++	mono_loader_lock ();
++	made = mono_internal_hash_table_lookup (&image->class_cache, GUINT_TO_POINTER (type_token)) != NULL;
++	mono_loader_unlock ();
++	if (made)
++		return;
++
++	if ((outer = mono_metadata_nested_in_typedef (image, type_token)))
++		preload_typedef_references (image, outer, &self);
++	preload_typedef_or_ref (image, mono_metadata_decode_row_col (tt, idx - 1, MONO_TYPEDEF_EXTENDS), &self);
++
++	/* the table is sorted by class */
++	while (lo < hi) {
++		guint32 mid = lo + (hi - lo) / 2;
++		if (mono_metadata_decode_row_col (it, mid, MONO_INTERFACEIMPL_CLASS) < idx)
++			lo = mid + 1;
++		else
++			hi = mid;
++	}
++	for (; lo < it->rows && mono_metadata_decode_row_col (it, lo, MONO_INTERFACEIMPL_CLASS) == idx; ++lo)
++		preload_typedef_or_ref (image, mono_metadata_decode_row_col (it, lo, MONO_INTERFACEIMPL_INTERFACE), &self);
++}
++
+ /**
+  * mono_class_create_from_typedef:
+  * \param image: image where the token is valid
+@@ -430,6 +549,7 @@ mono_class_create_from_typedef (MonoImage *image, guint32 type_token, MonoError
+ 		return NULL;
+ 	}
+ 
++	gboolean locked = mono_loader_lock_is_owned_by_self ();
+ 	mono_loader_lock ();
+ 
+ 	if ((klass = (MonoClass *)mono_internal_hash_table_lookup (&image->class_cache, GUINT_TO_POINTER (type_token)))) {
+@@ -437,6 +557,16 @@ mono_class_create_from_typedef (MonoImage *image, guint32 type_token, MonoError
+ 		return klass;
+ 	}
+ 
++	if (!locked) {
++		mono_loader_unlock ();
++		preload_typedef_references (image, type_token, NULL);
++		mono_loader_lock ();
++		if ((klass = (MonoClass *)mono_internal_hash_table_lookup (&image->class_cache, GUINT_TO_POINTER (type_token)))) {
++			mono_loader_unlock ();
++			return klass;
++		}
++	}
++
+ 	mono_metadata_decode_row (tt, tidx - 1, cols, MONO_TYPEDEF_SIZE);
+ 	
+ 	name = mono_metadata_string_heap (image, cols [MONO_TYPEDEF_NAME]);
