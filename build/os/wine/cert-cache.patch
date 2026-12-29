@@ -1,0 +1,384 @@
+diff --git a/dlls/crypt32/crypt32_private.h b/dlls/crypt32/crypt32_private.h
+index 05d14a6..3a767c0 100644
+--- a/dlls/crypt32/crypt32_private.h
++++ b/dlls/crypt32/crypt32_private.h
+@@ -371,6 +371,9 @@ WINECRYPT_CERTSTORE *CRYPT_FileNameOpenStoreW(HCRYPTPROV hCryptProv,
+  DWORD dwFlags, const void *pvPara);
+ 
+ void CRYPT_ImportSystemRootCertsToReg(void);
++
++/* Frees what was kept of the registry stores. */
++void CRYPT_RegFreeCache(void);
+ BOOL CRYPT_SerializeContextToReg(HKEY key, DWORD flags, const WINE_CONTEXT_INTERFACE *context_iface,
+     const void *context);
+ void CRYPT_RegReadSerializedFromReg(HKEY key, DWORD contextType,
+diff --git a/dlls/crypt32/main.c b/dlls/crypt32/main.c
+index b320c89..d8fb4ce 100644
+--- a/dlls/crypt32/main.c
++++ b/dlls/crypt32/main.c
+@@ -64,6 +64,7 @@ BOOL WINAPI DllMain(HINSTANCE hInst, DWORD reason, PVOID pvReserved)
+             crypt_oid_free();
+             crypt_sip_free();
+             default_chain_engine_free();
++            CRYPT_RegFreeCache();
+             if (hDefProv) CryptReleaseContext(hDefProv, 0);
+             CRYPT32_CALL( process_detach, NULL );
+             break;
+diff --git a/dlls/crypt32/regstore.c b/dlls/crypt32/regstore.c
+index 01af9d4..1e2ae2c 100644
+--- a/dlls/crypt32/regstore.c
++++ b/dlls/crypt32/regstore.c
+@@ -22,6 +22,7 @@
+ #include "wincrypt.h"
+ #include "winreg.h"
+ #include "winuser.h"
++#include "winternl.h"
+ #include "wine/debug.h"
+ #include "crypt32_private.h"
+ 
+@@ -57,118 +58,254 @@ void CRYPT_HashToStr(const BYTE *hash, LPWSTR asciiHash)
+         wsprintfW(asciiHash + i * 2, L"%02X", hash[i]);
+ }
+ 
+-void CRYPT_RegReadSerializedFromReg(HKEY key, DWORD contextType, HCERTSTORE store, DWORD disposition)
++/* Adds an element read from the registry to store, if it is what its key's name says it is. */
++static void add_serialized_element(HCERTSTORE store, const WCHAR *name, const BYTE *buf, DWORD size,
++ DWORD contextType, DWORD disposition)
+ {
+-    LONG rc;
+-    DWORD index = 0;
+-    WCHAR subKeyName[MAX_PATH];
++    const WINE_CONTEXT_INTERFACE *contextInterface;
++    const void *context;
++    DWORD addedType;
++    BYTE hash[20];
+ 
+-    do {
+-        DWORD size = ARRAY_SIZE(subKeyName);
++    TRACE("Adding cert with hash %s\n", debugstr_w(name));
++    if (!(context = CRYPT_ReadSerializedElement(buf, size, contextType, &addedType)))
++        return;
+ 
+-        rc = RegEnumKeyExW(key, index++, subKeyName, &size, NULL, NULL, NULL,
+-         NULL);
+-        if (!rc)
+-        {
+-            HKEY subKey;
++    switch (addedType)
++    {
++    case CERT_STORE_CERTIFICATE_CONTEXT:
++        contextInterface = pCertInterface;
++        break;
++    case CERT_STORE_CRL_CONTEXT:
++        contextInterface = pCRLInterface;
++        break;
++    case CERT_STORE_CTL_CONTEXT:
++        contextInterface = pCTLInterface;
++        break;
++    default:
++        contextInterface = NULL;
++    }
++    size = sizeof(hash);
++    if (contextInterface && contextInterface->getProp(context, CERT_HASH_PROP_ID, hash, &size))
++    {
++        WCHAR asciiHash[20 * 2 + 1];
+ 
+-            rc = RegOpenKeyExW(key, subKeyName, 0, KEY_READ, &subKey);
+-            if (!rc)
+-            {
+-                LPBYTE buf = NULL;
++        CRYPT_HashToStr(hash, asciiHash);
++        if (!wcscmp(asciiHash, name))
++            contextInterface->addContextToStore(store, context, disposition, NULL);
++        else
++            TRACE("hash %s doesn't match, ignoring\n", debugstr_w(asciiHash));
++    }
++    if (contextInterface) Context_Release(context_from_ptr(context));
++}
+ 
+-                size = 0;
+-                rc = RegQueryValueExW(subKey, L"Blob", NULL, NULL, NULL, &size);
+-                if (!rc)
+-                    buf = CryptMemAlloc(size);
+-                if (buf)
+-                {
+-                    rc = RegQueryValueExW(subKey, L"Blob", NULL, NULL, buf,
+-                     &size);
+-                    if (!rc)
+-                    {
+-                        const void *context;
+-                        DWORD addedType;
+-
+-                        TRACE("Adding cert with hash %s\n",
+-                         debugstr_w(subKeyName));
+-                        context = CRYPT_ReadSerializedElement(buf, size,
+-                         contextType, &addedType);
+-                        if (context)
+-                        {
+-                            const WINE_CONTEXT_INTERFACE *contextInterface;
+-                            BYTE hash[20];
+-
+-                            switch (addedType)
+-                            {
+-                            case CERT_STORE_CERTIFICATE_CONTEXT:
+-                                contextInterface = pCertInterface;
+-                                break;
+-                            case CERT_STORE_CRL_CONTEXT:
+-                                contextInterface = pCRLInterface;
+-                                break;
+-                            case CERT_STORE_CTL_CONTEXT:
+-                                contextInterface = pCTLInterface;
+-                                break;
+-                            default:
+-                                contextInterface = NULL;
+-                            }
+-                            if (contextInterface)
+-                            {
+-                                size = sizeof(hash);
+-                                if (contextInterface->getProp(context,
+-                                 CERT_HASH_PROP_ID, hash, &size))
+-                                {
+-                                    WCHAR asciiHash[20 * 2 + 1];
+-
+-                                    CRYPT_HashToStr(hash, asciiHash);
+-                                    TRACE("comparing %s\n",
+-                                     debugstr_w(asciiHash));
+-                                    TRACE("with %s\n", debugstr_w(subKeyName));
+-                                    if (!wcscmp(asciiHash, subKeyName))
+-                                    {
+-                                        TRACE("hash matches, adding\n");
+-                                        contextInterface->addContextToStore(
+-                                         store, context,
+-                                         disposition, NULL);
+-                                    }
+-                                    else
+-                                        TRACE("hash doesn't match, ignoring\n");
+-                                }
+-                                Context_Release(context_from_ptr(context));
+-                            }
+-                        }
+-                    }
+-                    CryptMemFree(buf);
+-                }
+-                RegCloseKey(subKey);
++/* A serialized context as it is in the registry: its key is named after its hash. */
++struct reg_element
++{
++    struct list entry;
++    DWORD       type;
++    DWORD       size;
++    WCHAR       name[20 * 2 + 1];
++    BYTE        data[1];
++};
++
++static void read_reg_elements(HKEY key, DWORD type, struct list *elements)
++{
++    WCHAR name[MAX_PATH];
++    DWORD index = 0, size;
++
++    for (;;)
++    {
++        struct reg_element *element = NULL;
++        HKEY subkey;
++        LONG rc;
++
++        size = ARRAY_SIZE(name);
++        if ((rc = RegEnumKeyExW(key, index++, name, &size, NULL, NULL, NULL, NULL)))
++        {
++            if (rc == ERROR_MORE_DATA) continue;
++            break;
++        }
++        /* Ignore intermediate errors, continue enumerating */
++        if (size >= ARRAY_SIZE(element->name) || RegOpenKeyExW(key, name, 0, KEY_READ, &subkey)) continue;
++        size = 0;
++        if (!RegQueryValueExW(subkey, L"Blob", NULL, NULL, NULL, &size)
++            && (element = CryptMemAlloc(offsetof(struct reg_element, data[size]))))
++        {
++            if (!RegQueryValueExW(subkey, L"Blob", NULL, NULL, element->data, &size))
++            {
++                element->type = type;
++                element->size = size;
++                wcscpy(element->name, name);
++                list_add_tail(elements, &element->entry);
+             }
+-            /* Ignore intermediate errors, continue enumerating */
+-            rc = ERROR_SUCCESS;
++            else CryptMemFree(element);
+         }
+-    } while (!rc);
++        RegCloseKey(subkey);
++    }
+ }
+ 
+-static void CRYPT_RegReadFromReg(HKEY key, HCERTSTORE store, DWORD disposition)
++static void add_reg_elements(const struct list *elements, HCERTSTORE store, DWORD disposition)
++{
++    const struct reg_element *element;
++
++    LIST_FOR_EACH_ENTRY(element, elements, const struct reg_element, entry)
++        add_serialized_element(store, element->name, element->data, element->size, element->type, disposition);
++}
++
++static void free_reg_elements(struct list *elements)
++{
++    struct reg_element *element, *next;
++
++    LIST_FOR_EACH_ENTRY_SAFE(element, next, elements, struct reg_element, entry)
++        CryptMemFree(element);
++}
++
++void CRYPT_RegReadSerializedFromReg(HKEY key, DWORD contextType, HCERTSTORE store, DWORD disposition)
++{
++    struct list elements = LIST_INIT(elements);
++
++    read_reg_elements(key, contextType, &elements);
++    add_reg_elements(&elements, store, disposition);
++    free_reg_elements(&elements);
++}
++
++/* What was read from the key of a registry store, kept until something changes there. Opening the root store
++ * reads a few hundred keys, and programs open it for every signature they check, from many threads at a time. */
++struct cached_key
++{
++    struct list entry;
++    LONG        ref;
++    HKEY        key;
++    HANDLE      changed;
++    struct list elements;
++    KEY_NAME_INFORMATION *name;
++};
++
++static struct list cached_keys = LIST_INIT(cached_keys);
++static CRITICAL_SECTION cached_keys_cs;
++static CRITICAL_SECTION_DEBUG cached_keys_cs_debug =
++{
++    0, 0, &cached_keys_cs,
++    { &cached_keys_cs_debug.ProcessLocksList, &cached_keys_cs_debug.ProcessLocksList },
++      0, 0, { (DWORD_PTR)(__FILE__ ": cached_keys_cs") }
++};
++static CRITICAL_SECTION cached_keys_cs = { &cached_keys_cs_debug, -1, 0, 0, 0, 0 };
++
++static void release_cached_key(struct cached_key *cached)
++{
++    if (InterlockedDecrement(&cached->ref)) return;
++    free_reg_elements(&cached->elements);
++    if (cached->key) RegCloseKey(cached->key);
++    if (cached->changed) CloseHandle(cached->changed);
++    CryptMemFree(cached->name);
++    CryptMemFree(cached);
++}
++
++void CRYPT_RegFreeCache(void)
++{
++    struct cached_key *cached, *next;
++
++    LIST_FOR_EACH_ENTRY_SAFE(cached, next, &cached_keys, struct cached_key, entry)
++        release_cached_key(cached);
++}
++
++/* Reads the elements of a registry store. If it returns TRUE they do not change until the event is set. */
++static BOOL read_key(HKEY key, HANDLE changed, struct list *elements)
+ {
+     static const WCHAR * const subKeys[] = { L"Certificates", L"CRLs", L"CTLs" };
+     static const DWORD contextFlags[] = { CERT_STORE_CERTIFICATE_CONTEXT_FLAG,
+      CERT_STORE_CRL_CONTEXT_FLAG, CERT_STORE_CTL_CONTEXT_FLAG };
++    HKEY hkeys[ARRAY_SIZE(subKeys)];
++    BOOL ret;
+     DWORD i;
+ 
++    /* Created before the wait for changes begins, or they would be the first change. */
++    for (i = 0; i < ARRAY_SIZE(subKeys); i++)
++        if (RegCreateKeyExW(key, subKeys[i], 0, NULL, 0, KEY_READ, NULL, &hkeys[i], NULL)) hkeys[i] = NULL;
++
++    ret = changed && !RegNotifyChangeKeyValue(key, TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET,
++     changed, TRUE);
++
+     for (i = 0; i < ARRAY_SIZE(subKeys); i++)
+     {
+-        HKEY hKey;
+-        LONG rc;
++        if (!hkeys[i]) continue;
++        read_reg_elements(hkeys[i], contextFlags[i], elements);
++        RegCloseKey(hkeys[i]);
++    }
++    return ret;
++}
+ 
+-        rc = RegCreateKeyExW(key, subKeys[i], 0, NULL, 0, KEY_READ, NULL,
+-         &hKey, NULL);
+-        if (!rc)
++static struct cached_key *get_cached_key(HKEY key)
++{
++    struct cached_key *cached = NULL, *cursor;
++    KEY_NAME_INFORMATION *name;
++    DWORD size = 0;
++
++    NtQueryKey(key, KeyNameInformation, NULL, 0, &size);
++    if (!size || !(name = CryptMemAlloc(size))) return NULL;
++    if (NtQueryKey(key, KeyNameInformation, name, size, &size))
++    {
++        CryptMemFree(name);
++        return NULL;
++    }
++
++    EnterCriticalSection(&cached_keys_cs);
++    LIST_FOR_EACH_ENTRY(cursor, &cached_keys, struct cached_key, entry)
++    {
++        if (cursor->name->NameLength != name->NameLength
++            || memcmp(cursor->name->Name, name->Name, name->NameLength)) continue;
++        if (WaitForSingleObject(cursor->changed, 0) == WAIT_TIMEOUT) cached = cursor;
++        else
++        {
++            list_remove(&cursor->entry);
++            release_cached_key(cursor);
++        }
++        break;
++    }
++    if (cached) InterlockedIncrement(&cached->ref);
++    else if ((cached = CryptMemAlloc(sizeof(*cached))))
++    {
++        memset(cached, 0, sizeof(*cached));
++        cached->ref = 1;
++        cached->name = name;
++        name = NULL;
++        list_init(&cached->elements);
++        cached->changed = CreateEventW(NULL, TRUE, FALSE, NULL);
++        if (RegOpenKeyExW(key, NULL, 0, KEY_READ, &cached->key))
++        {
++            cached->key = NULL;
++            release_cached_key(cached);
++            cached = NULL;
++        }
++        else if (read_key(cached->key, cached->changed, &cached->elements))
+         {
+-            CRYPT_RegReadSerializedFromReg(hKey, contextFlags[i], store, disposition);
+-            RegCloseKey(hKey);
++            InterlockedIncrement(&cached->ref);
++            list_add_head(&cached_keys, &cached->entry);
+         }
+     }
++    LeaveCriticalSection(&cached_keys_cs);
++    CryptMemFree(name);
++    return cached;
++}
++
++static void CRYPT_RegReadFromReg(HKEY key, HCERTSTORE store, DWORD disposition)
++{
++    struct cached_key *cached = get_cached_key(key);
++
++    if (cached)
++    {
++        add_reg_elements(&cached->elements, store, disposition);
++        release_cached_key(cached);
++    }
++    else
++    {
++        struct list elements = LIST_INIT(elements);
++
++        read_key(key, NULL, &elements);
++        add_reg_elements(&elements, store, disposition);
++        free_reg_elements(&elements);
++    }
+ }
+ 
+ /* Hash is assumed to be 20 bytes in length (a SHA-1 hash) */
