@@ -7423,7 +7423,7 @@ class Process {
         continue;
       }
       if (this.inChild()) return this.parkChild({ exited: SIGEXIT + sig });
-      throw new ExitError(SIGEXIT + sig);
+      throw new ExitError(SIGEXIT + sig, true);   // the whole process, whichever thread took it
     }
     if (!ran) break; }
     return null;
@@ -7495,7 +7495,7 @@ class Process {
         continue;
       }
       if (this.inChild()) return this.parkChild({ exited: SIGEXIT + sig });
-      throw new ExitError(SIGEXIT + sig);
+      throw new ExitError(SIGEXIT + sig, true);   // the whole process, whichever thread took it
     }
     if (!ran) break; }
     return null;
@@ -9443,6 +9443,26 @@ class Process {
       // have. Success without doing anything is what Linux returns for advice it ignores (xz
       // calls fadvise(SEQUENTIAL) on every input; it printed "unimplemented syscall").
       case 'readahead': return 0n;
+      // tgkill of a thread in ANOTHER process, for Blink (neither is a Linux system call). Its threads say
+      // where their pending-signal bits and their "look here" flag are; a sender's signal is set there, and
+      // what the thread is blocked in ends with EINTR, as for a tkill inside the process. (Wine's server
+      // suspends the threads of its clients this way; .NET does it at every garbage collection.)
+      case 'thread_reg': { const T = S.guestThreads || (S.guestThreads = new Map());                              // guest tid, bits, flag
+        const at = S.guestBits || (S.guestBits = new Map()), old = T.get(a[0] | 0);                                // this kernel's tid -> its bits
+        if (a[1] && (a[0] | 0) === S.pid) { T.clear(); at.clear(); } else if (old) at.delete(old.tid);                // (a main thread starts: after an exec the others are gone)
+        if (a[1]) { const t = { tid: S.curTid || S.pid, sigs: a[1] >>> 0, flag: a[2] >>> 0 }; T.set(a[0] | 0, t); at.set(t.tid, t.sigs); } else T.delete(a[0] | 0);
+        return 0n; }
+      case 'thread_kill': { const T = procs.get(a[0] | 0), t = T && T.guestThreads && T.guestThreads.get(a[1] | 0), sig = a[2] | 0;   // pid, guest tid, signal
+        if (!t) return err(E.SRCH);
+        if (!sig) return 0n;
+        const b = T.memory.buffer, w = new Int32Array(b), i = t.sigs >>> 2;
+        Atomics.or(w, i + (sig > 32 ? 1 : 0), 1 << ((sig - 1) & 31));
+        Atomics.store(new Uint8Array(b), t.flag, 1);
+        // SIGSYS, Blink's own nudge, until the thread has taken them: one between its look and its sleep is lost
+        const nudge = () => { if (procs.get(T.pid) !== T || T.guestThreads.get(a[1] | 0) !== t || !(Atomics.load(w, i) || Atomics.load(w, i + 1))) return;
+          T.sig.intr.add(t.tid); postSignal(T, 31); setTimeout(nudge, 5); };
+        nudge();
+        return 0n; }
       // Blink's live shared maps (see shmLive): none of these is a Linux system call.
       case 'shm_live': { const h = (a[0] | 0) < 0 ? null : S.fds.get(a[0]); if (!h && (a[0] | 0) >= 0) return 0n;   // fd, offset, length, protection
         return BigInt(shmLive(S, h, Number(a[1]), Number(a[2]), a[3] | 0)); }
@@ -10027,14 +10047,14 @@ class Process {
         return 0n;
       }
       case 'pause': case 'sigsuspend': case 'rt_sigsuspend': { // suspend until a signal is DELIVERED
-        const oldMask = S.sig.mask;
+        const oldMask = S.sig.mask, sg = S.sig, tid = S.curTid || 0;
         if (name !== 'pause' && a[0]) { S.refresh(); S.sig.mask = BigInt.asUintN(64, S.r64(a[0])); }
         try {
           for (;;) {
-            if (S.sig.pending.size) { const v = await (back(), S).onSigWakeAsync(false); if (v !== null) return v; }
+            if (S.sig.pending.size || S.sig.intr.size) { const v = await (back(), S).onSigWakeAsync(false); if (v !== null) return v; }
             await S.sigRace(() => {});
           }
-        } finally { S.sig.mask = oldMask; }
+        } finally { if (name !== 'pause') sg.masks.set(tid, oldMask); }   // (this thread's: curTid may be another's by now)
       }
       case 'accept': case 'accept4': { // probe + wait so siblings run while we wait
         const h = S.fds.get(a[0]); if (!h || !h.sock || !h.sock.listener) return err(E.INVAL);
@@ -11034,7 +11054,9 @@ class Process {
           // whole point of running guests on their own threads.
           const margs = args.map((x) => (typeof x === 'bigint' && sysname !== 'mmap') ? i64arg(x) : x);
           if (STRACE) stracePost(`[strace ${this.pid}${tid && tid !== this.pid ? '.' + tid : ''}] ${sysname}(${margs.join(', ')}) ...\n`, 2);   // entry of a blocking call: a hang shows who is parked where
-          const tk = performance.now(), pr = S_await(this, sysname, margs);   // (its synchronous part counts as kernel load)
+          // (a thread_kill came since its thread last looked: the call would sleep through it)
+          const bits = this.guestBits && sysname !== 'execve' && sysname !== 'connect' && this.guestBits.get(tid), w32 = bits && new Int32Array(this.memory.buffer);
+          const tk = performance.now(), pr = w32 && (Atomics.load(w32, bits >>> 2) || Atomics.load(w32, (bits >>> 2) + 1)) ? err(E.INTR) : S_await(this, sysname, margs);   // (its synchronous part counts as kernel load)
           { const dk = performance.now() - tk; kBusyMs += dk; this.sysMs = (this.sysMs || 0) + dk; }
           v = await pr;
           this.curTid = tid;    // another thread's syscall may have been served meanwhile (inChild/fds key on it)
