@@ -76,4 +76,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { pattern: 'real-*', path: res, merge-multiple: true }
-      - run: node tests/x86/real/merge.mjs res | tee summary.txt; { echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - run: node tests/x86/real/merge.mjs res | tee summary.txt; { echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; bash .github/res.sh   # TEMPORARY

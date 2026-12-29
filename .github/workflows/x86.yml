@@ -4,6 +4,7 @@
 # Results: release x86-<run> (summary.txt, x86.json) and the job summary.
 name: x86
 on:
+  push: { branches: [cross-process-tgkill], paths: [tests/x86/real/request.json] }   # TEMPORARY
   workflow_dispatch:
     inputs:
       blink: { description: 'blink.wasm release (an A/B runs this once per build)', required: false, default: '' }
@@ -19,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BLINK_RELEASE: ${{ inputs.blink || 'blink-wali-123' }}
+  BLINK_RELEASE: ${{ inputs.blink || 'blink-wali-125' }}
   SHARDS: ${{ inputs.only && 1 || 12 }}
 
 jobs:
