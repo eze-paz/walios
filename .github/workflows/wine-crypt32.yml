@@ -1,0 +1,29 @@
+# TEMPORARY: Wine's certificate library (crypt32.dll) with build/os/wine/*.patch, and the same with refresh logging
+name: wine-crypt32
+on:
+  push: { branches: [mono-loader-lock], paths: [".github/workflows/wine-crypt32.yml", "build/os/wine/**"] }
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 flex bison >/dev/null
+      - name: Source
+        run: git clone -q --depth 1 -b wine-11.21 https://github.com/wine-mirror/wine.git "$RUNNER_TEMP/src"; ls build/os/wine
+      - name: Build
+        run: |
+          cd "$RUNNER_TEMP/src"; mkdir -p "$RUNNER_TEMP/out"
+          ./configure -q --enable-win64 --with-mingw --without-x --without-freetype --without-vulkan --without-opengl --disable-tests >/tmp/c.log 2>&1 || { tail -20 /tmp/c.log; exit 1; }
+          D=dlls/crypt32/x86_64-windows/crypt32.dll
+          b() { make -j"$(nproc)" $D >/tmp/m.log 2>&1 || { tail -30 /tmp/m.log; exit 1; }; cp $D "$RUNNER_TEMP/out/$1.dll"; x86_64-w64-mingw32-strip --strip-unneeded "$RUNNER_TEMP/out/$1.dll"; }
+          git apply "$GITHUB_WORKSPACE/build/os/wine/refresh-log.diag"; b crypt32-log; git checkout -q .
+          for p in "$GITHUB_WORKSPACE"/build/os/wine/*.patch; do [ -e "$p" ] && git apply --verbose "$p"; done; b crypt32
+          git apply "$GITHUB_WORKSPACE/build/os/wine/refresh-log-fixed.diag"; b crypt32-fixed-log
+          ls -l "$RUNNER_TEMP/out"
+      - name: Release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create wine-crypt32-${{ github.run_number }} "$RUNNER_TEMP"/out/*.dll --prerelease --target "$GITHUB_SHA" -t "Wine 11.21 crypt32, test build ${{ github.run_number }}" -n "build/os/wine patches on wine 11.21 (test build)"

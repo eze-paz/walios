@@ -1,0 +1,114 @@
+diff --git a/dlls/crypt32/regstore.c b/dlls/crypt32/regstore.c
+index 01af9d4..e5245a8 100644
+--- a/dlls/crypt32/regstore.c
++++ b/dlls/crypt32/regstore.c
+@@ -474,7 +474,7 @@ static BOOL WINAPI CRYPT_RegControl(HCERTSTORE hCertStore, DWORD dwFlags,
+             if (RegNotifyChangeKeyValue(store->key, TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET,
+                 store->key_modified_event, TRUE))
+                 ERR("RegNotifyChangeKeyValue failed.\n");
+-            CRYPT_RegReadFromReg(store->key, memStore, CERT_STORE_ADD_REPLACE_EXISTING);
++            CRYPT_RegReadFromReg(store->key, memStore, CERT_STORE_ADD_ALWAYS);
+             I_CertUpdateStore(store->memStore, memStore, 0, 0);
+             CertCloseStore(memStore, 0);
+         }
+diff --git a/dlls/crypt32/store.c b/dlls/crypt32/store.c
+index 8625737..4df373d 100644
+--- a/dlls/crypt32/store.c
++++ b/dlls/crypt32/store.c
+@@ -25,6 +25,7 @@
+ 
+ #include <assert.h>
+ #include <stdarg.h>
++#include <stdlib.h>
+ #include "windef.h"
+ #include "winbase.h"
+ #include "winnls.h"
+@@ -135,12 +136,77 @@ void CRYPT_FreeStore(WINECRYPT_CERTSTORE *store)
+     CryptMemFree(store);
+ }
+ 
++struct cert_by_hash
++{
++    BYTE hash[20];
++    PCCERT_CONTEXT cert;
++    BOOL seen;
++};
++
++static int __cdecl compare_cert_hash(const void *a, const void *b)
++{
++    return memcmp(a, b, sizeof(((struct cert_by_hash *)0)->hash));
++}
++
++/* Makes the certificates in store1 the same as in store2.  The certificates are matched through a sorted list of
++ * hashes: a search of the other store for every certificate is quadratic, and the stores are locked meanwhile. */
++static BOOL update_certs(HCERTSTORE store1, HCERTSTORE store2)
++{
++    WINECRYPT_CERTSTORE *dst = store1;
++    struct cert_by_hash *certs = NULL, *new_certs, *found, key;
++    unsigned int i, count = 0, capacity = 0;
++    PCCERT_CONTEXT cert = NULL;
++    BOOL ret = FALSE;
++    DWORD size;
++
++    while ((cert = CertEnumCertificatesInStore(store2, cert)))
++    {
++        if (count == capacity)
++        {
++            capacity = max(64, capacity * 2);
++            if (!(new_certs = CryptMemRealloc(certs, capacity * sizeof(*certs))))
++            {
++                CertFreeCertificateContext(cert);
++                goto done;
++            }
++            certs = new_certs;
++        }
++        size = sizeof(certs->hash);
++        if (!CertGetCertificateContextProperty(cert, CERT_HASH_PROP_ID, certs[count].hash, &size)) continue;
++        certs[count].cert = CertDuplicateCertificateContext(cert);
++        certs[count++].seen = FALSE;
++    }
++    if (count) qsort(certs, count, sizeof(*certs), compare_cert_hash);
++
++    while ((cert = CertEnumCertificatesInStore(store1, cert)))
++    {
++        size = sizeof(key.hash);
++        found = NULL;
++        if (count && CertGetCertificateContextProperty(cert, CERT_HASH_PROP_ID, key.hash, &size))
++            found = bsearch(&key, certs, count, sizeof(*certs), compare_cert_hash);
++        if (found && !found->seen)
++        {
++            found->seen = TRUE;
++            dst->vtbl->certs.addContext(dst, context_from_ptr(found->cert), context_from_ptr(cert), NULL, FALSE);
++        }
++        else if (!found)
++            CertDeleteCertificateFromStore(CertDuplicateCertificateContext(cert));
++    }
++    for (i = 0; i < count; i++)
++        if (!certs[i].seen) CertAddCertificateContextToStore(store1, certs[i].cert, CERT_STORE_ADD_ALWAYS, NULL);
++    ret = TRUE;
++
++done:
++    for (i = 0; i < count; i++) CertFreeCertificateContext(certs[i].cert);
++    CryptMemFree(certs);
++    return ret;
++}
++
+ BOOL WINAPI I_CertUpdateStore(HCERTSTORE store1, HCERTSTORE store2, DWORD unk0,
+  DWORD unk1)
+ {
+     static BOOL warned = FALSE;
+-    const WINE_CONTEXT_INTERFACE * const interfaces[] = { pCertInterface,
+-     pCRLInterface, pCTLInterface };
++    const WINE_CONTEXT_INTERFACE * const interfaces[] = { pCRLInterface, pCTLInterface };
+     DWORD i;
+ 
+     TRACE("(%p, %p, %08lx, %08lx)\n", store1, store2, unk0, unk1);
+@@ -150,6 +216,8 @@ BOOL WINAPI I_CertUpdateStore(HCERTSTORE store1, HCERTSTORE store2, DWORD unk0,
+         warned = TRUE;
+     }
+ 
++    if (!update_certs(store1, store2)) return FALSE;
++
+     for (i = 0; i < ARRAY_SIZE(interfaces); i++)
+     {
+         const void *context, *context2;
