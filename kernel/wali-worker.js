@@ -4663,43 +4663,41 @@ function kArm(e) {   // the fallback: waitAsync, exactly the old wait
   const q = Atomics.waitAsync(e.i32, 0, e.state);
   if (!q.async) kWake(e); else q.value.then(() => kWake(e));
 }
-// After a call it answered, the poller keeps polling (up to KPOLL_RUN answered calls, or KPOLL_GAP
-// empty passes) before it yields a microtask turn: a clock read and a queueMicrotask per call were
-// ~20% of the kernel thread under dd bs=1 (2026-12-14). It yields at once when it woke a serve loop.
+// One pass over the waiting loops, then a microtask turn, always: whatever the pass woke (a serve loop, a
+// pipe's reader) is a chain of promises, several turns long, and none of them runs while this function does.
+// It used to poll on by itself for up to KPOLL_IDLE_MS after waking one: a blocking call picked up while
+// nothing else went on waited that 1 ms out, twice per request to Wine's server (2026-12-29). Only after
+// answering a call it polls on (up to KPOLL_RUN answered calls, KPOLL_GAP empty passes), and the clock is
+// read every 32 turns: both per call were ~20% of the kernel thread under dd bs=1 (2026-12-14), and a
+// pipe's reader woken for every line its writer flushes reads them one by one.
 const KPOLL_RUN = 32, KPOLL_GAP = 64;
+let kPollN = 0, kPollBusy = false;
+function kPollTurn() { kPollSlice = performance.now(); kPoll(); }
 function kPoll() {
-  const t0 = performance.now(); if (!kPollSlice) kPollSlice = t0;
-  let run = 0, gap = 0;
-  for (let it = 0; ; it++) {
-    let woke = false, hit = false;
+  let hit, woke = false, run = 0, gap = 0;
+  do {
+    hit = false;
     for (let i = KW.length - 1; i >= 0; i--) {
       const e = KW[i], v = Atomics.load(e.i32, 0);
       if (v === e.state) continue;
       if (v === KCTL.IDLE && e.state === KCTL.REPLY) { e.state = v; continue; }   // the guest took its reply: nothing to do yet
-      // An ordinary syscall: answered here (the loop's tryFast), the loop stays parked. Then a
-      // microtask turn, so what that call woke (a pipe's reader) runs before we poll on.
+      // An ordinary syscall: answered here (the loop's tryFast), the loop stays parked.
       if (v === KCTL.REQ && e.fast && !e.armed) { const r = e.fast();
         if (r === 1) { e.state = KCTL.REPLY; hit = true; continue; }
         if (r) { e.served = r; } }
       kWake(e); woke = true;
     }
-    if (woke) { kPollLast = performance.now(); queueMicrotask(kPoll); return; }   // after the woken loops ran
-    if (hit) { gap = 0; if (++run < KPOLL_RUN) continue; }
-    if (run && (hit || ++gap >= KPOLL_GAP)) {   // what those calls woke (a pipe's reader) runs now -- and past the slice, the event loop too
-      kPollLast = performance.now();
-      if (kPollLast - kPollSlice > KPOLL_SLICE_MS) { kPollSlice = 0; eventTurn(kPoll); }
-      else queueMicrotask(kPoll);
-      return; }
-    if (!KW.length) { kPollOn = false; kPollSlice = 0; return; }
-    if ((it & 31) === 31) {
-      const t = performance.now();
-      if (!run && t - kPollLast > KPOLL_IDLE_MS) { for (const e of KW.slice()) kArm(e); kPollOn = false; kPollSlice = 0; return; }
-      if (t - kPollSlice > KPOLL_SLICE_MS) {   // a turn for the event loop (workers' messages, timers), then on
-        kPollSlice = 0;
-        eventTurn(kPoll); return;
-      }
-    }
+    if (hit) { run++; gap = 0; }
+  } while (run && !woke && run < KPOLL_RUN && ++gap <= KPOLL_GAP);
+  if (run || woke) kPollBusy = true;
+  if (!KW.length) { kPollOn = false; return; }
+  if ((++kPollN & 31) === 0) {
+    const t = performance.now();
+    if (kPollBusy) { kPollLast = t; kPollBusy = false; }
+    else if (t - kPollLast > KPOLL_IDLE_MS) { for (const e of KW.slice()) kArm(e); kPollOn = false; return; }
+    if (t - kPollSlice > KPOLL_SLICE_MS) { eventTurn(kPollTurn); return; }   // a turn for the event loop (workers' messages, timers)
   }
+  queueMicrotask(kPoll);
 }
 // The wait entry: e.p resolves when the control block leaves 'state'. null: it already has.
 // kDrop(e) for a wait abandoned (the process is gone).
@@ -9254,7 +9252,8 @@ class Process {
         const e2 = fuseUmount(m, flags); return e2 ? err(e2) : 0n; }
       case 'clock_gettime': { if (a[0] === 2 || a[0] === 3) {   // CLOCK_PROCESS/THREAD_CPUTIME_ID: CPU used, not the wall clock
           const c = procCpu(S), ms = c.u + c.s; S.i64(a[1], BigInt(Math.floor(ms / 1000))); S.i64(a[1] + 8, BigInt(Math.floor((ms % 1000) * 1e6))); return 0n; }
-        if (a[0] === 1 || a[0] === 4) { const ms = performance.now(); S.i64(a[1], BigInt(Math.floor(ms / 1000))); S.i64(a[1] + 8, BigInt(Math.floor((ms % 1000) * 1e6))); return 0n; }
+        if (a[0] === 1 || a[0] === 4 || a[0] === 6 || a[0] === 7) {   // MONOTONIC, _RAW, _COARSE, BOOTTIME (the last two answered the real time)
+          const ms = performance.now(); S.i64(a[1], BigInt(Math.floor(ms / 1000))); S.i64(a[1] + 8, BigInt(Math.floor((ms % 1000) * 1e6))); return 0n; }
         // CLOCK_REALTIME with sub-ms resolution, as on Linux: musl's mkdtemp/mkstemp name their
         // retries from tv_nsec, and Date.now()'s whole ms gave all 100 retries in one ms the same
         // name (git's mks_tempfile_dt died "unable to create temp-file: File exists", t4020)
@@ -11366,8 +11365,12 @@ class Process {
         while (((s2 = Atomics.load(i32, 0)) === KCTL.IDLE || s2 === KCTL.REPLY || s2 === KCTL.DIE) && performance.now() - t0 < lim) {}
         if (s2 === KCTL.REQ || s2 === KCTL.DONE || s2 === KCTL.FORKED) continue;
       }
-      const kw = kWait(i32, state, tryFast);   // (the shared poller, then waitAsync: see KPOLL_IDLE_MS)
-      if (kw) await Promise.race([kw.p, gone]); else await yieldNow();
+      // (the state as it is now: with the one read before the spin, a program that took its reply meanwhile
+      //  counted as a change, and this loop left for a turn of the event loop: up to 1 ms, 2026-12-29)
+      const now = Atomics.load(i32, 0); if (now === KCTL.REQ || now === KCTL.DONE || now === KCTL.FORKED) continue;
+      const kw = kWait(i32, now, tryFast);   // (the shared poller, then waitAsync: see KPOLL_IDLE_MS)
+      if (!kw) continue;
+      await Promise.race([kw.p, gone]);
       if (exited) { kDrop(kw); break; }
       if (kw && kw.served) {   // the poller answered with tryFast: an exit (2) or a pending handler (a promise) is ours to finish
         if (kw.served !== 2) { const ret = await fastPending(kw.served); if (exited) break; if (ret !== null) reply(ret); }

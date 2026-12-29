@@ -472,12 +472,12 @@ let ckBuf = null, ck64 = null;
 function clockCall(idx, a, div) {   // div: ns per unit of the second word (1: timespec, 1000: timeval)
   const id = div === 1 ? Number(a[0]) : 0, p = Number(a[div === 1 ? 1 : 0]) >>> 0;
   const m = gMemory || (inst && inst.exports.memory);
-  if (!m || !p || (p & 7) || (id !== 0 && id !== 1 && id !== 4)) return hostCall(idx, a);
+  if (!m || !p || (p & 7) || id < 0 || id === 2 || id === 3 || id > 7) return hostCall(idx, a);   // (2, 3: CPU time)
   if (Atomics.load(i32, FX_KICK)) { Atomics.store(i32, FX_KICK, 0); return hostCall(idx, a); }
   const b = m.buffer;
   if (b !== ckBuf) { ckBuf = b; ck64 = new BigInt64Array(b, 0, b.byteLength >>> 3); }
   if (p + 16 > b.byteLength) return hostCall(idx, a);
-  const ms = id === 0 ? nowE() : T_ORIGIN - kTO + performance.now(), s = Math.floor(ms / 1000);
+  const ms = id === 0 || id === 5 ? nowE() : T_ORIGIN - kTO + performance.now(), s = Math.floor(ms / 1000);
   ck64[p >> 3] = BigInt(s); ck64[(p >> 3) + 1] = BigInt(Math.floor((ms - s * 1000) * 1e6 / div));
   return 0n;
 }
