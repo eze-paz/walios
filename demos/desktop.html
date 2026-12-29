@@ -319,12 +319,13 @@
       msg.cwd = '/root';
       step('Unpacking ' + list.tars.length + ' packages into walios…');
       // Networking (Chromium, curl, apk from the web) needs a WISP relay, as on terminal.html:
-      // ?wisp=wss://your-relay/wisp once (shared localStorage key); default is a public relay.
+      // ?wisp=wss://your-relay/wisp once (shared localStorage key); default is the demo's own.
       const RELAY_URL = (() => {
         const q = new URLSearchParams(location.search).get('wisp');
         try { if (q !== null) { if (q) localStorage.setItem('walios-wisp', q); else localStorage.removeItem('walios-wisp'); } } catch (_) {}
-        // Default: Mercury Workshop's public relay (the WISP authors'); ?wisp=off turns networking off.
-        const DEF = 'wss://wisp.mercurywork.shop/';
+        // Default: a small relay for this demo (network/, with its limits on: web ports only, a daily
+        // allowance per visitor, this site only); ?wisp=off turns networking off.
+        const DEF = 'wss://15-188-122-16.sslip.io/wisp';
         let v; try { v = q || localStorage.getItem('walios-wisp') || DEF; } catch (_) { v = q || DEF; }
         return v === 'off' ? '' : v;
       })();

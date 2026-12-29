@@ -26,7 +26,8 @@ slowly, in an emulator ([Blink](https://github.com/eze-paz/blink)).
 > desktop in the tab: terminal, text editor, PDF viewer and task manager,
 > all Linux programs compiled to wasm, and Chromium (Alpine's x86-64 build, run by
 > Blink). The first start downloads about 60 MB; other apps follow when needed; Chromium is 240 MB
-> more, the first time it is opened. Browsing the web needs a WISP relay too (`?wisp=`).
+> more, the first time it is opened. The desktop reaches the web through a small
+> relay of its own, with a daily allowance per visitor (`?wisp=` points it at yours).
 
 ```
 walios:/root$ uname -sm
