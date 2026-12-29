@@ -1,0 +1,34 @@
+diff --git a/mono/mini/method-to-ir.c b/mono/mini/method-to-ir.c
+index 3c5ca3a..2402765 100644
+--- a/mono/mini/method-to-ir.c
++++ b/mono/mini/method-to-ir.c
+@@ -9708,7 +9708,8 @@ calli_end:
+ 					EMIT_NEW_BIALU_IMM (cfg, ins, OP_ADD_IMM, dreg, array_reg, ((offset >> 6) & 0x1ffffff));
+ 				}
+ #ifdef HOST_WIN32
+-			} else if ((field->type->attrs & FIELD_ATTRIBUTE_HAS_FIELD_RVA) &&
++			} else if (!cfg->compile_aot &&  /* (this process's address: see MONO_PATCH_INFO_SFLDA) */
++					(field->type->attrs & FIELD_ATTRIBUTE_HAS_FIELD_RVA) &&
+ 					field->parent && field->parent->image &&
+ 					m_image_is_module_handle (field->parent->image) &&
+ 					mono_field_get_data (field)) {
+diff --git a/mono/mini/mini-runtime.c b/mono/mini/mini-runtime.c
+index 384351a..9e8988e 100644
+--- a/mono/mini/mini-runtime.c
++++ b/mono/mini/mini-runtime.c
+@@ -1530,6 +1530,15 @@ mono_resolve_patch_target (MonoMethod *method, MonoDomain *domain, guint8 *code,
+ 		break;
+ 	}
+ 	case MONO_PATCH_INFO_SFLDA: {
++#ifdef HOST_WIN32
++		/* Data inside a loaded image has no copy in the static data (mono_class_create_runtime_vtable) */
++		MonoClassField *rva_field = patch_info->data.field;
++		if ((rva_field->type->attrs & FIELD_ATTRIBUTE_HAS_FIELD_RVA) &&
++				m_image_is_module_handle (rva_field->parent->image) && mono_field_get_data (rva_field)) {
++			target = (gpointer)mono_field_get_data (rva_field);
++			break;
++		}
++#endif
+ 		MonoVTable *vtable = mono_class_vtable_checked (domain, patch_info->data.field->parent, error);
+ 		mono_error_assert_ok (error);
+ 

@@ -24,4 +24,4 @@ jobs:
       - name: Release
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh release create wine-mono-rt-${{ github.run_number }} "$RUNNER_TEMP/src/image/bin/libmono-2.0-x86_64.dll" --prerelease --target "$GITHUB_SHA" -t "Wine Mono 11.3.0 runtime, test build ${{ github.run_number }}" -n "build/os/wine-mono patches on wine-mono 11.3.0 (test build)"
-# run 3
+# run 4

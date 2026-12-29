@@ -9,7 +9,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
-    env: { RT: wine-mono-rt-3, V: 11.3.0 }
+    env: { RT: wine-mono-rt-4, V: 11.3.0 }
     steps:
       - name: Fetch
         env: { GH_TOKEN: "${{ github.token }}" }
