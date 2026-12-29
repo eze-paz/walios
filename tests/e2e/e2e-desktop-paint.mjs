@@ -15,7 +15,7 @@ try {
   // a first start downloads all it needs in one go: nothing more from the package host between then and the desktop
   const IDX = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-index.json'))), soon = IDX.desktop.soon.map((p) => IDX.desktop.programs[p].split('/').pop()), late = []; let booting = false;
   pg.context().on('request', (q) => { const u = new URL(q.url()), f = u.pathname.split('/').pop(); if (booting && u.hostname !== '127.0.0.1' && !soon.some((s) => f.endsWith(s))) late.push(f); });
-  await pg.goto('http://127.0.0.1:' + srv.address().port + '/demos/desktop.html?wisp=off&noreadme'); await pg.click('#go');
+  await pg.goto('http://127.0.0.1:' + srv.address().port + '/demos/desktop.html?wisp=off&noreadme');
   await pg.waitForFunction(() => /^(Booting|Unpacking)/.test(document.getElementById('stage').textContent), null, { timeout: 90000, polling: 20 }); booting = true;
   await pg.waitForFunction(() => { if (!self.__desktop) return false; const x = document.getElementById('x'), d = new Uint32Array(x.getContext('2d').getImageData(0, 0, x.width, 28).data.buffer); return new Set(d).size > 40; }, null, { timeout: 120000, polling: 100 });
   booting = false; c.check('nothing is downloaded one by one while it starts', !late.length, late.join(' '));

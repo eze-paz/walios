@@ -30,7 +30,7 @@ if (mode === 'idle') {
   const cmd = async (s, w) => { await pg.keyboard.type(s + '\n'); for (let i = 0; i < 600; i++) { if ((await text()).includes(w)) return; await wait(0.1); } throw new Error('no answer to ' + s + '\n' + await text()); };
   await cmd('ls / | wc -l; echo A$((1+1))A', 'A2A'); await cmd('python3 -c "import json,re;print(6*7*100)"', '4200'); await cmd('git --version | tr g G', 'Git version'); R.ready = T();
 } else {
-  await pg.goto(`http://127.0.0.1:${PORT}/demos/desktop.html?noreadme&autostart${Q}`);
+  await pg.goto(`http://127.0.0.1:${PORT}/demos/desktop.html?noreadme${Q}`);
   await pg.waitForFunction(() => !!(self.__desktop && self.__desktop.stats), null, { timeout: 90000 }); R.ready = T();
   if (mode === 'chromium') { await wait(12); await pg.mouse.click(664, 776); await pg.waitForFunction(() => /^Starting/.test(document.getElementById('note').textContent), null, { timeout: 90000 }); R.starting = T();
     // page: seconds from Chromium's start to its page's text on the screen
