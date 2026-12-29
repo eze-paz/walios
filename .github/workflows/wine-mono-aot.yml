@@ -38,7 +38,7 @@ jobs:
             echo "== $b exit $r $(stat -c %s "out/$b.dll" 2>/dev/null)"; [ -s "out/$b.dll" ] || head -c 1500 "$t/log"; grep -E 'Compiled:|JIT time' "$t/log"; }
           one wm/lib/mono/4.5/mscorlib.dll
           for n in System System.Core System.Xml System.Configuration System.Security System.Drawing System.Numerics System.Management System.Windows.Forms WindowsBase PresentationCore PresentationFramework PresentationFramework.Classic PresentationUI System.Xaml UIAutomationTypes UIAutomationProvider System.Printing Accessibility WineMono.Security WineMono.I18N WineMono.I18N.West System.Runtime.Serialization System.ServiceModel.Internals System.Data; do
-            f=$(ls -d wm/lib/mono/gac/$n/4.*/$n.dll | head -1); [ -n "$f" ] && one "$f"; done; ls -l out
+            f=$(find wm/lib/mono/gac/$n -name $n.dll 2>/dev/null | sort -r | head -1 || true); if [ -n "$f" ]; then one "$f"; else echo "== $n not found"; fi; done; ls -l out
       - name: Release
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
