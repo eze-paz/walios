@@ -1,1 +1,1 @@
-{"blink":["blink-wali-125"],"only":""}
+{"blink":["blink-wali-125"],"only":"sigfd,flagcall,sysvshm,splice,mremap,sigeintr,segtrap,scmeof,shmlive,shmops,tgkill,swap"}
