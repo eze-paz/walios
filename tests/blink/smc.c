@@ -39,6 +39,13 @@ int main(int argc, char **argv) {
   is("across pages", sum(e, RUNS), RUNS * 5); code[4096 * 3 + 1] = 1; is("across pages, patched", sum(e, RUNS), RUNS * (5 + 65536));
   munmap(code, 4096); mmap(code, 4096, 7, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
   put(0, 9); is("mapped again", sum(f, RUNS), RUNS * 9);
+  for (int k = 0; k < 20; ++k) {   /* writes that begin before the 64 bytes the function is in: one store, one string of a page */
+    unsigned char w[4096]; memcpy(w, code + 4096, 4096); fn g = (fn)(code + 4096 + 128); if (!k) { put(256 + 8, 1); is("line", sum(g, RUNS), RUNS); memcpy(w, code + 4096, 4096); }
+    w[130] = 3 * k; __asm__ volatile("movups %1,%%xmm0; movups %%xmm0,%0" : "=m"(*(unsigned char (*)[16])(code + 4096 + 120)) : "m"(*(unsigned char (*)[16])(w + 120)) : "xmm0");
+    is("a store from the line before", sum(g, k & 1 ? 3 : RUNS), (k & 1 ? 3 : RUNS) * 3 * k);
+    w[130] = 3 * k + 1; void *d = code + 4096, *q = w; long c = 4096; __asm__ volatile("rep movsb" : "+D"(d), "+S"(q), "+c"(c) : : "memory");
+    is("a page copied over it", sum(g, k & 1 ? 3 : RUNS), (k & 1 ? 3 : RUNS) * (3 * k + 1));
+  }
   pthread_t t; if (argc < 2) {
   shared = put(20, 0); pthread_create(&t, 0, other, 0);
   for (int r = 0; r < 20; ++r) { put(20, 100 + r); __atomic_store_n(&turn, 2 * r + 1, __ATOMIC_RELEASE); while (__atomic_load_n(&turn, __ATOMIC_ACQUIRE) != 2 * r + 2) ; }
