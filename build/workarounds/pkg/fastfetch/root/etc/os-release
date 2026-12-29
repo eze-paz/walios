@@ -1,0 +1,5 @@
+NAME="walios"
+ID=walios
+ID_LIKE=alpine
+PRETTY_NAME="walios"
+HOME_URL="https://github.com/eze-paz/walios"

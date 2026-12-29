@@ -1,0 +1,7 @@
+# tar --exclude patterns: what walios cannot use
+usr/share/fastfetch/presets
+usr/share/bash-completion
+usr/share/fish
+usr/share/zsh
+usr/share/man
+usr/share/licenses

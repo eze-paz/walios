@@ -26,6 +26,11 @@ patch_libc() {
   echo "libc-envpatch: $libc <- $mem (ABI ${WALI_ABI:-?})"
 }
 patch_libc "$WALI_SYSROOT/lib/libc.a"
+# musl's old "char *basename();" in string.h: in C23 that is a function without arguments, so it clashes with libgen.h's.
+# Newer musl dropped it; older C keeps it, for the packages that were built with it.
+H=$WALI_SYSROOT/include/string.h
+grep -q 'before C23' "$H" || sed -i 's|^char \*basename();|#if !defined(__STDC_VERSION__) \|\| __STDC_VERSION__ < 202311L /* before C23 */\n&\n#endif|' "$H"
+grep -A1 'before C23' "$H"
 if [ -n "$TARBALL" ]; then
   mkdir -p "$W/s" && tar xzf "$TARBALL" -C "$W/s"
   L=$(find "$W/s" -name libc.a -path '*/lib/*' | head -1)
