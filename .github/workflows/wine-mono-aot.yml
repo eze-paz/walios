@@ -1,0 +1,46 @@
+# TEMPORARY: compiles Wine Mono's own libraries ahead of time, natively on Windows, with our libmono
+name: wine-mono-aot
+on:
+  push: { branches: [mono-loader-lock], paths: [".github/workflows/wine-mono-aot.yml"] }
+permissions:
+  contents: write
+jobs:
+  aot:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    env: { RT: wine-mono-rt-2, V: 11.3.0 }
+    steps:
+      - name: Fetch
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p /c/a; cd /c/a; curl -sfLo m.tar.xz https://github.com/wine-mono/wine-mono/releases/download/wine-mono-$V/wine-mono-$V-x86.tar.xz
+          7z x -y m.tar.xz >/dev/null; 7z x -y m.tar >/dev/null || true; mv wine-mono-$V wm; ls wm wm/bin
+          for i in $(seq 60); do gh release download $RT -R "$GITHUB_REPOSITORY" -p '*.dll' -D rt --clobber && break; sleep 30; done
+          cp rt/libmono-2.0-x86_64.dll wm/bin/; which gcc as; gcc --version | head -1
+      - name: Compiler host
+        run: |
+          cd /c/a; cat > aot.c <<'C'
+          #include <windows.h>
+          #include <stdio.h>
+          int main(int c, char **v) {
+            HMODULE h = LoadLibraryA("C:\\a\\wm\\bin\\libmono-2.0-x86_64.dll");
+            if (!h) { printf("load %lu\n", GetLastError()); return 9; }
+            ((void (*)(const char *, const char *))GetProcAddress(h, "mono_set_dirs"))("C:\\a\\wm\\lib", "C:\\a\\wm\\etc");
+            return ((int (*)(int, char **))GetProcAddress(h, "mono_main"))(c, v);
+          }
+          C
+          gcc -O1 -o aot.exe aot.c
+      - name: Compile
+        run: |
+          cd /c/a; mkdir -p out; export MONO_PATH='C:\a\wm\lib\mono\4.5'
+          one() { f=$1; b=$(basename "$f"); t=$(mktemp -d); ./aot.exe -O=all --aot=temp-path="$(cygpath -m "$t")",outfile="$(cygpath -m "$PWD/out/$b.dll")" "$(cygpath -w "$f")" >"$t/log" 2>&1; r=$?
+            echo "== $b exit $r $(stat -c %s "out/$b.dll" 2>/dev/null)"; [ -s "out/$b.dll" ] || head -c 1500 "$t/log"; grep -E 'Compiled:|JIT time' "$t/log"; }
+          one wm/lib/mono/4.5/mscorlib.dll
+          for n in System System.Core System.Xml System.Configuration System.Security System.Drawing System.Numerics System.Management System.Windows.Forms WindowsBase PresentationCore PresentationFramework PresentationFramework.Classic PresentationUI System.Xaml UIAutomationTypes UIAutomationProvider System.Printing Accessibility WineMono.Security WineMono.I18N WineMono.I18N.West System.Runtime.Serialization System.ServiceModel.Internals System.Data; do
+            f=$(ls -d wm/lib/mono/gac/$n/4.*/$n.dll | head -1); [ -n "$f" ] && one "$f"; done; ls -l out
+      - name: Release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cd /c/a; tar czf aot.tar.gz out; cp aot.exe aot-host.exe
+          gh release create wine-mono-aot-${{ github.run_number }} -R "$GITHUB_REPOSITORY" aot.tar.gz aot-host.exe --prerelease --target "$GITHUB_SHA" -t "Wine Mono $V libraries compiled ahead of time, test build ${{ github.run_number }}" -n "test build"
