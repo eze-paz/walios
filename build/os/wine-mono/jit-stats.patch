@@ -1,6 +1,6 @@
 --- a/mono/mini/mini.c
 +++ b/mono/mini/mini.c
-@@ -3926,3 +3926,9 @@
+@@ -3926,6 +3926,12 @@
  	gint64 jit_time = 0.0;
  	mono_time_track_end (&jit_time, start);
  	UnlockedAdd64 (&mono_jit_stats.jit_time, jit_time);
@@ -8,5 +8,8 @@
 +		static gint32 n; static gint64 il;
 +		il += cfg->header ? cfg->header->code_size : 0;
 +		if (mono_atomic_inc_i32 (&n) % 500 == 0)
-+			g_printerr ("[jit] %d methods, %d bytes of IL, %d ms\n", n, (int)il, (int)(mono_jit_stats.jit_time / 1000));
++			g_printerr ("[jit] %d methods, %d bytes of IL, %d ms\n", n, (int)il, (int)(mono_jit_stats.jit_time / 10000));
 +	}
+ 
+ 	prof_method = cfg->method;
+ 

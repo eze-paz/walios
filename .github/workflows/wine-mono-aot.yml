@@ -9,7 +9,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
-    env: { RT: wine-mono-rt-2, V: 11.3.0 }
+    env: { RT: wine-mono-rt-3, V: 11.3.0 }
     steps:
       - name: Fetch
         env: { GH_TOKEN: "${{ github.token }}" }
@@ -34,7 +34,7 @@ jobs:
       - name: Compile
         run: |
           cd /c/a; mkdir -p out; export MONO_PATH='C:\a\wm\lib\mono\4.5'
-          one() { f=$1; b=$(basename "$f"); t=$(mktemp -d); ./aot.exe -O=all --aot=temp-path="$(cygpath -m "$t")",outfile="$(cygpath -m "$PWD/out/$b.dll")" "$(cygpath -w "$f")" >"$t/log" 2>&1; r=$?
+          one() { f=$1; b=$(basename "$f"); t=$(mktemp -d); ./aot.exe --aot=temp-path="$(cygpath -m "$t")",outfile="$(cygpath -m "$PWD/out/$b.dll")" "$(cygpath -w "$f")" >"$t/log" 2>&1; r=$?
             echo "== $b exit $r $(stat -c %s "out/$b.dll" 2>/dev/null)"; [ -s "out/$b.dll" ] || head -c 1500 "$t/log"; grep -E 'Compiled:|JIT time' "$t/log"; }
           one wm/lib/mono/4.5/mscorlib.dll
           for n in System System.Core System.Xml System.Configuration System.Security System.Drawing System.Numerics System.Management System.Windows.Forms WindowsBase PresentationCore PresentationFramework PresentationFramework.Classic PresentationUI System.Xaml UIAutomationTypes UIAutomationProvider System.Printing Accessibility WineMono.Security WineMono.I18N WineMono.I18N.West System.Runtime.Serialization System.ServiceModel.Internals System.Data; do
