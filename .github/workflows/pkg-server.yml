@@ -15,3 +15,4 @@ jobs:
         with: { node-version: 22 }
       - run: node tests/checks/check-layout.mjs
       - run: node tests/checks/check-pkg-server.mjs
+      - run: node tests/checks/check-wisp-limits.mjs
