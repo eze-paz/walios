@@ -10122,11 +10122,13 @@ class Process {
         const h = S.fds.get(a[0]); if (!h || !h.ep) return err(E.BADF);
         const evp = a[1], maxev = Math.max(1, Math.min(a[2] | 0, 4096)), tmo = a[3] | 0;
         const end = tmo >= 0 ? Date.now() + tmo : Infinity;
+        const ran = S.curTid === S.pid && S.sigDelivered;   // a handler ran as this call began: a wait it was to end must not sleep
         const unmask = S.waitMask(name, a);
         try { for (;;) {
           back();   // the caller's fd table again after a wait (see pollAsync)
           const n = S.epollEval(h.ep, evp, maxev);
           if (n > 0) return BigInt(n);
+          if (ran) return err(E.INTR);
           if (unmask && S.sig.pending.size) { const v = await S.onSigWakeAsync(false); if (v !== null) return v; back(); }
           const remaining = end - Date.now();
           if (remaining <= 0) return 0n;
