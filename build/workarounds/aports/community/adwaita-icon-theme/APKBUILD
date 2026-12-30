@@ -1,10 +1,13 @@
 # walios farm override: Adwaita with every SVG pre-rendered to PNG. walios' gdk-pixbuf has no
 # SVG loader (librsvg is Rust, not built for walios), so a scalable-only theme shows nothing.
 # The build host's rsvg-convert (librsvg2-bin, build/farm/apt-tools.sh) renders 16/24/32/48;
+# Symbolic icons are drawn in black as *.symbolic.png, the PNGs GTK recolours to the theme's text
+# colour (a plain PNG keeps its dark grey, unreadable on a dark theme); those with a warning or
+# error colour of their own stay as they are.
 # index.theme lists only those PNG directories. X cursors ship as they are.
 pkgname=adwaita-icon-theme
 pkgver=51.0
-pkgrel=0
+pkgrel=1
 pkgdesc="Adwaita icon theme (PNG renders for walios)"
 url="https://gitlab.gnome.org/GNOME/adwaita-icon-theme"
 arch="noarch"
@@ -21,6 +24,10 @@ build() {
 	cd "$builddir/Adwaita"
 	for svg in $(find scalable symbolic -name '*.svg' | sort); do
 		ctx=$(basename "$(dirname "$svg")"); n=$(basename "$svg" .svg)
+		case $n in
+			*-symbolic) grep -qE 'class="[^"]*(error|warning|success)' "$svg" || {
+				sed -E 's/#[0-9a-fA-F]{6}/#000000/g' "$svg" > "$srcdir/black.svg"; svg="$srcdir/black.svg"; n=$n.symbolic; } ;;
+		esac
 		for s in $_sizes; do
 			mkdir -p "$out/${s}x${s}/$ctx"
 			rsvg-convert -w $s -h $s "$svg" -o "$out/${s}x${s}/$ctx/$n.png" || return 1
@@ -28,6 +35,8 @@ build() {
 	done
 	# the theme's own fixed-size PNGs win over a render of the same name
 	for s in 16x16; do [ -d "$s" ] && cp -r "$s/." "$out/$s/"; done
+	# Thunar's side pane asks for go-home and cannot recolour: the home folder's icon
+	for s in $_sizes; do cp "$out/${s}x${s}/places/user-home.png" "$out/${s}x${s}/places/go-home.png"; done
 	cp -r cursors "$out/"
 	ctxs=$(cd "$out/16x16" && ls)
 	for s in $_sizes; do for ctx in $ctxs; do dirs="$dirs${dirs:+,}${s}x${s}/$ctx"; done; done

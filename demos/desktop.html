@@ -31,6 +31,10 @@
   #tools{position:fixed;bottom:8px;right:8px;display:none;gap:6px;z-index:5;opacity:.35;transition:opacity .2s}
   #tools:hover{opacity:1}
   #tools button{padding:6px 10px;font-size:12px}
+  #fsbtn{display:flex}
+  :fullscreen #tools{display:none!important}
+  #logbtn{display:none}
+  .debug #logbtn,.failed #logbtn{display:block}   /* ?debug, or a start that failed */
   #note{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);display:none;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 16px}
   #log{position:fixed;right:8px;bottom:44px;width:min(720px,calc(100vw - 16px));height:min(60vh,520px);display:none;z-index:6;
     margin:0;padding:10px;box-sizing:border-box;overflow:auto;background:rgba(8,11,14,.94);border:1px solid var(--line);border-radius:10px;
@@ -45,7 +49,7 @@
   <div id="cap"><h1 id="head">Linux is starting in this tab</h1><div id="stage"></div><button id="go" type="button">Try again</button></div>
   <div id="links"><a href="terminal.html">Terminal</a><a href="https://github.com/eze-paz/walios">Source</a></div>
 </div>
-<div id="tools"><button class="ghost" id="logbtn" type="button">Log</button><button class="ghost" id="fsbtn" type="button">Full screen</button></div>
+<div id="tools"><button class="ghost" id="logbtn" type="button">Log</button><button class="ghost" id="fsbtn" type="button" title="Full screen" aria-label="Full screen"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg></button></div>
 <div id="note" role="status"></div>
 <pre id="log"></pre>
 
@@ -72,7 +76,8 @@
   // The download is three quarters of the penguin; the rest is these steps.
   const STEPS = { Booting: 0.8, Unpacking: 0.85, 'Starting the X': 0.92, 'Starting XFCE': 1 };
   const step = (s) => { stage(s); for (const k in STEPS) if (s.startsWith(k)) bar(STEPS[k]); };
-  const fail = (s) => { stage(s); if (splash) { $('head').textContent = 'Linux could not start'; $('go').style.display = 'block'; $('tools').style.display = 'flex'; } };
+  if (/[?&]debug\b/.test(location.search)) document.body.classList.add('debug');
+  const fail = (s) => { stage(s); document.body.classList.add('failed'); if (splash) { $('head').textContent = 'Linux could not start'; $('go').style.display = 'block'; $('tools').style.display = 'flex'; } };
   const mb = (n) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB';
 
   if (typeof SharedArrayBuffer !== 'function') {
@@ -172,15 +177,25 @@
   // Chromium: a launcher (chromium.sh) and its icon; the browser itself is fetched on the first launch.
   const CHROMIUM_DESKTOP = ['[Desktop Entry]', 'Type=Application', 'Name=Chromium', 'GenericName=Web Browser', "Comment=Alpine's x86-64 Chromium, run by walios's x86-64 emulator",
     'Exec=chromium %U', 'Icon=/usr/share/pixmaps/chromium.png', 'Categories=Network;WebBrowser;', 'StartupNotify=false'].join('\n');
-  const WELCOME = ['#!/bin/sh', 'cd /root/Desktop', 'fastfetch', "printf '\\n  Try:  \\033[1;36mpython3 hello.py\\033[0m   \\033[1;36mls /\\033[0m   \\033[1;36mapk add git\\033[0m\\n\\n'", 'exec sh'].join('\n');
+  const WELCOME = ['#!/bin/sh', 'cd /root/Desktop', 'fastfetch', "printf '\\n  Try:  \\033[1;36mpython3 hello.py\\033[0m   \\033[1;36mapk add git\\033[0m   \\033[1;36mapk add cmatrix && cmatrix\\033[0m\\n\\n'", 'exec sh'].join('\n');
   const WELCOME_AT = Math.min(80, Math.floor((SW - 40) / 10)) + 'x22+' + Math.max(0, Math.round((SW - 830) / 2)) + '+' + Math.round((SH - 480) / 3);   // clear of the icons where there is room
+  // The look: GTK's own dark theme (the panel is dark already), and a terminal without menu bar and scroll bar, in softer colours.
+  const xfconf = (channel, props) => `<?xml version="1.0" encoding="UTF-8"?>\n<channel name="${channel}" version="1.0">${props}</channel>`;
+  const prop = (name, type, value) => `<property name="${name}" type="${type}" value="${value}"/>`;
+  const PALETTE = ['#2a2f3a', '#f7768e', '#9ece6a', '#e0af68', '#7aa2f7', '#bb9af7', '#5fd3e6', '#c0caf5', '#565f89', '#ff8fa3', '#b5e07f', '#f2c983', '#93b7ff', '#cfb3ff', '#86e6f5', '#ffffff'];
+  const LOOK = { xsettings: '<property name="Net" type="empty">' + prop('ThemeName', 'string', 'Adwaita-dark') + '</property>',
+    'xfce4-terminal': prop('misc-menubar-default', 'bool', false) + prop('scrolling-bar', 'string', 'TERMINAL_SCROLLBAR_NONE') + prop('color-background', 'string', '#12161f') + prop('color-foreground', 'string', '#d5dcec') + prop('color-palette', 'string', PALETTE.join(';')) };
+  const CLOCK = '<property name="plugin-8" type="string" value="clock">' + prop('mode', 'uint', 2) + prop('digital-layout', 'uint', 3) + prop('digital-time-format', 'string', '%a %d %b, %H:%M') + '</property>';
   const file = (path, text) => `cat > ${path} <<'__EOF'\n${text.replace(/\r/g, '').replace(/\n$/, '')}\n__EOF`;
   const script = (launcher, icon, session) => { const chromium = [
     'mkdir -p /usr/share/pixmaps /usr/share/applications',
     file('/usr/bin/chromium', launcher),
     file('/usr/share/applications/chromium.desktop', CHROMIUM_DESKTOP),
     // in the dock's web browser place (and the Applications menu); not an icon on the desktop: GLib's spawn in thunar reports a failure for those
-    'c=/root/.config/xfce4/xfconf/xfce-perchannel-xml; mkdir -p $c; sed -e s/xfce4-web-browser.desktop/chromium.desktop/ -e \'s|<value type="int" value="10"/>|&<value type="int" value="19"/>|\' -e \'s|<property name="plugin-11"|<property name="plugin-19" type="string" value="separator"><property name="style" type="uint" value="0"/></property>&|\' /etc/xdg/xfce4/panel/default.xml > $c/xfce4-panel.xml',   // (startxfce4-walios writes it without that place)
+    'c=/root/.config/xfce4/xfconf/xfce-perchannel-xml; mkdir -p $c; sed -e s/xfce4-web-browser.desktop/chromium.desktop/ -e s/xfce4-terminal-emulator.desktop/xfce4-terminal.desktop/ -e \'s|<value type="int" value="10"/>|&<value type="int" value="19"/>|\' -e \'s|<property name="plugin-8" type="string" value="clock"/>|' + CLOCK + '|\' -e \'s|<property name="plugin-11"|<property name="plugin-19" type="string" value="separator"><property name="style" type="uint" value="0"/></property>&|\' /etc/xdg/xfce4/panel/default.xml > $c/xfce4-panel.xml',   // (startxfce4-walios writes it without that place)
+    'mkdir -p /usr/share/themes/Adwaita-dark/gtk-3.0',   // GTK has the dark theme inside, but not under a name
+    file('/usr/share/themes/Adwaita-dark/gtk-3.0/gtk.css', '@import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained-dark.css");'),
+    ...Object.entries(LOOK).map(([ch, props]) => file('$c/' + ch + '.xml', xfconf(ch, props))),
     'chmod 755 /usr/bin/chromium',
     `echo ${icon} | base64 -d > /usr/share/pixmaps/chromium.png`,
   ]; return [
@@ -312,7 +327,7 @@
       const msg = await WB.runMessage({ kind: 'terminal', base: '../kernel/', busybox: WB.BUSYBOX, pkgs: pkgIdx, autostart: false,
         manifest,
         tars: list.tars.map((p) => ['pkg:' + p.file, '/']).concat(DEMO_TARS.map((t) => [t, '/'])),
-        env: { WALIOS_DESKTOP: '1', PS1: 'walios:$PWD# ' },   // the terminal's shell inherits it (runMessage leaves it empty without a pty)
+        env: { WALIOS_DESKTOP: '1', BLINK_LOG_FILENAME: '/tmp/blink.log', PS1: 'walios:$PWD# ' },   // the terminal's shell inherits it (runMessage leaves it empty without a pty)
         argv: ['busybox', 'sh', '-c', script(await (await fetch('chromium.sh')).text(), CHROMIUM_ICON, await sessionScript())] });
       if (TRACE) msg.strace = true;
       delete msg.opfs;   // a demo: the guest's /root lives in memory, not in this site's storage
