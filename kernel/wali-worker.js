@@ -3639,6 +3639,21 @@ function procCpu(P) {
   for (const r of cpuLive) if (r.P === P) u += cpuOfRec(r);
   return { u, s: (P.cpuPrevS || 0) + (P.sysMs || 0) };
 }
+// The same for one thread (/proc/<pid>/task/<tid>/stat). The kernel's time is counted per process:
+// it goes to the main thread, tid = pid.
+function taskCpu(P, tid) {
+  let u = 0; for (const r of cpuLive) if (r.P === P && r.tid !== P.pid) { if (tid === P.pid || r.tid === tid) u += cpuOfRec(r); }
+  if (tid !== P.pid) return { u, s: 0 };
+  const c = procCpu(P); return { u: Math.max(0, c.u - u - (P.cpuThrMs || 0)), s: c.s };
+}
+// The whole machine's, in ms, for /proc/stat. Idle is what is left of the time since boot on every
+// core, and never goes back (more workers than cores can be busy at once).
+let cpuIdleMs = 0;
+function machineCpu() {
+  let u = cpuDoneMs, run = 0; for (const r of cpuLive) { u += cpuOfRec(r); if (r.f64[KCPU_SINCE] > 0) run++; }
+  cpuIdleMs = Math.max(cpuIdleMs, (Date.now() - KSTART) * PROC_CPUS - u - kBusyMs);
+  return { u, s: kBusyMs, idle: cpuIdleMs, run };
+}
 // pid -> { u, s } of an exited process plus its waited-for children (what wait4 reports and
 // folds into the parent's RUSAGE_CHILDREN); set at retire, taken by wait4.
 const exitRu = new Map();
@@ -5238,16 +5253,46 @@ const procs = new Map();             // live pid -> Process (kill routing)
 // pid -> { ppid, pgid }; cleared by wait4 and, like init reaping orphans, when the parent
 // itself exits. A parent ignoring SIGCHLD gets none (Linux auto-reaps those).
 const zombies = new Map();
+// ---- capabilities (capabilities(7)) ----
+// { e, p, i, b }: the effective, permitted, inheritable and bounding sets, as BigInt masks. They
+// follow the uids (a process with uid 0 has them all, one without has none), so cred.cap is only
+// there once capset or PR_CAPBSET_DROP changed something. The permission checks of this kernel
+// still go by euid === 0: a root process that gives a capability up reads that back, but is not
+// refused anything yet.
+const CAP_LAST = 40, CAP_FULL = (1n << 41n) - 1n, CAP_SETPCAP = 8n;   // CAP_CHECKPOINT_RESTORE is the last one of Linux 6.1
+function capsOf(c) {
+  if (c.cap) return c.cap;
+  return { e: c.euid === 0 ? CAP_FULL : 0n, p: (c.uid === 0 || c.euid === 0 || c.suid === 0) ? CAP_FULL : 0n, i: 0n, b: CAP_FULL };
+}
+// After a set*uid call (cap_emulate_setxuid): no uid is 0 any more -> all gone; euid left 0 ->
+// none in effect; euid came back to 0 -> the permitted ones in effect.
+function capSetuid(c, old) {
+  if (!c.cap) return;
+  const root = (x) => x.uid === 0 || x.euid === 0 || x.suid === 0, k = { ...c.cap };
+  if (root(old) && !root(c)) k.e = k.p = 0n;
+  if (old.euid === 0 && c.euid !== 0) k.e = 0n;
+  if (old.euid !== 0 && c.euid === 0) k.e = k.p;
+  c.cap = k;
+}
+// The credentials after execve: root gets everything in its bounding set again, others nothing.
+function credExec(c) {
+  if (!c.cap) return { ...c };
+  const { i, b } = c.cap, p = (c.uid === 0 || c.euid === 0) ? (i | b) : 0n;
+  return { ...c, cap: { e: c.euid === 0 ? p : 0n, p, i, b } };
+}
+const capPtrBad = (S, p, n) => { S.refresh(); return !(p > 0) || p + n > S.u8.length; };
 // ---- /proc ------------------------------------------------------------------------
 // A read-only view of THIS kernel's process table, generated at open/stat time; nothing
 // is stored in the VFS. There was no /proc at all, so busybox ps/pgrep/pkill/top had
 // nothing to read and printed empty tables. What it holds, per process: stat, status,
 // cmdline, comm, environ, statm, cwd/exe links and fd/; plus the global uptime, loadavg,
 // meminfo (the same numbers sysinfo reports), cpuinfo, stat, version, mounts.
-// Honest gaps: CPU times are 0 (a guest runs on its own worker; the kernel cannot measure
-// its CPU), every process but the caller reads as sleeping, zombies are not listed.
+// task/<tid>/ has the same files for each thread. CPU times are the ones getrusage reports.
+// /sys is generated the same way, and holds only the CPUs (/sys/devices/system/cpu).
+// Honest gaps: the browser does not say which core ran what, so /proc/stat gives every CPU an
+// equal share; zombies are not listed; the load average is 0.
 const KSTART = Date.now();                    // kernel boot (uptime, process start times)
-const isProcPath = (p) => p === '/proc' || p.startsWith('/proc/');
+const isProcPath = (p) => p === '/proc' || p === '/sys' || p.startsWith('/proc/') || p.startsWith('/sys/');
 const PROC_PID_FILES = ['cmdline', 'comm', 'environ', 'mountinfo', 'mounts', 'stat', 'statm', 'status'];
 // Stack-first layout (wasm-ld --stack-first, busybox's): the C stack is [0, initial
 // __stack_pointer) and grows down, the data starts above it. Memory below a process's stack
@@ -5387,15 +5432,19 @@ function procFdTarget(h) {
        : (h.fifo || h.spair) ? 'pipe:[' + inoOf(h.fifo || h.spair) + ']' : h.sock ? 'socket:[' + inoOf(h.sock) + ']' : '/dev/null';
 }
 function procMemBytes(P) { try { return P.memory ? P.memory.buffer.byteLength : 0; } catch (_) { return 0; } }
-function procText(S, P, name) {
-  const pid = P.pid, mem = procMemBytes(P), ticks = (ms) => Math.max(0, Math.round((ms - KSTART) / 10));   // HZ = 100
-  const state = P === S ? 'R' : 'S', comm = procComm(P), uid = procUid(P), gid = (P.cred && P.cred.egid) || 0;
+const procTids = (P) => [P.pid, ...(P._threads || []).map((w) => w._tid)];
+function procText(S, P, name, tid = 0) {   // tid: the thread's own file (task/<tid>/), else the process's
+  const pid = tid || P.pid, mem = procMemBytes(P), ticks = (ms) => Math.max(0, Math.round((ms - KSTART) / 10));   // HZ = 100
+  let busy = P === S; if (!busy) for (const r of cpuLive) if (r.P === P && (!tid || r.tid === tid) && r.f64[KCPU_SINCE] > 0) busy = true;
+  const state = busy ? 'R' : 'S', nthr = procTids(P).length, thr = tid && (P._threads || []).find((w) => w._tid === tid), comm = (thr && thr._comm) || procComm(P), uid = procUid(P), gid = (P.cred && P.cred.egid) || 0;
   switch (name) {
-    case 'stat': return `${pid} (${comm}) ${state} ${P.ppid || 0} ${P.pgid || pid} ${P.sid || pid} 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 ${ticks(P.startMs || KSTART)} ${mem} ${Math.ceil(mem / 4096)} 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n`;
+    case 'stat': { const c = tid ? taskCpu(P, tid) : procCpu(P), hz = (ms) => Math.floor(ms / 10);
+      return `${pid} (${comm}) ${state} ${P.ppid || 0} ${P.pgid || P.pid} ${P.sid || P.pid} 0 -1 4194560 0 0 0 0 ${hz(c.u)} ${hz(c.s)} 0 0 20 0 ${nthr} 0 ${ticks(P.startMs || KSTART)} ${mem} ${Math.ceil(mem / 4096)} 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n`; }
     case 'statm': { const pg = Math.ceil(mem / 4096); return `${pg} ${pg} 0 0 0 ${pg} 0\n`; }
     case 'status': return `Name:\t${comm}\nUmask:\t${('000' + (P.umask ?? 0o22).toString(8)).slice(-4)}\nState:\t${state === 'R' ? 'R (running)' : 'S (sleeping)'}\n`
-      + `Tgid:\t${pid}\nPid:\t${pid}\nPPid:\t${P.ppid || 0}\nTracerPid:\t0\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\nGid:\t${gid}\t${gid}\t${gid}\t${gid}\n`
-      + `FDSize:\t${Math.max(64, P.nextFd || 0)}\nVmSize:\t${mem >> 10} kB\nVmRSS:\t${mem >> 10} kB\nThreads:\t${1 + ((P._threads && P._threads.length) || 0)}\n`;
+      + `Tgid:\t${P.pid}\nPid:\t${pid}\nPPid:\t${P.ppid || 0}\nTracerPid:\t0\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\nGid:\t${gid}\t${gid}\t${gid}\t${gid}\n`
+      + `FDSize:\t${Math.max(64, P.nextFd || 0)}\nVmSize:\t${mem >> 10} kB\nVmRSS:\t${mem >> 10} kB\nThreads:\t${nthr}\n`
+      + (() => { const c = capsOf(P.cred), x = (m) => m.toString(16).padStart(16, '0'); return `CapInh:\t${x(c.i)}\nCapPrm:\t${x(c.p)}\nCapEff:\t${x(c.e)}\nCapBnd:\t${x(c.b)}\nCapAmb:\t${x(0n)}\n`; })();
     case 'cmdline': return (P.argv || []).map((a) => a + '\0').join('');
     case 'comm': return comm + '\n';
     case 'environ': return (P.env || []).map((e) => e + '\0').join('');
@@ -5411,7 +5460,8 @@ function procGlobalText(name) { if (name === 'walios-disk') return dskStatText()
     case 'loadavg': return `0.00 0.00 0.00 1/${n} ${nextPid - 1}\n`;
     case 'meminfo': return 'MemTotal:        4194304 kB\nMemFree:         2097152 kB\nMemAvailable:    2097152 kB\nBuffers:               0 kB\nCached:                0 kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\n';
     case 'cpuinfo': return Array.from({ length: cpus }, (_, i) => `processor\t: ${i}\nmodel name\t: WebAssembly (walios)\ncpu MHz\t\t: 0.000\nbogomips\t: 0.00\n\n`).join('');
-    case 'stat': return `cpu  0 0 0 0 0 0 0 0 0 0\n${Array.from({ length: cpus }, (_, i) => `cpu${i} 0 0 0 0 0 0 0 0 0 0\n`).join('')}intr 0\nctxt 0\nbtime ${Math.floor(KSTART / 1000)}\nprocesses ${nextPid - 100}\nprocs_running 1\nprocs_blocked 0\n`;
+    case 'stat': { const c = machineCpu(), t = (ms, k) => Math.floor(ms / 10 / k), line = (k) => `${t(c.u, k)} 0 ${t(c.s, k)} ${t(c.idle, k)} 0 0 0 0 0 0\n`;
+      return `cpu  ${line(1)}${Array.from({ length: cpus }, (_, i) => `cpu${i} ${line(cpus)}`).join('')}intr 0\nctxt 0\nbtime ${Math.floor(KSTART / 1000)}\nprocesses ${nextPid - 100}\nprocs_running ${Math.max(1, c.run)}\nprocs_blocked 0\n`; }
     case 'version': return 'Linux version 6.1.0-wali (walios) #1 WALI-browser\n';
     case 'mounts': return mountsText();
   }
@@ -5421,8 +5471,20 @@ function procGlobalText(name) { if (name === 'walios-disk') return dskStatText()
 //   { kind: 'dir', path, names: Map(name -> 'dir'|'file'|'link'), uid }
 //   { kind: 'file', path, text, uid }   { kind: 'link', path, target }
 //   { kind: 'redirect', path }          -- leaves /proc (cwd/... or a followed link): resolve normally
+const SYS_CPU = { online: 1, possible: 1, present: 1 };   // each "0-<last>"
+function sysNode(p, segs) {
+  const dir = (names) => ({ kind: 'dir', path: '/' + segs.join('/'), names: new Map(names), uid: 0 });
+  const up = ['sys', 'devices', 'system', 'cpu'], n = segs.length;
+  if (!segs.slice(0, 4).every((x, i) => x === up[i])) return null;
+  if (n < 4) return dir([[up[n], 'dir']]);
+  if (n === 4) return dir([...Array.from({ length: PROC_CPUS }, (_, i) => ['cpu' + i, 'dir']), ...Object.keys(SYS_CPU).map((f) => [f, 'file'])]);
+  const m = /^cpu(0|[1-9]\d*)$/.exec(segs[4]);
+  if (m) return n === 5 && +m[1] < PROC_CPUS ? dir([]) : null;
+  return n === 5 && Object.hasOwn(SYS_CPU, segs[4]) ? { kind: 'file', path: p, text: PROC_CPUS > 1 ? `0-${PROC_CPUS - 1}\n` : '0\n', uid: 0 } : null;
+}
 function procNode(S, p, follow = true) {
   const segs = p.split('/').filter(Boolean);
+  if (segs[0] === 'sys') return sysNode(p, segs);
   if (segs[0] !== 'proc') return null;
   if (segs[1] === 'self' || segs[1] === 'thread-self') {
     const target = '/proc/' + S.pid;
@@ -5440,9 +5502,15 @@ function procNode(S, p, follow = true) {
     return null;
   }
   const P = procs.get(+segs[1]); if (!P) return null;
-  const base = '/proc/' + P.pid, uid = procUid(P);
+  const uid = procUid(P); let base = '/proc/' + P.pid, tid = 0;
+  if (segs[2] === 'task') {   // task/<tid>/...: the thread's files, resolved as the process's below
+    if (segs.length === 3) return { kind: 'dir', path: base + '/task', names: new Map(procTids(P).map((t) => [String(t), 'dir'])), uid };
+    tid = /^\d+$/.test(segs[3]) ? +segs[3] : 0;
+    if (!tid || !procTids(P).includes(tid) || segs[4] === 'task') return null;
+    base += '/task/' + tid; segs.splice(2, 2);
+  }
   if (segs.length === 2) {
-    const names = new Map([['cwd', 'link'], ['exe', 'link'], ['fd', 'dir']]);
+    const names = new Map([['cwd', 'link'], ['exe', 'link'], ['fd', 'dir'], ...(tid ? [] : [['task', 'dir']])]);
     for (const f of PROC_PID_FILES) names.set(f, 'file');
     return { kind: 'dir', path: base, names, uid };
   }
@@ -5452,7 +5520,7 @@ function procNode(S, p, follow = true) {
     if (!follow) return { kind: 'link', path: p, target };
     return target.startsWith('/') ? (isProcPath(target) ? procNode(S, target, true) : { kind: 'redirect', path: target }) : null;   // pipe:[..] cannot be opened by path
   };
-  if (PROC_PID_FILES.includes(leaf)) return rest.length ? null : { kind: 'file', path: p, text: procText(S, P, leaf), uid };
+  if (PROC_PID_FILES.includes(leaf)) return rest.length ? null : { kind: 'file', path: p, text: procText(S, P, leaf, tid), uid };
   if (leaf === 'cwd') return link((P.cwd && P.cwd.p) || '/', rest);
   if (leaf === 'exe') return rest.length ? null : link('/bin/' + String((P.argv && P.argv[0]) || 'wasm').split('/').pop(), []);
   if (leaf === 'fd') {
@@ -5508,6 +5576,7 @@ function mountRemove(m) { const i = mountTab.indexOf(m); if (i >= 0) mountTab.sp
 function mountOf(p) { for (const m of mountTab) if (underPath(p, m.path)) return m; return null; }
 mountAdd({ path: '/', type: 'ram', source: 'rootfs', fstype: 'rootfs', opts: 'rw' });
 mountAdd({ path: '/proc', type: 'proc', source: 'proc', fstype: 'proc', opts: 'rw,nosuid,nodev,noexec' });
+mountAdd({ path: '/sys', type: 'proc', source: 'sysfs', fstype: 'sysfs', opts: 'rw,nosuid,nodev,noexec' });
 mkdirp('/dev/shm');   // shm_open()
 mountAdd({ path: '/dev', type: 'dev', source: 'devtmpfs', fstype: 'devtmpfs', opts: 'rw,nosuid' });
 let opfsMountEnt = null;
@@ -6842,7 +6911,7 @@ function pathCheckWalk(S, dirfd, raw, follow) {
     const c = q.shift(), last = q.length === 0;
     if (c === '.') continue;
     if (c === '..') { cur = cur.slice(0, cur.lastIndexOf('/')) || '/'; continue; }
-    if (cur === '/proc' || cur.startsWith('/proc/') || cur === '/dev' || cur.startsWith('/dev/')) return 0;
+    if (isProcPath(cur) || cur === '/dev' || cur.startsWith('/dev/')) return 0;
     // /root: list the directory first (cached; the syscall itself faults the same path), then
     // walk it like RAM -- ENOTDIR through a file, ELOOP, EACCES without search permission
     // were all answered ENOENT or not at all there.
@@ -7800,7 +7869,7 @@ class Process {
     let p;
     if (s.startsWith('/')) p = norm(s, '/');
     else if ((dirfd | 0) === -100) p = norm(s, this.cwd.p);
-    else { const h = this.fds.get(dirfd); p = norm(s, h && h.path && (dirs.has(h.path) || (h.fuse && h.fuse.dir)) ? h.path : this.cwd.p); }
+    else { const h = this.fds.get(dirfd); p = norm(s, h && h.path && (h.dir || dirs.has(h.path) || (h.fuse && h.fuse.dir)) ? h.path : this.cwd.p); }   // h.dir: /proc is in no table, and openat(proc_fd, "100") looked in the cwd
     if (bindLive) p = bindXlate(p);
     // /dev/fd is Linux's symlink to /proc/self/fd: bash's process substitution hands the
     // command /dev/fd/63 (bats: `done < <(...)`), and `cat /dev/fd/0` is an old idiom. It
@@ -9137,7 +9206,7 @@ class Process {
             // round trip to the bridge in a PC folder).
             if (inOpfs(h.path)) { const at = opfsLoaded.get(h.path); if (!(at !== undefined && at >= opfsEpoch && Date.now() - at < OPFS_ENUM_FRESH)) opfsLoadDir(h.path, true, true); }
             st = { names: ['.', '..', ...(dirs.get(h.path) || [])], pos: 0 };   // || []: it may have just been found gone
-            if (h.path === '/' && !st.names.includes('proc')) st.names.push('proc');
+            if (h.path === '/') for (const n of ['proc', 'sys']) if (!st.names.includes(n)) st.names.push(n);
             if (h.path === '/dev') for (const c of serialPorts()) { const n = 'ttyS' + (+c.slice(3) - 1); if (!st.names.includes(n)) st.names.push(n); }
           }
           S.dirState.set(a[0], st);
@@ -9154,7 +9223,7 @@ class Process {
           const fe = files.get(full);
           const pk = st.kinds && st.kinds.get(nm);
           const type = pk ? (pk === 'dir' ? 4 : pk === 'link' ? 10 : 8)
-                     : dirs.has(full) || full === '/proc' || nm === '.' || nm === '..' ? 4 : (fe && fe.sym !== undefined) ? 10 : 8; // DT_DIR/DT_LNK/DT_REG
+                     : dirs.has(full) || full === '/proc' || full === '/sys' || nm === '.' || nm === '..' ? 4 : (fe && fe.sym !== undefined) ? 10 : 8; // DT_DIR/DT_LNK/DT_REG
           // d_ino is the entry's st_ino, as on Linux. It was 1 for every entry, and bash's getcwd
           // (it walks "..", matching d_ino against stat(".")) found no match outside "/":
           // "shell-init: error retrieving current directory" on every bash start.
@@ -9358,9 +9427,9 @@ class Process {
       case 'uname': { ['Linux', 'wali', '6.1.0-wali', '#1 WALI-browser', 'wasm32', ''].forEach((s, i) => S.wstr(a[0] + i * 65, s, 65)); return 0n; }
       case 'getuid': return BigInt(S.cred.uid); case 'geteuid': return BigInt(S.cred.euid);
       case 'getgid': return BigInt(S.cred.gid); case 'getegid': return BigInt(S.cred.egid);
-      case 'setuid': { const u = a[0] | 0;
-        if (S.cred.euid === 0) { S.cred.uid = S.cred.euid = S.cred.suid = u; return 0n; }
-        if (u === S.cred.uid || u === S.cred.suid) { S.cred.euid = u; return 0n; }
+      case 'setuid': { const u = a[0] | 0, was = { ...S.cred };
+        if (S.cred.euid === 0) { S.cred.uid = S.cred.euid = S.cred.suid = u; capSetuid(S.cred, was); return 0n; }
+        if (u === S.cred.uid || u === S.cred.suid) { S.cred.euid = u; capSetuid(S.cred, was); return 0n; }
         return err(E.PERM); }
       case 'setgid': { const g = a[0] | 0;
         if (S.cred.euid === 0) { S.cred.gid = S.cred.egid = S.cred.sgid = g; return 0n; }
@@ -9369,13 +9438,18 @@ class Process {
       case 'setreuid': case 'setresuid': { const ids = name === 'setreuid' ? [a[0] | 0, a[1] | 0, -1] : [a[0] | 0, a[1] | 0, a[2] | 0];
         const ok = (x) => x === -1 || S.cred.euid === 0 || x === S.cred.uid || x === S.cred.euid || x === S.cred.suid;
         if (!ids.every(ok)) return err(E.PERM);
+        const was = { ...S.cred };
         if (ids[0] !== -1) S.cred.uid = ids[0]; if (ids[1] !== -1) S.cred.euid = ids[1]; if (ids[2] !== -1) S.cred.suid = ids[2];
+        capSetuid(S.cred, was);
         return 0n; }
       case 'setregid': case 'setresgid': { const ids = name === 'setregid' ? [a[0] | 0, a[1] | 0, -1] : [a[0] | 0, a[1] | 0, a[2] | 0];
         const ok = (x) => x === -1 || S.cred.euid === 0 || x === S.cred.gid || x === S.cred.egid || x === S.cred.sgid;
         if (!ids.every(ok)) return err(E.PERM);
         if (ids[0] !== -1) S.cred.gid = ids[0]; if (ids[1] !== -1) S.cred.egid = ids[1]; if (ids[2] !== -1) S.cred.sgid = ids[2];
         return 0n; }
+      // The filesystem checks here go by the effective ids, so a different fsuid is not taken: the answer
+      // is the current one, which is also how Linux refuses (no error: callers ask twice to see).
+      case 'setfsuid': return BigInt(S.cred.euid); case 'setfsgid': return BigInt(S.cred.egid);
       case 'getresuid': { S.i32(a[0], S.cred.uid); S.i32(a[1], S.cred.euid); S.i32(a[2], S.cred.suid); return 0n; }
       case 'getresgid': { S.i32(a[0], S.cred.gid); S.i32(a[1], S.cred.egid); S.i32(a[2], S.cred.sgid); return 0n; }
       case 'getgroups': { const size = a[0] | 0, g = S.cred.groups || [];
@@ -9474,8 +9548,40 @@ class Process {
         // PR_SET_NAME / PR_GET_NAME: the task name /proc/<pid>/comm and stat show. busybox
         // runs a NOEXEC applet (sleep, yes, ...) in the forked shell WITHOUT exec and names
         // it this way (set_task_comm), which is how pidof / killall / pgrep find it.
-        if ((a[0] | 0) === 15) { S.comm = S.cstr(a[1]).slice(0, 15); return 0n; }
-        if ((a[0] | 0) === 16) { S.wstr(a[1], S.comm || procComm(S), 16); return 0n; }
+        // A thread names only itself (Python names each one; ps and htop showed the last as the process).
+        const thr = S.curTid && (S._threads || []).find((w) => w._tid === S.curTid);
+        if ((a[0] | 0) === 15) { const n = S.cstr(a[1]).slice(0, 15); if (thr) thr._comm = n; else S.comm = n; return 0n; }
+        if ((a[0] | 0) === 16) { S.wstr(a[1], (thr && thr._comm) || procComm(S), 16); return 0n; }
+        // PR_CAPBSET_READ / _DROP: libcap finds the last capability by asking until EINVAL
+        if ((a[0] | 0) === 23 || (a[0] | 0) === 24) { const c = capsOf(S.cred), n = a[1];
+          if (!(n >= 0 && n <= CAP_LAST)) return err(E.INVAL);
+          if ((a[0] | 0) === 23) return (c.b >> BigInt(n)) & 1n;
+          if (!((c.e >> CAP_SETPCAP) & 1n)) return err(E.PERM);
+          S.cred.cap = { ...c, b: c.b & ~(1n << BigInt(n)) }; return 0n; }
+        return 0n; }
+      // capget(2) / capset(2). The header is { u32 version, int pid }, the data one (v1) or two
+      // (v2, v3) of { u32 effective, permitted, inheritable }. An unknown version is answered with
+      // the one this kernel prefers, which is how libcap asks for it (with no data pointer).
+      case 'capget': case 'capset': { const hp = a[0], dp = a[1];
+        if (capPtrBad(S, hp, 8)) return err(E2.FAULT);
+        const ver = S.r32(hp) >>> 0, n = ver === 0x19980330 ? 1 : (ver === 0x20071026 || ver === 0x20080522) ? 2 : 0;
+        if (!n) { S.i32(hp, 0x20080522); return name === 'capget' && !dp ? 0n : err(E.INVAL); }
+        const pid = S.r32(hp + 4), self = !pid || pid === S.selfPid || pid === S.curTid;
+        if (name === 'capget') {
+          if (!dp) return 0n;
+          if (pid < 0) return err(E.INVAL);
+          const T = self ? S : procs.get(pid); if (!T) return err(E.SRCH);
+          if (capPtrBad(S, dp, 12 * n)) return err(E2.FAULT);
+          const c = capsOf(T.cred);
+          for (let k = 0; k < n; k++) [c.e, c.p, c.i].forEach((m, j) => S.i32(dp + 12 * k + 4 * j, Number(BigInt.asIntN(32, m >> BigInt(32 * k)))));
+          return 0n; }
+        if (!self) return err(E.PERM);
+        if (capPtrBad(S, dp, 12 * n)) return err(E2.FAULT);
+        const [e, p, i] = [0, 1, 2].map((j) => { let m = 0n; for (let k = 0; k < n; k++) m |= BigInt(S.r32(dp + 12 * k + 4 * j) >>> 0) << BigInt(32 * k); return m & CAP_FULL; });
+        const o = capsOf(S.cred), within = (x, y) => (x & ~y) === 0n;
+        if (!((o.e >> CAP_SETPCAP) & 1n) && !within(i, o.i | o.p)) return err(E.PERM);
+        if (!within(i, o.i | o.b) || !within(p, o.p) || !within(e, p)) return err(E.PERM);
+        S.cred.cap = { e, p, i, b: o.b };
         return 0n; }
       case 'sigaltstack': case 'rt_sigreturn': return 0n;
       // Not implemented, ON PURPOSE and quietly: callers try them as a fast path and fall back
@@ -10995,10 +11101,10 @@ class Process {
   // it reports DONE. Returns { code } or, when the main thread exec'd a new image,
   // { replaced: <exit code of the image that took over this pid> }.
   async _serve(w, ctl, plan, bulk, st, isMain, tid) {
-    const rec = { P: this, f64: new Float64Array(ctl) };
+    const rec = { P: this, tid: isMain ? this.pid : tid, f64: new Float64Array(ctl) };
     cpuLive.add(rec);
     try { return await this._serveLoop(w, ctl, plan, bulk, st, isMain, tid); }
-    finally { cpuLive.delete(rec); const c = cpuOfRec(rec); this.cpuMs = (this.cpuMs || 0) + c; cpuDoneMs += c;
+    finally { cpuLive.delete(rec); const c = cpuOfRec(rec); this.cpuMs = (this.cpuMs || 0) + c; cpuDoneMs += c; if (!isMain) this.cpuThrMs = (this.cpuThrMs || 0) + c;
       if (this._fxCtls) for (const x of this._fxCtls) if (x.buffer === ctl) this._fxCtls.delete(x); }
   }
   async _serveLoop(w, ctl, plan, bulk, st, isMain, tid) {
@@ -11290,7 +11396,7 @@ class Process {
         catch (e) { reply(BigInt(-(e && e.badf ? E.BADF : E.INVAL))); continue; }
         if (killedGen(this) || !forkRoom(0, this)) { releaseFds(childFds); reply(BigInt(-E.AGAIN)); continue; }   // being killed, or near the learned memory ceiling
         const proc = new Process(target.key, target.argv, target.x86 ? x86Env(ev || this.env) : ev || this.env, childFds, this.cwd.p);
-        if (this.cred) proc.cred = { ...this.cred };
+        if (this.cred) proc.cred = credExec(this.cred);
         proc.umask = this.umask;   // POSIX: inherited (every child started with 022: git's shared-repo dirs came out 755 under umask 002)
         proc.ppid = this.pid; proc.pgid = this.pgid; proc.sid = this.sid; proc.gen = this.gen; proc.runId = this.runId;
         if (a4 >>> 16 & 1) { proc.pgid = proc.pid; proc.sid = proc.pid; }   // POSIX_SPAWN_SETSID
@@ -11837,7 +11943,7 @@ function startProcess(target, envp, fdTable, cwd, cred, asPid, umask) {
   const proc = new Process(target.key, target.argv, envp, fdTable, cwd);
   if (umask !== undefined) proc.umask = umask;
   if (STRACE) stracePost(`[strace ${asPid || proc.pid}] exec ${target.key} ${JSON.stringify(target.argv.slice(0, 8))}\n`, 2);
-  if (cred) proc.cred = { ...cred };
+  if (cred) proc.cred = credExec(cred);
   if (asPid) {
     const old = procs.get(asPid); procs.delete(proc.pid); proc.pid = asPid;
     if (old && umask === undefined) proc.umask = old.umask;   // execve keeps the umask

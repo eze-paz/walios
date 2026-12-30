@@ -413,6 +413,34 @@ function drainStdin(max) { // returns Buffer (empty = EOF) or null (would block)
 }
 
 // ---- one process = one instance + its syscall state ----
+// ---- capabilities (capabilities(7)) ----
+// { e, p, i, b }: the effective, permitted, inheritable and bounding sets, as BigInt masks. They
+// follow the uids (a process with uid 0 has them all, one without has none), so cred.cap is only
+// there once capset or PR_CAPBSET_DROP changed something. The permission checks here
+// still go by euid === 0: a root process that gives a capability up reads that back, but is not
+// refused anything yet.
+const CAP_LAST = 40, CAP_FULL = (1n << 41n) - 1n, CAP_SETPCAP = 8n;   // CAP_CHECKPOINT_RESTORE is the last one of Linux 6.1
+function capsOf(c) {
+  if (c.cap) return c.cap;
+  return { e: c.euid === 0 ? CAP_FULL : 0n, p: (c.uid === 0 || c.euid === 0 || c.suid === 0) ? CAP_FULL : 0n, i: 0n, b: CAP_FULL };
+}
+// After a set*uid call (cap_emulate_setxuid): no uid is 0 any more -> all gone; euid left 0 ->
+// none in effect; euid came back to 0 -> the permitted ones in effect.
+function capSetuid(c, old) {
+  if (!c.cap) return;
+  const root = (x) => x.uid === 0 || x.euid === 0 || x.suid === 0, k = { ...c.cap };
+  if (root(old) && !root(c)) k.e = k.p = 0n;
+  if (old.euid === 0 && c.euid !== 0) k.e = 0n;
+  if (old.euid !== 0 && c.euid === 0) k.e = k.p;
+  c.cap = k;
+}
+// The credentials after execve: root gets everything in its bounding set again, others nothing.
+function credExec(c) {
+  if (!c.cap) return { ...c };
+  const { i, b } = c.cap, p = (c.uid === 0 || c.euid === 0) ? (i | b) : 0n;
+  return { ...c, cap: { e: c.euid === 0 ? p : 0n, p, i, b } };
+}
+const capPtrBad = (S, p, n) => { S.refresh(); return !(p > 0) || p + n > S.u8.length; };
 class Process {
   constructor(modPath, argv, env, fdTable, cwd) {
     this.modPath = modPath;
@@ -1119,9 +1147,9 @@ class Process {
       case 'uname': { ['Linux', 'wali', '6.1.0-wali', '#1 WALI-js', 'wasm32', ''].forEach((s, i) => S.wstr(a[name === 'uname' ? 0 : 2] + i * 65, s, 65)); return 0n; }
       case 'getuid': return BigInt(S.cred.uid); case 'geteuid': return BigInt(S.cred.euid);
       case 'getgid': return BigInt(S.cred.gid); case 'getegid': return BigInt(S.cred.egid);
-      case 'setuid': { const u = a[0] | 0; // root drops all ids; others may only toggle to real uid
-        if (S.cred.euid === 0) { S.cred.uid = S.cred.euid = S.cred.suid = u; return 0n; }
-        if (u === S.cred.uid || u === S.cred.suid) { S.cred.euid = u; return 0n; }
+      case 'setuid': { const u = a[0] | 0, was = { ...S.cred }; // root drops all ids; others may only toggle to real uid
+        if (S.cred.euid === 0) { S.cred.uid = S.cred.euid = S.cred.suid = u; capSetuid(S.cred, was); return 0n; }
+        if (u === S.cred.uid || u === S.cred.suid) { S.cred.euid = u; capSetuid(S.cred, was); return 0n; }
         return err(E.PERM); }
       case 'setgid': { const g = a[0] | 0;
         if (S.cred.euid === 0) { S.cred.gid = S.cred.egid = S.cred.sgid = g; return 0n; }
@@ -1130,13 +1158,18 @@ class Process {
       case 'setreuid': case 'setresuid': { const ids = name === 'setreuid' ? [a[0] | 0, a[1] | 0, -1] : [a[0] | 0, a[1] | 0, a[2] | 0];
         const ok = (x) => x === -1 || S.cred.euid === 0 || x === S.cred.uid || x === S.cred.euid || x === S.cred.suid;
         if (!ids.every(ok)) return err(E.PERM);
+        const was = { ...S.cred };
         if (ids[0] !== -1) S.cred.uid = ids[0]; if (ids[1] !== -1) S.cred.euid = ids[1]; if (ids[2] !== -1) S.cred.suid = ids[2];
+        capSetuid(S.cred, was);
         return 0n; }
       case 'setregid': case 'setresgid': { const ids = name === 'setregid' ? [a[0] | 0, a[1] | 0, -1] : [a[0] | 0, a[1] | 0, a[2] | 0];
         const ok = (x) => x === -1 || S.cred.euid === 0 || x === S.cred.gid || x === S.cred.egid || x === S.cred.sgid;
         if (!ids.every(ok)) return err(E.PERM);
         if (ids[0] !== -1) S.cred.gid = ids[0]; if (ids[1] !== -1) S.cred.egid = ids[1]; if (ids[2] !== -1) S.cred.sgid = ids[2];
         return 0n; }
+      // The filesystem checks here go by the effective ids, so a different fsuid is not taken: the answer
+      // is the current one, which is also how Linux refuses (no error: callers ask twice to see).
+      case 'setfsuid': return BigInt(S.cred.euid); case 'setfsgid': return BigInt(S.cred.egid);
       case 'getresuid': { S.i32(a[0], S.cred.uid); S.i32(a[1], S.cred.euid); S.i32(a[2], S.cred.suid); return 0n; }
       case 'getresgid': { S.i32(a[0], S.cred.gid); S.i32(a[1], S.cred.egid); S.i32(a[2], S.cred.sgid); return 0n; }
       case 'getgroups': { const size = a[0] | 0, g = S.cred.groups || [];
@@ -1189,7 +1222,39 @@ class Process {
           if (S.sig.pending.size && !JSPI) { const dv = S.predeliver(); if (dv !== null) return dv; } } // unblocking delivers
         return 0n; }
       case 'rt_sigpending': { S.refresh(); let m = 0n; for (const s of S.sig.pending) m |= 1n << BigInt(s - 1); S.i64(a[0], BigInt.asIntN(64, m)); return 0n; }
-      case 'sigaltstack': case 'prctl': case 'rt_sigreturn': return 0n;
+      case 'prctl': {
+        // PR_CAPBSET_READ / _DROP: libcap finds the last capability by asking until EINVAL
+        if ((a[0] | 0) === 23 || (a[0] | 0) === 24) { const c = capsOf(S.cred), n = a[1];
+          if (!(n >= 0 && n <= CAP_LAST)) return err(E.INVAL);
+          if ((a[0] | 0) === 23) return (c.b >> BigInt(n)) & 1n;
+          if (!((c.e >> CAP_SETPCAP) & 1n)) return err(E.PERM);
+          S.cred.cap = { ...c, b: c.b & ~(1n << BigInt(n)) }; return 0n; }
+        return 0n; }
+      // capget(2) / capset(2). The header is { u32 version, int pid }, the data one (v1) or two
+      // (v2, v3) of { u32 effective, permitted, inheritable }. An unknown version is answered with
+      // the one this kernel prefers, which is how libcap asks for it (with no data pointer).
+      case 'capget': case 'capset': { const hp = a[0], dp = a[1];
+        if (capPtrBad(S, hp, 8)) return err(E.FAULT);
+        const ver = S.r32(hp) >>> 0, n = ver === 0x19980330 ? 1 : (ver === 0x20071026 || ver === 0x20080522) ? 2 : 0;
+        if (!n) { S.i32(hp, 0x20080522); return name === 'capget' && !dp ? 0n : err(E.INVAL); }
+        const pid = S.r32(hp + 4), self = !pid || pid === S.selfPid || pid === S.curTid;
+        if (name === 'capget') {
+          if (!dp) return 0n;
+          if (pid < 0) return err(E.INVAL);
+          const T = self ? S : procs.get(pid); if (!T) return err(E.SRCH);
+          if (capPtrBad(S, dp, 12 * n)) return err(E.FAULT);
+          const c = capsOf(T.cred);
+          for (let k = 0; k < n; k++) [c.e, c.p, c.i].forEach((m, j) => S.i32(dp + 12 * k + 4 * j, Number(BigInt.asIntN(32, m >> BigInt(32 * k)))));
+          return 0n; }
+        if (!self) return err(E.PERM);
+        if (capPtrBad(S, dp, 12 * n)) return err(E.FAULT);
+        const [e, p, i] = [0, 1, 2].map((j) => { let m = 0n; for (let k = 0; k < n; k++) m |= BigInt(S.r32(dp + 12 * k + 4 * j) >>> 0) << BigInt(32 * k); return m & CAP_FULL; });
+        const o = capsOf(S.cred), within = (x, y) => (x & ~y) === 0n;
+        if (!((o.e >> CAP_SETPCAP) & 1n) && !within(i, o.i | o.p)) return err(E.PERM);
+        if (!within(i, o.i | o.b) || !within(p, o.p) || !within(e, p)) return err(E.PERM);
+        S.cred.cap = { e, p, i, b: o.b };
+        return 0n; }
+      case 'sigaltstack': case 'rt_sigreturn': return 0n;
       case 'sched_getaffinity': { S.i64(a[2], 1n); return 8n; }
       case 'sched_yield': return 0n;
       // RLIMIT_NOFILE (res 7) MUST be small: closefrom()/close-all-fds loops up to it.
@@ -2131,7 +2196,7 @@ function runProgram(p, argv, envp, fdTable, cwd, selfPath, cred, asPid, depth) {
   const np = nativeExecPath(pabs, envp); if (np) return runNative(np, argv, envp, fdTable, cwd);
   const mp = resolveModulePath(pabs, selfPath);
   if (!mp) { process.stderr.write(`[wali-host] execve: cannot resolve ${p}\n`); return null; }
-  const proc = new Process(mp, argv, envp, fdTable, cwd); if (cred) proc.cred = { ...cred }; if (asPid) { const old = procs.get(asPid); procs.delete(proc.pid); proc.pid = asPid; proc.pgid = old ? old.pgid : asPid; if (old && old.ppid) proc.ppid = old.ppid; else for (const P of procs.values()) if (P.childTasks && P.childTasks.has(asPid)) { proc.ppid = P.pid; break; } procs.set(asPid, proc); } applySuid(proc, mp);
+  const proc = new Process(mp, argv, envp, fdTable, cwd); if (cred) proc.cred = credExec(cred); if (asPid) { const old = procs.get(asPid); procs.delete(proc.pid); proc.pid = asPid; proc.pgid = old ? old.pgid : asPid; if (old && old.ppid) proc.ppid = old.ppid; else for (const P of procs.values()) if (P.childTasks && P.childTasks.has(asPid)) { proc.ppid = P.pid; break; } procs.set(asPid, proc); } applySuid(proc, mp);
   return proc.run();
 }
 
@@ -2147,7 +2212,7 @@ async function runProgramAsync(p, argv, envp, fdTable, cwd, selfPath, cred, asPi
   const np = nativeExecPath(pabs, envp); if (np) { await new Promise(res => setImmediate(res)); return runNative(np, argv, envp, fdTable, cwd); }
   const mp = resolveModulePath(pabs, selfPath);
   if (!mp) { process.stderr.write(`[wali-host] execve: cannot resolve ${p}\n`); return null; }
-  const proc = new Process(mp, argv, envp, fdTable, cwd); if (cred) proc.cred = { ...cred }; if (asPid) { const old = procs.get(asPid); procs.delete(proc.pid); proc.pid = asPid; proc.pgid = old ? old.pgid : asPid; if (old && old.ppid) proc.ppid = old.ppid; else for (const P of procs.values()) if (P.childTasks && P.childTasks.has(asPid)) { proc.ppid = P.pid; break; } procs.set(asPid, proc); } applySuid(proc, mp);
+  const proc = new Process(mp, argv, envp, fdTable, cwd); if (cred) proc.cred = credExec(cred); if (asPid) { const old = procs.get(asPid); procs.delete(proc.pid); proc.pid = asPid; proc.pgid = old ? old.pgid : asPid; if (old && old.ppid) proc.ppid = old.ppid; else for (const P of procs.values()) if (P.childTasks && P.childTasks.has(asPid)) { proc.ppid = P.pid; break; } procs.set(asPid, proc); } applySuid(proc, mp);
   if (process.env.WALI_SCHED_DBG) process.stderr.write(`[sched] start pid=${proc.pid} ${path.basename(mp)} argv=[${argv.join(' ')}]\n`);
   await new Promise(res => setImmediate(res)); // clean JS stack: the child's _start must not run inside the parent's suspending import (SuspendError)
   const code = await proc.runAsync();
