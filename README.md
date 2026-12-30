@@ -51,15 +51,6 @@ engine. It measures processor speed, not startup. [Method and full results](docs
 
 [![numpy, a C program compiled and run, and node in the Walios terminal](docs/media/terminal.gif)](https://eze-paz.github.io/walios/)
 
-## Nothing loads until you use it
-
-Walios is lazy on purpose. Opening the terminal downloads about 2.5 MB. Python, node and the C compiler are already there
-as commands, but their files are only fetched the first time you run them:
-
-- The first `python3` downloads 22 MB, and the first `import numpy` another 16 MB.
-- If you never run node or the C compiler, they are never downloaded.
-- The browser keeps what it fetched. On the next visit Python starts in about half a second, and after that in 0.1 s.
-
 ## What's inside
 
 - **Real Linux processes**: `fork`, pipes, signals and terminals
@@ -70,6 +61,8 @@ as commands, but their files are only fetched the first time you run them:
 - **[Blink](https://github.com/eze-paz/blink)**, an x86-64 emulator that runs Linux programs with no WebAssembly build
 - **An XFCE desktop** with Chromium
 - **Internet access** for git, pip, npm and ssh, through a small [WISP relay](docs/networking.md) you can host yourself
+- **Loads only what you use**: the terminal opens with a 2.5 MB download, and Python, node or the C compiler are
+  [fetched the first time you run them](docs/architecture.md#nothing-loads-until-you-use-it)
 - **Files that stay**: the terminal's home folder is still there when you come back
 
 [Table of what runs so far](docs/what-runs.md)

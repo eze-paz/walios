@@ -43,6 +43,17 @@
 - **Persistence.** `/root` is the origin's OPFS. Everything else is an in-memory VFS seeded
   from `rootfs.tar.gz` and the lazy bundles.
 
+## Nothing loads until you use it
+
+Walios is lazy on purpose. Opening the terminal downloads about 2.5 MB. Python, node and the C compiler are already there
+as commands, but their files are only fetched the first time you run them:
+
+- The first `python3` downloads 22 MB, and the first `import numpy` another 16 MB.
+- If you never run node or the C compiler, they are never downloaded.
+- The browser keeps what it fetched. On the next visit Python starts in about half a second, and after that in 0.1 s.
+
+Measured on the public terminal page, one run on a laptop, 30 December 2026. Times depend on the computer and the connection.
+
 ## Hosting
 
 The page itself is a few hundred kB of HTML and JS on GitHub Pages. Everything heavy comes from
