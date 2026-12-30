@@ -34,8 +34,8 @@ On the same GitHub runner, the same pure-Python benchmark
 
 Median of 5 runs after a warm-up, timed inside Python, all from one run in headless Chromium 159
 ([52773602069](https://github.com/eze-paz/walios/actions/runs/52773602069)). The runner's
-speed changes between runs, so compare engines within a run only. The README rounds down the lowest of
-the last complete runs: 12x against unkernel (12.4 and 13.1), 22x against v86 (22.5, 23.8 and 23.9). The workloads are nbody,
+speed changes between runs, so compare engines within a run only. The README's 12x is
+the lower of the two runs with unkernel (12.4 and 13.1). Against v86 the last three gave 22.5, 23.8 and 23.9. The workloads are nbody,
 float, spectral_norm, fannkuch, json, regex and dispatch. "First result" is from page load to
 the first workload's line, so it includes downloads and boot; for v86 the harness does not
 measure it. Per-workload numbers are in the

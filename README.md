@@ -31,7 +31,7 @@ and runs it in an emulator. Slower, but it runs. That's how Chromium works.
 
 ## Performance
 
-**12x faster than the fastest browser emulator we tested, and 22x faster than v86, the best known.** An emulator has to
+**12x faster than the fastest browser emulator we tested.** An emulator has to
 translate a program's instructions while it runs. Walios programs already are WebAssembly, so the browser runs them directly.
 
 ![python3 bench.py: Pyodide 0.6 s, Walios 0.6 s, unkernel 8.2 s, v86 14.9 s, container2wasm 50.0 s](docs/media/speed.svg)
