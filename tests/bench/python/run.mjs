@@ -7,7 +7,9 @@
 // same bench.py. The timings are measured INSIDE Python (time.perf_counter around each
 // workload, after a warm-up), so they exclude download and startup; startup is reported
 // separately as the time from page load to the first line bench.py runs (BENCH_START). For a VM
-// on a serial console the time this harness takes to type the file in is left out.
+// on a serial console the time this harness takes to type the file in is left out. Every engine's
+// files come from this machine, so the internet is not in the number: what Pyodide and Walios
+// download goes through /mirror/ below, which a throwaway first run fills.
 //
 //   native   the runner's own CPython (reference)
 //   walios   this repo's site (index.html + demos/), OS images from the package CDN
@@ -24,6 +26,8 @@
 //   webvm    CheerpX from Leaning Technologies' CDN with WebVM's public Debian disk
 //            (CHEERPX_VERSION, WEBVM_DISK); its python3 is Debian buster's 3.7
 import http from 'node:http';
+import os from 'node:os';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -81,15 +85,33 @@ if (UK) {
   }
 }
 
+// ---- /mirror/<host>/<path>: a copy on disk of a file on the internet, fetched the first time ----
+const MIRROR = path.join(os.tmpdir(), 'walios-bench-mirror'), mirrored = new Map();
+function mirror(url) {
+  if (!mirrored.has(url)) mirrored.set(url, (async () => {
+    const f = path.join(MIRROR, createHash('sha256').update(url).digest('hex'));
+    if (fs.existsSync(f)) return f;
+    if (!process.env.BENCH_PRIME) console.log('[mirror] not on this machine yet: ' + url.slice(0, 120));
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(url + ': HTTP ' + res.status);
+    fs.mkdirSync(MIRROR, { recursive: true });
+    fs.writeFileSync(f + '.part', Buffer.from(await res.arrayBuffer())); fs.renameSync(f + '.part', f);
+    return f;
+  })());
+  return mirrored.get(url);
+}
+if (/^(pyodide|walios)$/.test(engine) && !process.env.BENCH_PRIME)
+  spawnSync(process.execPath, [fileURLToPath(import.meta.url), engine, '1'], { env: { ...process.env, BENCH_PRIME: '1' }, stdio: 'ignore' });
+
 // ---- local server: the walios site under /walios/, the harness pages under /tests/bench/ ----
 const COI = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' };
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
   '.json': 'application/json', '.wasm': 'application/wasm', '.gz': 'application/gzip', '.py': 'text/plain' };
 const PAGES = {
   '/tests/bench/pyodide.html': `<!doctype html><meta charset="utf-8"><title>pyodide bench</title>
-<script src="https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/pyodide.js"></script>
+<script src="/mirror/cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/pyodide.js"></script>
 <script>
-window.__out = ''; window.__t0 = performance.now();
+window.__out = ''; window.__t0 = 0;
 (async () => {
   try {
     const py = await loadPyodide({ stdout: (s) => { if (!window.__first) window.__first = performance.now(); window.__out += s + '\\n'; } });
@@ -103,7 +125,7 @@ window.__out = ''; window.__t0 = performance.now();
   '/tests/bench/unkernel.html': UK && `<!doctype html><meta charset="utf-8"><title>unkernel bench</title>
 <script type="module">
 import { createKernel } from '/unkernel/dist/web.mjs';
-window.__out = ''; window.__t0 = performance.now();
+window.__out = ''; window.__t0 = 0;
 try {
   const get = async (u) => new Uint8Array(await (await fetch(u)).arrayBuffer()), files = {};
   for (const n of ${JSON.stringify(fs.readdirSync(UK.apks))}) files[n] = await get('/unkernel-apks/' + n);
@@ -121,7 +143,7 @@ window.__done = true;
   '/tests/bench/webvm.html': `<!doctype html><meta charset="utf-8"><title>webvm bench</title>
 <script type="module">
 import * as CheerpX from "https://cxrtnc.leaningtech.com/${CHEERPX_VERSION}/cx.esm.js";
-window.__out = ''; window.__t0 = performance.now();
+window.__out = ''; window.__t0 = 0;
 try {
   const cloud = await CheerpX.CloudDevice.create(${JSON.stringify(WEBVM_DISK)});
   const idb = await CheerpX.IDBDevice.create('bench-' + Date.now());
@@ -141,7 +163,7 @@ window.__done = true;
   '/v86/__bench.html': `<!doctype html><meta charset="utf-8"><title>v86 bench</title>
 <script src="/v86/build/libv86.js"></script>
 <script>
-window.__buf = ''; window.__last = performance.now(); window.__t0 = performance.now();
+window.__buf = ''; window.__last = performance.now(); window.__t0 = 0;
 const emu = new V86({ wasm_path: '/v86/build/v86.wasm', memory_size: 512 * 1024 * 1024, vga_memory_size: 8 * 1024 * 1024,
   bios: { url: '/v86/bios/seabios.bin' }, vga_bios: { url: '/v86/bios/vgabios.bin' },
   filesystem: { baseurl: '/v86/images/alpine-rootfs-flat', basefs: '/v86/images/alpine-fs.json' },
@@ -154,6 +176,12 @@ window.__send = (s) => emu.serial0_send(s);
 };
 const server = http.createServer((req, res) => {
   const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (p.startsWith('/mirror/')) {
+    const type = /\.m?js$/.test(p) ? 'text/javascript' : TYPES[path.extname(p)] || 'application/octet-stream';
+    mirror('https://' + req.url.slice('/mirror/'.length)).then((mf) => { res.writeHead(200, { 'Content-Type': type, 'Content-Length': fs.statSync(mf).size, 'Access-Control-Allow-Origin': '*', ...COI, 'Cross-Origin-Resource-Policy': 'cross-origin' });
+      fs.createReadStream(mf).pipe(res); }, (e) => { console.log('[mirror] ' + e.message); res.writeHead(502); res.end(); });
+    return;
+  }
   if (PAGES[p]) { res.writeHead(200, { 'Content-Type': 'text/html', ...(/webvm|unkernel/.test(p) ? COI : {}) }); return res.end(PAGES[p]); }
   if (p === '/tests/bench/bench.py') { res.writeHead(200, { 'Content-Type': 'text/plain', 'Cross-Origin-Resource-Policy': 'same-origin' }); return res.end(SRC); }
   if (UK && p.startsWith('/unkernel')) {                       // its package, the distro image (read by range), the .apk files
@@ -183,9 +211,10 @@ const server = http.createServer((req, res) => {
       const sub = (a, b) => { if (!html.includes(a)) throw new Error('c2w page changed: ' + a); html = html.replace(a, b); };
       sub("https://unpkg.com/xterm-pty/index.js", "https://unpkg.com/xterm-pty@0.10.1/index.js");
       sub("Module.pty = slave;", `Module.pty = slave;
-      window.__out = ''; window.__t0 = performance.now(); { const w = slave.write.bind(slave), dec = new TextDecoder();
+      window.__out = ''; window.__t0 = 0; { const w = slave.write.bind(slave), dec = new TextDecoder();
         slave.write = (d) => { window.__out += typeof d === 'string' ? d : dec.decode(Uint8Array.from(d));
           if (!window.__first && /BENCH_START/.test(window.__out)) window.__first = performance.now(); return w(d); }; }`);
+      html = html.replace(/https:\/\/(unpkg\.com|cdn\.jsdelivr\.net)\//g, '/mirror/$1/');
       res.writeHead(200, { 'Content-Type': 'text/html', ...COI }); return res.end(html);
     }
     const cf = path.join(cd, p);
@@ -198,6 +227,7 @@ const server = http.createServer((req, res) => {
   if (p.endsWith('/')) f = path.join(f, 'index.html');
   if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
   res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream', ...COI });
+  if (p === '/walios/package-index.json') return res.end(fs.readFileSync(f, 'utf8').replaceAll('"https://', `"${origin}/mirror/`));
   fs.createReadStream(f).pipe(res);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -206,6 +236,8 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const { chromium } = createRequire(import.meta.url)('playwright');
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage();
+const outside = new Set();
+page.context().on('request', (r) => { if (/^https?:/.test(r.url()) && !r.url().startsWith(origin)) outside.add(r.url().slice(0, 140)); });
 page.on('pageerror', (e) => console.log('pageerror: ' + e.message));
 page.on('crash', () => console.log('[page crash] renderer died at ' + new Date().toISOString()));
 page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[console ${m.type()}] ` + m.text().slice(0, 300)); });
@@ -255,7 +287,7 @@ try {
     const base = TABLINUX_URL.replace(/\/?$/, '/');
     await page.route(base + '__bench.html', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: `<!doctype html><meta charset="utf-8">
 <script type="module">
-window.__buf = ''; window.__last = performance.now(); window.__t0 = performance.now();
+window.__buf = ''; window.__last = performance.now(); window.__t0 = 0;
 const w = new Worker('./vm-worker.js', { type: 'module' }), dec = new TextDecoder();
 w.onmessage = (e) => { const m = e.data; if (!m.console) return; window.__buf += dec.decode(m.console); window.__last = performance.now();
   if (!window.__first && /BENCH_START/.test(window.__buf)) window.__first = performance.now(); };
@@ -322,6 +354,7 @@ window.__send = (s) => { const b = new TextEncoder().encode(s); w.postMessage({ 
   console.log((await page.evaluate(() => window.__out || window.__buf || '').catch(() => '')).slice(-1500));
   result = { rows: {}, python: null };
 }
+console.log(outside.size ? 'from the internet:\n  ' + [...outside].join('\n  ') : 'nothing came from the internet');
 await browser.close();
 server.close();
 save(result);
