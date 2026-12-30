@@ -3,7 +3,7 @@
 <h1><img src="docs/media/logo.svg" alt="" height="44" align="top"> Walios</h1>
 
 **A Linux sandbox for AI agents, inside a browser tab.**<br>
-An operating system built for the browser, that runs Linux programs compiled to WebAssembly. 22x faster than emulation.
+An operating system built for the browser, that runs Linux programs compiled to WebAssembly. 12x faster than the best emulator.
 
 <a href="https://eze-paz.github.io/walios/demos/desktop.html"><img src="docs/media/badge-desktop.svg" alt="Desktop demo" height="26"></a>
 <a href="https://eze-paz.github.io/walios/"><img src="docs/media/badge-terminal.svg" alt="Terminal demo" height="26"></a>
@@ -14,25 +14,30 @@ An operating system built for the browser, that runs Linux programs compiled to 
 
 </div>
 
-## Why it's different
+## Why Walios exists
 
-An agent needs a real computer: a shell, files, git, compilers. In the browser, that has meant a choice:
+An AI agent needs a real computer: a shell, files, git, compilers. Usually that means renting it a machine in the cloud.
+We wanted that computer inside the user's own browser tab, with no server at all. Nothing did the whole job:
 
 | | Fast | Shell, git, compilers, apps |
 |---|:---:|:---:|
-| **Emulated PC** (v86, container2wasm) | ❌ | ✅ |
+| **Emulators** (v86, unkernel, container2wasm) | ❌ | ✅ |
 | **Python in WebAssembly** (Pyodide) | ✅ | ❌ |
 | **Walios** | ✅ | ✅ |
 
-- **Fast:** over 1,200 Linux packages, Python and clang among them, are compiled to WebAssembly. No emulator in between.
-- **Compatible:** if a program has no WebAssembly build, `apk add` fetches Alpine's ordinary x86-64 version and runs it
-  in an emulator. Slower, but it runs. That's how Chromium works.
+So we compiled over 1,200 Linux packages to WebAssembly, and wrote a small kernel in JavaScript that gives them
+processes, files and sockets. If a program has no WebAssembly build, `apk add` fetches Alpine's ordinary x86-64 version
+and runs it in an emulator. Slower, but it runs. That's how Chromium works.
 
-A small kernel written in JavaScript gives all of them processes, files and sockets.
+## Performance
 
-![The same Python benchmark: Pyodide 0.4 s, Walios 0.5 s, v86 11.0 s, container2wasm 41.7 s](docs/media/speed.svg)
+**12x faster than the fastest browser emulator we tested, and 22x faster than v86, the best known.** An emulator has to
+translate a program's instructions while it runs. Walios programs already are WebAssembly, so the browser runs them directly.
 
-Same machine, same run. [Method, every engine and the full comparison](docs/comparison.md).
+![python3 bench.py: Pyodide 0.6 s, Walios 0.6 s, unkernel 8.2 s, v86 14.9 s, container2wasm 50.0 s](docs/media/speed.svg)
+
+[`bench.py`](tests/bench/python/bench.py) is seven classic Python programs, the same file on the same machine for every
+engine. It measures processor speed, not startup. [Method and full results](docs/comparison.md#benchmark).
 
 ## See it run
 
