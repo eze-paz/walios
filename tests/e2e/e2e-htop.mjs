@@ -61,6 +61,9 @@ async function session(name, cmd, user) {
 
 let code = 0;
 try {
+  // The package index comes late, so the fonts always arrive while the start message is being made:
+  // the order in which programs were told the size from before the fonts.
+  await page.route(/package-index\.json/, async (r) => { await new Promise((f) => setTimeout(f, 2500)); r.continue(); });
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await until('boot', prompt); await type('apk add htop; id -u; sleep 300 &\n'); await until('apk', (s) => /^\d+$/m.test(s) && prompt(s), 90000);
   // Programs must be told the size the page draws, also when the fonts came after the first measure.
