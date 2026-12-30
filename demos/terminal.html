@@ -226,6 +226,7 @@ function boot() {
       if (m.fd === 1) { chan.feed(m.s); return; }
       term.write(m.s); }
     else if (m.t === 'stats') { onStats(m); }
+    else if (m.t === 'disk-gone') noImage(m.legacy);
     else if (m.t === 'exit') { running = false; term.write('\r\n\x1b[90m[shell exited (' + m.code + ') — reloading…]\x1b[0m\r\n'); setTimeout(() => location.reload(), 900); }
   };
   // Everything every host needs -- TLS trust + gitconfig, apk + its index, python's
@@ -235,7 +236,12 @@ function boot() {
   WB.runMessage({ kind: 'terminal', base: '../kernel/', busybox: BB, pkgs: pkgIdx, manifest: MANIFEST,
     blobs: { '/etc/walios-welcome': new TextEncoder().encode(WELCOME).buffer }, env: { ENV: '/etc/walios-welcome' },
     argv: ['busybox', 'ash', '-i'], pty: true, cols: term.cols, rows: term.rows })
-    .then((msg) => {
+    .then(async (msg) => {
+      // /root lives in one disk image: a git clone writes hundreds of files, and as separate browser files that
+      // takes over a minute. The first visit moves an earlier visit's files in. It stays separate files where the
+      // browser gives a page no storage, or the kernel found the image does not fit (legacy.json).
+      const plain = !navigator.locks || sessionStorage.walios_plain || !await imageHas('.') || await imageHas('legacy.json');
+      if (!plain) { delete msg.opfs; Object.assign(msg, { disk: '/root', diskStore: '.walios-image', diskMigrate: { skip: ['walios-pkgtar'] } }); }
       // The CA bundle is security-critical and fetched best-effort: if /walios/cacert.pem
       // is ever missing again, HTTPS breaks silently (git, curl, openssl, python's ssl all
       // point at this path). Surface it loudly instead.
@@ -245,6 +251,10 @@ function boot() {
     })
     .catch((e) => term.write('\r\n\x1b[91m[walios] boot failed: ' + ((e && e.message) || e) + '\x1b[0m\r\n'));
 }
+const imageHas = (n) => navigator.storage.getDirectory().then((r) => r.getDirectoryHandle('.walios-image', { create: true }))
+  .then((d) => n === '.' || d.getFileHandle(n).then(() => true)).catch(() => false);
+// The kernel could not use the image: start again without it, unless it already holds this browser's files.
+async function noImage(legacy) { if (!legacy && !await imageHas('migrated.json')) sessionStorage.walios_plain = '1'; location.reload(); }
 function sendIn(d) { if (!worker || !running) return; worker.postMessage({ t: 'stdin', data: d }); }
 let kbCtrl = (d) => d;      // the touch keybar's sticky Ctrl rewrites the next keystroke
 term.onData(d => sendIn(kbCtrl(d)));
