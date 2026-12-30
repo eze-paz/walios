@@ -76,6 +76,8 @@ Open <http://127.0.0.1:8765/>. It is a static site: any web host can serve it.
 
 ---
 
+With support from
+
 <a href="https://gasn2.com"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/gasn2-dark.png"><img src="docs/media/gasn2-light.png" alt="GasN2" height="44"></picture></a>
 
 MIT licensed. Walios stands on [WALI](https://github.com/arjunr2/WALI) (the Linux interface for WebAssembly),
