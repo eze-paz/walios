@@ -3,7 +3,7 @@
 <h1><img src="docs/media/logo.svg" alt="" height="44" align="top"> Walios</h1>
 
 **A Linux sandbox for AI agents, inside a browser tab.**<br>
-An operating system built for the browser, that runs Linux programs compiled to WebAssembly. 22x faster than the alternatives.
+An operating system built for the browser, that runs Linux programs compiled to WebAssembly. 22x faster than emulation.
 
 <a href="https://eze-paz.github.io/walios/demos/desktop.html"><img src="docs/media/badge-desktop.svg" alt="Desktop demo" height="26"></a>
 <a href="https://eze-paz.github.io/walios/"><img src="docs/media/badge-terminal.svg" alt="Terminal demo" height="26"></a>
