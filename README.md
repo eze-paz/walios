@@ -23,11 +23,13 @@ We wanted that computer inside the user's own browser tab, with no server at all
 - **Pyodide** runs code in the browser very fast, but only Python. It also has quirks that often trip up AI agents: no
   subprocesses, for example, and its own way of installing packages.
 - **v86 and similar virtual machines** emulate a whole computer in WebAssembly and start Linux on it. That runs almost any
-  Linux program, but at the cost of speed: in an agent's loop, the shell would dominate the execution time.
+  Linux program, but at the cost of speed. The truth is that
+  porting Linux will always be suboptimal due to the nature of how WebAssembly works: only an OS built specifically for
+  WebAssembly can get near native execution speed.
 
 So we compiled over 1,200 Linux packages to WebAssembly, and wrote a small kernel in JavaScript that gives them
 processes, files and sockets. If a program has no WebAssembly build, `apk add` fetches Alpine's ordinary x86-64 version
-and runs it in an emulator. Slower, but it runs. That's how Chromium works.
+and runs it in our custom optimized emulator, based on [Blink](https://github.com/eze-paz/blink). Slower, but it runs. That's how Chromium works.
 
 ## Performance
 
