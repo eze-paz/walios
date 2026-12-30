@@ -37,6 +37,8 @@ const P = (s) => s.address().port;
 
 let port = await relay({});
 ok('another site is refused', (await open(port, { Origin: 'https://other.example' })).status === 403);
+for (let i = 0; i < 50; i++) await new Promise((r) => { const q = net.connect(port, '127.0.0.1', () => q.write('GET /wisp HTTP/1.1\r\nHost: r\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nOrigin: https://other.example\r\n\r\n', () => setTimeout(() => { q.resetAndDestroy(); r(); }, i % 5))); q.on('error', () => {}); });
+await sleep(100); ok('a refused client that drops the line does not stop the relay', (await open(port, { Origin: 'https://other.example' })).status === 403);
 let c = await open(port); ok('the site itself is let in', c.status === 101);
 c.connect(1, '169.254.169.254', 80); c.connect(2, '10.0.0.1', 80); await until(() => c.end(1) && c.end(2));
 ok('cloud metadata and private addresses are refused', c.end(1) === 0x48 && c.end(2) === 0x48);
