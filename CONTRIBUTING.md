@@ -37,7 +37,7 @@ You don't have to compile anything to work on the kernel: it is JavaScript, and 
 1. **Fix Walios, not the program.** If a program works on Linux and fails here, the kernel, the C library or the compiler is wrong. Fix that, and every other program gains too. If only a workaround is possible, put it in [`build/workarounds/`](build/workarounds/README.md) and write why.
 2. **Do what Linux does.** Same results, same error codes. When unsure, run it on a real Linux and say what you saw.
 3. **No binaries in git.** Send the source and the build script. We build programs on GitHub Actions and publish them.
-4. **It has to work in Chrome, Firefox and Safari.** Don't rely on a feature that only one of them has.
+4. **It has to work in Chrome, Firefox and Safari.** Don't rely on a feature that only one of them has. In particular, **don't use JSPI** (`WebAssembly.promising`, `WebAssembly.Suspending`): support is not mainstream enough yet, and what depends on it breaks Walios for real users ([more](docs/development.md#do-not-use-jspi)).
 5. **Prefer the simple fix.** No special cases for one program, and no limits tuned to make one test pass.
 6. **Code from other projects** needs a license that allows it. Say where it comes from, and add it to [NOTICE](NOTICE).
 
