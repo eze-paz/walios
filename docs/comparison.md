@@ -22,23 +22,31 @@ and a build farm compiles Alpine's package catalog for it.
 On the same GitHub runner, the same pure-Python benchmark
 ([`tests/bench/python`](../tests/bench/python/bench.py)) totals:
 
-| | total (ms, lower is better) | first result (s) | what it is |
+| | total (ms, lower is better) | startup (s) | what it is |
 |---|---:|---:|---|
-| native CPython | 296.1 | — | the runner's own CPython, for reference |
-| Pyodide 314.0.8 | 592.7 | 2.8 | CPython compiled to wasm, Python packages only |
-| **Walios** | **625.9** | 7.3 | a Linux userland compiled to wasm: shell, processes, node, clang, ~1,300 Alpine packages |
-| [unkernel](https://github.com/pithings/unkernel) 0.3.0 | 8,175.1 | 11.3 | the Linux kernel compiled to wasm, running Alpine aarch64 programs on an ARM64 emulator with a wasm JIT |
-| v86 0.5.494 | 14,940.5 | — | x86 emulator with a wasm JIT, booting Alpine i386 (its Python is 3.12; the others run 3.14) |
-| [TabLinux](https://github.com/eze-paz/TabLinux) | 45,483.0 | 35.5 | our RISC-V emulator with a wasm JIT, booting Alpine riscv64 |
-| container2wasm 0.8.5 | 49,990.0 | 107.9 | QEMU x86_64 with its wasm JIT, running `python:3.14-alpine` |
+| native CPython | 352.0 | — | the runner's own CPython, for reference |
+| Pyodide 314.0.8 | 707.3 | 2.7 | CPython compiled to wasm, Python packages only |
+| **Walios** | **747.0** | 1.7 | a Linux userland compiled to wasm: shell, processes, node, clang, ~1,300 Alpine packages |
+| [unkernel](https://github.com/pithings/unkernel) 0.3.0 | 9,241.9 | 4.2 | the Linux kernel compiled to wasm, running Alpine aarch64 programs on an ARM64 emulator with a wasm JIT |
+| v86 0.5.494 | 17,886.8 | 82.9 | x86 emulator with a wasm JIT, booting Alpine i386 (its Python is 3.12; the others run 3.14) |
+| [TabLinux](https://github.com/eze-paz/TabLinux) | 45,469.0 | 15.4 | our RISC-V emulator with a wasm JIT, booting Alpine riscv64 |
+| container2wasm 0.8.5 | 76,990.0 | 66.9 | QEMU x86_64 with its wasm JIT, running `python:3.14-alpine` |
 
 Median of 5 runs after a warm-up, timed inside Python, all from one run in headless Chromium 159
-([52773602069](https://github.com/eze-paz/walios/actions/runs/52773602069)). The runner's
+([52786959893](https://github.com/eze-paz/walios/actions/runs/52786959893)). The runner's
 speed changes between runs, so compare engines within a run only. The README's 12x is
-the lower of the two runs with unkernel (12.4 and 13.1). Against v86 the last three gave 22.5, 23.8 and 23.9. The workloads are nbody,
-float, spectral_norm, fannkuch, json, regex and dispatch. "First result" is from page load to
-the first workload's line, so it includes downloads and boot; for v86 the harness does not
-measure it. Per-workload numbers are in the
+the lowest of four runs with unkernel (12.4 to 13.1); against v86 the same runs gave 23.8 to 24.7. The workloads
+are nbody, float, spectral_norm, fannkuch, json, regex and dispatch.
+
+"Startup" is from opening the page to the first line Python runs, in an empty browser, one measurement
+per run. Every engine's files come from the same machine, so the internet is not in it. unkernel also
+installs its Python package in that time. v86 and container2wasm boot a whole system; v86 can skip
+that by loading a saved state, which is not measured here.
+On a real first visit the downloads come on top: Walios fetches about 25 MB before Python runs, and in
+a [run that included them](https://github.com/eze-paz/walios/actions/runs/52786047567) it took 6.7 s, Pyodide 2.2 s.
+They are kept in the browser, and once Python has run in a page, starting it again takes about 0.1 s.
+
+Per-workload numbers are in the
 [benchmark workflow](../.github/workflows/bench-python.yml)'s job summary. Rerun it from the
 Actions tab. It is one kind of work, pure Python on one core: it says nothing about disk, network
 or starting programs, and x86-64 programs that Walios runs in its own emulator do not get this speed. WebVM (CheerpX) is left out until Leaning Technologies confirms its licence
