@@ -22,7 +22,7 @@ jobs:
           git fetch -q --depth 1 --filter=blob:none o $COREFX || git fetch -q --depth 1 o $COREFX; git checkout -q FETCH_HEAD; wait; ls /c/a/wm/lib/mono
       - name: Compile without and with the patch
         run: |
-          cd /c/a; cat > src.py <<'P'
+          set +e; cd /c/a; cat > src.py <<'P'
           import os,glob
           os.chdir('C:/a/mono/mcs/class/System')
           def read(f):
@@ -57,10 +57,10 @@ jobs:
           g() { cygpath -w "$(find "$PWD/wm/lib/mono/gac/$1" -name $1.dll | grep 4.0.0.0 | head -1)"; }
           one() { ( cd mono/mcs/class/System; R=(); for r in /c/a/res/*; do R+=("-resource:$(cygpath -w $r),$(basename $r)"); done
             D="COREFX;CONFIGURATION_2_0;SYSTEM_NET_PRIMITIVES_DLL;XML_DEP;SECURITY_DEP;FEATURE_PAL;SYSTEM_NAMESPACE;MONO;PLATFORM_UNIX;MONO_FEATURE_PROCESS_START;FEATURE_COMPILED;MONO_FEATURE_BTLS;MONO_FEATURE_THREAD_ABORT;MONO_FEATURE_THREAD_SUSPEND_RESUME;MONO_FEATURE_MULTIPLE_APPDOMAINS;MONO_SECURITY_ALIAS;MX_WINCRYPTO;CODEDOM;CONFIGURATION_DEP;NET_4_0;NET_4_5;NET_4_6;WIN_PLATFORM"
-            "$CSC" -nologo -noconfig -nostdlib -unsafe -optimize -langversion:latest -deterministic -codepage:65001 -nowarn:1699,436,618,612 -warn:0 -target:library "-d:$D" -debug:portable "-out:$(cygpath -w /c/a/$1/System.dll)" "-r:$(cygpath -w /c/a/wm/lib/mono/4.5/mscorlib.dll)" "-r:MonoSecurity=$(g WineMono.Security)" "-r:$(g System.Xml)" "-r:$(g System.Core)" "-r:$(g System.Numerics)" "-r:$(g System.Configuration)" "-r:$(g System.Net.Http)" "${R[@]}" "@C:\\a\\src.rsp" > /c/a/$1/log 2>&1; r=$?; grep -E "error" /c/a/$1/log | sort | uniq -c | sort -rn | head -25; echo "$1 exit $r"; return $r ); }
+            "$CSC" -nologo -noconfig -nostdlib -unsafe -optimize -langversion:latest -deterministic -codepage:65001 -nowarn:1699,436,618,612 -warn:0 -target:library "-d:$D" -debug:portable "-out:$(cygpath -w /c/a/$1/System.dll)" "-r:$(cygpath -w /c/a/wm/lib/mono/4.5/mscorlib.dll)" "-r:MonoSecurity=$(g WineMono.Security)" "-r:$(g System.Xml)" "-r:$(g System.Core)" "-r:$(g System.Numerics)" "-r:$(g System.Configuration)" "-r:$(g System.Net.Http)" "${R[@]}" "@C:\\a\\src.rsp" > /c/a/$1/log 2>&1; r=$?; grep -E "error" /c/a/$1/log | sort | uniq -c | sort -rn | head -40 | cut -c1-300; head -c 1500 /c/a/$1/log; echo "$1 exit $r"; return $r ); }
           cd /c/a; g2=$(g System.Xml); echo "$g2"; g() { cygpath -w "$(find "/c/a/wm/lib/mono/gac/$1" -name $1.dll | grep 4.0.0.0 | head -1)"; }
           one old; git -C mono apply --verbose "$GITHUB_WORKSPACE/build/os/wine-mono/chain-roots.patch"; one new
-          mkdir -p rel; cp "$(cygpath "$REL")" rel/System.dll; ls -l old new rel
+          mkdir -p rel; cp "$(cygpath "$REL")" rel/System.dll; ls -l old new rel; [ -s old/System.dll ] && [ -s new/System.dll ]
       - name: Compare with the released library
         run: |
           cd /c/a; cat > cmp.ps1 <<'P'
