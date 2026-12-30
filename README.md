@@ -90,7 +90,7 @@ need to know how a kernel works to make a difference. Pick what suits you:
 - **Rust people:** `rustc` works in the tab, `cargo` doesn't yet.
 - **Kernel people:** shared libraries, so that programs stop carrying their own copy of GTK.
 
-[Where to start](docs/development.md#help-wanted) has the details. Not sure what to pick? Open an issue and say what you're good at.
+[Contributing](CONTRIBUTING.md) says how to join in, and [where to start](docs/development.md#help-wanted) has more ideas. Not sure what to pick? Open an issue and say what you're good at.
 
 ## Docs
 

@@ -1,5 +1,7 @@
 # Working on Walios
 
+New here? [Contributing](../CONTRIBUTING.md) says how to pick something, what to test and how to send it.
+
 ## Repository layout
 
 ```
