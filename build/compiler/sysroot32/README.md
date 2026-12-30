@@ -1,4 +1,4 @@
-# walios ILP32 sysroot
+# Walios ILP32 sysroot
 
 WALI's wasm32 ABI has 32-bit pointers and `size_t` but a 64-bit `long` (clang's
 `wasm32-unknown-linux-muslwali` target), so that structs match x86_64's for a runtime that hands
@@ -6,7 +6,7 @@ syscalls straight to a real kernel. No Linux ABI has that mix: code assumes `lon
 pointer (LP64 and ILP32 both do), and on WALI it is not. Packages either fail to build (oniguruma
 and jq pick a pointer-sized integer from `long`/`long long` and find neither; MPFR's precision type
 overflows `size_t`) or build and misbehave (`printf("%ld", size_t)` reads 8 bytes from a 4-byte
-argument: garbage, and every later argument shifted). The walios kernel is JavaScript, so it gets
+argument: garbage, and every later argument shifted). The Walios kernel is JavaScript, so it gets
 nothing from the x86_64 layouts.
 
 This sysroot is the same libc with a 32-bit `long`: ILP32, like i386 and armv7 Linux, the ABI
@@ -15,7 +15,7 @@ Alpine's 32-bit ports build and test every package against. `time_t`, `off_t`, `
 
 ## Build
 
-`build.sh [workdir]` (WSL/Linux; LLVM 22.1.3 release binaries): wali-musl 243ec00 plus walios'
+`build.sh [workdir]` (WSL/Linux; LLVM 22.1.3 release binaries): wali-musl 243ec00 plus Walios'
 `build/compiler/libc` (eze-paz/walios), with `arch/wasm32` changed as below; libc++/libc++abi/libunwind;
 OpenSSL 3.0.16; compiler-rt builtins from WALI's sysroot. Output `wali32-sysroot.tar.gz` (the farm
 toolchain fetches it as a toolchain release asset under `WALI_ABI=ilp32`).
@@ -51,6 +51,6 @@ toolchain mode exist. Still on the 64-bit long: python_cxx, perl, lua (and there
 modules: the farm skips those under ILP32), busybox, the Rust sysroot.
 
 The guest's own `cc` (kernel/bin/cc) uses this sysroot since 2026-12-15: `guest.sh` packs it as the
-`wali32-sysroot.tar.gz` walios mounts at /sysroot (and WALI's 64-bit one, which Rust's std follows, as
+`wali32-sysroot.tar.gz` Walios mounts at /sysroot (and WALI's 64-bit one, which Rust's std follows, as
 `wali64-sysroot.tar.gz` at /sysroot64 for kernel/bin/rustc), with the helper libraries `guest-libs.sh`
-builds inside walios.
+builds inside Walios.

@@ -1,5 +1,5 @@
-NAME="walios"
+NAME="Walios"
 ID=walios
 ID_LIKE=alpine
-PRETTY_NAME="walios"
+PRETTY_NAME="Walios"
 HOME_URL="https://github.com/eze-paz/walios"

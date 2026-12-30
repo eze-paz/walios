@@ -1,4 +1,4 @@
-# Working on walios
+# Working on Walios
 
 ## Repository layout
 
@@ -8,7 +8,7 @@ kernel/    everything that runs inside the browser tab
 build/     how every Linux program gets compiled to wasm
 tests/     tests and speed benchmarks
 docs/      these pages, and the pictures of the main README
-network/   the server you run to give walios internet access (git, pip, npm, ssh)
+network/   the server you run to give Walios internet access (git, pip, npm, ssh)
 ```
 
 At the root: `index.html` (sends you to the terminal demo), `coi-sw.js` (lets a static host
@@ -20,7 +20,7 @@ One level down:
 | path | what |
 |---|---|
 | `kernel/` | the kernel workers (`wali-worker.js`: syscalls, VFS, process table, ptys, mounts; `wali-proc-worker.js`, `opfs-worker.js`, `wisp-worker.js`), the boot library a page loads (`walios-backend.js`), `bin/` (the scripts placed in the Linux image: `cc`, `pip`, `npm`...), `node/` (node on the page's own V8), `wasm/` (hand-written wasm helpers) |
-| `build/compiler/` | the compiler and libc: `toolchain.sh`, walios's changes to WALI's musl (`libc/`), the ILP32 sysroot, libffi, the Go port (`go/`), Fortran |
+| `build/compiler/` | the compiler and libc: `toolchain.sh`, Walios's changes to WALI's musl (`libc/`), the ILP32 sysroot, libffi, the Go port (`go/`), Fortran |
 | `build/os/` | one folder per program built by its own script: busybox, CPython, perl, lua, openssh, the root filesystem... |
 | `build/workarounds/` | every package that needs more than its name: recipe overrides (`aports/`), packaging rules (`pkg/`), per-package flag lists. The goal is for this folder to shrink |
 | `build/farm/` | the GitHub Actions jobs that build Alpine's packages and publish them (`cdn/`: the mirrors) |
@@ -81,7 +81,7 @@ The fastest way in is a package that fails. The farm's `failed` list in each
 - **Browsers:** Chromium in the desktop is slower to start in Safari than in Chrome.
 - **Shared libraries (pending):** the farm links every program statically, so each GTK
   program carries its own copy of GTK, GLib, cairo and pango (`gtk3-hello` is 14.6 MB).
-  Linux installs `libgtk-3.so` once and every program maps the same copy. The walios
+  Linux installs `libgtk-3.so` once and every program maps the same copy. The Walios
   equivalent: build those libraries as shared wasm modules, link programs against them,
   have the kernel load a program's needed modules before `main` (today a side module is
   only loaded by `dlopen`, as Python loads tkinter), apply fpcast-emu consistently across

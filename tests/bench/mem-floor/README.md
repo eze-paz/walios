@@ -1,4 +1,4 @@
-# mem-floor: what each piece of a walios tab costs in RAM
+# mem-floor: what each piece of a Walios tab costs in RAM
 
 `floor.mjs <kernel dir> <out prefix> <body.js>` opens the rig page in a plain headless Chrome
 (no DevTools on the page) and runs the body's phases. `vq3.ps1` walks the tab process once a

@@ -1,4 +1,4 @@
-# mem-min: how much memory a walios tab takes
+# mem-min: how much memory a Walios tab takes
 
 `bash remote.sh "idle desk chromium" <name>` runs `mm.mjs` on the Mac mini: the footprint of every browser process
 (Chromium, headless), 20 s and 60 s after the last step (the browser frees garbage in between). `DETAIL=1` says where it

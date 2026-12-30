@@ -16,7 +16,7 @@ localStorage, and an empty `?wisp=` clears it.
   `WISP_MAX_MB_PER_DAY_PER_IP`, `WISP_MAX_REQUESTS_PER_MIN_PER_IP`, `WISP_DENY_HOSTS`, and
   `WISP_TRUST_PROXY=1` behind a proxy that sets `X-Real-IP`.
 - **No third-party relays.** Public WISP relays will not work: the TLS-terminating
-  connection type and the DNS/ICMP frames walios uses are extensions of this relay.
+  connection type and the DNS/ICMP frames Walios uses are extensions of this relay.
 
 The public [desktop demo](https://eze-paz.github.io/walios/demos/desktop.html) has a small relay of its own, with a
 daily allowance per visitor; `?wisp=` points it at yours.

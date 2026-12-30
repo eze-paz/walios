@@ -1,6 +1,6 @@
 # docs/
 
-- [Speed and comparison](comparison.md): the benchmark, and walios next to v86, WebVM, container2wasm, WebContainers and Pyodide
+- [Speed and comparison](comparison.md): the benchmark, and Walios next to v86, WebVM, container2wasm, WebContainers and Pyodide
 - [What runs](what-runs.md): packages, languages, a sample session, known limits
 - [How it works](architecture.md): the kernel, processes, files, networking and hosting
 - [Networking](networking.md): give the page internet access with your own relay

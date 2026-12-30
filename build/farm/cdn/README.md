@@ -1,6 +1,6 @@
-# walios packages: the mirrors
+# Walios packages: the mirrors
 
-Every walios package and binary is downloaded from the **mirrors** that `settings.json` lists, in
+Every Walios package and binary is downloaded from the **mirrors** that `settings.json` lists, in
 that order, and from nowhere else. Each file is listed once in `package-index.json` (the repo root)
 with its sha256, size and its link on every mirror. Both files are the only place this is set.
 
@@ -30,7 +30,7 @@ The boot library names files by their index name (`pkg:busybox.wasm`); the kerne
 ## Publish a farm build
 
 A farm run (`.github/workflows/farm.yml`) leaves its build as a GitHub Release (`farm-*`). Make it
-the packages walios installs:
+the packages Walios installs:
 
 ```bash
 DBX_CRED=... node build/farm/cdn/dropbox-mirror.mjs <farm release tag>

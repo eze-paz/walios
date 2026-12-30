@@ -1,9 +1,9 @@
 <div align="center">
 
-<h1><img src="docs/media/logo.svg" alt="" height="44" align="top"> walios</h1>
+<h1><img src="docs/media/logo.svg" alt="" height="44" align="top"> Walios</h1>
 
 **A Linux sandbox for AI agents, inside a browser tab.**<br>
-WebAssembly for speed, emulation for compatibility. Nothing to install, no server running the code.
+An operating system built for the browser, that runs Linux programs compiled to WebAssembly. 22x faster than the alternatives.
 
 <a href="https://eze-paz.github.io/walios/demos/desktop.html"><img src="docs/media/badge-desktop.svg" alt="Desktop demo" height="26"></a>
 <a href="https://eze-paz.github.io/walios/"><img src="docs/media/badge-terminal.svg" alt="Terminal demo" height="26"></a>
@@ -14,8 +14,6 @@ WebAssembly for speed, emulation for compatibility. Nothing to install, no serve
 
 </div>
 
-**Contents:** [Why it's different](#why-its-different) · [See it run](#see-it-run) · [What's inside](#whats-inside) · [Run it yourself](#run-it-yourself) · [Docs](#docs)
-
 ## Why it's different
 
 An agent needs a real computer: a shell, files, git, compilers. In the browser, that has meant a choice:
@@ -24,7 +22,7 @@ An agent needs a real computer: a shell, files, git, compilers. In the browser, 
 |---|:---:|:---:|
 | **Emulated PC** (v86, container2wasm) | ❌ | ✅ |
 | **Python in WebAssembly** (Pyodide) | ✅ | ❌ |
-| **walios** | ✅ | ✅ |
+| **Walios** | ✅ | ✅ |
 
 - **Fast:** over 1,200 Linux packages, Python and clang among them, are compiled to WebAssembly. No emulator in between.
 - **Compatible:** if a program has no WebAssembly build, `apk add` fetches Alpine's ordinary x86-64 version and runs it
@@ -32,7 +30,7 @@ An agent needs a real computer: a shell, files, git, compilers. In the browser, 
 
 A small kernel written in JavaScript gives all of them processes, files and sockets.
 
-![The same Python benchmark: Pyodide 0.4 s, walios 0.5 s, v86 11.0 s, container2wasm 41.7 s](docs/media/speed.svg)
+![The same Python benchmark: Pyodide 0.4 s, Walios 0.5 s, v86 11.0 s, container2wasm 41.7 s](docs/media/speed.svg)
 
 <sub>Same machine, same run. [Method, every engine and the full comparison](docs/comparison.md).</sub>
 
@@ -40,11 +38,11 @@ A small kernel written in JavaScript gives all of them processes, files and sock
 
 **A browser inside the browser.** Chromium for Linux, on the desktop, in a tab.
 
-[![Chromium on the walios desktop opens kernel.org](docs/media/chromium.gif)](https://eze-paz.github.io/walios/demos/desktop.html)
+[![Chromium on the Walios desktop opens kernel.org](docs/media/chromium.gif)](https://eze-paz.github.io/walios/demos/desktop.html)
 
 **Python, a C compiler and node.** All in the tab.
 
-[![numpy, a C program compiled and run, and node in the walios terminal](docs/media/terminal.gif)](https://eze-paz.github.io/walios/)
+[![numpy, a C program compiled and run, and node in the Walios terminal](docs/media/terminal.gif)](https://eze-paz.github.io/walios/)
 
 <sub>Recorded on the public pages, with the waits sped up.</sub>
 
@@ -80,6 +78,6 @@ Open <http://127.0.0.1:8765/>. It is a static site: any web host can serve it.
 
 <a href="https://gasn2.com"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/gasn2-dark.png"><img src="docs/media/gasn2-light.png" alt="GasN2" height="44"></picture></a>
 
-MIT licensed. walios stands on [WALI](https://github.com/arjunr2/WALI) (the Linux interface for WebAssembly),
+MIT licensed. Walios stands on [WALI](https://github.com/arjunr2/WALI) (the Linux interface for WebAssembly),
 [YoWASP](https://yowasp.org/)'s LLVM, [Node.js](https://nodejs.org), [Blink](https://github.com/eze-paz/blink) and
 [Alpine Linux](https://alpinelinux.org). Full credits: [docs](docs/README.md#credits), [NOTICE](NOTICE).

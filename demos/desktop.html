@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>walios desktop</title>
+<title>Walios desktop</title>
 <!-- A demo: the XFCE desktop running inside this tab on walios. Xvfb, xfwm4, the panel, the
      desktop and the apps are Linux programs (farm packages, static wasm) on the walios kernel;
      the page draws the X server's screen on a canvas (walios-x11.js) and sends the mouse and
@@ -82,7 +82,7 @@
 
   if (typeof SharedArrayBuffer !== 'function') {
     // coi-register.js gets it with a reload, on a first visit: only a page still here after that has a problem
-    setTimeout(() => fail('This browser does not give the page shared memory (SharedArrayBuffer), which walios needs.'), 8000);
+    setTimeout(() => fail('This browser does not give the page shared memory (SharedArrayBuffer), which Walios needs.'), 8000);
     $('go').onclick = () => location.reload();
     return;
   }
@@ -175,7 +175,7 @@
   }
 
   // Chromium: a launcher (chromium.sh) and its icon; the browser itself is fetched on the first launch.
-  const CHROMIUM_DESKTOP = ['[Desktop Entry]', 'Type=Application', 'Name=Chromium', 'GenericName=Web Browser', "Comment=Alpine's x86-64 Chromium, run by walios's x86-64 emulator",
+  const CHROMIUM_DESKTOP = ['[Desktop Entry]', 'Type=Application', 'Name=Chromium', 'GenericName=Web Browser', "Comment=Alpine's x86-64 Chromium, run by Walios's x86-64 emulator",
     'Exec=chromium %U', 'Icon=/usr/share/pixmaps/chromium.png', 'Categories=Network;WebBrowser;', 'StartupNotify=false'].join('\n');
   const WELCOME = ['#!/bin/sh', 'cd /root/Desktop', 'fastfetch', "printf '\\n  Try:  \\033[1;36mpython3 hello.py\\033[0m   \\033[1;36mapk add git\\033[0m   \\033[1;36mapk add cmatrix && cmatrix\\033[0m\\n\\n'", 'exec sh'].join('\n');
   const WELCOME_AT = Math.min(80, Math.floor((SW - 40) / 10)) + 'x22+' + Math.max(0, Math.round((SW - 830) / 2)) + '+' + Math.round((SH - 480) / 3);   // clear of the icons where there is room
@@ -214,6 +214,7 @@
     // a first window to look at: a terminal that says what this is (fastfetch). reveal() sends the line it waits for, so it does not slow the start
     // with the session's environment (startxfce4-walios exports it to its own children only)
     'deskenv() { export XDG_RUNTIME_DIR=/run/user/0 XDG_CURRENT_DESKTOP=XFCE XDG_MENU_PREFIX=xfce- DBUS_SESSION_BUS_ADDRESS="$(head -1 /run/user/0/dbus-addr 2>/dev/null)"; s=$(ls -d /usr/share/walios-schemas/*/ 2>/dev/null | tr "\\n" :); export GSETTINGS_SCHEMA_DIR="${s%:}"; }',
+    'sed -i s/\\"walios\\"/\\"Walios\\"/ /etc/os-release 2>/dev/null',   // until the fastfetch package is built again: it brings this file
     file('/usr/bin/walios-welcome', WELCOME), 'chmod 755 /usr/bin/walios-welcome',
     /[?&]noreadme\b/.test(location.search) ? '' : 'exec 3<&0; ( read go <&3; deskenv; exec xfce4-terminal --geometry=' + WELCOME_AT + ' --title=Terminal -x walios-welcome >/tmp/terminal.log 2>&1 ) &',
     // ?debug: what the session's programs said, a minute in (the Log button shows it)
@@ -277,7 +278,7 @@
       const boot = [...START_PROGRAMS.map((p) => [p, idx.desktop.programs[p]]), ...BOOT_FILES.map((f) => f.replace(/^pkg:|\?.*$/g, '')).map((f) => [f.replace(/\..*$/, ''), f])];
       await fetchAll(list.tars.concat(await Promise.all(boot.filter(([, f]) => idx.files[f]).map(async ([name, f]) => ({ name, size: idx.files[f].size, urls: await WB.links(f, '../kernel/') })))));
       fetchSoon(idx, ['xfce4-terminal']);   // the first window: here by the time XFCE has started
-      step('Booting the walios kernel…');
+      step('Booting the Walios kernel…');
       worker = new Worker('../kernel/wali-worker.js?v=' + KERNEL_V);
       self.__desktopWorker = worker;
       let lineBuf = '';
@@ -317,7 +318,7 @@
             }, 4000);
           } catch (e) { const i32 = new Int32Array(m.sab); i32[0] = -1; Atomics.notify(i32, 0); }
         }
-        else if (m.t === 'exit') { fail('walios exited (' + m.code + ')'); }
+        else if (m.t === 'exit') { fail('Walios exited (' + m.code + ')'); }
       };
       const manifest = {};
       for (const [prog, file] of Object.entries(list.programs)) manifest[prog] = 'pkg:' + file;
@@ -332,7 +333,7 @@
       if (TRACE) msg.strace = true;
       delete msg.opfs;   // a demo: the guest's /root lives in memory, not in this site's storage
       msg.cwd = '/root';
-      step('Unpacking ' + list.tars.length + ' packages into walios…');
+      step('Unpacking ' + list.tars.length + ' packages into Walios…');
       // Networking (Chromium, curl, apk from the web) needs a WISP relay, as on terminal.html:
       // ?wisp=wss://your-relay/wisp once (shared localStorage key); default is the demo's own.
       const RELAY_URL = (() => {

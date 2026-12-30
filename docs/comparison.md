@@ -1,6 +1,6 @@
 # Speed and comparison
 
-## Where walios comes from
+## Where Walios comes from
 
 We were building AI agents that work in a sandbox inside the user's browser tab, with
 nothing running on a server.
@@ -12,7 +12,7 @@ nothing running on a server.
   and whatever command-line tool the task calls for. Pyodide offers Python and a
   curated set of packages.
 
-walios is the combination: **Linux compiled to wasm, at Pyodide-class speed.** Each
+Walios is the combination: **Linux compiled to wasm, at Pyodide-class speed.** Each
 program is compiled to wasm the way Pyodide compiles CPython, so it runs without an
 emulator. A small kernel gives those programs real Linux processes, files and sockets,
 and a build farm compiles Alpine's package catalog for it.
@@ -26,7 +26,7 @@ On the same GitHub runner, the same pure-Python benchmark
 |---|---:|---|---:|---|
 | native CPython | 218.7 | 3.14.10 | — | the runner's own CPython, for reference |
 | Pyodide 314.0.8 | 437.4 | 3.14.2 | 2.1 | CPython compiled to wasm, Python packages only |
-| **walios** | **486.4** | 3.14.7 | 9.6 | a Linux userland compiled to wasm: shell, processes, node, clang, ~1,300 Alpine packages |
+| **Walios** | **486.4** | 3.14.7 | 9.6 | a Linux userland compiled to wasm: shell, processes, node, clang, ~1,300 Alpine packages |
 | v86 0.5.494 | 10,956.7 | 3.12.16 | — | x86 emulator with a wasm JIT, booting Alpine i386 |
 | container2wasm 0.8.5 | 41,700.0 | 3.14.10 | 69.5 | QEMU x86_64 with its wasm JIT, running `python:3.14-alpine` |
 | [TabLinux](https://github.com/eze-paz/TabLinux) | 45,615.0 | 3.14.10 | 27.1 | our RISC-V emulator with a wasm JIT, booting Alpine riscv64 |
@@ -45,7 +45,7 @@ allows publishing the results.
 
 | | how it runs Linux programs | what runs | processes | open source |
 |---|---|---|---|---|
-| **walios** | each program compiled to wasm; a JS kernel implements the Linux syscalls | upstream C/C++/Go/Python/node programs, ~1,300 Alpine packages | real `fork`/`exec`, pipes, ptys, signals | yes, MIT |
+| **Walios** | each program compiled to wasm; a JS kernel implements the Linux syscalls | upstream C/C++/Go/Python/node programs, ~1,300 Alpine packages | real `fork`/`exec`, pipes, ptys, signals | yes, MIT |
 | [v86](https://github.com/copy/v86) | x86 CPU emulator with a JIT to wasm; boots a real kernel | any x86 OS image | yes, inside the guest OS | yes, BSD-2 |
 | [WebVM / CheerpX](https://webvm.io) | x86 binary translation to wasm, Linux syscalls emulated | unmodified Debian i386 binaries | yes | the WebVM page is; the CheerpX engine is proprietary |
 | [container2wasm](https://github.com/container2wasm/container2wasm) | a container image plus a CPU emulator (QEMU with a wasm JIT, or Bochs/TinyEMU), all compiled to wasm | any container image | yes, inside the guest | yes, Apache-2.0 |
@@ -54,7 +54,7 @@ allows publishing the results.
 | [Linux on wasm](https://lore.kernel.org/lkml/618f3602-03aa-46a8-b2d4-3c9798c4cd2b@icemanor.se/) (2025) | the Linux kernel itself ported as a wasm architecture | BusyBox; experimental | yes | yes, GPL |
 
 The trade-off: emulators run any binary without recompiling it, but every instruction pays
-for emulation. walios needs a recompile (the farm does that at scale), and then each program
-runs at wasm speed with no guest OS underneath. walios started as a RISC-V emulator in the
+for emulation. Walios needs a recompile (the farm does that at scale), and then each program
+runs at wasm speed with no guest OS underneath. Walios started as a RISC-V emulator in the
 tab ([TabLinux](https://github.com/eze-paz/TabLinux)). Compiling the programs to wasm
 instead is what made it fast enough for agents.

@@ -1,7 +1,7 @@
-# walios-node
+# Walios node
 
 Running Node.js in the browser at native speed by **borrowing the page's own V8** and
-running Node's real `lib/*.js` on a synthetic `internalBinding` wired to the walios
+running Node's real `lib/*.js` on a synthetic `internalBinding` wired to the Walios
 kernel. Two phases done so far.
 
 | suite | what it proves | result |
@@ -9,7 +9,7 @@ kernel. Two phases done so far.
 | `run.js` | node's builtins boot on synthetic bindings | 28/28 |
 | `run2.js` | encodings, stream data flow, CJS, perf | 22/22 |
 | `run3.js` | a multi-file user app via node's real CJS loader | runs |
-| `test-kernel-vfs.mjs` | node's fs over the walios syscall protocol | 20/20 |
+| `test-kernel-vfs.mjs` | node's fs over the Walios syscall protocol | 20/20 |
 | `test-node-cli.mjs` | `node -e`, `node script.js`, stdin, REPL, async, crypto/zlib | 55/55 |
 | `test-browser.mjs` | **real Chromium, real kernel, real ash, real pty** | 20/20 |
 | `test-npm-lite.mjs` | **installs real packages from the real npm registry** | 8/8 |
@@ -25,7 +25,7 @@ walios:/root$ node -e 'console.log("[" + require("/node_modules/left-pad")("42",
 ```
 
 Real registry, real tarball, sha512 verified against the registry's own integrity
-field, unpacked into the walios filesystem with real syscalls, then `require()`d.
+field, unpacked into the Walios filesystem with real syscalls, then `require()`d.
 Runs in the browser, not just headless.
 
 `npm-lite` is not npm -- it is the install path reduced to its essentials, which is
@@ -40,7 +40,7 @@ what proves the pieces work:
 
 ### What goes through syscalls, and what cannot
 
-The rule: anything walios already serves as a Linux syscall should be a *binding*, not
+The rule: anything Walios already serves as a Linux syscall should be a *binding*, not
 a module we own. A binding is ~50 lines and inherits everything the kernel does; a
 shim is a module we maintain forever.
 
@@ -53,7 +53,7 @@ shim is a module we maintain forever.
 | TLS (`https`) | `fetch()` | see below |
 | inflate (`zlib`) | `DecompressionStream` | native, correct, but async |
 
-**Why TLS cannot be a syscall.** walios *does* have OpenSSL compiled to wasm — python's
+**Why TLS cannot be a syscall.** Walios *does* have OpenSSL compiled to wasm — python's
 `_ssl.cpython-314-x86_64-linux-gnu.so` is right there in `walios-extras.tar.gz`. But
 `dlopen` links a side module against the **main module's** memory, function table,
 `__stack_pointer` and libc (see `wali-proc-worker.js`), and a JS process has no main
@@ -105,7 +105,7 @@ echo '...' | node                  node -e '...' | grep x
 node -e '...' > out.txt            node build.js && echo ok   ($? propagates)
 ```
 
-One filesystem with the rest of walios: node reads what ash wrote, ash reads what
+One filesystem with the rest of Walios: node reads what ash wrote, ash reads what
 node wrote, git and python see the same files.
 
 ### How the REPL works
@@ -114,11 +114,11 @@ Not node's `lib/repl.js`: that drives `vm.createScript`/`runInContext`, and a wo
 has no way to make a real realm. `repl.js` here evaluates with `new Function` — the
 same V8 either way; what it gives up is vm's isolation, not speed.
 
-There is no readline and no raw mode, because there does not need to be: walios runs
+There is no readline and no raw mode, because there does not need to be: Walios runs
 the pty in **canonical mode**, so the kernel already does echo, backspace and line
 assembly, and a read on fd 0 returns a finished line.
 
-`isatty` is the real POSIX test — `ioctl(0, TCGETS)`, which walios answers only for a
+`isatty` is the real POSIX test — `ioctl(0, TCGETS)`, which Walios answers only for a
 pty. A tty gets the REPL; a pipe or redirect is read to EOF and run as a script,
 exactly as node does.
 
@@ -130,7 +130,7 @@ ones do not. No tab completion, no history.
 | `run.js` | node's builtins boot on synthetic bindings | 28/28 |
 | `run2.js` | encodings, stream data flow, CJS, perf | 22/22 |
 | `run3.js` | a multi-file user app via node's real CJS loader | runs |
-| `test-kernel-vfs.mjs` | **node's fs over the walios syscall protocol** | 19/19 |
+| `test-kernel-vfs.mjs` | **node's fs over the Walios syscall protocol** | 19/19 |
 | `test-node-cli.mjs` | **`node -e` and `node script.js`, argv+stdio via syscalls** | 23/23 |
 | `test-browser.mjs` | **the real thing: real Chromium, real kernel, real ash** | 9/9 |
 
@@ -139,7 +139,7 @@ ones do not. No tab completion, no history.
 # Phase 0 — does node's lib/ boot at all?
 
 **Question:** can Node's own `lib/*.js` be booted, unmodified, on a synthetic
-`internalBinding` backed by the walios kernel — instead of reimplementing Node's API
+`internalBinding` backed by the Walios kernel — instead of reimplementing Node's API
 surface by hand?
 
 **Answer: yes.** 50/50 assertions pass, including a multi-file user app run by Node's
@@ -244,7 +244,7 @@ node lib/fs.js   (unchanged)
         -> wali-worker.js
 ```
 
-## How a JS process becomes a walios process
+## How a JS process becomes a Walios process
 
 `node-proc-worker.js` is the JS analogue of `wali-proc-worker.js`: same `{t:'init'}`
 message, same control block, same pid and fd table — it just boots node's `lib/`
@@ -276,7 +276,7 @@ reads files the "shell" seeded          -> /etc = ["gitconfig","hosts","passwd"]
 72 syscalls issued
 ```
 
-That last one matters: the node process reads files another walios process wrote. One
+That last one matters: the node process reads files another Walios process wrote. One
 filesystem, not a private heap.
 
 ## A real bug this caught
@@ -297,7 +297,7 @@ node node/build.mjs ./node/lib
 node node/test-browser.mjs         # --headed to watch
 ```
 
-busybox ash execs `node`, which runs as an ordinary walios process:
+busybox ash execs `node`, which runs as an ordinary Walios process:
 
 ```
 --- node -v ---                        v22.23.2
@@ -311,7 +311,7 @@ busybox ash execs `node`, which runs as an ordinary walios process:
 
 One filesystem: node reads files ash created and ash reads files node wrote.
 
-### The in-app browser cannot run walios at all
+### The in-app browser cannot run Walios at all
 
 Nested workers created from a URL-based worker fail there -- including the kernel's
 own `wali-proc-worker.js` and a one-line trivial worker. Blob-to-blob nesting works.
@@ -339,7 +339,7 @@ Fixed in two places:
 
 - **the kernel** (`wali-worker.js`, both the pipe and socketpair write paths): a
   0-length write returns 0 without pushing a chunk or waking the reader. This is a
-  latent walios bug that any guest could hit, not a walios-node one.
+  latent Walios bug that any guest could hit, not a walios-node one.
 - **`kernel-vfs.js`**: never issue a 0-length write at all. Regression-tested in
   `test-kernel-vfs.mjs`.
 
@@ -358,7 +358,7 @@ process did. Kernel-side refcount logging then named it in one run.
 **The browser run did not happen.** The kernel boots, resolves `node`, and starts pid
 100 with the node worker — then the worker fails to load. Diagnosed: *nested workers
 created from a URL-based worker fail in this environment*, including the kernel's own
-`wali-proc-worker.js` and a one-line trivial worker. Blob→blob nesting works. So walios
+`wali-proc-worker.js` and a one-line trivial worker. Blob→blob nesting works. So Walios
 cannot run here at all; it is an environment limitation, not a code failure — but it
 means **the real kernel round trip is still unproven**.
 
@@ -433,6 +433,6 @@ has to be enumerated deliberately.
   instead — the hand-rolled process is the shakiest part of this spike.
 - **Async fs.** `FSReqCallback` is a shape, not a completion. Needs the kernel's async path.
 - **No net/http/child_process.** Needs `tcp_wrap`/`pipe_wrap`/`process_wrap` over wisp
-  and the walios process model.
+  and the Walios process model.
 - **ESM.** Untested here. `module_wrap` remains the biggest fidelity risk in the design.
 - **`vm`/`contextify`** is a stub — no real realms in a worker.

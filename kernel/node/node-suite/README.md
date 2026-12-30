@@ -1,6 +1,6 @@
-# Node's own test suite, inside walios
+# Node's own test suite, inside Walios
 
-The honest measure of "full Node": node v22.23.2's `test/parallel`, run inside walios the way
+The honest measure of "full Node": node v22.23.2's `test/parallel`, run inside Walios the way
 `tools/test.py` runs it -- from the source root, each file with its `// Flags:` line.
 
     python -I mk-nt.py node-v22.23.2.tar.gz nt.tar.gz <N> [offset]   # evenly spread sample of N tests
@@ -26,9 +26,9 @@ Results (spread sample of test/parallel, browser, production kernel):
   and 'exit'; uncaughtException routing; exit_group's unwind ends the process wherever it
   surfaces; a fork child's last IPC message arrives before its 'exit'; kill/timeout end an idle
   process (50 ms kernel poke); loopback TCP servers (ConnectionsList, getsockname; with the
-  walios kernel's port-0 and shutdown fixes); globals as node has them (CJS globalThis is the
+  Walios kernel's port-0 and shutdown fixes); globals as node has them (CJS globalThis is the
   real global, worker members non-enumerable). Longest test 16 s (was 120 s).
-  Needs walios kernel commit "ephemeral ports + shutdown(2)" deployed for the server tests.
+  Needs Walios kernel commit "ephemeral ports + shutdown(2)" deployed for the server tests.
 
 Tools: `nt-host.mjs` runs single tests headless against the mock kernel (seconds per loop);
 `binding-audit.mjs` lists every internalBinding member lib/ uses that bindings.js lacks.

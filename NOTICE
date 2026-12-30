@@ -1,4 +1,4 @@
-walios bundles or builds on third-party work. The source in this repository
+Walios bundles or builds on third-party work. The source in this repository
 (kernel workers, pages, farm and host scripts, tests) is MIT, see LICENSE, except the
 third-party files listed at the end. The prebuilt binaries on the package server are
 compiled from other projects and keep their own licenses.

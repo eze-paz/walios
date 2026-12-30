@@ -33,12 +33,12 @@ pressure, i-cache). Measured warm ~800 ms vs ~185 ms. `--with-lto` not worth it.
 `--enable-optimizations` needs an instrumented run: no wasm build of
 `libclang_rt.profile.a` ships (only x86_64), and no `llvm-profdata` in the WALI
 toolchain. Would require building the profile runtime for wasm32-wali plus a
-profraw-write path (could run the instrumented binary ON walios itself) — a
+profraw-write path (could run the instrumented binary ON Walios itself) — a
 large detour, deferred.
 
 ## vs Pyodide (warm steady-state fib(30), same box)
-walios ~185 ms vs Pyodide ~245 ms — parity, walios marginally ahead. Both are
-CPython->wasm; V8 generates similar code. walios also cold-starts ~9x faster and
+Walios ~185 ms vs Pyodide ~245 ms — parity, Walios marginally ahead. Both are
+CPython->wasm; V8 generates similar code. Walios also cold-starts ~9x faster and
 runs a real process model (fork/exec/shell/subprocess) Pyodide cannot.
 
 ## Measurement discipline

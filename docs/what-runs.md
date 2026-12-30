@@ -4,7 +4,7 @@
 |---|---|
 | **Alpine packages** | A build farm on GitHub Actions cross-compiles Alpine's aports catalog. The package index has 1,454 packages, and **1,287 of them have a file to install**; the other 167 built with nothing to run on their own (mostly libraries). Highlights: bash, coreutils, util-linux, sqlite, Lua 5.4, Tcl/Tk, lighttpd, git, OpenSSH, tesseract, poppler, qpdf, mupdf, glib/pango/harfbuzz. `apk add <name>` installs one, and the **＋ packages** panel lists them. |
 | **Python** | CPython 3.14 with numpy, pandas, matplotlib, lxml, Pillow and python-docx. C extensions load as wasm side modules through `dlopen`. `pip install` works for pure-Python wheels. |
-| **node** | node v22: node's own `lib/*.js` runs on the browser's V8 over walios syscalls, with crypto, zlib and TLS compiled to wasm. **2,324 of node v22's 3,856 `test/parallel` tests pass.** `npm-lite` installs packages from the npm registry. |
+| **node** | node v22: node's own `lib/*.js` runs on the browser's V8 over Walios syscalls, with crypto, zlib and TLS compiled to wasm. **2,324 of node v22's 3,856 `test/parallel` tests pass.** `npm-lite` installs packages from the npm registry. |
 | **C/C++** | clang 22 and wasm-ld in the tab (one 75 MB module). `./configure && make` works for autotools packages, and `build-pkg <aport>` builds an Alpine APKBUILD in the tab. |
 | **Go** | A `GOOS=linux GOARCH=wasm` port that targets WALI (`build/compiler/go/`): goroutines, files, DNS/TCP and Go's own TLS. rclone and other Go programs are in the package index. |
 | **X11** | Xvfb, jwm/twm, xterm, xeyes, Tk and a GTK 3 demo are in the index. The [desktop demo](https://eze-paz.github.io/walios/demos/desktop.html) runs XFCE in the tab; on the shell page, `xshot` writes the display to a PNG. |

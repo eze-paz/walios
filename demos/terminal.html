@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>walios — terminal</title>
+<title>Walios — terminal</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="xterm.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -130,7 +130,7 @@
   <div id="chrome">
     <div class="brand">
       <span class="glyph" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 7 7 9.5v5L12 17l5-2.5v-5L12 7Z" fill="currentColor" opacity=".28"/></svg></span>
-      <b>wal<span>ios</span></b>
+      <b>Wal<span>ios</span></b>
     </div>
     <span class="ver" id="ver">native wasm</span>
     <span class="live"><span class="led"></span>online</span>
@@ -166,8 +166,8 @@ if (typeof SharedArrayBuffer !== 'function') {
   const el = document.getElementById('term');
   el.style.cssText = 'padding:24px;font:14px/1.6 "IBM Plex Mono",monospace;color:#b9c6cf';
   el.textContent = ('serviceWorker' in navigator && !/[?&]noisolation\b/.test(location.search))
-    ? 'walios: enabling cross-origin isolation (one-time reload)…'
-    : 'walios: this page needs cross-origin isolation (SharedArrayBuffer). Serve it with COOP/COEP headers (python3 coi.py) or let coi-sw.js add them.';
+    ? 'Walios: enabling cross-origin isolation (one-time reload)…'
+    : 'Walios: this page needs cross-origin isolation (SharedArrayBuffer). Serve it with COOP/COEP headers (python3 coi.py) or let coi-sw.js add them.';
   throw new Error('walios: no SharedArrayBuffer (not cross-origin isolated)');
 }
 </script>

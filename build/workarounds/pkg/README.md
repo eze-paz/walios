@@ -6,11 +6,11 @@ openssh was only `scp`. build-one.sh also publishes everything the package insta
 the package installs helpers it runs itself (anything in `usr/libexec`: git) or more than one
 program (poppler: pdftotext, pdftoppm...), and for the packages with a directory here.
 
-- `exclude`  tar --exclude patterns, one per line (`#` comments): files walios cannot use.
+- `exclude`  tar --exclude patterns, one per line (`#` comments): files Walios cannot use.
   Headers, static libraries, pkg-config files, docs and info pages are always left out.
 - `depends`  more runtime packages, one per line (`#` comments): data a statically linked library
   reads, which Alpine pulls through the shared library (poppler: fontconfig's /etc/fonts and a font).
-- `root/`    files copied over the install before packing (walios glue, e.g. a wrapper).
+- `root/`    files copied over the install before packing (Walios glue, e.g. a wrapper).
 
 Programs (wasm files) are packed 0755. The `exe` smoke test still gates the package.
 
@@ -20,8 +20,8 @@ applications menu in `root/`), `xfwm4` (window manager + its themes and defaults
 its D-Bus service file, so the session bus starts xfconfd on demand): the XFCE session's plumbing.
 
 `xfce4-panel/root/usr/share/applications`: the dock launchers (terminal = xterm, file manager = thunar);
-in XFCE 4.20 these helpers come from xfce4-settings, which walios does not build yet. The seeded
-panel config leaves out the dock web browser launcher (no browser in walios).
+in XFCE 4.20 these helpers come from xfce4-settings, which Walios does not build yet. The seeded
+panel config leaves out the dock web browser launcher (no browser in Walios).
 `exo` (exo-open: the 4.20 helper launchers run `exo-open --launch TerminalEmulator` etc.).
 `xfce4-panel/root/usr/share/desktop-directories`: garcon's menu .directory files (garcon ships only as a
 library); without them the settings manager and the Applications menu have no sections.

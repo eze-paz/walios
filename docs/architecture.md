@@ -1,4 +1,4 @@
-# How walios works
+# How Walios works
 
 ```
  page (terminal.html)           xterm.js pty <-> postMessage
@@ -29,7 +29,7 @@
   runs over the same syscalls as every other process.
 - **SharedArrayBuffer is required** (a cross-origin isolated page): the worker engine is the
   only one. The public page installs a tiny service worker (`coi-sw.js`) that adds COOP/COEP,
-  so it runs on GitHub Pages; a page that cannot be isolated cannot run walios.
+  so it runs on GitHub Pages; a page that cannot be isolated cannot run Walios.
 - **Python C extensions.** `python_cxx.wasm` exports a complete libc + libc++ and loads
   numpy, pandas, lxml, Pillow, matplotlib and friends as PIC wasm side modules through
   `dlopen`. Package bundles are tarballs mounted lazily on the first import miss.

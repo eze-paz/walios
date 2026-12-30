@@ -16,7 +16,7 @@ results as a release. Each run plans and builds once and publishes once.
 
 - **`toolchain.sh`:** sets up the toolchain from upstream LLVM 22.1.3 release binaries plus
   `wali-sysroot.tar.gz` from release `pkgs-2026-10-31`. These are the same compiler and libc
-  that walios's own CPython is built with. `wali-cc`/`wali-c++` add every flag a walios
+  that Walios's own CPython is built with. `wali-cc`/`wali-c++` add every flag a Walios
   guest needs. CI caches the result.
 - **`plan.js`:** works out the package set and its build order.
   - **Dependencies:** each package's dependency closure comes from its APKBUILD
