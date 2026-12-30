@@ -837,7 +837,8 @@ const auxBig = (r) => r.auxh ? (r.aux >>> 0) + r.auxh * 4294967296 : r.aux;
 //  3. replays its own records again if others' were applied (so a path both changed ends as
 //     this kernel's, the order of the log), then appends them, flushes, and closes the image.
 // A file another kernel changed is updated in place, so an open descriptor sees the new bytes.
-// When: before every run (catch up), at the end of every run, every DSK_TICK_MS during a run,
+// When: before every run (catch up), at the end of every run, every DSK_TICK_MS during a run, when a
+// program waits for the terminal again after an Enter (dskPrompt: the command is done),
 // on fsync / fdatasync / sync / syncfs of a mount file, and around a host file operation.
 // A crash loses at most the unsynced tail; a torn record is dropped at load.
 const DSK_HDR = 64, DSK_MAGIC = 0x4b534457 /* 'WDSK' */, DSK_TICK_MS = 2000;
@@ -1639,6 +1640,11 @@ function dskSync(why, scan = 'dirty') {
   dsk.q = p.catch(() => {});
   return p;
 }
+// A command is done when its shell waits for the terminal again: saved then, so a tab closed or reloaded
+// right after it loses nothing. Once per Enter (or Ctrl-C, Ctrl-D, Ctrl-Z) for each program that waits:
+// typing while a background job writes a big file does not save that file again on every key.
+let ttyEnters = 0;
+function dskPrompt(P) { if (dsk && P.savedEnter !== ttyEnters && dskDirty !== dsk.lastDirty) { P.savedEnter = ttyEnters; dskSync('prompt'); } }
 function dskPass(why, scan) {
   const st = dsk.st, t0 = performance.now(), hs = dsk.hold;
   try {
@@ -10077,13 +10083,13 @@ class Process {
             try { w = await S.sigRace(res => c.readWaiters.push(() => res('ev'))); } finally { c.parked--; }
             if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } }
           return (back(), S).sys(name, a); }
-        if (h && h.std === 0 && !h.nonblock) { while (!stdinChunks.length && !stdinEOF) {           const w = await S.sigRace(res => stdinWaiters.push(() => res('ev')));
+        if (h && h.std === 0 && !h.nonblock) { while (!stdinChunks.length && !stdinEOF) { dskPrompt(S); const w = await S.sigRace(res => stdinWaiters.push(() => res('ev')));
           if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } } return (back(), S).sys(name, a); }
         if (h && h.hostcall && !h.nonblock) { while (!h.hostcall.chunks.length) {
           const w = await S.sigRace(res => h.hostcall.waiters.push(() => res('ev')));
           if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } } return (back(), S).sys(name, a); }
         if (h && h.pty !== undefined && !h.nonblock) { const p = ptys.get(h.pty); const q = () => h.master ? p.toMaster : p.toSlave; const wl = h.master ? p.masterWaiters : p.slaveWaiters;
-          while (!q().length && !(!h.master && p.slaveEof)) {             const w = await S.sigRace(res => wl.push(() => res('ev')));
+          while (!q().length && !(!h.master && p.slaveEof)) { if (!h.master) dskPrompt(S); const w = await S.sigRace(res => wl.push(() => res('ev')));
             if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } } return (back(), S).sys(name, a); }
         if (h && h.fifo && !h.nonblock) { while (!h.fifo.chunks.length && !fifoEOF(h.fifo)) {           const w = await S.sigRace(res => h.fifo.readWaiters.push(() => res('ev')));
           if (w === 'sig') { const v = await (back(), S).onSigWakeAsync(true); if (v !== null) return v; } } return (back(), S).sys(name, a); }
@@ -10279,9 +10285,9 @@ class Process {
   async waitReadable(fd) {
     const S = this, h = S.fds.get(fd); if (!h || h.nonblock) return;
     const race = (arm) => S.sigRace((res) => arm(() => res('ev')));
-    if (h.std === 0) { while (!stdinChunks.length && !stdinEOF) await race((f) => stdinWaiters.push(f)); return; }
+    if (h.std === 0) { while (!stdinChunks.length && !stdinEOF) dskPrompt(S), await race((f) => stdinWaiters.push(f)); return; }
     if (h.pty !== undefined) { const p = ptys.get(h.pty); const q = () => h.master ? p.toMaster : p.toSlave; const wl = h.master ? p.masterWaiters : p.slaveWaiters;
-      while (!q().length && !(!h.master && p.slaveEof)) await race((f) => wl.push(f)); return; }
+      while (!q().length && !(!h.master && p.slaveEof)) { if (!h.master) dskPrompt(S); await race((f) => wl.push(f)); } return; }
     if (h.fifo) { while (!h.fifo.chunks.length && !fifoEOF(h.fifo)) await race((f) => h.fifo.readWaiters.push(f)); return; }
     if (h.hostcall) { while (!h.hostcall.chunks.length) await race((f) => h.hostcall.waiters.push(f)); return; }
   }
@@ -10373,6 +10379,7 @@ class Process {
       // this, poll([socket, stdin]) blocks on stdin and never notices socket data (the
       // ssh handshake deadlock). Also tick when there's nothing else to wake us.
       const lists = [...r.waitFifos.map((f) => f.readWaiters), ...r.waitPtys]; if (r.waitStdin) lists.push(stdinWaiters);
+      if (r.waitStdin || r.waitPtys.length) dskPrompt(S);
       try { woke = await S.waitAny(lists, Math.min(r.waitSock ? 15 : (lists.length ? Infinity : 50), remaining)); } finally { for (const c of fconns) c.parked--; }
       if (woke === 'sig') { S.curTid = tid; const v = await S.onSigWakeAsync(false); if (v !== null) return v; }
     } } finally { if (unmask) unmask(); }
@@ -12077,6 +12084,7 @@ self.onmessage = async (ev) => {
     return; }
   if (m.t === 'stdin') { opfsEpoch = Date.now();   // input from the host (a warm REPL's next run, a keystroke): later OPFS listings are re-read once
     const b = typeof m.data === 'string' ? te.encode(m.data) : new Uint8Array(m.data);
+    if (b.some((c) => c === 13 || c === 10 || c === 3 || c === 4 || c === 26)) ttyEnters++;   // before the input wakes its reader (dskPrompt)
     if (termPty !== null) ptyMasterWrite(ptys.get(termPty), b); else pushStdin(b); return; } // terminal: keystrokes -> pty; else async stdin
   if (m.t === 'stdin-eof') { stdinEOF = true; const w = stdinWaiters; stdinWaiters = []; for (const f of w) f(); return; }
   if (m.t === 'dumpfile') { try { const p = norm(m.path, '/'); const f = files.get(p);
