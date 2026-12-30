@@ -1,0 +1,187 @@
+diff --git a/mcs/class/System/System.Security.Cryptography.X509Certificates/X509ChainImplMono.cs b/mcs/class/System/System.Security.Cryptography.X509Certificates/X509ChainImplMono.cs
+index 32ecfa9..f5ac2f7 100644
+--- a/mcs/class/System/System.Security.Cryptography.X509Certificates/X509ChainImplMono.cs
++++ b/mcs/class/System/System.Security.Cryptography.X509Certificates/X509ChainImplMono.cs
+@@ -38,6 +38,10 @@
+ #endif
+ 
+ using System.Collections;
++#if MX_WINCRYPTO
++using System.Collections.Generic;
++using System.Runtime.InteropServices;
++#endif
+ using System.Text;
+ 
+ namespace System.Security.Cryptography.X509Certificates {
+@@ -250,6 +254,140 @@ public override void Reset ()
+ 		private X509Store user_root_store;
+ 		private X509Store user_ca_store;
+ 
++#if MX_WINCRYPTO
++		// The certificates of a system store, parsed once. Every read still walks the store,
++		// so a certificate added or removed since the last read is seen at once; only
++		// certificates that were not there before are parsed.
++		// The certificates are shared by all chains: see PrivateCopy.
++		sealed class ParsedStore
++		{
++			sealed class Entry
++			{
++				public byte[] Raw;
++				public X509Certificate2 Certificate;
++			}
++
++			readonly string name;
++			readonly uint flags;
++			readonly object parsing = new object ();
++			volatile Entry[] known = new Entry [0];
++
++			public ParsedStore (string name, StoreLocation location)
++			{
++				this.name = name;
++				// CERT_STORE_READONLY_FLAG and the location, as Mono.Security.X509.X509Store opens it
++				flags = 0x8000u | (location == StoreLocation.CurrentUser ? 0x10000u : 0x20000u);
++			}
++
++			public void AddTo (X509Certificate2Collection collection)
++			{
++				Entry[] entries = Read (known, null);
++				if (entries == null) {
++					lock (parsing) {
++						var added = new List<byte[]> ();
++						entries = Read (known, added);
++						if (entries == null)
++							known = entries = Parse (added);
++					}
++				}
++				foreach (Entry e in entries)
++					collection.Add (e.Certificate);
++			}
++
++			// Returns entries if they are what the store holds now, else null and the store's content in raw.
++			unsafe Entry[] Read (Entry[] entries, List<byte[]> raw)
++			{
++				bool same = true;
++				int n = 0;
++				using (var store = MX.X509Store.CertOpenStore ("System", 0x00010001, IntPtr.Zero, flags, name)) {
++					if (store.IsInvalid)
++						return new Entry [0];
++					IntPtr context = IntPtr.Zero;
++					// to the end even after a difference: the walk frees each context as it goes
++					while ((context = MX.X509Store.CertEnumCertificatesInStore (store, context)) != IntPtr.Zero) {
++						var cert = *(MX.X509Store.CERT_CONTEXT*) context;
++						same = same && n < entries.Length && Same (entries [n].Raw, cert.pbCertEncoded, cert.cbCertEncoded);
++						n++;
++						if (raw != null) {
++							byte[] data = new byte [cert.cbCertEncoded];
++							Marshal.Copy (cert.pbCertEncoded, data, 0, data.Length);
++							raw.Add (data);
++						}
++					}
++				}
++				return same && n == entries.Length ? entries : null;
++			}
++
++			static unsafe bool Same (byte[] a, IntPtr data, uint length)
++			{
++				if (a.Length != length)
++					return false;
++				fixed (byte* start = a) {
++					byte* p = start, q = (byte*) data, end = start + a.Length;
++					for (; end - p >= 8; p += 8, q += 8) {
++						if (*(long*) p != *(long*) q)
++							return false;
++					}
++					for (; p < end; p++, q++) {
++						if (*p != *q)
++							return false;
++					}
++				}
++				return true;
++			}
++
++			Entry[] Parse (List<byte[]> raw)
++			{
++				var old = new Dictionary<string, Entry> ();
++				foreach (Entry e in known)
++					old [Convert.ToBase64String (e.Raw)] = e;
++
++				var result = new List<Entry> ();
++				try {
++					// as X509Store.Open: one certificate that Mono.Security can't read hides the whole store
++					foreach (byte[] data in raw) {
++						if (!old.ContainsKey (Convert.ToBase64String (data)))
++							new MX.X509Certificate (data);
++					}
++					foreach (byte[] data in raw) {
++						Entry e;
++						if (!old.TryGetValue (Convert.ToBase64String (data), out e)) {
++							e = new Entry { Raw = data, Certificate = new X509Certificate2 (data) };
++							// X509Certificate keeps these in plain fields, which 32-bit threads could see half written
++							DateTime t = e.Certificate.NotBefore;
++							t = e.Certificate.NotAfter;
++						}
++						result.Add (e);
++					}
++				} catch {
++					// what was read before the bad certificate counts, as it does in LMRootStore
++				}
++				return result.ToArray ();
++			}
++		}
++
++		static readonly ParsedStore user_roots = new ParsedStore ("Root", StoreLocation.CurrentUser);
++		static readonly ParsedStore machine_roots = new ParsedStore ("Root", StoreLocation.LocalMachine);
++		static readonly ParsedStore user_cas = new ParsedStore ("CA", StoreLocation.CurrentUser);
++		static readonly ParsedStore machine_cas = new ParsedStore ("CA", StoreLocation.LocalMachine);
++
++		private X509Certificate2Collection ReadStores (ParsedStore user, ParsedStore machine)
++		{
++			X509Certificate2Collection c = new X509Certificate2Collection ();
++			if (location == StoreLocation.CurrentUser)
++				user.AddTo (c);
++			machine.AddTo (c);
++			return c;
++		}
++
++		private X509Certificate2Collection Roots {
++			get { return roots ?? (roots = ReadStores (user_roots, machine_roots)); }
++		}
++
++		private X509Certificate2Collection CertificateAuthorities {
++			get { return cas ?? (cas = ReadStores (user_cas, machine_cas)); }
++		}
++#else
+ 		private X509Certificate2Collection Roots {
+ 			get {
+ 				if (roots == null) {
+@@ -277,6 +415,22 @@ private X509Certificate2Collection CertificateAuthorities {
+ 				return cas;
+ 			}
+ 		}
++#endif
++
++		// ChainElements hands out its certificates, and a caller may reset or dispose them:
++		// give it a copy of a shared one. Those from ExtraStore are the caller's own.
++		private X509Certificate2 PrivateCopy (X509Certificate2 certificate)
++		{
++#if MX_WINCRYPTO
++			foreach (X509Certificate2 own in ChainPolicy.ExtraStore) {
++				if (Object.ReferenceEquals (own, certificate))
++					return certificate;
++			}
++			return new X509Certificate2 (certificate);
++#else
++			return certificate;
++#endif
++		}
+ 
+ 		private X509Store LMRootStore {
+ 			get {
+@@ -367,6 +521,7 @@ private X509ChainStatusFlags BuildChainFrom (X509Certificate2 certificate)
+ 				if (elements.Contains (certificate))
+ 					return X509ChainStatusFlags.Cyclic;
+ 
++				certificate = PrivateCopy (certificate);
+ 				elements.Add (certificate);
+ 			}
+ 
