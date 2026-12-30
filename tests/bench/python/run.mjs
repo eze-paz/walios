@@ -6,7 +6,8 @@
 // Every browser engine runs in headless Chromium, served from a local server, with the
 // same bench.py. The timings are measured INSIDE Python (time.perf_counter around each
 // workload, after a warm-up), so they exclude download and startup; startup is reported
-// separately as the time from page load to the first result line.
+// separately as the time from page load to the first line bench.py runs (BENCH_START). For a VM
+// on a serial console the time this harness takes to type the file in is left out.
 //
 //   native   the runner's own CPython (reference)
 //   walios   this repo's site (index.html + demos/), OS images from the package CDN
@@ -111,7 +112,7 @@ try {
   const inst = await vm.exec('sh', ['-c', 'apk add --no-network /mnt/b/*.apk && cp /mnt/b/bench.py /tmp/b.py'], { user: 'root' });
   if (inst.exitCode) throw new Error(inst.stdout + inst.stderr);
   const run = await vm.spawn('python3', ['-u', '/tmp/b.py', '${reps}'], { pty: false }), dec = new TextDecoder();
-  const read = async (st) => { for await (const b of st) { window.__out += dec.decode(b); if (!window.__first && /BENCH /.test(window.__out)) window.__first = performance.now(); } };
+  const read = async (st) => { for await (const b of st) { window.__out += dec.decode(b); if (!window.__first && /BENCH_START/.test(window.__out)) window.__first = performance.now(); } };
   await Promise.all([read(run.stdout), read(run.stderr)]);
   window.__stats = JSON.stringify(await vm.stats(), (k, v) => typeof v === 'bigint' ? Number(v) : v);
 } catch (e) { window.__out += 'ERROR ' + (e && e.stack || e) + '\\n'; }
@@ -130,7 +131,7 @@ try {
   const cx = await CheerpX.Linux.create({ mounts: [
     { type: 'ext2', path: '/', dev: overlay }, { type: 'dir', path: '/data', dev: data }, { type: 'devs', path: '/dev' } ] });
   const dec = new TextDecoder();
-  cx.setCustomConsole((buf) => { const s = dec.decode(buf); if (!window.__first && /BENCH/.test(window.__out + s)) window.__first = performance.now(); window.__out += s; }, 120, 40);
+  cx.setCustomConsole((buf) => { const s = dec.decode(buf); if (!window.__first && /BENCH_START/.test(window.__out + s)) window.__first = performance.now(); window.__out += s; }, 120, 40);
   const r = await cx.run('/usr/bin/python3', ['/data/bench.py', '${reps}'], {
     env: ['HOME=/home/user', 'USER=user', 'LANG=C.UTF-8', 'PATH=/usr/bin:/bin'], cwd: '/home/user', uid: 1000, gid: 1000 });
   window.__out += '\\nEXIT ' + r.status + '\\n';
@@ -147,7 +148,7 @@ const emu = new V86({ wasm_path: '/v86/build/v86.wasm', memory_size: 512 * 1024 
   autostart: true, bzimage_initrd_from_filesystem: true,
   cmdline: 'rw root=host9p rootfstype=9p rootflags=trans=virtio,cache=loose modules=virtio_pci tsc=reliable console=ttyS0' });
 emu.add_listener('serial0-output-byte', (b) => { window.__buf += String.fromCharCode(b); window.__last = performance.now();
-  if (!window.__first && /BENCH \w+ /.test(window.__buf.slice(-300))) window.__first = performance.now(); });
+  if (!window.__first && /BENCH_START/.test(window.__buf.slice(-300))) window.__first = performance.now(); });
 window.__send = (s) => emu.serial0_send(s);
 </script>`,
 };
@@ -184,7 +185,7 @@ const server = http.createServer((req, res) => {
       sub("Module.pty = slave;", `Module.pty = slave;
       window.__out = ''; window.__t0 = performance.now(); { const w = slave.write.bind(slave), dec = new TextDecoder();
         slave.write = (d) => { window.__out += typeof d === 'string' ? d : dec.decode(Uint8Array.from(d));
-          if (!window.__first && /BENCH \\w+ /.test(window.__out)) window.__first = performance.now(); return w(d); }; }`);
+          if (!window.__first && /BENCH_START/.test(window.__out)) window.__first = performance.now(); return w(d); }; }`);
       res.writeHead(200, { 'Content-Type': 'text/html', ...COI }); return res.end(html);
     }
     const cf = path.join(cd, p);
@@ -221,6 +222,7 @@ async function serialBench(prompt, py, version) {
 }
 async function serialRun(waitFor, prompt, py, version) {
   await page.waitForFunction((p) => window.__buf.includes(p) && performance.now() - window.__last > 1500, prompt, { timeout: 300000, polling: 200 });
+  const booted = await page.evaluate(() => window.__last - window.__t0);     // the prompt's last byte
   await page.evaluate(() => window.__send('stty -echo 2>/dev/null; echo __READY__\n'));
   await waitFor(/^__READY__/, 60000);
   const payload = "cat > /tmp/b.py <<'PYEOF'\n" + SRC.replace(/\n?$/, '\n') + "PYEOF\necho __WROTE__\n";
@@ -229,11 +231,12 @@ async function serialRun(waitFor, prompt, py, version) {
     await new Promise((r) => setTimeout(r, 40));
   }
   await waitFor(/__WROTE__/, 120000);     // after stty -echo only the output carries the marker
-  await page.evaluate((c) => window.__send(c), `${py} /tmp/b.py ${reps} 2>&1; echo __END__\n`);
+  const typed = await page.evaluate((c) => { const t = performance.now(); window.__send(c); return t; }, `${py} /tmp/b.py ${reps} 2>&1; echo __END__\n`);
   await waitFor(/__END__/, TIMEOUT);
-  const { out, t0, first } = await page.evaluate(() => ({ out: window.__buf, t0: window.__t0, first: window.__first }));
+  const { out, first } = await page.evaluate(() => ({ out: window.__buf, first: window.__first }));
+  console.log(`boot to prompt ${(booted / 1000).toFixed(1)} s, python3 to its first line ${((first - typed) / 1000).toFixed(1)} s`);
   if (!/BENCH_DONE/.test(out)) console.log(out.slice(-2000));
-  return { ...parse(out.replace(/\r/g, '')), startup_s: first ? +((first - t0) / 1000).toFixed(1) : null, version };
+  return { ...parse(out.replace(/\r/g, '')), startup_s: first ? +((booted + first - typed) / 1000).toFixed(1) : null, version };
 }
 try {
   if (engine === 'pyodide' || engine === 'webvm' || engine === 'unkernel') {
@@ -255,7 +258,7 @@ try {
 window.__buf = ''; window.__last = performance.now(); window.__t0 = performance.now();
 const w = new Worker('./vm-worker.js', { type: 'module' }), dec = new TextDecoder();
 w.onmessage = (e) => { const m = e.data; if (!m.console) return; window.__buf += dec.decode(m.console); window.__last = performance.now();
-  if (!window.__first && /BENCH \\w+ /.test(window.__buf)) window.__first = performance.now(); };
+  if (!window.__first && /BENCH_START/.test(window.__buf)) window.__first = performance.now(); };
 w.onerror = (e) => { window.__buf += '\\n[worker error] ' + (e.message || '') + '\\n'; };
 window.__send = (s) => { const b = new TextEncoder().encode(s); w.postMessage({ input: b }, [b.buffer]); };
 </script>` }));
@@ -305,8 +308,8 @@ window.__send = (s) => { const b = new TextEncoder().encode(s); w.postMessage({ 
     await page.evaluate(async (src) => { const d = await navigator.storage.getDirectory();
       const w = await (await d.getFileHandle('bench.py', { create: true })).createWritable(); await w.write(src); await w.close(); }, SRC);
     await page.evaluate((cmd) => term.paste(cmd), `python3 /root/bench.py ${reps}\n`);
-    await page.waitForFunction(() => /BENCH \w+ /.test((() => { const b = term.buffer.active, o = []; for (let i = 0; i < b.length; i++) o.push(b.getLine(i).translateToString(true)); return o.join('\n'); })()),
-      null, { timeout: TIMEOUT, polling: 500 });
+    await page.waitForFunction(() => /BENCH_START/.test((() => { const b = term.buffer.active, o = []; for (let i = 0; i < b.length; i++) o.push(b.getLine(i).translateToString(true)); return o.join('\n'); })()),
+      null, { timeout: TIMEOUT, polling: 50 });
     const first = Date.now();
     await page.waitForFunction(() => /BENCH_DONE|Traceback|Error/.test((() => { const b = term.buffer.active, o = []; for (let i = 0; i < b.length; i++) o.push(b.getLine(i).translateToString(true)); return o.join('\n'); })()),
       null, { timeout: TIMEOUT, polling: 1000 });

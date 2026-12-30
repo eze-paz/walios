@@ -19,13 +19,13 @@ const lines = [
   ...names.map((n) => `| ${n} | ` + res.map((r) => cell(r, n)).join(' | ') + ' |'),
   '| **total** | ' + res.map((r) => names.every((n) => r.rows[n]) ? '**' + names.reduce((s, n) => s + r.rows[n].median_ms, 0).toFixed(1) + '**' : '—').join(' | ') + ' |',
   '| python | ' + res.map((r) => r.python || '—').join(' | ') + ' |',
-  '| startup to first result (s) | ' + res.map((r) => (r.startup_s == null ? '—' : r.startup_s)).join(' | ') + ' |',
+  '| startup: page load to the first line of Python (s) | ' + res.map((r) => (r.startup_s == null ? '—' : r.startup_s)).join(' | ') + ' |',
   '| runtime | ' + res.map((r) => r.version || '—').join(' | ') + ' |',
   '',
 ];
 const md = lines.join('\n');
 console.log(md);
 // The totals as an annotation too: readable on the run's page and through the API without a login.
-if (process.env.GITHUB_ACTIONS) console.log('::notice title=Python benchmark::' + res.map((r) => r.engine + ': ' + names.map((n) => cell(r, n)).join(' ') + ' ms, first result ' + (r.startup_s ?? '-') + ' s').join('%0A'));
+if (process.env.GITHUB_ACTIONS) console.log('::notice title=Python benchmark::' + res.map((r) => r.engine + ': ' + names.map((n) => cell(r, n)).join(' ') + ' ms, startup ' + (r.startup_s ?? '-') + ' s').join('%0A'));
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + '\n');
 fs.writeFileSync(path.join(HERE, 'results.md'), md + '\n');

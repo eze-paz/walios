@@ -7,6 +7,8 @@
 import json, math, re, sys, time
 
 REPS = int(sys.argv[1]) if len(sys.argv) > 1 else 5
+print('BENCH' + '_START')  # startup ends here (in two pieces: a console that echoes this file must not match)
+sys.stdout.flush()
 
 
 def nbody(steps=10000):
