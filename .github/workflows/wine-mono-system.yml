@@ -68,7 +68,7 @@ jobs:
           function Get-Methods($f) {
             $pe=[Reflection.PortableExecutable.PEReader]::new([IO.File]::OpenRead($f)); $r=[Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe); $h=@{}
             foreach($t in $r.TypeDefinitions){ $d=$r.GetTypeDefinition($t); $n=$r.GetString($d.Namespace)+'.'+$r.GetString($d.Name); if(-not $d.GetDeclaringType().IsNil){ $n=$r.GetString($r.GetTypeDefinition($d.GetDeclaringType()).Name)+'/'+$n }
-              foreach($m in $d.GetMethods()){ $x=$r.GetMethodDefinition($m); $k=$n+'::'+$r.GetString($x.Name); $s=0; if($x.RelativeVirtualAddress){ $s=$pe.GetMethodBody($x.RelativeVirtualAddress).GetILBytes().Length }; $h[$k]=@($h[$k])+$s } }
+              foreach($m in $d.GetMethods()){ $x=$r.GetMethodDefinition($m); $n=$n -replace '\d+_\d+$',''; $k=$n+'::'+$r.GetString($x.Name); $s=0; if($x.RelativeVirtualAddress){ $s=[Reflection.Metadata.PEReaderExtensions]::GetMethodBody($pe,$x.RelativeVirtualAddress).GetILReader().Length }; $h[$k]=@($h[$k])+$s } }
             Write-Host "$f types $($r.TypeDefinitions.Count) methods $($r.MethodDefinitions.Count) refs $(($r.AssemblyReferences | % { $a=$r.GetAssemblyReference($_); $r.GetString($a.Name)+' '+$a.Version }) -join ', ') identity $([Reflection.AssemblyName]::GetAssemblyName($f).FullName)"
             $h }
           $rel=Get-Methods C:\a\rel\System.dll; $old=Get-Methods C:\a\old\System.dll; $new=Get-Methods C:\a\new\System.dll
@@ -95,21 +95,26 @@ jobs:
           cat > host.c <<'C'
           #include <windows.h>
           #include <stdio.h>
+          #include <stdlib.h>
           int main(int c, char **v) {
-            HMODULE h = LoadLibraryA("C:\\a\\wm\\bin\\libmono-2.0-x86_64.dll");
+            HMODULE h; char b[300], l[300], e[300]; const char *d = getenv("WM"); if (!d) d = "C:\\a\\wm";
+            sprintf(b, "%s\\bin\\libmono-2.0-x86_64.dll", d); sprintf(l, "%s\\lib", d); sprintf(e, "%s\\etc", d); h = LoadLibraryA(b);
             if (!h) { printf("load %lu\n", GetLastError()); return 9; }
-            ((void (*)(const char *, const char *))GetProcAddress(h, "mono_set_dirs"))("C:\\a\\wm\\lib", "C:\\a\\wm\\etc");
+            ((void (*)(const char *, const char *))GetProcAddress(h, "mono_set_dirs"))(l, e);
             return ((int (*)(int, char **))GetProcAddress(h, "mono_main"))(c, v);
           }
           C
           gcc -O1 -o aot.exe host.c
       - name: Same answers
         run: |
-          cd /c/a; CSC=$(find "/c/Program Files/Microsoft Visual Studio" -name csc.exe -path '*Roslyn*' | head -1); "$CSC" -nologo "-out:C:\\a\\chain.exe" "$(cygpath -w "$GITHUB_WORKSPACE/build/os/wine-mono/test/chain.cs")"
-          export PATH="/c/a/wm/lib/x86_64:$PATH" CHAIN_EDIT=1; S=$(find wm/lib/mono/gac/System -name System.dll | grep 4.0.0.0); cp "$S" rel.dll; F=()
+          set +e; cd /c/a; CSC=$(find "/c/Program Files/Microsoft Visual Studio" -name csc.exe -path '*Roslyn*' | head -1); "$CSC" -nologo "-out:C:\\a\\chain.exe" "$(cygpath -w "$GITHUB_WORKSPACE/build/os/wine-mono/test/chain.cs")"
+          export PATH="/c/a/wm/lib/x86_64:$PATH"; F=()
           for f in /c/Windows/explorer.exe "/c/Program Files/Git/cmd/git.exe" "$(cygpath "$CSC")" "/c/Program Files/dotnet/dotnet.exe" "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" /c/a/aot.exe; do F+=("$(cygpath -w "$f")"); done
-          for w in rel old new; do cp $([ $w = rel ] && echo rel.dll || find sys -path "*$w*" -name System.dll) "$S"; timeout 240 ./aot.exe 'C:\a\chain.exe' "${F[@]}" > $w.txt 2>$w.err; echo "== $w exit $? $(wc -l < $w.txt) lines"; tail -3 $w.err; grep -E "^#|^ok|^FAIL|unsigned|ExtraStore" $w.txt; grep -v '^#' $w.txt > $w.cmp; done
-          grep -c "^  True" new.cmp; diff rel.cmp old.cmp | head -20; diff rel.cmp new.cmp > d || true; head -40 d; echo "lines that differ, released / patched: $(grep -c '^[<>]' d)"
+          rm -rf wm/lib/mono/{msbuild,xbuild*,*-api}; for w in rel old new; do cp -r wm wm-$w; done; for w in old new; do cp $(find sys -path "*$w*" -name System.dll) wm-$w/lib/mono/gac/System/4.0.0.0__b77a5c561934e089/System.dll; done
+          for w in rel old new; do (WM="C:\\a\\wm-$w" timeout 150 ./aot.exe 'C:\a\chain.exe' "${F[@]}" > $w.txt 2>$w.err; echo "exit $?" >> $w.txt) & done; wait
+          WM='C:\a\wm-new' CHAIN_EDIT=1 timeout 100 ./aot.exe 'C:\a\chain.exe' "${F[@]}" > edit.txt 2>edit.err; echo "exit $?" >> edit.txt
+          for w in rel old new edit; do echo "== $w $(wc -l < $w.txt) lines"; tail -3 $w.err; grep -E "^#|^ok|^FAIL|^exit|unsigned|ExtraStore" $w.txt; grep -v '^#' $w.txt > $w.cmp; done
+          grep -c "^  True" new.cmp; diff rel.cmp old.cmp | head -20; diff rel.cmp new.cmp > d; head -40 d; echo "lines that differ, released / patched: $(grep -c '^[<>]' d)"; ! grep -hE "^FAIL|^exit [1-9]" new.txt edit.txt && [ ! -s d ]
   aot:
     needs: build
     runs-on: windows-2022
@@ -130,4 +135,4 @@ jobs:
           cp "$N" out/System.new.dll; ls out | wc -l
       - name: Release
         run: |
-          cd /c/a; tar czf aot.tar.gz out; gh release create wine-mono-system-${{ github.run_number }} -R "$GITHUB_REPOSITORY" aot.tar.gz --prerelease --target "$GITHUB_SHA" -t "Wine Mono $V System.dll with chain-roots.patch, test build ${{ github.run_number }}" -n "test build"
+          cd /c/a; strip out/*.dll.dll; tar czf aot.tar.gz out; gh release create wine-mono-system-${{ github.run_number }} -R "$GITHUB_REPOSITORY" aot.tar.gz --prerelease --target "$GITHUB_SHA" -t "Wine Mono $V System.dll with chain-roots.patch, test build ${{ github.run_number }}" -n "test build"

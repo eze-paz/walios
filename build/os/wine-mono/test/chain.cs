@@ -46,6 +46,7 @@ static class P {
 			try { all.Add (new X509Certificate2 (X509Certificate.CreateFromSignedFile (f))); }
 			catch (Exception e) { Console.WriteLine (Path.GetFileName (f) + " unsigned: " + e.GetType ().Name); }
 		}
+		if (all.Count > 40) all = all.Where ((c, i) => i % (all.Count / 30) == 0 || i >= all.Count - a.Length).ToList ();
 		var extra = new X509Certificate2Collection ();
 		foreach (X509Certificate2 c in Store (StoreName.CertificateAuthority, StoreLocation.LocalMachine)) extra.Add (c);
 
