@@ -32,7 +32,7 @@ A small kernel written in JavaScript gives all of them processes, files and sock
 
 ![The same Python benchmark: Pyodide 0.4 s, Walios 0.5 s, v86 11.0 s, container2wasm 41.7 s](docs/media/speed.svg)
 
-<sub>Same machine, same run. [Method, every engine and the full comparison](docs/comparison.md).</sub>
+Same machine, same run. [Method, every engine and the full comparison](docs/comparison.md).
 
 ## See it run
 
