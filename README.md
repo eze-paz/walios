@@ -47,9 +47,18 @@ engine. It measures processor speed, not startup. [Method and full results](docs
 
 [![Chromium on the Walios desktop opens kernel.org](docs/media/chromium.gif)](https://eze-paz.github.io/walios/demos/desktop.html)
 
-**Python, a C compiler and node.** All in the tab.
+**Python, a C compiler and node, in a lean terminal.** This is closer to how a real agent would interact with Walios.
 
 [![numpy, a C program compiled and run, and node in the Walios terminal](docs/media/terminal.gif)](https://eze-paz.github.io/walios/)
+
+## Nothing loads until you use it
+
+Walios is lazy on purpose. Opening the terminal downloads about 2.5 MB. Python, node and the C compiler are already there
+as commands, but their files are only fetched the first time you run them:
+
+- The first `python3` downloads 22 MB, and the first `import numpy` another 16 MB.
+- If you never run node or the C compiler, they are never downloaded.
+- The browser keeps what it fetched. On the next visit Python starts in about half a second, and after that in 0.1 s.
 
 ## What's inside
 
