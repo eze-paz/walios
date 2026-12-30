@@ -258,7 +258,7 @@ function resolveModulePath(p, selfPath) {
   if (base.startsWith('python')) return path.join(process.env.HOME || '', 'wali-py', 'python');
   // busybox multi-call: sh/hush and every applet (tr, rev, cat, grep, sort, ...) map
   // to the busybox binary; it dispatches on argv[0]. Fallback for any unresolved name.
-  const bb = path.join(process.env.HOME || '', 'busybox-1.36.1', 'busybox');
+  const bb = process.env.WALI_BUSYBOX || path.join(process.env.HOME || '', 'busybox-1.36.1', 'busybox');
   if (fs.existsSync(bb)) return bb;
   return null;
 }
@@ -380,7 +380,7 @@ function postSignal(P, sig) {
     if (P.stopped) { P.stopped = 0; const c = P.contWaiters; P.contWaiters = []; for (const f of c) f(); } }
   if (SIG_STOPPERS.has(sig)) P.sig.pending.delete(SIG.CONT);   // and a stop discards a pending CONT // resume regardless of disposition
   const h = P.sig.handlers.get(sig);
-  if (h && (h.ptr === -2 || h.ptr === 1) && sig !== SIG.KILL) return; // SIG_IGN (this musl: -2; classic ABI: 1)
+  if (h && h.ptr === -2 && sig !== SIG.KILL) return; // SIG_IGN is -2 here; 1 is a handler, the table's first function
   if ((!h || !h.ptr) && SIG_DFL_IGNORE.has(sig)) return;        // default-ignore
   P.sig.pending.add(sig);
   const w = P.sig.waiters; P.sig.waiters = []; for (const f of w) f('sig'); // wake blocked syscalls
@@ -544,8 +544,8 @@ class Process {
       if (this.sig.mask & (1n << BigInt(sig - 1))) continue;
       this.sig.pending.delete(sig);
       const h = this.sig.handlers.get(sig);
-      if (h && (h.ptr === -2 || h.ptr === 1)) continue;     // SIG_IGN
-      if (h && h.ptr > 1 && sig !== SIG.KILL) {
+      if (h && h.ptr === -2) continue;     // SIG_IGN
+      if (h && h.ptr > 0 && sig !== SIG.KILL) {
         const table = this.inst && this.inst.exports.__indirect_function_table;
         if (table) {
           try { table.get(h.ptr)(sig); this.sigDelivered = true;
@@ -578,8 +578,8 @@ class Process {
       if (this.sig.mask & (1n << BigInt(sig - 1))) continue;
       this.sig.pending.delete(sig);
       const h = this.sig.handlers.get(sig);
-      if (h && (h.ptr === -2 || h.ptr === 1)) continue;     // SIG_IGN
-      if (h && h.ptr > 1 && sig !== SIG.KILL) {
+      if (h && h.ptr === -2) continue;     // SIG_IGN
+      if (h && h.ptr > 0 && sig !== SIG.KILL) {
         const table = this.inst && this.inst.exports.__indirect_function_table;
         if (table) {
           const savedMask = this.sig.mask;
@@ -770,7 +770,13 @@ class Process {
         if (h.pty !== undefined) { const p = ptys.get(h.pty); const q = h.master ? p.toMaster : p.toSlave;
           if (!q.length) {
             if (!h.master && p.slaveEof) { p.slaveEof--; return 0n; } // ^D on an empty line = EOF
-            return S.sigDelivered ? err(E.INTR) : err(E.AGAIN); } // ^C at this boundary reads as EINTR
+            if (S.sigDelivered) return err(E.INTR);                   // ^C at this boundary reads as EINTR
+            // sync model: nobody else runs, so only a timer's handler can bring input or a signal
+            while (!JSPI && !h.nonblock && !q.length && (S.sig.pending.size || S.nextTimerDeadline())) {
+              const nd = S.nextTimerDeadline();
+              if (!S.sig.pending.size) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(50, Math.max(1, nd - Date.now())));
+              S.pollTimers(); const w = S.onSigWake(true); if (w !== null) return w; }
+            if (!q.length) return err(E.AGAIN); }
           const k = Math.min(q.length, a[2]); S.wbytes(a[1], Uint8Array.from(q.splice(0, k))); return BigInt(k); }
         if (h.sock) { const br = initSockBridge(); const r = br.call(br.OP.RECV, h.sock.id, a[2], 0); if (r.res <= 0) return BigInt(r.res); S.wbytes(a[1], r.data.subarray(0, r.res)); return BigInt(r.res); }
         if (h.dir) return err(E.ISDIR);

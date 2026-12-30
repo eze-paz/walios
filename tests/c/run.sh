@@ -7,6 +7,7 @@ HOST=${HOST:-../../tests/host/host.js}
 NODE=${NODE:-node}
 NODE24=${NODE24:-$HOME/node-v24.5.0-linux-x64/bin/node}
 WASM_OPT=${WASM_OPT:-$HOME/binaryen-version_132/bin/wasm-opt}
+export WALI_BUSYBOX=${WALI_BUSYBOX:-$HOME/busybox-1.36.1/busybox}   # /bin/sh for 25-shebang
 FILTER=${1:-}
 mkdir -p build
 pass=0; fail=0; skip=0
@@ -30,6 +31,7 @@ run_one() { # run_one <name> <wasm> <node> <extra argv...>
 for src in src/*.c; do
   name=$(basename "$src" .c)
   [ -n "$FILTER" ] && [[ "$name" != *$FILTER* ]] && continue
+  [ "$name" = 25-shebang ] && [ ! -f "$WALI_BUSYBOX" ] && { echo "skip $name (no busybox: set WALI_BUSYBOX)"; skip=$((skip+1)); continue; }
   wasm="$PWD/build/$name.wasm"   # absolute: execve(argv[0]) must resolve from any guest cwd
   build "$src" "$wasm" || { echo "FAIL $name (compile)"; fail=$((fail+1)); continue; }
   case "$name" in
