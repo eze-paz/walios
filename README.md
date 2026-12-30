@@ -31,6 +31,8 @@ So we compiled over 1,200 Linux packages to WebAssembly, and wrote a small kerne
 processes, files and sockets. If a program has no WebAssembly build, `apk add` fetches Alpine's ordinary x86-64 version
 and runs it in our custom optimized emulator, based on [Blink](https://github.com/eze-paz/blink). Slower, but it runs. That's how Chromium works.
 
+**See an agent use it:** [sandpie](https://sandpie.app), the AI agent by GasN2, runs its Linux commands in Walios, inside your browser.
+
 ## Performance
 
 **12x faster than the fastest browser emulator we tested.** An emulator has to
