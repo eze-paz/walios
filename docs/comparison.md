@@ -39,7 +39,7 @@ the lowest of four runs with unkernel (12.4 to 13.1); against v86 the same runs 
 are nbody, float, spectral_norm, fannkuch, json, regex and dispatch.
 
 "Startup" is from opening the page to the first line Python runs, in an empty browser, one measurement
-per run. Every engine's files come from the same machine, so the internet is not in it. unkernel also
+per run. The files come from the same machine, so the internet is not in it (except for TabLinux, which loads from its site). unkernel also
 installs its Python package in that time. v86 and container2wasm boot a whole system; v86 can skip
 that by loading a saved state, which is not measured here.
 On a real first visit the downloads come on top: Walios fetches about 25 MB before Python runs, and in
