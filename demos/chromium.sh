@@ -16,7 +16,7 @@ fi
 # Its own font folder hides the desktop's: the fonts for Chinese, Japanese, Korean, Hindi, Thai... are linked in.
 F=/usr/share/fonts/droid-nonlatin; [ ! -d $F ] || [ -e $R$F ] || ln -s $F $R$F
 ask chromium '{"stage":"start"}'
-[ $# = 0 ] && set -- https://example.com/
+[ $# = 0 ] && set -- https://www.kernel.org/
 mkdir -p /tmp/chromium
 exec $B --ozone-platform=x11 --no-sandbox --no-zygote --single-process --disable-gpu --disable-software-rasterizer \
   --js-flags="--lite-mode --single-threaded --jitless --no-freeze-flags-after-init" --disable-dev-shm-usage --no-first-run --no-default-browser-check --test-type \
