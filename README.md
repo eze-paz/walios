@@ -20,11 +20,10 @@ An operating system built for the browser, that runs Linux programs compiled to 
 An AI agent needs a real computer: a shell, files, git, compilers. Usually that means renting it a machine in the cloud.
 We wanted that computer inside the user's own browser tab, with no server at all. Nothing did the whole job:
 
-| | Fast | Shell, git, compilers, apps |
-|---|:---:|:---:|
-| **Emulators** (v86, unkernel, container2wasm) | ❌ | ✅ |
-| **Python in WebAssembly** (Pyodide) | ✅ | ❌ |
-| **Walios** | ✅ | ✅ |
+- **Pyodide** runs code in the browser very fast, but only Python. It also has quirks that often trip up AI agents: no
+  subprocesses, for example, and its own way of installing packages.
+- **v86 and similar virtual machines** emulate a whole computer in WebAssembly and start Linux on it. That runs almost any
+  Linux program, but at the cost of speed: in an agent's loop, the shell would dominate the execution time.
 
 So we compiled over 1,200 Linux packages to WebAssembly, and wrote a small kernel in JavaScript that gives them
 processes, files and sockets. If a program has no WebAssembly build, `apk add` fetches Alpine's ordinary x86-64 version
