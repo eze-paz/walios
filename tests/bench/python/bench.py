@@ -1,4 +1,4 @@
-# Pure-Python CPU benchmark, the same file on every engine (walios, Pyodide, WebVM, native).
+# Pure-Python CPU benchmark, the same file on every engine (Walios, Pyodide, the emulators, native).
 # Standard library only, Python 3.7+ syntax, no I/O inside the timed region. Each workload
 # runs once to warm up, then REPS times; prints "BENCH <name> <median_ms> <min_ms>" per
 # workload and "BENCH_DONE <python version>" last. Workloads follow the classic
