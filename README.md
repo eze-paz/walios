@@ -2,8 +2,8 @@
 
 <h1><img src="docs/media/logo.svg" alt="" height="44" align="top"> walios</h1>
 
-**Real Linux in a browser tab, at WebAssembly speed.**<br>
-Nothing to install. No server running your code. No emulated PC.
+**A Linux sandbox for AI agents, inside a browser tab.**<br>
+WebAssembly for speed, emulation for compatibility. Nothing to install, no server running the code.
 
 <a href="https://eze-paz.github.io/walios/demos/desktop.html"><img src="docs/media/badge-desktop.svg" alt="Desktop demo" height="26"></a>
 <a href="https://eze-paz.github.io/walios/"><img src="docs/media/badge-terminal.svg" alt="Terminal demo" height="26"></a>
@@ -18,7 +18,7 @@ Nothing to install. No server running your code. No emulated PC.
 
 ## Why it's different
 
-Linux in the browser has meant a choice:
+An agent needs a real computer: a shell, files, git, compilers. In the browser, that has meant a choice:
 
 | | Fast | Shell, git, compilers, apps |
 |---|:---:|:---:|
@@ -26,14 +26,15 @@ Linux in the browser has meant a choice:
 | **Python in WebAssembly** (Pyodide) | ✅ | ❌ |
 | **walios** | ✅ | ✅ |
 
-Others emulate a computer and run Linux on top. **walios compiles the Linux programs themselves to
-WebAssembly**, and a small kernel written in JavaScript gives them processes, files and sockets.
+- **Fast:** over 1,200 Linux packages, Python and clang among them, are compiled to WebAssembly. No emulator in between.
+- **Compatible:** if a program has no WebAssembly build, `apk add` fetches Alpine's ordinary x86-64 version and runs it
+  in an emulator. Slower, but it runs. That's how Chromium works.
+
+A small kernel written in JavaScript gives all of them processes, files and sockets.
 
 ![The same Python benchmark: Pyodide 0.4 s, walios 0.5 s, v86 11.0 s, container2wasm 41.7 s](docs/media/speed.svg)
 
 <sub>Same machine, same run. [Method, every engine and the full comparison](docs/comparison.md).</sub>
-
-We built it so AI agents can work on a real computer inside the user's own tab.
 
 ## See it run
 
@@ -45,7 +46,7 @@ We built it so AI agents can work on a real computer inside the user's own tab.
 
 [![numpy, a C program compiled and run, and node in the walios terminal](docs/media/terminal.gif)](https://eze-paz.github.io/walios/)
 
-<sub>Recorded on the public pages, with the waits sped up. Chromium only exists as an x86-64 program, so it does run in an emulator, and more slowly.</sub>
+<sub>Recorded on the public pages, with the waits sped up.</sub>
 
 ## What's inside
 
