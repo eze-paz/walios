@@ -17,7 +17,7 @@ libraries; only the bottom layer differs:
 
 Status 2026-11-27 (probes/): hello, goroutines, file I/O in /tmp and the OPFS /root,
 TCP + DNS (needs the Walios kernel fix for write() on connected UDP), HTTPS with Go's TLS:
-all pass on both Walios engines (COI workers and in-process JSPI).
+all pass.
 
 rclone (build/compiler/go/rclone): v1.76.0 trimmed to the dropbox, http and local backends
 (cmd-walios/main.go), dependencies patched by tools/mkpatched.py from rclone/rules.txt

@@ -6,7 +6,7 @@ second and reports, per kind of memory region, how much is reserved (commit) and
 really in RAM (QueryWorkingSetEx). Windows "private bytes" is the reserved figure: a new 8 MB
 process memory counts in full there while under 2 MB of it is in RAM.
 
-    BROWSER_EXE=<chrome.exe with JSPI> node floor.mjs ../../../kernel out/x b4.js
+    BROWSER_EXE=<chrome.exe> node floor.mjs ../../../kernel out/x b4.js
 
 Paths to the rig helper and the served assets at the top of floor.mjs are this PC's.
 Bodies: b3 20 live processes, b4 360-command loop, b5 shell+git+python then idle, b6 output check.

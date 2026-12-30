@@ -1,4 +1,4 @@
-/* Two JSPI-path behaviors:
+/* Two behaviors:
  * 1. sa_mask: signals named in a handler's mask stay BLOCKED while it runs
  *    (rt_sigaction never captured sa_mask before — handlers could re-enter).
  * 2. getppid(): a real (asyncify) forked child sees its parent's pid, and the

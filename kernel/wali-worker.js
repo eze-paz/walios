@@ -3735,7 +3735,7 @@ function prepareSpare(modKey, plan) {
       let bulk;
       bulk = newBulk();
       const ctl = new SharedArrayBuffer(KCTL.BYTES);
-      const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw16');
+      const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw17');
       let settle;
       const ready = new Promise((res) => { settle = res; });
       const sp = { w, ctl, bulk, memory, ready, settle: (m) => settle(m) };
@@ -10514,9 +10514,6 @@ class Process {
         wali[name] = (_entryFn, args) => S.threadSpawn(Number(args), '__wasm_thread_start_libc');
       }
       else if (name === 'longjmp' || name === 'siglongjmp' || name === '_longjmp') wali[name] = () => { throw new Error('host-import longjmp (old binary)'); };
-      // a fresh stack for a deep recursion (build/compiler/stackhop.mjs): served where the instance is
-      // -- wali-proc-worker.js stackHop -- never by the kernel.
-      else if (name === '__stackhop') wali[name] = () => { throw new Error('[host] wali.__stackhop reached the kernel'); };
       else if (name.startsWith('SYS_')) {
         // fork never reaches here: the worker unwinds it locally (Asyncify) and asks for a
         // pid through the FORKED handshake. BLOCKING names are dispatched to sysAsync by the
@@ -10781,7 +10778,7 @@ class Process {
     this._bulk = bulk;
     const pre = !!(recw && recw.ctl && recw.names === plan.names);   // reset ahead by preReincarnate
     const ctl = spare ? spare.ctl : pre ? recw.ctl : new SharedArrayBuffer(KCTL.BYTES);   // a recycled worker gets a fresh control block
-    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw16');
+    const w = (spare || recw) ? (spare ? spare.w : recw.w) : new Worker(NODE_STUB_RE.test(this.modKey) ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw17');
     this.procWorker = w;
     // A spare announced (or will announce) 'ready' through its own promise: await THAT one, and
     // route a late 'ready' to its settle (installing this onmessage replaces the spare's handler).
@@ -11021,7 +11018,7 @@ class Process {
     const tid = this._nextTid = (this._nextTid || 1) + 1;
     if (this.sig.masks) this.sig.masks.set(tid, this.sig.mask);   // a new thread starts with its creator's mask
     const ctl = new SharedArrayBuffer(KCTL.BYTES);
-    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw16');
+    const w = new Worker(isNode ? NODE_WORKER_URL : 'wali-proc-worker.js?v=pw17');
     w._ph = 'new';   // thread startup phase, shown in the stats list: new -> ready -> run
     w._tid = tid; w._ctl = ctl;
     if (isNode) (this._nodeThreads = this._nodeThreads || new Map()).set(tid, w);
@@ -11187,6 +11184,7 @@ class Process {
           // A blocking syscall must NOT run inline on this thread: sysAsync is the
           // promise-based twin; awaiting it keeps the event loop free, which is the
           // whole point of running guests on their own threads.
+          if (this.shmAt.size) this.syncShm();   // SysV shm, as _sysHandler does for the other calls
           const margs = args.map((x) => (typeof x === 'bigint' && sysname !== 'mmap') ? i64arg(x) : x);
           if (STRACE) stracePost(`[strace ${this.pid}${tid && tid !== this.pid ? '.' + tid : ''}] ${sysname}(${margs.join(', ')}) ...\n`, 2);   // entry of a blocking call: a hang shows who is parked where
           // (a thread_kill came since its thread last looked: the call would sleep through it)
@@ -11195,6 +11193,7 @@ class Process {
           { const dk = performance.now() - tk; kBusyMs += dk; this.sysMs = (this.sysMs || 0) + dk; }
           if (kHeld.size) heldWake(tid);   // this thread may wait now: its pipe's reader goes on
           v = await pr;
+          if (this.shmAt.size && !exited) this.syncShm();   // what the others wrote while it waited
           this.curTid = tid;    // another thread's syscall may have been served meanwhile (inChild/fds key on it)
         } else if ((sysname === 'exit_group' || sysname === 'exit') && !this.inChild()) {
           // the process exit, without throwing ExitError up through sys0: that throw was the

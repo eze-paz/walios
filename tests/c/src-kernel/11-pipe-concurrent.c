@@ -1,5 +1,5 @@
-/* Parent and exec-child alternate over a pipe: requires the concurrent
- * scheduler (a blocking read in one process must suspend, not deadlock). */
+/* Parent and exec-child alternate over a pipe: needs processes that run
+ * side by side (a blocking read in one process must wait, not deadlock). */
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>

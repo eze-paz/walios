@@ -138,7 +138,7 @@ rm -f libz-wali.a && $L/llvm-ar rcs libz-wali.a zobj/*.o
 
 # ---- walios glue ----
 for c in wali_dlfcn wali_start wali_nofork wali_spawn wali_sem; do $L/clang $WFLAGS -c "$HERE/$c.c" -o $c.o; done
-# (ref.test on a table entry: needs wasm GC, which every engine with JSPI has)
+# (ref.test on a table entry: needs wasm GC)
 $L/clang $WFLAGS -mreference-types -mgc -c "$HERE/wali_trampoline.c" -o wali_trampoline.o
 $L/clang $TF -matomics -mbulk-memory -mexception-handling -c "$HERE/cpp_exc.s" -o cpp_exc.o
 sed 's/^/--export-if-defined=/' "$HERE/main-exports.txt" > exports.rsp

@@ -9,8 +9,8 @@ processed with:
 
     wasm-opt --asyncify --pass-arg=asyncify-imports@wali.SYS_fork  in.wasm -o out.wasm
 
-Only SYS_fork is an asyncify import, so blocking syscalls keep using JSPI and are
-not replayed during rewind.
+Only SYS_fork is an asyncify import: a blocking syscall blocks its worker, and is not
+replayed during rewind.
 
 Header change (include/unistd.h):
 

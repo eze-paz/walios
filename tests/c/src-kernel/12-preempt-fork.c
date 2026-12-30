@@ -1,6 +1,6 @@
-/* Preemption (JSPI): a syscalling busy-loop child must NOT starve the parent —
+/* Preemption: a syscalling busy-loop child must NOT starve the parent —
  * the parent's timed sleep completes while the child spins, and kill() then
- * terminates the spinner. Requires the quantum yield in the syscall gate. */
+ * terminates the spinner. */
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
@@ -24,6 +24,6 @@ int main(void) {
   CK(el >= 100 && el < 2000);          /* not starved until child end (child never ends) */
   CK(kill(pid, SIGTERM) == 0);         /* and we can kill the spinner */
   int st = 0; CK(waitpid(pid, &st, 0) == pid);
-  CK(WIFEXITED(st) && WEXITSTATUS(st) == 128 + SIGTERM);
+  CK(WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM);
   printf("PASS\n"); return 0;
 }

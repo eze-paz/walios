@@ -1,4 +1,4 @@
-/* Job control (JSPI): SIGSTOP parks a spinning child (it stops making
+/* Job control: SIGSTOP parks a spinning child (it stops making
  * progress), wait4 WUNTRACED reports it, SIGCONT resumes it, TERM ends it. */
 #include <stdio.h>
 #include <string.h>
@@ -26,6 +26,6 @@ int main(void) {
   napms(50);
   CK(kill(pid, SIGTERM) == 0);                           /* only lands if it resumed */
   CK(waitpid(pid, &st, 0) == pid);
-  CK(WIFEXITED(st) && WEXITSTATUS(st) == 128 + SIGTERM);
+  CK(WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM);
   printf("PASS\n"); return 0;
 }
