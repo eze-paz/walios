@@ -1,11 +1,18 @@
+<div align="center">
+
 <h1><img src="docs/media/logo.svg" alt="" height="44" align="top"> walios</h1>
 
 **Real Linux in a browser tab, at WebAssembly speed.**<br>
 Nothing to install. No server running your code. No emulated PC.
 
-### [▶ Open the desktop](https://eze-paz.github.io/walios/demos/desktop.html) &nbsp;·&nbsp; [▶ Open a terminal](https://eze-paz.github.io/walios/)
+<a href="https://eze-paz.github.io/walios/demos/desktop.html"><img src="docs/media/badge-desktop.svg" alt="Desktop demo" height="26"></a>
+<a href="https://eze-paz.github.io/walios/"><img src="docs/media/badge-terminal.svg" alt="Terminal demo" height="26"></a>
+<a href="docs/comparison.md#benchmark"><img src="docs/media/badge-benchmarks.svg" alt="Benchmarks" height="26"></a>
+<a href="LICENSE"><img src="docs/media/badge-license.svg" alt="License: MIT" height="26"></a>
 
 [![A Linux desktop starts in a browser tab, then installs and runs cmatrix](docs/media/desktop.gif)](https://eze-paz.github.io/walios/demos/desktop.html)
+
+</div>
 
 **Contents:** [Why it's different](#why-its-different) · [See it run](#see-it-run) · [What's inside](#whats-inside) · [Run it yourself](#run-it-yourself) · [Docs](#docs)
 
