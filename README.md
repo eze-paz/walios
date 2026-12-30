@@ -51,11 +51,14 @@ engine. It measures processor speed, not startup. [Method and full results](docs
 
 ## What's inside
 
+- **Real Linux processes**: `fork`, pipes, signals and terminals
 - **Over 1,200 Alpine packages**, one `apk add` away
 - **Python 3.14** with numpy, pandas and matplotlib
 - **node 22**, **clang 22**, **Rust** and **Go** programs
 - **bash, git, ssh, sqlite** and the usual command line
+- **[Blink](https://github.com/eze-paz/blink)**, an x86-64 emulator that runs Linux programs with no WebAssembly build
 - **An XFCE desktop** with Chromium
+- **Internet access** for git, pip, npm and ssh, through a small [WISP relay](docs/networking.md) you can host yourself
 - **Files that stay**: the terminal's home folder is still there when you come back
 
 [Everything that runs, and what doesn't yet](docs/what-runs.md)
