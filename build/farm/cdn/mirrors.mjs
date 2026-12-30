@@ -1,7 +1,7 @@
 // build/farm/cdn/mirrors.mjs -- keep the mirrors in settings.json byte-identical, and prove it.
 //
 //   GITHUB_TOKEN=... node build/farm/cdn/mirrors.mjs sync     every file of package-index.json that is
-//                                                      missing from its Cloudflare release is
+//                                                      missing from its permanent release is
 //                                                      downloaded from Dropbox, checked against its
 //                                                      sha256 and uploaded as that release asset
 //   node build/farm/cdn/mirrors.mjs verify [--only <list>]    download every file from every mirror and
@@ -14,9 +14,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { readIndex, readSettings, problems, cloudflareAsset } from './package-index.mjs';
+import { Releases, pool } from './releases.mjs';
 
-const REPO = process.env.GITHUB_REPOSITORY || 'eze-paz/walios';
-const TOKEN = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
 const idx = readIndex(), mirrors = readSettings().mirrors;
 const [cmd, opt, optVal] = process.argv.slice(2);
 
@@ -31,41 +30,21 @@ async function get(url, tries = 4) {
   }
 }
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
-async function pool(items, n, fn) {
-  let i = 0;
-  await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) { const it = items[i++]; await fn(it); } }));
-}
-async function gh(method, url, body, headers = {}) {
-  const r = await fetch(url.startsWith('http') ? url : 'https://api.github.com' + url, {
-    method, body, headers: { Authorization: 'Bearer ' + TOKEN, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...headers } });
-  if (!r.ok && r.status !== 404) throw new Error(`${method} ${url}: ${r.status} ${(await r.text()).slice(0, 200)}`);
-  return r.status === 404 ? null : r.json();
-}
-
 const bad = problems(idx, mirrors);
 if (bad.length) { console.error('package-index.json is not well formed:\n  ' + bad.join('\n  ')); process.exit(1); }
 const entries = Object.entries(idx.files);
 
 if (cmd === 'sync') {
-  if (!TOKEN) { console.error('GITHUB_TOKEN is required'); process.exit(2); }
-  const byRelease = new Map();
-  for (const [k, f] of entries) { const a = cloudflareAsset(f.cloudflare); (byRelease.get(a.release) || byRelease.set(a.release, []).get(a.release)).push({ k, f, a }); }
-  let up = 0;
-  for (const [tag, list] of byRelease) {
-    let rel = await gh('GET', `/repos/${REPO}/releases/tags/${tag}`);
-    if (!rel) rel = await gh('POST', `/repos/${REPO}/releases`, JSON.stringify({ tag_name: tag, name: tag, target_commitish: 'main',
-      body: 'walios files served by the Cloudflare mirror (build/farm/cdn/worker.js). Uploaded by build/farm/cdn/mirrors.mjs from the Dropbox mirror; see package-index.json.' }));
-    const have = new Set();
-    for (let page = 1; ; page++) { const a = await gh('GET', `/repos/${REPO}/releases/${rel.id}/assets?per_page=100&page=${page}`); for (const x of a) have.add(x.name); if (a.length < 100) break; }
-    const todo = list.filter((x) => !have.has(x.a.asset));
-    if (todo.length) console.log(`${tag}: ${todo.length} of ${list.length} files to upload`);
-    await pool(todo, 4, async ({ k, f, a }) => {
-      const b = await get(f.dropbox);
-      if (sha(b) !== f.sha256) throw new Error(`${k}: the Dropbox copy does not match its sha256`);
-      await gh('POST', `https://uploads.github.com/repos/${REPO}/releases/${rel.id}/assets?name=${encodeURIComponent(a.asset)}`, b, { 'Content-Type': 'application/octet-stream' });
-      up++; console.log(`  up ${k} -> ${tag}/${a.asset} (${(b.length / 1e6).toFixed(1)} MB)`);
-    });
-  }
+  if (!process.env.GITHUB_TOKEN && !process.env.GH_TOKEN) { console.error('GITHUB_TOKEN is required'); process.exit(2); }
+  const rels = new Releases(); let up = 0;
+  await pool(entries, 6, async ([k, f]) => {
+    const { release, asset } = cloudflareAsset(f.cloudflare);
+    if (await rels.has(release, asset)) return;
+    const b = await get(f.dropbox);
+    if (sha(b) !== f.sha256) throw new Error(`${k}: the Dropbox copy does not match its sha256`);
+    await rels.upload(release, asset, b);
+    up++; console.log(`  up ${k} -> ${release}/${asset} (${(b.length / 1e6).toFixed(1)} MB)`);
+  });
   console.log(`sync: ${up} uploaded; every file is on every mirror`);
 } else if (cmd === 'verify') {
   const only = opt === '--only' ? new Set(fs.readFileSync(optVal, 'utf8').split('\n').map((s) => s.trim()).filter(Boolean)) : null;

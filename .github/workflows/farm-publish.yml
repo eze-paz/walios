@@ -1,4 +1,4 @@
-# Publish (or finish publishing) a farm run's release from that run's artifacts: for a publish
+# Publish (or finish publishing) a farm run into the permanent releases, from that run's artifacts: for a publish
 # job cut short (R78: GitHub's API rate limit mid-upload). Trigger: push
 # build/farm/publish-request.json = {"run_id": <farm run id>, "tag": "<farm-YYYY-MM-DD-N>"}.
 name: farm-publish
@@ -29,4 +29,4 @@ jobs:
           tar czf logs.tar.gz -C res $(cd res && ls *.log)
       - name: Release
         env: { GH_TOKEN: '${{ github.token }}' }
-        run: bash build/farm/publish.sh "$TAG"
+        run: node build/farm/publish-run.mjs "$TAG"

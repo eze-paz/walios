@@ -129,15 +129,15 @@ jobs:
           ls /proc/sys/fs/binfmt_misc/ | tr '\n' ' '; echo
       - uses: actions/download-artifact@v4
         with: { name: aports, path: . }
-      - name: Overlays from the base release
+      - name: Overlays from the base runs
         if: inputs.base != ''
         run: |
           mkdir -p ov
-          # base may list several releases ("A B C"): a release's overlays hold only that run's
-          # packages, so a chain of canaries needs every link; later releases win
+          # base may list several farm runs ("A B C"): a run's overlays hold only that run's
+          # packages, so a chain of canaries needs every link; later runs win
           for b in ${{ inputs.base }}; do
             for n in "" -2 -3 -4 -5 -6 -7 -8; do
-              curl -fsSL --retry 5 --retry-delay 10 -o "$RUNNER_TEMP/o.tgz" "https://github.com/${{ github.repository }}/releases/download/$b/overlays$n.tar.gz" || break
+              bash build/farm/run-file.sh "$b" "overlays$n.tar.gz" "$RUNNER_TEMP/o.tgz" || break
               tar xzf "$RUNNER_TEMP/o.tgz" -C ov; rm -f "$RUNNER_TEMP/o.tgz"
             done
             echo "base $b: $(ls ov | wc -l) overlays so far"

@@ -59,7 +59,7 @@ Nothing in the package releases is hand-written wasm. It is all upstream source 
 with the WALI toolchain.
 
 - **The farm** (`build/farm/`, `.github/workflows/farm.yml`) builds Alpine aports in parallel
-  shards and publishes each run as a `farm-*` release with an `index.json`.
+  shards and puts each run into the permanent releases with an index.
 - **Runtimes** (`build/os/`) are busybox, CPython, perl, lua and libffi.
 - **clang.wasm** is [YoWASP](https://yowasp.org/)'s LLVM 22 build, converted to import a shared
   memory (threads need it). It is served from the package mirrors like the other OS images.
