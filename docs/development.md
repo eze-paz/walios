@@ -5,7 +5,7 @@ New here? [Contributing](../CONTRIBUTING.md) says how to pick something, what to
 ## Repository layout
 
 ```
-demos/     the web pages you open: the terminal, the XFCE desktop, the self-test
+demos/     the web pages you open: the terminal and the XFCE desktop
 kernel/    everything that runs inside the browser tab
 build/     how every Linux program gets compiled to wasm
 tests/     tests and speed benchmarks
@@ -52,9 +52,6 @@ For internet access in the page, see [networking](networking.md).
 
 - `node tests/checks/site-smoke.mjs` boots the site headless and runs the commands
   of [what runs](what-runs.md#a-session-on-the-public-page). Pass `--url https://eze-paz.github.io/walios/` to test the live page.
-- `demos/selftest.html` runs scripted assertions against a fresh kernel (VFS, OPFS
-  persistence, permissions as uid 1000, signals, pipes). It reports `pass=N fail=M` in the
-  page title.
 
 ## Building the binaries
 
