@@ -32,6 +32,8 @@ diff avx.native avx.hot | grep '^[<>]' | head -n 12
 for x in jit wasm hot; do echo "== mavx $x"; diff avx.native avx.$x | grep '^>' | awk '{print $2, $3}' | sort | uniq -c | sort -rn | head -60 | awk '{printf "%s  ", $0}'; echo; done; tail -n 2 avx.wasm | cut -c1-300
 gcc -O1 -static -mno-red-zone -o flagcall "$HERE/flagcall.c"
 echo "== flags across a call: native: $(./flagcall)"; echo "== flags across a call: blink.wasm: $(timeout -k 5 300 node "$H" "$B" ./flagcall 2>&1 | tail -n 1)"
+gcc -O1 -static -mno-red-zone -o bytecopy "$HERE/bytecopy.c"; ./bytecopy > bc.n; echo "== byte copies: native lines=$(wc -l < bc.n)"
+for hot in 2000 1; do WALIENV_BLINK_WASMJIT_HOT=$hot timeout -k 5 300 node "$H" "$B" ./bytecopy > bc.w 2>&1; echo "== byte copies: blink.wasm, translated after $hot runs, rc=$? differing=$(diff bc.n bc.w | grep -c "^[<>]")"; diff bc.n bc.w | head -12; done
 gcc -O1 -static -o sigfd "$HERE/sigfd.c"
 echo "== signalfd: native: $(timeout 20 ./sigfd)"   # (blink.wasm: tests/x86/real, "sigfd"; the node harness has no eventfd; the native build is without epoll and so without signalfd)
 gcc -O1 -static -o splice "$HERE/splice.c"; ./splice > spl.n; timeout 60 "$J" ./splice > spl.j 2>&1; echo "== splice: blink-jit differing=$(diff spl.n spl.j | grep -c "^[<>]")"; diff spl.n spl.j | head -20

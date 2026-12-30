@@ -428,6 +428,9 @@ __attribute__((noinline)) static void more2(uint64_t x, uint64_t y) {
     D = mv + 64, S = mv + 3;
     asm volatile("movsq\n\tmovsl\n\tstosl\n\tstosq" : "+D"(D), "+S"(S) : "a"(y) : "memory");
     mix((char *)D - (char *)mv), mix((char *)S - (char *)mv);
+    D = mv + 50, S = mv + 5;
+    asm volatile("movsb\n\tmovsb\n\tstosb\n\tmovsb" : "+D"(D), "+S"(S) : "a"(y) : "memory");
+    mix((char *)D - (char *)mv), mix((char *)S - (char *)mv);
     D = mv + 2, c = (y >> 8) & 7;
     asm volatile("rep stosl" : "+D"(D), "+c"(c) : "a"(x) : "memory");
     for (k = 0; k < 72; ++k) mix(mv[k]);
