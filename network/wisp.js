@@ -266,6 +266,7 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname !== '/wisp') return; // not ours; another handler may take it
+    socket.on('error', () => {});   // a client that drops the line while it is being refused must not stop the relay
 
     const cfg = config();
     const deny = reason => {

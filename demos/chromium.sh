@@ -21,5 +21,5 @@ mkdir -p /tmp/chromium
 exec $B --ozone-platform=x11 --no-sandbox --no-zygote --single-process --disable-gpu --disable-software-rasterizer \
   --js-flags="--lite-mode --single-threaded --jitless --no-freeze-flags-after-init" --disable-dev-shm-usage --no-first-run --no-default-browser-check --test-type \
   --disable-crash-reporter --disable-breakpad --disable-crashpad-for-testing --disable-audio-output --mute-audio \
-  --enable-low-end-device-mode --num-raster-threads=1 --disable-component-update --disable-background-networking --disable-sync --disable-default-apps \
+  --force-dark-mode --enable-low-end-device-mode --num-raster-threads=1 --disable-component-update --disable-background-networking --disable-sync --disable-default-apps \
   --disable-features=Vulkan --user-data-dir=/tmp/chromium $CHROMIUM_FLAGS "$@" >>/tmp/chromium.log 2>&1

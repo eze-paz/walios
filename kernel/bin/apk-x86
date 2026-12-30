@@ -115,6 +115,9 @@ printf '%s\n' "$plan" | while IFS="$(printf '\t')" read -r repo p v role; do
 done || exit 1
 [ -s $C/linked ] && echo "  on PATH: $(sort -u $C/linked | tr '\n' ' ')"
 rm -f $C/linked
+# /tmp and the home folders are walios' own: alpine-baselayout's empty ones would hide them, and an
+# x86 program that makes a folder there would not find it again (Chromium then does not start)
+for d in tmp var/tmp root home; do [ -d "/$d" ] && rmdir "$R/$d" 2>/dev/null; done
 
 # The root's busybox applets as links (what its --install would make; install scripts don't
 # run here), relative so they stay inside the root. Also at walios' own applet paths that the
