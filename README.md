@@ -78,6 +78,20 @@ cd walios && python3 demos/coi.py 8765
 
 Open <http://127.0.0.1:8765/>. It is a static site: any web host can serve it.
 
+## We need your help
+
+This is a whole operating system, built by a very small team. There is far more to do than we can do alone, and you don't
+need to know how a kernel works to make a difference. Pick what suits you:
+
+- **Ten minutes:** open the [terminal](https://eze-paz.github.io/walios/), run something you use every day, and
+  [tell us what broke](https://github.com/eze-paz/walios/issues/new). Reports from a real iPhone would help a lot.
+- **An evening:** take a package that installs but was never properly tested, and find out whether it really works.
+- **Node people:** 1,532 of node's own 3,856 tests still fail. Every one you fix makes more programs run.
+- **Rust people:** `rustc` works in the tab, `cargo` doesn't yet.
+- **Kernel people:** shared libraries, so that programs stop carrying their own copy of GTK.
+
+[Where to start](docs/development.md#help-wanted) has the details. Not sure what to pick? Open an issue and say what you're good at.
+
 ## Docs
 
 - [Speed and comparison](docs/comparison.md)
