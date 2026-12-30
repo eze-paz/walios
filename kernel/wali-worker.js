@@ -2989,7 +2989,7 @@ function opfsHandle(f, create, excl) { // lazily open the per-file bridge handle
     // find -exec over a Dropbox tree opens every file, and each cloud-only one is a download.
     // Said once per command (not once per file), naming the way that downloads nothing.
     if (r.res === -122) {
-      if (Date.now() - opfsQuotaWarned > 10000) post('walios: stopped downloading Dropbox files for this command (it opened too many cloud-only files: grep -r / find over Dropbox downloads every file it reads). Use dbxsearch WORDS [FOLDER] to search names and contents without downloading, then open just the files you need.\n', 2);
+      if (Date.now() - opfsQuotaWarned > 10000) post('walios: stopped downloading Dropbox files for this command (it opened too many cloud-only files: grep -r / find over Dropbox downloads every file it reads). Use dbx search WORDS [FOLDER] to search names and contents without downloading, then open just the files you need.\n', 2);
       opfsQuotaWarned = Date.now();
       return 0;
     }
