@@ -49,9 +49,9 @@ engine. It measures processor speed, not startup. [Method and full results](docs
 
 [![Chromium on the Walios desktop opens kernel.org](docs/media/chromium.gif)](https://eze-paz.github.io/walios/demos/desktop.html)
 
-**Python, a C compiler and node, in a lean terminal.** This is closer to how a real agent would interact with Walios.
+**Python, a C compiler, node and git, in a lean terminal.** This is closer to how a real agent would interact with Walios.
 
-[![numpy, a C program compiled and run, and node in the Walios terminal](docs/media/terminal.gif)](https://eze-paz.github.io/walios/)
+[![numpy, a C program compiled and run, node and a git clone in the Walios terminal](docs/media/terminal.gif)](https://eze-paz.github.io/walios/)
 
 ## What's inside
 
