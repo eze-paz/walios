@@ -63,7 +63,7 @@ engine. It measures processor speed, not startup. [Method and full results](docs
 - **Internet access** for git, pip, npm and ssh, through a small [WISP relay](docs/networking.md) you can host yourself
 - **Files that stay**: the terminal's home folder is still there when you come back
 
-[Checklist of everything that runs so far](docs/what-runs.md)
+[Table of what runs so far](docs/what-runs.md)
 
 ## Run it yourself
 
