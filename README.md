@@ -44,8 +44,6 @@ A small kernel written in JavaScript gives all of them processes, files and sock
 
 [![numpy, a C program compiled and run, and node in the Walios terminal](docs/media/terminal.gif)](https://eze-paz.github.io/walios/)
 
-<sub>Recorded on the public pages, with the waits sped up.</sub>
-
 ## What's inside
 
 - **Over 1,200 Alpine packages**, one `apk add` away
