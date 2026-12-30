@@ -7,8 +7,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: |
-          sed 's/mix((unsigned char \*)g\[REG_RDI\] - b),/printf("rdi %ld rsi %ld rdx %lld addr %ld code %d\\n", (long)((unsigned char *)g[REG_RDI] - b), (long)((unsigned char *)g[REG_RSI] - b), g[REG_RDX] \& 0xffffffff, (long)((unsigned char *)si->si_addr - b), si->si_code); &/; s/{ fill(); mprotect/{ printf("i %d k %d\\n", i, k); &/; s/all(); }$/all(); printf("mem %016lx\\n", h); }/' tests/blink/bytecopy.c > v.c
+      - shell: bash {0}
+        run: |
+          sed 's/mix((unsigned char \*)g\[REG_RDI\] - b),/printf("rdi %ld rsi %ld rdx %lld addr %ld code %d\\n", (long)((unsigned char *)g[REG_RDI] - b), (long)((unsigned char *)g[REG_RSI] - b), g[REG_RDX] \& 0xffffffff, (long)((unsigned char *)si->si_addr - b), si->si_code); &/; s/{ fill(); mprotect/{ printf("i %d k %d\\n", i, k); &/; s/all(); }$/all(); printf("mem %016lx\\n", h); } }/' tests/blink/bytecopy.c > v.c
           gcc -O1 -static -mno-red-zone -o v v.c; ./v > n; wc -l n
           for r in 130 133; do curl -sfLo $r.wasm https://github.com/eze-paz/walios/releases/download/blink-wali-$r/blink.wasm
             for h in 1 2000; do WALIENV_BLINK_WASMJIT_HOT=$h node tests/host/host.js $r.wasm ./v > w 2>&1; echo "== $r hot $h differing=$(diff n w | grep -c '^>')"; diff n w | head -14; done
