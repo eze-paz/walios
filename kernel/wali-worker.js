@@ -4672,6 +4672,9 @@ function kArm(e) {   // the fallback: waitAsync, exactly the old wait
 // pipe's reader woken for every line its writer flushes reads them one by one.
 const KPOLL_RUN = 32, KPOLL_GAP = 64;
 let kPollN = 0, kPollBusy = false;
+// (a promise's turn: queueMicrotask makes a browser object each time, which only a full collection takes
+//  back: 470 MB of them stood after Chromium's start, 2026-12-30)
+const kTurn = Promise.resolve(), kPollSoon = () => { kTurn.then(kPoll); };
 function kPollTurn() { kPollSlice = performance.now(); kPoll(); }
 function kPoll() {
   let hit, woke = false, run = 0, gap = 0;
@@ -4690,14 +4693,15 @@ function kPoll() {
     if (hit) { run++; gap = 0; }
   } while (run && !woke && run < KPOLL_RUN && ++gap <= KPOLL_GAP);
   if (run || woke) kPollBusy = true;
-  if (!KW.length) { kPollOn = false; return; }
+  if (!KW.length) { kPollOn = false; heldWakeAll(Infinity); return; }
   if ((++kPollN & 31) === 0) {
     const t = performance.now();
+    if (kHeld.size) heldWakeAll(t - KPOLL_IDLE_MS);
     if (kPollBusy) { kPollLast = t; kPollBusy = false; }
-    else if (t - kPollLast > KPOLL_IDLE_MS) { for (const e of KW.slice()) kArm(e); kPollOn = false; return; }
+    else if (t - kPollLast > KPOLL_IDLE_MS) { for (const e of KW.slice()) kArm(e); kPollOn = false; heldWakeAll(Infinity); return; }
     if (t - kPollSlice > KPOLL_SLICE_MS) { eventTurn(kPollTurn); return; }   // a turn for the event loop (workers' messages, timers)
   }
-  queueMicrotask(kPoll);
+  kPollSoon();
 }
 // The wait entry: e.p resolves when the control block leaves 'state'. null: it already has.
 // kDrop(e) for a wait abandoned (the process is gone).
@@ -4706,7 +4710,7 @@ function kWait(i32, state, fast) {
   const e = { i32, state, res: null, done: false, armed: false, p: null, fast, served: 0 };
   e.p = new Promise((res) => { e.res = res; });
   KW.push(e); kPollLast = performance.now();
-  if (!kPollOn) { kPollOn = true; queueMicrotask(kPoll); }
+  if (!kPollOn) { kPollOn = true; kPollSoon(); }
   return e;
 }
 function kDrop(e) { if (e && !e.done) { e.done = true; const i = KW.indexOf(e); if (i >= 0) { KW[i] = KW[KW.length - 1]; KW.pop(); } } }
@@ -5013,6 +5017,20 @@ function fifoOpen(f, acc) {                // an open() of a named pipe node: th
   return { fifo: pp, end: 'r' };
 }
 function wakePipe(fifo) { if (fifo.readWaiters && fifo.readWaiters.length) { const w = fifo.readWaiters; fifo.readWaiters = []; for (const f of w) f(); } }
+// A write to a pipe wakes its sleeping reader once the writer waits for something itself, or has filled what
+// a Linux pipe holds (64 KB: there it would wait now): the writer keeps its CPU meanwhile, as on Linux. Woken
+// at every write, the readers of `head | cat | wc` fell asleep and were woken 3,000 times for 10 MB, and each
+// time cost more than its read (2026-12-30). A writer that computes on holds its reader for KPOLL_IDLE_MS at
+// most (kPoll).
+const kHeld = new Map();   // writer's tid -> { fifo, n: bytes since, t }
+function wakePipeLater(tid, fifo, n) {
+  let e = kHeld.get(tid); if (e && e.fifo !== fifo) { heldWake(tid); e = null; }
+  if (!fifo.readWaiters.length) return;
+  if (!e) kHeld.set(tid, e = { fifo, n: 0, t: performance.now() });
+  if ((e.n += n) >= 65536) heldWake(tid);
+}
+function heldWake(tid) { const e = kHeld.get(tid); if (e) { kHeld.delete(tid); wakePipe(e.fifo); } }
+function heldWakeAll(before) { for (const [tid, e] of kHeld) if (e.t < before) heldWake(tid); }
 // ---- servers started on their first client ----
 // The host registers a server per port/socket path (e.g. the X display -- 127.0.0.1:6000
 // and /tmp/.X11-unix/X0 -- served by Xvfb + a window manager). A connect() that finds nobody
@@ -6995,9 +7013,10 @@ async function pipeDrained(S, f, r) {
   return r;
 }
 function wakeWriters(f) { if (f.writeWaiters && f.writeWaiters.length) { const w = f.writeWaiters; f.writeWaiters = []; for (const g of w) g(); } }
-// read() of a pipe: straight into the program's memory. Under the tab's budget a chunk's bytes are
-// given back at once (transfer(0)): left to the collector, 300 MB through two pipes stood at
-// 1.3 GB in WebKit (2026-12-22).
+// read() of a pipe or a local socket: straight into the program's memory. A chunk's bytes (write()'s own
+// copy) are given back at once (transfer(0)): left to the collector, 300 MB through two pipes stood at
+// 1.3 GB in WebKit (2026-12-22), and the 860 MB of pictures Chromium sends the X server while it opens a
+// page at 900 MB in Chrome (2026-12-30).
 const BUF_FREE = typeof ArrayBuffer.prototype.transfer === 'function';
 function pipeReadTo(S, fifo, p, n) {
   let t = 0;
@@ -7006,8 +7025,7 @@ function pipeReadTo(S, fifo, p, n) {
     S.wbytes(p + t, take === c.length ? c : c.subarray(0, take)); t += take;
     if (take < c.length) { fifo.chunks[0] = c.subarray(take); continue; }
     fifo.chunks.shift();
-    // (only write()'s own copies, which fill their buffer from its start or are its last part)
-    if (FOOTPRINT_BUDGET && BUF_FREE && fifo.n !== undefined && c.buffer.byteLength >= 4096) { try { c.buffer.transfer(0); } catch (_) {} }
+    if (BUF_FREE && c.buffer.byteLength >= 4096) { try { c.buffer.transfer(0); } catch (_) {} }
   }
   if (fifo.n > 0) { fifo.n = Math.max(0, fifo.n - t); if (fifo.n <= PIPE_MAX / 2) wakeWriters(fifo); }
   return t;
@@ -7580,6 +7598,8 @@ class Process {
     if (h.pty !== undefined) { const p = ptys.get(h.pty); return h.master ? p.masterWaiters : p.slaveWaiters; }
     if (h.tfd) return h.tfd.waiters;
     if (h.fusedev) return h.fusedev.readWaiters;
+    if (h.sock && h.sock.nl) return h.sock.nl.readWaiters;
+    if (udpLocalOnly(h)) return h.sock.lq.readWaiters;
     return h.std === 0 ? stdinWaiters : null;
   }
   nextTimerDeadline() {
@@ -7623,6 +7643,10 @@ class Process {
     if (h.tfd) { this.pollTfd(h.tfd); return h.tfd.count > 0; }
     if (h.fusedev) return h.fusedev.q.length > 0 || h.fusedev.ended;
     if (h.ep) return this.epollPeek(h.ep);                // epoll fd: readable when epoll_wait would report
+    // (these two fell to the last line, always ready: Chromium's network watcher, told to read a netlink socket
+    //  with nothing in it, asked again at once, for as long as it ran: 58,000 rounds a launch, 2026-12-30)
+    if (h.sock && h.sock.nl) return h.sock.nlq.length > 0;
+    if (udpLocalOnly(h)) return h.sock.lq.pkts.length > 0;
     if (h.sock && h.sock.icmp) { const pg = h.sock.ping;
       if (pg && pg.status === null) { const pk = initWisp().call(initWisp().OP.PINGPOLL, pg.id, 0, 0);
         if (pk.res === 0) pg.status = 0; else if (pk.res !== -11) pg.status = pk.res; }
@@ -7678,6 +7702,7 @@ class Process {
       else if (h.tfd) wait.ptys.push(h.tfd.waiters);
       else if (h.pty !== undefined) { const p = ptys.get(h.pty); if (p) wait.ptys.push(h.master ? p.masterWaiters : p.slaveWaiters); }
       else if (h.fusedev) wait.fifos.push(h.fusedev);
+      else if (h.sock && h.sock.nl) wait.fifos.push(h.sock.nl);
       else if (h.sock || h.ep) wait.sock = true;                       // ticker
     }
     return ready;
@@ -8382,7 +8407,7 @@ class Process {
         if (h.std !== undefined) { if (h.std !== 0) return err(E.BADF);
           const b = drainStdinAsync(a[2]); if (b === null) return h.nonblock ? err(E.AGAIN) : 0n; S.wbytes(a[1], b); return BigInt(b.length); }
         if (h.fifo) { if (!h.fifo.chunks.length && h.nonblock && !fifoEOF(h.fifo)) return err(E.AGAIN); return BigInt(pipeReadTo(S, h.fifo, a[1], a[2])); }
-        if (h.spair) { if (!h.spair.rd.chunks.length && h.nonblock && h.spair.rd.writers > 0) return err(E.AGAIN); const b = pipeRead(h.spair.rd, a[2]); S.wbytes(a[1], b); return BigInt(b.length); }
+        if (h.spair) { if (!h.spair.rd.chunks.length && h.nonblock && h.spair.rd.writers > 0) return err(E.AGAIN); return BigInt(pipeReadTo(S, h.spair.rd, a[1], a[2])); }
         if (h.hostcall) { if (!h.hostcall.chunks.length) return err(E.AGAIN); const b = pipeRead(h.hostcall, a[2]); S.wbytes(a[1], b); return BigInt(b.length); }   // a blocking read waits in sysAsync
         if (h.devnull) return 0n;
         if (h.devzero) { const n = a[2] | 0; if (n < 0) return err(E.INVAL); S.refresh(); S.u8.fill(0, a[1], a[1] + n); S._csP = -1; return BigInt(n); }   // endless NULs
@@ -8424,7 +8449,7 @@ class Process {
           // for EOF -- a writer that probed with write(fd, p, 0) silently killed its
           // own pipeline.
           if (a[2] === 0) return 0n;
-          h.fifo.chunks.push(S.u8.slice(a[1], a[1] + a[2])); wakePipe(h.fifo);
+          h.fifo.chunks.push(S.u8.slice(a[1], a[1] + a[2])); wakePipeLater(S.curTid || S.pid, h.fifo, a[2]);
           if (FOOTPRINT_BUDGET && (h.fifo.n = (h.fifo.n || 0) + a[2]) > PIPE_MAX && !h.nonblock) pipeOver = h.fifo;
           return BigInt(a[2]); }
         if (h.spair) { if (h.spair.wr.readers <= 0 || h.spair.wr.shut) { postSignal(S, SIG.PIPE); return err(E.PIPE); } // peer end closed, or we shut down writing
@@ -9643,7 +9668,7 @@ class Process {
         // netlink and netfilter users (libnl's genl-ctrl-list, iptables-nft, conntrack) report
         // that cleanly, while a socket that never answers made them fail with EAGAIN or carry on
         // (farm e2e A/B e2e-x86-93: libnl3, iptables, conntrack-tools differed from Linux).
-        if (dom === 16 && (proto === 0 || proto === 11)) { const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, nl: true, nlproto: proto, nlq: [], nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
+        if (dom === 16 && (proto === 0 || proto === 11)) { const g = S.allocFd(); S.fds.set(g, { sock: { id: 0, nl: { readWaiters: [] }, nlproto: proto, nlq: [], nonblock }, cloexec: cx, nonblock }); return BigInt(g); }
         if (dom !== 2 && dom !== 10) return err(E.NOSYS);
         const br = initWisp();
         // ICMP: SOCK_RAW (rawhdr -> recv includes the IP header) or the unprivileged
@@ -9748,7 +9773,7 @@ class Process {
         if (h.spair) { S.refresh(); let payload;
           if (name === 'sendmsg') {
             const iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); const parts = [];
-            for (let i = 0; i < iovn; i++) { const [p, l] = S.iovAt(iov, i); if (l) parts.push(S.u8.slice(p, p + l)); }
+            for (let i = 0; i < iovn; i++) { const [p, l] = S.iovAt(iov, i); if (l) parts.push(S.u8.subarray(p, p + l)); }
             payload = concatU8(parts);
             const M = S.msgCtl, ctl = S.rP(a[1] + M.ctl), ctllen = S.rP(a[1] + M.ctllen);
             if (ctl && ctllen >= M.hdr) { const clen = S.r32(ctl), lvl = S.r32(ctl + M.hdr - 8), typ = S.r32(ctl + M.hdr - 4);
@@ -9763,7 +9788,7 @@ class Process {
             for (let i = 0; i < iovn; i++) { const [p, l] = S.iovAt(iov, i); if (l) parts.push(S.u8.slice(p, p + l)); }
             req = concatU8(parts); }
           else req = S.u8.slice(a[1], a[1] + a[2]);
-          if (!h.sock.nlproto) h.sock.nlq.push(nlRouteReply(req, S.pid)); return BigInt(req.length); }
+          if (!h.sock.nlproto) { h.sock.nlq.push(nlRouteReply(req, S.pid)); wakePipe(h.sock.nl); } return BigInt(req.length); }
         if (h.sock.unix) return err(h.sock.dgram ? E.CONNREFUSED : 107);   // unconnected AF_UNIX: ENOTCONN
         const br = initWisp(); S.refresh(); let payload, dest = h.sock.dest;
         if (name === 'sendmsg') { const np = S.rP(a[1] + S.msg.name); if (np) dest = readSockaddr(S, np);
@@ -9805,11 +9830,11 @@ class Process {
           // until loopback sockets existed nothing reached it by the recvfrom shape (the
           // socketpair users all go through recvmsg, for SCM_RIGHTS).
           if (name === 'recvfrom') {
-            const b = pipeRead(h.spair.rd, a[2]); S.wbytes(a[1], b);
+            const n0 = pipeReadTo(S, h.spair.rd, a[1], a[2]);
             if (a[4]) { const n = writeSockaddr(S, a[4], { ip: '127.0.0.1', port: 0 }); if (a[5]) S.i32(a[5], n); }
-            return BigInt(b.length); }
+            return BigInt(n0); }
           const iov = S.rP(a[1] + S.msg.iov), iovn = S.rP(a[1] + S.msg.iovlen); let total = 0;
-          for (let i = 0; i < iovn; i++) { const [p, l] = S.iovAt(iov, i); if (!l) continue; const b = pipeRead(h.spair.rd, l); if (!b.length) break; S.wbytes(p, b); total += b.length; if (b.length < l) break; }
+          for (let i = 0; i < iovn; i++) { const [p, l] = S.iovAt(iov, i); if (!l) continue; const k = pipeReadTo(S, h.spair.rd, p, l); total += k; if (k < l) break; }
           const M = S.msgCtl, ctl = S.rP(a[1] + M.ctl), ctllen = S.rP(a[1] + M.ctllen);
           if (ctl && ctllen >= M.hdr + 4 && h.spair.rd.fds && h.spair.rd.fds.length) { const hh = h.spair.rd.fds.shift(); const g = S.allocFd(); S.fds.set(g, hh);
             S.i32(ctl, M.hdr + 4); S.i32(ctl + M.hdr - 8, 1); S.i32(ctl + M.hdr - 4, 1); S.i32(ctl + M.hdr, g); S.wP(a[1] + M.ctllen, M.hdr + 4);
@@ -10205,6 +10230,7 @@ class Process {
         else if (h && h.fifo) { const rdy = h.fifo.chunks.length || fifoEOF(h.fifo); if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(h.fifo); }
         else if (h && h.spair) { const rdy = h.spair.rd.chunks.length || h.spair.rd.writers <= 0; if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(h.spair.rd); }
         else if (udpLocalOnly(h)) { const rdy = h.sock.lq.pkts.length > 0; if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(h.sock.lq); }
+        else if (h && h.sock && h.sock.nl) { const rdy = h.sock.nlq.length > 0; if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(h.sock.nl); }
         // An in-kernel listener (loopback TCP, AF_UNIX) is readable when a connection waits. It
         // fell to the catch-all below (always ready), so a poll-driven server spun: ssh-agent
         // logged "accept from AUTH_SOCKET: Resource temporarily unavailable" in a tight loop.
@@ -10988,7 +11014,11 @@ class Process {
     // thread was going to complete -- CPython's main waiting on the GIL futex while the
     // thread that held it called os._exit -- and would otherwise never see DONE.
     const gone = this._gone || (this._gone = new Promise((res) => { this._goneRes = res; }));
-    let exited = false; gone.then(() => { exited = true; });
+    // orGone(p): p, or undefined once the process is gone. Not Promise.race([p, gone]): each race left 312
+    // bytes on 'gone' for as long as the process lived (Chromium's start: hundreds of MB; 2026-12-30).
+    let exited = false; const cuts = new Set(); gone.then(() => { exited = true; for (const c of cuts) c(); });
+    const orGone = (p) => new Promise((res, rej) => { if (exited) return res(); cuts.add(res);
+      p.then((v) => { cuts.delete(res); res(v); }, (e) => { cuts.delete(res); rej(e); }); });
 
     // One request, served. Lifted out of the loop because a signal handler runs
     // INSIDE the guest and makes its own syscalls, so the nested loop in callGuest
@@ -11050,6 +11080,7 @@ class Process {
           const bits = this.guestBits && sysname !== 'execve' && sysname !== 'connect' && this.guestBits.get(tid), w32 = bits && new Int32Array(this.memory.buffer);
           const tk = performance.now(), pr = w32 && (Atomics.load(w32, bits >>> 2) || Atomics.load(w32, (bits >>> 2) + 1)) ? err(E.INTR) : S_await(this, sysname, margs);   // (its synchronous part counts as kernel load)
           { const dk = performance.now() - tk; kBusyMs += dk; this.sysMs = (this.sysMs || 0) + dk; }
+          if (kHeld.size) heldWake(tid);   // this thread may wait now: its pipe's reader goes on
           v = await pr;
           this.curTid = tid;    // another thread's syscall may have been served meanwhile (inChild/fds key on it)
         } else if ((sysname === 'exit_group' || sysname === 'exit') && !this.inChild()) {
@@ -11151,7 +11182,7 @@ class Process {
     const fastPending = async (pr) => {
       const idx = pr.__idx;
       try {
-        const v = await Promise.race([pr, gone]); if (exited) return null; this.curTid = tid;
+        const v = await orGone(pr); if (exited) return null; this.curTid = tid;
         return (typeof v === 'bigint') ? v : BigInt(Math.trunc(Number(v) || 0));
       } catch (e0) {
         const e = unwrapJS(e0);
@@ -11348,7 +11379,7 @@ class Process {
         // and leave the parent's wait4 with nothing to reap.
         return { replaced: exitByte(code === null ? 127 : code) };
       }
-      if (state === KCTL.REQ) { await Promise.race([serveReq(), gone]); if (exited) break; justServed = true; continue; }
+      if (state === KCTL.REQ) { await orGone(serveReq()); if (exited) break; justServed = true; continue; }
       // Poll before parking. A guest busy with syscalls sends its next request a few
       // microseconds after our reply, but waitAsync only resumes this loop on a later turn
       // of the event loop: profiled under busybox awk (a flush per printed line), the guest
@@ -11370,7 +11401,7 @@ class Process {
       const now = Atomics.load(i32, 0); if (now === KCTL.REQ || now === KCTL.DONE || now === KCTL.FORKED) continue;
       const kw = kWait(i32, now, tryFast);   // (the shared poller, then waitAsync: see KPOLL_IDLE_MS)
       if (!kw) continue;
-      await Promise.race([kw.p, gone]);
+      await orGone(kw.p);
       if (exited) { kDrop(kw); break; }
       if (kw && kw.served) {   // the poller answered with tryFast: an exit (2) or a pending handler (a promise) is ours to finish
         if (kw.served !== 2) { const ret = await fastPending(kw.served); if (exited) break; if (ret !== null) reply(ret); }
@@ -11589,8 +11620,8 @@ function x86ExecRewrite(p, argv, cwd) {
   const vp = x86Follow(vp0);
   opfsFault(vp);
   const f = files.get(vp);
-  if (!f || f.sym !== undefined || (!f.lzOut && f.data === undefined && f.br === undefined) || f.size < 64) return null;
-  const h = (f.br !== undefined || f.lzOut || f.pages || f.bz) ? fileRead(f, 0, 20) : f.data.subarray(0, 20);   // (lzOut: f.data would read the whole program from the disk image)
+  if (!f || f.sym !== undefined || (!f.lzOut && !f.bz && f.data === undefined && f.br === undefined) || f.size < 64) return null;
+  const h = (f.br !== undefined || f.lzOut || f.pages || f.bz) ? fileRead(f, 0, 20) : f.data.subarray(0, 20);   // (lzOut, bz: f.data would read the whole program from the disk: 7 times Chromium's 47 MB per start)
   if (!(h[0] === 0x7f && h[1] === 0x45 && h[2] === 0x4c && h[3] === 0x46)) return null;
   if (h[4] !== 2 || h[5] !== 1 || (h[18] | (h[19] << 8)) !== 62) {
     return { enoexec: true, why: `${vp0}: not an x86-64 program (ELF class ${h[4]}, machine ${h[18] | (h[19] << 8)})` };
@@ -11616,7 +11647,7 @@ function scriptExecRewrite(p, argv, cwd, given) {
   const name = given || vp;
   opfsFault(vp);
   const f = files.get(vp);
-  if (!f || f.sym !== undefined || !f.lzOut && f.data === undefined && f.br === undefined) return null;
+  if (!f || f.sym !== undefined || !f.lzOut && !f.bz && f.data === undefined && f.br === undefined) return null;
   const head = (f.br !== undefined || f.lzOut || f.pages || f.bz) ? fileRead(f, 0, 256) : f.data.subarray(0, Math.min(256, f.size));
   if (head.length >= 4 && head[0] === 0 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d) return null; // wasm
   if (head.length >= 2 && head[0] === 0x23 && head[1] === 0x21) { // '#!'

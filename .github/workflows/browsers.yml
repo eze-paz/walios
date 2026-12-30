@@ -85,6 +85,9 @@ jobs:
       - name: peeking at a connection leaves its bytes
         env: { BROWSER: '${{ matrix.browser }}' }
         run: timeout 180 node tests/e2e/e2e-msg-peek.mjs
+      - name: what is readable, and who is woken
+        env: { BROWSER: '${{ matrix.browser }}' }
+        run: timeout 180 node tests/e2e/e2e-ready.mjs
       - name: programs share memory
         env: { BROWSER: '${{ matrix.browser }}' }
         run: timeout 180 node tests/e2e/e2e-shared-map.mjs
