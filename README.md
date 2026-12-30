@@ -8,6 +8,10 @@ second. PC emulators run every instruction through an emulated CPU. walios compi
 programs to WebAssembly instead. That's why it's 20 times faster than v86
 ([benchmark](#why-walios-exists): v86 10,956.7 ms, walios 486.4 ms).
 
+[![The desktop starts in a browser tab, then installs and runs cmatrix](demos/gifs/desktop.gif)](https://eze-paz.github.io/walios/demos/desktop.html)
+
+*The [live desktop](https://eze-paz.github.io/walios/demos/desktop.html), starting in a browser tab. Waits are sped up in all three recordings.*
+
 **A Linux userland that runs as native WebAssembly in your browser tab.** busybox, bash,
 CPython 3.14 with numpy/pandas/matplotlib, node 22, clang 22, git, OpenSSH 10, Go programs,
 X11 apps and ~1,300 Alpine packages are ordinary Linux programs compiled for the
@@ -28,6 +32,14 @@ slowly, in an emulator ([Blink](https://github.com/eze-paz/blink)).
 > Blink). The first start downloads about 60 MB; other apps follow when needed; Chromium is 240 MB
 > more, the first time it is opened. The desktop reaches the web through a small
 > relay of its own, with a daily allowance per visitor (`?wisp=` points it at yours).
+
+[![Chromium, running inside the desktop in a browser tab, opens kernel.org](demos/gifs/chromium.gif)](https://eze-paz.github.io/walios/demos/desktop.html)
+
+*A browser in the browser: Chromium for x86-64 Linux opens kernel.org.*
+
+[![numpy, a C compiler and node in the terminal page](demos/gifs/terminal.gif)](https://eze-paz.github.io/walios/)
+
+*The terminal: numpy, a C program compiled and run, and node.*
 
 ```
 walios:/root$ uname -sm
