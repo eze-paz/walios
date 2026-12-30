@@ -1,5 +1,6 @@
 // Single-byte string instructions (musl's memcpy and memset end in them): every length and offset around a page
 // edge, forwards and backwards, overlapping, and a fault in the middle. Prints a hash per case; compare with native.
+#define _GNU_SOURCE
 #include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
