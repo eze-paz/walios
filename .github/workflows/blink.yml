@@ -3,7 +3,7 @@
 # runner (wasm through tests/host/host.js) and publishes a blink-wali-<run> release.
 name: blink
 on:
-  push: { branches: [blink-string-bytes] }
+  push: { branches: [off-now] }
   workflow_dispatch:
     inputs:
       quick: { description: 'only the build and the instruction probes', type: boolean, default: false }

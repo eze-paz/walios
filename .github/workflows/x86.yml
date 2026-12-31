@@ -4,6 +4,7 @@
 # Results: release x86-<run> (summary.txt, x86.json) and the job summary.
 name: x86
 on:
+  push: { branches: [blink-string-bytes], paths: [.github/workflows/x86.yml] }
   workflow_dispatch:
     inputs:
       blink: { description: 'blink.wasm release (an A/B runs this once per build)', required: false, default: '' }
@@ -19,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BLINK_RELEASE: ${{ inputs.blink || 'blink-wali-130' }}
+  BLINK_RELEASE: ${{ inputs.blink || 'blink-wali-134' }}
   SHARDS: ${{ inputs.only && 1 || 12 }}
 
 jobs:
