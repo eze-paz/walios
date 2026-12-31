@@ -1,5 +1,5 @@
 #!/bin/bash
-# get.sh <build> <file> <out>: fetch a file of a build, e.g. get.sh blink-wali-130 blink.wasm blink.wasm.
+# get.sh <build> <file> <out>: fetch a file of a build, e.g. get.sh blink-wali-135 blink.wasm blink.wasm.
 # It is asset <build>.<file> of the prototypes release (put.mjs), or of packages-N for what the
 # toolchain needs. A fork's own builds come first, then eze-paz/walios's. Public download links, not
 # the API (a dozen jobs at once spend its rate limit). Exit 1: there is no such file.
