@@ -43,8 +43,8 @@ jobs:
           export PATH="$PWD/goroot/bin:$PATH"
           cd build/compiler/go/probes
           for p in */; do p=${p%/}
-            GOOS=linux GOARCH=wasm go build -o ../../../out/$p.wasm ./$p > ../../../out/$p.build.log 2>&1 && echo "$p OK" || { echo "$p FAIL"; cat ../../../out/$p.build.log | head -40; }
-          done | tee -a ../../../out/summary.txt
+            GOOS=linux GOARCH=wasm go build -o ../../../../out/$p.wasm ./$p > ../../../../out/$p.build.log 2>&1 && echo "$p OK" || { echo "$p FAIL"; cat ../../../../out/$p.build.log | head -40; }
+          done | tee -a ../../../../out/summary.txt
       - name: rclone (linux/wasm)
         run: |
           export PATH="$PWD/goroot/bin:$PATH"
