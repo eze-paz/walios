@@ -84,7 +84,7 @@ This is a whole operating system, built by a very small team. There is far more 
 need to know how a kernel works to make a difference. Pick what suits you:
 
 - **Ten minutes:** open the [terminal](https://eze-paz.github.io/walios/), run something you use every day, and
-  [tell us what broke](https://github.com/eze-paz/walios/issues/new). Reports from a real iPhone would help a lot.
+  [tell us what broke](https://github.com/eze-paz/walios/issues/new).
 - **An evening:** take a package that installs but was never properly tested, and find out whether it really works.
 - **Node people:** 1,532 of node's own 3,856 tests still fail. Every one you fix makes more programs run.
 - **Rust people:** `rustc` works in the tab, `cargo` doesn't yet.
