@@ -4,7 +4,7 @@
 name: browsers
 on:
   push:
-    paths: [kernel/**, network/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, tests/checks/isolation.mjs, tests/e2e/e2e-node-rerun.mjs, tests/e2e/e2e-dns-stall.mjs, tests/e2e/e2e-clock.mjs, tests/e2e/e2e-msg-peek.mjs, tests/e2e/e2e-shared-map.mjs, tests/e2e/e2e-reload-memory.mjs, tests/checks/relay-close.mjs, tests/lib/lib-kernel-rig.mjs, .github/workflows/browsers.yml]
+    paths: [kernel/**, network/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, tests/checks/isolation.mjs, tests/e2e/e2e-node-rerun.mjs, tests/e2e/e2e-dns-stall.mjs, tests/e2e/e2e-clock.mjs, tests/e2e/e2e-msg-peek.mjs, tests/e2e/e2e-magic-answer.mjs, tests/e2e/e2e-shared-map.mjs, tests/e2e/e2e-reload-memory.mjs, tests/checks/relay-close.mjs, tests/lib/lib-kernel-rig.mjs, .github/workflows/browsers.yml]
   workflow_dispatch:
     inputs:
       rerun: { description: 'only this: node in WebKit, 30 times over, with kernel/ of this commit', required: false, default: '' }
@@ -87,6 +87,9 @@ jobs:
       - name: peeking at a connection leaves its bytes
         env: { BROWSER: '${{ matrix.browser }}' }
         run: timeout 180 node tests/e2e/e2e-msg-peek.mjs
+      - name: a call that waits may answer 32343
+        env: { BROWSER: '${{ matrix.browser }}' }
+        run: timeout 180 node tests/e2e/e2e-magic-answer.mjs
       - name: what is readable, and who is woken
         env: { BROWSER: '${{ matrix.browser }}' }
         run: timeout 180 node tests/e2e/e2e-ready.mjs

@@ -11780,10 +11780,12 @@ function scriptExecRewrite(p, argv, cwd, given) {
 }
 
 // Await a blocking syscall on the kernel's event loop. CHILD_DONE is the vfork protocol's
-// internal sentinel and must never reach a guest.
+// internal sentinel and must never reach a guest. Only a call made in that child branch can end with it: elsewhere
+// 0x7e57 is an answer like any other. A read of 32,343 bytes said "end of file", and a shell whose child was
+// pid 32343 slept for good (pjdfstest rename/09, 2026-12-31).
 async function S_await(S, sysname, args) {
-  const v = await S.sysAsync(sysname, args);
-  return (v === CHILD_DONE) ? 0n : v;
+  const child = S.inChild(), v = await S.sysAsync(sysname, args);
+  return (child && v === CHILD_DONE) ? 0n : v;
 }
 
 // ---- the ONE exec path ----
