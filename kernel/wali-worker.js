@@ -11141,9 +11141,13 @@ class Process {
       // that thread's worker while the main thread kept running.
       if (!isMain && e.group) this.groupExit(e.code);
       st.exit = exitByte(e.code);
-      Atomics.store(i32, 3, st.exit | 0);
-      Atomics.store(i32, 0, KCTL.DIE);
-      Atomics.notify(i32, 0);
+      // (a guest that exited inside a signal handler may be finished already: its DONE must stay)
+      const s0 = Atomics.load(i32, 0);
+      if (s0 !== KCTL.DONE && s0 !== KCTL.DIE) {
+        Atomics.store(i32, 3, st.exit | 0);
+        Atomics.store(i32, 0, KCTL.DIE);
+        Atomics.notify(i32, 0);
+      }
       // DIE asks the guest to unwind; a JS guest (node) turns it into an exception that
       // its own code can catch and swallow, then makes its next syscall as if alive --
       // `timeout`'s SIGTERM, even kill -9, then never ended it. An exit does not need the
@@ -11228,12 +11232,15 @@ class Process {
         Atomics.notify(i32, 0);
         for (;;) {
           const st2 = Atomics.load(i32, 0);
-          if (st2 === KCTL.SIGDONE || st2 === KCTL.DONE) return;
+          if (st2 === KCTL.SIGDONE) return;
           // The handler exited instead of returning (see the ST_DIE note in
           // wali-proc-worker.js). Raise it as the exit it is, so the process dies the
           // ordinary way -- reaped, parent woken -- rather than looking like a handler
           // that came back to a guest which is in fact already unwinding.
-          if (st2 === KCTL.DIE) throw new ExitError(exitByte(Atomics.load(i32, 3)), true);
+          // DONE: it has finished unwinding since we answered its exit. Taken for a return, the
+          // interrupted call started again and waited for ever (a ping without answers prints its
+          // statistics and exits in its SIGALRM handler: about 1 in 5 never ended, 2026-12-31).
+          if (st2 === KCTL.DIE || st2 === KCTL.DONE) throw new ExitError(st.exit !== null ? st.exit : exitByte(Atomics.load(i32, 3)), true);
           if (st2 === KCTL.REQ) { await serveReq(); continue; }
           const q2 = Atomics.waitAsync(i32, 0, st2);
           if (q2.async) await q2.value; else await yieldNow();
