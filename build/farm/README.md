@@ -55,7 +55,8 @@ Rerun those with `pkgs`.
 - **Linux UAPI headers:** these come from release `toolchain-2026-10-31`.
 - **Packages that aren't built to wasm:** `noarch` packages are still packaged, because
   their headers and `.pc` files reach dependents through the overlay, but they're listed
-  as skipped. Rust and Go recipes are skipped.
+  as skipped.
+- **Go and Rust:** built with the Go port (`build/compiler/go/`) and with Rust for Walios, both in the toolchain.
 
 ## Consuming it
 
