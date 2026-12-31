@@ -136,7 +136,7 @@ jobs:
           ONLY=$(node -e "console.log(JSON.parse(process.env.REQ).only || '')")
           node tests/farm/run.mjs --farm dl/farm --rt dl/rt --kernel dl/kernel --catalog package-index.json ${ONLY:+--only "$ONLY"} \
             --shard ${{ matrix.shard }}/$N --out e2e-${{ matrix.shard }}.json \
-            --fetch "https://github.com/${{ github.repository }}/releases/download/packages-1"
+            --fetch "https://github.com/eze-paz/walios/releases/download/packages-1"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'e2e-${{ matrix.shard }}', path: 'e2e-${{ matrix.shard }}.json', if-no-files-found: ignore, retention-days: 14 }
