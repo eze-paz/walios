@@ -11,6 +11,7 @@ set -u
 pkg="$1"; OVERLAY=$(realpath -m "$2"); OUT=$(realpath -m "$3")
 HERE=$(cd "$(dirname "$0")" && pwd)
 : "${WALI_TC:?source the toolchain env.sh first}"
+TC=${TC:-$WALI_TC}
 APORTS="https://git.alpinelinux.org/aports/plain"
 HOST="node $HERE/../../tests/host/host.js"
 mkdir -p "$OUT" "$OVERLAY/usr/include" "$OVERLAY/usr/lib" "$OVERLAY/lib"

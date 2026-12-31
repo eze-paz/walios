@@ -98,7 +98,9 @@ need to know how a kernel works to make a difference. Pick what suits you:
 - [What runs](docs/what-runs.md)
 - [How it works](docs/architecture.md)
 - [Networking](docs/networking.md): internet access for the page
-- [Development](docs/development.md): layout, tests, builds and where help is wanted
+- [Host your own](docs/development.md#host-your-own): a page of yours that runs Walios
+- [Packages](docs/development.md#packages): download them, build them, add yours
+- [Development](docs/development.md): layout, tests and where help is wanted
 
 ---
 
