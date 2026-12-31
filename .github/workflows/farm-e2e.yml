@@ -59,7 +59,7 @@ jobs:
       - name: Link
         run: |
           TAG=$(node -e "console.log(JSON.parse(process.env.REQ).tag)")
-          bash build/farm/run-file.sh "$TAG" index.json index.json
+          bash build/farm/cdn/get.sh "$TAG" index.json index.json
           # a merged index (pdftools-index: a canary over a full run) has no overlays of its own:
           # "overlays": [tags] names the releases whose overlays, extracted in that order (later
           # wins), make the ones libtest reads. A release's overlays come in parts under GitHub's
@@ -71,11 +71,11 @@ jobs:
             # archive) must not replace an earlier release's working one (R110's libx11, libxft,
             # libxmu: "no archive" over farm-91/92's). Releases before farm R112 shipped those.
             : > "$RUNNER_TEMP/skip"
-            bash build/farm/run-file.sh "$t" index.json "$RUNNER_TEMP/t.json" &&
+            bash build/farm/cdn/get.sh "$t" index.json "$RUNNER_TEMP/t.json" &&
               node -e "for(const p of Object.keys(JSON.parse(require('fs').readFileSync(process.argv[1])).failed||{}))console.log(p+'.overlay.tar.gz')" "$RUNNER_TEMP/t.json" > "$RUNNER_TEMP/skip" || true
             echo "overlays of $t: skipping $(wc -l < "$RUNNER_TEMP/skip") failed packages"
             for n in "" -2 -3 -4 -5 -6 -7 -8; do
-              bash build/farm/run-file.sh "$t" "overlays$n.tar.gz" "$RUNNER_TEMP/o.tgz" || break
+              bash build/farm/cdn/get.sh "$t" "overlays$n.tar.gz" "$RUNNER_TEMP/o.tgz" || break
               tar xzf "$RUNNER_TEMP/o.tgz" -C "$RUNNER_TEMP/ov" --exclude-from="$RUNNER_TEMP/skip"; rm -f "$RUNNER_TEMP/o.tgz"
             done
           done
@@ -112,9 +112,12 @@ jobs:
           # public download URLs, not the Releases API (a dozen shards hit its rate limit);
           # the farm files themselves are fetched by run.mjs --fetch, only the shard's own
           get() { tag=$1 dir=$2; shift 2; for f in "$@"; do
-            curl -fsSL --retry 5 --retry-delay 5 -o "$dir/$f" "https://github.com/${{ github.repository }}/releases/download/$tag/$f" || return 1; done; }
+            bash build/farm/cdn/get.sh "$tag" "$f" "$dir/$f" || return 1; done; }
           mkdir -p dl/farm dl/rt dl/kernel
-          bash build/farm/run-file.sh "$(T tag)" index.json dl/farm/index.json
+          bash build/farm/cdn/get.sh "$(T tag)" index.json dl/farm/index.json
+          # a run's packages come in archives; an index over the stable releases (../packages-N/...) has none
+          for n in "" -2 -3 -4 -5 -6 -7 -8; do
+            bash build/farm/cdn/get.sh "$(T tag)" "packages$n.tar.gz" p.tgz || break; tar xzf p.tgz -C dl/farm; rm p.tgz; done
           get "$(T busybox)" dl/rt busybox.wasm busybox.links
           get "$(T python)" dl/rt python_cxx.wasm python-ext.tar.gz _sysconfigdata__linux_x86_64-linux-gnu.py
           get "$(T perl)" dl/rt perl.wasm perllib.tar.gz
@@ -133,7 +136,7 @@ jobs:
           ONLY=$(node -e "console.log(JSON.parse(process.env.REQ).only || '')")
           node tests/farm/run.mjs --farm dl/farm --rt dl/rt --kernel dl/kernel --catalog package-index.json ${ONLY:+--only "$ONLY"} \
             --shard ${{ matrix.shard }}/$N --out e2e-${{ matrix.shard }}.json \
-            --fetch "https://github.com/${{ github.repository }}/releases/download/$(node -e "console.log(JSON.parse(process.env.REQ).tag)")"
+            --fetch "https://github.com/eze-paz/walios/releases/download/packages-1"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'e2e-${{ matrix.shard }}', path: 'e2e-${{ matrix.shard }}.json', if-no-files-found: ignore, retention-days: 14 }
@@ -153,7 +156,7 @@ jobs:
       - name: Merge + publish
         run: |
           TAG=$(node -e "console.log(JSON.parse(process.env.REQ).tag)")
-          bash build/farm/run-file.sh "$TAG" index.json index.json
+          bash build/farm/cdn/get.sh "$TAG" index.json index.json
           node tests/farm/merge.mjs res index.json package-index.json e2e.json | tee summary.txt
           { echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          node build/farm/run-put.mjs "$TAG" e2e.json   # next to the run's index
+          node build/farm/cdn/put.mjs "$TAG" e2e.json   # next to the run's index

@@ -28,7 +28,7 @@ S32TAG=${WALI_SYSROOT32_TAG:-toolchain-2026-12-01-sc}
 ABI=${WALI_ABI:-ilp32}
 TGT=--target=wasm32-unknown-linux-muslwali
 [ "$ABI" = ilp32 ] && TGT="$TGT -Xclang -triple -Xclang wasm32-unknown-linux-musl -fno-pic"
-REL=https://github.com/eze-paz/walios/releases/download
+rel() { bash "$HERE/../farm/cdn/get.sh" "$1" "$2" "$3"; }   # rel <build> <file> <out>
 LLVM_VER=22.1.3
 # the build machine's own LLVM/binaryen builds: GitHub's x86-64 runners, or the arm64 Linux VM on
 # the Mac mini (self-hosted runner, label macmini)
@@ -66,26 +66,18 @@ fi
 FORTRAN_TAG=${WALI_FORTRAN_TAG:-fortran-toolchain-11}
 # (none: no Fortran -- build/compiler/fortran/build.sh, which makes it)
 if [ $HOSTARCH = x64 ] && [ "$FORTRAN_TAG" != none ] && [ ! -x flang/bin/flang ]; then
-  fetch $REL/$FORTRAN_TAG/flang-walios.tar.gz fl.tgz
+  rel $FORTRAN_TAG flang-walios.tar.gz fl.tgz
   rm -rf flang && mkdir flang && tar xzf fl.tgz -C flang --strip-components=1 && rm -f fl.tgz
   flang/bin/flang --version | head -1
 fi
-# Go for walios (build-one.sh's Go path, makedepends go): the newest go-walios release's
+# Go for walios (build-one.sh's Go path, makedepends go): a go-walios build's
 # GOROOT -- the patched toolchain's Linux tools (bin, pkg/tool/linux_amd64) and the
 # linux/wasm std (pkg/linux_wasm) it built. Recipes' build() runs GOOS=linux GOARCH=wasm.
 if [ ! -x goroot/bin/go ]; then
-  # Newest go-walios tag from the repo's tags (git protocol): api.github.com is rate-limited
-  # to 60/hr per IP and runner IPs are shared (R108's canary died here on a 403), and the
-  # releases atom feed used before lists only the 10 newest releases -- other workflows'
-  # releases pushed go-walios out of it, grep found nothing and pipefail ended this script
-  # silently on every cache miss (2026-12-01). sort -uV: newest tag wins; no tag is a warning.
-  GT=$(git ls-remote --tags --refs https://github.com/eze-paz/walios 'go-walios-*' 2>/dev/null |
-       grep -o 'go-walios-[0-9]*$' | sort -uV | tail -1 | grep -o '[0-9]*$' || true)
-  if [ -n "$GT" ]; then
-    if fetch $REL/go-walios-$GT/go-walios-goroot-linux-$GO_ARCH.tar.gz goroot.tgz; then
-      mkdir goroot && tar xzf goroot.tgz -C goroot && rm goroot.tgz
-    else echo "WARNING: go-walios-$GT has no linux-$GO_ARCH goroot; Go packages will fail to build" >&2; fi
-  else echo "WARNING: no go-walios release found; Go packages will fail to build" >&2; fi
+  GT=${WALI_GO_TAG:-go-walios-20}
+  if rel $GT go-walios-goroot-linux-$GO_ARCH.tar.gz goroot.tgz; then
+    mkdir goroot && tar xzf goroot.tgz -C goroot && rm goroot.tgz
+  else echo "WARNING: $GT has no linux-$GO_ARCH goroot; Go packages will fail to build" >&2; fi
 fi
 # Rust for walios (build-one.sh's Rust path, makedepends cargo/rust): a pinned nightly on the
 # runner builds std itself (-Zbuild-std, hence rust-src) for rustc's own tier-3 target
@@ -111,32 +103,32 @@ for f in rust/rustup/toolchains/*/lib/rustlib/src/rust/library/std/src/os/fd/own
   [ -f "$f" ] && sed -i 's/all(target_family = "wasm", not(target_os = "emscripten"))/all(target_family = "wasm", not(any(target_os = "emscripten", target_os = "linux")))/g' "$f"
 done
 if [ ! -f sysroot64/lib/libc.a ]; then
-  mkdir -p sysroot64 && fetch $REL/$TAG/wali-sysroot.tar.gz sr64.tgz && tar xzf sr64.tgz -C sysroot64 && rm sr64.tgz
+  mkdir -p sysroot64 && rel $TAG wali-sysroot.tar.gz sr64.tgz && tar xzf sr64.tgz -C sysroot64 && rm sr64.tgz
 fi
 if [ ! -f sysroot/lib/libc.a ]; then
   mkdir -p sysroot
-  if [ "$ABI" = ilp32 ]; then fetch $REL/$S32TAG/wali32-sysroot.tar.gz sr.tgz   # musl, libc++, openssl, builtins
-  else fetch $REL/$TAG/wali-sysroot.tar.gz sr.tgz; fi
+  if [ "$ABI" = ilp32 ]; then rel $S32TAG wali32-sysroot.tar.gz sr.tgz   # musl, libc++, openssl, builtins
+  else rel $TAG wali-sysroot.tar.gz sr.tgz; fi
   tar xzf sr.tgz -C sysroot && rm sr.tgz
 fi
 if [ ! -f sysroot/lib/libc++.a ]; then
-  fetch $REL/$XTAG/wali-libcxx.tar.gz x1.tgz && tar xzf x1.tgz -C sysroot && rm x1.tgz          # include/c++/v1, unwind headers, lib/*.a
+  rel $XTAG wali-libcxx.tar.gz x1.tgz && tar xzf x1.tgz -C sysroot && rm x1.tgz          # include/c++/v1, unwind headers, lib/*.a
 fi
 if [ ! -f sysroot/include/linux/version.h ]; then
-  fetch $REL/$XTAG/wali-linux-headers.tar.gz x2.tgz && tar xzf x2.tgz -C sysroot && rm x2.tgz    # include/{linux,asm,asm-generic,...}
+  rel $XTAG wali-linux-headers.tar.gz x2.tgz && tar xzf x2.tgz -C sysroot && rm x2.tgz    # include/{linux,asm,asm-generic,...}
 fi
 # walios perl.wasm's C headers and Config (build/os/perl): what an XS module
 # compiles against (build-one.sh points MakeMaker's PERL_INC here).
 if [ ! -f perl-core/5.44.0/wasm32-linux/CORE/perl.h ]; then
-  mkdir -p perl-core && fetch $REL/$XTAG/perl-core$([ "$ABI" = ilp32 ] && echo 32).tar.gz pc.tgz && tar xzf pc.tgz -C perl-core && rm pc.tgz
+  mkdir -p perl-core && rel $XTAG perl-core$([ "$ABI" = ilp32 ] && echo 32).tar.gz pc.tgz && tar xzf pc.tgz -C perl-core && rm pc.tgz
 fi
 # walios python_cxx.wasm's pyconfig.h (CPython 3.14 configured for wasm32-wali): the farm
 # workflow puts it into the runner's Python 3.14 so C extensions compile for walios.
-[ -f python/pyconfig.h ] || { mkdir -p python && fetch $REL/$XTAG/python-pyconfig$([ "$ABI" = ilp32 ] && echo 32).h python/pyconfig.h; }
+[ -f python/pyconfig.h ] || { mkdir -p python && rel $XTAG python-pyconfig$([ "$ABI" = ilp32 ] && echo 32).h python/pyconfig.h; }
 # libffi with the WALI port (build/compiler/libffi: calls and closures through the
 # kernel): part of the sysroot, like openssl -- Alpine's libffi has an Emscripten-only wasm32.
 if [ ! -f sysroot/lib/libffi.a ]; then
-  fetch $REL/$XTAG/libffi-wali$([ "$ABI" = ilp32 ] && echo 32).tar.gz ffi.tgz && tar xzf ffi.tgz -C sysroot --strip-components=1 && rm ffi.tgz
+  rel $XTAG libffi-wali$([ "$ABI" = ilp32 ] && echo 32).tar.gz ffi.tgz && tar xzf ffi.tgz -C sysroot --strip-components=1 && rm ffi.tgz
 fi
 # walios Python's python3-dev (runtimes.yml's python-embed.tar.gz, from the CPython recipe that
 # builds python_cxx.wasm): libpython3.14.a + libpython3.14-wali.a (its bundled libraries and
@@ -145,7 +137,7 @@ fi
 # workflow builds that ABI.)
 PYEMBED_TAG=${WALI_PYEMBED_TAG:-runtimes-ilp32-2026-11-27-20}
 if [ "$ABI" = ilp32 ] && [ ! -f sysroot/lib/libpython3.14.a ]; then
-  fetch $REL/$PYEMBED_TAG/python-embed.tar.gz pe.tgz && tar xzf pe.tgz -C sysroot && rm pe.tgz
+  rel $PYEMBED_TAG python-embed.tar.gz pe.tgz && tar xzf pe.tgz -C sysroot && rm pe.tgz
 fi
 L=$TC/$P/bin
 S=$TC/sysroot

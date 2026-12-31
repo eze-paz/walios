@@ -21,7 +21,7 @@ import { upload, link } from './dropbox.mjs';
 
 const [dir, ...names] = process.argv.slice(2);
 if (!dir || !names.length) { console.error('usage: DBX_CRED=<cred.json> node build/farm/cdn/publish.mjs <dir> <name> [<name> ...]'); process.exit(2); }
-const idx = readIndex(), rels = await new Releases().open(idx, cloudflareAsset);
+const idx = readIndex(), rels = await new Releases().open('packages', idx, cloudflareAsset);
 let up = 0;
 for (const name of names) {
   const buf = fs.readFileSync(path.join(dir, name));
@@ -30,7 +30,7 @@ for (const name of names) {
   const dst = '/walios-pkgs/os/' + sha.slice(0, 8) + '/' + name;
   await upload(buf, dst);
   const asset = assetName(name, sha);
-  idx.files[name] = { sha256: sha, size: buf.length, dropbox: await link(dst, sha), cloudflare: cloudflareUrl(rels.place(asset), asset, sha) };
+  idx.files[name] = { sha256: sha, size: buf.length, dropbox: await link(dst, sha), cloudflare: cloudflareUrl(rels.place(asset, 'packages'), asset, sha) };
   writeIndex(idx);   // after each file: a crash leaves the index valid
   up++; console.log(`  up   ${name} ${(buf.length / 1e6).toFixed(1)} MB`);
 }

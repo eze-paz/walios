@@ -3,8 +3,7 @@
 //   make-index.js <results-dir> <tag> > index.json      (a markdown summary goes to stderr)
 // index.json: {tag, built, toolchain, packages:{name:{ver,kind,file,size,sha256,smoke,secs}},
 //              failed:{name:{ver,reason,secs}}}
-// file is the package's file in <dir>; publish-run.mjs uploads it and names it by its place in the
-// permanent releases, ../packages-N/<sha8>-<file>, relative to the index's own URL.
+// file is the package's file in <dir>, and in the run's packages.tar.gz (publish-run.mjs).
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const [dir, tag] = process.argv.slice(2);

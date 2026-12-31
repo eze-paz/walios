@@ -1,5 +1,5 @@
 # pjdfstest on real Linux (tmpfs, and libfuse passthrough over it): the reference walios'
-# results are compared with (tests/farm/pjdfstest.mjs --linux). Published as release
+# results are compared with (tests/farm/pjdfstest.mjs --linux). Kept as build
 # pjdfstest-linux-N (linux-ram.txt, linux-fuse.txt, summary.txt).
 # Trigger: run it by hand (workflow_dispatch).
 name: pjdfstest-linux
@@ -23,5 +23,4 @@ jobs:
         run: |
           sudo chown -R "$(id -u)" out || true; touch out/summary.txt; find out -size 0 -delete
           { echo '## pjdfstest on Linux'; echo '```'; cat out/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          gh release create "pjdfstest-linux-${{ github.run_number }}" --prerelease --target "${{ github.sha }}" --title "pjdfstest-linux-${{ github.run_number }}" --notes "pjdfstest on Linux (tmpfs and libfuse passthrough): reference for walios" out/* \
-            || gh release upload "pjdfstest-linux-${{ github.run_number }}" out/* --clobber
+          node build/farm/cdn/put.mjs "pjdfstest-linux-${{ github.run_number }}" out/*

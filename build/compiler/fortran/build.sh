@@ -25,7 +25,7 @@ cp flang0/host/bin/flang fl/bin/flang && cp -r flang0/host/include/flang fl/incl
 # by compiler.txt (a flang-compiler-N release); the runtime below then gets the same header fix
 CREL=$(cat "$HERE/compiler.txt" 2>/dev/null || true)
 if [ -n "$CREL" ]; then
-  curl -sSfL --retry 6 "https://github.com/eze-paz/walios/releases/download/$CREL/flang-bin.tar.gz" | tar xz -C fl || exit 1
+  bash "$HERE/../../farm/cdn/get.sh" "$CREL" flang-bin.tar.gz fl.tgz && tar xzf fl.tgz -C fl && rm fl.tgz || exit 1
   echo "compiler: $CREL"
   # built on ubuntu-24.04, as the farm's runners are: it runs on their own libraries (the
   # image's loader and libraries are not shipped)

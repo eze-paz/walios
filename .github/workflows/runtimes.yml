@@ -105,11 +105,10 @@ jobs:
             liblzma-dev libsqlite3-dev libffi-dev libreadline-dev libncurses-dev uuid-dev unzip libxml2 >/dev/null
       - name: Sysroot
         run: |
-          REL=https://github.com/eze-paz/walios/releases/download
           # (ILP32: the libc the farm builds with, build/compiler/toolchain.sh S32TAG -- the 10-31 one printed
           # "Invalid syscall var call -- NR n" to stdout for a syscall() number it did not know)
-          if [ "$WALI_ABI" = ilp32 ]; then U=$REL/toolchain-2026-12-01-sc/wali32-sysroot.tar.gz; else U=$REL/pkgs-2026-10-31/wali-sysroot.tar.gz; fi
-          curl -sSfL --retry 6 -o "$RUNNER_TEMP/sysroot.tar.gz" "$U"
+          if [ "$WALI_ABI" = ilp32 ]; then U="toolchain-2026-12-01-sc wali32-sysroot.tar.gz"; else U="pkgs-2026-10-31 wali-sysroot.tar.gz"; fi
+          bash build/farm/cdn/get.sh $U "$RUNNER_TEMP/sysroot.tar.gz"
       - name: libc env reader (NUL-separated environment, build/compiler/libc/src/env/initenv.c)
         run: |
           sudo apt-get install -y -qq libxml2 >/dev/null
@@ -146,7 +145,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq libxml2 >/dev/null
           bash build/compiler/toolchain.sh "$RUNNER_TEMP/tc"
-          curl -sSfL --retry 6 -o "$RUNNER_TEMP/base.tar.gz" https://github.com/eze-paz/walios/releases/download/toolchain-2026-10-31/wali32-sysroot.tar.gz
+          bash build/farm/cdn/get.sh toolchain-2026-10-31 wali32-sysroot.tar.gz "$RUNNER_TEMP/base.tar.gz"
       - name: OpenSSL
         run: OPENSSL_ONLY="$RUNNER_TEMP/base.tar.gz" LLVM="$RUNNER_TEMP/tc/LLVM-22.1.3-Linux-X64" bash build/compiler/sysroot32/build.sh "$RUNNER_TEMP/s32"
       - name: Logs on failure
@@ -162,9 +161,10 @@ jobs:
     if: always() && needs.inputs.result == 'success'
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { pattern: 'rt-*', merge-multiple: true, path: dist }
-      - name: Release ${{ needs.inputs.outputs.tag }}
+      - name: Keep ${{ needs.inputs.outputs.tag }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.inputs.outputs.tag }}
@@ -172,9 +172,4 @@ jobs:
           ls -la dist
           [ -n "$(ls dist)" ] || { echo "nothing built"; exit 1; }
           (cd dist && sha256sum * > SHA256SUMS)
-          # (retried for up to ~30 min: this token's hourly API quota can be spent by the farm's runs)
-          for t in $(seq 1 30); do
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-              --title "$TAG" --notes "walios runtimes, ABI ${{ needs.inputs.outputs.abi }}, built by run ${{ github.run_id }} from build/os/ at ${GITHUB_SHA::7}." dist/* && exit 0
-            gh release delete "$TAG" -R "$GITHUB_REPOSITORY" -y --cleanup-tag 2>/dev/null; sleep 60
-          done; exit 1
+          node build/farm/cdn/put.mjs "$TAG" dist/*

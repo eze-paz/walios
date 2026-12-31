@@ -33,9 +33,8 @@ jobs:
       - name: Inputs (busybox, rootfs, kernel)
         run: |
           mkdir -p dl/rt dl/kernel
-          R="https://github.com/${{ github.repository }}/releases/download"
           bb=$(node -e "console.log(require('./tests/farm/request.json').busybox)")
-          for f in busybox.wasm busybox.links; do curl -fsSL --retry 5 -o dl/rt/$f "$R/$bb/$f"; done
+          for f in busybox.wasm busybox.links; do bash build/farm/cdn/get.sh "$bb" $f dl/rt/$f; done
           curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node build/farm/cdn/package-index.mjs --url rootfs.tar.gz)"
           cp -r kernel/. dl/kernel/
       - id: pick
@@ -61,7 +60,7 @@ jobs:
         env: { X86_FRESH: '1', X86_MS: '600000' }
         run: |
           for b in $(node -p "require('./tests/x86/real/request.json').blink.join(' ')"); do
-            curl -fsSL --retry 5 -o dl/rt/blink.wasm "https://github.com/${{ github.repository }}/releases/download/$b/blink.wasm"
+            bash build/farm/cdn/get.sh "$b" blink.wasm dl/rt/blink.wasm
             echo "== $b"; node tests/x86/run.mjs --cases "$RUNNER_TEMP/real" --rt dl/rt --kernel dl/kernel --out "real-$b-${{ matrix.shard }}.json"
           done
       - uses: actions/upload-artifact@v4

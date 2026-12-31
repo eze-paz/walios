@@ -18,4 +18,4 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           [ -n "$(ls dist 2>/dev/null)" ] || exit 0
-          gh release create "fortran-toolchain-$GITHUB_RUN_NUMBER" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "fortran-toolchain-$GITHUB_RUN_NUMBER" --notes "Fortran toolchain for the farm (flang + runtime + wali-gfortran), build/compiler/fortran/build.sh" dist/*
+          node build/farm/cdn/put.mjs "fortran-toolchain-$GITHUB_RUN_NUMBER" dist/*
