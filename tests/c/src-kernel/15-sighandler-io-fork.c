@@ -1,7 +1,5 @@
-/* A signal handler that makes syscalls (I/O) must run without trapping under
- * JSPI. Before the inSigHandler fix, a handler that called any syscall hit
- * "trying to suspend without WebAssembly.promising" (this is what killed
- * busybox ping, whose SIGALRM handler sends the next echo). setitimer drives
+/* A signal handler that makes syscalls (I/O) must run without trapping:
+ * busybox ping's SIGALRM handler sends the next echo. setitimer drives
  * a repeating SIGALRM; the handler writes to a pipe each time. */
 #include <stdio.h>
 #include <string.h>

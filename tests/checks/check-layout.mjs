@@ -33,7 +33,7 @@ for (const d of [...FOLDERS, ...children('build').filter((c) => isDir('build/' +
 // 3
 for (const d of ['build', 'tests', 'build/compiler', 'build/os', 'build/workarounds']) {
   const loose = children(d).filter((c) => !isDir(d + '/' + c) && !['README.md', 'request.json'].includes(c));
-  const allowed = { 'build/compiler': /^(toolchain\.sh|libc-envpatch\.sh|instrument-preempt\.sh|stackhop\.mjs|wali-ld)$/,
+  const allowed = { 'build/compiler': /^(toolchain\.sh|libc-envpatch\.sh|instrument-preempt\.sh|wali-ld)$/,
     'build/os': /^libc-closure\.js$/, 'build/workarounds': /^(abi-flags|asyncify-fork|fpcast-all|slow)\.txt$/ }[d];
   for (const f of loose) if (!allowed || !allowed.test(f)) errors.push(`${d}/${f}: a loose file next to folders; put it in the folder it belongs to`);
 }

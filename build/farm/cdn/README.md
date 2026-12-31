@@ -6,8 +6,8 @@ with its sha256, size and its link on every mirror. Both files are the only plac
 
 | mirror | where the files are | written by |
 |---|---|---|
-| `dropbox` | the gasn2 Dropbox folder of the `walios-pkgs` app, `/walios-pkgs/` (the owner sees `Apps/walios-pkgs/walios-pkgs/`): OS images in `os/<sha8>/`, farm files in `<release>/`. Public links on `dl.dropboxusercontent.com`. | `publish.mjs`, `dropbox-mirror.mjs` |
-| `cloudflare` | this repo's GitHub Release assets (OS images in release `os-files`, farm files in their own release), served by the `walios-pkgs` Worker (`worker.js`) with the headers a browser needs | `.github/workflows/mirrors.yml` (`mirrors.mjs sync`) |
+| `dropbox` | the gasn2 Dropbox folder of the `walios-pkgs` app, `/walios-pkgs/` (the owner sees `Apps/walios-pkgs/walios-pkgs/`): OS images in `os/<sha8>/`, farm files in `<release>/`, the release they were first put in. Public links on `dl.dropboxusercontent.com`. | `publish.mjs`, `dropbox-mirror.mjs` |
+| `cloudflare` | this repo's GitHub Release assets in the permanent releases `packages-1`, `packages-2`, ... (`releases.mjs`), named by content: `<sha8>-<name>`, served by the `walios-pkgs` Worker (`worker.js`) with the headers a browser needs | `.github/workflows/mirrors.yml` (`mirrors.mjs sync`) |
 
 The mirrors hold byte-identical files. `.github/workflows/mirrors.yml` proves it on every change to
 `package-index.json` and daily: it downloads every file from every mirror and checks its sha256.
@@ -29,17 +29,18 @@ The boot library names files by their index name (`pkg:busybox.wasm`); the kerne
 
 ## Publish a farm build
 
-A farm run (`.github/workflows/farm.yml`) leaves its build as a GitHub Release (`farm-*`). Make it
-the packages Walios installs:
+A farm run (`.github/workflows/farm.yml`) leaves its build in the permanent releases, under the run's
+tag (`farm-YYYY-MM-DD-<run>`). Make it the packages Walios installs:
 
 ```bash
-DBX_CRED=... node build/farm/cdn/dropbox-mirror.mjs <farm release tag>
+DBX_CRED=... node build/farm/cdn/dropbox-mirror.mjs <farm run tag>
 git commit package-index.json && git push
 ```
 
 ## Files here
 
 - `package-index.mjs`: read/write/check `package-index.json`; `--url <file> [mirror]` prints a link (CI).
+- `releases.mjs`: the permanent releases: where a file goes, uploads, GitHub's limits (1000 files a release, API rate).
 - `publish.mjs`, `dropbox-mirror.mjs`, `dropbox.mjs`: put files on Dropbox and in the index.
 - `split-desktop.mjs`: takes the programs the XFCE session does not start out of the desktop demo's packages; the kernel fetches each when it is first run.
 - `mirrors.mjs`: `sync` (fill Cloudflare from Dropbox) and `verify` (every file, every mirror).

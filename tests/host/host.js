@@ -91,18 +91,13 @@ const modCache = new Map();          // resolved path -> WebAssembly.Module
 let syscallTotal = 0, procCount = 0;
 const unknownSyscalls = new Set();
 
-// ---- concurrent scheduler (JSPI) ----
-// Default host runs the synchronous model (children run to completion at wait4).
-// With WALI_JSPI=1 on node 24 (--experimental-wasm-jspi), each fork+exec'd child
-// runs as a CONCURRENT task (WebAssembly.promising(_start)); blocking syscalls
-// (read on an empty pipe, wait4, poll, nanosleep) SUSPEND the calling process
-// (WebAssembly.Suspending) and yield to the event loop so siblings run. This is
-// what makes live interactive sessions (a shell driving a running pipeline, sshd)
-// possible instead of atomic run-at-wait4.
+// Children run to completion at wait4: one process at a time, on this one thread. What needs
+// processes running side by side (fork that returns twice, job control) is tested in the real
+// kernel: tests/c/src-kernel, tests/e2e/e2e-c.mjs.
+
 // libffi for walios guests (walios/build/libffi/ffi.c): calls by a signature only known at
 // run time, and closures, through the guest's own function table. exp() = the instance's
-// exports (memory, __indirect_function_table). jspi: the guest runs on a JSPI stack, so a
-// call or closure goes through WebAssembly.promising and may suspend inside (a syscall).
+// exports (memory, __indirect_function_table).
 // Signatures: sig[0] = result ('v' none, 'i' i32, 'j' i64, 'f' f32, 'd' f64), then the
 // parameters; values travel in 8-byte slots.
 // blink.wasm's live shared memory (blink/live.c; the kernel's side is shmLive in wali-worker.js): mem is
@@ -133,7 +128,7 @@ function walishmImports(mem, own) {
     get(d, s, n) { mine(d >>> 0, n >>> 0).set(at(s >>> 0, n >>> 0)); },
     put(d, s, n) { at(d >>> 0, n >>> 0).set(mine(s >>> 0, n >>> 0)); } };
 }
-function waliFfiImports(exp, jspi) {
+function waliFfiImports(exp) {
   const VT = { i: 0x7f, j: 0x7e, f: 0x7d, d: 0x7c };
   const freeIdx = [];
   const dv = () => new DataView(exp().memory.buffer);
@@ -170,9 +165,6 @@ function waliFfiImports(exp, jspi) {
   const invoke = (f, sig, vals) => { const N = fpN(f, sig.length - 1);
     if (!N) return f(...vals);
     const r = f(...abiArgs(sig, vals, N)); return sig[0] === 'v' ? undefined : fromAbi(sig[0], r); };
-  const invokeP = async (f, sig, vals) => { const N = fpN(f, sig.length - 1), p = WebAssembly.promising(f);
-    if (!N) return p(...vals);
-    const r = await p(...abiArgs(sig, vals, N)); return sig[0] === 'v' ? undefined : fromAbi(sig[0], r); };
   // A variadic C function called without its variadic part declared: ctypes passes every
   // argument as a fixed one unless argtypes names the fixed ones (libc.printf(b"%d", 7): the
   // usual way on Linux, where x86-64 and arm64 pass variadic and fixed arguments alike). In wasm a
@@ -200,14 +192,7 @@ function waliFfiImports(exp, jspi) {
     sp.value = buf;
     return { sig: sig.slice(0, k + 1) + 'i', vals: [...vals.slice(0, k), buf], done: () => { sp.value = old; } };
   };
-  const call = jspi
-    ? new WebAssembly.Suspending(async (fn, sigP, slots, ret) => {
-      let sig = sigOf(sigP), f = tbl().get(fn), vals = args(sig, slots);
-      const va = vaPack(f, sig, vals); if (va) { sig = va.sig; vals = va.vals; }
-      let r; try { r = await invokeP(f, sig, vals); } finally { if (va) va.done(); }
-      if (sig[0] !== 'v') wr(dv(), sig[0], ret, r);
-    })
-    : (fn, sigP, slots, ret) => {
+  const call = (fn, sigP, slots, ret) => {
       let sig = sigOf(sigP), f = tbl().get(fn), vals = args(sig, slots);
       const va = vaPack(f, sig, vals); if (va) { sig = va.sig; vals = va.vals; }
       let r; try { r = invoke(f, sig, vals); } finally { if (va) va.done(); }
@@ -221,9 +206,7 @@ function waliFfiImports(exp, jspi) {
       const b = invoke(T.get(bufFn), 'iii', [0, 8 * (n + 1)]), d = dv(); a.forEach((v, i) => wr(d, sig[i + 1], b + 8 * (i + 1), v)); return b; };
     const done = (b) => { const r = sig[0] === 'v' ? undefined : rd(dv(), sig[0], b); invoke(T.get(bufFn), 'iii', [b, 0]);
       return N ? (sig[0] === 'v' ? 0n : toAbi(sig[0], r)) : r; };
-    const h = jspi
-      ? new WebAssembly.Suspending(async (...a) => { const b = fill(a); await invokeP(T.get(enterFn), 'vii', [clo, b]); return done(b); })
-      : (...a) => { const b = fill(a); invoke(T.get(enterFn), 'vii', [clo, b]); return done(b); };
+    const h = (...a) => { const b = fill(a); invoke(T.get(enterFn), 'vii', [clo, b]); return done(b); };
     T.set(idx, wasmFn(N ? 'j' + 'j'.repeat(N) : sig, h));
     return 0;
   };
@@ -234,16 +217,6 @@ function waliFfiImports(exp, jspi) {
     __wali_ffi_closure_free: (idx) => { tbl().set(idx, null); freeIdx.push(idx); },
   };
 }
-
-const JSPI = !!process.env.WALI_JSPI && typeof WebAssembly.Suspending === 'function'
-          && typeof WebAssembly.promising === 'function';
-if (process.env.WALI_JSPI && !JSPI) process.stderr.write('[wali-host] WALI_JSPI set but JSPI unavailable (need node 24 + --experimental-wasm-jspi); using synchronous model\n');
-// syscalls that may block -> wrapped as WebAssembly.Suspending in JSPI mode
-const BLOCKING = new Set(['read', 'readv', 'wait4', 'poll', 'ppoll', 'select', 'pselect6', 'epoll_wait', 'epoll_pwait', 'nanosleep', 'clock_nanosleep', 'execve', 'recvmsg', 'pause', 'sigsuspend', 'rt_sigsuspend', 'accept', 'accept4', 'futex']);
-const ASYNC_PAGES = 16;               // 1MB asyncify unwind buffer (grown at first fork)
-const QUANTUM_MS = 10;                // JSPI preemption: max run between event-loop yields
-const inflight = new Set();           // live child task promises (keeps event loop alive)
-let pipeSuspends = 0, waitSuspends = 0; // JSPI concurrency evidence: times a process actually suspended
 
 // binary manifest: how execve paths resolve to wasm modules
 function resolveModulePath(p, selfPath) {
@@ -258,7 +231,7 @@ function resolveModulePath(p, selfPath) {
   if (base.startsWith('python')) return path.join(process.env.HOME || '', 'wali-py', 'python');
   // busybox multi-call: sh/hush and every applet (tr, rev, cat, grep, sort, ...) map
   // to the busybox binary; it dispatches on argv[0]. Fallback for any unresolved name.
-  const bb = path.join(process.env.HOME || '', 'busybox-1.36.1', 'busybox');
+  const bb = process.env.WALI_BUSYBOX || path.join(process.env.HOME || '', 'busybox-1.36.1', 'busybox');
   if (fs.existsSync(bb)) return bb;
   return null;
 }
@@ -280,8 +253,7 @@ function defaultTermios() { const t = new Uint8Array(60); const dv = new DataVie
   dv.setUint32(8, 0xbf, true); dv.setUint32(12, ISIG | ICANON | ECHO | 0x10, true);
   // c_cc @17: VINTR=^C, VQUIT=^\, VERASE=DEL, VKILL=^U, VEOF=^D, VMIN=1, VSUSP=^Z
   t[17] = 3; t[18] = 28; t[19] = 127; t[20] = 21; t[21] = 4; t[23] = 1; t[27] = 26; return t; }
-function newPty() { const id = nextPtyId++; ptys.set(id, { toSlave: [], toMaster: [], line: [], termios: defaultTermios(), rows: 24, cols: 80, pgrp: 0, slaveWaiters: [], masterWaiters: [] }); return id; }
-function wakePty(list) { if (list && list.length) { const w = list.splice(0); for (const f of w) f(); } }
+function newPty() { const id = nextPtyId++; ptys.set(id, { toSlave: [], toMaster: [], line: [], termios: defaultTermios(), rows: 24, cols: 80, pgrp: 0 }); return id; }
 // stat for a pty device — dev+ino MUST match between fstat(fd) and stat("/dev/pts/N")
 // or musl ttyname_r fails (breaks sshd pty allocation).
 function ptyStatObj(id, master) { return { size: 0, mode: 0o020620, nlink: 1, uid: 1000, gid: 5, dev: 6, ino: master ? 2 : 1000 + id, rdev: master ? ((5 << 8) | 2) : ((136 << 8) | id) }; }
@@ -303,7 +275,7 @@ function ptyMasterWrite(p, bytes) { // user input -> line discipline -> slave
       if (c && c === p.termios[21]) { // VEOF (^D): flush the pending line; on an empty line, queue EOF (read returns 0)
         if (p.line.length) { for (const x of p.line) p.toSlave.push(x); p.line = []; }
         else p.slaveEof = (p.slaveEof || 0) + 1;
-        wakePty(p.slaveWaiters); continue;
+        continue;
       }
       if (c === 0x7f || c === 0x08) { if (p.line.length) { p.line.pop(); if (echo) p.toMaster.push(8, 32, 8); } continue; }
       if (c === 0x0d && icrnl) c = 0x0a;
@@ -311,48 +283,30 @@ function ptyMasterWrite(p, bytes) { // user input -> line discipline -> slave
       if (c === 0x0a) { for (const x of p.line) p.toSlave.push(x); p.line = []; }
     } else { p.toSlave.push(c); if (echo) p.toMaster.push(c); }
   }
-  if (p.toSlave.length) wakePty(p.slaveWaiters);   // wake the program reading the pty
-  if (p.toMaster.length) wakePty(p.masterWaiters);  // wake whoever reads echoed input
 }
 function ptySlaveWrite(p, bytes) { // program output -> ONLCR -> master
   const of = tflag(p, 4), onlcr = (of & OPOST) && (of & ONLCR);
   for (const c of bytes) { if (onlcr && c === 0x0a) p.toMaster.push(0x0d, 0x0a); else p.toMaster.push(c); }
-  if (p.toMaster.length) wakePty(p.masterWaiters);  // wake sshd reading the pty master
 }
 
 // ---- pipes ----
 // writers/readers are reference counts (bumped on fork/dup of an end, dropped on
-// close). In JSPI mode a reader on an empty pipe suspends until a write wakes it
-// or the last writer closes (writers==0 => EOF). readWaiters holds suspend
-// resolvers; wakePipe() releases them.
-function mkPipe() { return { chunks: [], writers: 1, readers: 1, readWaiters: [] }; }
-function wakePipe(fifo) { if (fifo.readWaiters && fifo.readWaiters.length) { const w = fifo.readWaiters; fifo.readWaiters = []; for (const f of w) f(); } }
+// close). The readers of an empty pipe with no writer left get EOF.
+function mkPipe() { return { chunks: [], writers: 1, readers: 1 }; }
 function pipeRead(fifo, n) {
-  if (!fifo.chunks.length) return new Uint8Array(0); // empty: 0 bytes = EOF (writers==0 guaranteed by the JSPI await, or sequential model)
+  if (!fifo.chunks.length) return new Uint8Array(0); // empty: 0 bytes = EOF (the writer ran to completion before)
   let out = Buffer.concat(fifo.chunks);
   const take = out.subarray(0, n);
   const rest = out.subarray(n);
   fifo.chunks = rest.length ? [rest] : [];
   return take;
 }
-// a process exited: release its pipe ends so EOF propagates to the other side (JSPI)
-function releaseFds(fdMap) { for (const h of fdMap.values()) {
-  if (h && h.fifo) { if (h.end === 'w') { if (--h.fifo.writers <= 0) wakePipe(h.fifo); } else if (h.end === 'r') h.fifo.readers--; }
-  else if (h && h.spair) { if (--h.spair.wr.writers <= 0) wakePipe(h.spair.wr); h.spair.rd.readers--; } } }
-// wake a process suspended in wait4 (a child just finished)
-function wakeWaiters(S) { if (S.waitWaiters.length) { const w = S.waitWaiters; S.waitWaiters = []; for (const f of w) f(); } }
-// a child just STOPPED (job control): the parent must learn about it — SIGCHLD plus a
-// wake of its suspended wait4(WUNTRACED), exactly like on exit. Without this, ^Z left
-// the shell asleep in waitpid forever (it is only woken when a child *exits*).
-function notifyStopped(child) {
-  for (const P of procs.values()) if (P !== child && P.childTasks && P.childTasks.has(child.pid)) { postSignal(P, SIG.CHLD); wakeWaiters(P); return; }
-}
 // execve: drop close-on-exec fds from the image's table (POSIX). Pipe ends must
 // release their refcount or the reader never sees EOF (writers stays high).
 function execDropCloexec(fdMap) {
   for (const [fd, h] of [...fdMap]) if (h && h.cloexec) {
-    if (h.fifo) { if (h.end === 'w') { if (--h.fifo.writers <= 0) wakePipe(h.fifo); } else if (h.end === 'r') h.fifo.readers--; }
-    else if (h.spair) { if (--h.spair.wr.writers <= 0) wakePipe(h.spair.wr); h.spair.rd.readers--; }
+    if (h.fifo) { if (h.end === 'w') { --h.fifo.writers; } else if (h.end === 'r') h.fifo.readers--; }
+    else if (h.spair) { --h.spair.wr.writers; h.spair.rd.readers--; }
     fdMap.delete(fd);
   }
   return fdMap;
@@ -376,14 +330,12 @@ let rootProc = null;                  // the tree root (fallback Ctrl-C target)
 const shmSegs = new Map(), shmById = new Map(); let nextShmId = 1;
 function postSignal(P, sig) {
   if (!P || !sig) return;
-  if (sig === SIG.CONT) { for (const st of SIG_STOPPERS) P.sig.pending.delete(st); // POSIX: CONT discards pending stops
-    if (P.stopped) { P.stopped = 0; const c = P.contWaiters; P.contWaiters = []; for (const f of c) f(); } }
+  if (sig === SIG.CONT) { for (const st of SIG_STOPPERS) P.sig.pending.delete(st); } // POSIX: CONT discards pending stops
   if (SIG_STOPPERS.has(sig)) P.sig.pending.delete(SIG.CONT);   // and a stop discards a pending CONT // resume regardless of disposition
   const h = P.sig.handlers.get(sig);
-  if (h && (h.ptr === -2 || h.ptr === 1) && sig !== SIG.KILL) return; // SIG_IGN (this musl: -2; classic ABI: 1)
+  if (h && h.ptr === -2 && sig !== SIG.KILL) return; // SIG_IGN is -2 here; 1 is a handler, the table's first function
   if ((!h || !h.ptr) && SIG_DFL_IGNORE.has(sig)) return;        // default-ignore
   P.sig.pending.add(sig);
-  const w = P.sig.waiters; P.sig.waiters = []; for (const f of w) f('sig'); // wake blocked syscalls
 }
 function signalPgrp(pgid, sig) { let n = 0; for (const P of procs.values()) if (P.pgid === pgid) { postSignal(P, sig); n++; } return n; }
 
@@ -396,21 +348,6 @@ if (process.env.WALI_ETC) { try { for (const f of fs.readdirSync(process.env.WAL
 // /usr/local/libexec/sshd-session) onto real files, for both open and execve.
 if (process.env.WALI_MAP) for (const pair of process.env.WALI_MAP.split(',')) { const i = pair.indexOf('='); if (i > 0) pathMap[pair.slice(0, i)] = pair.slice(i + 1); }
 const redir = (p) => pathMap[p] || p;
-
-// ---- async stdin (JSPI): event-driven so a process reading stdin SUSPENDS instead
-// of blocking the whole scheduler — required for live interactive sessions (ssh -t)
-// where sshd/shell must run while the client waits for the next keystroke. ----
-let stdinChunks = [], stdinEOF = false, stdinWaiters = [], stdinStarted = false;
-function startStdin() {
-  if (stdinStarted) return; stdinStarted = true;
-  try { process.stdin.on('data', (d) => { stdinChunks.push(Buffer.from(d)); const w = stdinWaiters; stdinWaiters = []; for (const f of w) f(); });
-        process.stdin.on('end', () => { stdinEOF = true; const w = stdinWaiters; stdinWaiters = []; for (const f of w) f(); }); } catch {}
-}
-function drainStdin(max) { // returns Buffer (empty = EOF) or null (would block)
-  if (stdinChunks.length) { let b = Buffer.concat(stdinChunks); const take = b.subarray(0, max); const rest = b.subarray(take.length); stdinChunks = rest.length ? [Buffer.from(rest)] : []; return Buffer.from(take); }
-  if (stdinEOF) return Buffer.alloc(0);
-  return null;
-}
 
 // ---- one process = one instance + its syscall state ----
 // ---- capabilities (capabilities(7)) ----
@@ -454,17 +391,10 @@ class Process {
     this.dirState = new Map();
     this.pending = [];               // exit-parked children (sequential + non-exec)
     this.reaped = new Map();         // pid -> exit code, awaiting wait4
-    this.childTasks = new Map();     // JSPI: pid -> in-flight concurrent task promise
-    this.waitWaiters = [];           // JSPI: resolvers for a process suspended in wait4
-    this.forkState = 'none';         // Asyncify fork: 'none' | 'unwinding' | 'rewinding'
-    this.asyncifyBuf = 0; this.forkRet = 0n;
     this.syscalls = 0;
     this.pgid = this.pid;
-    this.sig = { handlers: new Map(), mask: 0n, pending: new Set(), waiters: [] };
+    this.sig = { handlers: new Map(), mask: 0n, pending: new Set() };
     this.timers = new Map();         // which(0=ITIMER_REAL) -> {deadline, intervalMs, to}
-    this.lastYield = 0;              // JSPI preemption quantum bookkeeping
-    this.stopped = 0;                // job control: stopping signal number, 0 = running
-    this.stopReported = false; this.contWaiters = [];
     const u = process.env.WALI_UID !== undefined ? (+process.env.WALI_UID | 0) : 0; // root by default (sshd drops privs itself)
     this.cred = { uid: u, euid: u, suid: u, gid: u, egid: u, sgid: u, groups: [] };
     this.maps = new Map();           // MAP_SHARED file mappings: base -> {len, fd, off}
@@ -502,9 +432,7 @@ class Process {
     for (const [base, m] of this.maps) this.msyncMap(base, m);            // flush shared file mappings
     try { this.syncShm(); } catch {}                                      // flush shm
     procs.delete(this.pid);
-    for (const t of this.timers.values()) if (t.to) clearTimeout(t.to);
     this.timers.clear();
-    const w = this.sig.waiters; this.sig.waiters = []; for (const f of w) f('sig');
   }
 
   // fire any expired timers (the sync model has no event loop while wasm runs,
@@ -520,17 +448,9 @@ class Process {
     }
   }
   armItimer(which, valueMs, intervalMs) {
-    const old = this.timers.get(which);
-    if (old && old.to) clearTimeout(old.to);
     this.timers.delete(which);
     if (valueMs <= 0) return;
-    const t = { deadline: Date.now() + valueMs, intervalMs, to: null };
-    if (JSPI) {                      // event-driven fire; sync model polls deadlines
-      const fire = () => { postSignal(this, SIG.ALRM);
-        if (t.intervalMs > 0) { t.deadline = Date.now() + t.intervalMs; t.to = setTimeout(fire, t.intervalMs); }
-        else this.timers.delete(which); };
-      t.to = setTimeout(fire, valueMs);
-    }
+    const t = { deadline: Date.now() + valueMs, intervalMs };
     this.timers.set(which, t);
   }
 
@@ -544,8 +464,8 @@ class Process {
       if (this.sig.mask & (1n << BigInt(sig - 1))) continue;
       this.sig.pending.delete(sig);
       const h = this.sig.handlers.get(sig);
-      if (h && (h.ptr === -2 || h.ptr === 1)) continue;     // SIG_IGN
-      if (h && h.ptr > 1 && sig !== SIG.KILL) {
+      if (h && h.ptr === -2) continue;     // SIG_IGN
+      if (h && h.ptr > 0 && sig !== SIG.KILL) {
         const table = this.inst && this.inst.exports.__indirect_function_table;
         if (table) {
           try { table.get(h.ptr)(sig); this.sigDelivered = true;
@@ -556,71 +476,20 @@ class Process {
           process.stderr.write(`[wali-host] pid ${this.pid}: signal handler registered but binary lacks --export-table; using default action\n`); }
       }
       if (SIG_DFL_IGNORE.has(sig)) continue;                // default-ignore
-      if (SIG_STOPPERS.has(sig)) {                          // job control: park until SIGCONT
-        if (JSPI && !this.inChild()) { this.stopped = sig; this.stopReported = false; notifyStopped(this); }
-        continue;                                           // (sync model: a stopped proc would deadlock — ignore)
-      }
+      if (SIG_STOPPERS.has(sig)) continue;                  // one process runs at a time: a stopped one would deadlock
       if (this.inChild()) return this.parkChild({ exited: 128 + sig });
       throw new ExitError(128 + sig);                       // default-terminate
     }
     return null;
   }
 
-  // Async signal delivery (JSPI): invoke the handler via WebAssembly.promising so a
-  // handler that makes a blocking syscall can SUSPEND. table.get(ptr)(sig) called
-  // directly re-enters wasm OUTSIDE a promising execution, where any Suspending
-  // import (i.e. every syscall) throws "trying to suspend without WebAssembly.
-  // promising" — even for a non-blocking call. Running the handler under its own
-  // promising execution fixes it (verified: nested promising suspends correctly).
-  async predeliverAsync() {
-    if (!this.sig.pending.size) return null;
-    for (const sig of [...this.sig.pending]) {
-      if (this.sig.mask & (1n << BigInt(sig - 1))) continue;
-      this.sig.pending.delete(sig);
-      const h = this.sig.handlers.get(sig);
-      if (h && (h.ptr === -2 || h.ptr === 1)) continue;     // SIG_IGN
-      if (h && h.ptr > 1 && sig !== SIG.KILL) {
-        const table = this.inst && this.inst.exports.__indirect_function_table;
-        if (table) {
-          const savedMask = this.sig.mask;
-          this.sig.mask |= (1n << BigInt(sig - 1)) | BigInt(h.mask || 0n); // POSIX: block this signal (+ sa_mask) during its handler
-          try { await WebAssembly.promising(table.get(h.ptr))(sig); this.sigDelivered = true;
-            if (!(h.flags & 0x10000000)) this.sigAllRestart = false;
-            continue; }
-          catch (e) { if (e instanceof ExitError) throw e;   // a real exit()/default-action from the handler must propagate
-            process.stderr.write(`[wali-host] signal handler trap pid ${this.pid} sig ${sig}: ${e}\n`); }
-          finally { this.sig.mask = savedMask; }
-        } else if (!this.warnedNoTable) { this.warnedNoTable = true;
-          process.stderr.write(`[wali-host] pid ${this.pid}: signal handler registered but binary lacks --export-table; using default action\n`); }
-      }
-      if (SIG_DFL_IGNORE.has(sig)) continue;
-      if (SIG_STOPPERS.has(sig)) { if (JSPI && !this.inChild()) { this.stopped = sig; this.stopReported = false; notifyStopped(this); } continue; }
-      if (this.inChild()) return this.parkChild({ exited: 128 + sig });
-      throw new ExitError(128 + sig);
-    }
-    return null;
-  }
-
-  // race an event arm against signal arrival; resolves 'sig' or the armed value
-  sigRace(arm) {
-    return new Promise((res) => {
-      let done = false; const fin = (v) => { if (!done) { done = true; res(v); } };
-      arm(fin); this.sig.waiters.push(fin);
-    });
-  }
   // wake from a blocking syscall with 'sig': run handlers; null = resume waiting
   // (signal ignored, or all handlers had SA_RESTART and the call is restartable),
   // BigInt = value the syscall must return (park/EINTR).
   // POSIX: sleep/pause/poll are NEVER restarted — those sites pass restartable=false.
-  onSigWake(restartable) {   // sync-model callers (non-JSPI): handlers can't suspend anyway
+  onSigWake(restartable) {
     this.sigDelivered = false; this.sigAllRestart = true;
     const dv = this.predeliver(); if (dv !== null) return dv;
-    if (!this.sigDelivered) return null;
-    return (restartable && this.sigAllRestart) ? null : err(E.INTR);
-  }
-  async onSigWakeAsync(restartable) {   // JSPI: deliver via promising so handlers can suspend
-    this.sigDelivered = false; this.sigAllRestart = true;
-    const dv = await this.predeliverAsync(); if (dv !== null) return dv;
     if (!this.sigDelivered) return null;
     return (restartable && this.sigAllRestart) ? null : err(E.INTR);
   }
@@ -647,7 +516,7 @@ class Process {
     this.wLong(p, 2, Math.floor(rem / 1000)); this.wLong(p, 3, Math.round((rem % 1000) * 1000));
   }
   pollTfd(t) { // sync model: fire an expired timerfd at this boundary
-    if (!JSPI && t.deadline && Date.now() >= t.deadline) {
+    if (t.deadline && Date.now() >= t.deadline) {
       t.count++;
       if (t.intervalMs > 0) t.deadline = Date.now() + t.intervalMs; else t.deadline = 0;
     }
@@ -656,7 +525,7 @@ class Process {
     const h = this.fds.get(fd);
     if (!h) return true;                                  // report ready; the read/write reports EBADF
     if (forWrite) return true;                            // pipes/sockets buffer unboundedly here
-    if (h.std === 0) return JSPI ? (stdinChunks.length > 0 || stdinEOF) : true;
+    if (h.std === 0) return true;
     if (h.std !== undefined) return true;
     if (h.fifo) return h.fifo.chunks.length > 0 || h.fifo.writers <= 0;
     if (h.spair) return h.spair.rd.chunks.length > 0 || h.spair.rd.writers <= 0;
@@ -749,7 +618,6 @@ class Process {
         const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         if (h.std !== undefined) {
           if (h.std !== 0) return err(E.BADF);
-          if (JSPI) { startStdin(); const b = drainStdin(a[2]); if (b === null) return h.nonblock ? err(E.AGAIN) : 0n; S.wbytes(a[1], b); return BigInt(b.length); }
           const b = Buffer.alloc(a[2]); let got = 0;
           try { got = fs.readSync(0, b, 0, a[2], null); } catch (e) { if (e.code !== 'EAGAIN' && e.code !== 'EOF') return sysErr(e); }
           S.wbytes(a[1], b.subarray(0, got)); return BigInt(got);
@@ -758,7 +626,7 @@ class Process {
         if (h.spair) { if (!h.spair.rd.chunks.length && h.nonblock && h.spair.rd.writers > 0) return err(E.AGAIN); const b = pipeRead(h.spair.rd, a[2]); S.wbytes(a[1], b); return BigInt(b.length); }
         if (h.tfd) { const t = h.tfd; S.pollTfd(t); // timerfd: 8-byte expiration count
           while (!t.count) {
-            if (h.nonblock || JSPI) return err(E.AGAIN); // JSPI blocking waits in sysAsync
+            if (h.nonblock) return err(E.AGAIN);
             const nd = t.deadline || S.nextTimerDeadline();
             Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, nd ? Math.max(1, Math.min(nd - Date.now(), 3600000)) : 50);
             S.pollTfd(t); S.pollTimers();
@@ -770,7 +638,13 @@ class Process {
         if (h.pty !== undefined) { const p = ptys.get(h.pty); const q = h.master ? p.toMaster : p.toSlave;
           if (!q.length) {
             if (!h.master && p.slaveEof) { p.slaveEof--; return 0n; } // ^D on an empty line = EOF
-            return S.sigDelivered ? err(E.INTR) : err(E.AGAIN); } // ^C at this boundary reads as EINTR
+            if (S.sigDelivered) return err(E.INTR);                   // ^C at this boundary reads as EINTR
+            // sync model: nobody else runs, so only a timer's handler can bring input or a signal
+            while (!h.nonblock && !q.length && (S.sig.pending.size || S.nextTimerDeadline())) {
+              const nd = S.nextTimerDeadline();
+              if (!S.sig.pending.size) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(50, Math.max(1, nd - Date.now())));
+              S.pollTimers(); const w = S.onSigWake(true); if (w !== null) return w; }
+            if (!q.length) return err(E.AGAIN); }
           const k = Math.min(q.length, a[2]); S.wbytes(a[1], Uint8Array.from(q.splice(0, k))); return BigInt(k); }
         if (h.sock) { const br = initSockBridge(); const r = br.call(br.OP.RECV, h.sock.id, a[2], 0); if (r.res <= 0) return BigInt(r.res); S.wbytes(a[1], r.data.subarray(0, r.res)); return BigInt(r.res); }
         if (h.dir) return err(E.ISDIR);
@@ -785,9 +659,9 @@ class Process {
         S.refresh();
         if (h.std !== undefined) { try { return BigInt(fs.writeSync(h.std === 0 ? 1 : h.std, S.u8, a[1], a[2])); } catch (e) { return sysErr(e); } }
         if (h.fifo) { if (h.fifo.readers <= 0) { postSignal(S, SIG.PIPE); return err(E.PIPE); } // no reader will ever come back: SIGPIPE (dfl kills) + EPIPE
-          h.fifo.chunks.push(Buffer.from(S.u8.slice(a[1], a[1] + a[2]))); wakePipe(h.fifo); return BigInt(a[2]); }
+          h.fifo.chunks.push(Buffer.from(S.u8.slice(a[1], a[1] + a[2]))); return BigInt(a[2]); }
         if (h.spair) { if (h.spair.wr.readers <= 0) { postSignal(S, SIG.PIPE); return err(E.PIPE); } // peer end closed
-          h.spair.wr.chunks.push(Buffer.from(S.u8.slice(a[1], a[1] + a[2]))); wakePipe(h.spair.wr); return BigInt(a[2]); }
+          h.spair.wr.chunks.push(Buffer.from(S.u8.slice(a[1], a[1] + a[2]))); return BigInt(a[2]); }
         if (h.devnull) return BigInt(a[2]);
         if (h.pty !== undefined) { const p = ptys.get(h.pty); const b = S.u8.slice(a[1], a[1] + a[2]);
           if (h.master) ptyMasterWrite(p, b); else ptySlaveWrite(p, b); return BigInt(a[2]); }
@@ -802,10 +676,10 @@ class Process {
       case 'openat': return S.openAt(S.atPath(a[0], S.cstr(a[1])), a[2], a[3]);
       case 'close': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF);
         if (h.fifo) { // drop this end's refcount; last writer closing => readers see EOF
-          if (h.end === 'w') { if (--h.fifo.writers <= 0) wakePipe(h.fifo); } else if (h.end === 'r') { h.fifo.readers--; }
+          if (h.end === 'w') { --h.fifo.writers; } else if (h.end === 'r') { h.fifo.readers--; }
           S.fds.delete(a[0]); return 0n; }
-        if (h.spair) { if (--h.spair.wr.writers <= 0) wakePipe(h.spair.wr); h.spair.rd.readers--; S.fds.delete(a[0]); return 0n; }
-        if (h.tfd) { if (h.tfd.to) clearTimeout(h.tfd.to); const w = h.tfd.waiters; h.tfd.waiters = []; for (const f of w) f('t'); S.fds.delete(a[0]); return 0n; }
+        if (h.spair) { --h.spair.wr.writers; h.spair.rd.readers--; S.fds.delete(a[0]); return 0n; }
+        if (h.tfd) { S.fds.delete(a[0]); return 0n; }
         if (h.sock && h.sock.id && !S.shared(h)) { const br = initSockBridge(); br.call(br.OP.CLOSE, h.sock.id, 0, 0); }
         else if (h.fd > 2 && !S.shared(h)) { try { fs.closeSync(h.fd); } catch {} }
         S.fds.delete(a[0]); S.dirState.delete(a[0]); return 0n; }
@@ -906,7 +780,7 @@ class Process {
         return 0n; }
       case 'dup': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF); h.shared = true; const g = S.allocFd(); S.fds.set(g, { ...h, cloexec: false }); S.bumpFifo(h); return BigInt(g); }
       case 'dup2': case 'dup3': { const h = S.fds.get(a[0]); if (!h) return err(E.BADF); h.shared = true;
-        if (a[0] !== a[1]) { const old = S.fds.get(a[1]); if (old && old.fifo) { if (old.end === 'w') { if (--old.fifo.writers <= 0) wakePipe(old.fifo); } else old.fifo.readers--; } // dup2 closes the target first
+        if (a[0] !== a[1]) { const old = S.fds.get(a[1]); if (old && old.fifo) { if (old.end === 'w') { --old.fifo.writers; } else old.fifo.readers--; } // dup2 closes the target first
           S.fds.set(a[1], { ...h, cloexec: name === 'dup3' && !!(a[2] & 0o2000000) }); S.bumpFifo(h); } return BigInt(a[1]); }
       case 'pipe': case 'pipe2': {
         const nb = name === 'pipe2' && !!(a[1] & 0x800); // O_NONBLOCK
@@ -934,15 +808,6 @@ class Process {
           throw new ExitError(code);
         }
         const fdsnap = execDropCloexec(S.fds);
-        if (JSPI) { // spawn the child as a CONCURRENT task; parent longjmps back and keeps running
-          const ctx = S.childStack.pop(); S.fds = ctx.savedFds; // restore parent's fd view
-          const childPid = ctx.pid;
-          const task = runProgramAsync(p, argv, envp, fdsnap, S.cwd.p, S.modPath, S.cred, childPid)
-            .then((code) => { S.reaped.set(childPid, code === null ? 127 : code); releaseFds(fdsnap); S.childTasks.delete(childPid); postSignal(S, SIG.CHLD); wakeWaiters(S); });
-          inflight.add(task); task.finally(() => inflight.delete(task));
-          S.childTasks.set(childPid, task);
-          return CHILD_DONE;
-        }
         const r = S.parkChild({ exec: { path: p, argv, envp, fds: fdsnap, cwd: S.cwd.p, selfPath: S.modPath, cred: { ...S.cred } } });
         return r; }
       case 'exit': case 'exit_group': {
@@ -1012,7 +877,7 @@ class Process {
         for (const [b, x] of S.shmAt) if (uaddr >= b && uaddr < b + x.seg.size) { at = x; base = b; break; }
         if (fop === 0 || fop === 9) { // FUTEX_WAIT / WAIT_BITSET
           if (S.dv.getInt32(uaddr, true) !== val) return err(E.AGAIN);
-          if (!at || JSPI) return 0n; // private single-threaded: spurious wakeup is legal; JSPI waits in sysAsync
+          if (!at) return 0n; // private single-threaded: spurious wakeup is legal
           for (let spins = 0; spins < 200; spins++) { // sync model: sliced poll of the shared value
             Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
             S.pollTimers(); S.syncShm();
@@ -1020,13 +885,7 @@ class Process {
             if (S.sig.pending.size) { const w = S.onSigWake(false); if (w !== null) return w; }
           }
           return err(E.AGAIN); }
-        if (fop === 1 || fop === 10) { // FUTEX_WAKE / WAKE_BITSET
-          if (!at) return 0n;
-          const off = uaddr - base, wl = at.seg.waiters && at.seg.waiters.get(off);
-          let n = 0;
-          if (wl) while (wl.length && n < val) { wl.shift()('wake'); n++; }
-          return BigInt(n); }
-        return 0n; }
+        return 0n; }   // a wake: nobody else is waiting
       case 'shmctl': { if ((a[1] | 0) === 0) { const seg = shmById.get(a[0] | 0); if (seg) { shmById.delete(seg.id); shmSegs.delete(seg.key || -seg.id); } } return 0n; } // IPC_RMID
       case 'mremap': { if (a[2] <= a[1]) return BigInt(a[0]);
         const b = Number(S.sys('mmap', [0, a[2], 3, 0x22, -1, 0n])); S.refresh(); S.u8.copyWithin(b, a[0], a[0] + a[1]); return BigInt(b); }
@@ -1126,7 +985,7 @@ class Process {
         return 0n; }
       case 'getitimer': { if (a[1]) { S.refresh(); S.wrItimer(a[1], a[0] | 0); } return 0n; }
       case 'timerfd_create': { const g = S.allocFd ? S.allocFd() : S.nextFd++;
-        S.fds.set(g, { tfd: { count: 0, deadline: 0, intervalMs: 0, to: null, waiters: [] }, nonblock: !!(a[1] & 0x800) });
+        S.fds.set(g, { tfd: { count: 0, deadline: 0, intervalMs: 0 }, nonblock: !!(a[1] & 0x800) });
         return BigInt(g); }
       case 'timerfd_settime': { const h = S.fds.get(a[0]); if (!h || !h.tfd) return err(E.BADF);
         S.refresh(); const t = h.tfd;
@@ -1134,12 +993,8 @@ class Process {
         const ivMs = Number(S.r64(a[2])) * 1000 + S.tsNs(a[2]) / 1e6;
         let vMs = Number(S.r64(a[2] + 16)) * 1000 + S.tsNs(a[2] + 16) / 1e6;
         if ((a[1] & 1) && vMs > 0) vMs -= Date.now(); // TFD_TIMER_ABSTIME (realtime)
-        if (t.to) { clearTimeout(t.to); t.to = null; }
         t.deadline = 0; t.intervalMs = ivMs; t.count = 0;
-        if (vMs > 0) { t.deadline = Date.now() + vMs;
-          if (JSPI) { const fire = () => { t.count++; const w = t.waiters; t.waiters = []; for (const f of w) f('t');
-              if (t.intervalMs > 0) { t.deadline = Date.now() + t.intervalMs; t.to = setTimeout(fire, t.intervalMs); } else { t.deadline = 0; t.to = null; } };
-            t.to = setTimeout(fire, vMs); } }
+        if (vMs > 0) { t.deadline = Date.now() + vMs; }
         return 0n; }
       case 'timerfd_gettime': { const h = S.fds.get(a[0]); if (!h || !h.tfd) return err(E.BADF); S.refresh();
         S.wrTs(a[1], h.tfd.intervalMs); S.wrTs(a[1] + 16, h.tfd.deadline ? Math.max(0, h.tfd.deadline - Date.now()) : 0);
@@ -1206,7 +1061,7 @@ class Process {
           targets.push(T);
         }
         for (const T of targets) postSignal(T, sig);
-        if (targets.includes(S) && !JSPI) { const dv = S.predeliver(); if (dv !== null) return dv; } // JSPI: defer to async boundary
+        if (targets.includes(S)) { const dv = S.predeliver(); if (dv !== null) return dv; }
         return 0n; }
       case 'rt_sigaction': { const sig = a[0] | 0; S.refresh();
         const old = S.sig.handlers.get(sig);
@@ -1219,7 +1074,7 @@ class Process {
         if (a[2]) S.i64(a[2], BigInt.asIntN(64, S.sig.mask));
         if (a[1]) { const m = BigInt.asUintN(64, S.r64(a[1]));
           if (how === 0) S.sig.mask |= m; else if (how === 1) S.sig.mask &= ~m; else S.sig.mask = m;
-          if (S.sig.pending.size && !JSPI) { const dv = S.predeliver(); if (dv !== null) return dv; } } // unblocking delivers
+          if (S.sig.pending.size) { const dv = S.predeliver(); if (dv !== null) return dv; } } // unblocking delivers
         return 0n; }
       case 'rt_sigpending': { S.refresh(); let m = 0n; for (const s of S.sig.pending) m |= 1n << BigInt(s - 1); S.i64(a[0], BigInt.asIntN(64, m)); return 0n; }
       case 'prctl': {
@@ -1290,13 +1145,12 @@ class Process {
         }
         return BigInt(ready); }
       case 'select': case 'pselect6': { // real fd_set semantics (was a return-1 stub that
-        // reported EVERY fd ready without touching the sets). JSPI blocks in sysAsync.
+        // reported EVERY fd ready without touching the sets).
         const { rd, wr, tmo, commit } = S.selectParse(name, a);
         const end = tmo >= 0 ? Date.now() + tmo : Infinity;
         for (;;) {
           if (rd.some(fd => S.selectReady(fd, false)) || wr.some(fd => S.selectReady(fd, true))) return BigInt(commit());
           if (Date.now() >= end) { commit(); return 0n; }
-          if (JSPI) return 0n; // not reached: JSPI routes select through sysAsync
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(20, Math.max(1, end - Date.now())));
           S.pollTimers();
           if (S.sig.pending.size) { const w = S.onSigWake(false); if (w !== null) return w; }
@@ -1321,7 +1175,6 @@ class Process {
           const n = S.epollEval(h.ep, evp, maxev);
           if (n > 0) return BigInt(n);
           if (Date.now() >= end) return 0n;
-          if (JSPI) return 0n; // not reached: JSPI routes epoll_wait through sysAsync
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(20, Math.max(1, end - Date.now())));
           S.pollTimers();
           if (S.sig.pending.size) { const w = S.onSigWake(false); if (w !== null) return w; }
@@ -1349,8 +1202,8 @@ class Process {
         return 0n; }
       case 'accept': case 'accept4': { const h = S.fds.get(a[0]); if (!h || !h.sock || !h.sock.listener) return err(E.INVAL);
         const br = initSockBridge();
-        const r = br.call(br.OP.ACCEPT, h.sock.id, (h.nonblock || h.sock.nonblock || JSPI) ? 1 : 0, 0);
-        if (r.res < 0) return BigInt(r.res); // EAGAIN under JSPI: sysAsync loops with suspends
+        const r = br.call(br.OP.ACCEPT, h.sock.id, (h.nonblock || h.sock.nonblock) ? 1 : 0, 0);
+        if (r.res < 0) return BigInt(r.res);
         S.refresh();
         const [pip, pport] = Buffer.from(r.data.subarray(0, r.aux)).toString('utf8').split('|');
         if (a[1]) { const n = writeSockaddr(S, a[1], { ip: (pip || '0.0.0.0').replace(/^::ffff:/, ''), port: +pport || 0 }); if (a[2]) S.i32(a[2], n); }
@@ -1379,7 +1232,7 @@ class Process {
                 for (let i = 0; i < nf; i++) { const fd = S.r32(ctl + M.hdr + i * 4); const hh = S.fds.get(fd); if (hh) { h.spair.wr.fds.push({ ...hh, shared: true }); S.bumpFifo(hh); } } } }
           } else payload = Buffer.from(S.u8.slice(a[1], a[1] + a[2]));
           if (h.spair.wr.readers <= 0) { postSignal(S, SIG.PIPE); return err(E.PIPE); }
-          h.spair.wr.chunks.push(payload); wakePipe(h.spair.wr);
+          h.spair.wr.chunks.push(payload);
           if (process.env.WALI_DBG) process.stderr.write(`[spair] p${S.pid} send ${payload.length}B fds=${(h.spair.wr.fds || []).length}\n`);
           return BigInt(payload.length);
         }
@@ -1411,7 +1264,7 @@ class Process {
         if (h.spair) { S.refresh(); // socketpair recv, incl. SCM_RIGHTS fd delivery
           if (!h.spair.rd.chunks.length && (!h.spair.rd.fds || !h.spair.rd.fds.length)) {
             if (h.spair.rd.writers <= 0) return 0n;   // EOF
-            if (h.nonblock) return err(E.AGAIN);       // (blocking case suspends in sysAsync)
+            if (h.nonblock) return err(E.AGAIN);       // (a blocking one reads nothing: no writer can run meanwhile)
           }
           const iov = S.r32(a[1] + 8), iovn = S.r32(a[1] + 12); let total = 0;
           for (let i = 0; i < iovn; i++) { const p = S.r32(iov + i * 8), l = S.r32(iov + i * 8 + 4); if (!l) continue;
@@ -1466,242 +1319,6 @@ class Process {
     }
   }
 
-  // ---- JSPI: async syscall path (only the blocking ones; the rest delegate to sys) ----
-  async sysAsync(name, a) {
-    const S = this;
-    switch (name) {
-      case 'read': case 'readv': {
-        const h = S.fds.get(a[0]);
-        if (h && h.std === 0 && !h.nonblock) { // stdin: suspend until a keystroke/line or EOF
-          startStdin(); while (!stdinChunks.length && !stdinEOF) { pipeSuspends++;
-            const w = await S.sigRace(res => stdinWaiters.push(() => res('ev')));
-            if (w === 'sig') { const v = await S.onSigWakeAsync(true); if (v !== null) return v; } }
-          return S.sys(name, a);
-        }
-        if (h && h.pty !== undefined && !h.nonblock) { // pty read: suspend until the line discipline delivers
-          const p = ptys.get(h.pty); const q = () => h.master ? p.toMaster : p.toSlave; const wl = h.master ? p.masterWaiters : p.slaveWaiters;
-          while (!q().length && !(!h.master && p.slaveEof)) { pipeSuspends++;
-            const w = await S.sigRace(res => wl.push(() => res('ev')));
-            if (w === 'sig') { const v = await S.onSigWakeAsync(true); if (v !== null) return v; } }
-          return S.sys(name, a);
-        }
-        // nonblocking fds never suspend here — the program polls, and poll suspends
-        if (h && h.fifo && !h.nonblock) { // blocking: suspend until data or last writer closes (EOF)
-          while (!h.fifo.chunks.length && h.fifo.writers > 0) { pipeSuspends++;
-            const w = await S.sigRace(res => h.fifo.readWaiters.push(() => res('ev')));
-            if (w === 'sig') { const v = await S.onSigWakeAsync(true); if (v !== null) return v; } }
-          return S.sys(name, a);
-        }
-        if (h && h.spair && !h.nonblock) { // blocking socketpair: suspend until peer writes or closes
-          while (!h.spair.rd.chunks.length && h.spair.rd.writers > 0) { pipeSuspends++;
-            const w = await S.sigRace(res => h.spair.rd.readWaiters.push(() => res('ev')));
-            if (w === 'sig') { const v = await S.onSigWakeAsync(true); if (v !== null) return v; } }
-          return S.sys(name, a);
-        }
-        if (h && h.tfd && !h.nonblock) { // blocking timerfd read: suspend until expiry
-          while (!h.tfd.count) {
-            const w = await S.sigRace(res => h.tfd.waiters.push(res));
-            if (w === 'sig') { const v = await S.onSigWakeAsync(true); if (v !== null) return v; }
-          }
-          S.refresh(); if (a[2] < 8) return err(E.INVAL);
-          S.i64(a[1], BigInt(h.tfd.count)); h.tfd.count = 0; return 8n;
-        }
-        return S.sys(name, a);
-      }
-      case 'nanosleep': case 'clock_nanosleep': { // interruptible (EINTR) + TIMER_ABSTIME
-        S.refresh();
-        const end = Date.now() + S.sleepMs(name, a);
-        while (Date.now() < end) {
-          const w = await S.sigRace(res => { setTimeout(() => res('t'), Math.min(end - Date.now(), 3600000)); });
-          if (w === 'sig') { const v = await S.onSigWakeAsync(); if (v !== null) return v; }
-        }
-        return 0n;
-      }
-      case 'pause': case 'sigsuspend': case 'rt_sigsuspend': { // suspend until a signal is DELIVERED
-        const oldMask = S.sig.mask;
-        if (name !== 'pause' && a[0]) { S.refresh(); S.sig.mask = BigInt.asUintN(64, S.r64(a[0])); }
-        try {
-          for (;;) {
-            if (S.sig.pending.size) { const v = await S.onSigWakeAsync(); if (v !== null) return v; }
-            await S.sigRace(() => {});
-          }
-        } finally { S.sig.mask = oldMask; }
-      }
-      case 'recvmsg': {
-        const h = S.fds.get(a[0]);
-        if (h && h.spair && !h.nonblock) { // blocking fd-passing recv (sshd privsep): suspend until a msg/fd arrives
-          while (!h.spair.rd.chunks.length && (!h.spair.rd.fds || !h.spair.rd.fds.length) && h.spair.rd.writers > 0) {
-            pipeSuspends++;
-            const w = await S.sigRace(res => h.spair.rd.readWaiters.push(() => res('ev')));
-            if (w === 'sig') { const v = await S.onSigWakeAsync(true); if (v !== null) return v; }
-          }
-        }
-        return S.sys(name, a);
-      }
-      case 'futex': { // JSPI FUTEX_WAIT on a shm address: suspend until a cross-process WAKE (or value change/signal)
-        const uaddr = a[0] >>> 0, fop = a[1] & 0x7f, val = a[2] | 0;
-        if (fop !== 0 && fop !== 9) return S.sys(name, a);
-        S.refresh(); S.syncShm();
-        let at = null, base = 0;
-        for (const [b, x] of S.shmAt) if (uaddr >= b && uaddr < b + x.seg.size) { at = x; base = b; break; }
-        if (!at) return S.sys(name, a);
-        if (S.dv.getInt32(uaddr, true) !== val) return err(E.AGAIN);
-        const off = uaddr - base, seg = at.seg;
-        if (!seg.waiters) seg.waiters = new Map();
-        if (!seg.waiters.has(off)) seg.waiters.set(off, []);
-        const w = await S.sigRace(res => { seg.waiters.get(off).push(res);
-          const to = setTimeout(() => res('t'), 100); void to; }); // re-check periodically too
-        S.syncShm();
-        if (w === 'sig') { const v = await S.onSigWakeAsync(false); if (v !== null) return v; }
-        return 0n;
-      }
-      case 'accept': case 'accept4': { // JSPI: probe + suspend so siblings run while we wait
-        const h = S.fds.get(a[0]); if (!h || !h.sock || !h.sock.listener) return err(E.INVAL);
-        for (;;) {
-          const r = S.sys(name, a);
-          if (r !== BigInt(-E.AGAIN) || h.nonblock || h.sock.nonblock) return r;
-          const w = await S.sigRace(res => { setTimeout(() => res('t'), 20); });
-          if (w === 'sig') { const v = await S.onSigWakeAsync(true); if (v !== null) return v; }
-        }
-      }
-      case 'wait4': return await S.wait4Async(a);
-      case 'poll': case 'ppoll': return await S.pollAsync(name, a);
-      case 'select': case 'pselect6': { // suspend-capable select: waiters for fifos/ptys/stdin, ticker for sockets
-        const { rd, wr, tmo, commit } = S.selectParse(name, a);
-        const end = tmo >= 0 ? Date.now() + tmo : Infinity;
-        for (;;) {
-          if (rd.some(fd => S.selectReady(fd, false)) || wr.some(fd => S.selectReady(fd, true))) return BigInt(commit());
-          const remaining = end - Date.now();
-          if (remaining <= 0) { commit(); return 0n; }
-          const woke = await S.sigRace((fin) => {
-            let hasSock = false, hasOther = false;
-            for (const fd of rd) { const h = S.fds.get(fd); if (!h) continue;
-              if (h.fifo) { h.fifo.readWaiters.push(() => fin(true)); hasOther = true; }
-              else if (h.spair) { h.spair.rd.readWaiters.push(() => fin(true)); hasOther = true; }
-              else if (h.pty !== undefined) { const p = ptys.get(h.pty); (h.master ? p.masterWaiters : p.slaveWaiters).push(() => fin(true)); hasOther = true; }
-              else if (h.tfd) { h.tfd.waiters.push(() => fin(true)); hasOther = true; }
-              else if (h.std === 0) { startStdin(); stdinWaiters.push(() => fin(true)); hasOther = true; }
-              else if (h.sock) hasSock = true; }
-            let ms = hasSock ? 15 : (hasOther ? Infinity : 50);
-            ms = Math.min(ms, remaining);
-            if (Number.isFinite(ms)) setTimeout(() => fin(false), ms);
-          });
-          if (woke === 'sig') { const v = await S.onSigWakeAsync(false); if (v !== null) return v; }
-        } }
-      case 'epoll_wait': case 'epoll_pwait': { // suspend-capable epoll: waiters for fifos/ptys/stdin, ticker for sockets
-        const h = S.fds.get(a[0]); if (!h || !h.ep) return err(E.BADF);
-        const evp = a[1], maxev = Math.max(1, Math.min(a[2] | 0, 4096)), tmo = a[3] | 0;
-        const end = tmo >= 0 ? Date.now() + tmo : Infinity;
-        for (;;) {
-          const n = S.epollEval(h.ep, evp, maxev);
-          if (n > 0) return BigInt(n);
-          const remaining = end - Date.now();
-          if (remaining <= 0) return 0n;
-          const woke = await S.sigRace((fin) => {
-            let hasSock = false, hasOther = false;
-            for (const [fd, it] of h.ep) { if (!(it.events & 1)) continue; const hh = S.fds.get(fd); if (!hh) continue;
-              if (hh.fifo) { hh.fifo.readWaiters.push(() => fin(true)); hasOther = true; }
-              else if (hh.spair) { hh.spair.rd.readWaiters.push(() => fin(true)); hasOther = true; }
-              else if (hh.pty !== undefined) { const p = ptys.get(hh.pty); (hh.master ? p.masterWaiters : p.slaveWaiters).push(() => fin(true)); hasOther = true; }
-              else if (hh.tfd) { hh.tfd.waiters.push(() => fin(true)); hasOther = true; }
-              else if (hh.std === 0) { startStdin(); stdinWaiters.push(() => fin(true)); hasOther = true; }
-              else if (hh.sock) hasSock = true; }
-            let ms = hasSock ? 15 : (hasOther ? Infinity : 50);
-            ms = Math.min(ms, remaining);
-            if (Number.isFinite(ms)) setTimeout(() => fin(false), ms);
-          });
-          if (woke === 'sig') { const v = await S.onSigWakeAsync(false); if (v !== null) return v; }
-        } }
-      case 'execve': {
-        const p = S.cstr(a[0]);
-        const argv = S.rPtrArray(a[1]);
-        const envp = a[2] ? S.rPtrArray(a[2]) : [];
-        if (!S.inChild()) { // exec-without-fork (e.g. sshd re-exec): run the replacement to completion, then exit with its code
-          const code = await runProgramAsync(p, argv, envp, execDropCloexec(S.fds), S.cwd.p, S.modPath, S.cred, S.pid);
-          if (code === null) return err(E.NOENT);
-          throw new ExitError(code);
-        }
-        // fork+exec: spawn the child as a concurrent task; parent longjmps back
-        const fdsnap = execDropCloexec(S.fds);
-        const ctx = S.childStack.pop(); S.fds = ctx.savedFds; const childPid = ctx.pid;
-        const task = runProgramAsync(p, argv, envp, fdsnap, S.cwd.p, S.modPath, S.cred, childPid)
-          .then((code) => { S.reaped.set(childPid, code === null ? 127 : code); releaseFds(fdsnap); S.childTasks.delete(childPid); postSignal(S, SIG.CHLD); wakeWaiters(S); });
-        inflight.add(task); task.finally(() => inflight.delete(task));
-        S.childTasks.set(childPid, task);
-        return CHILD_DONE;
-      }
-      default: return S.sys(name, a);
-    }
-  }
-  async wait4Async(a) {
-    const S = this; const want = a[0] | 0;
-    while (S.pending.length) { const c = S.pending.shift(); if (c.exited !== undefined) S.reaped.set(c.pid, c.exited); } // exit-parked (non-exec) children
-    for (;;) {
-      let pid = -1;
-      if (want > 0) { if (S.reaped.has(want)) pid = want; }
-      else if (S.reaped.size) pid = S.reaped.keys().next().value;
-      if (pid >= 0) { const code = S.reaped.get(pid); S.reaped.delete(pid); if (a[1]) S.i32(a[1], (code & 0xff) << 8); if (a[3]) { S.refresh(); S.u8.fill(0, a[3], a[3] + 18 * S.L); } return BigInt(pid); }
-      if (a[2] & 2) { // WUNTRACED: report a stopped child once
-        for (const cpid of S.childTasks.keys()) {
-          if (want > 0 && cpid !== want) continue;
-          const C = procs.get(cpid);
-          if (C && C.stopped && !C.stopReported) { C.stopReported = true;
-            if (a[1]) S.i32(a[1], (C.stopped << 8) | 0x7f); return BigInt(cpid); }
-        }
-      }
-      const stillRunning = want > 0 ? S.childTasks.has(want) : S.childTasks.size > 0;
-      if (!stillRunning) return err(E.CHILD);
-      if (a[2] & 1) return 0n; // WNOHANG
-      waitSuspends++;
-      const w = await S.sigRace(res => S.waitWaiters.push(() => res('ev'))); // suspend until a child finishes
-      if (w === 'sig') { const v = await S.onSigWakeAsync(true); if (v !== null) return v; } // interruptible (sshd waits with SIGCHLD/EINTR)
-    }
-  }
-  async pollAsync(name, a) {
-    const S = this; const nfds = a[1];
-    S.refresh();
-    const timeout = name === 'poll' ? (a[2] | 0)
-      : (a[2] ? Math.ceil(S.rLong(a[2], 0) * 1000 + S.rLong(a[2], 1) / 1e6) : -1); // ppoll: musl's long[2] {s, ns} or NULL=block
-    const evalReady = () => { S.refresh(); let ready = 0; const waitFifos = []; const waitPtys = []; let waitStdin = false, waitSock = false;
-      for (let i = 0; i < nfds; i++) {
-        const fd = S.r32(a[0] + i * 8), ev = S.dv.getInt16(a[0] + i * 8 + 4, true);
-        const h = S.fds.get(fd); let re = 0;
-        if (h && h.std === 0) { startStdin(); const rdy = stdinChunks.length || stdinEOF; // real stdin readiness
-          if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitStdin = true; }
-        else if (h && h.fifo) { const rdy = h.fifo.chunks.length || h.fifo.writers <= 0;
-          if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(h.fifo); }
-        else if (h && h.spair) { const rdy = h.spair.rd.chunks.length || h.spair.rd.writers <= 0;
-          if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitFifos.push(h.spair.rd); }
-        else if (h && h.pty !== undefined) { const p = ptys.get(h.pty); const q = h.master ? p.toMaster : p.toSlave; const rdy = q.length || (!h.master && p.slaveEof);
-          if ((ev & 1) && rdy) re |= 1; if (ev & 4) re |= 4; if (!rdy) waitPtys.push(h.master ? p.masterWaiters : p.slaveWaiters); }
-        else if (h && h.tfd) { S.pollTfd(h.tfd); if ((ev & 1) && h.tfd.count > 0) re |= 1; if (!h.tfd.count) waitPtys.push(h.tfd.waiters); }
-        else if (h && h.sock && h.sock.id) { const pk = initSockBridge().call(initSockBridge().OP.POLL, h.sock.id, 0, 0); if ((ev & 1) && pk.res > 0) re |= 1; else if (ev & 1) waitSock = true; if (ev & 4) re |= 4; }
-        else if (fd < 0) re = 0; // POSIX: negative fds are ignored
-        else if (!h) re = 0x20; // POLLNVAL
-        else re = ev & 5; // stdio/file: ready
-        S.dv.setInt16(a[0] + i * 8 + 6, re, true); if (re) ready++;
-      }
-      return { ready, waitFifos, waitPtys, waitStdin, waitSock };
-    };
-    const deadline = timeout >= 0 ? Date.now() + timeout : Infinity;
-    for (;;) {
-      const r = evalReady();
-      if (r.ready > 0) return BigInt(r.ready);
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) return 0n;
-      const woke = await S.sigRace((fin) => {
-        for (const f of r.waitFifos) f.readWaiters.push(() => fin(true));
-        for (const wl of r.waitPtys) wl.push(() => fin(true));
-        if (r.waitStdin) { startStdin(); stdinWaiters.push(() => fin(true)); }
-        // A WISP socket has no event-driven waiter — re-poll it on a short ticker even
-        // when another waiter is armed, else poll([socket, stdin]) misses socket data.
-        let ms = r.waitSock ? 15 : ((!r.waitFifos.length && !r.waitPtys.length && !r.waitStdin) ? 50 : Infinity);
-        ms = Math.min(ms, remaining);
-        if (Number.isFinite(ms)) setTimeout(() => fin(false), ms);
-      });
-      if (woke === 'sig') { const v = await S.onSigWakeAsync(); if (v !== null) return v; }
-    }
-  }
 
   shared(h) { return h.shared; }
   allocFd() { let g = 0; while (this.fds.has(g)) g++; return g; } // POSIX: lowest free fd (sshd relies on open()==0 after closing stdio)
@@ -1804,10 +1421,6 @@ class Process {
     // walios ILP32 binaries (32-bit long; build/compiler/sysroot32) say so in a custom section
     this.ilp32 = WebAssembly.Module.customSections(mod, 'wali.abi').some((b) => Buffer.from(b).toString().includes('ilp32'));
     const extra = {};
-    // Asyncify-capable module (has the unwind/rewind controls wasm-opt --asyncify adds)?
-    // If so, SYS_fork is implemented by unwinding the live stack into linear memory,
-    // copying that memory into a child instance, and rewinding both to the fork point.
-    S._asyncifyCap = WebAssembly.Module.exports(mod).some(e => e.name === 'asyncify_start_unwind');
     const needWasi = WebAssembly.Module.imports(mod).some(i => i.module === 'wasi_snapshot_preview1');
     const wasi = needWasi ? this.makeWasi() : null;
     for (const im of WebAssembly.Module.imports(mod)) {
@@ -1817,7 +1430,7 @@ class Process {
         continue;
       }
       if (im.module === 'env' && im.name.startsWith('__wali_ffi_')) {   // libffi (walios/build/libffi)
-        S._ffi = S._ffi || waliFfiImports(() => S.inst.exports, JSPI);
+        S._ffi = S._ffi || waliFfiImports(() => S.inst.exports);
         (extra.env = extra.env || {})[im.name] = S._ffi[im.name];
         continue;
       }
@@ -1877,30 +1490,10 @@ class Process {
       };
       else if (name === 'log_execution') { // wasm-opt --log-execution instrumentation: a hook at every
         // basic-block entry. This is the compute-loop preemption point: even a
-        // syscall-free spin can deliver signals, park on SIGSTOP, and yield its
-        // quantum. Opt-in per binary (build with build/compiler/instrument-preempt.sh).
-        // V8 traps ANY Suspending call outside a promising context, and shared-memory
-        // links put an instrumented __wasm_init_memory in the START section — so
-        // preempt-instrumented binaries must be linked WITHOUT --shared-memory
-        // (see build/compiler/instrument-preempt.sh). Under JSPI the slow path really
-        // yields/parks; in the sync model it delivers signals and timers only.
+        // syscall-free spin can deliver signals and timers. Opt-in per binary (build with
+        // build/compiler/instrument-preempt.sh, which says why without --shared-memory).
         let fuel = 0;
-        const check = () => {                          // shared fast-path body
-          S.pollTimers();
-          S.sigDelivered = false;
-          const dv = S.predeliver(); if (dv !== null) return null;
-          const now = Date.now();
-          if (!S.stopped && now - S.lastYield < QUANTUM_MS) return null;
-          return (async () => {                        // yield / park on SIGSTOP
-            while (S.stopped) await new Promise(res => S.contWaiters.push(res));
-            S.lastYield = Date.now();
-            await new Promise(res => setImmediate(res));
-            return 0;
-          })();
-        };
-        wali[name] = JSPI
-          ? new WebAssembly.Suspending(() => { if (++fuel & 0x3fff) return 0; return check() || 0; })
-          : (() => { if (++fuel & 0x3fff) return; S.pollTimers(); if (S.sig.pending.size) { S.sigDelivered = false; S.predeliver(); } });
+        wali[name] = (() => { if (++fuel & 0x3fff) return; S.pollTimers(); if (S.sig.pending.size) { S.sigDelivered = false; S.predeliver(); } });
       }
       else if (name === '__cl_get_argc') wali[name] = () => S.argv.length;
       else if (name === '__cl_get_argv_len') wali[name] = (i) => Buffer.byteLength(S.argv[i] || '', 'utf8');
@@ -1911,49 +1504,17 @@ class Process {
       else if (name.startsWith('SYS_')) {
         const sysname = name.slice(4);
         const map = (a2) => a2.map(x => typeof x === 'bigint' && sysname !== 'mmap' ? Number(x) : x);
-        if (JSPI && S._asyncifyCap && sysname === 'fork') { // real fork() via Asyncify (returns twice)
-          wali[name] = () => {
-            S.syscalls++; syscallTotal++;
-            if (S.forkState === 'rewinding') { S.inst.exports.asyncify_stop_rewind(); S.forkState = 'none'; return S.forkRet; }
-            if (!S.asyncifyBuf) { const old = S.memory.buffer.byteLength; S.memory.grow(ASYNC_PAGES); S.asyncifyBuf = old; S.refresh(); }
-            const d = new DataView(S.memory.buffer);
-            d.setUint32(S.asyncifyBuf, S.asyncifyBuf + 8, true);              // current
-            d.setUint32(S.asyncifyBuf + 4, S.asyncifyBuf + ASYNC_PAGES * PAGE, true); // end
-            S.inst.exports.asyncify_start_unwind(S.asyncifyBuf);
-            S.forkState = 'unwinding';
-            return 0n; // dummy; the wasm now unwinds to _start
-          };
-        } else if (JSPI) { // every syscall is suspend-capable: the boundary where
-          // pending signals deliver and the preemption quantum yields, so a
-          // syscalling busy loop cannot starve its siblings.
-          wali[name] = new WebAssembly.Suspending(async (...a2) => {
-            S.syscalls++; syscallTotal++;
-            S.pollTimers();
-            if (S.shmAt.size) S.syncShm();          // shm coherence at every boundary
-            S.sigDelivered = false;
-            const dv = await S.predeliverAsync(); if (dv !== null) return dv;   // handlers run under promising
-            while (S.stopped) { await new Promise(res => S.contWaiters.push(res)); // SIGSTOP parks here until SIGCONT
-              const dv2 = await S.predeliverAsync(); if (dv2 !== null) return dv2; }
-            const now = Date.now();
-            if (now - S.lastYield >= QUANTUM_MS) { S.lastYield = now; await new Promise(res => setImmediate(res)); }
-            const r = BLOCKING.has(sysname) ? await S.sysAsync(sysname, map(a2)) : S.sys(sysname, map(a2));
-            if (process.env.WALI_TRACE) process.stderr.write(`[p${S.pid}:${S.syscalls}] ${sysname}(${a2.join(',')}) = ${r} (async)\n`);
-            if (exitRing) ringPush(`[p${S.pid}:${S.syscalls}] ${sysname}(${a2.join(',')}) = ${r}${ringPath(S, sysname, a2)} (async)`);
-            return r;
-          });
-        } else {
-          wali[name] = (...a2) => {
-            S.syscalls++; syscallTotal++;
-            S.pollTimers();
-            if (S.shmAt.size) S.syncShm();          // shm coherence at every boundary
-            S.sigDelivered = false;
-            const dv = S.predeliver(); if (dv !== null) return dv;
-            const r = S.sys(sysname, map(a2));
-            if (process.env.WALI_TRACE) process.stderr.write(`[p${S.pid}:${S.syscalls}] ${sysname}(${a2.join(',')}) = ${r}\n`);
-            if (exitRing) ringPush(`[p${S.pid}:${S.syscalls}] ${sysname}(${a2.join(',')}) = ${r}${ringPath(S, sysname, a2)}`);
-            return r;
-          };
-        }
+        wali[name] = (...a2) => {
+          S.syscalls++; syscallTotal++;
+          S.pollTimers();
+          if (S.shmAt.size) S.syncShm();          // shm coherence at every boundary
+          S.sigDelivered = false;
+          const dv = S.predeliver(); if (dv !== null) return dv;
+          const r = S.sys(sysname, map(a2));
+          if (process.env.WALI_TRACE) process.stderr.write(`[p${S.pid}:${S.syscalls}] ${sysname}(${a2.join(',')}) = ${r}\n`);
+          if (exitRing) ringPush(`[p${S.pid}:${S.syscalls}] ${sysname}(${a2.join(',')}) = ${r}${ringPath(S, sysname, a2)}`);
+          return r;
+        };
       } else if (name === '__wasm_thread_spawn') wali[name] = () => -11;   // no threads in the farm host:
         // pthread_create fails with EAGAIN (an i32 import: the generic 0n stub below trapped every GTK
         // program, "Cannot convert a BigInt value to a number", which starts a GLib thread at init)
@@ -2021,69 +1582,6 @@ class Process {
     } finally { this.retire(); }
   }
 
-  // JSPI: run _start as a promising export so its blocking syscalls can suspend.
-  async runAsync() {
-    procCount++;
-    const mod = getModule(this.modPath);
-    this.inst = new WebAssembly.Instance(mod, this.makeImports(mod));
-    this.memory = this.inst.exports.memory; this.membuf = null; this.refresh();
-    return this._drive(false);
-  }
-
-  // the run loop: each time _start returns we check whether it was a real exit or an
-  // Asyncify fork-unwind; on a fork we spawn the child (a memory copy) and rewind.
-  async _drive(rewind) {
-    try { return await this._driveInner(rewind); } finally { this.retire(); }
-  }
-  async _driveInner(rewind) {
-    const start = WebAssembly.promising(this.inst.exports._start);
-    if (rewind) this.inst.exports.asyncify_start_rewind(this.asyncifyBuf);
-    this._promised = true; // suspension is legal from here on (log_execution slow path)
-    for (;;) {
-      try { await start(); }
-      catch (e) {
-        if (e instanceof ExitError) return e.code & 0xff;
-        process.stderr.write(`[wali-host] trap in pid ${this.pid}: ${e.stack || e}\n`);
-        return 139;
-      }
-      if (this.forkState !== 'unwinding') return 0; // genuine _start return
-      this.inst.exports.asyncify_stop_unwind();
-      const childPid = nextPid++;
-      if (process.env.WALI_SCHED_DBG) process.stderr.write(`[sched] fork pid=${this.pid} -> child pid=${childPid}\n`);
-      const child = this.spawnForkChild(childPid);
-      const ctask = child._drive(true).then((code) => { if (process.env.WALI_SCHED_DBG) process.stderr.write(`[sched] exit fork pid=${childPid} code=${code}\n`); releaseFds(child.fds); this.reaped.set(childPid, code); this.childTasks.delete(childPid); postSignal(this, SIG.CHLD); wakeWaiters(this); });
-      inflight.add(ctask); ctask.finally(() => inflight.delete(ctask));
-      this.childTasks.set(childPid, ctask);
-      this.forkRet = BigInt(childPid); this.forkState = 'rewinding';       // parent gets the child pid
-      this.inst.exports.asyncify_start_rewind(this.asyncifyBuf);
-      // loop: re-enter _start, which rewinds to the fork point and SYS_fork returns childPid
-    }
-  }
-
-  // fork: a child Process on a fresh instance whose memory is a byte copy of ours,
-  // rewound to the same fork point (SYS_fork will return 0 in the child).
-  spawnForkChild(childPid) {
-    const mod = getModule(this.modPath);
-    const child = new Process(this.modPath, this.argv, this.env, new Map(), this.cwd.p);
-    procs.delete(child.pid);                 // re-register under the pid fork() reported
-    child.pid = childPid; child.pgid = this.pgid; child.ppid = this.pid; child.cred = { ...this.cred };
-    procs.set(childPid, child);
-    child.fds = new Map([...this.fds].map(([k, v]) => { v.shared = true; return [k, { ...v }]; })); // both sides shared: closing one copy must not tear down the backing fd/socket
-    for (const v of child.fds.values()) child.bumpFifo(v);
-    child.nextFd = this.nextFd; child.heapBrk = this.heapBrk; child.ctty = this.ctty;
-    child.umask = this.umask;
-    // POSIX: fork inherits signal dispositions and the blocked mask (sshd/make rely on it)
-    child.sig.handlers = new Map(this.sig.handlers); child.sig.mask = this.sig.mask;
-    for (const [b, at] of this.shmAt) child.shmAt.set(b, { seg: at.seg, shadow: Buffer.from(at.shadow) }); // shm attachments survive fork
-    child.inst = new WebAssembly.Instance(mod, child.makeImports(mod));
-    child.memory = child.inst.exports.memory; child.membuf = null; child.refresh();
-    const need = this.memory.buffer.byteLength - child.memory.buffer.byteLength;
-    if (need > 0) child.memory.grow(Math.ceil(need / PAGE));
-    Buffer.from(child.memory.buffer).set(Buffer.from(this.memory.buffer)); // inherit parent memory (5x faster than whole-SAB Uint8Array.set)
-    child.membuf = null; child.refresh();
-    child.asyncifyBuf = this.asyncifyBuf; child.forkState = 'rewinding'; child.forkRet = 0n;
-    return child;
-  }
 }
 // WALI_EXITLOG=<file> (the farm's native-mode configure): a program that exits nonzero appends its
 // argv, cwd and last syscalls there -- configure's ./conftest exited 3 under wali-run for ICU (R55,
@@ -2169,7 +1667,7 @@ function runNative(np, argv, envp, fdTable, cwd) {
   if (feed.length) { const f = feed[0]; input = Buffer.concat(f.chunks); f.chunks = []; }
   const env = {}; for (const e of envp) { const k = e.indexOf('='); if (k > 0) env[e.slice(0, k)] = e.slice(k + 1); }
   const r = require('child_process').spawnSync(np, argv.slice(1), { argv0: argv[0], cwd, env, stdio, input, maxBuffer: 1 << 30 });
-  for (const i of [1, 2]) if (fill[i] && r.output && r.output[i] && r.output[i].length) { fill[i].chunks.push(Buffer.from(r.output[i])); wakePipe(fill[i]); }
+  for (const i of [1, 2]) if (fill[i] && r.output && r.output[i] && r.output[i].length) { fill[i].chunks.push(Buffer.from(r.output[i])); }
   if (r.error) return null;
   return r.status !== null ? r.status : 128 + (require('os').constants.signals[r.signal] || 0);
 }
@@ -2196,28 +1694,8 @@ function runProgram(p, argv, envp, fdTable, cwd, selfPath, cred, asPid, depth) {
   const np = nativeExecPath(pabs, envp); if (np) return runNative(np, argv, envp, fdTable, cwd);
   const mp = resolveModulePath(pabs, selfPath);
   if (!mp) { process.stderr.write(`[wali-host] execve: cannot resolve ${p}\n`); return null; }
-  const proc = new Process(mp, argv, envp, fdTable, cwd); if (cred) proc.cred = credExec(cred); if (asPid) { const old = procs.get(asPid); procs.delete(proc.pid); proc.pid = asPid; proc.pgid = old ? old.pgid : asPid; if (old && old.ppid) proc.ppid = old.ppid; else for (const P of procs.values()) if (P.childTasks && P.childTasks.has(asPid)) { proc.ppid = P.pid; break; } procs.set(asPid, proc); } applySuid(proc, mp);
+  const proc = new Process(mp, argv, envp, fdTable, cwd); if (cred) proc.cred = credExec(cred); if (asPid) { const old = procs.get(asPid); procs.delete(proc.pid); proc.pid = asPid; proc.pgid = old ? old.pgid : asPid; if (old && old.ppid) proc.ppid = old.ppid; procs.set(asPid, proc); } applySuid(proc, mp);
   return proc.run();
-}
-
-// JSPI variant: run the child concurrently (its blocking syscalls suspend, not stall)
-async function runProgramAsync(p, argv, envp, fdTable, cwd, selfPath, cred, asPid, depth) {
-  const base = path.basename(p);
-  if (base === 'cc' || base === 'clang' || base === 'wcc') return runProgram(p, argv, envp, fdTable, cwd, selfPath, cred, asPid); // native compile stays sync
-  const pabs = (p.startsWith('/') || !p.includes('/')) ? p : path.resolve(cwd, p);
-  if ((depth || 0) < 4) {
-    const sc = scriptExecRewrite(pabs, argv);
-    if (sc) return runProgramAsync(sc.path, sc.argv, envp, fdTable, cwd, selfPath, cred, asPid, (depth || 0) + 1);
-  }
-  const np = nativeExecPath(pabs, envp); if (np) { await new Promise(res => setImmediate(res)); return runNative(np, argv, envp, fdTable, cwd); }
-  const mp = resolveModulePath(pabs, selfPath);
-  if (!mp) { process.stderr.write(`[wali-host] execve: cannot resolve ${p}\n`); return null; }
-  const proc = new Process(mp, argv, envp, fdTable, cwd); if (cred) proc.cred = credExec(cred); if (asPid) { const old = procs.get(asPid); procs.delete(proc.pid); proc.pid = asPid; proc.pgid = old ? old.pgid : asPid; if (old && old.ppid) proc.ppid = old.ppid; else for (const P of procs.values()) if (P.childTasks && P.childTasks.has(asPid)) { proc.ppid = P.pid; break; } procs.set(asPid, proc); } applySuid(proc, mp);
-  if (process.env.WALI_SCHED_DBG) process.stderr.write(`[sched] start pid=${proc.pid} ${path.basename(mp)} argv=[${argv.join(' ')}]\n`);
-  await new Promise(res => setImmediate(res)); // clean JS stack: the child's _start must not run inside the parent's suspending import (SuspendError)
-  const code = await proc.runAsync();
-  if (process.env.WALI_SCHED_DBG) process.stderr.write(`[sched] exit  pid=${proc.pid} ${path.basename(mp)} code=${code}\n`);
-  return code;
 }
 
 // ---- main ----
@@ -2233,17 +1711,13 @@ if (process.env.WALI_ARGV0) rootArgv[0] = process.env.WALI_ARGV0; // some progra
   const t0 = Date.now();
   const root = new Process(path.resolve(wasmPath), rootArgv, rootEnv, rootFds, process.cwd());
   rootProc = root;
-  if (JSPI) process.on('SIGINT', () => { // host Ctrl-C -> guest foreground group (pty pgrp if set, else the root)
-    let fg = 0; for (const p of ptys.values()) if (p.pgrp) fg = p.pgrp;
-    if (!(fg && signalPgrp(fg, SIG.INT))) postSignal(rootProc, SIG.INT);
-  });
-  const code = JSPI ? await root.runAsync() : root.run();
+  const code = root.run();
   if (exitRing && code !== 0) try {
     fs.appendFileSync(process.env.WALI_EXITLOG, `== exit=${code} argv=${JSON.stringify(process.argv.slice(2))} cwd=${process.cwd()} env=${rootEnv.length} vars/${rootEnv.join('').length}B names=${rootEnv.map(e => e.split('=')[0]).join(',')}\n${exitRing.join('\n')}\n`);
   } catch {}
   // Only on request: a program's stderr is often captured with its stdout (`foo-config --cflags
   // 2>&1`: perl-dbd-odbc got "[wali-host] exit=0 ..." among odbc_config's flags), and a real
   // Linux program prints nothing of the kind.
-  if (process.env.WALI_HOST_STATS) process.stderr.write(`[wali-host] exit=${code} procs=${procCount} syscalls=${syscallTotal} wall=${((Date.now() - t0) / 1000).toFixed(2)}s${JSPI ? ` [jspi] suspends=${pipeSuspends}pipe/${waitSuspends}wait` : ''}\n`);
+  if (process.env.WALI_HOST_STATS) process.stderr.write(`[wali-host] exit=${code} procs=${procCount} syscalls=${syscallTotal} wall=${((Date.now() - t0) / 1000).toFixed(2)}s\n`);
   process.exit(code);
 })();

@@ -59,12 +59,11 @@ jobs:
       - name: Link
         run: |
           TAG=$(node -e "console.log(JSON.parse(process.env.REQ).tag)")
-          REL="https://github.com/${{ github.repository }}/releases/download/$TAG"
-          curl -fsSL --retry 5 --retry-delay 5 -o index.json "$REL/index.json"
+          bash build/farm/run-file.sh "$TAG" index.json index.json
           # a merged index (pdftools-index: a canary over a full run) has no overlays of its own:
           # "overlays": [tags] names the releases whose overlays, extracted in that order (later
           # wins), make the ones libtest reads. A release's overlays come in parts under GitHub's
-          # 2 GiB asset limit (publish.sh): overlays.tar.gz, overlays-2.tar.gz, ...
+          # 2 GiB asset limit (publish-run.mjs): overlays.tar.gz, overlays-2.tar.gz, ...
           OV=$(node -e "console.log((JSON.parse(process.env.REQ).overlays||[]).join(' '))")
           mkdir -p "$RUNNER_TEMP/ov"
           for t in ${OV:-$TAG}; do
@@ -72,11 +71,11 @@ jobs:
             # archive) must not replace an earlier release's working one (R110's libx11, libxft,
             # libxmu: "no archive" over farm-91/92's). Releases before farm R112 shipped those.
             : > "$RUNNER_TEMP/skip"
-            curl -fsSL --retry 5 --retry-delay 5 "https://github.com/${{ github.repository }}/releases/download/$t/index.json" 2>/dev/null |
-              node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{for(const p of Object.keys(JSON.parse(s).failed||{}))console.log(p+'.overlay.tar.gz')}catch{}})" > "$RUNNER_TEMP/skip" || true
+            bash build/farm/run-file.sh "$t" index.json "$RUNNER_TEMP/t.json" &&
+              node -e "for(const p of Object.keys(JSON.parse(require('fs').readFileSync(process.argv[1])).failed||{}))console.log(p+'.overlay.tar.gz')" "$RUNNER_TEMP/t.json" > "$RUNNER_TEMP/skip" || true
             echo "overlays of $t: skipping $(wc -l < "$RUNNER_TEMP/skip") failed packages"
             for n in "" -2 -3 -4 -5 -6 -7 -8; do
-              curl -fsSL --retry 5 --retry-delay 10 -o "$RUNNER_TEMP/o.tgz" "https://github.com/${{ github.repository }}/releases/download/$t/overlays$n.tar.gz" || break
+              bash build/farm/run-file.sh "$t" "overlays$n.tar.gz" "$RUNNER_TEMP/o.tgz" || break
               tar xzf "$RUNNER_TEMP/o.tgz" -C "$RUNNER_TEMP/ov" --exclude-from="$RUNNER_TEMP/skip"; rm -f "$RUNNER_TEMP/o.tgz"
             done
           done
@@ -115,7 +114,7 @@ jobs:
           get() { tag=$1 dir=$2; shift 2; for f in "$@"; do
             curl -fsSL --retry 5 --retry-delay 5 -o "$dir/$f" "https://github.com/${{ github.repository }}/releases/download/$tag/$f" || return 1; done; }
           mkdir -p dl/farm dl/rt dl/kernel
-          get "$(T tag)" dl/farm index.json
+          bash build/farm/run-file.sh "$(T tag)" index.json dl/farm/index.json
           get "$(T busybox)" dl/rt busybox.wasm busybox.links
           get "$(T python)" dl/rt python_cxx.wasm python-ext.tar.gz _sysconfigdata__linux_x86_64-linux-gnu.py
           get "$(T perl)" dl/rt perl.wasm perllib.tar.gz
@@ -154,8 +153,7 @@ jobs:
       - name: Merge + publish
         run: |
           TAG=$(node -e "console.log(JSON.parse(process.env.REQ).tag)")
-          curl -fsSL --retry 5 --retry-delay 5 -o index.json "https://github.com/${{ github.repository }}/releases/download/$TAG/index.json"
+          bash build/farm/run-file.sh "$TAG" index.json index.json
           node tests/farm/merge.mjs res index.json package-index.json e2e.json | tee summary.txt
           { echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          # (the upload is one API call; when the hour's API quota is spent, retry for up to 10 min)
-          for t in $(seq 1 20); do gh release upload "$TAG" --clobber e2e.json && break; sleep 30; done
+          node build/farm/run-put.mjs "$TAG" e2e.json   # next to the run's index

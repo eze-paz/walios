@@ -247,6 +247,9 @@ function boot() {
       // point at this path). Surface it loudly instead.
       if (!msg.blobs['/etc/ssl/certs/ca-certificates.crt'])
         console.warn('[walios] cacert.pem missing (/walios/cacert.pem 404?) -- HTTPS certificate verification will fail for all apps');
+      // The size as it is now: the fonts may have arrived since runMessage was called, and the kernel takes
+      // this one over the 'winsize' sent then (nano drew 161 columns in a window of 147).
+      msg.cols = term.cols; msg.rows = term.rows;
       worker.postMessage(msg);
     })
     .catch((e) => term.write('\r\n\x1b[91m[walios] boot failed: ' + ((e && e.message) || e) + '\x1b[0m\r\n'));

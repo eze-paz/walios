@@ -110,7 +110,7 @@ int main(void)
     double x = 1.0; void *av[] = { &x, &p }; double out2; ffi_call(&ccif, FFI_FN(code), &out2, av);
     CHECK("closure through ffi_call", out2 == 1.0 + 42 + 12);
     ffi_closure_free(c); }
-  /* callees that make syscalls which may block or suspend (in-process engine: JSPI) */
+  /* callees that make syscalls which may block */
   { ffi_type *t[] = { &ffi_type_uint32 }; ffi_prep_cif(&cif, FFI_DEFAULT_ABI, 1, &ffi_type_sint, t);
     uint32_t us = 2000; void *av[] = { &us }; ffi_call(&cif, FFI_FN(usleep), &r, av);
     CHECK("ffi_call of usleep", (int)r == 0); }

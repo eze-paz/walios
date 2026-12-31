@@ -1,4 +1,4 @@
-/* Real fork() (Asyncify): returns twice, child is a memory copy. JSPI-only. */
+/* Real fork() (Asyncify): returns twice, child is a memory copy. */
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>

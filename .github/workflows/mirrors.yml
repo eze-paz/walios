@@ -6,7 +6,7 @@ name: mirrors
 on:
   push:
     branches: [main]
-    paths: ['package-index.json', 'settings.json', 'build/farm/cdn/mirrors.mjs', 'build/farm/cdn/package-index.mjs', '.github/workflows/mirrors.yml']
+    paths: ['package-index.json', 'settings.json', 'build/farm/cdn/mirrors.mjs', 'build/farm/cdn/package-index.mjs', 'build/farm/cdn/releases.mjs', '.github/workflows/mirrors.yml']
   schedule:
     - cron: '17 4 * * *'
   workflow_dispatch:
@@ -15,7 +15,7 @@ concurrency: { group: mirrors, cancel-in-progress: false }
 jobs:
   mirrors:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 350   # GitHub's rate limits slow a first fill of >1000 files; a run cut short resumes
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

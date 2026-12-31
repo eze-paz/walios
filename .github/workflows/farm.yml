@@ -1,5 +1,5 @@
 # walios build farm: Alpine aports -> wasm32-wali, built in parallel on GitHub runners,
-# published as a release; build/farm/cdn/dropbox-mirror.mjs puts its packages on Dropbox.
+# put into the permanent releases (publish-run.mjs); cdn/dropbox-mirror.mjs puts its packages on Dropbox.
 # Up to 28 waves follow the dependency graph (Alpine's goes 25 deep); libraries built in a wave reach the next ones as
 # overlay artifacts. See build/farm/.
 name: farm
@@ -16,8 +16,8 @@ on:
       all:    { description: 'Build the whole catalog (ignores sample)', type: boolean, default: false }
       max:    { description: 'Cap on packages incl. dependency closure', required: false, default: '400' }
       chunk:  { description: 'Packages per job', required: false, default: '4' }
-      publish: { description: 'Publish a release', type: boolean, default: true }
-      base:   { description: 'Releases whose libraries to build on (space separated); set max to the number of pkgs', required: false, default: '' }
+      publish: { description: 'Publish into the permanent releases', type: boolean, default: true }
+      base:   { description: 'Farm runs (tags) whose libraries to build on (space separated); set max to the number of pkgs', required: false, default: '' }
 
 permissions:
   contents: write
@@ -360,7 +360,6 @@ jobs:
       - name: Release
         if: needs.plan.outputs.publish == '1'
         env: { GH_TOKEN: '${{ github.token }}' }
-        # ~1000 files per release: runnable packages past the index's SPILL go to $TAG-b
-        # (make-index wrote them to res/spill.txt), and all overlays travel as one tarball.
-        # Resumable and rate-limit aware; a publish cut short reruns via farm-publish.yml.
-        run: bash build/farm/publish.sh "$TAG"
+        # Into the permanent releases packages-1, packages-2, ... (cdn/releases.mjs), never a new
+        # release per run. Resumable and rate-limit aware; a publish cut short reruns via farm-publish.yml.
+        run: node build/farm/publish-run.mjs "$TAG"

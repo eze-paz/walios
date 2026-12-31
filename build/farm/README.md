@@ -1,7 +1,7 @@
 # Build farm on GitHub Actions
 
-Cross-compiles Alpine aports to `wasm32-wali` on free GitHub runners, and publishes the
-results as a release. Each run plans and builds once and publishes once.
+Cross-compiles Alpine aports to `wasm32-wali` on free GitHub runners, and puts the
+results into this repo's permanent releases. Each run plans and builds once and publishes once.
 
 - **Run it:** Actions → **farm** → Run workflow. Or commit a change to
   `build/farm/request.json` on `main`; it takes the same keys as the inputs below. That way a
@@ -32,6 +32,8 @@ results as a release. Each run plans and builds once and publishes once.
   - **Outputs:** a result row, the `.wasm`, and an `.overlay.tar.gz` of what it installed.
 - **`make-index.js`:** writes the published package index, `index.json`. For each package
   it records version, kind, file, size and sha256, plus the failures and their reasons.
+- **`publish-run.mjs`:** puts a run's files into the permanent releases, `packages-1`, `packages-2`,
+  ... (`cdn/releases.mjs`). **`run-file.sh`** fetches a run's index, overlays or logs from there.
 
 ## Waves and libraries
 
@@ -57,6 +59,7 @@ Rerun those with `pkgs`.
 
 ## Consuming it
 
-Each release is a frozen snapshot, tagged `farm-YYYY-MM-DD-<run>`. `build/farm/cdn/dropbox-mirror.mjs`
-copies its files to the package server, Dropbox (`/walios-pkgs/<tag>/`), the only place hosts
-fetch them from. `index.json` maps each package name to its file.
+Each run has a tag, `farm-YYYY-MM-DD-<run>`, but no release of its own. Its packages are in the
+permanent releases, named by their content (`<sha8>-<file>`, never overwritten), and its index is
+`<tag>.index.json` there: it maps each package name to its file. `build/farm/cdn/dropbox-mirror.mjs
+<tag>` copies the files to the package server, Dropbox, the only place hosts fetch them from.

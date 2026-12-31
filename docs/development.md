@@ -26,7 +26,7 @@ One level down:
 | `build/os/` | one folder per program built by its own script: busybox, CPython, perl, lua, openssh, the root filesystem... |
 | `build/workarounds/` | every package that needs more than its name: recipe overrides (`aports/`), packaging rules (`pkg/`), per-package flag lists. The goal is for this folder to shrink |
 | `build/farm/` | the GitHub Actions jobs that build Alpine's packages and publish them (`cdn/`: the mirrors) |
-| `tests/c/` | C regression tests run under the Node host (`tests/c/run.sh`): fs, pipes, pty, signals, epoll, shm, creds... |
+| `tests/c/` | C regression tests (`tests/c/run.sh`), under the Node host and in the real kernel: fs, pipes, pty, signals, fork, epoll, shm, creds... |
 | `tests/e2e/`, `tests/vfs/` | browser end-to-end tests of the kernel and the OPFS bridge; the VFS provider protocol and its conformance suite |
 | `tests/farm/` | every package a farm release built, run in the real kernel (headless Chromium); pjdfstest; the XFCE rig |
 | `tests/bench/` | benchmarks: `python/` (the CPU benchmark against Pyodide, v86, container2wasm, TabLinux, WebVM) and one-off measurements |
@@ -48,8 +48,23 @@ and reloads once. The OS images still come from the package CDN.
 
 For internet access in the page, see [networking](networking.md).
 
+## Do not use JSPI
+
+> **Warning:** don't build anything in Walios on JSPI (JavaScript Promise Integration:
+> `WebAssembly.promising` and `WebAssembly.Suspending`). Browser support is not mainstream
+> enough yet, and a feature that depends on it breaks Walios for real users.
+
+It is not needed either. Every process runs in its own worker, so a system call that has to
+wait blocks that worker (`Atomics.wait` on shared memory) while the kernel and the other
+processes go on. `fork()` uses Asyncify, which is a pass over the wasm file and works in every
+browser. This goes for tests and tools too: what needs several processes at once is tested in
+the real kernel (`tests/c/src-kernel/`).
+
 ## Tests
 
+- `tests/c/run.sh` compiles the C tests and runs them: `src/` under the Node host, one process
+  at a time; `src-kernel/` (fork, job control, live shared memory) in the real kernel, in
+  headless Chromium. It needs the compiler, on Linux or WSL: source the toolchain's `env.sh` first.
 - `node tests/checks/site-smoke.mjs` boots the site headless and runs the commands
   of [what runs](what-runs.md#a-session-on-the-public-page). Pass `--url https://eze-paz.github.io/walios/` to test the live page.
 
@@ -59,7 +74,7 @@ Nothing in the package releases is hand-written wasm. It is all upstream source 
 with the WALI toolchain.
 
 - **The farm** (`build/farm/`, `.github/workflows/farm.yml`) builds Alpine aports in parallel
-  shards and publishes each run as a `farm-*` release with an `index.json`.
+  shards and puts each run into the permanent releases with an index.
 - **Runtimes** (`build/os/`) are busybox, CPython, perl, lua and libffi.
 - **clang.wasm** is [YoWASP](https://yowasp.org/)'s LLVM 22 build, converted to import a shared
   memory (threads need it). It is served from the package mirrors like the other OS images.

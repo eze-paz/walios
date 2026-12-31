@@ -61,8 +61,15 @@ async function session(name, cmd, user) {
 
 let code = 0;
 try {
+  // The package index comes late, so the fonts always arrive while the start message is being made:
+  // the order in which programs were told the size from before the fonts.
+  await page.route(/package-index\.json/, async (r) => { await new Promise((f) => setTimeout(f, 2500)); r.continue(); });
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await until('boot', prompt); await type('apk add htop; id -u; sleep 300 &\n'); await until('apk', (s) => /^\d+$/m.test(s) && prompt(s), 90000);
+  // Programs must be told the size the page draws, also when the fonts came after the first measure.
+  await type('stty size\n'); await until('stty', (s) => /^\d+ \d+$/m.test(s) && prompt(s));
+  const told = (await screen()).match(/^\d+ \d+$/m)[0], drawn = await page.evaluate(() => term.rows + ' ' + term.cols);
+  if (told !== drawn) throw new Error(`terminal size: programs are told ${told}, the page draws ${drawn}`);
   await session('root', 'htop', 'root');
   await until('prompt', prompt); await type('adduser -D tux; id tux\n'); await until('adduser', (x) => /uid=1000\(tux\)/.test(x));
   await session('uid 1000', 'su tux -c htop', 'tux');

@@ -271,7 +271,7 @@ done
 # setting MPFR provides for that. Global, so every program including mpfr.h sees the same ABI.
 # -O2 unless the command line has its own -O (CFLAGS carry -O2 as abuild's do, so a recipe that
 # rewrites or drops it -- libgcrypt's jitter RNG must be -O0 -- is obeyed).
-# -msimd128: the baseline vector unit, as SSE2 is on x86-64 (every engine with JSPI or COI has it).
+# -msimd128: the baseline vector unit, as SSE2 is on x86-64 (every browser that runs walios has it).
 # __builtin_return_address: wasm has no readable return address (clang: "Non-Emscripten
 # WebAssembly hasn't implemented __builtin_return_address", gnutls' key_share.c in R52); 0 is
 # what GCC gives when it cannot find one, and what Emscripten's emscripten_return_address does.

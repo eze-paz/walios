@@ -24,15 +24,10 @@ export const SETTINGS_PATH = path.join(ROOT, 'settings.json');
 // The Cloudflare mirror: a Worker (build/farm/cdn/worker.js) that serves GitHub Release assets of this
 // repo with the headers a browser needs: /<release tag>/<asset name>.
 export const CLOUDFLARE = 'https://walios-pkgs.gasn2-04a.workers.dev/';
-// OS images are assets of one release, named by content: <sha256[0:8]>-<path, '/' -> '_'>.
-export const OS_RELEASE = 'os-files';
-export const osAssetName = (key, sha) => sha.slice(0, 8) + '-' + key.replace(/\//g, '_');
-// A file's Cloudflare link: asset <asset> of release <release>. A farm file ("<release tag>/<file>")
-// is an asset of the release the farm built it in; an OS image is an asset of OS_RELEASE
-// (osAssetName). ?v= makes the link change with the bytes (the kernel keeps ?v= links in Cache
-// Storage).
+// A file's Cloudflare link: asset <sha256[0:8]>-<name> of a permanent release, packages-1,
+// packages-2, ... (releases.mjs). ?v= makes the link change with the bytes (the kernel keeps ?v=
+// links in Cache Storage).
 export const cloudflareUrl = (release, asset, sha) => CLOUDFLARE + release + '/' + asset + '?v=' + sha.slice(0, 8);
-export const cloudflareOsUrl = (key, sha) => cloudflareUrl(OS_RELEASE, osAssetName(key, sha), sha);
 // The release and asset a Cloudflare link names.
 export function cloudflareAsset(url) {
   const m = /^https:\/\/walios-pkgs\.gasn2-04a\.workers\.dev\/([A-Za-z0-9][A-Za-z0-9._+-]*)\/([A-Za-z0-9][A-Za-z0-9._+-]*)\?v=([0-9a-f]{8})$/.exec(url || '');

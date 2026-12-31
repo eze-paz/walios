@@ -5,8 +5,8 @@
  * as `get(PyObject *self)` and let CPython call it with one more argument. Every native
  * ABI ignores the extra argument; wasm's call_indirect traps on the signature mismatch
  * ("function signature mismatch", kiwisolver's Variable.value() is the first one met).
- * CPython has the fix only for Emscripten, where it goes through JS. Here it stays in wasm
- * (a JS frame would break JSPI suspension in the callee): clang's
+ * CPython has the fix only for Emscripten, where it goes through JS. Here it stays in wasm:
+ * clang's
  * __builtin_wasm_test_function_pointer_signature is a ref.test on the table entry, so the
  * call is made with exactly as many arguments as the function takes.
  *
