@@ -35,5 +35,4 @@ jobs:
         run: |
           V=$(node -p "require('./package-index.json').packages.git.ver")
           tag=gittests-$V-${{ github.run_number }}
-          gh release create "$tag" out/git-tests-$V.tar.gz --prerelease --title "$tag" \
-            --notes "git $V test suite (t/ + WALI test helpers) for walios; built by tests/git/helpers.sh"
+          node build/farm/cdn/put.mjs "$tag" out/git-tests-$V.tar.gz

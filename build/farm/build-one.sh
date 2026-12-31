@@ -335,12 +335,12 @@ if [ -n "$srcs" ]; then
              "https://src.fedoraproject.org/repo/pkgs/${src_name%%[-_]*}/$src_name/sha512/$sha/$src_name"; do
       dl "$u" && [ "$(sha512sum "$bdir/$src_name" | cut -d' ' -f1)" = "$sha" ] && { echo "farm: $src_name from $u (sha512 checked)" >> "$log"; return 0; }
     done; return 1; }
-  # Then the farm's own copy (release "sources" on this repo): files whose hosts never answer the
+  # Then the farm's own copy (build "sources", cdn/get.sh): files whose hosts never answer the
   # runners (invisible-mirror.net times out for them: ncurses' weekly snapshots, which Alpine's
   # distfiles lag behind). Taken only when the recipe lists its sha512 and it matches.
   ghsrc() { local sha; sha=$(apk sha512sums | awk -v n="$src_name" '$2 == n { print $1 }'); [ -n "$sha" ] || return 1
-    dl "https://github.com/eze-paz/walios/releases/download/sources/$src_name" &&
-      [ "$(sha512sum "$bdir/$src_name" | cut -d' ' -f1)" = "$sha" ] && { echo "farm: $src_name from the sources release (sha512 checked)" >> "$log"; return 0; }
+    bash "$HERE/cdn/get.sh" sources "$src_name" "$bdir/$src_name" &&
+      [ "$(sha512sum "$bdir/$src_name" | cut -d' ' -f1)" = "$sha" ] && { echo "farm: $src_name from the farm's own copy (sha512 checked)" >> "$log"; return 0; }
     return 1; }
   # GNU's mirror network for a ftp.gnu.org URL (it timed out for the runners all R80 long:
   # readline's patches, then lua5.4 and bash without readline). Checked like mirror().

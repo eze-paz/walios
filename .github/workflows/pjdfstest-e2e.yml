@@ -30,7 +30,7 @@ jobs:
       - name: Inputs
         run: |
           get() { tag=$1 dir=$2; shift 2; for f in "$@"; do
-            curl -fsSL --retry 5 --retry-delay 5 -o "$dir/$f" "https://github.com/${{ github.repository }}/releases/download/$tag/$f" || return 1; done; }
+            bash build/farm/cdn/get.sh "$tag" "$f" "$dir/$f" || return 1; done; }
           mkdir -p dl/rt dl/f dl/linux
           get "$(node -p 'require("./tests/farm/request.json").busybox')" dl/rt busybox.wasm busybox.links
           curl -fsSL --retry 5 --retry-delay 5 -o dl/rt/rootfs.tar.gz "$(node build/farm/cdn/package-index.mjs --url rootfs.tar.gz)"

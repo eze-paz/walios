@@ -93,7 +93,7 @@ cp wali-musl/arch/aarch64/bits/float.h "$SYSROOT/include/bits/float.h"
 # libffi, WALI port (build/compiler/libffi: the kernel does the calls and closures, env.__wali_ffi_*),
 # for _ctypes -- the farm toolchain's sysroot carries the same archive (build/compiler/toolchain.sh)
 FFI_TGZ=libffi-wali$([ "${WALI_ABI:-wali}" = ilp32 ] && echo 32).tar.gz
-[ -f "$FFI_TGZ" ] || curl -sSfL -o "$FFI_TGZ" https://github.com/eze-paz/walios/releases/download/toolchain-2026-10-31/$FFI_TGZ
+[ -f "$FFI_TGZ" ] || bash "$HERE/../../farm/cdn/get.sh" toolchain-2026-10-31 "$FFI_TGZ" "$FFI_TGZ"
 tar xzf "$FFI_TGZ" -C "$SYSROOT" --strip-components=1
 [ -f "$SYSROOT/lib/libffi.a" ] && [ -f "$SYSROOT/include/ffi.h" ] || { echo "libffi: not in the sysroot" >&2; exit 1; }
 

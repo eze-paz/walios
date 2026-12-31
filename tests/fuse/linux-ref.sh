@@ -21,7 +21,7 @@ PT="$W0/libfuse/build/example/passthrough"; export LD_LIBRARY_PATH="$W0/libfuse/
 # pjdfstest, the program; the tests: walios' release copy (the same scripts byte for byte)
 git clone -q --depth 1 https://github.com/pjd/pjdfstest.git pjd || { sum "pjdfstest clone FAIL"; exit 1; }
 ( cd pjd && sum "pjdfstest $(git rev-parse --short HEAD)" && autoreconf -ifs >/dev/null 2>&1 && ./configure >/dev/null && make >/dev/null ) || { sum "pjdfstest build FAIL"; exit 1; }
-curl -fsSL -o tests.tar.gz "https://github.com/eze-paz/walios/releases/download/$TAG/pjdfstest-tests.tar.gz" || { sum "tests download FAIL"; exit 1; }
+bash "$GITHUB_WORKSPACE/build/farm/cdn/get.sh" "$TAG" pjdfstest-tests.tar.gz tests.tar.gz || { sum "tests download FAIL"; exit 1; }
 mkdir -p /opt/pjd && tar xzf tests.tar.gz -C /opt/pjd && cp pjd/pjdfstest /opt/pjd/pjdfstest/pjdfstest
 cd /opt/pjd/pjdfstest
 FILES=$(ls -d */*.t | sort)

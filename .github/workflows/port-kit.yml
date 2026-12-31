@@ -27,4 +27,4 @@ jobs:
       - env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           T=port-kit-${{ github.run_number }}
-          gh release create "$T" --prerelease --target "${{ github.sha }}" -t "$T" -n "port build kit (build/compiler/port-kit/make-kit.sh)" "$RUNNER_TEMP/kit/port-kit.tar.gz"
+          node build/farm/cdn/put.mjs "$T" "$RUNNER_TEMP/kit/port-kit.tar.gz"

@@ -49,7 +49,7 @@ jobs:
       - name: Inputs (busybox + rootfs from main's e2e request, kernel/, blink.wasm)
         run: |
           get() { tag=$1 dir=$2; shift 2; for f in "$@"; do
-            curl -fsSL --retry 5 --retry-delay 5 -o "$dir/$f" "https://github.com/${{ github.repository }}/releases/download/$tag/$f" || return 1; done; }
+            bash build/farm/cdn/get.sh "$tag" "$f" "$dir/$f" || return 1; done; }
           mkdir -p dl/rt dl/kernel
           get "$(node -e "console.log(require('./tests/farm/request.json').busybox)")" dl/rt busybox.wasm busybox.links
           get "$BLINK_RELEASE" dl/rt blink.wasm
@@ -73,7 +73,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-        with: { sparse-checkout: tests/x86 }
+        with: { sparse-checkout: "tests/x86\nbuild/farm/cdn" }
       - uses: actions/download-artifact@v4
         with: { pattern: 'x86-*', path: res, merge-multiple: true }
       - name: Merge + publish
@@ -81,6 +81,4 @@ jobs:
           node tests/x86/merge.mjs res tests/x86/targets.txt x86.json | tee summary.txt
           { echo '```'; head -c 60000 summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           R=x86-${{ github.run_number }}
-          gh release create "$R" --prerelease --target "${{ github.sha }}" --title "$R" \
-            --notes "x86 pilot: catalog packages without a working port, run as Alpine edge x86-64 builds under Blink ($BLINK_RELEASE) in walios kernel/" \
-            x86.json summary.txt
+          node build/farm/cdn/put.mjs "$R" x86.json summary.txt

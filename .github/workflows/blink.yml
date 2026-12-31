@@ -1,6 +1,6 @@
 # blink.wasm: the x86-64 user-mode emulator (build/os/blink) for walios' "any Linux binary"
 # fallback. Builds it with the farm toolchain, then runs real x86-64 programs under it on the
-# runner (wasm through tests/host/host.js) and publishes a blink-wali-<run> release.
+# runner (wasm through tests/host/host.js) and keeps it as build blink-wali-<run> (prototypes release).
 name: blink
 on:
   workflow_dispatch:
@@ -104,6 +104,4 @@ jobs:
         run: |
           tag=blink-wali-${{ github.run_number }}
           cd "$RUNNER_TEMP/out"
-          gh release create "$tag" -R "${{ github.repository }}" --prerelease --title "$tag" \
-            --notes "blink.wasm from ${{ github.sha }} (build/os/blink)" \
-            blink.wasm smoke.log probes.log configure.log $( [ -f alpineprobe.log ] && echo alpineprobe.log ) x86root.tar.gz pyroot.tar.gz $( [ -f cpdiag.log ] && echo cpdiag.log ) $( [ -f cpytest.log ] && echo cpytest.log ) $(ls cpytest-*.log 2>/dev/null) $( [ -f pipprobe.log ] && echo pipprobe.log ) $( [ -f bench.log ] && echo bench.log ) $(ls pipprobe-*.log 2>/dev/null)
+          node "$GITHUB_WORKSPACE/build/farm/cdn/put.mjs" "$tag" blink.wasm smoke.log probes.log configure.log $( [ -f alpineprobe.log ] && echo alpineprobe.log ) x86root.tar.gz pyroot.tar.gz $( [ -f cpdiag.log ] && echo cpdiag.log ) $( [ -f cpytest.log ] && echo cpytest.log ) $(ls cpytest-*.log 2>/dev/null) $( [ -f pipprobe.log ] && echo pipprobe.log ) $( [ -f bench.log ] && echo bench.log ) $(ls pipprobe-*.log 2>/dev/null)

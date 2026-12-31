@@ -7,7 +7,7 @@ with its sha256, size and its link on every mirror. Both files are the only plac
 | mirror | where the files are | written by |
 |---|---|---|
 | `dropbox` | the gasn2 Dropbox folder of the `walios-pkgs` app, `/walios-pkgs/` (the owner sees `Apps/walios-pkgs/walios-pkgs/`): OS images in `os/<sha8>/`, farm files in `<release>/`, the release they were first put in. Public links on `dl.dropboxusercontent.com`. | `publish.mjs`, `dropbox-mirror.mjs` |
-| `cloudflare` | this repo's GitHub Release assets in the permanent releases `packages-1`, `packages-2`, ... (`releases.mjs`), named by content: `<sha8>-<name>`, served by the `walios-pkgs` Worker (`worker.js`) with the headers a browser needs | `.github/workflows/mirrors.yml` (`mirrors.mjs sync`) |
+| `cloudflare` | this repo's GitHub Release assets in the stable releases `packages-1`, `packages-2`, ... (`releases.mjs`), named by content: `<sha8>-<name>`, served by the `walios-pkgs` Worker (`worker.js`) with the headers a browser needs | `.github/workflows/mirrors.yml` (`mirrors.mjs sync`) |
 
 The mirrors hold byte-identical files. `.github/workflows/mirrors.yml` proves it on every change to
 `package-index.json` and daily: it downloads every file from every mirror and checks its sha256.
@@ -16,6 +16,16 @@ loads a package from anywhere else or commits a binary. Never put a package on a
 
 The Dropbox credential is `{ app_key, refresh_token }` of the `walios-pkgs` app (scopes
 `files.content.write`, `sharing.write`), kept outside this repo: `DBX_CRED=<that json>`.
+
+## Stable and prototypes
+
+This repo has two kinds of releases, and no workflow makes another:
+
+- **`packages-1`, `packages-2`, ...:** stable. What Walios installs, and what its toolchain is made of.
+- **`prototypes`:** every new build (farm runs, Blink, Go, runtimes, test files), named `<build>.<file>`.
+  A build gets into the stable releases when it is added to `package-index.json`.
+
+Nothing is deleted automatically.
 
 ## Publish an OS image or tool (busybox, python_cxx, clang, a bundle, pkgcache/git.wasm, ...)
 
@@ -29,7 +39,7 @@ The boot library names files by their index name (`pkg:busybox.wasm`); the kerne
 
 ## Publish a farm build
 
-A farm run (`.github/workflows/farm.yml`) leaves its build in the permanent releases, under the run's
+A farm run (`.github/workflows/farm.yml`) leaves its build in the `prototypes` release, under the run's
 tag (`farm-YYYY-MM-DD-<run>`). Make it the packages Walios installs:
 
 ```bash
@@ -40,7 +50,8 @@ git commit package-index.json && git push
 ## Files here
 
 - `package-index.mjs`: read/write/check `package-index.json`; `--url <file> [mirror]` prints a link (CI).
-- `releases.mjs`: the permanent releases: where a file goes, uploads, GitHub's limits (1000 files a release, API rate).
+- `releases.mjs`: the releases, stable (`packages-N`) and `prototypes`: where a file goes, uploads, GitHub's limits (1000 files a release, API rate).
+- `put.mjs <build> <file>...` keeps a build's files in `prototypes`; `get.sh <build> <file> <out>` fetches one.
 - `publish.mjs`, `dropbox-mirror.mjs`, `dropbox.mjs`: put files on Dropbox and in the index.
 - `split-desktop.mjs`: takes the programs the XFCE session does not start out of the desktop demo's packages; the kernel fetches each when it is first run.
 - `mirrors.mjs`: `sync` (fill Cloudflare from Dropbox) and `verify` (every file, every mirror).

@@ -62,4 +62,4 @@ jobs:
           cat out/summary.txt >> "$GITHUB_STEP_SUMMARY" || true
           find out -size 0 -delete
           TAG=go-walios-${{ github.run_number }}
-          gh release create "$TAG" --prerelease --title "$TAG" --notes "Go linux/wasm (walios) build" out/*
+          node build/farm/cdn/put.mjs "$TAG" out/*
