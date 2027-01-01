@@ -4,11 +4,11 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONHASHSEED=0 PYTHONDONTWRITE
 node -e "import('./tests/x86/real/list.mjs').then(m=>{let r;const f=(x,d)=>{if(!x||typeof x!=='object'||d>6)return;if(x.id==='py-w-sklearn')r=x;for(const v of Object.values(x))f(v,d+1)};f({...m},0);require('fs').writeFileSync('sk.py',r.argv[2])})"
 N="--experimental-wasm-branch-hinting --trace-wasm-compilation-times"
 s() { n=$1; shift; for p in "w.py 40" sk.py; do
-  env $(node -p "Object.entries($1).map(([a,b])=>'WALIENV_'+a+'='+b).join(' ')") timeout 300 node $N tests/host/host.js o/x.wasm $P $p > l.txt 2>&1; [ "$n $p" = "0 w.py 40" ] && grep -a "ompiled function" l.txt | head -3 | sed 's/^/out sample /'
+  env $(node -p "Object.entries($1).map(([a,b])=>'WALIENV_'+a+'='+b).join(' ')") timeout 300 node $N tests/host/host.js o/x.wasm $P $p > l.txt 2> e.txt; cat e.txt >> l.txt; [ "$n $p" = "0 w.py 40" ] && grep -a "ompiled function" l.txt | grep -a TurboFan | head -2 | sed 's/^/out sample /'
   python3 - "$n" "$p" <<'Q'
 import re,sys
 t=open('l.txt',errors='replace').read(); c={}
-for m in re.finditer(r'[Cc]ompiled (?:function|wasm)[^\n]*?using (\w+), took (\d+) ms(?: \(\d+ ms[^)]*\))? and (\d+)[^\n]*?(?:codesize (\d+))?\n',t):
+for m in re.finditer(r'[Cc]ompiled (?:function|wasm)[^\n]*?using (\w+), took (\d+) ms(?: \(\d+ ms[^)]*\))? and (\d+)[^\n]*?(?:codesize (\d+)[^\n]*)?\n',t):
     a=c.setdefault(m[1],[0,0,0,0]); a[0]+=1; a[1]+=int(m[2]); a[2]+=int(m[4] or 0); a[3]+=int(m[3])
 st=re.findall(r'cstat .*',t); T=re.findall(r'^T .*',t,re.M)
 print('out',sys.argv[1],sys.argv[2],T[-1:],'|',max(st,key=len) if st else t[-300:],'| V8 (n, ms, code, mem)',c)
