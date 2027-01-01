@@ -287,9 +287,18 @@ static void state() {
 
 #define FMA1(op, o, S, D) do { T3F("vf" op o "ps", "x", M16, FA, FB, FC); T3F("vf" op o "ps", "t", M32, FA, FB, FC); T3F("vf" op o "pd", "x", M16, DA, DB, DC); T3F("vf" op o "pd", "t", M32, DA, DB, DC); } while (0)
 #define FMAS(op, o) do { T3F("vf" op o "ss", "x", M4, FA, FB, FC); T3F("vf" op o "sd", "x", M8, DA, DB, DC); } while (0)
-#define T3F(name, W, T, X, Y, Q) do { Hash h; for (int i = 0; i < N; i++) { V r = Q[i]; \
-  asm(name " %" W "3,%" W "2,%" W "0" : "=x"(r) : "0"(r), "x"(X[i]), "x"(Y[i])); h.v(r); r = Q[i]; \
-  asm(name " %3,%" W "2,%" W "0" : "=x"(r) : "0"(r), "x"(X[i]), "m"(*(T *)un(Y[i]))); h.v(r); } line(name " " #T, round_, h); } while (0)
+// of two NaN operands in a lane either may come out (which one the browser's fused multiply-add takes
+// is its own choice): then any NaN will do. All else is compared to the bit
+template <class U> static V one_nan(V r, V a, V b, V c) {
+  U x[4][32 / sizeof(U)]; V *v[4] = {&r, &a, &b, &c}; const U inf = sizeof(U) == 8 ? (U)(0x7ffull << 52) : (U)0x7f800000;
+  for (int i = 0; i < 4; i++) memcpy(x[i], v[i], 32);
+  for (int i = 0; i < 32 / (int)sizeof(U); i++) { int n = 0; for (int j = 1; j < 4; j++) n += (U)(x[j][i] << 1) > (U)(inf << 1); if (n > 1 && (U)(x[0][i] << 1) > (U)(inf << 1)) x[0][i] = inf | 1; }
+  memcpy(&r, x[0], 32); return r;
+}
+#define FN(r, a, b, c) (name_[strlen(name_) - 1] == 'd' ? one_nan<uint64_t>(r, a, b, c) : one_nan<uint32_t>(r, a, b, c))
+#define T3F(name, W, T, X, Y, Q) do { const char *name_ = name; Hash h; for (int i = 0; i < N; i++) { V r = Q[i]; \
+  asm(name " %" W "3,%" W "2,%" W "0" : "=x"(r) : "0"(r), "x"(X[i]), "x"(Y[i])); h.v(FN(r, X[i], Y[i], Q[i])); r = Q[i]; \
+  asm(name " %3,%" W "2,%" W "0" : "=x"(r) : "0"(r), "x"(X[i]), "m"(*(T *)un(Y[i]))); h.v(FN(r, X[i], Y[i], Q[i])); } line(name " " #T, round_, h); } while (0)
 static int round_;
 static void fma_() {
 #define FMAO(o) FMA1("madd", o, , ); FMA1("msub", o, , ); FMA1("nmadd", o, , ); FMA1("nmsub", o, , ); FMA1("maddsub", o, , ); FMA1("msubadd", o, , ); \

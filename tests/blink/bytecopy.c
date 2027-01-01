@@ -1,5 +1,5 @@
 // Single-byte string instructions (musl's memcpy and memset end in them): every length and offset around a page
-// edge, forwards and backwards, overlapping, and a fault in the middle. Prints a hash per case; compare with native.
+// edge, forwards and backwards, overlapping, and a fault in the middle (of rep movsq and stosq too). Prints a hash per case; compare with native.
 #define _GNU_SOURCE
 #include <setjmp.h>
 #include <signal.h>
@@ -29,8 +29,12 @@ static void like_musl(unsigned char *d, unsigned char *s, unsigned long n) {  //
 static void flags(unsigned n) {  // flags live across the instructions
   uint64_t f; unsigned char *d = b + n, *s = b + 100;
   asm volatile("cmp $5,%3\n\tmovsb\n\tstosb\n\tpushfq\n\tpopq %0" : "=&r"(f), "+D"(d), "+S"(s) : "r"(n), "a"(n) : "memory", "cc"); mix(f & 0x8d5), mix(d - b); }
-static sigjmp_buf jb; static int withsrc; static void onsegv(int sig, siginfo_t *si, void *u) {
-  greg_t *g = ((ucontext_t *)u)->uc_mcontext.gregs; mix((unsigned char *)g[REG_RDI] - b), mix(withsrc ? (unsigned char *)g[REG_RSI] - b : 0), mix(g[REG_RDX] & 0xffffffff), mix((unsigned char *)si->si_addr - b); siglongjmp(jb, 1); }
+static void rep(unsigned char *d, unsigned char *s, unsigned long n, int set) {
+  unsigned long c = n, a = 0x1122334455667788ull;
+  if (set) asm volatile("rep stosq" : "+D"(d), "+c"(c) : "a"(a) : "memory"); else asm volatile("rep movsq" : "+D"(d), "+S"(s), "+c"(c) : : "memory");
+  mix(d - b), mix(s - b), mix(c); }
+static int withcount; static sigjmp_buf jb; static int withsrc; static void onsegv(int sig, siginfo_t *si, void *u) {
+  greg_t *g = ((ucontext_t *)u)->uc_mcontext.gregs; mix((unsigned char *)g[REG_RDI] - b), mix(withsrc ? (unsigned char *)g[REG_RSI] - b : 0), mix(withcount ? g[REG_RCX] : g[REG_RDX] & 0xffffffff), mix((unsigned char *)si->si_addr - b); siglongjmp(jb, 1); }
 int main(void) {
   b = mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); if (b == MAP_FAILED) return 1;
   struct sigaction sa = {.sa_sigaction = onsegv, .sa_flags = SA_SIGINFO}; sigaction(SIGSEGV, &sa, 0);
@@ -41,4 +45,8 @@ int main(void) {
   for (int i = 0; i < 30; i++) for (int k = 0; k < 3; k++) { fill(); withsrc = k < 2; mprotect(b + 4096, 4096, k == 1 ? PROT_NONE : PROT_READ);
     if (!sigsetjmp(jb, 1)) { if (k == 0) copy(b + 4096 - i, b, 40, 0); else if (k == 1) copy(b, b + 4096 - i, 40, 0); else set(b + 4096 - i, 40, 0); mix(99); }
     mprotect(b + 4096, 4096, PROT_READ | PROT_WRITE); all(); }
-  printf("fault %016lx\n", h); return 0; }
+  printf("fault %016lx\n", h); withcount = 1;
+  for (int i = 0; i < 240; i += 8) for (int k = 0; k < 3; k++) { fill(); withsrc = k < 2; mprotect(b + 4096, 4096, k == 1 ? PROT_NONE : PROT_READ);
+    if (!sigsetjmp(jb, 1)) { rep(k == 1 ? b : b + 4096 - i, k == 1 ? b + 4096 - i : b, 40, k == 2); mix(99); }
+    mprotect(b + 4096, 4096, PROT_READ | PROT_WRITE); all(); }
+  printf("rep fault %016lx\n", h); return 0; }

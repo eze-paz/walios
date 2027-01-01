@@ -73,6 +73,8 @@ let ffiImp = null;                 // libffi calls/closures, run here where the 
 //    blink.wasm's walijit_* exports and e.j below -- never the table: V8 keeps every table-importing
 //    instance alive) goes into slots base..base+n-1. 0, or -1 (Blink keeps interpreting them).
 //    n | 0x10000: base points to a list of the n slots.
+//  fused(): 1 if f64x2.relaxed_madd is the CPU's fused multiply-add here (one rounding), 0 if it isn't or
+//    the browser has none: Blink then computes vfmadd and the like itself.
 // e.j(m, slot) = return_call_indirect through the table: ONE small module per table imports it.
 const WALIJIT_JUMP = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
   1, 0x0a, 2, 0x60, 1, 0x7f, 0, 0x60, 2, 0x7f, 0x7f, 0,
@@ -80,6 +82,12 @@ const WALIJIT_JUMP = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
   3, 2, 1, 1,
   7, 5, 1, 1, 0x6a, 0, 0,
   10, 11, 1, 9, 0, 0x20, 0, 0x20, 1, 0x13, 0, 0, 0x0b]);
+// (f64 a, b, c) -> lane 0 of relaxed_madd
+const WALIJIT_MADD = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 8, 1, 0x60, 3, 0x7c, 0x7c, 0x7c, 1, 0x7c, 3, 2, 1, 0, 7, 5, 1, 1, 0x66, 0, 0,
+  10, 22, 1, 20, 0, 0x20, 0, 0xfd, 0x14, 0x20, 1, 0xfd, 0x14, 0x20, 2, 0xfd, 0x14, 0xfd, 0x87, 2, 0xfd, 0x21, 0, 0x0b]);
+function walijitFused() {
+  try { return +(new WebAssembly.Instance(new WebAssembly.Module(WALIJIT_MADD)).exports.f(1 + 2 ** -27, 1 - 2 ** -27, -1) === -(2 ** -54)); } catch (_) { return 0; }
+}
 function walijitImports(getInst, getMem, warn) {
   let jj = null, jjT = null, errs = 0;
   const jump = (t) => { if (jjT !== t) { jj = new WebAssembly.Instance(new WebAssembly.Module(WALIJIT_JUMP), { e: { t } }).exports.j; jjT = t; } return jj; };
@@ -97,6 +105,7 @@ function walijitImports(getInst, getMem, warn) {
         return 0;
       } catch (e) { return fail('compile', e); }
     },
+    fused: walijitFused,
     stat() {},
   };
 }

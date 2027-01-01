@@ -250,11 +250,11 @@ function envBytes(env) {
   envFileCache.key = key; envFileCache.out = out; envFileCache.arr = env;
   return out;
 }
-function addFile(p, data, mode = 0o100644) {
+function addFile(p, data, mode = 0o100644, mtime) {   // mtime: an archive's (installTar), else now
   const parent = p.slice(0, p.lastIndexOf('/')) || '/';
   mkdirp(parent);
   dirs.get(parent).add(p.slice(p.lastIndexOf('/') + 1));
-  const t = Date.now(); files.set(p, { data, size: data.length, mode, mtimeMs: t, ctimeMs: t, atimeMs: t });
+  const t = Date.now(); files.set(p, { data, size: data.length, mode, mtimeMs: mtime || t, ctimeMs: t, atimeMs: t });
   dirTouch(parent);
 }
 function rmEntry(p) {
@@ -459,14 +459,16 @@ async function tarIndexPut(url, prefix, tag, F, ops) {
   const w = await (await dir.getFileHandle(await tarIndexName(url, prefix), { create: true })).createWritable();
   await w.write(JSON.stringify({ v: 1, tag, tar: F.name, len: F.size, ops })); await w.close();
 }
-// ops, in the tar's order: ['f', path, offset, size, mode] | ['d', path] | ['s', path, target]
+// ops, in the tar's order: ['f', path, offset, size, mode, mtime] | ['d', path, mtime] | ['s', path, target, mtime]
+// (lists kept before 2027-01-01 have no times: "now")
 function tarReplay(ix, onPath) {
-  tarReplays++;
+  tarReplays++; const newDirs = new Map();
   for (const op of ix.ops) {
-    if (op[0] === 'f') { addFile(op[1], EMPTY_U8, op[4]); const nf = files.get(op[1]); nf.size = op[3]; nf.pkg = 1; nf.bz = { F: ix.F, o: op[2] }; bzReg(ix.F, op[2], op[3], nf); bzOut(nf); if (onPath) onPath(op[1]); }
-    else if (op[0] === 'd') mkdirp(op[1]);
-    else if (op[0] === 's') { if (!files.has(op[1]) && !dirs.has(op[1])) { addFile(op[1], new Uint8Array(0), 0o120777); files.get(op[1]).sym = op[2]; } }
+    if (op[0] === 'f') { addFile(op[1], EMPTY_U8, op[4], op[5]); const nf = files.get(op[1]); nf.size = op[3]; nf.pkg = 1; nf.bz = { F: ix.F, o: op[2] }; bzReg(ix.F, op[2], op[3], nf); bzOut(nf); if (onPath) onPath(op[1]); }
+    else if (op[0] === 'd') tarDir(op[1], op[2], newDirs);
+    else if (op[0] === 's') { if (!files.has(op[1]) && !dirs.has(op[1])) { addFile(op[1], new Uint8Array(0), 0o120777, op[3]); files.get(op[1]).sym = op[2]; } }
   }
+  for (const [d, t] of newDirs) dirMtimes.set(d, t);
 }
 // PACKAGE FILES STAY ON DISK (2026-12-12). A bundle's files were each copied into RAM when the
 // bundle was installed: Python's 1,711 files are 54.8 MB, held whether or not a run opens them.
@@ -599,7 +601,12 @@ function bzSweep() {
 // message handler and the fetch half can never happen here -- the host does fetch+gunzip on
 // its thread and hands the plain tar bytes over a SAB; the guest parses them with this,
 // rather than a second copy of the parser.
+// Files keep the time they have in the tar, as tar's do (2027-01-01). With "now" instead, x86-64 Python
+// took every .pyc for out of date and compiled each module again at every start: `import pandas` 38 s.
 // dry: only record what it holds in rec (tarReplay's operations), install nothing.
+// A folder the tar makes gets its time once everything is in it. One that was there keeps "now": going
+// back to a time some program has already seen would hide the new files from it (Python's import lists).
+function tarDir(p, mt, newDirs) { if (mt && !dirs.has(p)) newDirs.set(p, mt); mkdirp(p); }
 function installTar(buf, prefix, onPath, back, rec, view, dry) {
   // ustar, plus the long-path forms GNU tar and pax writers use for paths over 100 bytes:
   // GNU 'L'/'K' (the next entry's name / link target in this entry's data) and pax 'x'
@@ -608,7 +615,7 @@ function installTar(buf, prefix, onPath, back, rec, view, dry) {
   // the truncated name (a boost header in CoolProp's tarball, 12-05). 'g' (pax global) is
   // ignored; '1' (hard link) gets a copy of the target's data; '7' is a regular file.
   const str = (a, b) => td.decode(hdr.subarray(a, b)).replace(/\0.*$/s, '');
-  let off = 0, hdr, longName = null, longLink = null, paxSize = -1;
+  let off = 0, hdr, longName = null, longLink = null, paxSize = -1, paxTime = 0; const newDirs = new Map();
   while (off + 512 <= buf.length) {
     hdr = buf.subarray(off, off + 512);
     if (hdr.every(b => b === 0)) break;
@@ -619,7 +626,7 @@ function installTar(buf, prefix, onPath, back, rec, view, dry) {
     let size = parseInt(td.decode(hdr.subarray(124, 136)).replace(/\0.*$/s, '').trim(), 8) || 0;
     const tmode = parseInt(td.decode(hdr.subarray(100, 108)).trim(), 8) || 0o644; // preserve perms (sshd checks host-key 0600)
     const type = String.fromCharCode(hdr[156] || 48);
-    let link = str(157, 257);
+    let link = str(157, 257), mt = (parseInt(td.decode(hdr.subarray(136, 148)).replace(/\0.*$/s, '').trim(), 8) || 0) * 1000;   // 0: none given
     off += 512;
     if (type === 'L' || type === 'K') {
       const v = td.decode(buf.subarray(off, off + size)).replace(/\0.*$/s, '');
@@ -634,7 +641,7 @@ function installTar(buf, prefix, onPath, back, rec, view, dry) {
           const len = parseInt(td.decode(rec.subarray(i, sp)), 10); if (!(len > 0)) break;
           const kv = td.decode(rec.subarray(sp + 1, i + len - 1)), eq = kv.indexOf('=');
           const k = kv.slice(0, eq), v = kv.slice(eq + 1);
-          if (k === 'path') longName = v; else if (k === 'linkpath') longLink = v; else if (k === 'size') paxSize = parseInt(v, 10);
+          if (k === 'path') longName = v; else if (k === 'linkpath') longLink = v; else if (k === 'size') paxSize = parseInt(v, 10); else if (k === 'mtime') paxTime = parseFloat(v) * 1000 || 0;
           i += len;
         }
       }
@@ -643,30 +650,32 @@ function installTar(buf, prefix, onPath, back, rec, view, dry) {
     if (longName !== null) { name = longName; longName = null; }
     if (longLink !== null) { link = longLink; longLink = null; }
     if (paxSize >= 0) { size = paxSize; paxSize = -1; }
+    if (paxTime) { mt = paxTime; paxTime = 0; }
     if (dry) {
       const fp = norm(prefix + '/' + name, '/');
-      if (type === '0' || type === '\0' || type === '7') { const op = ['f', fp, off, size, 0o100000 | (tmode & 0o7777)]; rec.push(op); (rec.byPath ||= new Map()).set(fp, op); }
-      else if (type === '5') rec.push(['d', fp]);
-      else if (type === '2') rec.push(['s', fp, link]);
-      else if (type === '1') { const t = rec.byPath && rec.byPath.get(norm(prefix + '/' + link, '/')); if (t) { const op = ['f', fp, t[2], t[3], t[4]]; rec.push(op); rec.byPath.set(fp, op); } else rec.bad = true; }   // a hard link: the same bytes again
+      if (type === '0' || type === '\0' || type === '7') { const op = ['f', fp, off, size, 0o100000 | (tmode & 0o7777), mt]; rec.push(op); (rec.byPath ||= new Map()).set(fp, op); }
+      else if (type === '5') rec.push(['d', fp, mt]);
+      else if (type === '2') rec.push(['s', fp, link, mt]);
+      else if (type === '1') { const t = rec.byPath && rec.byPath.get(norm(prefix + '/' + link, '/')); if (t) { const op = ['f', fp, t[2], t[3], t[4], t[5]]; rec.push(op); rec.byPath.set(fp, op); } else rec.bad = true; }   // a hard link: the same bytes again
       off += Math.ceil(size / 512) * 512; continue;
     }
-    if (type === '0' || type === '\0' || type === '7') { const fp = norm(prefix + '/' + name, '/'); if (view && size >= BZ_MIN_FILE) { addFile(fp, buf.subarray(off, off + size), 0o100000 | (tmode & 0o7777)); const nf = files.get(fp); nf.pkg = 1; nf.bzT = nf.mtimeMs; }
-      else { addFile(fp, buf.slice(off, off + size), 0o100000 | (tmode & 0o7777)); files.get(fp).pkg = 1; }
-      if (rec) rec.push(['f', fp, off, size, 0o100000 | (tmode & 0o7777)]);
+    if (type === '0' || type === '\0' || type === '7') { const fp = norm(prefix + '/' + name, '/'); if (view && size >= BZ_MIN_FILE) { addFile(fp, buf.subarray(off, off + size), 0o100000 | (tmode & 0o7777), mt); const nf = files.get(fp); nf.pkg = 1; nf.bzT = nf.mtimeMs; }
+      else { addFile(fp, buf.slice(off, off + size), 0o100000 | (tmode & 0o7777), mt); files.get(fp).pkg = 1; }
+      if (rec) rec.push(['f', fp, off, size, 0o100000 | (tmode & 0o7777), mt]);
       if (onPath) onPath(fp); }
-    else if (type === '5') { mkdirp(norm(prefix + '/' + name, '/')); if (rec) rec.push(['d', norm(prefix + '/' + name, '/')]); }
+    else if (type === '5') { const dp = norm(prefix + '/' + name, '/'); tarDir(dp, mt, newDirs); if (rec) rec.push(['d', dp, mt]); }
     else if (type === '2') {
       const lp = norm(prefix + '/' + name, '/');
-      if (!files.has(lp) && !dirs.has(lp)) { addFile(lp, new Uint8Array(0), 0o120777); files.get(lp).sym = link; }
-      if (rec) rec.push(['s', lp, link]);
+      if (!files.has(lp) && !dirs.has(lp)) { addFile(lp, new Uint8Array(0), 0o120777, mt); files.get(lp).sym = link; }
+      if (rec) rec.push(['s', lp, link, mt]);
     } else if (type === '1') {
       if (rec) rec.bad = true;   // a hard link: not worth replaying, this bundle is unpacked each time
       const fp = norm(prefix + '/' + name, '/'), src = files.get(norm(prefix + '/' + link, '/'));
-      if (src && src.data) { addFile(fp, src.data.slice(), src.mode); if (onPath) onPath(fp); }
+      if (src && src.data) { addFile(fp, src.data.slice(), src.mode, src.mtimeMs); if (onPath) onPath(fp); }
     }
     off += Math.ceil(size / 512) * 512;
   }
+  for (const [d, t] of newDirs) dirMtimes.set(d, t);
 }
 // ---- per-conversation VM state (kept by the host) ----
 // A conversation's kernel is dropped after its idle timeout, and everything it held in RAM
@@ -714,7 +723,7 @@ function vmSnapshot(roots, max) {
   const walk = (dir) => {
     if (tooBig) return;
     const kids = dirs.get(dir); if (!kids) return;
-    if (dir !== '/') add(header(dir.slice(1) + '/', 0, 0o755, '5', '', Date.now()));
+    if (dir !== '/') add(header(dir.slice(1) + '/', 0, 0o755, '5', '', dirMtimes.get(dir)));
     for (const n of [...kids].sort()) {
       if (tooBig) return;
       const p = dir === '/' ? '/' + n : dir + '/' + n;
@@ -742,7 +751,7 @@ function vmSnapshot(roots, max) {
     if (dirs.has(rp)) { walk(rp); continue; }
     if (!files.has(rp)) continue;
     const segs = rp.split('/').filter(Boolean); let d = '';
-    for (let i = 0; i < segs.length - 1; i++) { d += '/' + segs[i]; add(header(d.slice(1) + '/', 0, 0o755, '5', '', Date.now())); }
+    for (let i = 0; i < segs.length - 1; i++) { d += '/' + segs[i]; add(header(d.slice(1) + '/', 0, 0o755, '5', '', dirMtimes.get(d))); }
     addFile(rp);
   }
   if (tooBig) return { tooBig: true, bytes };

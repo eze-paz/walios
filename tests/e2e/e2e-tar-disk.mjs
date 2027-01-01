@@ -21,6 +21,8 @@ for (const v of ['first', 'second']) {
   const r = await sh('cd /pk; sha1sum ' + want.map((x) => x[0]).join(' ') + '; ls -l d/big2.sh | cut -c1-10; sh d/big2.sh; grep disk_tars /proc/walios-mem');
   for (const [f, b] of want) ok(v + ': ' + f.slice(0, 20), r.out.includes(sha(b) + '  ' + f), r.out + r.err);
   ok(v + ': mode and run', r.out.includes('-rwxr-xr-x') && r.out.includes('hey'), r.out);
+  const t = await sh('cd /pk; stat -c %Y d d/big.bin d/small.txt d/empty d/hard.bin d/big2.sh; find d -type l -newer d/empty | wc -l');
+  ok(v + ': files and folders keep the times of the tar', t.out === '1700000000\n'.repeat(6) + '0\n', t.out + t.err);
   ok(v + ': on disk, ' + (v === 'first' ? 'unpacked there' : 'not unpacked again'), /disk_tars [1-9]\d* replays [1-9]/.test(r.out), r.out);
   const w = await sh('cd /pk/d; echo more >> edge.bin; echo x > small.txt; rm big.bin; wc -c < edge.bin; cat small.txt; sha1sum hard.bin; ls | wc -l');
   ok(v + ': written copies are private', w.out.startsWith('4101\nx\n' + sha(F['d/edge.bin'])), w.out + w.err);

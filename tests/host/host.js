@@ -378,6 +378,14 @@ function credExec(c) {
   return { ...c, cap: { e: c.euid === 0 ? p : 0n, p, i, b } };
 }
 const capPtrBad = (S, p, n) => { S.refresh(); return !(p > 0) || p + n > S.u8.length; };
+// walijit.fused(), as kernel/wali-proc-worker.js has it: is relaxed_madd the CPU's fused multiply-add?
+const jitFused = () => {
+  try {
+    const m = new WebAssembly.Module(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 8, 1, 0x60, 3, 0x7c, 0x7c, 0x7c, 1, 0x7c, 3, 2, 1, 0, 7, 5, 1, 1, 0x66, 0, 0,
+      10, 22, 1, 20, 0, 0x20, 0, 0xfd, 0x14, 0x20, 1, 0xfd, 0x14, 0x20, 2, 0xfd, 0x14, 0xfd, 0x87, 2, 0xfd, 0x21, 0, 0x0b]));
+    return +(new WebAssembly.Instance(m).exports.f(1 + 2 ** -27, 1 - 2 ** -27, -1) === -(2 ** -54));
+  } catch { return 0; }
+};
 class Process {
   constructor(modPath, argv, env, fdTable, cwd) {
     this.modPath = modPath;
@@ -1443,6 +1451,7 @@ class Process {
         (extra.walijit = extra.walijit || {})[im.name] =
           im.name === 'reserve' ? (count) => S.jitReserve(count)
           : im.name === 'compile' ? (p, len, n, base) => S.jitCompile(p, len, n, base)
+          : im.name === 'fused' ? jitFused
           : im.name === 'stat' ? (k, v) => { const J = S._jst || (S._jst = new Map()); J.set(k, (J.get(k) || 0) + Number(v)); }
           : () => -1;
         continue;
