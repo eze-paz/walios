@@ -1,1 +1,3 @@
-{"builds":[["pkg","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""],["bad1","HEAD",""],["bad2","HEAD",""]],"variants":[{"tag":"pkg","build":"pkg","env":{}},{"tag":"bad1","build":"bad1","env":{}},{"tag":"bad2","build":"bad2","env":{}}],"programs":["remap","tlsload"],"micro":false,"custom":true,"chromium":1,"profile":"","rounds":1}
+{"builds":[["pkg","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""],
+["bad1","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""],
+["bad2","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""]],"variants":[{"tag":"pkg","build":"pkg","env":{}},{"tag":"bad1","build":"bad1","env":{}},{"tag":"bad2","build":"bad2","env":{}}],"programs":["remap","tlsload"],"micro":false,"custom":true,"chromium":1,"profile":"","rounds":1}
