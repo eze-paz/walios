@@ -760,6 +760,8 @@ class Process {
       case 'unlink': { try { fs.unlinkSync(S.rpath(S.cstr(a[0]))); return 0n; } catch (e) { return sysErr(e); } }
       case 'rmdir': { try { fs.rmdirSync(S.rpath(S.cstr(a[0]))); return 0n; } catch (e) { return sysErr(e); } }
       case 'mkdir': { try { fs.mkdirSync(S.rpath(S.cstr(a[0])), a[1]); return 0n; } catch (e) { return sysErr(e); } }
+      case 'mkdirat': { try { fs.mkdirSync(S.atPath(a[0], S.cstr(a[1])), a[2]); return 0n; } catch (e) { return sysErr(e); } }
+      case 'unlinkat': { try { const p = S.atPath(a[0], S.cstr(a[1])); a[2] & 0x200 ? fs.rmdirSync(p) : fs.unlinkSync(p); return 0n; } catch (e) { return sysErr(e); } }
       case 'rename': { try { fs.renameSync(S.rpath(S.cstr(a[0])), S.rpath(S.cstr(a[1]))); return 0n; } catch (e) { return sysErr(e); } }
       case 'chdir': { const p = S.rpath(S.cstr(a[0])); try { if (!fs.statSync(p).isDirectory()) return err(E.NOTDIR); S.cwd.p = p; return 0n; } catch (e) { return sysErr(e); } }
       case 'fchdir': { const h = S.fds.get(a[0]); if (!h || !h.dir) return err(E.BADF); S.cwd.p = h.path; return 0n; }
