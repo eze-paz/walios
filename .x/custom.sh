@@ -11,7 +11,7 @@ t=open('l.txt',errors='replace').read(); c={}
 for m in re.finditer(r'[Cc]ompiled (?:function|wasm)[^\n]*?using (\w+), took (\d+) ms(?: \(\d+ ms[^)]*\))? and (\d+)[^\n]*?(?:codesize (\d+)[^\n]*)?\n',t):
     a=c.setdefault(m[1],[0,0,0,0]); a[0]+=1; a[1]+=int(m[2]); a[2]+=int(m[4] or 0); a[3]+=int(m[3])
 st=re.findall(r'cstat .*',t); T=re.findall(r'^T .*',t,re.M)
-print('out',sys.argv[1],sys.argv[2],T[-1:],'|',max(st,key=len) if st else t[-300:],'| V8 (n, ms, code, mem)',c)
+print('out',sys.argv[1],sys.argv[2],T[-1:],'|',max(st,key=len) if st else t[-300:],',|V8 n ms code mem',c)
 Q
 done; }
 node -p "require('./.x/req.json').variants.map(v=>v.tag+' '+JSON.stringify(v.env)).join('\n')" | while read a b; do s $a "$b" </dev/null; done
