@@ -1,1 +1,1 @@
-{"builds":[["new","affffc87f4938485c8c6259b5dfdfc82ea130943",""]],"variants":[],"programs":[],"micro":false,"custom":true,"profile":"","rounds":1}
+{"builds":[["f","dca872bb7573a548e5657def370a7a15fb09f511",""]],"variants":[{"tag":"poi","build":"f","env":{"BLINK_MEM":"1273"}},{"tag":"ps","build":"f","env":{"BLINK_MEM":"34041"}},{"tag":"psl","build":"f","env":{"BLINK_MEM":"42233"}},{"tag":"zsl","build":"f","env":{"BLINK_MEM":"58617"}}],"programs":["py-w-py","py-w-sklearn","py-w-pandas","py-w-torch","py-w-scipy"],"micro":true,"custom":false,"profile":"","rounds":2}
