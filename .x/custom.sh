@@ -6,7 +6,7 @@ perf stat -e cycles,instructions true 2>&1 | grep -q "not supported" && NOPMU=1
 rec() { perf record -q -k mono -e "$2" -o a.data -- node $B --perf-prof tests/host/host.js o/144.wasm $P w.py 40 2>&1 | tail -3 | cut -c1-200
   T=$(perf script -i a.data -F time 2>/dev/null | tail -1 | tr -d ' :'); perf inject --jit -i a.data -o b.data 2>&1 | tail -2
   perf script -i b.data -F comm,time,period,event,ip,sym,symoff,dso 2>/dev/null | awk -v t=$T '{for(i=1;i<=3;i++)if($i~/^[0-9]+\.[0-9]+:$/){x=$i+0;break}} x>t-4.2&&x<t-0.2' > s.txt; grep -m2 wasm-function s.txt; python3 .x/cls.py ${N:-16} < s.txt; rm -f a.data b.data jit*; }
-for x in 0 2 3; do WALIENV_BLINK_X=$x node $B tests/host/host.js o/st.wasm $P w.py 40 2>&1 | grep -E "dupstat|exitstat" | tail -2 | sed "s/^/out X$x /"; done
+for x in 0 4 12; do WALIENV_BLINK_X=$x node $B tests/host/host.js o/st.wasm $P w.py 40 2>&1 | grep -E "dupstat|exitstat" | tail -2 | sed "s/^/out X$x /"; done
 if [ "$NOPMU" ]; then rec A "cpu-clock/period=500000/u"; else
 rec A "instructions/period=200003/u,cycles/period=200003/u,branches/period=100003/u"
 rec B "resource_stalls.sb/period=100003/u,exe_activity.bound_on_loads/period=100003/u,memory_activity.stalls_l1d_miss/period=100003/u,memory_activity.stalls_l2_miss/period=100003/u,cycles/period=500009/u" || true
