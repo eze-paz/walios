@@ -1,1 +1,4 @@
-{"builds": [["k", "f1be93c027a3a3ade70965e7d2e2340b06791e51", ""], ["stat", "HEAD", "-DBLINK_JITSTATS"]], "variants": [], "programs": [], "micro": false, "custom": true, "profile": "", "rounds": 2}
+{"builds": [["k", "f1be93c027a3a3ade70965e7d2e2340b06791e51", ""],
+ ["stat", "f1be93c027a3a3ade70965e7d2e2340b06791e51", "-DBLINK_JITSTATS"]],
+ "variants": [{"tag": "cold0", "build": "k", "env": {"BLINK_COLD": "0"}}, {"tag": "cold1", "build": "k", "env": {"BLINK_COLD": "1"}}, {"tag": "cold7", "build": "k", "env": {"BLINK_COLD": "7"}}, {"tag": "nofast", "build": "k", "env": {"BLINK_FASTINT": "0"}}],
+ "programs": ["py-w-py", "py-w-sklearn", "py-w-pandas"], "micro": false, "custom": true, "profile": "", "rounds": 2}
