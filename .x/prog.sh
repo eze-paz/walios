@@ -7,6 +7,6 @@ curl -fsSL --retry 5 -o dl/rt/rootfs.tar.gz "$(node build/farm/cdn/package-index
 node tests/x86/real/plan.mjs --only "$1" --out "$RUNNER_TEMP/real" | grep vtime; wait
 export X86_FRESH=1 X86_MS=600000 X86_RAW=1
 R="node tests/x86/run.mjs --cases $RUNNER_TEMP/real --rt dl/rt --kernel dl/kernel"
-t() { cp o/$2.wasm dl/rt/blink.wasm; X86_ENV="$3" X86_TAG=$1 $R 2>&1 | grep -E "^vtime|^vprof|^coi.*(fail|trap|timeout)" | cut -c1-2500; }
+t() { cp o/$2.wasm dl/rt/blink.wasm; X86_ENV="$3" X86_TAG=$1 $R 2>&1 | grep -E "^vtime|^vprof|^coi.*(fail|trap|timeout)" | cut -c1-2500 | uniq; }
 for i in $(seq $(q 'r.rounds||2')); do t 144 144 '{}'; q "(r.variants||[]).map(v=>[v.tag,v.build,JSON.stringify(v.env||{})].join('\t')).join('\n')" | while IFS=$'\t' read -r a b c; do [ -n "$a" ] && t "$a" "$b" "$c" </dev/null; done; done
 p=$(q "r.profile||''"); [ -z "$p" ] || X86_PROF=1 t prof $p '{"PROF_WAIT":"1"}'
