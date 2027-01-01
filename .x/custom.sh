@@ -2,7 +2,7 @@ grep -m1 'model name' /proc/cpuinfo; uname -r; lscpu | grep -iE "L1|L2|L3"
 (sudo apt-get update -qq; sudo apt-get install -y -qq linux-tools-$(uname -r) linux-tools-common) >/dev/null 2>&1; sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 >/dev/null
 bash build/farm/cdn/get.sh blink-wali-144 blink.wasm o/144.wasm; sed -n "/^cat > w.py/,/^P$/p" .x/perf-py.sh > mk.sh; bash mk.sh; chmod +x .x/b/*
 P=/usr/bin/python3; B="--experimental-wasm-branch-hinting"; export OPENBLAS_NUM_THREADS=1
-perf stat -e cycles,instructions true 2>&1 | grep -q "not supported" && echo "out NO PMU HERE"
+perf stat -e cycles,instructions true 2>&1 | grep -q "not supported" && { echo "out NO PMU HERE"; exit 0; }
 cat > ev.py <<'P'
 import sys,re,collections
 C=collections.Counter()
