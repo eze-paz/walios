@@ -1,1 +1,1 @@
-{"builds": [["prof", "41b08fc21c0bec9a5cb3186bf3ca59adb276902f", "-DBLINK_GPROF"]], "variants": [], "programs": [], "micro": false, "custom": true, "profile": "", "rounds": 1}
+{"builds": [["prof", "9428cfb1f7a2f34896f6bc0606862957b07402ef", "-DBLINK_GPROF"], ["cpu", "HEAD", ""]], "variants": [{"tag": "haswell", "build": "cpu", "env": {"BLINK_CPU": "1"}}], "programs": ["py-w-torch", "py-w-scipy", "py-w-sklearn"], "micro": false, "custom": true, "profile": "", "rounds": 2}
