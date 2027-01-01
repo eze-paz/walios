@@ -1,0 +1,39 @@
+# The jsDelivr mirror (build/farm/cdn/npm.mjs): sends the files npm does not have yet as new versions
+# of `@walios/packages`. No token: npm trusts this workflow (the package's Trusted publishing setting).
+# Push a commit to one of these branches:
+#   npm/try       packs them and sends nothing
+#   npm/stage     sends them; public after a maintainer approves each version on npmjs.com
+#   npm/publish   public at once; only while that setting allows `npm publish`
+# Once they are public: node build/farm/cdn/npm.mjs link, and commit package-index.json.
+name: npm
+on:
+  push:
+    branches: [npm/try, npm/stage, npm/publish]
+permissions: { contents: read, id-token: write }
+concurrency: { group: npm }
+jobs:
+  npm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm install -g npm@12.2.3 && npm --version
+      - run: node build/farm/cdn/npm.mjs pack "$RUNNER_TEMP/pkg"
+      - name: check and send each version
+        run: |
+          shopt -s nullglob
+          for d in "$RUNNER_TEMP"/pkg/*/; do
+            cd "$d"
+            npm pack --dry-run --json > "$RUNNER_TEMP/pack.json"
+            node -e '
+              const fs = require("fs"), p = Object.values(JSON.parse(fs.readFileSync(process.argv[1], "utf8")))[0];
+              const got = p.files.filter((f) => f.path.startsWith("f/")).length, want = fs.readdirSync("f").length;
+              console.log(p.name, p.version, got + "/" + want + " files", (p.unpackedSize / 1e6).toFixed(1) + " MB");
+              if (got !== want || p.unpackedSize > 150e6) process.exit(1);' "$RUNNER_TEMP/pack.json"
+            case "$GITHUB_REF_NAME" in
+              npm/stage) npm stage publish --access public --provenance ;;
+              npm/publish) npm publish --access public --provenance ;;
+            esac
+          done

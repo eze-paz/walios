@@ -1,9 +1,11 @@
 // build/farm/cdn/package-index.mjs -- read, write and query package-index.json (the repo root).
 //
 //   node build/farm/cdn/package-index.mjs --url <file> [mirror]   print a file's link (default: the first
-//                                                          mirror in settings.json); CI uses it
+//                                                          mirror that has it as it is, not
+//                                                          compressed); CI uses it
 //   node build/farm/cdn/package-index.mjs --check                 the index is well formed (every file has a
-//                                                          sha256, a size and a link on every mirror)
+//                                                          sha256, a size and a link on every mirror;
+//                                                          jsDelivr's may be missing)
 //   node build/farm/cdn/package-index.mjs --catalog               print the catalog, one name per line
 //
 // The index is the one list of walios packages: `catalog` names every package walios aims to build
@@ -15,6 +17,7 @@
 // shows exactly which files changed.
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -33,6 +36,14 @@ export function cloudflareAsset(url) {
   const m = /^https:\/\/walios-pkgs\.gasn2-04a\.workers\.dev\/([A-Za-z0-9][A-Za-z0-9._+-]*)\/([A-Za-z0-9][A-Za-z0-9._+-]*)\?v=([0-9a-f]{8})$/.exec(url || '');
   return m ? { release: m[1], asset: m[2], v: m[3] } : null;
 }
+
+// The jsDelivr mirror: version 1.0.<n> of an npm package (npm.mjs). A program over jsDelivr's size limit
+// is there compressed, as <asset>.gz: whoever downloads it unpacks it (the kernel's ensureModule, unwrap here).
+export const NPM_PACKAGE = '@walios/packages';
+export const jsdelivrUrl = (n, asset, sha) => `https://cdn.jsdelivr.net/npm/${NPM_PACKAGE}@1.0.${n}/f/${asset}?v=${sha.slice(0, 8)}`;
+const JSD = /^https:\/\/cdn\.jsdelivr\.net\/npm\/@walios\/packages@1\.0\.\d+\/f\/([0-9a-f]{8})-[A-Za-z0-9._+-]+\?v=([0-9a-f]{8})$/;
+export const wrapped = (url, name) => /\.gz(\?|$)/.test(url) && !/\.gz$/.test(name) && JSD.test(url);
+export const unwrap = (url, name, b) => (wrapped(url, name) ? zlib.gunzipSync(b) : b);
 
 export function readSettings() {
   const s = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8')).settings;
@@ -62,8 +73,10 @@ export function problems(idx, mirrors) {
   for (const [k, f] of Object.entries(idx.files || {})) {
     if (!/^[0-9a-f]{64}$/.test(f.sha256 || '')) bad.push(`${k}: no sha256`);
     if (!(f.size > 0)) bad.push(`${k}: no size`);
-    for (const m of mirrors) if (!f[m]) bad.push(`${k}: no ${m} link`);
+    for (const m of mirrors) if (!f[m] && m !== 'jsdelivr') bad.push(`${k}: no ${m} link`);
     if (f.dropbox && !DBX.test(f.dropbox)) bad.push(`${k}: dropbox link is not on dl.dropboxusercontent.com`);
+    if (f.jsdelivr) { const a = JSD.exec(f.jsdelivr);
+      if (!a || !f.sha256 || a[1] !== f.sha256.slice(0, 8) || a[2] !== a[1]) bad.push(`${k}: jsdelivr link is not ${jsdelivrUrl('<n>', '<sha8>-<name>', '<sha8>')}`); }
     if (f.cloudflare) { const a = cloudflareAsset(f.cloudflare);
       if (!a) bad.push(`${k}: cloudflare link is not ${CLOUDFLARE}<release>/<asset>?v=<sha8>`);
       else if (f.sha256 && a.v !== f.sha256.slice(0, 8)) bad.push(`${k}: cloudflare link ?v= is not its sha256`); }
@@ -94,7 +107,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (cmd === '--url') {
     const f = idx.files[String(a).replace(/\?.*$/, '')];
     if (!f) { console.error(`${a}: not in package-index.json`); process.exit(1); }
-    console.log(f[b || mirrors[0]]);
+    console.log(f[b || mirrors.find((m) => f[m] && !wrapped(f[m], a))]);
   } else if (cmd === '--catalog') {
     console.log(idx.catalog.join('\n'));
   } else if (cmd === '--check') {

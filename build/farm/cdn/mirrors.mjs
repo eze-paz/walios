@@ -8,12 +8,14 @@
 //                                                      check it against its sha256; exit 1 on any
 //                                                      difference (--only: a file with one key per line)
 //
+// jsDelivr is filled by npm.mjs, and may lack a file (too big for it, or not published there yet).
+//
 // Run by .github/workflows/mirrors.yml on every change to package-index.json and daily.
 // Dropbox is written by publish.mjs / dropbox-mirror.mjs; Cloudflare serves this repo's GitHub
 // Release assets (build/farm/cdn/worker.js), so "upload to Cloudflare" = upload a release asset.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { readIndex, readSettings, problems, cloudflareAsset } from './package-index.mjs';
+import { readIndex, readSettings, problems, cloudflareAsset, unwrap } from './package-index.mjs';
 import { Releases, pool } from './releases.mjs';
 
 const idx = readIndex(), mirrors = readSettings().mirrors;
@@ -49,14 +51,15 @@ if (cmd === 'sync') {
 } else if (cmd === 'verify') {
   const only = opt === '--only' ? new Set(fs.readFileSync(optVal, 'utf8').split('\n').map((s) => s.trim()).filter(Boolean)) : null;
   const list = only ? entries.filter(([k]) => only.has(k)) : entries;
-  const fails = []; let bytes = 0, n = 0; const t0 = Date.now();
+  const fails = [], absent = []; let bytes = 0, n = 0; const t0 = Date.now();
   await pool(list, 12, async ([k, f]) => {
     for (const m of mirrors) {
-      try { const b = await get(f[m]); bytes += b.length; if (b.length !== f.size || sha(b) !== f.sha256) fails.push(`${k}: ${m} serves different bytes (${b.length} B, sha256 ${sha(b).slice(0, 8)})`); }
+      if (!f[m]) { absent.push(`${k} (${m})`); continue; }
+      try { const b = unwrap(f[m], k, await get(f[m])); bytes += b.length; if (b.length !== f.size || sha(b) !== f.sha256) fails.push(`${k}: ${m} serves different bytes (${b.length} B, sha256 ${sha(b).slice(0, 8)})`); }
       catch (e) { fails.push(`${k}: ${m}: ${e.message}`); }
     }
     if (++n % 200 === 0) console.log(`  ${n}/${list.length} files, ${(bytes / 1e9).toFixed(2)} GB`);
   });
-  console.log(`verify: ${list.length} files x ${mirrors.length} mirrors, ${(bytes / 1e9).toFixed(2)} GB in ${((Date.now() - t0) / 1000).toFixed(0)} s, ${fails.length} differences`);
+  console.log(`verify: ${list.length} files x ${mirrors.length} mirrors, ${(bytes / 1e9).toFixed(2)} GB in ${((Date.now() - t0) / 1000).toFixed(0)} s, ${fails.length} differences${absent.length ? `; too big for a mirror: ${absent.join(', ')}` : ''}`);
   if (fails.length) { console.error(fails.join('\n')); process.exit(1); }
 } else { console.error('usage: node build/farm/cdn/mirrors.mjs sync | verify [--only <list>]'); process.exit(2); }
