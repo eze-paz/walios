@@ -1,3 +1,1 @@
-{"builds": [["k", "695037729594010f73c25d0179b95e030512e019", ""]],
- "variants": [{"tag": "cold5", "build": "k", "env": {"BLINK_COLD": "5"}}, {"tag": "hot4000", "build": "k", "env": {"BLINK_WASMJIT_HOT": "4000"}}, {"tag": "hot8000", "build": "k", "env": {"BLINK_WASMJIT_HOT": "8000"}}],
- "programs": ["py-w-pandas", "py-w-torch", "py-w-py"], "micro": true, "custom": false, "profile": "", "rounds": 2}
+{"builds": [["k", "1f0777340c8331e49211a3a8953de4b3f16456e5", ""]], "variants": [{"tag": "k", "build": "k"}], "programs": ["py-w-sklearn"], "micro": false, "custom": false, "profile": "", "rounds": 2}
