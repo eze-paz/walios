@@ -1,1 +1,2 @@
-{"builds": [["x", "c2776b125488ffbce2f2040838d1c524cfd76ecb", ""]], "variants": [{"tag":"x4","build":"x","env":{"BLINK_X":"4"}},{"tag":"x16","build":"x","env":{"BLINK_X":"16"}},{"tag":"x36","build":"x","env":{"BLINK_X":"36"}},{"tag":"x52","build":"x","env":{"BLINK_X":"52"}}], "programs": ["py-w-py","py-w-sklearn","py-w-pandas"], "micro": true, "custom": false, "profile": "", "rounds": 2}
+{"builds": [["x", "c2776b125488ffbce2f2040838d1c524cfd76ecb", ""],
+ ["st", "c2776b125488ffbce2f2040838d1c524cfd76ecb", "-DBLINK_JITSTATS"]], "variants": [{"tag":"x0","build":"x","env":{"BLINK_X":"0"}},{"tag":"x52","build":"x","env":{"BLINK_X":"52"}}], "programs": ["py-w-torch","py-w-scipy"], "micro": false, "custom": true, "profile": "", "rounds": 2}
