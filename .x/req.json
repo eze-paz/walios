@@ -1,1 +1,1 @@
-{"builds":[["on","7fab84938077158cac40020039d9e2cbcb1521bd",""]],"variants":[],"programs":[],"micro":false,"custom":true,"profile":"","rounds":1}
+{"builds":[["pkg","4a0b190baa25dd47d2841ebd8658497cc74b8ed1",""]],"variants":[{"tag":"144h50","build":"144","env":{"BLINK_WASMJIT_HOT":"50"}},{"tag":"pkg","build":"pkg","env":{}},{"tag":"pkgh50","build":"pkg","env":{"BLINK_WASMJIT_HOT":"50"}}],"programs":["remap","tlsload","py-w-py"],"micro":false,"custom":false,"profile":"","rounds":2}
