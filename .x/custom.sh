@@ -11,6 +11,7 @@ Q
 $P w.py; $P w.py | sed 's/^/out native /'
 if [ -f .x/disp.c ]; then clang-18 --target=wasm32 -O2 -mtail-call -mbulk-memory -nostdlib -Wl,--no-entry -Wl,--export-dynamic -Wl,--initial-memory=33554432 -o disp.wasm .x/disp.c && for i in 1 2; do node .x/disp.mjs | sed 's/^/out /'; done; fi
 H="node --experimental-wasm-branch-hinting"
+[ -n "$(node -p "require('./.x/req.json').quick||''")" ] && exit 0
 for i in 1 2; do $H tests/host/host.js o/144.wasm $P w.py 2>&1 | grep -a "^T" | sed "s/^/out 144 /"; done
 [ -f o/stat.wasm ] && WALI_JIT_STATS=1 $H tests/host/host.js o/stat.wasm $P w.py 2>&1 | grep -a "^T\|^.walijit" | cut -c1-280 | sed "s/^/out stat /"
 [ -f o/stat.wasm ] && WALI_JIT_STATS=1 $H tests/host/host.js o/stat.wasm $P w.py 2>&1 | grep -a "pairs\|ops" | sed "s/^/full /"

@@ -65,7 +65,7 @@ __attribute__((noinline)) static void run_switch(M *m) { u64 ip = 0, va, x, y, z
     switch (e->k) {
 #define NEXT { ++e; continue; }
 #define JUMPED goto nb
-#define H(K, B) case K: B
+#define H(K, ...) case K: __VA_ARGS__
 HANDLERS(H)
 #undef H
     default: __builtin_unreachable(); }
@@ -73,7 +73,7 @@ HANDLERS(H)
 __attribute__((noinline)) static void run_switch2(M *m) { u64 ip = 0, va, x, y, z; Block *b; Insn *e; goto nb; // sentinel + pairs
   for (;;) { ip += e->len;
     switch (e->k) {
-#define H(K, B) case K: B
+#define H(K, ...) case K: __VA_ARGS__
 HANDLERS(H) FUSED(H)
 #undef H
 #undef NEXT
@@ -89,10 +89,10 @@ extern const Fn T[KN];
 #define LOAD(d,lg,T) { Tlb *t = tl + (va>>12&4095); if (__builtin_expect(INP(t->rtag,va,1u<<lg),1)) d = *(T*)((u32)va+t->delta); else d = miss(va,lg); }
 #define STORE(v,lg,T) { Tlb *t = tl + (va>>12&4095); if (__builtin_expect(INP(t->wtag,va,1u<<lg),1)) *(T*)((u32)va+t->delta) = v; else miss(va,lg); }
 static void h_END(M *m, Insn *e, u64 ip, Tlb *tl) { Block *b = nextblock(m, &ip); if (!b) return; e = b->f; __attribute__((musttail)) return T[e->k](m, e, ip + e->len, tl); }
-#define H(K, B) static void h_##K(M *m, Insn *e, u64 ip, Tlb *tl) { u64 va, x, y, z; B }
+#define H(K, ...) static void h_##K(M *m, Insn *e, u64 ip, Tlb *tl) { u64 va, x, y, z; __VA_ARGS__ }
 HANDLERS(H) FUSED(H)
 #undef H
-#define H(K, B) [K] = h_##K,
+#define H(K, ...) [K] = h_##K,
 const Fn T[KN] = { [END] = h_END, HANDLERS(H) FUSED(H) };
 static u32 rs = 12345; static u32 rnd(void) { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; return rs; }
 X void setup(u32 nblocks, u32 zipf) { M *m = &g; rs = 12345; static const u8 w[] = { MOV3,MOV3,MOV3,MOV3,MOV2,MOV2,LD3,LD3,LD3,LD3,LD3,LD3,LD2,LD2,LDX3,LDX3,ST3,ST3,ST3,ST2,ADDRI3,ADDRI3,ADDRR3,SUBRR3,LEA,LEA,LEAX,XORRR2,ANDRI2,ZXB,SHL3,TESTRR2 };
