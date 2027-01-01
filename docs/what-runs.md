@@ -37,5 +37,5 @@ first download. After it, each command starts in tens of milliseconds.
 - **Browsers.** Chrome and Edge, on desktop and Android, are what this is developed
   against. CI also runs the terminal in Firefox and in WebKit, Safari's engine
   (`.github/workflows/browsers.yml`): the shell, Python with numpy, node, `apk`, ssh and `cc`
-  pass in Firefox and as an iPhone. On a Mac's own WebKit (macOS 27.2) `cc`, the XFCE desktop and
+  pass in Firefox and as an iPhone, and the XFCE desktop passes in Firefox. On a Mac's own WebKit (macOS 27.2) `cc`, the XFCE desktop and
   its Chromium work too (tried by hand, 2026-12-25). Not tested on a real iPhone.
