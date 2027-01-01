@@ -1,6 +1,6 @@
 grep -m1 'model name' /proc/cpuinfo; uname -r; lscpu | grep -iE "L1|L2|L3|hyperv"
 (sudo apt-get update -qq; sudo apt-get install -y -qq linux-tools-$(uname -r) linux-tools-common valgrind) >/dev/null 2>&1; sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 >/dev/null
-bash build/farm/cdn/get.sh blink-wali-144 blink.wasm o/144.wasm; sed -n "/^cat > w.py/,/^P$/p" .x/perf-py.sh > mk.sh; bash mk.sh
+mkdir -p o; bash build/farm/cdn/get.sh blink-wali-144 blink.wasm o/144.wasm; sed -n "/^cat > w.py/,/^P$/p" .x/perf-py.sh > mk.sh; bash mk.sh
 perf stat -e cycles,instructions,branches,branch-misses,L1-icache-load-misses,iTLB-load-misses /usr/bin/python3 w.py 10 2>&1 | sed 's/^/out stat /'
 cat /sys/kernel/mm/transparent_hugepage/enabled; node --v8-options | grep -iE "^ +--[a-z-]*(wasm|switch|turbo-)" | cut -c1-160 > vo.txt; wc -l vo.txt; grep -iE "check|table|switch|jump|spectre|mitig|hint|inlin|loop|sched|alloc|split" vo.txt
 P=/usr/bin/python3; B="--experimental-wasm-branch-hinting"; export OPENBLAS_NUM_THREADS=1
