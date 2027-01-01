@@ -378,6 +378,14 @@ function credExec(c) {
   return { ...c, cap: { e: c.euid === 0 ? p : 0n, p, i, b } };
 }
 const capPtrBad = (S, p, n) => { S.refresh(); return !(p > 0) || p + n > S.u8.length; };
+// -DBLINK_GPROF: a worker reads the main thread's guest pc every millisecond into the file WALI_GPROF
+function gprof(sab, at) {
+  if (gprof.on || !process.env.WALI_GPROF) return; gprof.on = true;
+  const { Worker } = require('worker_threads');
+  new Worker(`const { workerData: d } = require('worker_threads'), fs = require('fs'), pc = new BigUint64Array(d.sab, d.at, 1), z = new Int32Array(new SharedArrayBuffer(4)); let o = [], n = 0;
+  for (;;) { Atomics.wait(z, 0, 0, 1); o.push((performance.timeOrigin + performance.now()).toFixed(2) + ' ' + pc[0].toString(16)); if (++n % 500 === 0) { fs.appendFileSync(d.f, o.join('\\n') + '\\n'); o = []; } }`, { eval: true, workerData: { sab, at, f: process.env.WALI_GPROF } }).unref();
+}
+
 // walijit.fused(), as kernel/wali-proc-worker.js has it: is relaxed_madd the CPU's fused multiply-add?
 const jitFused = () => {
   try {
@@ -1452,7 +1460,7 @@ class Process {
           im.name === 'reserve' ? (count) => S.jitReserve(count)
           : im.name === 'compile' ? (p, len, n, base) => S.jitCompile(p, len, n, base)
           : im.name === 'fused' ? jitFused
-          : im.name === 'stat' ? (k, v) => { const J = S._jst || (S._jst = new Map()); J.set(k, (J.get(k) || 0) + Number(v)); }
+          : im.name === 'stat' ? (k, v) => { if (k === 9999) return gprof(S.memory.buffer, Number(v)); const J = S._jst || (S._jst = new Map()); J.set(k, (J.get(k) || 0) + Number(v)); }
           : () => -1;
         continue;
       }

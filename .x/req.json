@@ -1,1 +1,1 @@
-{"builds": [["a", "HEAD", ""]], "variants": [{"tag": "a", "build": "a"}], "programs": ["py-w-py"], "micro": true, "custom": false, "profile": "", "rounds": 2}
+{"builds": [["prof", "41b08fc21c0bec9a5cb3186bf3ca59adb276902f", "-DBLINK_GPROF"]], "variants": [], "programs": [], "micro": false, "custom": true, "profile": "", "rounds": 1}
