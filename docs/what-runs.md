@@ -33,6 +33,12 @@ first download. After it, each command starts in tens of milliseconds.
 
 ## Known limits
 
+- **`fork`.** It depends on how the program was built:
+  - bash, perl and other packages built with Walios's real `fork` behave as on Linux.
+  - In C programs you compile in the tab, `fork` works like `vfork`: the child shares the parent's memory until it calls
+    `exec` or `_exit`. Starting another program is fine (`fork` + `exec`, `system`, `popen`). **A child that keeps
+    running changes the parent's variables, without an error.**
+  - In Python, `os.fork()` fails with "Function not implemented". `subprocess` and `multiprocessing` work.
 - **Autotools.** Builds need release tarballs with a pre-generated `configure`.
 - **Browsers.** Chrome and Edge, on desktop and Android, are what this is developed
   against. CI also runs the terminal in Firefox and in WebKit, Safari's engine

@@ -25,7 +25,7 @@ We wanted that computer inside the user's own browser tab, with no server at all
 - **v86 and similar virtual machines** emulate a whole computer in WebAssembly and start Linux on it. That runs almost any
   Linux program, but at the cost of speed. The truth is that
   porting Linux will always be suboptimal due to the nature of how WebAssembly works: only an OS built specifically for
-  WebAssembly can get near native execution speed.
+  WebAssembly can run programs at WebAssembly's full speed.
 
 So we compiled over 1,200 Linux packages to WebAssembly, and wrote a small kernel in JavaScript that gives them
 processes, files and sockets. If a program has no WebAssembly build, `apk add` fetches Alpine's ordinary x86-64 version
@@ -55,7 +55,7 @@ engine. It measures processor speed, not startup. [Method and full results](docs
 
 ## What's inside
 
-- **Real Linux processes**: `fork`, pipes, signals and terminals
+- **Linux processes**: many at once, with pipes, signals, job control and terminals ([`fork` has limits](docs/what-runs.md#known-limits))
 - **Over 1,200 Alpine packages**, one `apk add` away
 - **Python 3.14** with numpy, pandas and matplotlib
 - **node 22**, **clang 22**, **Rust** and **Go** programs
@@ -84,7 +84,7 @@ This is a whole operating system, built by a very small team. There is far more 
 need to know how a kernel works to make a difference. Pick what suits you:
 
 - **Ten minutes:** open the [terminal](https://eze-paz.github.io/walios/), run something you use every day, and
-  [tell us what broke](https://github.com/eze-paz/walios/issues/new).
+  [tell us what broke](https://github.com/eze-paz/walios/issues/new?template=broke.yml).
 - **An evening:** take a package that installs but was never properly tested, and find out whether it really works.
 - **Node people:** 1,532 of node's own 3,856 tests still fail. Every one you fix makes more programs run.
 - **Rust people:** `rustc` works in the tab, `cargo` doesn't yet.

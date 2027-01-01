@@ -56,7 +56,7 @@ allows publishing the results.
 
 | | how it runs Linux programs | what runs | processes | open source |
 |---|---|---|---|---|
-| **Walios** | each program compiled to wasm; a JS kernel implements the Linux syscalls | upstream C/C++/Go/Python/node programs, ~1,300 Alpine packages | real `fork`/`exec`, pipes, ptys, signals | yes, MIT |
+| **Walios** | each program compiled to wasm; a JS kernel implements the Linux syscalls | upstream C/C++/Go/Python/node programs, ~1,300 Alpine packages | `exec`, pipes, ptys, signals; `fork` [with limits](what-runs.md#known-limits) | yes, MIT |
 | [v86](https://github.com/copy/v86) | x86 CPU emulator with a JIT to wasm; boots a real kernel | any x86 OS image | yes, inside the guest OS | yes, BSD-2 |
 | [WebVM / CheerpX](https://webvm.io) | x86 binary translation to wasm, Linux syscalls emulated | unmodified Debian i386 binaries | yes | the WebVM page is; the CheerpX engine is proprietary |
 | [container2wasm](https://github.com/container2wasm/container2wasm) | a container image plus a CPU emulator (QEMU with a wasm JIT, or Bochs/TinyEMU), all compiled to wasm | any container image | yes, inside the guest | yes, Apache-2.0 |

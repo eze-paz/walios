@@ -23,7 +23,7 @@
   on it while the kernel serves everyone else. `fork()` is an Asyncify unwind of the caller,
   a copy of its linear memory into a fresh instance, and a rewind of both
   (`build/compiler/libc/asyncify-fork.md`). `vfork`+`execve` is the cheap path, and it is what
-  busybox uses.
+  busybox uses. A program only gets the real `fork()` if it was built for it: [which ones, and what happens in the others](what-runs.md#known-limits).
 - **node** is not a wasm guest. `node-stub.wasm` declares the syscall imports, and the
   kernel starts `node-proc-worker.js` in its place, where node's real JavaScript library
   runs over the same syscalls as every other process.

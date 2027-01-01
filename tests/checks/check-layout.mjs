@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const FOLDERS = ['build', 'demos', 'docs', 'kernel', 'network', 'tests'];
-const ROOT_FILES = ['.gitattributes', '.github', '.gitignore', 'CONTRIBUTING.md', 'LICENSE', 'NOTICE', 'README.md',
+const ROOT_FILES = ['.gitattributes', '.github', '.gitignore', 'CODE_OF_CONDUCT.md', 'CONTRIBUTING.md', 'LICENSE', 'NOTICE', 'README.md', 'SECURITY.md',
   'coi-sw.js', 'index.html', 'package-index.json', 'settings.json'];
 const tracked = execSync('git ls-files', { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 }).split('\n').filter(Boolean);
 const errors = [];

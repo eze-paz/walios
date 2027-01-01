@@ -4,7 +4,7 @@ Thank you for helping. You don't need to know how a kernel works: a clear report
 
 ## Report something that broke
 
-[Open an issue](https://github.com/eze-paz/walios/issues/new) with:
+[Open an issue](https://github.com/eze-paz/walios/issues/new?template=broke.yml) with:
 
 - the exact command you ran, or the steps
 - what you expected, and what you got (copy the text)
@@ -12,7 +12,7 @@ Thank you for helping. You don't need to know how a kernel works: a clear report
 
 One problem per issue. If it also fails on ordinary Linux, it isn't ours.
 
-Found a security problem? Don't post the details in public. Open an issue that only says you found one, and we'll agree on a private way to talk.
+Found a security problem? Don't post the details in public: [how to report it](SECURITY.md).
 
 ## Pick something to work on
 
@@ -77,4 +77,4 @@ Your contribution is published under the repository's [MIT license](LICENSE). Ch
 
 ## Be kind
 
-Assume good intentions, criticize code and not people, and remember that people here are giving their time. We remove insults and harassment, and people who keep at it.
+Assume good intentions, criticize code and not people, and remember that people here are giving their time. The [code of conduct](CODE_OF_CONDUCT.md) says what we don't accept.

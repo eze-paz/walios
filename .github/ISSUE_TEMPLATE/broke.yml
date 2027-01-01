@@ -1,0 +1,27 @@
+name: Something broke
+description: A command or program that works on Linux and fails in Walios
+body:
+  - type: textarea
+    id: did
+    attributes:
+      label: What did you run?
+      description: The exact command, or the steps.
+    validations: { required: true }
+  - type: textarea
+    id: got
+    attributes:
+      label: What happened, and what did you expect?
+      description: Copy the text from the terminal if you can.
+    validations: { required: true }
+  - type: input
+    id: browser
+    attributes:
+      label: Browser, its version, and your device
+      placeholder: Firefox 151 on Windows 11
+    validations: { required: true }
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where?
+      options: [Terminal demo, Desktop demo, My own copy]
+    validations: { required: true }
