@@ -1,1 +1,1 @@
-{"builds": [["a", "HEAD", ""]], "variants": [{"tag": "a", "build": "a"}], "programs": ["py-w-py"], "micro": true, "custom": false, "profile": "", "rounds": 2}
+{"builds": [["stat", "54dfe93fec4fd99a31d8bb822f10ee01bbc5b54e", "-DBLINK_JITSTATS"]], "variants": [], "programs": [], "micro": false, "custom": true, "profile": "", "rounds": 1}

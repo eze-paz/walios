@@ -434,6 +434,7 @@ class Process {
         .sort((x, y) => y[1] - x[1]).slice(0, 25).map(([k, v]) => `${(k - b).toString(16)}:${v}`).join(' ');
       process.stderr.write(`[walijit] pid ${this.pid}: dispatch ${g(0)} jitrun ${g(1)} blockrun ${g(2)} interp-insns ${g(3)} icache-resets ${g(4)} tlb-resets ${g(5)} block-builds ${g(6)}\n`
         + `[walijit]   exits: other-page ${g(7)} same-page ${g(8)} ret ${g(9)} indirect ${g(10)} after-handler ${g(11)}; in-region jumps ${g(12)} (abandoned ${g(13)}); tail calls ${g(14)}, direct calls ${g(15)}, chained ${g(16)}\n`
+        + `[walijit]   fastrun insns ${g(20)} blocks ${g(21)} calls ${g(22)} modules ${g(17)} grown ${g(18)}\n[walijit]   pairs: ${[...J].filter(([k]) => k >= 0x10000).sort((x, y) => y[1] - x[1]).slice(0, 60).map(([k, v]) => `${(k - 0x10000 >> 8)}+${k & 255}:${(v/1e6).toFixed(1)}`).join(' ')}\n`
         + `[walijit]   interpreted ops: ${top(0x1000)}\n[walijit]   fallback ops: ${top(0x2000)}\n`);
     }
     try { fs.unlinkSync(path.join(require('os').tmpdir(), `wali_env_${process.pid}_${this.pid}`)); } catch {} // env files accumulate otherwise
