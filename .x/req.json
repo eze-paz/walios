@@ -1,4 +1,4 @@
 {"builds": [["a", "7e9a5ffa8dc34a06595e609c2b8a33037b26eceb", ""],
  ["s", "7e9a5ffa8dc34a06595e609c2b8a33037b26eceb", "-DBLINK_JITSTATS"]],
-"variants": [{"tag": "ld5", "build": "a", "env": {"BLINK_REGS": "1", "BLINK_REGN": "4"}}, {"tag": "st5", "build": "a", "env": {"BLINK_REGS": "2", "BLINK_REGN": "4"}}, {"tag": "hop5", "build": "a", "env": {"BLINK_REGS": "4", "BLINK_REGN": "4"}}, {"tag": "tab", "build": "a", "env": {"BLINK_REGS": "8"}}, {"tag": "back", "build": "a", "env": {"BLINK_REGS": "16"}}, {"tag": "p1", "build": "a", "env": {"BLINK_REGP": "0x10"}}, {"tag": "p3", "build": "a", "env": {"BLINK_REGP": "0x91"}}, {"tag": "p4", "build": "a", "env": {"BLINK_REGP": "0x99"}}],
-"programs": ["py-w-sklearn", "py-w-py"], "micro": true, "custom": true, "profile": "s", "rounds": 2}
+"variants": [{"tag": "a0", "build": "a"}, {"tag": "tab", "build": "a", "env": {"BLINK_REGS": "8"}}, {"tag": "p3", "build": "a", "env": {"BLINK_REGP": "0x91"}}, {"tag": "p4", "build": "a", "env": {"BLINK_REGP": "0x99"}}],
+"programs": ["py-w-sklearn", "py-w-py", "py-w-pandas"], "micro": true, "custom": true, "profile": "s", "rounds": 4}

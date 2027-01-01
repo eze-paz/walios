@@ -24,7 +24,7 @@ export async function start(port) {
 const KERN = /^(wali-worker|opfs-worker|wali-proc-worker|wisp-worker)/;
 export function report(ws, tag, all = []) {
   const cls = {}, fn = new Map(), gen = new Map(), wk = [], st = {};
-  for (const w of all) for (const k in w) st[k] = (st[k] || 0) + w[k];
+  for (const w of [...all, ...ws.map((w) => w.st || {})]) for (const k in w) st[k] = (st[k] || 0) + w[k];
   for (const w of ws) { let busy = 0;
     for (const [k, ms] of w.self) { const [f, u, x] = k.split('|'); if (f === '(idle)' || f === '(root)' || f === 'park' || f === 'kPoll' || f === 'kPollSoon') continue;
       let c; if (/^g_[0-9a-f]+_\d+$/.test(f)) { cls.generated = (cls.generated || 0) + ms; busy += ms; const kk = 'GEN ' + f; gen.set(kk, (gen.get(kk) || 0) + ms); continue; } if (f === '(garbage collector)') c = 'gc'; else if (f === '(program)') c = 'program';
