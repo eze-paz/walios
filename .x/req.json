@@ -1,2 +1,1 @@
-{"builds": [["x", "c2776b125488ffbce2f2040838d1c524cfd76ecb", ""],
- ["st", "c2776b125488ffbce2f2040838d1c524cfd76ecb", "-DBLINK_JITSTATS"]], "variants": [{"tag":"x0","build":"x","env":{"BLINK_X":"0"}},{"tag":"x52","build":"x","env":{"BLINK_X":"52"}}], "programs": ["py-w-torch","py-w-scipy"], "micro": false, "custom": true, "profile": "", "rounds": 2}
+{"builds": [["x", "d263cdf81918e407b874c05b99432ee8f7693a72", ""]], "variants": [{"tag":"x0","build":"x","env":{"BLINK_X":"0"}},{"tag":"x52","build":"x","env":{"BLINK_X":"52"}},{"tag":"x20","build":"x","env":{"BLINK_X":"20"}}], "programs": ["py-w-sklearn","py-w-torch"], "micro": true, "custom": false, "profile": "", "rounds": 3}
