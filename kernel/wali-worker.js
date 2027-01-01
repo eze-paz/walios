@@ -2477,8 +2477,10 @@ function initOpfs() {
     // link takes longer than 20s) stamps SLOW_MARK into ctl[5]: then the kernel keeps
     // waiting, up to 10 minutes, and a timeout fails only THAT operation. The first
     // version treated both alike and one slow download disabled /root for the session.
-    const SLOW_MARK = 0x7ea7, start = Date.now(); let warned = false;
+    const SLOW_MARK = 0x7ea7, start = Date.now(); let warned = false, told = false;
     while (Atomics.load(ctl, 1) === prev) {
+      // this thread answers nothing meanwhile (a 'stopall' waits): the host is told, so it does not take the kernel for dead
+      if (!told && Date.now() - start >= 1000) { told = true; try { self.postMessage({ t: 'bridge-wait', on: true }); } catch {} }
       const waited = Date.now() - start, pickedUp = Atomics.load(ctl, 5) === SLOW_MARK;
       if (!pickedUp && waited >= 20000) {
         opfsDead = true; post('[host] the OPFS bridge did not answer in 20s; /' + (opfsMount || 'root').replace(/^\//, '') + ' is unavailable (EIO) from now on\n', 2);
@@ -2492,6 +2494,7 @@ function initOpfs() {
       if (pickedUp && !warned && waited >= 20000) { warned = true; post('[host] still waiting on the OPFS bridge (downloading a cloud-only file from Dropbox?)\n', 2); }
       Atomics.wait(ctl, 1, prev, 1000);
     }
+    if (told) { try { self.postMessage({ t: 'bridge-wait', on: false }); } catch {} }
     return { res: ctl[6], aux: ctl[7], auxh: ctl[2], data: bdata };
   };
   opfsBr = wbWrap({ call, max: bdata.length });
@@ -3443,7 +3446,7 @@ function shmMemory(names) {   // for a worker's init message: only if its module
   if (!shmMem) {
     const max = (LOWMEM ? 256 : 1024) << 4;
     try { shmMem = new WebAssembly.Memory({ initial: 1, maximum: max, shared: true }); reserve(shmMem, max * PAGE); }
-    catch (_) { shmOff = true; return undefined; }
+    catch (_) { if (tabSlots().n) slotTrim(); else shmOff = true; return undefined; }
   }
   return shmMem;
 }
@@ -3722,6 +3725,7 @@ function prepareSpare(modKey, plan) {
   // memory is over 160 pages), already past init and compiling the builtins a boot needs
   const isNode = NODE_STUB_RE.test(modKey);
   if (isNode && !nodeLibShared) return;
+  if (slotTight()) return;
   // near the learned ceiling a new spare would take the reserve kept for the next run (see forkRoom)
   if (memCeil && Date.now() - memCeilAt <= MEM_CEIL_MS && ((memCeilN && liveMemCount() + 1 + FORK_RESERVE_N > memCeilN) || liveProcBytes() + FORK_RESERVE > memCeil)) return;
   const mod = modCache.get(modKey);
@@ -3793,12 +3797,14 @@ function liveProcBytes() { let n = 0; for (const P of procs.values()) { try { n 
 // minute with 74 MB held (2026-12-22).
 let livePeak = 0, livePeakN = 0, livePeakAt = 0;
 function noteLive() {
+  slotPut();
   const b = liveProcBytes(), c = liveMemCount(), now = Date.now();
   if (now - livePeakAt > MEM_CEIL_MS) { livePeak = b; livePeakN = c; livePeakAt = now; }
   if (b > livePeak) { livePeak = b; livePeakAt = now; }
   if (c > livePeakN) { livePeakN = c; livePeakAt = now; }
 }
-function noteMemCeil() {
+function noteMemCeil(grow) {
+  if (tabSlots().n) { if (!grow) noteSlotCeil(); slotTrim(); return; }   // not this kernel's limit, the tab's
   noteLive();
   const n = livePeak;
   const fresh = !memCeil || Date.now() - memCeilAt > MEM_CEIL_MS;
@@ -3860,11 +3866,123 @@ function heldBytes() { const h = heldParts(); let n = 0; for (const k in h) n +=
 // The tab's other kernels. walios-backend.js puts one small shared table in every run message:
 // [TRIM, ACK, then per kernel: taken, KB held]. A kernel's row is guarded by a Web Lock it holds
 // for life, so the row of a terminated kernel is found (its lock is free) and cleared.
-const TM_ROW = 2, TM_ROWS = 64;
+const TM_ROW = 2, TM_ROWS = 256;
+// ROOM FOR EVERY CHAT (2027-01-01). A tab has room for a fixed number of shared memories (about 60 on a phone, 125 in a desktop
+// Chrome), and every kernel of the tab takes from it. Each kernel used to learn that limit by itself, from its own few programs:
+// with five chats on a phone the idle ones kept theirs in spares and the others refused every fork for a minute. So they count
+// together, in the second part of the same table, on every device:
+//   idle memories go first   a start without room asks every kernel for its spares (SL_TRIM), and while a kernel waits nobody pools
+//   a start waits            a fork or start waits for another kernel's program to end (SLOT_WAIT_MS); only then is it EAGAIN / 137
+//   a run waits its turn     a new run starts when RUN_NEED memories are left for it (runGate), in order, so that the running
+//                            ones always have room to end: any number of kernels gets through, a few at a time
+// The limit is learned (the most the tab held when a start found no room) and grows by a quarter each minute without a failure.
+const SL_TRIM = TM_ROW + TM_ROWS * 2, SL_FREE = SL_TRIM + 1, SL_CEIL = SL_TRIM + 2, SL_CEILAT = SL_TRIM + 3, SL_TIGHTAT = SL_TRIM + 4,
+  SL_WAITAT = SL_TRIM + 5, SL_PEAK = SL_TRIM + 6, SL_PEAKAT = SL_TRIM + 7, SL_HARDAT = SL_TRIM + 8, SL_ROW = SL_TRIM + 16, TM_WORDS = SL_ROW + TM_ROWS * 3;
+const SLOT_WAIT_MS = 30000, RUN_WAIT_MS = 60000, RUN_NEED = 6, SLOT_MIN = 12;
+const SLOT_FIRST = 48;   // until a limit is known: past this many, a run first tries whether there is room
+const SLOT_USE = 0.8;   // of a known limit, what runs may count on: the rest is for what was let go and is not collected yet
+const secNow = () => Math.floor(Date.now() / 1000);
+let runOn = false, slotWaits = 0, slotTrims = 0;
+function procMemCount() { let n = 0; for (const P of procs.values()) if (P.memory) n++; return n; }
+// this kernel's row: memories held; of them, running programs; what it is counted for when a run asks for its turn
+function slotPut() {
+  if (!tabMem) return;
+  const live = procMemCount(), r = SL_ROW + tabRow * 3;
+  Atomics.store(tabMem, r, liveMemCount()); Atomics.store(tabMem, r + 1, live); Atomics.store(tabMem, r + 2, runOn ? Math.max(live, RUN_NEED) : live);
+  const all = tabSlots(), n = all.n + Atomics.load(tabMem, r), t = secNow();
+  if (n > Atomics.load(tabMem, SL_PEAK) || t - Atomics.load(tabMem, SL_PEAKAT) > 60) { Atomics.store(tabMem, SL_PEAK, n); Atomics.store(tabMem, SL_PEAKAT, t); }
+}
+function tabSlots() {   // the other kernels of the tab
+  const o = { n: 0, live: 0, due: 0, active: 0 };
+  if (tabMem) for (let r = 0; r < TM_ROWS; r++) { if (r === tabRow) continue;
+    const a = SL_ROW + r * 3, n = Atomics.load(tabMem, a); o.due += Atomics.load(tabMem, a + 2); if (!n) continue;
+    const l = Atomics.load(tabMem, a + 1); o.n += n; o.live += l; if (l) o.active++; }
+  return o;
+}
+function slotCeil() {   // 0: not known
+  const c = tabMem ? Atomics.load(tabMem, SL_CEIL) : 0; if (!c) return 0;
+  const min = Math.floor((secNow() - Atomics.load(tabMem, SL_CEILAT)) / 60);
+  return min > 15 ? 0 : Math.floor(c * 1.25 ** Math.max(0, min));
+}
+function noteSlotCeil() {
+  slotPut();
+  const n = Math.max(SLOT_MIN, Atomics.load(tabMem, SL_PEAK)), c = slotCeil();
+  Atomics.store(tabMem, SL_CEIL, c ? Math.min(c, n) : n); Atomics.store(tabMem, SL_CEILAT, secNow());
+}
+const slotTight = () => !!tabMem && secNow() - Atomics.load(tabMem, SL_TIGHTAT) < 60;    // no new spares
+const slotWanted = () => !!tabMem && secNow() - Atomics.load(tabMem, SL_WAITAT) < 2;      // a kernel is waiting: nothing idle is kept
+// Something was let go. While a kernel waits for it the collector runs now, but after the code that is letting go has
+// returned: a program's memory is still referenced while it retires, and a collection at that moment leaves it behind.
+let slotFreeT = null;
+function slotFreed() {
+  slotPut();
+  if (!slotWanted() || slotFreeT) return;
+  slotFreeT = setTimeout(() => { slotFreeT = null; gcNudge(); slotPut(); Atomics.add(tabMem, SL_FREE, 1); Atomics.notify(tabMem, SL_FREE); }, 5);
+}
+let slotTrimAt = 0;
+function slotTrim() {   // every kernel's idle memories, please (this one's too); at most once a second
+  Atomics.store(tabMem, SL_TIGHTAT, secNow());
+  if (Date.now() - slotTrimAt < 1000) return;
+  slotTrimAt = Date.now();
+  Atomics.add(tabMem, SL_TRIM, 1); Atomics.notify(tabMem, SL_TRIM);
+  try { self.postMessage({ t: 'tight' }); } catch (_) {}   // the host may end kernels nobody uses
+  tabMemSweep();
+}
+// idle memories this kernel may keep while another waits: a running run's own share (it was let in for RUN_NEED), else none
+// (one has waited over 2 s, SL_HARDAT: none)
+const slotHard = () => secNow() - Atomics.load(tabMem, SL_HARDAT) < 2;
+const slotKeep = () => !slotWanted() || (runOn && !slotHard() && liveMemCount() < RUN_NEED);
+function slotTrimmed() { slotTrims++; while (liveMemCount() > (runOn && !slotHard() ? RUN_NEED : 0) && dropSpareAny()) {} slotFreed(); }
+async function slotWait(ms) {   // until another kernel let go of something, or ms
+  Atomics.store(tabMem, SL_WAITAT, secNow()); slotTrim(); slotWaits++;
+  const v = Atomics.load(tabMem, SL_FREE);
+  await new Promise((res) => { const t = setTimeout(res, ms);
+    if (Atomics.waitAsync) try { const q = Atomics.waitAsync(tabMem, SL_FREE, v, ms); if (q.async) q.value.then(() => { clearTimeout(t); res(); }); } catch (_) {} });
+}
+// May P start one more program? Near the tab's limit the last places are for the kernels that hold less than their share.
+function slotRoom() {
+  const c = slotCeil(); if (!c) return true;
+  slotPut();
+  const o = tabSlots(); if (!o.n) return true;   // alone in the tab: memCeil decides
+  const mine = procMemCount(), n = o.n + mine;   // (its own pooled ones are used or dropped)
+  return n + 1 + FORK_RESERVE_N <= c || (n + 1 <= c && mine + 1 <= Math.floor(c / (o.active + 1)));
+}
+async function forkGate(extra, P) {
+  for (const t0 = Date.now(); ;) {
+    if (killedGen(P) || !forkRoom(extra, P)) return false;
+    if (slotRoom()) return true;
+    if (Date.now() - t0 > SLOT_WAIT_MS) return false;
+    await slotWait(100);
+  }
+}
+// A new run's turn: false = the host ended it while it waited.
+// Whether n more memories fit: makes them (a tab's limit cannot be asked for) and lets them go. If not, the limit is known now.
+function slotTry(n) {
+  const a = []; let ok = true;
+  try { while (a.length < n) a.push(new WebAssembly.Memory({ initial: 1, maximum: 16384, shared: true })); } catch (_) { ok = false; }
+  a.length = 0; setTimeout(gcNudge, 5);
+  if (!ok) noteSlotCeil();
+  return ok;
+}
+async function runGate(pty) {
+  if (!tabMem) return true;
+  const gen = killGen, t0 = Date.now();
+  runOn = !pty;
+  const room = () => { const c = slotCeil(); slotPut(); const d = tabSlots().due + RUN_NEED; return d <= (c ? Math.max(RUN_NEED, c * SLOT_USE) : SLOT_FIRST) || (!c && slotTry(RUN_NEED)); };
+  if (!room()) {
+    runOn = false; slotPut();   // counted once it runs
+    let told = Date.now();
+    const wait = async () => { while (!room() && killGen === gen && Date.now() - t0 < RUN_WAIT_MS) { await slotWait(250);
+      if (Date.now() - told > 2000) { self.postMessage({ t: 'waiting', ms: Date.now() - told }); told = Date.now(); } } runOn = !pty; slotPut(); };
+    try { await navigator.locks.request(tabTag + 'gate', wait); } catch (_) { await wait(); }
+    self.postMessage({ t: 'waiting', ms: Date.now() - told });   // the run's own time has not begun: a host adds this to its deadline
+  }
+  return killGen === gen;
+}
 let tabMem = null, tabRow = -1, tabTag = '', tabTrimAt = 0;
 function tabMemJoin(m) {
   if (tabMem || !m || !(m.sab instanceof SharedArrayBuffer)) return;
-  const t = new Int32Array(m.sab);
+  const t = new Int32Array(m.sab); if (t.length < TM_WORDS) return;   // an older host's table
   for (let r = 0; r < TM_ROWS; r++) if (Atomics.compareExchange(t, TM_ROW + r * 2, 0, 1) === 0) { tabRow = r; break; }
   if (tabRow < 0) return;
   tabMem = t; tabTag = 'walios-tabmem-' + m.id + '-';
@@ -3877,7 +3995,14 @@ function tabMemJoin(m) {
     if (q.async) q.value.then(() => listen(now)); else setTimeout(() => listen(now), 0);
   };
   try { listen(Atomics.load(t, 0)); } catch (_) {}
-  const iv = setInterval(() => { heldBytes(); tabMemSweep(); }, 5000); if (iv && iv.unref) iv.unref();
+  const trims = (seen) => {
+    const now = Atomics.load(t, SL_TRIM); if (now !== seen) try { slotTrimmed(); } catch (_) {}
+    if (!Atomics.waitAsync) { setTimeout(() => trims(now), 250); return; }
+    const q = Atomics.waitAsync(t, SL_TRIM, now);
+    if (q.async) q.value.then(() => trims(now)); else setTimeout(() => trims(now), 0);
+  };
+  trims(Atomics.load(t, SL_TRIM));
+  const iv = setInterval(() => { if (FOOTPRINT_BUDGET) heldBytes(); slotPut(); tabMemSweep(); }, 5000); if (iv && iv.unref) iv.unref();
 }
 function tabMemPut(n) { if (tabMem) Atomics.store(tabMem, TM_ROW + tabRow * 2 + 1, Math.ceil(n / 1024)); }
 function tabOthers() { let kb = 0; if (tabMem) for (let r = 0; r < TM_ROWS; r++) if (r !== tabRow) kb += Atomics.load(tabMem, TM_ROW + r * 2 + 1); return kb * 1024; }
@@ -3885,7 +4010,7 @@ async function tabMemSweep() {
   try {
     const held = new Set((await navigator.locks.query()).held.map((l) => l.name));
     for (let r = 0; r < TM_ROWS; r++) if (r !== tabRow && Atomics.load(tabMem, TM_ROW + r * 2) === 2 && !held.has(tabTag + r)) {
-      Atomics.store(tabMem, TM_ROW + r * 2 + 1, 0); Atomics.compareExchange(tabMem, TM_ROW + r * 2, 2, 0); }
+      Atomics.store(tabMem, TM_ROW + r * 2 + 1, 0); for (let i = 0; i < 3; i++) Atomics.store(tabMem, SL_ROW + r * 3 + i, 0); Atomics.compareExchange(tabMem, TM_ROW + r * 2, 2, 0); }
   } catch (_) {}
 }
 function tabTrimOthers() {   // ask the other kernels for their caches; at most once a second, 100 ms
@@ -3995,6 +4120,7 @@ function offerRecycled(modKey, w, memory, bulk) {
   // node process got no 'ready' from it and hung. WebKit delivers 'exit' before the serve loop sees
   // DONE, so there every node process came here, and every second `node` hung (2026-12-22).
   if (NODE_STUB_RE.test(modKey)) { try { w.terminate(); } catch (_) {} keepDeadMem(modKey, memory, true); return; }
+  if (!slotKeep()) { try { w.terminate(); } catch (_) {} slotFreed(); return; }   // another kernel waits for its memory
   let bytes = 0; try { bytes = memory ? memory.buffer.byteLength : 0; } catch (_) {}
   const snap = pristineSnap.get(modKey);
   // Its start image was dropped while it ran (dropImagesIfIdle): there is nothing to reset it to, and the
@@ -4133,13 +4259,14 @@ disk_tars ${bzTars} replays ${tarReplays} file_ins ${bzIns} outs ${bzOuts} reads
 dead_mems ${deadMems.length} kept ${deadMemKept} reused ${deadMemReused} lost ${deadMemLost} why ${JSON.stringify(deadWhy)} nudges ${gcNudges}
 held ${MB(hs)} ${Object.entries(hp).map(([k, v]) => k + ' ' + MB(v)).join(' ')}
 budget ${MB(FOOTPRINT_BUDGET)} other_kernels ${MB(tabOthers())} relieved ${MB(relieved)} refused ${footRefused} ceiling ${(memCeil / 1048576).toFixed(1)} ${memCeilN} swap ${swapOut} of ${swap ? swap.end / PAGE_SZ : -1}
+tab_slots mine ${liveMemCount()} others ${tabSlots().n} limit ${slotCeil()} waits ${slotWaits} trims ${slotTrims}
 `;
 }
 function poolStatText() { let n = 0; for (const q of spares.values()) n += q.length; for (const q of recycled.values()) n += q.length; return `pool_workers ${n}\npool_trims ${poolTrims}\n`; }
 function trimPoolsIfIdle() {
   if (Date.now() - poolUsed < POOL_IDLE_MS || (!spares.size && !recycled.size && !deadMems.length)) return;
   let n = 0; if (deadMems.length) n++; while (dropSpareAny()) n++;
-  if (n) { poolTrims++; gcNudge(); }
+  if (n) { poolTrims++; slotPut(); setTimeout(gcNudge, 5); }
 }
 { const t = setInterval(trimPoolsIfIdle, 5000); if (t && t.unref) t.unref(); }
 // MEMORY DIET (2026-12-06, tests/bench/mem-diet/ab.mjs). Nothing a kernel loaded was ever let go: every
@@ -4314,22 +4441,26 @@ const MEM_WAIT_MS = 6000;
 // the next desktop with 31 MB programs and then without a transfer buffer, while the page before still held the pool.
 let poolGave = -1e15;
 const poolWaits = () => RESERVE_POOL > 0 && Date.now() - poolGave > MEM_CEIL_MS;
-async function waitRoom(make) {   // make() once there is room; its error when there is none to be had
+async function waitRoom(make, P) {   // make() once there is room; its error when there is none to be had
   for (const t0 = Date.now(); ;) {
     try { return make(); }
     catch (e) {
       if (!OOM_RE.test(String((e && e.message) || e))) throw e;
-      if (await memWait(t0)) continue;
+      if (await memWait(t0, P)) continue;
       if (!poolWaits()) throw e;
       poolGave = Date.now();
     }
   }
 }
-async function memWait(since) {   // true: try again
-  if ((memCeil && Date.now() - memCeilAt <= MEM_CEIL_MS) || Date.now() - since > MEM_WAIT_MS) return false;
+async function memWait(since, P) {   // true: try again
+  const o = tabSlots(), waited = Date.now() - since;
+  if (P && killedGen(P)) return false;
+  if (o.n ? waited > (o.live ? SLOT_WAIT_MS : MEM_WAIT_MS) : ((memCeil && Date.now() - memCeilAt <= MEM_CEIL_MS) || waited > MEM_WAIT_MS)) return false;
+  if (o.n && waited > 2000) Atomics.store(tabMem, SL_HARDAT, secNow());
+  if (o.n && waited > 1200) noteSlotCeil();   // the idle ones were given back by now: this is what the tab holds
   try { self.postMessage({ t: 'gc' }); } catch (_) {}
   gcNudge();
-  await new Promise((r) => setTimeout(r, 400));
+  if (o.n) await slotWait(300); else await new Promise((r) => setTimeout(r, 400));
   return true;
 }
 
@@ -4822,6 +4953,7 @@ const deadWhy = { full: 0, layout: 0, size: 0, dup: 0, other: 0, newSpare: 0, ne
 function gcNudge() { gcNudges++; try { for (let i = 0; i < 8; i++) new ArrayBuffer(32 << 20); } catch (_) {} }
 function keepDeadMem(modKey, memory, hot) {
   if (!memory || LOWMEM) return;
+  if (!slotKeep()) { slotFreed(); return; }   // another kernel waits for it
   const n = deadMems.length; keepDeadMem1(modKey, memory, hot);
   if (deadMems.length === n && (++deadMemLost & 7) === 0) gcNudge();
 }
@@ -5313,7 +5445,8 @@ const PROC_PID_FILES = ['cmdline', 'comm', 'environ', 'mountinfo', 'mounts', 'st
 // The pristine image of a program whose stack comes first (8 MB of zeros, then its data): only the
 // pages from the stack top up are read and kept. Reading the whole memory brought all of it into
 // RAM twice: once in the process (a read of a never-used page makes it real) and once in the copy.
-// The copy lives in a memory of its own so its never-written pages cost no RAM either.
+// The copy lives in reserved pages (a growable buffer) so its never-written pages cost no RAM either. Not in a wasm memory:
+// a tab has room for about 60 of those on a phone, and one per program and chat used up half of them (2027-01-01).
 // A program whose data comes first (python, git: thread builds, data placed by the start function)
 // got a dense copy: 10 MB each, all of it in RAM, for 0.7-3.5 MB of data. Now the same page-wise
 // copy from address 0: only pages that hold something are kept (2026-12-12).
@@ -5330,7 +5463,7 @@ function takePristine(modKey, buf, g) {
   if (!stackFirst) lo = 0;
   let snap;
   // shared, so a pooled worker can reset its own memory from it (preReincarnate: restore)
-  try { const np = Math.ceil(len / PAGE); snap = new Uint8Array(new WebAssembly.Memory({ initial: np, maximum: np, shared: true }).buffer, 0, len); }
+  try { snap = new Uint8Array(new SharedArrayBuffer(len, { maxByteLength: len }), 0, len); }
   catch (_) { try { snap = new Uint8Array(new WebAssembly.Memory({ initial: Math.ceil(len / PAGE) }).buffer, 0, len); } catch (_) { return src.slice(); } }
   const runs = []; let hw = 0;
   for (let a = lo; a < len; a += PAGE) { if (!nz(a)) continue; const e = Math.min(a + PAGE, len); snap.set(src.subarray(a, e), a); hw = e;
@@ -7448,7 +7581,7 @@ class Process {
     if (lockTab.size) { const me = this.pid; procs.delete(this.pid);
       lockDrop((f, l) => (l.kind === 'posix' && l.owner === me) || (l.kind !== 'posix' && !ofdLive(l.owner))); }
     rmEntry(`/.wali_env_${this.pid}`); // else one env file per exec'd process accumulates in / forever
-    procs.delete(this.pid);
+    procs.delete(this.pid); slotFreed();
     if (this.ppid && this.ppid !== this.pid) addZombie(this.pid, procs.get(this.ppid), this.pgid);
     for (const [zp, z] of zombies) if (z.ppid === this.pid) { zombies.delete(zp); exitRu.delete(zp); }   // init reaps our unreaped children
     for (const t of this.timers.values()) if (t.to) clearTimeout(t.to);
@@ -7935,7 +8068,7 @@ class Process {
     const ahead = Math.min(8 << 20, Math.max(256 << 10, Math.ceil(size / 16 / PAGE) * PAGE));
     if (mmapPool && ahead > need && size + ahead <= this.mmapMaxBytes() && footprintRoom(ahead, null, 'ahead')) grow = ahead;
     try { base = this.memory.grow(grow / PAGE) * PAGE; }
-    catch (e) { if (grow === need) { noteMemCeil(); return -E.NOMEM; } grow = need; try { base = this.memory.grow(need / PAGE) * PAGE; } catch (e2) { noteMemCeil(); return -E.NOMEM; } }   // the tab is out of memory or address space: malloc gets NULL
+    catch (e) { if (grow === need) { if (size + need <= this.mmapMaxBytes()) noteMemCeil(true); return -E.NOMEM; } grow = need; try { base = this.memory.grow(need / PAGE) * PAGE; } catch (e2) { if (size + need <= this.mmapMaxBytes()) noteMemCeil(true); return -E.NOMEM; } }   // the tab is out of memory or address space: malloc gets NULL
     this.refresh();
     this.mmapLive.set(base, need);
     if (grow > need) this.mmapFreeAdd(base + need, grow - need, true);
@@ -7982,7 +8115,7 @@ class Process {
       if (size + pages * PAGE > this.mmapMaxBytes()) return false;
       if (!footprintRoom(pages * PAGE)) return false;   // iOS footprint budget
       let old;
-      try { old = this.memory.grow(pages) * PAGE; } catch (_) { noteMemCeil(); return false; }
+      try { old = this.memory.grow(pages) * PAGE; } catch (_) { noteMemCeil(true); return false; }
       this.refresh();
       // A thread worker grew the shared memory since the read above (see mmapAlloc): the pages
       // this grow added start later. They are free mapping space; try again from the new end.
@@ -9190,7 +9323,7 @@ class Process {
       case 'shmat': { const seg = shmById.get(a[0] | 0); if (!seg) return err(E.INVAL);
         if (!footprintRoom(Math.ceil(seg.size / PAGE) * PAGE)) return err(E.NOMEM);   // iOS footprint budget
         let base;   // the old size, atomically (see mmapAlloc)
-        try { base = S.memory.grow(Math.ceil(seg.size / PAGE)) * PAGE; } catch (e) { noteMemCeil(); return err(E.NOMEM); }
+        try { base = S.memory.grow(Math.ceil(seg.size / PAGE)) * PAGE; } catch (e) { noteMemCeil(true); return err(E.NOMEM); }
         S.refresh();
         S.wbytes(base, seg.buf);
         S.shmAt.set(base, { seg, shadow: seg.buf.slice() }); fxShm(S);
@@ -10854,7 +10987,7 @@ class Process {
       // validation). Treat it like the worker-side OOM: free one pinned spare, wait for a live
       // process to exit, retry; then fail THIS process with 137, naming the real cause.
       const s = String((e && e.message) || e);
-      if (OOM_RE.test(s)) try { plan = await waitRoom(() => this._workerPlan(mod)); } catch (_) {}
+      if (OOM_RE.test(s)) try { plan = await waitRoom(() => this._workerPlan(mod), this); } catch (_) {}
       if (!plan && OOM_RE.test(s)) noteMemCeil();
       if (!plan && OOM_RE.test(s) && !(opts && opts.forkFrom)) {   // a fork child fails fast: fork gets EAGAIN
         wasmMemPressure = true;
@@ -10880,7 +11013,7 @@ class Process {
     else {
       try { bulk = newBulk(); }
       catch (e) {   // unhandled, the program neither ran nor ended
-        try { bulk = await waitRoom(newBulk); } catch (_) {}
+        try { bulk = await waitRoom(newBulk, this); } catch (_) {}
         if (!bulk) { noteMemCeil(); this._startFailed = true; if (recw) try { recw.w.terminate(); } catch (_) {} if (!(opts && opts.forkFrom)) post(`[host] pid ${this.pid} failed to start: ${e.message}${oomNote(String(e.message))}\n`, 2); this.retire(); return 137; }
       }
     }
@@ -10891,7 +11024,7 @@ class Process {
     // [oom-lab] An instantiate OOM is TRANSIENT: the tab's wasm budget is exhausted
     // right now, not this binary broken. Free one pinned spare memory, wait for a
     // live process to exit, and retry on a fresh cold worker (bounded retries).
-    for (const t0 = Date.now(); !r.ok && OOM_RE.test(r.error || '') && await memWait(t0);) {
+    for (const t0 = Date.now(); !r.ok && OOM_RE.test(r.error || '') && await memWait(t0, this);) {
       try { w.terminate(); } catch (_) {}
       const b = await this._bootProcWorker(mod, plan, bulk, null, st, null);
       w = b.w; r = b.r; ctl = b.ctl;
@@ -11338,7 +11471,8 @@ class Process {
         // it rewinds through that thread's entry instead of _start (proc worker driveThread).
         if (!isMain) this.curTid = tid;   // the child inherits THIS thread's signal mask
         let parentBytes = 0; try { parentBytes = this.memory.buffer.byteLength; } catch (_) {}
-        if (killedGen(this) || !forkRoom(parentBytes, this)) { reply(BigInt(-E.AGAIN)); continue; }   // being killed, or near the learned memory ceiling
+        if (!await forkGate(parentBytes, this)) { reply(BigInt(-E.AGAIN)); continue; }
+        if (!isMain) this.curTid = tid;   // (other threads ran while it waited)   // being killed, or near the learned memory ceiling
         const childPid = allocPid();
         const child = this.spawnForkChildMeta(childPid);
         const buf = Number(i64[KCTL.RET >> 3]);
@@ -11411,7 +11545,8 @@ class Process {
         let childFds;
         try { childFds = spawnFdTable(this.fds, spec); }
         catch (e) { reply(BigInt(-(e && e.badf ? E.BADF : E.INVAL))); continue; }
-        if (killedGen(this) || !forkRoom(0, this)) { releaseFds(childFds); reply(BigInt(-E.AGAIN)); continue; }   // being killed, or near the learned memory ceiling
+        const roomy = await forkGate(0, this); this.curTid = tid;
+        if (!roomy) { releaseFds(childFds); reply(BigInt(-E.AGAIN)); continue; }   // being killed, or near the learned memory ceiling
         const proc = new Process(target.key, target.argv, target.x86 ? x86Env(ev || this.env) : ev || this.env, childFds, this.cwd.p);
         if (this.cred) proc.cred = credExec(this.cred);
         proc.umask = this.umask;   // POSIX: inherited (every child started with 022: git's shared-repo dirs came out 755 under umask 002)
@@ -12079,9 +12214,9 @@ self.onmessage = async (ev) => {
       const live = all.filter((P) => procs.has(P.pid)).length;
       for (const P of all) {
         if (procs.has(P.pid) && !P.stopped) {
-          post('[spin] pid=' + P.pid + ' NOT parked: ' + (P.argv || []).join(' ').slice(0, 70)
+          post('[host] pid=' + P.pid + ' NOT parked: ' + (P.argv || []).join(' ').slice(0, 70)
             + ' inChild=' + P.inChild() + ' pendingSig=' + [...P.sig.pending]
-            + ' queuedForParent=' + JSON.stringify(P.sigQueuedForParent || []) + " + NL + ", 2);
+            + ' queuedForParent=' + JSON.stringify(P.sigQueuedForParent || []) + '\n', 2);
         }
       }
       self.postMessage({ t: m.t === 'stopall' ? 'stopped-all' : 'contd-all', parked, live, computing });
@@ -12129,7 +12264,7 @@ self.onmessage = async (ev) => {
     STRACE = !!m.strace;
     if (m.packages && m.packages.index) { if (!PKG_CFG || PKG_CFG.index !== m.packages.index) pkgFilesP = null; PKG_CFG = m.packages; }
     if (m.footprintBudgetMB > 0) FOOTPRINT_BUDGET = m.footprintBudgetMB * 1048576;   // tests: the iOS footprint budget on any browser
-    if (FOOTPRINT_BUDGET) { tabMemJoin(m.tabMem); swapOpen(); }
+    tabMemJoin(m.tabMem); if (FOOTPRINT_BUDGET) swapOpen();
     opfsEpoch = Date.now();   // listings from earlier runs are refreshed on first use (see opfsLoadDir)
     // One engine: a worker per process, blocking on SharedArrayBuffer. A page that is not
     // cross-origin isolated (an Android app before 1.9.1, a WebView without the allowlist) has no SAB.
@@ -12220,7 +12355,7 @@ self.onmessage = async (ev) => {
     // A seeded "#!" script is meant to be RUN by name, and busybox will not exec a 0644
     // file -- every host used to need a `chmod +x` prelude for its own seeds.
     if (m.blobs) for (const [p, buf] of Object.entries(m.blobs)) { const u = new Uint8Array(buf);
-      addFile(norm(p, '/'), u, (u.length > 1 && u[0] === 0x23 && u[1] === 0x21) ? 0o100755 : 0o100644); }
+      addFile(norm(p, '/'), u, m.blobModes && m.blobModes[p] ? 0o100000 | m.blobModes[p] : (u.length > 1 && u[0] === 0x23 && u[1] === 0x21) ? 0o100755 : 0o100644); }
     // Symlinks the host wants in place before the guest runs, e.g. /files -> /root so the
     // paths the Pyodide backend taught the model ("/files/app/scripts/x.py") resolve
     // here too: both roots are the same OPFS directory.
@@ -12256,6 +12391,7 @@ self.onmessage = async (ev) => {
     { const rm = modCache.get(rootKey);
       if (rm && WebAssembly.Module.imports(rm).some(i => i.module === 'wasi_snapshot_preview1'))
         rootFds.set(3, { preopen: '/', dir: true, path: '/' }); }
+    if (!await runGate(!!m.pty)) { self.postMessage({ t: 'exit', code: 137, ms: 0, syscalls: 0, procs: 0 }); return; }
     const env = Object.entries(m.env || {}).map(([k, v]) => k + '=' + v);
     nextPid = 100; syscallTotal = 0; procCount = 0; stdinChunks = []; stdinEOF = false; stdinWaiters = [];
     const root = new Process(rootKey, m.argv, env, rootFds, m.cwd || '/');
@@ -12274,7 +12410,7 @@ self.onmessage = async (ev) => {
     }, 1000);
     let code;
     try { code = await root.run(); }
-    finally { clearInterval(statsTimer); try { self.postMessage(Object.assign(statsSnapshot(t0), { lag: 0, done: true })); } catch (_) {} }
+    finally { runOn = false; slotFreed(); clearInterval(statsTimer); try { self.postMessage(Object.assign(statsSnapshot(t0), { lag: 0, done: true })); } catch (_) {} }
     for (let i = 0; pendingLinks.size && i < 100000; i++) {   // pending link() copies (see pendingLinks)
       const pb = pendingLinks.keys().next().value;
       try { linkMaterialize(pb); } catch (_) { const pl = pendingLinks.get(pb); if (pl) clearTimeout(pl.timer); pendingLinks.delete(pb); }

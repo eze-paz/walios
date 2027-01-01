@@ -4,7 +4,7 @@
 name: browsers
 on:
   push:
-    paths: [kernel/**, network/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, tests/checks/isolation.mjs, tests/e2e/e2e-node-rerun.mjs, tests/e2e/e2e-dns-stall.mjs, tests/e2e/e2e-clock.mjs, tests/e2e/e2e-msg-peek.mjs, tests/e2e/e2e-magic-answer.mjs, tests/e2e/e2e-exit-in-handler.mjs, tests/e2e/e2e-shared-map.mjs, tests/e2e/e2e-reload-memory.mjs, tests/e2e/e2e-desktop-paint.mjs, tests/checks/relay-close.mjs, tests/lib/lib-kernel-rig.mjs, .github/workflows/browsers.yml]
+    paths: [kernel/**, network/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, tests/checks/isolation.mjs, tests/e2e/e2e-node-rerun.mjs, tests/e2e/e2e-dns-stall.mjs, tests/e2e/e2e-clock.mjs, tests/e2e/e2e-msg-peek.mjs, tests/e2e/e2e-magic-answer.mjs, tests/e2e/e2e-exit-in-handler.mjs, tests/e2e/e2e-shared-map.mjs, tests/e2e/e2e-reload-memory.mjs, tests/e2e/e2e-many-chats.mjs, tests/e2e/e2e-desktop-paint.mjs, tests/checks/relay-close.mjs, tests/lib/lib-kernel-rig.mjs, .github/workflows/browsers.yml]
   workflow_dispatch:
     inputs:
       rerun: { description: 'only this: node in WebKit, 30 times over, with kernel/ of this commit', required: false, default: '' }
@@ -52,6 +52,9 @@ jobs:
       - run: npm i --no-save playwright && npx playwright install --with-deps ${{ matrix.browser }}
       - env: { BROWSER: '${{ matrix.browser }}' }
         run: node tests/e2e/e2e-reload-memory.mjs
+      - name: many chats in the room of a phone tab
+        if: matrix.browser == 'chromium'
+        run: timeout 240 node tests/e2e/e2e-many-chats.mjs
       - env: { BROWSER: '${{ matrix.browser }}' }
         run: node tests/e2e/e2e-reload-saved.mjs
   smoke:
