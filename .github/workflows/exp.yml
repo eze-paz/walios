@@ -1,0 +1,65 @@
+name: swarm
+on: { push: { branches: ['sw-*'], paths: ['.x/**'] } }
+concurrency: { group: 'swarm-${{ github.ref }}', cancel-in-progress: true }
+permissions: { contents: read, actions: read }
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs: { b: '${{ steps.p.outputs.b }}', p: '${{ steps.p.outputs.p }}', micro: '${{ steps.p.outputs.micro }}', custom: '${{ steps.p.outputs.custom }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: node -e 'const r=require("./.x/req.json"),o=(k,v)=>console.log(k+"="+JSON.stringify(v));o("b",(r.builds||[]).map(x=>x.join(" ").trim()));o("p",r.programs||[]);o("micro",!!r.micro);o("custom",!!r.custom)' >> "$GITHUB_OUTPUT"
+  b:
+    needs: plan
+    if: needs.plan.outputs.b != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { v: '${{ fromJSON(needs.plan.outputs.b) }}' } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: bash .x/build.sh ${{ matrix.v }}
+      - uses: actions/upload-artifact@v4
+        with: { name: 'w-${{ env.N }}', path: o, if-no-files-found: error }
+  p:
+    needs: [plan, b]
+    if: always() && needs.plan.outputs.p != '[]' && needs.b.result != 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { p: '${{ fromJSON(needs.plan.outputs.p) }}' } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { path: o, pattern: 'w-*', merge-multiple: true }
+      - run: bash .x/prog.sh ${{ matrix.p }}
+  micro:
+    needs: [plan, b]
+    if: always() && needs.plan.outputs.micro == 'true' && needs.b.result != 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { path: o, pattern: 'w-*', merge-multiple: true }
+      - run: bash .x/micro.sh
+  custom:
+    needs: [plan, b]
+    if: always() && needs.plan.outputs.custom == 'true' && needs.b.result != 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { path: o, pattern: 'w-*', merge-multiple: true }
+      - run: mkdir -p out && bash .x/custom.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: custom-out, path: out, if-no-files-found: ignore }

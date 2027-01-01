@@ -107,7 +107,7 @@ for (const eng of ENGINES) {
     // a profile on the disk, as people have: a private window's storage is a share of the RAM, and what
     // doesn't fit in memory goes there (mem-5gb)
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'x86-'));
-    browser = await chromium.launchPersistentContext(dir, { headless: true }); page = await browser.newPage(); used = 0;
+    browser = await chromium.launchPersistentContext(dir, { headless: true, args: process.env.X86_PROF ? ['--remote-debugging-port=9333'] : [] }); page = await browser.newPage(); used = 0;
     await page.goto(`http://127.0.0.1:${server.address().port}/harness.html`);
     if (await page.evaluate(() => window.walEngine) !== eng) throw new Error('wrong engine');
   };
@@ -119,10 +119,11 @@ for (const eng of ENGINES) {
     if (c.kind === 'empty') { row[eng] = ['empty', "Alpine's package has no files: it installs, nothing to run", 0]; continue; }
     if (used >= (process.env.X86_FRESH || 10)) await fresh();
     const t = Date.now();
-    let r;
+    let r, pr; if (process.env.X86_PROF) { const P = await import('../../.x/prof.mjs'); pr = await P.start(9333); pr.rep = P.report; }
     try { r = await page.evaluate(([m, ms]) => window.walRun(m, ms), [runMsg(c), c.kind === 'lang' ? 420000 : Number(process.env.X86_MS || 300000)]); }
     catch (e) { r = { out: '[harness] ' + e.message, code: -3 }; await fresh(); }
-    used++;
+    used++; if (pr) pr.rep(await pr.stop(), c.t);
+    for (const l of (r.out || '').split('\n')) if (/^T /.test(l)) console.log('vtime', process.env.X86_TAG || '', c.t, l);
     row[eng] = [...judge(c, r), Date.now() - t]; if (process.env.X86_RAW) console.log(r.out);
     console.log(eng, c.t.padEnd(28), c.kind.padEnd(5), row[eng][0].padEnd(8), (row[eng][2] / 1000).toFixed(1) + 's', (row[eng][1] || '').slice(0, 150));
   }

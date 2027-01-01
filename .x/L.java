@@ -1,0 +1,1 @@
+import java.util.*; public class L { public static void main(String[] a) { Map<String, List<Integer>> m = new HashMap<>(); for (int i = 0; i < 400000; i++) m.computeIfAbsent("n" + i % 5000, k -> new ArrayList<>()).add(i); long h = 0; for (int k = 0; k < 200; k++) for (var e : m.entrySet()) for (int x : e.getValue()) h = h * 31 + x; System.out.println(m.size() + " " + h); } }

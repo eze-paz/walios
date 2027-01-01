@@ -29,6 +29,7 @@ for (const c of (only.length ? list.filter((c) => only.includes(c.id)) : list.fi
   const native = () => { const r = spawnSync('docker', ['run', '--rm', '--network', 'none', '-u', '0', '-w', '/', ...env, '--entrypoint', c.argv[0], 'real', ...c.argv.slice(1)], { encoding: 'utf8', input: '', maxBuffer: 1 << 26, timeout: 120000 }); return { rc: r.status, out: r.stdout || '', err: r.stderr || '' }; };   // stderr: warnings may differ
   const n1 = native(), n2 = native();
   if (n1.rc !== n2.rc || n1.out !== n2.out) { cases.push({ ...base, fail: 'the native output changes from run to run: ' + n1.out.slice(0, 150) }); console.log(c.id, 'UNSTABLE', n1, n2); continue; }
+  for (const n of [n1, n2]) for (const l of n.err.split('\n')) if (/^T /.test(l)) console.log('vtime native', c.id, l);
   if (n1.rc !== 0) { cases.push({ ...base, fail: 'fails natively: ' + (n1.out + n1.err).slice(-300) }); console.log(c.id, 'NATIVE FAILS', n1); continue; }
   const R = `${OUT}/root`;
   sh(`sudo rm -rf ${R}; mkdir ${R}; docker rm -f real1 >/dev/null 2>&1; docker create --name real1 real x >/dev/null; docker export real1 | sudo tar xf - -C ${R}; docker rm real1 >/dev/null`);
