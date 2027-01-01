@@ -1,4 +1,6 @@
-grep -m1 'model name' /proc/cpuinfo
-sed 's/__thread int x/__thread int x=7/' .x/tlib.c > d.c; for k in 0 1 2 3; do gcc -O2 -fPIC -shared -DK=$k -o libd$k.so d.c; done; gcc -O2 -o tlsd .x/tlsd.c -lpthread -ldl
-H="node --experimental-wasm-branch-hinting tests/host/host.js"; ldd --version | head -1 | sed 's/^/out /'
-echo "out native $(./tlsd | tail -1)"; for v in BLINK_TLSCALL=0 BLINK_TLSCALL=1; do echo "out blink $v $(env WALIENV_$v timeout 200 $H o/on.wasm ./tlsd 2>&1 | tail -1)"; done
+# Chromium's launch in the desktop demo, headless: 144 and the variants in turns
+grep -m1 'model name' /proc/cpuinfo | sed 's/^/out /'
+mkdir -p dlc; bash build/farm/cdn/get.sh blink-wali-144 blink.wasm o/144.wasm
+npm i --no-save playwright@1.63.0 >/dev/null 2>&1; npx playwright install --with-deps chromium >/dev/null 2>&1
+curl -fsSL --retry 5 -o dlc/chromium.tar.gz "$(node build/farm/cdn/package-index.mjs --url chromium.tar.gz)"; ls -l dlc o | sed 's/^/# /'
+timeout 1900 node .x/chromium.mjs

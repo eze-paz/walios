@@ -1,0 +1,47 @@
+// Chromium's launch in demos/desktop.html: from the command to a page in its window (a file that computes for a moment, then shows one colour)
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)('playwright'), ROOT = process.cwd(), req = JSON.parse(fs.readFileSync('.x/req.json'));
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm' };
+const COLORS = ['aa00ff', '00aaff', 'ff00aa', 'aaff00'];
+const LOOP = ['cd /root; read go; deskenv', `for c in ${COLORS.join(' ')}; do`, "echo \"<body bgcolor=#$c><script>let s=0;for(let i=0;i<3e5;i++)s=(s*31+i)|0;document.title=s</script>\" > /root/t.html",
+  'rm -rf /tmp/chromium; echo "__LAUNCH $c"; chromium file:///root/t.html & p=$!', 'read go; kill $p; wait $p; echo "__GONE $c"; read go; done', 'wait $S'].join('\n');
+async function once(tag, wasm, env) {
+  const blink = fs.readFileSync(`o/${wasm}.wasm`), sha = crypto.createHash('sha256').update(blink).digest('hex');
+  let port; const srv = http.createServer((q, r) => {
+    const u = decodeURIComponent(q.url.split('?')[0]), h = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'cross-origin' };
+    let d = null;
+    try {
+      if (u.endsWith('/blink.wasm')) { d = blink; console.log('# asked for', u); }
+      else if (u === '/dlc/chromium.tar.gz') { r.writeHead(200, { ...h, 'Content-Type': 'application/gzip', 'Content-Length': fs.statSync('dlc/chromium.tar.gz').size }); fs.createReadStream('dlc/chromium.tar.gz').pipe(r); return; }
+      else {
+        d = fs.readFileSync(path.join(ROOT, u));
+        if (u === '/package-index.json') {
+          const x = JSON.parse(d), to = (f, url, s) => { const e = x.files[f]; for (const k of Object.keys(e)) if (/^https?:/.test(e[k])) e[k] = url; if (s) e.sha256 = s, e.size = blink.length; };
+          to('blink.wasm', `http://127.0.0.1:${port}/x/blink.wasm?v=${sha.slice(0, 8)}`, sha); to('chromium.tar.gz', `http://127.0.0.1:${port}/dlc/chromium.tar.gz`); d = JSON.stringify(x);
+        } else if (u === '/demos/desktop.html') {
+          const s = d.toString(), a = "    'wait $S',"; if (s.split(a).length !== 2) throw new Error('desktop.html changed');
+          d = s.replace(a, () => '    ' + JSON.stringify(LOOP) + ',').replace("env: { WALIOS_DESKTOP: '1',", () => "env: { ..." + JSON.stringify(env) + ", WALIOS_DESKTOP: '1',");
+        }
+      }
+    } catch (e) { r.writeHead(404, h); r.end(); return; }
+    r.writeHead(200, { ...h, 'Content-Type': TYPES[path.extname(u)] || 'application/octet-stream' }); r.end(d);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r)); port = srv.address().port;
+  const b = await chromium.launch({ headless: true });
+  try {
+    const pg = await (await b.newContext({ viewport: { width: 1280, height: 800 } })).newPage(); pg.on('pageerror', (e) => console.log('# page:', e.message.slice(0, 200)));
+    await pg.goto(`http://127.0.0.1:${port}/demos/desktop.html?wisp=off&noreadme`);
+    await pg.waitForFunction(() => self.__desktop && !document.getElementById('intro'), null, { timeout: 180000, polling: 200 });   // (the desktop is drawn: its newline has started the loop)
+    const t = []; let t0 = Date.now();
+    for (let i = 0; i < COLORS.length; i++) {
+      const c = COLORS[i];
+      const ok = await pg.waitForFunction((c) => { const x = document.getElementById('x'), d = x.getContext('2d').getImageData(0, 0, x.width, x.height).data; let n = 0, m = 0; const r = parseInt(c.slice(0, 2), 16), g = parseInt(c.slice(2, 4), 16), b = parseInt(c.slice(4), 16);
+        for (let i = 0; i < d.length; i += 4 * 101) { m++; if (Math.abs(d[i] - r) < 6 && Math.abs(d[i + 1] - g) < 6 && Math.abs(d[i + 2] - b) < 6) n++; } return n > m / 5; }, c, { timeout: i ? 90000 : 240000, polling: 50 }).then(() => 1, () => 0);
+      t.push(ok ? ((Date.now() - t0) / 1000).toFixed(2) : 'NEVER'); if (!ok) { await pg.screenshot({ path: `out/${tag}-${i}.png` }); break; }
+      const nl = () => pg.evaluate(() => self.__desktopWorker.postMessage({ t: 'stdin', data: '\n' }));
+      await nl(); await pg.waitForTimeout(5000); if (i + 1 < COLORS.length) { t0 = Date.now(); await nl(); }
+    }
+    console.log('out chromium', tag, 'first (with unpacking)', t[0], 'next', t.slice(1).join(' '));
+  } catch (e) { console.log('out chromium', tag, 'FAILED', e.message.slice(0, 300)); await (b.contexts()[0]?.pages()[0]?.screenshot({ path: `out/${tag}-fail.png` }))?.catch(() => {}); } finally { await b.close(); srv.close(); }
+}
+for (let k = 0; k < (req.chromium || 1); k++) for (const v of [{ tag: '144', build: '144' }, ...req.variants]) if (!/^bad/.test(v.tag)) await once(v.tag, v.build, v.env || {});
