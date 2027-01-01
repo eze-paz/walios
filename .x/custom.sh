@@ -6,7 +6,6 @@ perf stat -e cycles,instructions true 2>&1 | grep -q "not supported" && { echo "
 rec() { perf record -q -k mono -e "$2" -o a.data -- node $B --perf-prof tests/host/host.js o/144.wasm $P w.py 40 2>&1 | tail -3 | cut -c1-200
   T=$(perf script -i a.data -F time 2>/dev/null | tail -1 | tr -d ' :'); perf inject --jit -i a.data -o b.data 2>&1 | tail -2
   perf script -i b.data -F comm,time,period,event,ip,sym,symoff,dso 2>/dev/null | awk -v t=$T '{for(i=1;i<=3;i++)if($i~/^[0-9]+\.[0-9]+:$/){x=$i+0;break}} x>t-4.2&&x<t-0.2' > s.txt; grep -m2 wasm-function s.txt; python3 .x/cls.py ${N:-16} < s.txt; rm -f a.data b.data jit*; }
-rec A "{instructions/period=200003/upp,mem_load_retired.l1_miss/period=5003/upp,mem_load_retired.l2_miss/period=503/upp}" || true
-rec B "{cycles/period=500009/upp,instructions/period=500009/upp}"
-rec C "icache_data.stalls/period=50021/u,br_misp_retired.all_branches/period=5003/upp,mem_load_retired.l1_miss/period=5003/u"
-for n in 10 40; do node $B tests/host/host.js o/st.wasm $P w.py $n 2>&1 | grep dupstat | tail -1 | sed "s/^/out $n /"; done
+rec A "instructions/period=200003/u,cycles/period=200003/u,branches/period=100003/u"
+rec B "resource_stalls.sb/period=100003/u,exe_activity.bound_on_loads/period=100003/u,memory_activity.stalls_l1d_miss/period=100003/u,memory_activity.stalls_l2_miss/period=100003/u,cycles/period=500009/u" || true
+rec C "idq_bubbles.core/period=1000003/u,l2_rqsts.code_rd_miss/period=2003/u,l2_rqsts.all_code_rd/period=10007/u,dsb2mite_switches.penalty_cycles/period=100003/u"
