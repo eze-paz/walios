@@ -49,6 +49,7 @@ function setupProcess(rt) {
     const { EventTarget, Event } = R('internal/event_target');
     exposeInterface(globalThis, 'Event', Event);
     exposeInterface(globalThis, 'EventTarget', EventTarget);
+    exposeLazyInterfaces(globalThis, 'internal/worker/io', ['BroadcastChannel']);
   } catch (_) {}
 
   // ---- an EventEmitter, as bootstrap/node.js's setupProcessObject makes it ---------------
@@ -162,6 +163,8 @@ function setupProcess(rt) {
       // on it was enumerable). `global` itself, as node defines it.
       realm.global = globalThis;
       // atob/btoa are node's own (exposed-window-or-worker.js: from lib/buffer), as globals
+      // navigator: node's (the worker's is the browser's)
+      try { const { navigator, Navigator } = R('internal/navigator'); for (const [k, v] of [['navigator', navigator], ['Navigator', Navigator]]) Object.defineProperty(globalThis, k, { value: v, writable: true, configurable: true, enumerable: k === 'navigator' }); } catch (_) {}
       try { const { atob, btoa } = R('buffer'); for (const [k, v] of [['atob', atob], ['btoa', btoa]]) if (v) Object.defineProperty(globalThis, k, { value: v, writable: true, configurable: true, enumerable: true }); } catch (_) {}
       Object.defineProperty(globalThis, 'global', { value: globalThis, writable: true, configurable: true, enumerable: false });
       // The worker's own members (onmessage, postMessage, close, name, requestAnimationFrame

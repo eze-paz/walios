@@ -183,7 +183,7 @@ function main(rt, sys, arena, trace) {
   // Non-enumerable, as node defines them (bootstrap/node.js: process, Buffer; console is
   // the platform's own non-enumerable slot): `for (k in globalThis)` must not list them --
   // test/common's leaked-globals check fails every test that does.
-  if (typeof importScripts === 'function' && typeof self !== 'undefined') {
+  if (typeof WorkerGlobalScope !== 'undefined') {
     const def = (k, v) => Object.defineProperty(self, k, { value: v, writable: true, configurable: true, enumerable: false });
     def('console', console);
     def('process', process);

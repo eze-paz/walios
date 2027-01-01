@@ -11,12 +11,58 @@ const PlatformURL = globalThis.URL;   // node's URL replaces the global (process
 // node-stub.wasm exists purely so the kernel's _workerPlan() can derive names, sigs
 // and the shared memory the way it does for any guest. We ignore m.mod entirely.
 
-importScripts('poc-bundle.js?v=nl6');   // vfs / bindings / boot / kernel-vfs. ?v=: bump with EVERY bundle change (unversioned, the server lets browsers cache it a day)
+importScripts('poc-bundle.js?v=nl7');   // vfs / bindings / boot / kernel-vfs. ?v=: bump with EVERY bundle change (unversioned, the server lets browsers cache it a day)
 // Everything below in one function scope: a classic worker's top-level functions and vars
 // become ENUMERABLE, NON-configurable globals, which node user code then saw as leaked
 // globals (hostCall, runNode, trace...).
 (function waliosNodeWorker() {
 const require = self.__pocRequire;
+
+// ---- the browser this worker runs in -------------------------------------------------------------
+// User code runs in this realm, on the page's origin: what the browser offers a worker (requests with
+// the page's cookies, its databases and files, more workers) would be the program's too. A Linux program
+// has none of it. This file keeps what it needs in variables, and sealHost() (end of this file, before
+// any user code) takes the rest off the global.
+const post = self.postMessage.bind(self), closeWorker = self.close.bind(self), HERE = self.location.href;
+const hostFetch = self.fetch.bind(self), HostXHR = self.XMLHttpRequest;
+
+// What stays: the language, and the web names node has too. Anything else, also what browsers add later, goes.
+const KEEP = new Set(('Object Function Array Number parseFloat parseInt Infinity NaN undefined Boolean String Symbol Date Promise ' +
+  'RegExp Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError SuppressedError InternalError globalThis JSON Math Intl ' +
+  'ArrayBuffer SharedArrayBuffer Atomics Uint8Array Int8Array Uint16Array Int16Array Uint32Array Int32Array Uint8ClampedArray Float16Array Float32Array ' +
+  'Float64Array BigUint64Array BigInt64Array DataView Map Set WeakMap WeakSet WeakRef BigInt Proxy Reflect FinalizationRegistry Iterator AsyncIterator ' +
+  'Temporal DisposableStack AsyncDisposableStack decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape eval isFinite isNaN WebAssembly ' +
+  'console self constructor WorkerGlobalScope performance crypto atob btoa queueMicrotask structuredClone setTimeout clearTimeout setInterval clearInterval ' +
+  'AbortController AbortSignal Blob File FormData Headers Request Response URL URLSearchParams URLPattern TextEncoder TextDecoder TextEncoderStream TextDecoderStream ' +
+  'ReadableStream ReadableStreamDefaultReader ReadableStreamBYOBReader ReadableStreamBYOBRequest ReadableByteStreamController ReadableStreamDefaultController ' +
+  'WritableStream WritableStreamDefaultWriter WritableStreamDefaultController TransformStream TransformStreamDefaultController ByteLengthQueuingStrategy ' +
+  'CountQueuingStrategy CompressionStream DecompressionStream DOMException Event EventTarget CustomEvent MessageEvent CloseEvent MessageChannel MessagePort ' +
+  'Crypto CryptoKey SubtleCrypto Performance PerformanceEntry PerformanceMark PerformanceMeasure PerformanceObserver PerformanceObserverEntryList ' +
+  'PerformanceResourceTiming').split(' '));
+function sealHost() {
+  const { Request, WebSocket, URL } = self;
+  const hostOf = Function.prototype.call.bind(Object.getOwnPropertyDescriptor(URL.prototype, 'host').get), ours = self.location.host;
+  for (let o = self; o && o !== EventTarget.prototype; o = Object.getPrototypeOf(o)) {
+    for (const k of Object.getOwnPropertyNames(o)) if (!KEEP.has(k) && !/^(__|WALIOS_)/.test(k)) Reflect.deleteProperty(o, k);
+  }
+  const def = (o, k, value) => Object.defineProperty(o, k, { value, writable: true, configurable: true, enumerable: false });
+  // fetch: never with the page's cookies
+  def(self, 'fetch', function fetch(input, init) {
+    try { return hostFetch(new Request(new Request(input, init), { credentials: 'omit' })); } catch (e) { return Promise.reject(e); }
+  });
+  Object.defineProperty(self, 'fetch', { enumerable: true });   // as node has it
+  // WebSocket: a browser always sends the cookies with one, so not to the page's own host
+  function Socket(url, protocols) {
+    const u = new URL(url, HERE);
+    if (hostOf(u) === ours) throw new DOMException('The page\'s own host is not reachable from a program', 'SecurityError');
+    return protocols === undefined ? new WebSocket(u) : new WebSocket(u, protocols);
+  }
+  def(Socket, 'name', 'WebSocket');
+  for (const k of ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']) Socket[k] = WebSocket[k];
+  Socket.prototype = WebSocket.prototype;
+  def(WebSocket.prototype, 'constructor', Socket);
+  def(self, 'WebSocket', Socket);
+}
 
 // ---- control block, mirrored from wali-proc-worker.js -----------------------
 const ARGS = 64, RET = 192, MAXARGS = 16;
@@ -50,7 +96,7 @@ let precompiled = null, runStarted = false;
 let threadMode = null;                      // { tid, parentTid, name }
 const linkBuf = [];
 let linkDeliver = null, setupWaiter = null, setupMsg = null;
-const threadLink = { send: (to, data) => self.postMessage({ t: 'node-thread', to: to | 0, data }) };
+const threadLink = { send: (to, data) => post({ t: 'node-thread', to: to | 0, data }) };
 function onLinkMessage(m) {
   const d = m.data;
   if (d && d.kind === 'setup' && !setupMsg) { setupMsg = d; if (setupWaiter) setupWaiter(d); return; }
@@ -62,7 +108,7 @@ class ProcExit { constructor(code) { this.code = code; this.__waliosProcExit = t
 
 // Diagnostic that cannot fail: postMessage reaches the kernel, which prints it as
 // "[host] <msg>". Independent of syscalls, the arena, and node's streams.
-function trace(msg) { if (!self.WALIOS_NODE_DEBUG) return; try { self.postMessage({ t: 'warn', s: 'node-dbg: ' + msg }); } catch (_) {} }
+function trace(msg) { if (!self.WALIOS_NODE_DEBUG) return; try { post({ t: 'warn', s: 'node-dbg: ' + msg }); } catch (_) {} }
 
 function hostCall(idx, args) {
   const n = Math.min(args.length, MAXARGS);
@@ -175,7 +221,7 @@ function shareLib(lib) {
   for (const id of Object.keys(lib)) { if (typeof lib[id] !== 'string') continue; const b = enc.encode(lib[id]); parts.push(b); index.push([id, off, b.length]); off += b.length; }
   const sab = new SharedArrayBuffer(off), u8 = new Uint8Array(sab); let o = 0;
   for (const b of parts) { u8.set(b, o); o += b.length; }
-  self.postMessage({ t: 'node-lib', sab, index });
+  post({ t: 'node-lib', sab, index });
 }
 // ...and back: an object with one lazy property per module (enumerable, so Object.keys and `in`
 // see every id). TextDecoder will not read a shared buffer, hence the slice.
@@ -200,7 +246,7 @@ self.onmessage = async (ev) => {
     i64 = new BigInt64Array(ctl);
     memory = m.memory;
     if (!memory || !(memory.buffer instanceof SharedArrayBuffer)) {
-      self.postMessage({ t: 'ready', ok: false, error: 'node-proc-worker needs an imported shared memory (node-stub.wasm must import env.memory)' });
+      post({ t: 'ready', ok: false, error: 'node-proc-worker needs an imported shared memory (node-stub.wasm must import env.memory)' });
       return;
     }
     // Post ready IMMEDIATELY, then fetch node's lib/ in the background.
@@ -214,27 +260,27 @@ self.onmessage = async (ev) => {
     // is decoded when it is first required (see sharedLib).
     if (m.nodeLib && m.nodeLib.sab instanceof SharedArrayBuffer) {
       const lib = sharedLib(m.nodeLib);
-      libPromise = Promise.resolve(lib); self.postMessage({ t: 'ready', ok: true, memory });
+      libPromise = Promise.resolve(lib); post({ t: 'ready', ok: true, memory });
       if (m.spare && Array.isArray(m.nodeWarm)) warmBuiltins(lib, m.nodeWarm);
       return;
     }
     libPromise = (async () => {
       // The gzipped bundle is what ships (883KB vs 3967KB). DecompressionStream is
       // already a dependency, so inflating it costs nothing we were not paying.
-      const gz = await fetch(new PlatformURL('./node-lib.json.gz', self.location.href));
+      const gz = await hostFetch(new PlatformURL('./node-lib.json.gz', HERE));
       let lib;
       if (gz.ok) {
         const stream = gz.body.pipeThrough(new DecompressionStream('gzip'));
         lib = JSON.parse(await new Response(stream).text());
       } else {
-        const r = await fetch(new PlatformURL('./node-lib.json', self.location.href));
+        const r = await hostFetch(new PlatformURL('./node-lib.json', HERE));
         if (!r.ok) throw new Error('node-lib.json ' + r.status + ' (and .gz ' + gz.status + ')');
         lib = await r.json();
       }
       try { shareLib(lib); } catch (_) {}   // for the next node processes (an old kernel ignores it)
       return lib;
     })();
-    self.postMessage({ t: 'ready', ok: true, memory });
+    post({ t: 'ready', ok: true, memory });
     return;
   }
 
@@ -246,16 +292,16 @@ self.onmessage = async (ev) => {
     if (!libSources) {
       try { libSources = await libPromise; }
       catch (e) {
-        self.postMessage({ t: 'trap', error: 'lib fetch failed: ' + e.message });
+        post({ t: 'trap', error: 'lib fetch failed: ' + e.message });
         Atomics.store(i32, 3, 70); Atomics.store(i32, 0, ST_DONE); Atomics.notify(i32, 0);
-        self.postMessage({ t: 'exit', code: 70 });
+        post({ t: 'exit', code: 70 });
         return;
       }
     }
     try { code = await runNode(); }
     catch (e) {
       if (e instanceof ProcExit) { code = e.code; if (threadMode) { finishProcess(code); return; } }
-      else { trace('RUN THREW: ' + String((e && e.stack) || e).slice(0, 500)); code = 139; self.postMessage({ t: 'trap', error: String((e && e.stack) || e).slice(0, 800) }); }
+      else { trace('RUN THREW: ' + String((e && e.stack) || e).slice(0, 500)); code = 139; post({ t: 'trap', error: String((e && e.stack) || e).slice(0, 800) }); }
     }
     // Drain the event loop before exiting, the way node does. Bounded so a runaway
     // interval cannot wedge the process forever.
@@ -290,7 +336,7 @@ self.onmessage = async (ev) => {
       try {
         await runToCompletion(runNode.rt || { pending }, {
           quietMs: 120, stuckMs: Infinity,   // node runs until its loop is empty; a stuck one is ended by a signal (timeout/kill), as on Linux
-          onWarn: (s) => self.postMessage({ t: 'warn', s }),
+          onWarn: (s) => post({ t: 'warn', s }),
           sleep: (ms) => new Promise((r) => PT.setTimeout(r, ms)),
           isDead: () => finished || Atomics.load(i32, 0) === ST_DIE,
         });
@@ -342,21 +388,21 @@ function finishProcess(code) {
   if (finished) return;
   finished = true;
   // the builtins this boot used, for the kernel's next node spare to compile ahead
-  if (!threadMode && decodedIds.length) { try { self.postMessage({ t: 'node-warm', ids: decodedIds.slice(0, 400) }); } catch (_) {} }
+  if (!threadMode && decodedIds.length) { try { post({ t: 'node-warm', ids: decodedIds.slice(0, 400) }); } catch (_) {} }
   // a thread ends itself only: its Worker handle hears the exit code; the process lives on
   if (threadMode) { try { threadLink.send(threadMode.parentTid, { kind: 'exit', code: code | 0 }); } catch (_) {} }
   Atomics.store(i32, 3, code | 0);
   Atomics.store(i32, 0, ST_DONE);
   Atomics.notify(i32, 0);
-  self.postMessage({ t: 'exit', code });
-  // Not self.close() right here: Chrome drops what this worker posted but had not yet flushed
+  post({ t: 'exit', code });
+  // Not closeWorker() right here: Chrome drops what this worker posted but had not yet flushed
   // -- the {kind:'exit'} to the parent thread and the {t:'exit'} above went missing, so a
   // Worker's 'exit' never fired (test-worker-console-listeners: one of ten hung). The kernel
   // terminates this worker when {t:'exit'} arrives; the close is only the fallback.
   // A main process closes at once, as before: lingering, its node loop (sockets, timers) kept
   // running after the exit and stalled the next processes' network (desktop e2e).
-  if (threadMode) { const PT = globalThis.__waliosPlatformTimers || globalThis; PT.setTimeout(() => { try { self.close(); } catch (_) {} }, 2000); }
-  else { try { self.close(); } catch (_) {} }
+  if (threadMode) { const PT = globalThis.__waliosPlatformTimers || globalThis; PT.setTimeout(() => { try { closeWorker(); } catch (_) {} }, 2000); }
+  else { try { closeWorker(); } catch (_) {} }
 }
 Object.defineProperty(globalThis, '__waliosOnProcExit', { value: (code) => finishProcess(code), writable: true, configurable: true, enumerable: false });
 self.addEventListener('error', (ev) => {
@@ -413,8 +459,9 @@ async function runNode() {
   const wasmCache = new Map();
   function loadWasm(name) {
     if (wasmCache.has(name)) return wasmCache.get(name);
-    const x = new XMLHttpRequest();
-    x.open('GET', new PlatformURL('./' + name, self.location.href).href, false);
+    if (!/^[a-z0-9]+\.wasm$/.test(name)) throw new Error('no such module: ' + name);   // user code can get here (--expose-internals)
+    const x = new HostXHR();
+    x.open('GET', new PlatformURL('./' + name, HERE).href, false);
     x.responseType = 'arraybuffer';
     x.send();
     if (x.status !== 200 || !x.response) throw new Error(name + ': HTTP ' + x.status);
@@ -480,8 +527,9 @@ async function runNode() {
     PT.setTimeout(poke, 50);
   }
 
-  self.postMessage({ t: 'result', code, calls: vfs.calls,
+  post({ t: 'result', code, calls: vfs.calls,
                      loaded: rt.trace.loaded.length, bindings: rt.trace.bindings.size });
   return code;
 }
+sealHost();
 })();

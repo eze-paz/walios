@@ -35,7 +35,7 @@ function threadMain(rt, setup) {
   const { makeConsole } = require('./node-main.js');
   let con = null;
   const getConsole = () => con || (con = makeConsole(R, process.stdout, process.stderr));
-  if (typeof self !== 'undefined' && typeof importScripts === 'function') {
+  if (typeof WorkerGlobalScope !== 'undefined') {
     Object.defineProperty(self, 'console', { get: getConsole, set: (v) => { con = v; }, configurable: true, enumerable: false });
     Object.defineProperty(self, 'process', { value: process, writable: true, configurable: true, enumerable: false });
     if (realm.Buffer) Object.defineProperty(self, 'Buffer', { value: realm.Buffer, writable: true, configurable: true, enumerable: false });
