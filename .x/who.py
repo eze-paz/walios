@@ -63,8 +63,8 @@ for p in sys.argv[1:]:
         h='out %s %s %s'%(p,{'e':'emu','n':'nat'}[k],{'I':'import','W':'work'}[ph])
         print(h,'TOTAL %.0f ms; j translated, i interpreted, d decoding, t translating:'%tot,dict((a,round(b)) for a,b in mo.items()))
         print(h,'LIBS',', '.join('%s %.0f'%x for x in lib.most_common(14)))
-        for (l,s),b in fn.most_common(40): 
-            if b>tot*.003: print(h,'FN %7.0f (interp %6.0f) %s:%s'%(b,fi[l,s],l,s[:70]))
+        for (l,s),b in fn.most_common(45): 
+            if b>tot*.004: print(h,'FN %7.0f (interp %6.0f) %s:%s'%(b,fi[l,s],l,s[:70]))
         # every libc/libm function, whatever its share
         for L in ('libc','libm','libz','libcrypto'):
             x=[(s,b) for (l,s),b in fn.most_common() if l==L]
