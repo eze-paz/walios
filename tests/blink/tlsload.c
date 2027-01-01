@@ -81,7 +81,7 @@ int main(int argc, char **argv) {
   for (int i = 0; i < W; ++i) pthread_create(t + i, 0, Work, 0);
   pthread_create(&c, 0, Churn, 0);
   for (int r = 0; r < R; ++r) {
-    plugid = KEEP + r % 3;
+    plugid = KEEP + r / 8 % 3;  // (the same one again: often at the same place, where its translated code is still there)
     void *h = Load(plugid);
     plug = (F *)dlsym(h, "Next"), plugvar = (V *)dlsym(h, "Var");
     pthread_barrier_wait(&bar);

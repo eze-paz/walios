@@ -20,7 +20,7 @@ async function once(tag, wasm, env) {
           to('blink.wasm', `http://127.0.0.1:${port}/x/blink.wasm?v=${sha.slice(0, 8)}`, sha); to('chromium.tar.gz', `http://127.0.0.1:${port}/dlc/chromium.tar.gz`); d = JSON.stringify(x);
         } else if (u === '/demos/desktop.html') {
           const s = d.toString(), a = "    'wait $S',"; if (s.split(a).length !== 2) throw new Error('desktop.html changed');
-          d = s.replace(a, () => '    ' + JSON.stringify(LOOP) + ',').replace("env: { WALIOS_DESKTOP: '1',", () => "env: { ..." + JSON.stringify(env) + ", WALIOS_DESKTOP: '1',");
+          d = s.replace(a, () => '    ' + JSON.stringify(LOOP).replaceAll('</', '<\\/') + ',').replace("env: { WALIOS_DESKTOP: '1',", () => "env: { ..." + JSON.stringify(env) + ", WALIOS_DESKTOP: '1',");
         }
       }
     } catch (e) { r.writeHead(404, h); r.end(); return; }
