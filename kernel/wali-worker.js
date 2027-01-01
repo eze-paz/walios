@@ -337,7 +337,10 @@ async function fetchArt(url) {
 // In two steps, so that a boot can fetch its bundles at the same time and install them in order:
 // tarFetch(url, prefix) -> a function that installs it.
 async function loadTar(url, prefix, onPath) { (await tarFetch(url, prefix))(onPath); }
-async function tarFetch(url, prefix) {
+// A boot unpacks its bundles one after the other (they still download together): Firefox hangs for good
+// with about 27 of them open at once, the desktop's number, and all at once is no faster.
+let bootUnpack = Promise.resolve();
+async function tarFetch(url, prefix, boot) {
   // A bundle this device already unpacked (a package: same sha256 in the index; anything else: same
   // ETag / Last-Modified / length): its plain tar and the list of what it holds are on disk, so
   // nothing is downloaded or unpacked.
@@ -352,7 +355,8 @@ async function tarFetch(url, prefix) {
   // First time here: unpacked straight into the file on disk, never whole in RAM (2026-12-23: the
   // desktop's bundles were 557 MB of RAM). A disk that is full or refuses: fetched again, into RAM.
   if (tag && diskUsable()) {
-    try { ix = await tarToDisk(resp, url, prefix, tag); } catch (e) { ix = null; post(`[host] ${url}: not kept on disk (${(e && e.message) || e}), unpacked in memory\n`, 2); }
+    const unpack = () => tarToDisk(resp, url, prefix, tag);
+    try { ix = await (boot ? (bootUnpack = bootUnpack.then(unpack, unpack)) : unpack()); } catch (e) { ix = null; post(`[host] ${url}: not kept on disk (${(e && e.message) || e}), unpacked in memory\n`, 2); }
     if (ix) return (onPath) => tarReplay(ix, onPath);
     resp = await fetchArt(url); if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
   }
@@ -12142,7 +12146,7 @@ self.onmessage = async (ev) => {
     const _bootTars = [], _bootBlobs = [];
     for (const t of m.tars || []) (/^blob:/.test(t[0]) ? _bootBlobs : _bootTars).push(t);
     let _bootErr = null;
-    const _bootBytes = await Promise.all(_bootTars.map(([url, prefix]) => tarFetch(url, prefix).catch((e) => (e instanceof Error ? e : new Error(String(e))))));
+    const _bootBytes = await Promise.all(_bootTars.map(([url, prefix]) => tarFetch(url, prefix, true).catch((e) => (e instanceof Error ? e : new Error(String(e))))));
     _bootTars.forEach(([url, prefix], i) => {
       const b = _bootBytes[i];
       if (b instanceof Error) { post(`[host] bundle ${url} failed: ${b.message || b}\n`, 2); if (!_bootErr) _bootErr = b; return; }

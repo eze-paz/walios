@@ -4,7 +4,7 @@
 name: browsers
 on:
   push:
-    paths: [kernel/**, network/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, tests/checks/isolation.mjs, tests/e2e/e2e-node-rerun.mjs, tests/e2e/e2e-dns-stall.mjs, tests/e2e/e2e-clock.mjs, tests/e2e/e2e-msg-peek.mjs, tests/e2e/e2e-magic-answer.mjs, tests/e2e/e2e-exit-in-handler.mjs, tests/e2e/e2e-shared-map.mjs, tests/e2e/e2e-reload-memory.mjs, tests/checks/relay-close.mjs, tests/lib/lib-kernel-rig.mjs, .github/workflows/browsers.yml]
+    paths: [kernel/**, network/**, demos/**, coi-sw.js, index.html, package-index.json, tests/checks/site-smoke.mjs, tests/checks/isolation.mjs, tests/e2e/e2e-node-rerun.mjs, tests/e2e/e2e-dns-stall.mjs, tests/e2e/e2e-clock.mjs, tests/e2e/e2e-msg-peek.mjs, tests/e2e/e2e-magic-answer.mjs, tests/e2e/e2e-exit-in-handler.mjs, tests/e2e/e2e-shared-map.mjs, tests/e2e/e2e-reload-memory.mjs, tests/e2e/e2e-desktop-paint.mjs, tests/checks/relay-close.mjs, tests/lib/lib-kernel-rig.mjs, .github/workflows/browsers.yml]
   workflow_dispatch:
     inputs:
       rerun: { description: 'only this: node in WebKit, 30 times over, with kernel/ of this commit', required: false, default: '' }
@@ -106,6 +106,10 @@ jobs:
         run: |
           set -o pipefail
           node tests/checks/site-smoke.mjs --browser ${{ matrix.browser }} ${DEVICE:+--device "$DEVICE"} 2>&1 | tee smoke.log
+      - name: the desktop starts and paints
+        if: ${{ matrix.name == 'firefox' }}
+        env: { BROWSER: firefox, PLAYWRIGHT: playwright }
+        run: timeout 300 node tests/e2e/e2e-desktop-paint.mjs
       - name: Result as an annotation (readable without signing in)
         if: always()
         run: echo "::notice title=${{ matrix.name }}::$(cut -c1-200 smoke.log | head -50 | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')"
