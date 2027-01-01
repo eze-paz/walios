@@ -59,10 +59,11 @@ function post(C, m) { try { self.postMessage(C ? Object.assign(m, { ch: C.id }) 
 let shareStore = false;
 // A host's settings ({t:'host-cfg'}, sent once after the worker starts; none by default):
 //   appDir    the app's own folder at the OPFS root, shared by every scope when 'share-store' is on
+//   storeDirs more of the app's own folders at the OPFS root, treated as appDir is (['app-archive'])
 //   sharedDir the folder that mirrors the host's shared-app listing ('shared-index')
 //   cacheDir  where the host keeps cloud-folder caches at the OPFS root (never listed as files)
-let APP_DIR = '', SHARED = '', CF_CACHE = '';
-const inAppDir = (r) => !!APP_DIR && (r === APP_DIR || r.startsWith(APP_DIR + '/'));
+let APP_DIR = '', STORE_DIRS = [], SHARED = '', CF_CACHE = '';
+const inAppDir = (r) => (!!APP_DIR && (r === APP_DIR || r.startsWith(APP_DIR + '/'))) || STORE_DIRS.some((d) => r === d || r.startsWith(d + '/'));
 let dlBudget = null;                          // shellfs: {files, bytes} per command, or null (no cap)                       // set by the host ('share-store', or on 'sab')
 const HOME_SHARED = ['.ssh'];
 const homeShared = (r) => HOME_SHARED.some((h) => r === h || r.startsWith(h + '/')) || (shareStore && inAppDir(r)) || (!!sharedDirs && isShared(r));
@@ -1459,7 +1460,7 @@ async function handle(C, op) {
         // walk throws; that is not an error while the cloud can list it.
         let d = null;
         C.phase = 'listing the directory (OPFS)';
-        try { d = await readdirDir(rel, C); } catch (e) { if (!haveIndex(C)) throw e; }
+        try { d = await readdirDir(rel, C); } catch (e) { if (!haveIndex(C) && !STORE_DIRS.includes(rel)) throw e; }
         if (d) {
           // Stat every entry IN PARALLEL. This awaited getFile() one entry at a time, so
           // listing a directory cost one OPFS round trip per file: a git objects/ tree of a
@@ -1516,14 +1517,14 @@ async function handle(C, op) {
           try { await walkDir('.ssh'); hasSsh = true; } catch (_) { hasSsh = !!(await cloudEntry(C, '.ssh')); }
           if (hasSsh) out.push({ n: '.ssh', d: 1 });
         }
-        if (C.scope && rel === C.scope && shareStore && APP_DIR && !APP_DIR.includes('/') && !out.some((e) => e.n === APP_DIR)) out.push({ n: APP_DIR, d: 1 });
+        if (C.scope && rel === C.scope && rel !== APP_DIR && shareStore) for (const a of [APP_DIR, ...STORE_DIRS]) if (a && !a.includes('/') && !out.some((e) => e.n === a)) out.push({ n: a, d: 1 });
         if (rel === (C.scope || '') && sharedDirs && !SHARED.includes('/') && sharedDirs.get(SHARED).size && !out.some((e) => e.n.toLowerCase() === SHARED)) out.push({ n: SHARED, d: 1 });
         // Not local and nothing indexed under it -- but if the index KNOWS it as a folder
         // (a cloud folder with no local copy and no indexed files, e.g. an empty one),
         // it is an empty directory, not a missing one. The parent listing showed it, so
         // ENOENT here read as "errno 2 -- this directory will look empty but may not be".
         const knownFolder = !!kids;          // the cloud listed it: it exists there
-        if (!d && !out.length && !knownFolder) throw Object.assign(new Error('no such dir'), { name: 'NotFoundError' });
+        if (!d && !out.length && !knownFolder && !STORE_DIRS.includes(rel)) throw Object.assign(new Error('no such dir'), { name: 'NotFoundError' });
         // Stored modes ride along as `p`; entries without one get the kernel's default.
         await loadModes(C);
         if (modes.size) for (const e of out) { const pm = modes.get((rel ? rel + '/' : '') + e.n); if (pm !== undefined) e.p = pm; }
@@ -2183,7 +2184,7 @@ self.onmessage = async (ev) => {
   // unexplained stalls seen in prod. Off unless a test sets it.
   if (m.t === 'host-cfg') {
     const d = (v) => typeof v === 'string' ? v.replace(/^\/+|\/+$/g, '') : '';
-    APP_DIR = d(m.appDir); SHARED = d(m.sharedDir).toLowerCase(); CF_CACHE = d(m.cacheDir);
+    APP_DIR = d(m.appDir); STORE_DIRS = (Array.isArray(m.storeDirs) ? m.storeDirs : []).map(d).filter(Boolean); SHARED = d(m.sharedDir).toLowerCase(); CF_CACHE = d(m.cacheDir);
     return;
   }
   if (m.t === 'share-store') { shareStore = !!m.on; return; }

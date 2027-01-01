@@ -783,13 +783,15 @@ const OPFS_ENUM_FRESH = 300;   // ms: getdents takes a listing this recent as it
 // (a sentinel FILE, not an env var -- busybox runs `rm` as an in-process applet, so a
 // `VAR=1 rm` prefix reaches no new process env and an env-based override does not work).
 // No appDir (the default): nothing is protected.
-let APP_DIR = '';
-const inAppDir = (rel) => !!APP_DIR && (rel === APP_DIR || rel.startsWith(APP_DIR + '/'));
-// {t:'host-cfg', appDir, privateDirs}: a host's settings, sent before its first run or fsop.
+let APP_DIR = '', STORE_DIRS = [];
+const inAppDir = (rel) => (!!APP_DIR && (rel === APP_DIR || rel.startsWith(APP_DIR + '/'))) || STORE_DIRS.some((d) => rel === d || rel.startsWith(d + '/'));
+// {t:'host-cfg', appDir, storeDirs, privateDirs}: a host's settings, sent before its first run or fsop.
+// storeDirs: more of the app's own folders on the bridge (['app-archive']), protected as appDir is.
 // privateDirs: guest folders ('/root/app/keys') whose OPFS-backed files are private like
 // ~/.ssh's: mode 0600 unless the guest set one (opfsGuessMode), so ssh takes a key kept there.
 function hostCfg(m) {
   if (typeof m.appDir === 'string') APP_DIR = m.appDir.replace(/^\/+|\/+$/g, '');
+  if (Array.isArray(m.storeDirs)) STORE_DIRS = m.storeDirs.map((d) => String(d).replace(/^\/+|\/+$/g, '')).filter(Boolean);
   if (Array.isArray(m.privateDirs)) PRIVATE_DIRS = m.privateDirs.map((d) => norm(String(d), '/')).filter((d) => d !== '/');
 }
 // The OPFS folder the bridge shows at the mount ('opfs-sab' scope; '' = the OPFS root). A host

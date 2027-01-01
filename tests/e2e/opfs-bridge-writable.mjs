@@ -50,7 +50,7 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const engine = process.env.BROWSER || 'chromium';
-const browser = await pw[engine].launch({ headless: true });
+const browser = await pw[engine].launch({ headless: true, executablePath: process.env.CHROME || undefined });
 let passed = 0, failed = 0;
 const check = (n, c, d) => { if (c) { passed++; console.log('  ok  ' + n); } else { failed++; console.log('  FAIL ' + n + (d !== undefined ? '\n        ' + JSON.stringify(d).slice(0, 800) : '')); } };
 try {
@@ -81,6 +81,18 @@ try {
     R.readOther = await run(c1, [['open', 'mw/other/keep.txt'], ['read'], ['close']]);
     R.ls = await run(c1, [['readdir', 'mw']]);
     R.dot = await run(c1, [['mkdir', '.mwcache'], ['open', '.mwcache/x', 1], ['write', 'c'], ['close']]);
+    // storeDirs (host-cfg): the app's further folders, seen from a chat scoped to one folder
+    R.store = {};
+    for (const on of [false, true]) {
+      const o2 = new Worker('/opfs-worker.js'); o2.postMessage({ t: 'host-cfg', appDir: 'mwapp', ...(on ? { storeDirs: ['mwapp-old', '/mwapp-none/'] } : {}) });
+      const s0 = new SharedArrayBuffer(32 + (1 << 20)), s2 = new SharedArrayBuffer(32 + (1 << 20));
+      o2.postMessage({ t: 'sab', ch: 0, sab: s0, scope: '' }); const u = await client(s0);
+      await run(u, [['mkdir', 'mwapp-old'], ['open', 'mwapp-old/o.txt', 1], ['write', 'old!'], ['close']]);
+      o2.postMessage({ t: 'sab', ch: 1, sab: s2, scope: 'mw/a', shareStore: true }); const c2 = await client(s2);
+      R.store[on] = await run(c2, [['open', 'mwapp-old/o.txt'], ['readdir', ''], ['readdir', 'mwapp-old'], ['readdir', 'mwapp-none'], ['open', 'mwapp-oldish', 0]]);
+      o2.terminate();
+    }
+    try { await root.removeEntry('mwapp-old', { recursive: true }); } catch (_) {}
     try { await root.removeEntry('mw', { recursive: true }); } catch (_) {}
     try { await root.removeEntry('.mwcache', { recursive: true }); } catch (_) {}
     return R;
@@ -97,6 +109,10 @@ try {
   check('outside: opening to read is fine', res.readOther[0][0] > 0 && res.readOther[0][1] === 5, res.readOther);
   check('the whole workspace is listed', /a/.test(res.ls[0]) && /b/.test(res.ls[0]) && /other/.test(res.ls[0]), res.ls);
   check('home dotfolders (caches) are writable', res.dot[0] === 0 && res.dot[1][0] > 0 && res.dot[2] === 1, res.dot);
+  const st = res.store;
+  check('without storeDirs: a scoped chat does not see the folder', st.false[0][0] < 0 && !/mwapp-old/.test(st.false[1]), st.false);
+  check('storeDirs: it opens and lists there, and / shows it', st.true[0][0] > 0 && st.true[0][1] === 4 && /mwapp-old/.test(st.true[1]) && st.true[2] === 'o.txt', st.true);
+  check('storeDirs: one not made yet is empty, a longer name is not one', st.true[3] === '' || Array.isArray(st.true[3]) ? st.true[4][0] < 0 : false, st.true);
 } catch (e) { failed++; console.log('  FAIL harness: ' + ((e && e.stack) || e)); }
 finally { await browser.close(); server.close(); }
 console.log(`
