@@ -1,6 +1,3 @@
-{"builds": [["k", "319060f7568b5aaf40e481531391b50124eedfb8", ""],
- ["big", "319060f7568b5aaf40e481531391b50124eedfb8", "-DBLINK_BLOCKS=262144"],
- ["stat", "319060f7568b5aaf40e481531391b50124eedfb8", "-DBLINK_JITSTATS"],
- ["bigstat", "319060f7568b5aaf40e481531391b50124eedfb8", "-DBLINK_JITSTATS -DBLINK_BLOCKS=262144"]],
- "variants": [{"tag": "cold7", "build": "k", "env": {"BLINK_COLD": "7"}}, {"tag": "big7", "build": "big", "env": {"BLINK_COLD": "7"}}],
- "programs": ["py-w-sklearn", "py-w-torch"], "micro": false, "custom": true, "profile": "", "rounds": 2}
+{"builds": [["k", "695037729594010f73c25d0179b95e030512e019", ""]],
+ "variants": [{"tag": "cold5", "build": "k", "env": {"BLINK_COLD": "5"}}, {"tag": "hot500", "build": "k", "env": {"BLINK_COLD": "5", "BLINK_WASMJIT_HOT": "500"}}, {"tag": "hot250", "build": "k", "env": {"BLINK_COLD": "5", "BLINK_WASMJIT_HOT": "250"}}],
+ "programs": ["py-w-sklearn", "py-w-pandas", "py-w-scipy"], "micro": true, "custom": false, "profile": "", "rounds": 2}
