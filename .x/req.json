@@ -1,1 +1,1 @@
-{"builds":[["on","7fab84938077158cac40020039d9e2cbcb1521bd",""]],"variants":[{"tag":"off","build":"on","env":{"BLINK_D16":"0","BLINK_TLSCALL":"0"}},{"tag":"on","build":"on","env":{}}],"programs":["py-w-torch","py-w-scipy"],"micro":true,"custom":true,"profile":"","rounds":2}
+{"builds":[["on","7fab84938077158cac40020039d9e2cbcb1521bd",""]],"variants":[],"programs":[],"micro":false,"custom":true,"profile":"","rounds":1}
