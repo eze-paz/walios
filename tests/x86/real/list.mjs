@@ -50,6 +50,7 @@ export default [
   js('sharp', 'sharp', 'const m=await require2("sharp")({create:{width:40,height:30,channels:3,background:"red"}}).resize(20).png().toBuffer({resolveWithObject:true});console.log(m.info.width,m.info.height)'),
   js('better-sqlite3', 'better-sqlite3', 'const d=new (require2("better-sqlite3"))(":memory:");console.log(d.prepare("select 6*7 as x").get())'),
   js('esbuild', 'esbuild', 'console.log(require2("esbuild").transformSync("let a:number = 1+2; export {a}",{loader:"ts",minify:true}).code)'),
+  js('w-esbuild', 'esbuild', "const e=require2(\"esbuild\"); let t=\"\";for(let i=0;i<20000;i++)t+=\"export function f\"+i+\"(a:number,b?:string){const x=a??\"+i+\";return x>3?b+`${x}`:null}\\n\"; await e.transform(\"1\"); const t0=process.hrtime.bigint(); let n=0; for(let i=0;i<4;i++)n+=(await e.transform(t,{loader:\"ts\",minify:true})).code.length; console.error(\"T import 0 work \"+(Number(process.hrtime.bigint()-t0)/1e9).toFixed(2)); console.log(n); process.exit(0)"),
   js('swc', '@swc/core', 'console.log(require2("@swc/core").transformSync("const f=(a:number)=>a??1",{jsc:{parser:{syntax:"typescript"},target:"es2015"}}).code)'),
   { id: 'bun', from: 'oven/bun:1-slim', argv: ['/usr/local/bin/bun', '-e', 'console.log([3,1,2].sort().join(), Bun.hash.crc32("x"))'] },
   { id: 'deno', from: 'denoland/deno:debian', argv: ['/usr/bin/deno', 'eval', 'console.log([3,1,2].sort().join(), Deno.build.arch)'], env: { DENO_NO_UPDATE_CHECK: '1' } },
