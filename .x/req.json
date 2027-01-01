@@ -1,1 +1,1 @@
-{"builds": [["a", "4a68060e764884a4da9f17b9b6db9829d2244335", "-DBLINK_JIT_ENTRIES=1048576"]], "variants": [], "programs": [], "micro": false, "custom": true, "profile": "", "rounds": 2}
+{"builds": [["a", "166d9d3b6806f4041ad691410bc3fda0c86aada9", ""]], "rec": "a", "variants": [{"tag":"off","build":"a"},{"tag":"list","build":"a","env":{"BLINK_HOTLIST":"/hot.list"}}], "programs": ["py-w-py","chromium"], "micro": false, "custom": false, "profile": "", "rounds": 2}

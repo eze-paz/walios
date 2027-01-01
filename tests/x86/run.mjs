@@ -34,7 +34,7 @@ function cmdOf(c) {
   // X86_REPEAT: run it that many more times and say how many failed (a failure that comes and goes)
   const rep = Number(process.env.X86_REPEAT || 0);
   const again = rep ? `n=0; i=0; while [ $i -lt ${rep} ]; do ${process.env.X86_TO ? 'timeout ' + process.env.X86_TO + ' ' : ''}blink -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/dev/null 2>/tmp/r </dev/null || { n=$((n+1)); head -c 90 /tmp/r | head -n 1; }; i=$((i+1)); done; echo "__failed $n of ${rep}"; ` : '';
-  if (c.kind === 'exact') return 'sh /opt/x86_64/.own.sh; ' + again + `${process.env.X86_TO ? 'timeout ' + process.env.X86_TO + ' ' : ''}blink ${process.env.X86_BLINK || ''} -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>/tmp/e </dev/null; echo "__rc=$?"; head -c 3000 /tmp/o; echo; echo __err; head -c 1500 /tmp/e; echo; echo ...; tail -c ${process.env.X86_TAIL || 1500} /tmp/e${process.env.X86_GREP ? `; echo; echo __grep; grep -E ${q(process.env.X86_GREP)} /tmp/l | cut -c1-240 | sort | uniq -c | sort -rn | head -60` : ''}`;
+  if (c.kind === 'exact') return 'sh /opt/x86_64/.own.sh; ' + again + `${process.env.X86_TO ? 'timeout ' + process.env.X86_TO + ' ' : ''}blink ${process.env.X86_BLINK || ''} -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>/tmp/e </dev/null; echo "__rc=$?"; head -c 3000 /tmp/o; echo; echo __err; head -c 1500 /tmp/e; echo; echo ...; tail -c ${process.env.X86_TAIL || 1500} /tmp/e${process.env.X86_GREP ? `; echo; echo __grep; grep -E ${q(process.env.X86_GREP)} /tmp/l | cut -c1-240 | sort | uniq -c | sort -rn | head -60` : ''}${process.env.X86_LISTOUT ? '; echo; echo __LIST; gzip -c /hot.rec | base64; echo __END' : ''}`;
   const show = process.env.X86_TAIL ? `tail -c ${process.env.X86_TAIL} /tmp/o` : 'head -c 3000 /tmp/o';
   return `${process.env.X86_TO ? "timeout " + process.env.X86_TO + " " : ""}blink ${process.env.X86_BLINK || ''} -0 ${q(p)} ${q(p)} ${a.map(q).join(' ')} >/tmp/o 2>&1 </dev/null; echo "__rc=$?"; ${show}`;
 }
@@ -88,7 +88,7 @@ const ENV = { HOME: '/root', PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/us
 const runMsg = (c) => ({
   t: 'run', wasm: '/rt/busybox.wasm',
   manifest: { busybox: '/rt/busybox.wasm', sh: '/rt/busybox.wasm', hush: '/rt/busybox.wasm', blink: '/rt/blink.wasm' },
-  tars: [['/rt/rootfs.tar.gz', '/'], ['/x/' + c.t + '.tar.gz', '/opt/x86_64']],
+  tars: [['/rt/rootfs.tar.gz', '/'], ['/x/' + c.t + '.tar.gz', '/opt/x86_64'], ['/x/list.tar.gz', '/']],
   env: { ...ENV, ...c.env, ...JSON.parse(process.env.X86_ENV || '{}') }, cwd: '/', argv: ['busybox', 'hush', '-c', cmdOf(c)], appletLinks: LINKS, strace: !!process.env.X86_STRACE,
 });
 
@@ -122,6 +122,7 @@ for (const eng of ENGINES) {
     let r, pr; if (process.env.X86_PROF) { const P = await import('../../.x/prof.mjs'); pr = await P.start(9333); pr.rep = P.report; }
     try { r = await page.evaluate(([m, ms]) => window.walRun(m, ms), [runMsg(c), c.kind === 'lang' ? 420000 : Number(process.env.X86_MS || 300000)]); }
     catch (e) { r = { out: '[harness] ' + e.message, code: -3 }; await fresh(); }
+    if (process.env.X86_LISTOUT) { const L = /__LIST\n([\s\S]*?)__END/.exec(r.out); if (L) { fs.writeFileSync(process.env.X86_LISTOUT, Buffer.from(L[1], 'base64')); r.out = r.out.replace(L[0], ''); } else console.log('T no list'); }
     used++; if (pr) pr.rep(await pr.stop(), c.t);
     for (const l of (r.out || '').split('\n')) if (/^T /.test(l)) console.log('vtime', process.env.X86_TAG || '', c.t, l);
     row[eng] = [...judge(c, r), Date.now() - t]; if (process.env.X86_RAW) console.log(r.out);
