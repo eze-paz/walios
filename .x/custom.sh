@@ -1,24 +1,17 @@
-grep -m1 'model name' /proc/cpuinfo; uname -r; lscpu | grep -iE "L1|L2|L3"
-(sudo apt-get update -qq; sudo apt-get install -y -qq linux-tools-$(uname -r) linux-tools-common) >/dev/null 2>&1; sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 >/dev/null
-mkdir -p o; bash build/farm/cdn/get.sh blink-wali-144 blink.wasm o/144.wasm; sed -n "/^cat > w.py/,/^P$/p" .x/perf-py.sh > mk.sh; bash mk.sh; chmod +x .x/b/*
-P=/usr/bin/python3; B="--experimental-wasm-branch-hinting"; export OPENBLAS_NUM_THREADS=1
-perf stat -e cycles,instructions true 2>&1 | grep -q "not supported" && NOPMU=1
-m() { WALIENV_BLINK_X=$1 node $B tests/host/host.js o/x.wasm $P w.py 80 2>&1 | python3 -c "
-import sys
-for l in sys.stdin:
-    if l.startswith('iters'): v=[float(x) for x in l.split()[1:]]; print('out py X$1 first 12: %.2f  13-40: %.1f  41-80: %.1f ms'%(sum(v[:12]), sum(v[12:40])/28*1000, sum(v[40:])*25))"; }
-for r in 1 2 3; do for x in 0 4 16 36 52; do m $x; done; done
-for x in 0 36 52; do WALIENV_BLINK_X=$x node $B tests/host/host.js o/st.wasm $P w.py 40 2>&1 | grep -E "dupstat|exitstat" | tail -2 | sed "s/^/out X$x /"; done
-[ "$NOPMU" ] && exit 0
-cat > ev.py <<'Q'
-import sys,re,collections
-C=collections.Counter()
-for l in sys.stdin:
-    m=re.match(r'\s*(\S+)\s+([\d.]+):\s+(\d+)\s+(\S+)\s+([0-9a-f]+)\s+(.*)$',l)
-    if not m or m[1]!='MainThread': continue
-    s=m[6]; C[(m[4].split('/')[0],'j' if 'wasm-function[0]-' in s else 'gen' if 'wasm-function' in s else 'blink' if 'JS:' in s else 'node')]+=int(m[3])
-for e in sorted({x[0] for x in C}): print('out ev X'+sys.argv[1],e,' '.join('%s %.2f'%(k,C[(e,k)]/1e6) for k in ['gen','j','blink','node']),'M in the last 4 s')
+grep -m1 'model name' /proc/cpuinfo; nproc; mkdir -p o; sed -n "/^cat > w.py/,/^P$/p" .x/perf-py.sh > mk.sh; bash mk.sh; chmod +x .x/b/*
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 WALIENV_BLINK_CSTAT=1
+/usr/bin/python3 -m venv /tmp/v && /tmp/v/bin/pip -q install scikit-learn 2>&1 | tail -1; P=/tmp/v/bin/python3
+node -e "import('./tests/x86/real/list.mjs').then(m=>{let r;const f=(x,d)=>{if(!x||typeof x!=='object'||d>6)return;if(x.id==='py-w-sklearn')r=x;for(const v of Object.values(x))f(v,d+1)};f({...m},0);require('fs').writeFileSync('sk.py',r.argv[2])})"
+N="--experimental-wasm-branch-hinting --trace-wasm-compilation-times"
+s() { n=$1; shift; for p in "w.py 40" sk.py; do
+  env $(node -p "Object.entries($1).map(([a,b])=>'WALIENV_'+a+'='+b).join(' ')") timeout 300 node $N tests/host/host.js o/x.wasm $P $p > l.txt 2>&1; [ "$n $p" = "0 w.py 40" ] && grep -a "ompiled function" l.txt | head -3 | sed 's/^/out sample /'
+  python3 - "$n" "$p" <<'Q'
+import re,sys
+t=open('l.txt',errors='replace').read(); c={}
+for m in re.finditer(r'[Cc]ompiled (?:function|wasm)[^\n]*?using (\w+), took (\d+) ms(?: \(\d+ ms[^)]*\))? and (\d+)[^\n]*?(?:codesize (\d+))?\n',t):
+    a=c.setdefault(m[1],[0,0,0,0]); a[0]+=1; a[1]+=int(m[2]); a[2]+=int(m[4] or 0); a[3]+=int(m[3])
+st=re.findall(r'cstat .*',t); T=re.findall(r'^T .*',t,re.M)
+print('out',sys.argv[1],sys.argv[2],T[-1:],'|',max(st,key=len) if st else t[-300:],'| V8 (n, ms, code, mem)',c)
 Q
-for x in 0 52 36; do WALIENV_BLINK_X=$x perf record -q -k mono -e "cycles/period=1000003/u,instructions/period=1000003/u,br_misp_retired.all_branches/period=5003/u,icache_data.stalls/period=100003/u,mem_load_retired.l1_miss/period=20011/u" -o a.data -- node $B --perf-prof tests/host/host.js o/x.wasm $P w.py 60 2>&1 | tail -1 | cut -c1-200
-  T=$(perf script -i a.data -F time 2>/dev/null | tail -1 | tr -d ' :'); perf inject --jit -i a.data -o b.data 2>&1 | tail -2
-  perf script -i b.data -F comm,time,period,event,ip,sym 2>/dev/null | awk -v t=$T '{for(i=1;i<=3;i++)if($i~/^[0-9]+\.[0-9]+:$/){x=$i+0;break}} x>t-4.2&&x<t-0.2' | python3 ev.py $x; rm -f a.data b.data jit*; done
+done; }
+node -p "require('./.x/req.json').variants.map(v=>v.tag+' '+JSON.stringify(v.env)).join('\n')" | while read a b; do s $a "$b" </dev/null; done
