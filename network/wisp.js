@@ -88,7 +88,7 @@ const MAX_STREAMS = 32;
 const MAX_FRAME = 1 << 20;
 // Bytes held for a side that reads slowly: above HELD the other side waits; a client that ignores
 // its window (at most WINDOW packets are out otherwise) loses the stream at HELD_MAX.
-const HELD = 1 << 20, HELD_MAX = 16 << 20;
+const HELD = 1 << 18, HELD_MAX = 16 << 20;
 
 // Echoes in flight per connection. Each one is a process, so this is a much
 // harder limit than the stream cap: a client that pings faster than replies
@@ -171,8 +171,9 @@ function acceptKey(key) {
   return crypto.createHash('sha1').update(key + WS_GUID).digest('base64');
 }
 
-function encodeFrame(payload, opcode = 0x2) {
-  const len = payload.length;
+// The header only: the payload is written after it, not copied behind it (a relay with many
+// downloads spent most of its memory on such copies).
+function frameHeader(len, opcode = 0x2) {
   let header;
   if (len < 126) {
     header = Buffer.alloc(2);
@@ -187,8 +188,10 @@ function encodeFrame(payload, opcode = 0x2) {
     header.writeBigUInt64BE(BigInt(len), 2);
   }
   header[0] = 0x80 | opcode; // FIN
-  return Buffer.concat([header, payload]);
+  return header;
 }
+
+const encodeFrame = (payload, opcode) => Buffer.concat([frameHeader(payload.length, opcode), payload]);
 
 /** Pull complete frames out of `buf`. Returns [frames, rest]. */
 function decodeFrames(buf) {
@@ -338,15 +341,18 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
     let frag = null, fragLen = 0;   // a message arriving in several frames (see the data handler)
     let closed = false;
 
-    const sendFrame = buf => {
-      if (!closed && socket.writable) socket.write(encodeFrame(buf));
+    const send = (opcode, ...parts) => {
+      if (closed || !socket.writable) return;
+      socket.cork();
+      socket.write(frameHeader(parts.reduce((n, p) => n + p.length, 0), opcode));
+      for (const p of parts) if (p.length) socket.write(p);
+      socket.uncork();
     };
     const wisp = (type, stream, payload = Buffer.alloc(0)) => {
-      const b = Buffer.alloc(5 + payload.length);
+      const b = Buffer.alloc(5);
       b[0] = type;
       b.writeUInt32LE(stream >>> 0, 1);
-      payload.copy(b, 5);
-      sendFrame(b);
+      send(0x2, b, payload);
     };
     const close = (stream, reason) => wisp(0x04, stream, Buffer.from([reason]));
 
@@ -592,7 +598,7 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
       rx = rest;
       for (const f of frames) {
         if (f.opcode === 0x8) return shutdown();          // close
-        if (f.opcode === 0x9) { sendFrame(f.payload, 0xA); continue; } // ping
+        if (f.opcode === 0x9) { send(0xA, f.payload); continue; } // ping
         // One WISP message = one WebSocket MESSAGE, which a browser may send as several frames
         // (a first frame with FIN clear, then continuations): Chromium does for large ones. Taking
         // each frame as a whole message misreads a continuation and drops it -- a guest write()
