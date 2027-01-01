@@ -10,7 +10,8 @@ while IFS='|' read -r tag prog build env; do [ -n "$tag" ] || continue
   cp o/$build.wasm dl/rt/blink.wasm; sudo dmesg -C; rm -f mem.txt
   ( while sleep 0.5; do ps -eo pid,rss,vsz,args | awk -v t=$SECONDS '/type=renderer/&&!/awk/{r+=$2;if($3>v)v=$3} END{print t, int(r/1024), int(v/1048576)}' ; done > mem.txt ) & S=$!
   DEBUG=pw:browser X86_ENV="$env" X86_TAG=$tag node tests/x86/run.mjs --cases $RUNNER_TEMP/r-$prog --rt dl/rt --kernel dl/kernel >log.txt 2>&1
-  kill $S; grep -aE "^vtime|^coi" log.txt | cut -c1-300 | sed "s/^/out $tag /"
+  kill $S; grep -aE "SPIKE|host\]" log.txt | head -20 | cut -c1-400 | sed "s/^/out $tag /"
+  grep -aE "^vtime|^coi" log.txt | cut -c1-300 | sed "s/^/out $tag /"
   grep -aE "\[err\]" log.txt | grep -avE "dbus|gcm|DevTools|vaapi|GPU|gpu" | cut -c1-400 | grep -v "#[0-9]" | tail -25 | sed "s/^/out $tag /"
   awk -v t=$tag '{if($2>m)m=$2; l=l" "$2} END{print "out",t,"renderer MB max",m," every 0.5 s:",substr(l,length(l)-900)}' mem.txt
   sudo dmesg | tail -5 | cut -c1-250 | sed "s/^/out $tag dmesg /"
