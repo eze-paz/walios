@@ -3,11 +3,11 @@
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { createRequire } from 'node:module'; import { execSync } from 'node:child_process';
 const PW = createRequire(path.resolve('tests/x86/x.js'))('playwright').chromium, q = JSON.parse(fs.readFileSync('.x/req.json')), DIR = process.env.RUNNER_TEMP + '/prof';
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm' };
-let list = Buffer.alloc(0), build = '', env = '';
+let bad = false, list = Buffer.alloc(0), build = '', env = '';
 const PAGE = `<!doctype html><meta charset=utf-8><title>t</title><style>body{margin:0;font:16px sans-serif;background:#f0f}td,th{border:1px solid #999;padding:2px 6px}.g{display:flex;flex-wrap:wrap;gap:8px}.g div{border-radius:6px;background:#eef;padding:8px;width:140px}#b{position:fixed;inset:0;background:#f0f}</style><div class=g id=g></div><table id=t></table><div id=p></div><div id=b></div>
 <script>let h='';for(let i=0;i<120;i++)h+='<div>Card '+i+' lorem ipsum dolor sit amet</div>';g.innerHTML=h;h='';for(let i=0;i<200;i++)h+='<tr><td>'+i+'<td>row '+i*i+'<td>value '+(i/7).toFixed(3);t.innerHTML=h;h='';for(let i=0;i<150;i++)h+='<p>'+'The quick brown fox jumps over the lazy dog. '.repeat(6);p.innerHTML=h;
 onload=()=>setTimeout(()=>{let a=[];for(let r=0;r<6;r++){a=[];for(let i=0;i<20000;i++)a.push({k:'n'+i*7%1000,v:i});a.sort((x,y)=>x.k<y.k?-1:1);a=JSON.parse(JSON.stringify(a));for(let i=0;i<40;i++){document.body.style.width=900+i+'px';document.body.offsetHeight}}b.style.background=a.length==20000?'#0ff':'#f00'},1500)</script>`;
-const sq = (s) => s.replace(/`|\$\{|\\/g, '\\$&');
+const sq = (s) => s.replace(/`|\$\{|\\/g, '\\$&').replace(/<\/script/g, '<\\/script');
 const inject = () => `exec 4<&0; ( read x <&4; deskenv; cat > /tmp/p.html <<'__P'
 ${PAGE}
 __P
@@ -30,6 +30,7 @@ const rss = () => Number(execSync("ps -eo rss,args | grep -i [h]eadless | awk '{
 async function pass(tag, b, e, rec) {
   build = b; env = Object.entries({ ...e, ...(rec ? { BLINK_HOTREC: '/hot.rec' } : {}) }).map(([k, v]) => k + '=' + v).join(' ');
   const br = await PW.launchPersistentContext(DIR, { headless: true, viewport: { width: 1280, height: 800 } }), pg = await br.newPage();
+  pg.on('pageerror', (e) => console.log('out pageerror', e.message.slice(0, 200)));
   const raw = (re, ms) => pg.waitForFunction((s) => new RegExp(s).test(self.__raw || ''), re, { timeout: ms, polling: 200 });
   const key = () => pg.evaluate(() => self.__desktopWorker.postMessage({ t: 'stdin', data: '\n' }));
   // one colour over most of a 32x20 picture of the screen
@@ -40,11 +41,11 @@ async function pass(tag, b, e, rec) {
     if (rec) { await pg.waitForTimeout(6000); } await key(); await raw('__END', 90000).catch(() => {}); const s = await pg.evaluate(() => self.__raw);
     console.log('vtime', tag, 'chromium open', ((t1 - t0) / 1e3).toFixed(2), 'cpu', (c1 - c0).toFixed(1), 'work', ((t2 - t1) / 1e3).toFixed(2), 'cpu', (c2 - c1).toFixed(1), 'MB', mb, (/^T hot.*/m.exec(s) || [''])[0]);
     if (rec) { const L = /__LIST\n([\s\S]*?)__END/.exec(s); const f = L && L[1].trim() && zlib.gunzipSync(Buffer.from(L[1], 'base64')); console.log('out list', f && f.length, L && L[1].length); if (f) { fs.mkdirSync('dl/list', { recursive: true }); fs.writeFileSync('dl/list/hot.list', f); execSync('tar czf list.tar.gz -C dl/list .'); list = fs.readFileSync('list.tar.gz'); } }
-  } catch (x) { console.log('out FAIL', tag, x.message.split('\n')[0]); console.log((await pg.evaluate(() => self.__raw).catch(() => '') || '').slice(-3000)); await pg.screenshot({ path: 'fail.png' }).catch(() => {}); }
+  } catch (x) { bad = true; console.log('out FAIL', tag, x.message.split('\n')[0]); console.log((await pg.evaluate(() => self.__raw).catch(() => '') || '').slice(-3000).replace(/^/gm, 'out | ')); await pg.screenshot({ path: 'fail.png' }).catch(() => {}); }
   await br.close();
 }
 fs.mkdirSync('dl/list', { recursive: true }); fs.writeFileSync('dl/list/none', ''); execSync('tar czf list.tar.gz -C dl/list .'); list = fs.readFileSync('list.tar.gz');
-await pass('warmup', '144', {}); if (q.rec) await pass('rec', q.rec, {}, true);
+await pass('warmup', '144', {}); if (bad) process.exit(1); if (q.rec) await pass('rec', q.rec, {}, true);
 const v = [{ tag: '144', build: '144' }, ...(q.variants || [])];
 for (let i = 0; i < (q.rounds || 2); i++) for (const x of i % 2 ? [...v].reverse() : v) await pass(x.tag, x.build, x.env || {});
 srv.close(); process.exit(0);
