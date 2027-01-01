@@ -175,7 +175,7 @@ fs.writeFileSync('mine/packages.json', JSON.stringify(list));
 ```
 
 ```js
-self.WALIOS_CONFIG = { packageIndex: 'http://127.0.0.1:8765/mine/packages.json', mirrors: ['mine', 'dropbox', 'cloudflare'] };
+self.WALIOS_CONFIG = { packageIndex: 'http://127.0.0.1:8765/mine/packages.json', mirrors: ['mine', 'jsdelivr', 'dropbox', 'cloudflare'] };
 ```
 
 `apk add tree` now installs yours, and everything else still comes from our mirrors.

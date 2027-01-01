@@ -57,8 +57,9 @@ Measured on the public terminal page, one run on a laptop, 30 December 2026. Tim
 ## Hosting
 
 The page itself is a few hundred kB of HTML and JS on GitHub Pages. Everything heavy comes from
-two mirrors that hold the same files: Dropbox first, then Cloudflare (GitHub Releases behind a
-Worker). Two files at the repo root say everything about it:
+three mirrors: [jsDelivr](https://www.jsdelivr.com/) first (the npm package
+[`@walios/packages`](https://www.npmjs.com/package/@walios/packages)), then Dropbox, then Cloudflare (GitHub Releases behind a
+Worker). They hold the same files, except a few too big for jsDelivr, such as Chromium. Two files at the repo root say everything about it:
 
 - **`settings.json`**: every setting a host can change (the mirrors and their order, Python
   paths, debugging), each with what it does. A host overrides one with `self.WALIOS_CONFIG`.
@@ -66,5 +67,5 @@ Worker). Two files at the repo root say everything about it:
   mirror. Written by `build/farm/cdn/` scripts, never by hand.
 
 A file is stored under its content hash and never overwritten, so every link is cached as
-immutable. CI downloads every file from both mirrors and checks they match. See
+immutable. CI downloads every file from every mirror and checks they match. See
 [build/farm/cdn/README.md](../build/farm/cdn/README.md).

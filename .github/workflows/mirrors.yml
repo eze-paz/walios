@@ -1,4 +1,4 @@
-# The package mirrors (settings.json "mirrors": Dropbox, Cloudflare) must hold byte-identical
+# The package mirrors (settings.json "mirrors": jsDelivr, Dropbox, Cloudflare) must hold byte-identical
 # files. On every change to package-index.json: upload what Cloudflare is missing (from Dropbox,
 # checked against its sha256), then download every file from every mirror and check it.
 # Daily too, so a file changed or lost on a mirror is caught even when nothing was pushed.

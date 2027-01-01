@@ -4,11 +4,11 @@
 //
 // Fails when:
 //  - package-index.json is not well formed: a file without a sha256, a size, or a link on every
-//    mirror settings.json lists (build/farm/cdn/package-index.mjs problems());
+//    mirror settings.json lists, jsDelivr's excepted (build/farm/cdn/package-index.mjs problems());
 //  - the boot library (kernel/walios-backend.js) names a binary that is not in package-index.json,
 //    or loads one from a url instead of by its name (pkg:);
-//  - a file outside package-index.json, settings.json and build/farm/cdn/ names a mirror host (dl.dropboxusercontent.com
-//    or the Cloudflare worker): links live in the index only;
+//  - a file outside package-index.json, settings.json and build/farm/cdn/ names a mirror host (dl.dropboxusercontent.com,
+//    the Cloudflare worker or the npm package on jsDelivr): links live in the index only;
 //  - the repo holds a binary file: binaries go to the mirrors (build/farm/cdn/publish.mjs), never into
 //    git. The node runtime's small wasm pieces (kernel/node/) are the only ones.
 // That the mirrors serve identical bytes is checked by .github/workflows/mirrors.yml.
@@ -62,7 +62,7 @@ for (const t of msg.tars) chk(t[0], 'boot tar');
 if (!msg.packages || !msg.packages.index || String(msg.packages.mirrors) !== String(settings.mirrors)) bad.push('runMessage: packages (index + mirrors) not passed to the kernel');
 
 // 3. mirror links only in the index (and the scripts that write it)
-for (const host of ['dl.dropboxusercontent.com', 'walios-pkgs.' + 'gasn2-04a.workers.dev']) {
+for (const host of ['dl.dropboxusercontent.com', 'walios-pkgs.' + 'gasn2-04a.workers.dev', 'cdn.jsdelivr.net/npm/' + '@walios/packages']) {
   let hits = '';
   try { hits = execFileSync('git', ['grep', '-l', host, '--', '.', ':!package-index.json', ':!settings.json', ':!build/farm/cdn/', ':!tests/checks/check-pkg-server.mjs'], { cwd: ROOT, encoding: 'utf8' }).trim(); } catch { /* exit 1 = no match */ }
   if (hits) bad.push(`${host} named outside package-index.json: ${hits.split('\n').join(', ')}`);
