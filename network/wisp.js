@@ -115,6 +115,7 @@ function config() {
     // browsers (any other program can send the header), so these are what bounds the damage.
     maxConns: envNum('WISP_MAX_CONNS'), maxConnsPerIp: envNum('WISP_MAX_CONNS_PER_IP'),
     dayBytes: envNum('WISP_MAX_MB_PER_DAY') * 1e6, dayBytesPerIp: envNum('WISP_MAX_MB_PER_DAY_PER_IP') * 1e6,
+    slowBytes: envNum('WISP_SLOW_MBIT') * 125000,   // set: an address over its day is slowed to this, not cut off
     perMinute: envNum('WISP_MAX_REQUESTS_PER_MIN_PER_IP'),   // connects, lookups and pings
   };
 }
@@ -146,7 +147,7 @@ function usage() {
     for (const k of reached.keys()) if (k.slice(0, 10) < old) reached.delete(k);
     reached.set(key, { limit, value: envNum(limit), at });
   };
-  return { all, hit, reached: () => [...reached.values()], get(k) { roll(); let u = ips.get(k); if (!u) ips.set(k, u = { conns: 0, bytes: 0, reqs: 0 }); return u; } };
+  return { all, hit, reached: () => [...reached.values()], get(k) { roll(); let u = ips.get(k); if (!u) ips.set(k, u = { conns: 0, bytes: 0, reqs: 0, slowed: 0 }); return u; } };
 }
 
 function hostAllowed(host, allow) {
@@ -320,8 +321,9 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
 
     const who = clientKey(req), mine = used.get(who);
     const hit = (limit, why) => { used.hit(limit); return why; };
+    const overOwn = () => cfg.dayBytesPerIp > 0 && mine.bytes >= cfg.dayBytesPerIp && !!hit('WISP_MAX_MB_PER_DAY_PER_IP', 'used up');
     const over = () => (cfg.dayBytes && used.all.bytes >= cfg.dayBytes ? hit('WISP_MAX_MB_PER_DAY', 'daily total used up')
-      : cfg.dayBytesPerIp && mine.bytes >= cfg.dayBytesPerIp ? hit('WISP_MAX_MB_PER_DAY_PER_IP', `${who} used up its day`) : '');
+      : !cfg.slowBytes && overOwn() ? `${who} used up its day` : '');
     const full = over() || (cfg.maxConns && used.all.conns >= cfg.maxConns ? hit('WISP_MAX_CONNS', 'too many connections')
       : cfg.maxConnsPerIp && mine.conns >= cfg.maxConnsPerIp ? hit('WISP_MAX_CONNS_PER_IP', `too many connections from ${who}`) : '');
     if (full) { log.warn?.(`[wisp] refused: ${full}`); return socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n'); }
@@ -364,14 +366,26 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
       socket.destroy();
     };
 
-    // Every relayed byte counts, both ways; whoever goes over is cut off.
-    const count = (n) => {
+    // A stream's socket is read only while nothing asks it to wait.
+    const flow = (e) => { if (e.sock) { if (e.rxPaused || e.held || e.slow) e.sock.pause(); else e.sock.resume(); } };
+    const unslow = (e) => { if (e.slow) { clearTimeout(e.slow); e.slow = null; mine.slowed--; } };
+    // Over its day, an address gets WISP_SLOW_MBIT: after n bytes the stream waits as long as they
+    // take at its share, one part for each of the address's waiting streams.
+    const slow = (stream, e, n) => {
+      if (e.slow) clearTimeout(e.slow); else { mine.slowed++; e.until = 0; }
+      e.until = Math.max(e.until, Date.now()) + n * 1000 * mine.slowed / cfg.slowBytes;
+      e.slow = setTimeout(() => { unslow(e); flow(e); if (streams.get(stream) === e) refill(stream, e); }, e.until - Date.now());
+      flow(e);
+    };
+    // Every relayed byte counts, both ways; whoever goes over is slowed or cut off.
+    const count = (stream, e, n) => {
       used.get(who); mine.bytes += n; used.all.bytes += n;
       const why = over(); if (why && !closed) { log.warn?.(`[wisp] cut off: ${why}`); shutdown(); }
+      else if (cfg.slowBytes && overOwn()) slow(stream, e, n);
     };
     const tooFast = () => { used.get(who); return ++mine.reqs > cfg.perMinute && cfg.perMinute > 0 && !!hit('WISP_MAX_REQUESTS_PER_MIN_PER_IP', 'throttled'); };
     // The browser reads slowly: its streams' sockets wait, instead of the bytes piling up here.
-    socket.on('drain', () => { for (const e of streams.values()) if (e.held) { e.held = false; if (!e.rxPaused) e.sock?.resume(); } });
+    socket.on('drain', () => { for (const e of streams.values()) if (e.held) { e.held = false; flow(e); } });
 
     // Open the window. Without this the client never transmits.
     wisp(0x03, 0, (() => { const b = Buffer.alloc(4); b.writeUInt32LE(WINDOW, 0); return b; })());
@@ -426,7 +440,7 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
         : net.connect({ host: ip, port, servername: host });
       sock.setNoDelay(true);
       entry.sock = sock;
-      if (entry.rxPaused) sock.pause();   // the client asked to pause before the socket existed (0xfa)
+      if (entry.rxPaused || entry.slow) sock.pause();   // asked to wait before the socket existed
       // Anything that arrived while we were resolving. node buffers writes on
       // a socket that has not finished connecting, so this needs no further
       // sequencing.
@@ -449,14 +463,15 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
       sock.on('data', d => {
         entry.rx += d.length;
         wisp(0x02, stream, d);
-        if (socket.writableLength > HELD) { entry.held = true; sock.pause(); }
-        count(d.length);
+        if (socket.writableLength > HELD) { entry.held = true; flow(entry); }
+        count(stream, entry, d.length);
       });
       sock.on('drain', () => refill(stream, entry));
       sock.on('error', e => {
         if (streams.delete(stream)) close(stream, up ? 0x03 : connectFailReason(e));
       });
       sock.on('close', () => {
+        unslow(entry);
         log.log?.(`[wisp] ${stream} closed: ${entry.tx} B to host, ${entry.rx} B back`);
         if (streams.delete(stream)) close(stream, 0x02);
       });
@@ -464,7 +479,7 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
 
     // Give the client its window back once what it sent has mostly left for the host.
     const refill = (stream, e) => {
-      if (e.credit > WINDOW / 2 || (e.sock ? e.sock.writableLength : e.pendingBytes) > HELD) return;
+      if (e.slow || e.credit > WINDOW / 2 || (e.sock ? e.sock.writableLength : e.pendingBytes) > HELD) return;
       const b = Buffer.alloc(4);
       b.writeUInt32LE(WINDOW - e.credit, 0);
       wisp(0x03, stream, b);
@@ -559,8 +574,9 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
           if (e.sock) e.sock.write(payload);
           else { e.pending.push(Buffer.from(payload)); e.pendingBytes += payload.length; }
           if ((e.sock ? e.sock.writableLength : e.pendingBytes) > HELD_MAX) { streams.delete(stream); e.sock?.destroy(); close(stream, 0x03); break; }
-          e.credit--; refill(stream, e);
-          count(payload.length);
+          e.credit--;
+          count(stream, e, payload.length);
+          refill(stream, e);
           break;
         }
         case 0x04: {
@@ -580,7 +596,7 @@ function attachWisp(server, log = console, verifySession = null, onOpen = null) 
         // socket, 0 = read again; TCP then holds the sender back. Older relays ignore the frame.
         case 0xfa: {
           const e = streams.get(stream);
-          if (e) { e.rxPaused = payload[0] === 1; if (e.sock) { if (e.rxPaused) e.sock.pause(); else if (!e.held) e.sock.resume(); } }
+          if (e) { e.rxPaused = payload[0] === 1; flow(e); }
           break;
         }
         case 0xf6:

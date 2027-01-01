@@ -64,6 +64,15 @@ c = await open(port, ip('2.2.2.2')); c.connect(1, 'a.test', P(A)); await until((
 ok('over the daily total: everyone is refused', c.closed && c.data(1).length <= 3.5e6 && (await open(port, ip('3.3.3.3'))).status === 429);
 ok('reached daily limits are listed', named() === 'MB_PER_DAY=8,MB_PER_DAY_PER_IP=5');
 
+// slowed, not cut off: 80 Mbit/s is 10 MB/s, shared by both tabs of one address
+port = await relay({ WISP_MAX_MB_PER_DAY_PER_IP: '1', WISP_SLOW_MBIT: '80', WISP_TRUST_PROXY: '1' });
+c = await open(port, ip('1.1.1.1')); const c2 = await open(port, ip('1.1.1.1')), other = await open(port, ip('2.2.2.2')), t0 = Date.now(); let took = 0, small = 0, echoed = 0;
+c.connect(1, 'a.test', P(A)); c2.connect(1, 'a.test', P(A)); Promise.all([c, c2].map((o) => until(() => o.end(1), 20000))).then(() => { took = Date.now() - t0; });
+await sleep(1000); c.connect(2, 'c.test', P(C)); small = Date.now(); c.send(2, 2, Buffer.from('hello')); await until(() => c.data(2).length === 5); echoed = Date.now() - small;
+for (c.credit = 128; c.credit > 0; c.credit--) c.send(2, 2, BIG.subarray(0, 4096)); ok('slowed: a small request answers soon, an upload gets its window back', echoed < 1000 && await until(() => c.credit > 0) && await until(() => c.data(2).length === 5 + 128 * 4096));
+await until(() => took, 20000); ok(`slowed: two downloads share the speed and arrive whole (${took} ms)`, took > 4000 && took < 9000 && [c, c2].every((o) => !o.closed && sha(o.data(1)) === sha(BIG)));
+ok('slowed: another visitor is not, and the limit is listed', other.status === 101 && named() === 'MB_PER_DAY_PER_IP=1');
+
 port = await relay({ WISP_MAX_REQUESTS_PER_MIN_PER_IP: '10', WISP_DENY_HOSTS: 'secret.example,127.0.0.1', WISP_ALLOW_PORTS: '80' });
 c = await open(port); c.connect(1, 'www.secret.example', 80); c.connect(2, 'a.test', 80); c.connect(3, 'a.test', 22); await until(() => c.end(1) && c.end(2) && c.end(3));
 ok('denied by name, by address and by port', [1, 2, 3].every((i) => c.end(i) === 0x48));

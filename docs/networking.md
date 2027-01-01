@@ -16,5 +16,7 @@ localStorage, and an empty `?wisp=` goes back to the default.
   browsers are bound by that), `WISP_MAX_CONNS`, `WISP_MAX_CONNS_PER_IP`, `WISP_MAX_MB_PER_DAY`,
   `WISP_MAX_MB_PER_DAY_PER_IP`, `WISP_MAX_REQUESTS_PER_MIN_PER_IP`, `WISP_DENY_HOSTS`, and
   `WISP_TRUST_PROXY=1` behind a proxy that sets `X-Real-IP`.
+  With `WISP_SLOW_MBIT`, an address that used up its MB for the day is slowed to that speed
+  instead of cut off.
 - **No third-party relays.** Public WISP relays will not work: the TLS-terminating
   connection type and the DNS/ICMP frames Walios uses are extensions of this relay.
