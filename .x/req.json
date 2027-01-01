@@ -1,1 +1,1 @@
-{"builds": [["stat", "c34d88f4e7fc6f1e4150402d0067abce4cbc13be", "-DBLINK_JITSTATS"]], "variants": [], "programs": [], "micro": false, "custom": true, "profile": "", "rounds": 1, "quick": ""}
+{"builds": [["k", "f1be93c027a3a3ade70965e7d2e2340b06791e51", ""], ["stat", "HEAD", "-DBLINK_JITSTATS"]], "variants": [], "programs": [], "micro": false, "custom": true, "profile": "", "rounds": 2}

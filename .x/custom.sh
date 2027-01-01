@@ -12,11 +12,6 @@ $P w.py; $P w.py | sed 's/^/out native /'
 if [ -f .x/disp.c ]; then clang-18 --target=wasm32 -O2 -mtail-call -mbulk-memory -nostdlib -Wl,--no-entry -Wl,--export-dynamic -Wl,--initial-memory=33554432 -o disp.wasm .x/disp.c && for i in 1 2; do node .x/disp.mjs | sed 's/^/out /'; done; fi
 H="node --experimental-wasm-branch-hinting"
 [ -n "$(node -p "require('./.x/req.json').quick||''")" ] && exit 0
-for i in 1 2; do $H tests/host/host.js o/144.wasm $P w.py 2>&1 | grep -a "^T" | sed "s/^/out 144 /"; done
-[ -f o/stat.wasm ] && WALI_JIT_STATS=1 $H tests/host/host.js o/stat.wasm $P w.py 2>&1 | grep -a "^T\|^.walijit" | cut -c1-280 | sed "s/^/out stat /"
-[ -f o/stat.wasm ] && WALI_JIT_STATS=1 $H tests/host/host.js o/stat.wasm $P w.py 2>&1 | grep -a "pairs\|ops" | sed "s/^/full /"
-mkdir -p perfout; cd perfout
-perf record -q -k mono -e cpu-clock -F 1000 -o a.data -- timeout 300 $H --perf-prof ../tests/host/host.js ../o/144.wasm $P ../w.py 2>&1 | tail -5
-perf inject --jit -i a.data -o b.data 2>&1 | tail -2
-perf script -i b.data -F comm,time,ip,sym,symoff,dso 2>/dev/null > s.txt
-python3 ../.x/an3.py; python3 ../.x/an2.py; echo "== two"; cat two.txt | head -9000
+R() { env $3 $H tests/host/host.js o/$2.wasm $P w.py 2>&1 | grep -a "^T\|rror\|fault\|walijit. pid\|fastrun" | cut -c1-260 | sed "s/ cpu.*//;s/^/out $1 /"; }
+for i in 1 2 3 4; do R 144 144 X=1; for c in 0 1 2 4 7; do R cold$c k WALIENV_BLINK_COLD=$c; done; done
+for c in 0 7; do R stat$c stat "WALIENV_BLINK_COLD=$c WALI_JIT_STATS=1"; done
