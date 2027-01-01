@@ -1,1 +1,1 @@
-{"builds": [["a", "90f7cbff616cbfc97a92c8edcb2ab77a51c60d1f", "-DBLINK_JIT_ENTRIES=1048576"]], "variants": [], "programs": [], "micro": false, "custom": true, "profile": "", "rounds": 2}
+{"builds": [["a", "129da6602b7b380ab100ea0e16274b1631b95963", "-DBLINK_JIT_ENTRIES=1048576"], ["b", "HEAD", "-DBLINK_JIT_ENTRIES=4194304 "]], "variants": [], "programs": [], "micro": false, "custom": true, "profile": "", "rounds": 2}
