@@ -433,7 +433,7 @@ class Process {
       const J = this._jst, g = (k) => J.get(k) || 0, top = (b) => [...J].filter(([k]) => k >= b && k < b + 0x1000)
         .sort((x, y) => y[1] - x[1]).slice(0, 25).map(([k, v]) => `${(k - b).toString(16)}:${v}`).join(' ');
       process.stderr.write(`[walijit] pid ${this.pid}: dispatch ${g(0)} jitrun ${g(1)} blockrun ${g(2)} interp-insns ${g(3)} icache-resets ${g(4)} tlb-resets ${g(5)} block-builds ${g(6)}\n`
-        + `[walijit]   exits: other-page ${g(7)} same-page ${g(8)} ret ${g(9)} indirect ${g(10)} after-handler ${g(11)}; in-region jumps ${g(12)} (abandoned ${g(13)}); tail calls ${g(14)}, direct calls ${g(15)}, chained ${g(16)}\n`
+        + `[walijit]   exits: other-page ${g(7)} same-page ${g(8)} ret ${g(9)} indirect ${g(10)} after-handler ${g(11)}; in-region jumps ${g(12)} (abandoned ${g(13)}); tail calls ${g(14)}, direct calls ${g(15)}, chained ${g(16)}\n`        + `out stats ${'DISPATCH JITRUN BLOCKRUN INSNS ICACHE TLB BUILD XPAGE XSAME XRET XIND XFB XIN XATTN XLINK XCALL CHAIN MODULES GROWN BYTES INS LAND LANDLD BACK BACKLD BACKST SELF DYNIN FWDLD FWDST OUTST SAMEMOD STATIC'.split(' ').map((n, i) => n + ' ' + (g(i) / 1e6).toFixed(2)).join(', ')}\n`
         + `[walijit]   interpreted ops: ${top(0x1000)}\n[walijit]   fallback ops: ${top(0x2000)}\n`);
     }
     try { fs.unlinkSync(path.join(require('os').tmpdir(), `wali_env_${process.pid}_${this.pid}`)); } catch {} // env files accumulate otherwise
@@ -1406,7 +1406,7 @@ class Process {
       const X = this.inst.exports, t = X.__indirect_function_table;
       const at = n & 0x10000 ? new Int32Array(this.memory.buffer, base >>> 0, n &= 0xffff) : null;   // a list of slots
       const x = new WebAssembly.Instance(new WebAssembly.Module(bytes),
-        { e: { m: this.memory, o: X.walijit_op, l: X.walijit_load, s: X.walijit_store, c: X.walijit_stash, f: X.walijit_touch, j: this.jitJump() } }).exports;
+        { e: { m: this.memory, o: X.walijit_op, l: X.walijit_load, s: X.walijit_store, c: X.walijit_stash, f: X.walijit_touch, j: this.jitJump(), t } }).exports;
       for (let i = 0; i < n; i++) t.set(at ? at[i] : base + i, x[i]);
       this._jitN = (this._jitN || 0) + n;
       this._jitMods = (this._jitMods || 0) + 1;
