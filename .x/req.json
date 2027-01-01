@@ -1,4 +1,3 @@
 {"builds": [["a", "7e9a5ffa8dc34a06595e609c2b8a33037b26eceb", ""],
  ["s", "7e9a5ffa8dc34a06595e609c2b8a33037b26eceb", "-DBLINK_JITSTATS"]],
-"variants": [{"tag": "a0", "build": "a"}, {"tag": "tab", "build": "a", "env": {"BLINK_REGS": "8"}}, {"tag": "p3", "build": "a", "env": {"BLINK_REGP": "0x91"}}, {"tag": "p4", "build": "a", "env": {"BLINK_REGP": "0x99"}}],
-"programs": ["py-w-sklearn", "py-w-py", "py-w-pandas"], "micro": true, "custom": true, "profile": "s", "rounds": 4}
+"variants": [], "programs": ["py-w-sklearn", "py-w-py", "py-w-pandas", "py-w-torch", "py-w-scipy"], "micro": false, "custom": true, "profile": "s", "rounds": 1}

@@ -17,7 +17,7 @@ export async function start(port) {
       } catch (e) { console.log('# prof attach', e.message); } finally { send('Runtime.runIfWaitingForDebugger', {}, s).catch(() => {}); } })(); } };
   const { targetInfos } = await send('Target.getTargets');
   for (const t of targetInfos.filter((t) => t.type === 'page')) { const { sessionId } = await send('Target.attachToTarget', { targetId: t.targetId, flatten: true }); await send('Target.setAutoAttach', auto, sessionId); }
-  const turn = async (last) => Promise.all([...W.values()].filter((w) => w.on && !w.dead && !w.busy).map(async (w) => { w.busy = true; try { const { profile } = await send('Profiler.stop', {}, w.s); add(w, profile); if (!last) { await send('Profiler.start', {}, w.s); w.busy = false; return; } const q = await send('Runtime.evaluate', { expression: 'self.__st ? JSON.stringify(self.__st) : "{}"', returnByValue: true }, w.s); w.st = JSON.parse(q.result.value); } catch {} w.busy = false; }));
+  const turn = async (last) => Promise.all([...W.values()].filter((w) => w.on && !w.dead && !w.busy).map(async (w) => { w.busy = true; try { const { profile } = await send('Profiler.stop', {}, w.s); add(w, profile); if (!last) await send('Profiler.start', {}, w.s); const q = await send('Runtime.evaluate', { expression: 'self.__st ? JSON.stringify(self.__st) : "{}"', returnByValue: true }, w.s); w.st = JSON.parse(q.result.value); if (!last) { w.busy = false; return; } } catch {} w.busy = false; }));
   const iv = setInterval(() => turn(false), 3000);
   return { async stop() { clearInterval(iv); await new Promise((r) => setTimeout(r, 300)); await turn(true); ws.close(); return [...W.values()]; } };
 }
