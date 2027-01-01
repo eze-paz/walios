@@ -1,1 +1,1 @@
-{"builds":[["stat","d5022907f43d7fe39d7fe87c949defba238d474c","-DBLINK_JITSTATS"],["prof","d5022907f43d7fe39d7fe87c949defba238d474c","-DBLINK_GPROF"]],"variants":[],"programs":[],"micro":false,"custom":true,"profile":"","rounds":1}
+{"builds":[["prof","de797a7f132d6ab6cdf706b82f7c3ec8b97b801d","-DBLINK_GPROF"],["cpu","de797a7f132d6ab6cdf706b82f7c3ec8b97b801d",""]],"variants":[{"tag":"tls","build":"cpu","env":{"BLINK_D16":"1","BLINK_TLSCALL":"1"}}],"programs":["py-w-py","py-w-pandas","py-w-sklearn","py-w-torch"],"micro":false,"custom":true,"profile":"","rounds":3}
