@@ -1,1 +1,1 @@
-{"builds":[["stat","d5022907f43d7fe39d7fe87c949defba238d474c","-DBLINK_JITSTATS"],["cpu","d5022907f43d7fe39d7fe87c949defba238d474c",""]],"variants":[{"tag":"d16","build":"cpu","env":{"BLINK_D16":"1"}}],"programs":["py-w-py","py-w-pandas","py-w-sklearn","py-w-torch"],"micro":true,"custom":true,"profile":"","rounds":3}
+{"builds":[["stat","d5022907f43d7fe39d7fe87c949defba238d474c","-DBLINK_JITSTATS"],["prof","d5022907f43d7fe39d7fe87c949defba238d474c","-DBLINK_GPROF"]],"variants":[],"programs":[],"micro":false,"custom":true,"profile":"","rounds":1}
