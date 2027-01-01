@@ -100,13 +100,13 @@ function walijitImports(getInst, getMem, warn) {
         const bytes = new Uint8Array(mem.buffer, p >>> 0, len >>> 0).slice();
         const at = n & 0x10000 ? new Int32Array(mem.buffer, base >>> 0, n &= 0xffff) : null;
         const x = new WebAssembly.Instance(new WebAssembly.Module(bytes),
-          { e: { m: mem, o: X.walijit_op, l: X.walijit_load, s: X.walijit_store, c: X.walijit_stash, f: X.walijit_touch, j: jump(t) } }).exports;
+          { e: { m: mem, o: X.walijit_op, l: X.walijit_load, s: X.walijit_store, c: X.walijit_stash, f: X.walijit_touch, j: jump(t), t } }).exports;
         for (let i = 0; i < n; i++) t.set(at ? at[i] : base + i, x[i]);
         return 0;
       } catch (e) { return fail('compile', e); }
     },
     fused: walijitFused,
-    stat() {},
+    stat(k, v) { const s = self.__st || (self.__st = {}); s[k] = (s[k] || 0) + Number(v); },
   };
 }
 

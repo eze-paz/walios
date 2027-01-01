@@ -35,7 +35,7 @@ export function report(ws, tag, all = []) {
     if (busy > 300) wk.push(`${w.url} ${(busy / 1e3).toFixed(1)}/${(w.span / 1e3).toFixed(1)}`); }
   console.log('vprof', tag, 'class_s', Object.entries(cls).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${(v / 1e3).toFixed(1)}`).join(', '));
   console.log('vprof', tag, 'workers busy/span', wk.slice(0, 12).join(', '));
-  const N = 'DISPATCH JITRUN BLOCKRUN INSNS ICACHE TLB BUILD XPAGE XSAME XRET XIND XFB XIN XATTN XLINK XCALL CHAIN MODULES GROWN BYTES GINS GLOAD GSTORE GPROBE REGIN REGOUT'.split(' ');
+  const N = 'DISPATCH JITRUN BLOCKRUN INSNS ICACHE TLB BUILD XPAGE XSAME XRET XIND XFB XIN XATTN XLINK XCALL CHAIN MODULES GROWN BYTES INS LAND LANDLD BACK BACKLD BACKST SELF DYNIN FWDLD FWDST OUTST SAMEMOD STATIC'.split(' ');
   if (Object.keys(st).length) { console.log('vprof', tag, 'stats M', N.map((n, i) => st[i] ? n + ' ' + (st[i] / 1e6).toFixed(2) : '').filter(Boolean).join(', '));
     for (const [b, l] of [[0x2000, 'handler-calls M'], [0x1000, 'interpreted M']]) console.log('vprof', tag, l, Object.entries(st).filter(([k]) => k >= b && k < b + 2048).sort((x, y) => y[1] - x[1]).slice(0, 45).map(([k, v]) => (k - b).toString(16) + ':' + (v / 1e6).toFixed(2)).join(' ')); }
   const G = [...gen].sort((a, b) => b[1] - a[1]), T = G.reduce((a, b) => a + b[1], 0); let acc = 0; console.log('vprof', tag, 'regions', G.length, [10, 30, 100, 300, 1000, 3000].map((n) => 'top' + n + ' ' + (G.slice(0, n).reduce((a, b) => a + b[1], 0) / 1e3).toFixed(1)).join(', '));
