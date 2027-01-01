@@ -13,9 +13,5 @@ if [ -f .x/disp.c ]; then clang-18 --target=wasm32 -O2 -mtail-call -mbulk-memory
 H="node --experimental-wasm-branch-hinting"
 [ -n "$(node -p "require('./.x/req.json').quick||''")" ] && exit 0
 R() { env $3 $H tests/host/host.js o/$2.wasm $P w.py 2>&1 | grep -a "^T\|rror\|fault\|walijit. pid\|fastrun" | cut -c1-260 | sed "s/ cpu.*//;s/^/out $1 /"; }
-for c in 0 7; do R stat$c stat "WALIENV_BLINK_COLD=$c WALI_JIT_STATS=1"; done
-export WALIENV_BLINK_COLD=7; mkdir -p perfout; cd perfout
-perf record -q -k mono -e cpu-clock -F 1000 -o a.data -- timeout 300 $H --perf-prof ../tests/host/host.js ../o/k.wasm $P ../w.py 2>&1 | tail -5
-perf inject --jit -i a.data -o b.data 2>&1 | tail -2
-perf script -i b.data -F comm,time,ip,sym,symoff,dso 2>/dev/null > s.txt
-python3 ../.x/an3.py; python3 ../.x/an2.py
+for c in 7; do R stat$c stat "WALIENV_BLINK_COLD=$c WALI_JIT_STATS=1"; R big$c bigstat "WALIENV_BLINK_COLD=$c WALI_JIT_STATS=1"; done
+for i in 1 2 3 4; do R 144 144 X=1; R cold7 k WALIENV_BLINK_COLD=7; R big7 big WALIENV_BLINK_COLD=7; done
