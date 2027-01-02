@@ -1,1 +1,1 @@
-{"builds":[["f","2651f9bf4a7cb6add4b8fe6e070dd602419cee89",""]],"variants":[{"tag":"flat","build":"f"},{"tag":"ord","build":"f","env":{"BLINK_WASMJIT_ORDER":"1"}}],"programs":["dotnet","bun","postgres","go-build","gcc","git","ruby","julia"],"micro":false,"custom":false,"profile":"","rounds":1}
+{"builds":[["f","01ed99b4eda08160e0a32831084a68690af58a5b",""]],"variants":[{"tag":"flat","build":"f"}],"programs":["dotnet","postgres","go-build","ruby","git","gcc","py-w-pandas","py-w-fork"],"micro":false,"custom":false,"profile":"","rounds":2}
