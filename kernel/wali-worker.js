@@ -5553,7 +5553,7 @@ function fcpFor(dstMem, srcMem) {
   if (x === undefined) { try { x = new WebAssembly.Instance(fcpMod, { m: { d: dstMem, s: srcMem } }).exports; } catch (_) { x = null; } m.set(srcMem, x); }
   return x;
 }
-function forkCopyPages(dst8, src8, hw, lo = 0, wipe = [], dfc = null, sfc = null) {   // wipe: [from, to) that the child must read as zeros
+function forkCopyPages(dst8, src8, hw, lo = 0, wipe = [], dfc = null, sfc = null, was = dst8.length) {   // wipe: [from, to) that the child must read as zeros
   wipe = [...wipe].sort((x, y) => x[0] - y[0]);
   const s32 = new Int32Array(src8.buffer, src8.byteOffset, src8.length >>> 2);
   const d32 = new Int32Array(dst8.buffer, dst8.byteOffset, dst8.length >>> 2);
@@ -5563,8 +5563,8 @@ function forkCopyPages(dst8, src8, hw, lo = 0, wipe = [], dfc = null, sfc = null
     const e = Math.min(w0 + W, a32.length);
     let i = w0; for (const e8 = e - 7; i < e8; i += 8) if (a32[i] | a32[i + 1] | a32[i + 2] | a32[i + 3] | a32[i + 4] | a32[i + 5] | a32[i + 6] | a32[i + 7]) return true;
     for (; i < e; i++) if (a32[i]) return true; return false; };
-  let dhw = dst8.length;                         // the destination's own high-water (top-down, cheap)
-  for (let a = Math.floor((dst8.length - 1) / PAGE) * PAGE; a >= 0; a -= PAGE) { if (pageNZ(d32, a >>> 2)) break; dhw = a; }
+  let dhw = was;                         // the destination's own high-water (top-down, cheap)
+  for (let a = Math.floor((was - 1) / PAGE) * PAGE; a >= 0; a -= PAGE) { if (pageNZ(d32, a >>> 2)) break; dhw = a; }
   const end = Math.max(hw, dhw);
   let run = -1, w = 0;
   for (let a = lo; a < end; a += PAGE) {
@@ -11106,7 +11106,7 @@ class Process {
       const pmaps = opts.forkFrom.smaps ? [...opts.forkFrom.smaps] : [];
       for (const m of pmaps) if (m.w) smPull(m.f, m.off, m.len, m);   // so that a byte of the child's that differs from the file is the child's own store
       const src = new Uint8Array(opts.forkFrom.memory.buffer);
-      const need = src.length - this.memory.buffer.byteLength;
+      const was = this.memory.buffer.byteLength, need = src.length - was;   // (what is past `was` is new: zeros)
       if (need > 0) {
         try { this.memory.grow(Math.ceil(need / PAGE)); }
         catch (e) { noteMemCeil(); this._startFailed = true; try { w.terminate(); } catch (_) {} this.retire(); return 137; }   // out of memory (or address space): fork gets EAGAIN
@@ -11114,7 +11114,7 @@ class Process {
       }
       const fc = fcpFor(this.memory, opts.forkFrom.memory), wipe = opts.forkFrom.wipe;
       if (wipe && wipe.length) {
-        forkCopyPages(new Uint8Array(this.memory.buffer), src, src.length, deadBelow(this.modKey, opts.sp), wipe, fcpFor(this.memory, this.memory), fcpFor(opts.forkFrom.memory, opts.forkFrom.memory));
+        forkCopyPages(new Uint8Array(this.memory.buffer), src, src.length, deadBelow(this.modKey, opts.sp), wipe, fcpFor(this.memory, this.memory), fcpFor(opts.forkFrom.memory, opts.forkFrom.memory), was);
         this.wipe = wipe.slice();
       } else if (fc) fc.copy(deadBelow(this.modKey, opts.sp));
       else {
