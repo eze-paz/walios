@@ -1,1 +1,2 @@
-{"builds":[["pkg","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""]],"variants":[{"tag":"pkg","build":"pkg","env":{}},{"tag":"pkg4000","build":"pkg","env":{"BLINK_WASMJIT_HOT":"4000"}}],"programs":["py-w-py","py-w-pandas","py-w-sklearn","py-w-scipy","py-w-torch","w-java","w-node","node-w-esbuild"],"micro":true,"custom":true,"chromium":2,"profile":"","rounds":3}
+{"builds":[["pkg","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""],
+["bad2","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""]],"variants":[{"tag":"pkg","build":"pkg","env":{}},{"tag":"bad2","build":"bad2","env":{}},{"tag":"pkg4000","build":"pkg","env":{"BLINK_WASMJIT_HOT":"4000"}}],"programs":["tlsload","w-node","w-java"],"micro":false,"custom":true,"chromium":2,"profile":"","rounds":3}

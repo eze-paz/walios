@@ -27,9 +27,11 @@ async function once(tag, wasm, env) {
     r.writeHead(200, { ...h, 'Content-Type': TYPES[path.extname(u)] || 'application/octet-stream' }); r.end(d);
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r)); port = srv.address().port;
-  const b = await chromium.launch({ headless: true });
+  const dir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || '/tmp', 'prof-'));
+  const b = await chromium.launchPersistentContext(dir, { headless: true, viewport: { width: 1280, height: 800 } });
+  let pg; const why = async () => { try { await pg.evaluate(() => document.getElementById('logbtn').click()); console.log((await pg.evaluate(() => document.getElementById('log').textContent)).slice(-2500).replace(/^/gm, '#   ')); } catch (e) { console.log('#', e.message.slice(0, 200)); } };
   try {
-    const pg = await (await b.newContext({ viewport: { width: 1280, height: 800 } })).newPage(); pg.on('pageerror', (e) => console.log('# page:', e.message.slice(0, 200)));
+    pg = await b.newPage(); pg.on('pageerror', (e) => console.log('# page:', e.message.slice(0, 200)));
     await pg.goto(`http://127.0.0.1:${port}/demos/desktop.html?wisp=off&noreadme`);
     await pg.waitForFunction(() => self.__desktop && !document.getElementById('intro'), null, { timeout: 180000, polling: 200 });   // (the desktop is drawn: its newline has started the loop)
     const t = []; let t0 = Date.now();
@@ -37,11 +39,11 @@ async function once(tag, wasm, env) {
       const c = COLORS[i];
       const ok = await pg.waitForFunction((c) => { const x = document.getElementById('x'), d = x.getContext('2d').getImageData(0, 0, x.width, x.height).data; let n = 0, m = 0; const r = parseInt(c.slice(0, 2), 16), g = parseInt(c.slice(2, 4), 16), b = parseInt(c.slice(4), 16);
         for (let i = 0; i < d.length; i += 4 * 101) { m++; if (Math.abs(d[i] - r) < 6 && Math.abs(d[i + 1] - g) < 6 && Math.abs(d[i + 2] - b) < 6) n++; } return n > m / 5; }, c, { timeout: i ? 90000 : 240000, polling: 50 }).then(() => 1, () => 0);
-      t.push(ok ? ((Date.now() - t0) / 1000).toFixed(2) : 'NEVER'); if (!ok) { await pg.screenshot({ path: `out/${tag}-${i}.png` }); break; }
+      t.push(ok ? ((Date.now() - t0) / 1000).toFixed(2) : 'NEVER'); if (!ok) { await why(); await pg.screenshot({ path: `out/${tag}-${i}.png` }); break; }
       const nl = () => pg.evaluate(() => self.__desktopWorker.postMessage({ t: 'stdin', data: '\n' }));
       await nl(); await pg.waitForTimeout(5000); if (i + 1 < COLORS.length) { t0 = Date.now(); await nl(); }
     }
     console.log('out chromium', tag, 'first (with unpacking)', t[0], 'next', t.slice(1).join(' '));
-  } catch (e) { console.log('out chromium', tag, 'FAILED', e.message.slice(0, 300)); await (b.contexts()[0]?.pages()[0]?.screenshot({ path: `out/${tag}-fail.png` }))?.catch(() => {}); } finally { await b.close(); srv.close(); }
+  } catch (e) { console.log('out chromium', tag, 'FAILED', e.message.slice(0, 300)); await why(); } finally { await b.close(); srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 }
 for (let k = 0; k < (req.chromium || 1); k++) for (const v of [{ tag: '144', build: '144' }, ...req.variants]) if (!/^bad/.test(v.tag)) await once(v.tag, v.build, v.env || {});
