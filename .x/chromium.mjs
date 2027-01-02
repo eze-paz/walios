@@ -28,10 +28,10 @@ async function once(tag, wasm, env) {
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r)); port = srv.address().port;
   const dir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || '/tmp', 'prof-'));
-  const b = await chromium.launchPersistentContext(dir, { headless: true, viewport: { width: 1280, height: 800 } });
+  const b = await chromium.launchPersistentContext(dir, { headless: true, args: ['--enable-logging=stderr', '--log-level=2'], viewport: { width: 1280, height: 800 } });
   let pg; const why = async () => { try { await pg.evaluate(() => document.getElementById('logbtn').click()); console.log((await pg.evaluate(() => document.getElementById('log').textContent)).replace(/.*no WISP bridge.*\n/g, '').slice(-2500).replace(/^/gm, '#   ')); } catch (e) { console.log('#', e.message.slice(0, 200)); } };
   try {
-    pg = await b.newPage(); pg.on('pageerror', (e) => console.log('# page:', e.message.slice(0, 200)));
+    pg = await b.newPage(); pg.on('crash', () => { const m = spawnSync('bash', ['-c', 'free -m | sed -n 2p; ls /tmp/cores']).stdout.toString(); console.log('# CRASHED', tag, new Date().toISOString(), m.replace(/\n/g, ' ')); }); pg.on('pageerror', (e) => console.log('# page:', e.message.slice(0, 200)));
     await pg.goto(`http://127.0.0.1:${port}/demos/desktop.html?wisp=off&noreadme`);
     await pg.waitForFunction(() => self.__desktop && !document.getElementById('intro'), null, { timeout: 180000, polling: 200 });   // (the desktop is drawn: its newline has started the loop)
     const t = []; let t0 = Date.now();
