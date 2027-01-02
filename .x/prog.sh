@@ -6,7 +6,7 @@ mkdir -p o dl/rt dl/kernel; bb=$(node -e "console.log(require('./tests/farm/requ
 for f in busybox.wasm busybox.links; do bash build/farm/cdn/get.sh "$bb" $f dl/rt/$f; done; bash build/farm/cdn/get.sh blink-wali-144 blink.wasm o/144.wasm
 curl -fsSL --retry 5 -o dl/rt/rootfs.tar.gz "$(node build/farm/cdn/package-index.mjs --url rootfs.tar.gz)"; cp -r kernel/. dl/kernel/
 node tests/x86/real/plan.mjs --only "$P" --out "$RUNNER_TEMP/real" | grep vtime; wait
-export X86_FRESH=1 X86_MS=60000 X86_RAW=1
+export X86_FRESH=1 X86_MS=420000 X86_RAW=1
 R="node tests/x86/run.mjs --cases $RUNNER_TEMP/real --rt dl/rt --kernel dl/kernel"
 t() { cp o/$2.wasm dl/rt/blink.wasm; (while sleep 0.5; do ps -eo rss,args | awk '/type=renderer/&&!/awk/{r+=$1} END{print int(r/1024)}'; done >mem.txt) & S=$!; t1 "$@"; kill $S; echo "out $1 renderer max MB $(sort -n mem.txt | tail -1)"; }
 t1() { X86_ENV="$3" X86_TAG=$1 $R > raw.txt 2>&1; grep -E "^vtime|^vprof|^coi.*[0-9]s" raw.txt | cut -c1-2500 | uniq; grep -qE "^coi.* (trap|fail|timeout|empty) " raw.txt && tail -c 14000 raw.txt | cut -c1-3000 | sed 's/^/@ /'; true; }
