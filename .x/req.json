@@ -1,1 +1,35 @@
-{"builds": [["n", "6463a4801abf7c431b1aa2f1bef2b706a67c1f27", ""], ["nt", "HEAD", "-DNOTAKEOVER"]], "variants": [{"tag": "new", "build": "n", "env": {}}, {"tag": "newnt", "build": "nt", "env": {}}], "programs": ["py-w-torch", "py-w-sklearn", "py-w-pandas", "py-w-scipy", "py-w-py", "java", "node-esbuild", "julia"], "micro": true, "custom": false, "profile": "", "rounds": 3}
+{
+"builds": [
+[
+"n",
+"6463a4801abf7c431b1aa2f1bef2b706a67c1f27",
+""
+],
+[
+"nt",
+"6463a4801abf7c431b1aa2f1bef2b706a67c1f27",
+"-DNOTAKEOVER"
+]
+],
+"variants": [
+{
+"tag": "new",
+"build": "n",
+"env": {}
+},
+{
+"tag": "newnt",
+"build": "nt",
+"env": {}
+}
+],
+"programs": [
+"py-w-torch",
+"py-w-sklearn",
+"py-w-py"
+],
+"micro": true,
+"custom": false,
+"profile": "",
+"rounds": 3
+}
