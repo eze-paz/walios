@@ -1,1 +1,1 @@
-{"builds":[["f","bfde2abce60da47469f7168f0a9ab97c2ec71e0e",""]],"variants":[{"tag":"flat","build":"f","env":{}},{"tag":"off","build":"f","env":{"BLINK_FLAT":"0"}}],"programs":["py-w-py","node-w-esbuild","py-w-scipy"],"micro":false,"custom":false,"profile":"","rounds":1}
+{"builds":[["f","bfde2abce60da47469f7168f0a9ab97c2ec71e0e",""]],"variants":[],"programs":[],"micro":false,"custom":true,"profile":"","rounds":1}

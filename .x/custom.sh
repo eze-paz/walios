@@ -1,18 +1,6 @@
-# diag: one program in Chromium with the renderer's memory sampled, browser messages and dmesg
-grep -m1 'model name' /proc/cpuinfo; free -m | head -2; cat /sys/kernel/mm/transparent_hugepage/enabled /sys/kernel/mm/transparent_hugepage/shmem_enabled
-(cd tests/x86 && npm init -y && npm i --no-save playwright@1.63.0 && npx playwright install --with-deps chromium) >/dev/null 2>&1
-mkdir -p dl/rt dl/kernel; bb=$(node -e "console.log(require('./tests/farm/request.json').busybox)")
-for f in busybox.wasm busybox.links; do bash build/farm/cdn/get.sh "$bb" $f dl/rt/$f; done; bash build/farm/cdn/get.sh blink-wali-144 blink.wasm o/144.wasm
-curl -fsSL --retry 5 -o dl/rt/rootfs.tar.gz "$(node build/farm/cdn/package-index.mjs --url rootfs.tar.gz)"; cp -r kernel/. dl/kernel/
-export X86_FRESH=1 X86_MS=600000 X86_RAW=1
-while IFS='|' read -r tag prog build env; do [ -n "$tag" ] || continue
-  [ -d $RUNNER_TEMP/r-$prog ] || node tests/x86/real/plan.mjs --only "$prog" --out "$RUNNER_TEMP/r-$prog" >/dev/null 2>&1
-  cp o/$build.wasm dl/rt/blink.wasm; sudo dmesg -C; rm -f mem.txt
-  ( while sleep 0.5; do ps -eo pid,rss,vsz,args | awk -v t=$SECONDS '/type=renderer/&&!/awk/{r+=$2;if($3>v)v=$3} END{print t, int(r/1024), int(v/1048576)}' ; done > mem.txt ) & S=$!
-  DEBUG=pw:browser X86_ENV="$env" X86_TAG=$tag node tests/x86/run.mjs --cases $RUNNER_TEMP/r-$prog --rt dl/rt --kernel dl/kernel >log.txt 2>&1
-  kill $S; grep -aE "SPIKE|host\]" log.txt | head -20 | cut -c1-400 | sed "s/^/out $tag /"
-  grep -aE "^vtime|^coi" log.txt | cut -c1-300 | sed "s/^/out $tag /"
-  grep -aE "\[err\]" log.txt | grep -avE "dbus|gcm|DevTools|vaapi|GPU|gpu" | cut -c1-400 | grep -v "#[0-9]" | tail -25 | sed "s/^/out $tag /"
-  awk -v t=$tag '{if($2>m)m=$2; l=l" "$2} END{print "out",t,"renderer MB max",m," every 0.5 s:",substr(l,length(l)-900)}' mem.txt
-  sudo dmesg | tail -5 | cut -c1-250 | sed "s/^/out $tag dmesg /"
-done < .x/diag.txt
+# diag: programs under node's host (tests/host/host.js), with their system calls
+mkdir -p d; cd d; npm init -y >/dev/null; npm i --no-save @esbuild/linux-x64 >/dev/null 2>&1; ES=$(find . -path '*bin/esbuild' | head -1); ls -l $ES; H=../tests/host/host.js
+readelf -lW $ES | head -30 | sed 's/^/out /'
+B=$(ls -d ../o/*.wasm | head -1); echo "out $B"
+for f in 0 1; do echo 'let a:number=1; export {a}' | WALIENV_BLINK_FLAT=$f timeout 120 node $H $B $ES --loader=ts >r$f.txt 2>&1; echo "out flat=$f rc=$?"; tail -c 600 r$f.txt | sed 's/^/out /'; done
+echo 'let a:number=1; export {a}' | timeout 120 node $H $B -s $ES --loader=ts >s.txt 2>&1; wc -l s.txt | sed 's/^/out /'; grep -aE "mmap|munmap|mprotect|madvise|SIG|fault" s.txt | grep -v "PROT_NONE.*0xc0" | tail -60 | cut -c1-230 | sed 's/^/out /'

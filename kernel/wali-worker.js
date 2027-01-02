@@ -9872,8 +9872,8 @@ class Process {
       case 'membarrier': return (a[0] | 0) === 0 ? 1n | 8n | 16n : 0n;
       // RLIMIT_NOFILE (res 7) MUST be small: closefrom()/close-all-fds loops up to this
       // limit, so a huge value = millions of close() calls (ssh spun ~8.3M and took ~10s).
-      case 'prlimit64': { const res = a[1] | 0, v = res === 7 ? 1024n : res === 9 ? BigInt(this.mmapMaxBytes()) : 0x800000n; if (a[3]) { S.i64(a[3], v); S.i64(a[3] + 8, v); } return 0n; }
-      case 'getrlimit': { const res = a[0] | 0, v = res === 7 ? 1024n : res === 9 ? BigInt(this.mmapMaxBytes()) : 0x800000n; S.i64(a[1], v); S.i64(a[1] + 8, v); return 0n; }
+      case 'prlimit64': { const res = a[1] | 0, v = res === 7 ? 1024n : res === 9 ? BigInt(S.mmapMaxBytes()) : 0x800000n; if (a[3]) { S.i64(a[3], v); S.i64(a[3] + 8, v); } return 0n; }
+      case 'getrlimit': { const res = a[0] | 0, v = res === 7 ? 1024n : res === 9 ? BigInt(S.mmapMaxBytes()) : 0x800000n; S.i64(a[1], v); S.i64(a[1] + 8, v); return 0n; }
       case 'setrlimit': return 0n;
       case 'close_range': { const first = a[0] >>> 0, last = a[1] >>> 0;  // close only the OPEN fds in range (O(open), not O(range))
         // CLOSE_RANGE_CLOEXEC (4): only mark them close-on-exec (vte's spawn child: it then dup2s
