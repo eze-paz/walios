@@ -10,5 +10,6 @@ export X86_FRESH=1 X86_MS=600000 X86_RAW=1
 R="node tests/x86/run.mjs --cases $RUNNER_TEMP/real --rt dl/rt --kernel dl/kernel"
 t() { cp o/$2.wasm dl/rt/blink.wasm; (while sleep 0.5; do ps -eo rss,args | awk '/type=renderer/&&!/awk/{r+=$1} END{print int(r/1024)}'; done >mem.txt) & S=$!; t1 "$@"; kill $S; echo "out $1 renderer max MB $(sort -n mem.txt | tail -1)"; }
 t1() { X86_ENV="$3" X86_TAG=$1 $R 2>&1 | grep -E "^vtime|^vprof|^coi.*[0-9]s" | cut -c1-2500 | uniq; }
-for i in $(seq $(q 'r.rounds||2')); do t 144 144 '{}'; q "(r.variants||[]).map(v=>[v.tag,v.build,JSON.stringify(v.env||{})].join('\t')).join('\n')" | while IFS=$'\t' read -r a b c; do [ -n "$a" ] && t "$a" "$b" "$c" </dev/null; done; done
+node -e "const r=require('./.x/req.json'),v=[{tag:'144',build:'144'},...(r.variants||[])];for(let i=0;i<(r.rounds||2);i++)for(const x of i%2?[...v].reverse():v)console.log([x.tag,x.build,JSON.stringify(x.env||{})].join('\t'))" > order
+while IFS=$'\t' read -r a b c; do t "$a" "$b" "$c" </dev/null; done < order
 p=$(q "r.profile||''"); [ -z "$p" ] || X86_PROF=1 t prof $p '{"PROF_WAIT":"1"}'

@@ -14,11 +14,12 @@ const rel = (id, url, unpack, argv, setup = 'true') => deb(id, 'curl ca-certific
   `mkdir -p /t && cd /t && curl -fsSL --retry 5 -o dl '${url}' && ${unpack} && rm -f dl && ${setup}`);
 const sh = (s) => ['/bin/sh', '-c', s];
 // our own small tests (../../blink/<id>.c), run in walios only when picked by name
-const probe = (id, x = {}) => ({ ...deb(id, 'gcc libc6-dev', ['/t/a'], `mkdir /t && cat > /t/a.c <<'EOF_C'\n${fs.readFileSync(new URL(`../../blink/${id}.c`, import.meta.url), 'utf8')}\nEOF_C\ngcc -O1 -mno-red-zone -o /t/a /t/a.c`), probe: true, ...x });
+const probe = (id, { more, ...x } = {}) => ({ ...deb(id, 'gcc libc6-dev', ['/t/a'], `mkdir /t && cat > /t/a.c <<'EOF_C'\n${fs.readFileSync(new URL(`../../blink/${id}.c`, import.meta.url), 'utf8')}\nEOF_C\ngcc -O1 -mno-red-zone -o /t/a /t/a.c${more ? ' && ' + more : ''}`), probe: true, ...x });
 const GH = 'https://github.com/';
 
 export default [
   probe('sigfd'), probe('flagcall'), probe('sysvshm'), probe('splice'), probe('mremap'), probe('stack', { argv: ['/t/a', 'threads'] }), probe('sigeintr'), probe('segtrap'), probe('scmeof'), probe('shmlive'), probe('shmops'), probe('tgkill'),
+  probe('remap'), probe('tlsload', { argv: ['/t/a', '/t'], more: 'for i in 0 1 2 3 4 5; do gcc -O2 -shared -fPIC -DLIB=$i -o /t/l$i.so /t/a.c; done' }),
   probe('swap', { argv: ['/t/a', '300', '8'], env: { BLINK_SWAP_AT: '64' } }),   // as if a program could have 64 MB
   // ---- Python wheels ----
   py('w-torch', "torch --index-url https://download.pytorch.org/whl/cpu", "import time,sys,os; t0=time.time()\nimport torch; torch.manual_seed(0); torch.set_num_threads(1)\nt1=time.time()\nx=torch.randn(512,64); y=(x[:,:1]>0).float(); m=torch.nn.Sequential(torch.nn.Linear(64,128),torch.nn.ReLU(),torch.nn.Linear(128,1)); o=torch.optim.Adam(m.parameters(),1e-2)\nfor _ in range(300):\n  o.zero_grad(); l=((m(x)-y)**2).mean(); l.backward(); o.step()\na=torch.randn(400,400)\nfor _ in range(10): a=(a@a)/400\nprint(l.item()<0.05)\nt2=time.time(); print(\"T import %.2f work %.2f cpu %.2f\"%(t1-t0,t2-t1,time.process_time()),file=sys.stderr,flush=True)\nif os.environ.get(\"PROF_WAIT\"): time.sleep(5)"),
