@@ -6,7 +6,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'applic
 let bad = false, list = Buffer.alloc(0), build = '', env = '';
 const PAGE = `<!doctype html><meta charset=utf-8><title>t</title><style>body{margin:0;font:16px sans-serif;background:#f0f}td,th{border:1px solid #999;padding:2px 6px}.g{display:flex;flex-wrap:wrap;gap:8px}.g div{border-radius:6px;background:#eef;padding:8px;width:140px}#b{position:fixed;inset:0;background:#f0f}</style><div class=g id=g></div><table id=t></table><div id=p></div><div id=b></div>
 <script>let h='';for(let i=0;i<120;i++)h+='<div>Card '+i+' lorem ipsum dolor sit amet</div>';g.innerHTML=h;h='';for(let i=0;i<200;i++)h+='<tr><td>'+i+'<td>row '+i*i+'<td>value '+(i/7).toFixed(3);t.innerHTML=h;h='';for(let i=0;i<150;i++)h+='<p>'+'The quick brown fox jumps over the lazy dog. '.repeat(6);p.innerHTML=h;
-onload=()=>setTimeout(()=>{let a=[];for(let r=0;r<6;r++){a=[];for(let i=0;i<20000;i++)a.push({k:'n'+i*7%1000,v:i});a.sort((x,y)=>x.k<y.k?-1:1);a=JSON.parse(JSON.stringify(a));for(let i=0;i<40;i++){document.body.style.width=900+i+'px';document.body.offsetHeight}}b.style.background=a.length==20000?'#0ff':'#f00'},1500)</script>`;
+onload=()=>setTimeout(()=>{let a=[];for(let r=0;r<6;r++){a=[];for(let i=0;i<20000;i++)a.push({k:'n'+i*7%1000,v:i});a.sort((x,y)=>x.k<y.k?-1:1);a=JSON.parse(JSON.stringify(a));for(let i=0;i<40;i++){document.body.style.width=900+i+'px';document.body.offsetHeight}}b.style.background=a.length==20000?'#0ff':'#f00'},5000)</script>`;
 const sq = (s) => s.replace(/`|\$\{|\\/g, '\\$&').replace(/<\/script/g, '<\\/script');
 const inject = () => `exec 4<&0; ( read x <&4; deskenv; cat > /tmp/p.html <<'__P'
 ${PAGE}
@@ -39,7 +39,7 @@ async function pass(tag, b, e, rec) {
     await pg.goto('http://127.0.0.1:8766/demos/desktop.html?wisp=off&noreadme'); await raw('__MOUNTED', 240000); await pg.waitForTimeout(6000);
     const t0 = Date.now(), c0 = cpu(); await key(); await colour(0xffff00ff, 180000); const t1 = Date.now(), c1 = cpu(); await colour(0xffffff00, 180000); const t2 = Date.now(), c2 = cpu(), mb = rss();
     if (rec) { await pg.waitForTimeout(6000); } await key(); await raw('__END', 90000).catch(() => {}); const s = await pg.evaluate(() => self.__raw);
-    console.log('vtime', tag, 'chromium open', ((t1 - t0) / 1e3).toFixed(2), 'cpu', (c1 - c0).toFixed(1), 'work', ((t2 - t1) / 1e3).toFixed(2), 'cpu', (c2 - c1).toFixed(1), 'MB', mb, (/^T hot.*/m.exec(s) || [''])[0]);
+    console.log('vtime', tag, 'chromium open', ((t1 - t0) / 1e3).toFixed(2), 'cpu', (c1 - c0).toFixed(1), 'work', ((t2 - t1) / 1e3).toFixed(2), 'cpu', (c2 - c1).toFixed(1), 'total', ((t2 - t0) / 1e3).toFixed(2), 'cpu', (c2 - c0).toFixed(1), 'MB', mb, (s.match(/^T hot.*/gm) || ['']).pop());
     if (rec) { const L = /__LIST\n([\s\S]*?)__END/.exec(s); const f = L && L[1].trim() && zlib.gunzipSync(Buffer.from(L[1], 'base64')); console.log('out list', f && f.length, L && L[1].length); if (f) { fs.mkdirSync('dl/list', { recursive: true }); fs.writeFileSync('dl/list/hot.list', f); execSync('tar czf list.tar.gz -C dl/list .'); list = fs.readFileSync('list.tar.gz'); } }
   } catch (x) { bad = true; console.log('out FAIL', tag, x.message.split('\n')[0]); console.log((await pg.evaluate(() => self.__raw).catch(() => '') || '').slice(-3000).replace(/^/gm, 'out | ')); await pg.screenshot({ path: 'fail.png' }).catch(() => {}); }
   await br.close();

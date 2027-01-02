@@ -10,7 +10,7 @@ curl -fsSL --retry 5 -o dl/rt/rootfs.tar.gz "$(node build/farm/cdn/package-index
 node tests/x86/real/plan.mjs --only "$1" --out "$RUNNER_TEMP/real" | grep vtime; wait
 export X86_FRESH=1 X86_MS=600000 X86_RAW=1; L=$RUNNER_TEMP/real/x/list.tar.gz
 R="node tests/x86/run.mjs --cases $RUNNER_TEMP/real --rt dl/rt --kernel dl/kernel"
-t() { cp o/$2.wasm dl/rt/blink.wasm; X86_ENV="$3" X86_TAG=$1 $R 2>&1 | grep -aE "^vtime|^vprof|^coi.*(fail|trap|timeout)" | cut -c1-2500 | uniq; }
+t() { cp o/$2.wasm dl/rt/blink.wasm; X86_ENV="$3" X86_TAG=$1 $R 2>&1 | grep -aE "^vtime|^vprof|^coi.*(fail|trap|timeout)" | grep -v 'T hot tid' | cut -c1-2500 | awk '$0 != p && !(/hot list/ && seen[$0]++) {print} {p=$0}'; }
 echo none > dl/list/none; tar czf $L -C dl/list .
 rec=$(q "r.rec||''"); [ -z "$rec" ] || { X86_LISTOUT=$PWD/list.gz t rec $rec '{"BLINK_HOTREC":"/hot.rec"}'; gunzip -c list.gz > dl/list/hot.list; ls -l list.gz dl/list/hot.list | sed 's/^/out list /'; tar czf $L -C dl/list .; }
 node -e "const r=require('./.x/req.json'),v=[{tag:'144',build:'144'},...(r.variants||[])];for(let i=0;i<(r.rounds||2);i++)for(const x of i%2?[...v].reverse():v)console.log([x.tag,x.build,JSON.stringify(x.env||{})].join('\t'))" > order
