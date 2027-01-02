@@ -5553,28 +5553,24 @@ function fcpFor(dstMem, srcMem) {
   if (x === undefined) { try { x = new WebAssembly.Instance(fcpMod, { m: { d: dstMem, s: srcMem } }).exports; } catch (_) { x = null; } m.set(srcMem, x); }
   return x;
 }
-function forkCopyPages(dst8, src8, hw, lo = 0, wipe = [], dfc = null, sfc = null, was = dst8.length) {   // wipe: [from, to) that the child must read as zeros
-  wipe = [...wipe].sort((x, y) => x[0] - y[0]);
+function forkCopyPages(dst8, src8, hw, lo = 0) {
   const s32 = new Int32Array(src8.buffer, src8.byteOffset, src8.length >>> 2);
   const d32 = new Int32Array(dst8.buffer, dst8.byteOffset, dst8.length >>> 2);
   const W = PAGE >>> 2;
   // 8 words per step, OR-accumulated: 1.7x the plain loop's speed on all-zero pages (node 24).
-  const pageNZ = (a32, w0) => { const fc = a32 === d32 ? dfc : sfc; if (fc) return fc.nz(w0 << 2) !== 0;
-    const e = Math.min(w0 + W, a32.length);
+  const pageNZ = (a32, w0) => { const e = Math.min(w0 + W, a32.length);
     let i = w0; for (const e8 = e - 7; i < e8; i += 8) if (a32[i] | a32[i + 1] | a32[i + 2] | a32[i + 3] | a32[i + 4] | a32[i + 5] | a32[i + 6] | a32[i + 7]) return true;
     for (; i < e; i++) if (a32[i]) return true; return false; };
-  let dhw = was;                         // the destination's own high-water (top-down, cheap)
-  for (let a = Math.floor((was - 1) / PAGE) * PAGE; a >= 0; a -= PAGE) { if (pageNZ(d32, a >>> 2)) break; dhw = a; }
+  let dhw = dst8.length;                         // the destination's own high-water (top-down, cheap)
+  for (let a = Math.floor((dst8.length - 1) / PAGE) * PAGE; a >= 0; a -= PAGE) { if (pageNZ(d32, a >>> 2)) break; dhw = a; }
   const end = Math.max(hw, dhw);
-  let run = -1, w = 0;
+  let run = -1;
   for (let a = lo; a < end; a += PAGE) {
-    while (w < wipe.length && wipe[w][1] < a + PAGE) w++;
-    if (a < hw && !(w < wipe.length && wipe[w][0] <= a) && pageNZ(s32, a >>> 2)) { if (run < 0) run = a; continue; }
+    if (a < hw && pageNZ(s32, a >>> 2)) { if (run < 0) run = a; continue; }
     if (run >= 0) { dst8.set(src8.subarray(run, a), run); run = -1; }
     if (a < dhw && pageNZ(d32, a >>> 2)) dst8.fill(0, a, Math.min(a + PAGE, dst8.length));
   }
   if (run >= 0) dst8.set(src8.subarray(run, hw), run);
-  for (const [x, y] of wipe) if (x % PAGE || y % PAGE) dst8.fill(0, x, y);
 }
 const PROC_FILES = ['walios-disk', 'walios-mem', 'cpuinfo', 'loadavg', 'meminfo', 'mounts', 'stat', 'uptime', 'version'];
 const procComm = (P) => P.comm || String((P.argv && P.argv[0]) || '?').split('/').pop().slice(0, 15);   // comm: prctl(PR_SET_NAME)
@@ -8176,9 +8172,6 @@ class Process {
   }
   // z: the range is known to be all zero (memory grown and never handed out). A merged block is
   // zero only if both halves are.
-  keepOnFork(lo, hi) {
-    if (this.wipe) this.wipe = this.wipe.flatMap(([x, y]) => (y <= lo || x >= hi ? [[x, y]] : [[x, lo], [hi, y]].filter(([p, q]) => q > p)));
-  }
   mmapFreeAdd(base, len, z = false) {
     if (len <= 0) return;
     const fl = this.mmapFree;
@@ -9282,15 +9275,11 @@ class Process {
           }
         }
         return BigInt(base); }
-      case 'munmap': { smUnmap(S, a[0] >>> 0, a[1] >>> 0); S.mmapRelease(a[0] >>> 0, a[1]); S.keepOnFork(a[0] >>> 0, (a[0] >>> 0) + (a[1] >>> 0)); return 0n; }
+      case 'munmap': { smUnmap(S, a[0] >>> 0, a[1] >>> 0); S.mmapRelease(a[0] >>> 0, a[1]); return 0n; }
       case 'mprotect':   // a shared map opened for writing later
         if (S.smaps && (a[2] & 2)) for (const m of S.smaps) if (m.base < (a[0] >>> 0) + (a[1] >>> 0) && m.base + m.len > (a[0] >>> 0)) m.w = true;
         return 0n;
-      case 'madvise': {   // MADV_WIPEONFORK: a fork's child reads zeros there (forkCopyPages); MADV_KEEPONFORK undoes it
-        const lo = a[0] >>> 0, hi = lo + (a[1] >>> 0), adv = a[2] | 0;
-        if (adv === 18 || adv === 19) S.keepOnFork(lo, hi);
-        if (adv === 18) (S.wipe || (S.wipe = [])).push([lo, hi]);
-        return 0n; }
+      case 'madvise': return 0n;
       case 'msync':   // MS_ASYNC only schedules the write (Xvfb's -fbdir block handler calls it every cycle); a reader of the file sees the stores anyway (fileRead)
         if ((a[2] & 4) && S.smaps) for (const m of [...S.smaps]) if (m.w) { const b = Math.max(m.base, a[0] >>> 0), e = Math.min(m.base + m.len, (a[0] >>> 0) + (a[1] >>> 0)); if (b < e) smPull(m.f, m.off + (b - m.base), e - b, m); }
         return 0n;
@@ -9883,8 +9872,8 @@ class Process {
       case 'membarrier': return (a[0] | 0) === 0 ? 1n | 8n | 16n : 0n;
       // RLIMIT_NOFILE (res 7) MUST be small: closefrom()/close-all-fds loops up to this
       // limit, so a huge value = millions of close() calls (ssh spun ~8.3M and took ~10s).
-      case 'prlimit64': { const res = a[1] | 0, v = res === 7 ? 1024n : res === 9 ? BigInt(S.mmapMaxBytes()) : 0x800000n; if (a[3]) { S.i64(a[3], v); S.i64(a[3] + 8, v); } return 0n; }
-      case 'getrlimit': { const res = a[0] | 0, v = res === 7 ? 1024n : res === 9 ? BigInt(S.mmapMaxBytes()) : 0x800000n; S.i64(a[1], v); S.i64(a[1] + 8, v); return 0n; }
+      case 'prlimit64': { const res = a[1] | 0, v = res === 7 ? 1024n : 0x800000n; if (a[3]) { S.i64(a[3], v); S.i64(a[3] + 8, v); } return 0n; }
+      case 'getrlimit': { const res = a[0] | 0, v = res === 7 ? 1024n : 0x800000n; S.i64(a[1], v); S.i64(a[1] + 8, v); return 0n; }
       case 'setrlimit': return 0n;
       case 'close_range': { const first = a[0] >>> 0, last = a[1] >>> 0;  // close only the OPEN fds in range (O(open), not O(range))
         // CLOSE_RANGE_CLOEXEC (4): only mark them close-on-exec (vte's spawn child: it then dup2s
@@ -11106,17 +11095,14 @@ class Process {
       const pmaps = opts.forkFrom.smaps ? [...opts.forkFrom.smaps] : [];
       for (const m of pmaps) if (m.w) smPull(m.f, m.off, m.len, m);   // so that a byte of the child's that differs from the file is the child's own store
       const src = new Uint8Array(opts.forkFrom.memory.buffer);
-      const was = this.memory.buffer.byteLength, need = src.length - was;   // (what is past `was` is new: zeros)
+      const need = src.length - this.memory.buffer.byteLength;
       if (need > 0) {
         try { this.memory.grow(Math.ceil(need / PAGE)); }
         catch (e) { noteMemCeil(); this._startFailed = true; try { w.terminate(); } catch (_) {} this.retire(); return 137; }   // out of memory (or address space): fork gets EAGAIN
         this.membuf = null; this.refresh();
       }
-      const fc = fcpFor(this.memory, opts.forkFrom.memory), wipe = opts.forkFrom.wipe;
-      if (wipe && wipe.length) {
-        forkCopyPages(new Uint8Array(this.memory.buffer), src, src.length, deadBelow(this.modKey, opts.sp), wipe, fcpFor(this.memory, this.memory), fcpFor(opts.forkFrom.memory, opts.forkFrom.memory), was);
-        this.wipe = wipe.slice();
-      } else if (fc) fc.copy(deadBelow(this.modKey, opts.sp));
+      const fc = fcpFor(this.memory, opts.forkFrom.memory);
+      if (fc) fc.copy(deadBelow(this.modKey, opts.sp));
       else {
       // (32 bits at a time: byte by byte this scan was ~4 ms of a ~15 ms fork of busybox sh)
       let hw = src.length;

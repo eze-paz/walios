@@ -26,7 +26,7 @@ mkdir -p "$R" && cd "$R"
 # Our fork (github.com/eze-paz/blink, branch walios = upstream jart/blink + walios fixes).
 # BLINK_REF may be overridden with a branch name or commit to try unpinned work.
 BLINK_REPO=https://github.com/eze-paz/blink.git
-BLINK_REF=32c9a2d011d9cce0fa3b3b4844df36c5061b335c
+BLINK_REF=d00411a3a9958cee9d63673eabe2a28658d9779d
 WALIOS_REF=main
 
 # ---- toolchain ----
@@ -60,11 +60,11 @@ git reset -q --hard && git clean -qfdx
 # Speed (bench 2026-12-04, CoolProp import on the runner): lock-free 64-bit atomics 753 -> 696 s,
 # 8192-slot decoded-instruction cache -> 521 s (1024 now: with the block cache only decoding uses it, 320 KB per thread), block cache (decoded straight-line runs) -> 344 s.
 # The TLB at 1024 entries is a small extra. Block cache caveat: stores into code pages go unseen.
-BLINK_SPEED="-DBLINK_ICACHE_ENTRIES=1024 -DBLINK_WINDOW -DBLINK_BLOCKCACHE -DBLINK_TLB_ENTRIES=1024"
+BLINK_SPEED="-DBLINK_ICACHE_ENTRIES=1024 -DBLINK_BLOCKCACHE -DBLINK_TLB_ENTRIES=1024"
 # The translator (fork blink/wasmjit.c): hot blocks become wasm, compiled by the host (walios kernel
 # walijitImports, tests/host/host.js jit*); chained exits. CoolProp import on the runner ~40 s vs ~300 s
-# interpreted. BLINK_WINDOW: loads go to flat memory first (blink/memorymalloc.c), which grows with what a program maps.
-# -DBLINK_NOJIT (bench variants) builds the interpreter only.
+# interpreted. Not BLINK_WINDOW: its 1 GB guest window is in every x86 process, and an asyncify fork
+# copies all of it. -DBLINK_NOJIT (bench variants) builds the interpreter only.
 case " ${BLINK_XCFLAGS:-} " in *BLINK_NOJIT*) ;; *) BLINK_SPEED="$BLINK_SPEED -DBLINK_WASMJIT -DBLINK_JITCHAIN" ;; esac
 # Guest fork: -D__WALI_ASYNCIFY_FORK links musl's real fork() (build/compiler/sysroot32), and the
 # asyncify pass below lets the kernel's SYS_fork unwind, copy and rewind blink.wasm, as for
