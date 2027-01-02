@@ -1,5 +1,6 @@
 // A program with busy threads starts others, as Go's build tool does: fork, move descriptors, exec.
 // A child that stops on the way says where: it writes a letter for each step.
+#define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
