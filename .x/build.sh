@@ -4,6 +4,10 @@ echo "N=$1" >> $GITHUB_ENV; export BLINK_XCFLAGS="${*:3}"; sed -i "s/^BLINK_REF=
 case $1 in
   bad1) X='s|^  if (m->bcache) JitResetTlb(m->bcache);.*|;|'; F=blink/reset.c;;
   bad2) X='s|^  AT(Get(e, L_Y)), AT(I64(e, gen)), Op(e, 0x51);|  I32(e, 1);|'; F=blink/wasmjit.c;;
+  # the package without one of its parts
+  notlb) X='s|^  if (!atomic_load_explicit(&g_swapon, memory_order_relaxed)) {|  if (0) {|'; F=blink/reset.c;;
+  nohandlers) X='s|!= kOpPrecious;|> 99;|'; F=blink/machine.c;;
+  nowide) X='s|^  return Osz(rde) \&\& Rexw(rde);|  return false;|'; F=blink/wasmjit.c;;
 esac
 [ -z "$X" ] || { sed -i "s#^git reset -q --hard.*#&; sed -i '$X' $F; git diff --stat; git diff --quiet \&\& exit 9 || true#" build/os/blink/build.sh; grep -n "git reset" build/os/blink/build.sh; }
 (sudo apt-get update -qq && sudo apt-get install -y -qq libbsd-dev libxml2) >/dev/null; bash build/compiler/toolchain.sh "$RUNNER_TEMP/tc" >/dev/null; bash build/compiler/libc-envpatch.sh "$RUNNER_TEMP/tc"

@@ -2,7 +2,7 @@
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright'), ROOT = process.cwd(), req = JSON.parse(fs.readFileSync('.x/req.json'));
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm' };
-const COLORS = ['aa00ff', '00aaff', 'ff00aa', 'aaff00'];
+const COLORS = ['aa00ff', '00aaff', 'ff00aa', 'aaff00', 'aa00ff', '00aaff', 'ff00aa', 'aaff00', 'aa00ff'].slice(0, req.launches || 4);
 const LOOP = ['cd /root; read go; deskenv', `for c in ${COLORS.join(' ')}; do`, "echo \"<body bgcolor=#$c><script>let s=0;for(let i=0;i<3e5;i++)s=(s*31+i)|0;document.title=s</script>\" > /root/t.html",
   'rm -rf /tmp/chromium; echo "__LAUNCH $c"; chromium file:///root/t.html & p=$!', 'read go; kill $p; wait $p; echo "__GONE $c"; read go; done', 'wait $S'].join('\n');
 async function once(tag, wasm, env) {
@@ -20,7 +20,7 @@ async function once(tag, wasm, env) {
           to('blink.wasm', `http://127.0.0.1:${port}/x/blink.wasm?v=${sha.slice(0, 8)}`, sha); to('chromium.tar.gz', `http://127.0.0.1:${port}/dlc/chromium.tar.gz`); d = JSON.stringify(x);
         } else if (u === '/demos/desktop.html') {
           const s = d.toString(), a = "    'wait $S',"; if (s.split(a).length !== 2) throw new Error('desktop.html changed');
-          d = s.replace(a, () => '    ' + JSON.stringify(LOOP).replaceAll('</', '<\\/') + ',').replace("env: { WALIOS_DESKTOP: '1',", () => "env: { ..." + JSON.stringify(env) + ", WALIOS_DESKTOP: '1',");
+          d = s.replace("const logEl = $('log');", "const logEl = $('log'); self.__desktopLog = () => logText;").replace(a, () => '    ' + JSON.stringify(LOOP).replaceAll('</', '<\\/') + ',').replace("env: { WALIOS_DESKTOP: '1',", () => "env: { ..." + JSON.stringify(env) + ", WALIOS_DESKTOP: '1',");
         }
       }
     } catch (e) { r.writeHead(404, h); r.end(); return; }
@@ -29,7 +29,7 @@ async function once(tag, wasm, env) {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r)); port = srv.address().port;
   const dir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || '/tmp', 'prof-'));
   const b = await chromium.launchPersistentContext(dir, { headless: true, viewport: { width: 1280, height: 800 } });
-  let pg; const why = async () => { try { await pg.evaluate(() => document.getElementById('logbtn').click()); console.log((await pg.evaluate(() => document.getElementById('log').textContent)).slice(-2500).replace(/^/gm, '#   ')); } catch (e) { console.log('#', e.message.slice(0, 200)); } };
+  let pg; const why = async () => { try { await pg.evaluate(() => document.getElementById('logbtn').click()); console.log((await pg.evaluate(() => document.getElementById('log').textContent)).replace(/.*no WISP bridge.*\n/g, '').slice(-2500).replace(/^/gm, '#   ')); } catch (e) { console.log('#', e.message.slice(0, 200)); } };
   try {
     pg = await b.newPage(); pg.on('pageerror', (e) => console.log('# page:', e.message.slice(0, 200)));
     await pg.goto(`http://127.0.0.1:${port}/demos/desktop.html?wisp=off&noreadme`);
@@ -38,10 +38,10 @@ async function once(tag, wasm, env) {
     for (let i = 0; i < COLORS.length; i++) {
       const c = COLORS[i];
       const ok = await pg.waitForFunction((c) => { const x = document.getElementById('x'), d = x.getContext('2d').getImageData(0, 0, x.width, x.height).data; let n = 0, m = 0; const r = parseInt(c.slice(0, 2), 16), g = parseInt(c.slice(2, 4), 16), b = parseInt(c.slice(4), 16);
-        for (let i = 0; i < d.length; i += 4 * 101) { m++; if (Math.abs(d[i] - r) < 6 && Math.abs(d[i + 1] - g) < 6 && Math.abs(d[i + 2] - b) < 6) n++; } return n > m / 5; }, c, { timeout: i ? 90000 : 240000, polling: 50 }).then(() => 1, () => 0);
-      t.push(ok ? ((Date.now() - t0) / 1000).toFixed(2) : 'NEVER'); if (!ok) { await why(); await pg.screenshot({ path: `out/${tag}-${i}.png` }); break; }
+        for (let i = 0; i < d.length; i += 4 * 101) { m++; if (Math.abs(d[i] - r) < 6 && Math.abs(d[i + 1] - g) < 6 && Math.abs(d[i + 2] - b) < 6) n++; } if (n > m / 5) return 1; const l = self.__desktopLog ? self.__desktopLog() : ''; return l.slice(l.lastIndexOf('__LAUNCH')).includes('[host] trap') ? 2 : 0; }, c, { timeout: i ? 90000 : 240000, polling: 50 }).then((h) => h.jsonValue(), () => 0);
+      t.push(ok === 1 ? ((Date.now() - t0) / 1000).toFixed(2) : ok ? 'TRAP' : 'NEVER'); if (ok !== 1) { console.log('# ' + tag + ' launch ' + i); await why(); await pg.screenshot({ path: `out/${tag}-${i}.png` }); }
       const nl = () => pg.evaluate(() => self.__desktopWorker.postMessage({ t: 'stdin', data: '\n' }));
-      await nl(); await pg.waitForTimeout(5000); if (i + 1 < COLORS.length) { t0 = Date.now(); await nl(); }
+      await nl(); await pg.waitForTimeout(3000); if (i + 1 < COLORS.length) { t0 = Date.now(); await nl(); }
     }
     console.log('out chromium', tag, 'first (with unpacking)', t[0], 'next', t.slice(1).join(' '));
   } catch (e) { console.log('out chromium', tag, 'FAILED', e.message.slice(0, 300)); await why(); } finally { await b.close(); srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }

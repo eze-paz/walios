@@ -53,6 +53,7 @@ jobs:
     if: always() && needs.plan.outputs.custom == 'true' && needs.b.result != 'failure'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -62,4 +63,4 @@ jobs:
       - run: mkdir -p out && bash .x/custom.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: custom-out, path: out, if-no-files-found: ignore }
+        with: { name: 'custom-out-${{ matrix.n }}', path: out, if-no-files-found: ignore }
