@@ -1,1 +1,3 @@
-{"builds":[["pkg","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""]],"variants":[{"tag":"pkg","build":"pkg","env":{}}],"programs":[],"micro":false,"custom":true,"chrome":["144","pkg"],"chromium":20,"launches":9,"profile":"","rounds":1}
+{"builds":[["pkg","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""],
+["small","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""],
+["notls","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""]],"variants":[{"tag":"pkg","build":"pkg","env":{}},{"tag":"small","build":"small","env":{}},{"tag":"notls","build":"notls","env":{}}],"programs":["py-w-torch","py-w-sklearn","py-w-pandas","py-w-scipy","py-w-py"],"micro":false,"custom":true,"chrome":["small","notls"],"chromium":20,"launches":9,"profile":"","rounds":3}
