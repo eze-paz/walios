@@ -20,7 +20,7 @@ function importedMemory(buf) {
       else if (kind === 3) { o += 2; }
       else if (kind === 4) { o++; u(); }
       else if (kind === 2) { const f = u(), min = u(), max = (f & 1) ? u() : undefined;
-        return { mod, field, mem: new WebAssembly.Memory({ initial: min, maximum: max === undefined ? 65536 : max, shared: !!(f & 2) }) }; }
+        return { mod, field, max: max === undefined ? 65536 : max, mem: new WebAssembly.Memory({ initial: min, maximum: max === undefined ? 65536 : max, shared: !!(f & 2) }) }; }
     }
     return null;
   }
@@ -1121,8 +1121,8 @@ class Process {
       case 'sched_getaffinity': { S.i64(a[2], 1n); return 8n; }
       case 'sched_yield': return 0n;
       // RLIMIT_NOFILE (res 7) MUST be small: closefrom()/close-all-fds loops up to it.
-      case 'prlimit64': { const res = a[1] | 0, v = res === 7 ? 1024n : 0x800000n; if (a[3]) { S.i64(a[3], v); S.i64(a[3] + 8, v); } return 0n; }
-      case 'getrlimit': { const res = a[0] | 0, v = res === 7 ? 1024n : 0x800000n; S.i64(a[1], v); S.i64(a[1] + 8, v); return 0n; }
+      case 'prlimit64': { const res = a[1] | 0, v = res === 7 ? 1024n : res === 9 ? BigInt(S.memMax * 65536) : 0x800000n; if (a[3]) { S.i64(a[3], v); S.i64(a[3] + 8, v); } return 0n; }
+      case 'getrlimit': { const res = a[0] | 0, v = res === 7 ? 1024n : res === 9 ? BigInt(S.memMax * 65536) : 0x800000n; S.i64(a[1], v); S.i64(a[1] + 8, v); return 0n; }
       case 'setrlimit': return 0n;
       case 'close_range': { const first = a[0] >>> 0, last = a[1] >>> 0;
         for (const fd of [...S.fds.keys()]) if (fd >= first && fd <= last) S.sys('close', [fd]); return 0n; }
@@ -1582,6 +1582,7 @@ class Process {
     const im = importedMemory(modBytes.get(this.modPath));
     if (im) { imports[im.mod] = Object.assign({}, imports[im.mod], { [im.field]: im.mem }); }
     this.inst = new WebAssembly.Instance(mod, imports);
+    this.memMax = im ? im.max : 65536;
     this.memory = this.inst.exports.memory || (im && im.mem); this.membuf = null; this.refresh();
     try { this.inst.exports._start(); return 0; }
     catch (e) {
