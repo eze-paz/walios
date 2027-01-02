@@ -1,1 +1,1 @@
-{"builds": [["a", "ab5279ecf5ab8e9d9c80c5e42b99fa0d1d3d7800", ""]], "variants": [{"tag":"new","build":"a"}], "programs": ["py-w-py","py-w-sklearn","py-w-pandas","py-w-scipy","py-w-torch","chromium","java","node-esbuild","dotnet","go-build"], "micro": true, "custom": false, "profile": "", "rounds": 3}
+{"builds": [["a", "ab5279ecf5ab8e9d9c80c5e42b99fa0d1d3d7800", ""]], "variants": [{"tag":"new","build":"a"}], "programs": ["chromium","postgres","julia","php","rustc"], "micro": false, "custom": false, "profile": "", "rounds": 3}

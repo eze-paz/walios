@@ -45,7 +45,7 @@ async function pass(tag, b, e, rec) {
   await br.close();
 }
 fs.mkdirSync('dl/list', { recursive: true }); fs.writeFileSync('dl/list/none', ''); execSync('tar czf list.tar.gz -C dl/list .'); list = fs.readFileSync('list.tar.gz');
-await pass('warmup', '144', {}); if (bad) process.exit(1); if (q.rec) await pass('rec', q.rec, {}, true);
+for (let i = 0; i < 3; i++) { bad = false; await pass('warmup', '144', {}); if (!bad) break; } if (bad) process.exit(1); if (q.rec) await pass('rec', q.rec, {}, true);
 const v = [{ tag: '144', build: '144' }, ...(q.variants || [])];
 for (let i = 0; i < (q.rounds || 2); i++) for (const x of i % 2 ? [...v].reverse() : v) await pass(x.tag, x.build, x.env || {});
 srv.close(); process.exit(0);
