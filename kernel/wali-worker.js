@@ -3647,7 +3647,8 @@ function statsSnapshot(t0) {
     try { if (P.memory && !seen.has(P.memory)) { seen.add(P.memory); mem += pm; } } catch (_) {}
     running += e.running; threads += 1 + ((P._threads && P._threads.length) || 0);
     list.push({ pid: P.pid, comm: procComm(P), mem: pm, cpu: Math.round((P.cpuMs || 0) + e.cpu), run: e.running,
-                 ...(P._threads && P._threads.length ? { thr: P._threads.map((w) => w._ph || '?').join(',') } : {}) });
+                 thr: [...cpuLive].filter((r) => r.P === P).map((r) => { try { const c = new Int32Array(r.f64.buffer), q = new BigInt64Array(r.f64.buffer), x = c[12] >>> 0, n = P._plan && P._plan.names;
+                   return `[st ${c[0]} ${n ? String(n[c[1]]).replace('wali.SYS_', '') : c[1]}(${[0, 1, 2].map((i) => q[8 + i]).join(' ')}) ret ${q[24]} fx ${x}${x ? '=' + new Int32Array(P.memory.buffer)[x >> 2] : ''} ${r.f64[KCPU_SINCE] > 0 ? 'RUN' : 'parked'}]`; } catch (e) { return String(e).slice(0, 60); } }).join(' ') });
   }
   let cpuLiveMs = 0; for (const r of cpuLive) cpuLiveMs += cpuOfRec(r);
   return { t: 'stats', mem, procs: procs.size, syscalls: syscallTotal, reqs: kReqs, ms: performance.now() - t0,
