@@ -1,4 +1,1 @@
-{"builds":[["pkg","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""],
-["notlb","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""],
-["nohandlers","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""],
-["nowide","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""]],"variants":[{"tag":"pkg","build":"pkg","env":{}},{"tag":"notlb","build":"notlb","env":{}},{"tag":"nohandlers","build":"nohandlers","env":{}},{"tag":"nowide","build":"nowide","env":{}}],"programs":[],"micro":false,"custom":true,"chromium":1,"launches":8,"profile":"","rounds":1}
+{"builds":[["pkg","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""]],"variants":[{"tag":"pkg","build":"pkg","env":{}},{"tag":"144h300","build":"144","env":{"BLINK_WASMJIT_HOT":"300"}},{"tag":"pkgh300","build":"pkg","env":{"BLINK_WASMJIT_HOT":"300"}}],"programs":[],"micro":false,"custom":true,"chromium":2,"launches":9,"profile":"","rounds":1}
