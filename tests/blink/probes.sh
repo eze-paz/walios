@@ -39,6 +39,8 @@ echo "== signalfd: native: $(timeout 20 ./sigfd)"   # (blink.wasm: tests/x86/rea
 gcc -O1 -static -o splice "$HERE/splice.c"; ./splice > spl.n; timeout 60 "$J" ./splice > spl.j 2>&1; echo "== splice: blink-jit differing=$(diff spl.n spl.j | grep -c "^[<>]")"; diff spl.n spl.j | head -20
 gcc -O1 -static -pthread -o mremap "$HERE/mremap.c"; ./mremap > mr.n; timeout 60 "$J" -m ./mremap > mr.j 2>&1; echo "== mremap: blink-jit differing=$(diff mr.n mr.j | grep -c "^[<>]")"; diff mr.n mr.j | head -20
 timeout 60 node "$H" "$B" ./mremap > mr.w 2>&1; echo "== mremap: blink.wasm differing=$(diff mr.n mr.w | grep -c "^[<>]")"; diff mr.n mr.w | head -20
+gcc -O1 -static -o flat "$HERE/flat.c"; ./flat > fl.n; echo "== flat: native rc=$? lines=$(wc -l < fl.n)"
+for v in X=1 WALIENV_BLINK_WASMJIT_HOT=1 WALIENV_BLINK_WASMJIT_ORDER=1 WALIENV_BLINK_NOFLAT=1; do env $v timeout 60 node "$H" "$B" ./flat > fl.w 2>&1; echo "== flat: blink.wasm $v rc=$? differing=$(diff fl.n fl.w | grep -c "^[<>]")"; diff fl.n fl.w | head -12; done
 gcc -O1 -static -mno-red-zone -o segtrap "$HERE/segtrap.c"; ./segtrap > seg.n; echo "== segtrap: native rc=$? lines=$(wc -l < seg.n)"; cat seg.n
 timeout 60 "$J" -m ./segtrap > seg.j 2>&1; echo "== segtrap: blink-jit differing=$(diff seg.n seg.j | grep -c "^[<>]")"; diff seg.n seg.j | head -40
 timeout 60 node "$H" "$B" ./segtrap > seg.w 2>&1; echo "== segtrap: blink.wasm differing=$(diff seg.n seg.w | grep -c "^[<>]")"; diff seg.n seg.w | head -40

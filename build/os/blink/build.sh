@@ -26,7 +26,7 @@ mkdir -p "$R" && cd "$R"
 # Our fork (github.com/eze-paz/blink, branch walios = upstream jart/blink + walios fixes).
 # BLINK_REF may be overridden with a branch name or commit to try unpinned work.
 BLINK_REPO=https://github.com/eze-paz/blink.git
-BLINK_REF=4cb51c8112d116d073263932da32a35989f53cc4
+BLINK_REF=2651f9bf4a7cb6add4b8fe6e070dd602419cee89
 WALIOS_REF=main
 
 # ---- toolchain ----
@@ -63,8 +63,8 @@ git reset -q --hard && git clean -qfdx
 BLINK_SPEED="-DBLINK_ICACHE_ENTRIES=1024 -DBLINK_WINDOW -DBLINK_BLOCKCACHE -DBLINK_TLB_ENTRIES=1024"
 # The translator (fork blink/wasmjit.c): hot blocks become wasm, compiled by the host (walios kernel
 # walijitImports, tests/host/host.js jit*); chained exits. CoolProp import on the runner ~40 s vs ~300 s
-# interpreted. Not BLINK_WINDOW: its 1 GB guest window is in every x86 process, and an asyncify fork
-# copies all of it. -DBLINK_NOJIT (bench variants) builds the interpreter only.
+# interpreted. BLINK_WINDOW: loads go to flat memory first (blink/memorymalloc.c), which grows with what a program maps.
+# -DBLINK_NOJIT (bench variants) builds the interpreter only.
 case " ${BLINK_XCFLAGS:-} " in *BLINK_NOJIT*) ;; *) BLINK_SPEED="$BLINK_SPEED -DBLINK_WASMJIT -DBLINK_JITCHAIN" ;; esac
 # Guest fork: -D__WALI_ASYNCIFY_FORK links musl's real fork() (build/compiler/sysroot32), and the
 # asyncify pass below lets the kernel's SYS_fork unwind, copy and rewind blink.wasm, as for
