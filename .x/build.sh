@@ -5,7 +5,7 @@ case $1 in
   bad1) X='s|^  if (m->bcache) JitResetTlb(m->bcache);.*|;|'; F=blink/reset.c;;
   bad2) X='s|^  AT(Get(e, L_Y)), AT(I64(e, gen)), Op(e, 0x51);|  I32(e, 1);|'; F=blink/wasmjit.c;;
   # the package without one of its parts
-  notlb) X='s|^  if (!atomic_load_explicit(&g_swapon, memory_order_relaxed)) {|  if (0) {|'; F=blink/reset.c;;
+  notlb) X='s|^  if (!atomic_load_explicit(.g_swapon, memory_order_relaxed)) {|  if (0) {|'; F=blink/reset.c;;
   nohandlers) X='s|!= kOpPrecious;|> 99;|'; F=blink/machine.c;;
   nowide) X='s|^  return Osz(rde) \&\& Rexw(rde);|  return false;|'; F=blink/wasmjit.c;;
 esac
