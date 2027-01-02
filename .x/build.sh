@@ -7,6 +7,7 @@ case $1 in
   # the package without one of its parts
   notlb) X='s|^  if (!atomic_load_explicit(.g_swapon, memory_order_relaxed)) {|  if (0) {|'; F=blink/reset.c;;
   nohandlers) X='s|!= kOpPrecious;|> 99;|'; F=blink/machine.c;;
+  chk) X='s|^  unassert(rg->sites);|  unassert(rg->sites); u32 n1 = rg->nsites;|; s|^  e.c = c;|  unassert(rg->nsites <= n1); e.c = c;|'; F=blink/wasmjit.c;;   # both passes found as many exits
   nowide) X='s|^  return Osz(rde) \&\& Rexw(rde);|  return false;|'; F=blink/wasmjit.c;;
 esac
 [ -z "$X" ] || { sed -i "s#^git reset -q --hard.*#&; sed -i '$X' $F; git diff --stat; git diff --quiet \&\& exit 9 || true#" build/os/blink/build.sh; grep -n "git reset" build/os/blink/build.sh; }

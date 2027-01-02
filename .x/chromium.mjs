@@ -41,9 +41,10 @@ async function once(tag, wasm, env) {
         for (let i = 0; i < d.length; i += 4 * 101) { m++; if (Math.abs(d[i] - r) < 6 && Math.abs(d[i + 1] - g) < 6 && Math.abs(d[i + 2] - b) < 6) n++; } if (n > m / 5) return 1; const l = self.__desktopLog ? self.__desktopLog() : ''; return l.slice(l.lastIndexOf('__LAUNCH')).includes('[host] trap') ? 2 : 0; }, c, { timeout: i ? 90000 : 240000, polling: 50 }).then((h) => h.jsonValue(), () => 0);
       t.push(ok === 1 ? ((Date.now() - t0) / 1000).toFixed(2) : ok ? 'TRAP' : 'NEVER'); if (ok !== 1) { console.log('# ' + tag + ' launch ' + i); await why(); await pg.screenshot({ path: `out/${tag}-${i}.png` }); }
       const nl = () => pg.evaluate(() => self.__desktopWorker.postMessage({ t: 'stdin', data: '\n' }));
-      await nl(); await pg.waitForTimeout(3000); if (i + 1 < COLORS.length) { t0 = Date.now(); await nl(); }
+      await nl(); await pg.waitForTimeout(1500); if (i + 1 < COLORS.length) { t0 = Date.now(); await nl(); }
     }
     console.log('out chromium', tag, 'first (with unpacking)', t[0], 'next', t.slice(1).join(' '));
   } catch (e) { console.log('out chromium', tag, 'FAILED', e.message.slice(0, 300)); await why(); } finally { await b.close(); srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 }
-for (let k = 0; k < (req.chromium || 1); k++) for (const v of [{ tag: '144', build: '144' }, ...req.variants]) if (!/^bad/.test(v.tag)) await once(v.tag, v.build, v.env || {});
+const V = req.chrome ? req.chrome.map((b) => ({ tag: b, build: b })) : [{ tag: '144', build: '144' }, ...req.variants.filter((v) => !/^bad/.test(v.tag))];
+for (let k = 0; k < (req.chromium || 1); k++) for (const v of (k + Number(process.env.JOB || 0)) % 2 ? V : [...V].reverse()) await once(v.tag, v.build, v.env || {});
