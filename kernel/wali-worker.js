@@ -3384,7 +3384,9 @@ let smBusy = false;
 const smMem = (m) => { if (m.S.memory !== m.mem) return null; m.S.refresh(); return m.S.u8; };
 function smAdd(S, f, base, off, len, w) {
   const m = { S, mem: S.memory, f, base, off, len, w };
-  (f.sm || (f.sm = new Set())).add(m); (S.smaps || (S.smaps = new Set())).add(m); return m;
+  (f.sm || (f.sm = new Set())).add(m); (S.smaps || (S.smaps = new Set())).add(m);
+  for (const c of S._fxCtls || []) Atomics.store(c, FX_MAPS, 1);   // its threads' own books of mappings (wali-proc-worker.js anonLive) may be out of date
+  return m;
 }
 function smDel(m) { m.S.smaps.delete(m); if (m.f.sm) { m.f.sm.delete(m); if (!m.f.sm.size) m.f.sm = null; } }
 // bytes just written to f at pos -> its maps
@@ -4217,7 +4219,7 @@ function putArgv(bulk, argv, env) {
 // Futexes are waited on in the process workers (wali-proc-worker.js "FUTEX in the process's own
 // worker"). A signal ends the main thread's wait: set its kick flag, then wake the address it
 // waits on (in that order; it checks the flag between publishing the address and sleeping).
-const FX_ADDR = 12, FX_KICK = 13, FX_SHM = 14;
+const FX_ADDR = 12, FX_KICK = 13, FX_SHM = 14, FX_MAPS = 15;
 function fxKick(P) {
   const m = P._main; if (!m || !m.i32) return;
   Atomics.store(m.i32, FX_KICK, 1);
@@ -11263,7 +11265,7 @@ class Process {
     const { names, parms, handlers } = plan;
     const I64 = 0x7e;
     const i32 = new Int32Array(ctl), i64 = new BigInt64Array(ctl);
-    Atomics.store(i32, FX_ADDR, 0); Atomics.store(i32, FX_KICK, 0); Atomics.store(i32, FX_SHM, this.shmAt.size ? 1 : 0);
+    Atomics.store(i32, FX_ADDR, 0); Atomics.store(i32, FX_KICK, 0); Atomics.store(i32, FX_SHM, this.shmAt.size ? 1 : 0); Atomics.store(i32, FX_MAPS, 0);
     (this._fxCtls || (this._fxCtls = new Set())).add(i32);
     const reply = (v) => { i64[KCTL.RET >> 3] = v; Atomics.store(i32, 0, KCTL.REPLY); Atomics.notify(i32, 0); };
     if (isMain) this._main = { w, i32, st };   // so a thread's exit_group can end the process (groupExit)

@@ -24,13 +24,31 @@ import sqlite3
 d = sqlite3.connect('/tmp/d'); d.execute('pragma mmap_size=1000000'); d.execute('create table t(a)'); d.executemany('insert into t values(?)', [(i,) for i in range(20000)]); d.commit(); d.execute('vacuum')
 ok('sqlite with mmap', d.execute('select count(*), sum(a) from t').fetchone() == (20000, 199990000) and d.execute('pragma integrity_check').fetchone() == ('ok',))
 d.execute('pragma journal_mode=wal'); d.execute('insert into t values(1)'); d.commit(); d2 = sqlite3.connect('/tmp/d'); ok('sqlite in WAL mode, two connections', d2.execute('select count(*) from t').fetchone() == (20001,))
+d.close(); d2.close()
+# one thread maps a block, another frees it, a map of a file gets its address, the first thread unmaps that and maps a block again. (2027-01-02:
+# the file's map was still in the kernel's books, so the next write to the file landed in the block: Chromium's SQLite did that to Blink's malloc.)
+import threading, queue
+Q, R = queue.Queue(), queue.Queue()
+def thread():
+    while True: R.put(Q.get()())
+threading.Thread(target=thread, daemon=True).start()
+def there(g): Q.put(g); return R.get()
+N, ANON, bad = 65536, mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS, 0
+fd = os.open('/tmp/s', os.O_RDWR | os.O_CREAT); os.ftruncate(fd, N)
+for i in range(50):
+    x = there(lambda: mmap.mmap(-1, N, ANON)); x.close()
+    s = mmap.mmap(fd, N, mmap.MAP_SHARED, mmap.PROT_READ); there(s.close)
+    y = there(lambda: mmap.mmap(-1, N, ANON)); y[:6] = b'memory'
+    os.pwrite(fd, b'SQLite', 0); bad += y[:6] != b'memory'; there(y.close)
+ok('a file map that another thread unmapped is gone', not bad)
+if bad: print('%d of 50 were not' % bad, file=sys.stderr)
 `;
 const c = checker(), rig = await startRig({});
 try {
   await rig.call('boot', 'k', { wisp: false, opfs: false });
   const r = await rig.call('run', 'k', "cat > /tmp/t.py <<'__E'\n" + PY + "\n__E\npython3 /tmp/t.py", 45000);
   for (const l of r.out.split('\n').filter((x) => /^(ok|BAD) /.test(x))) c.check(l.replace(/^\w+ /, ''), l.startsWith('ok '));
-  c.check('all 11 ran', (r.out.match(/^(ok|BAD) /gm) || []).length === 11, JSON.stringify({ code: r.code, err: (r.err || '').slice(-600), out: r.out.slice(-300) }));
+  c.check('all 12 ran', (r.out.match(/^(ok|BAD) /gm) || []).length === 12, JSON.stringify({ code: r.code, err: (r.err || '').slice(-600), out: r.out.slice(-300) }));
 } finally { await rig.close(); }
 console.log(`\n${c.passed} passed, ${c.failed} failed`);
 process.exit(c.failed ? 1 : 0);

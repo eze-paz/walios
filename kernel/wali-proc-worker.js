@@ -333,9 +333,12 @@ const SPIN_MS = 0.05;   // hostCall: poll this long for the reply before Atomics
 // size) takes it back, zeroed, without a trip. Anything that could disagree with the kernel's
 // view first gives every waiting range back: fork (the child would inherit them), mremap, an
 // mmap at a fixed or hinted address, an munmap that overlaps one.
+// Another thread may have unmapped a range of anonLive, and the address may be a shared file map
+// now, which the kernel must see unmapped (it writes the file's new bytes into its maps). So when
+// it makes one it sets FX_MAPS in every thread: the ranges known by then go back through it.
 const ANON_MAX_N = 64, ANON_MAX_B = 64 << 20;
 const anonCache = [];          // [{ base, len }] mapped in the kernel, unused by the program
-const anonLive = new Map();    // base -> { len, req }: anonymous mmaps this worker made (len = the range, req = what was asked)
+const anonLive = new Map();    // base -> { len, req, old }: anonymous mmaps this worker made (len = the range, req = what was asked, old: maybe not any more)
 let anonCacheB = 0, anonMunmapIdx = -1, anonZeroFn;
 const ANON_FLUSH = new Set(['SYS_fork', 'SYS_vfork', 'SYS_clone', 'SYS_clone3', 'SYS_mremap']);
 let anonFlushIdx = null;
@@ -380,8 +383,10 @@ function anonMmap(idx, a) {
 }
 function anonMunmap(idx, a) {
   const addr = Number(a[0]) >>> 0, len = Number(a[1]) >>> 0, e = anonLive.get(addr);
+  if (Atomics.load(i32, FX_MAPS) && Atomics.exchange(i32, FX_MAPS, 0)) for (const o of anonLive.values()) o.old = true;
   if (e && anonNeed(len) === e.req) {
     anonLive.delete(addr);
+    if (e.old) { if (e.len > e.req) hostCallRaw(idx, [addr + e.req, e.len - e.req]); return hostCallRaw(idx, a); }
     if (anonCache.length < ANON_MAX_N && anonCacheB + e.len <= ANON_MAX_B) { anonCache.push({ base: addr, len: e.len }); anonCacheB += e.len; return 0n; }
     return hostCallRaw(idx, [addr, e.len]);
   }
@@ -398,7 +403,7 @@ function anonMunmap(idx, a) {
 // A signal ends a wait with EINTR after one kernel call that delivers it. Timeouts: FUTEX_WAIT's is
 // relative, WAIT_BITSET's absolute on CLOCK_MONOTONIC (the kernel's performance.now(): kTO is the
 // kernel's time origin) or, with FUTEX_CLOCK_REALTIME, the epoch.
-const FX_ADDR = 12, FX_KICK = 13, FX_SHM = 14;
+const FX_ADDR = 12, FX_KICK = 13, FX_SHM = 14, FX_MAPS = 15;
 let kTO = T_ORIGIN, fxMem = null, fxBuf = null;
 function fxView() {
   const m = gMemory || (inst && inst.exports.memory); if (!m) return null;
