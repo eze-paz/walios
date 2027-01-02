@@ -1,3 +1,1 @@
-144|py-w-fork|144|{}
-flat|py-w-fork|f|{}
-res|py-w-fork|f|{"BLINK_RES":"16"}
+flat|py-w-pandas|f|{}
