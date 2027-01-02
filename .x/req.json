@@ -1,4 +1,1 @@
-{"builds":[["pkg","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""],
-["chk","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""],
-["notlb","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""],
-["nohandlers","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""]],"variants":[{"tag":"pkg","build":"pkg","env":{}},{"tag":"notlb","build":"notlb","env":{}},{"tag":"nohandlers","build":"nohandlers","env":{}}],"programs":["py-w-py","py-w-sklearn","py-w-pandas","w-java"],"micro":false,"custom":true,"chrome":["144","chk"],"chromium":3,"launches":9,"profile":"","rounds":3}
+{"builds":[["pkg","ff2d211f34d51ed795a924ec36f23eeeb53d3f41",""]],"variants":[{"tag":"pkg","build":"pkg","env":{}}],"programs":[],"micro":false,"custom":true,"chrome":["144","pkg"],"chromium":20,"launches":9,"profile":"","rounds":1}

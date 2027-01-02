@@ -1,5 +1,5 @@
 // Chromium's launch in demos/desktop.html: from the command to a page in its window (a file that computes for a moment, then shows one colour)
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { createRequire } from 'node:module';
+import http from 'node:http'; import { spawnSync } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright'), ROOT = process.cwd(), req = JSON.parse(fs.readFileSync('.x/req.json'));
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm' };
 const COLORS = ['aa00ff', '00aaff', 'ff00aa', 'aaff00', 'aa00ff', '00aaff', 'ff00aa', 'aaff00', 'aa00ff'].slice(0, req.launches || 4);
@@ -38,13 +38,14 @@ async function once(tag, wasm, env) {
     for (let i = 0; i < COLORS.length; i++) {
       const c = COLORS[i];
       const ok = await pg.waitForFunction((c) => { const x = document.getElementById('x'), d = x.getContext('2d').getImageData(0, 0, x.width, x.height).data; let n = 0, m = 0; const r = parseInt(c.slice(0, 2), 16), g = parseInt(c.slice(2, 4), 16), b = parseInt(c.slice(4), 16);
-        for (let i = 0; i < d.length; i += 4 * 101) { m++; if (Math.abs(d[i] - r) < 6 && Math.abs(d[i + 1] - g) < 6 && Math.abs(d[i + 2] - b) < 6) n++; } if (n > m / 5) return 1; const l = self.__desktopLog ? self.__desktopLog() : ''; return l.slice(l.lastIndexOf('__LAUNCH')).includes('[host] trap') ? 2 : 0; }, c, { timeout: i ? 90000 : 240000, polling: 50 }).then((h) => h.jsonValue(), () => 0);
-      t.push(ok === 1 ? ((Date.now() - t0) / 1000).toFixed(2) : ok ? 'TRAP' : 'NEVER'); if (ok !== 1) { console.log('# ' + tag + ' launch ' + i); await why(); await pg.screenshot({ path: `out/${tag}-${i}.png` }); }
+        for (let i = 0; i < d.length; i += 4 * 101) { m++; if (Math.abs(d[i] - r) < 6 && Math.abs(d[i + 1] - g) < 6 && Math.abs(d[i + 2] - b) < 6) n++; } if (n > m / 5) return 1; const l = self.__desktopLog ? self.__desktopLog() : ''; return l.slice(l.lastIndexOf('__LAUNCH')).includes('[host] trap') ? 2 : 0; }, c, { timeout: i ? 60000 : 120000, polling: 50 }).then((h) => h.jsonValue(), () => 0);
+      t.push(ok === 1 ? ((Date.now() - t0) / 1000).toFixed(2) : ok ? 'TRAP' : 'NEVER'); if (ok !== 1) { console.log('# ' + tag + ' launch ' + i); await why(); await pg.screenshot({ path: `out/${tag}-${i}-${Date.now()}.png`, timeout: 10000 }).catch(() => 0); break; }
       const nl = () => pg.evaluate(() => self.__desktopWorker.postMessage({ t: 'stdin', data: '\n' }));
       await nl(); await pg.waitForTimeout(1500); if (i + 1 < COLORS.length) { t0 = Date.now(); await nl(); }
     }
     console.log('out chromium', tag, 'first (with unpacking)', t[0], 'next', t.slice(1).join(' '));
-  } catch (e) { console.log('out chromium', tag, 'FAILED', e.message.slice(0, 300)); await why(); } finally { await b.close(); srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+  } catch (e) { console.log('out chromium', tag, 'FAILED', e.message.slice(0, 300)); await why(); } finally { await Promise.race([b.close(), new Promise((r) => setTimeout(r, 15000))]); spawnSync('pkill', ['-9', '-f', dir]); srv.closeAllConnections(); srv.close(); try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch {} }
 }
 const V = req.chrome ? req.chrome.map((b) => ({ tag: b, build: b })) : [{ tag: '144', build: '144' }, ...req.variants.filter((v) => !/^bad/.test(v.tag))];
-for (let k = 0; k < (req.chromium || 1); k++) for (const v of (k + Number(process.env.JOB || 0)) % 2 ? V : [...V].reverse()) await once(v.tag, v.build, v.env || {});
+for (let k = 0; k < (req.chromium || 1); k++) for (const v of (k + Number(process.env.JOB || 0)) % 2 ? V : [...V].reverse()) if (performance.now() < 33 * 60e3) await once(v.tag, v.build, v.env || {});
+process.exit(0);
