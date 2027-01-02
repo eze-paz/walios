@@ -40,11 +40,12 @@ static void *thread(void *p) { all("thread"); return 0; }
 static void *quiet(void *p) { long h = 0; for (int i = 0; i < 5; i++) h = h * 31 + work() + (deep(2000, i) & 1); return (void *)h; }
 static ucontext_t a, b; static long ch;
 static void co(void) { for (;;) { ch = ch * 31 + work(); swapcontext(&b, &a); } }
-int main(void) {
+int main(int argc, char **argv) {
   struct sigaction sa = {0}; sa.sa_sigaction = on; sa.sa_flags = SA_SIGINFO | SA_ONSTACK; sigaction(SIGSEGV, &sa, 0); sigaction(SIGBUS, &sa, 0);
   pthread_t t, q[4]; void *r; long h = 0;
-  all("main"); for (int i = 0; i < 3; i++) pthread_create(&t, 0, thread, 0), pthread_join(t, 0);
-  for (int i = 0; i < 4; i++) pthread_create(q + i, 0, quiet, 0); for (int i = 0; i < 4; i++) pthread_join(q[i], &r), h = h * 31 + (long)r; printf("four: %lx\n", h);
+  all("main"); if (argc > 1) {  // (tests/host/host.js has no threads)
+  for (int i = 0; i < 3; i++) pthread_create(&t, 0, thread, 0), pthread_join(t, 0);
+  for (int i = 0; i < 4; i++) pthread_create(q + i, 0, quiet, 0); for (int i = 0; i < 4; i++) pthread_join(q[i], &r), h = h * 31 + (long)r; printf("four: %lx\n", h); }
   getcontext(&b); b.uc_stack.ss_sp = malloc(1 << 18); b.uc_stack.ss_size = 1 << 18; makecontext(&b, co, 0); for (int i = 0; i < 20; i++) swapcontext(&a, &b), ch += work(); printf("switched: %lx\n", ch);
   char *s = mmap(0, 1 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0); getcontext(&b); b.uc_stack.ss_sp = s; b.uc_stack.ss_size = 1 << 20; makecontext(&b, co, 0); swapcontext(&a, &b); mremap(s, 1 << 20, 1 << 19, 0); printf("mapped: %lx, rest %d\n", ch, s[100]);
   return 0;
